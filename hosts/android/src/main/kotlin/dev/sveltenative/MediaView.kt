@@ -85,6 +85,7 @@ internal class SnMediaView(
     ).build()
   private val texture = TextureView(context)
   private val posterView = ImageView(context)
+  private val cueOverlay = CueOverlay(context)
   private val controls = PlayerControlView(context)
   private val main = Handler(Looper.getMainLooper())
   private val transform = Matrix()
@@ -180,6 +181,7 @@ internal class SnMediaView(
     posterView.scaleType = ImageView.ScaleType.FIT_CENTER
     posterView.visibility = GONE
     addView(posterView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    addView(cueOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     controls.player = player
     controls.showTimeoutMs = 3000
     controls.visibility = GONE
@@ -199,6 +201,7 @@ internal class SnMediaView(
     if (changed.rate) rate = props.rate.toFloat()
     if (changed.fit) fit = props.fit
     if (changed.position) position = props.position
+    if (changed.cues) cueOverlay.cues = props.cues
     if (changed.src) load(props.src)
     if (changed.playing) wantsPlaying = props.playing
   }
@@ -231,13 +234,13 @@ internal class SnMediaView(
         if (!hasMetadata) {
           hasMetadata = true
           val duration = player.duration
-          val size = player.videoSize
+          val (width, height) = naturalSize()
           events.metadata(
             MediaMetadata(
               if (duration == C.TIME_UNSET) 0.0 else duration / 1000.0,
               duration == C.TIME_UNSET,
-              size.width.toDouble(),
-              size.height.toDouble(),
+              width,
+              height,
             ),
           )
           buffered()
@@ -255,6 +258,17 @@ internal class SnMediaView(
       Player.STATE_ENDED -> events.ended()
       else -> Unit
     }
+  }
+
+  private fun naturalSize(): Pair<Double, Double> {
+    val size = player.videoSize
+    if (size.width > 0 && size.height > 0) return size.width * size.pixelWidthHeightRatio.toDouble() to size.height.toDouble()
+    val group = player.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected } ?: return 0.0 to 0.0
+    val format = (0 until group.length).firstOrNull(group::isTrackSelected)?.let(group::getTrackFormat) ?: return 0.0 to 0.0
+    if (format.width <= 0 || format.height <= 0) return 0.0 to 0.0
+    val width = format.width * format.pixelWidthHeightRatio.toDouble()
+    val height = format.height.toDouble()
+    return if (format.rotationDegrees % 180 == 0) width to height else height to width
   }
 
   private fun ready(next: Int) {

@@ -70,6 +70,7 @@ export interface Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly mediaSession: HeadlessMediaSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
@@ -482,6 +483,7 @@ export class HeadlessData {
 export interface HeadlessDevice {
   readonly vibrations: Array<Array<number>>;
   isAwake;
+  fullscreen: "off" | "hidden" | "navigation";
   locked: string | null;
   badge: number | "flag";
   battery: HeadlessBattery;
@@ -531,6 +533,61 @@ export interface HeadlessGeolocation {
   fail(message: string, isDenied?: boolean): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessMediaSession
+
+`app.mediaSession` stands in for the system's media controls (the lock screen and the notification shade) in a headless test. `states` lists each update the app sends while audible media plays, in order. `act(command)` presses a control the way a user would, so `act({ action: "nexttrack", seekTime: 0, seekOffset: 0 })` runs the app's `nexttrack` handler from `navigator.mediaSession.setActionHandler()`.
+
+<!-- generated: headless-HeadlessMediaSession -->
+
+```ts
+export interface HeadlessMediaSession {
+  readonly states: Array<HeadlessMediaSessionState>;
+  act(command: HeadlessMediaSessionCommand): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessMediaSessionCommand
+
+The control that `app.mediaSession.act()` presses. `seekTime` applies to `seekto`, and `seekOffset` applies to `seekbackward` and `seekforward`.
+
+<!-- generated: headless-HeadlessMediaSessionCommand -->
+
+```ts
+export type HeadlessMediaSessionCommand = {
+  action: string;
+  seekTime: number;
+  seekOffset: number;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessMediaSessionState
+
+One update that the app sent to the system's media controls, which says whether a session is active and playing and carries the session's metadata and artwork, the actions the app handles, and the playback position.
+
+<!-- generated: headless-HeadlessMediaSessionState -->
+
+```ts
+export type HeadlessMediaSessionState = {
+  isActive: boolean;
+  isPlaying: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  artwork: Array<{ src: string; sizes: string; type: string }>;
+  actions: Array<string>;
+  duration: number;
+  position: number;
+  rate: number;
+};
 ```
 
 <!-- end generated -->

@@ -130,6 +130,7 @@ export default antfu(
       "tools/oracle/test/**",
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
+      "packages/core/test/cts.test.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },

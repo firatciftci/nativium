@@ -45,7 +45,7 @@ Text uses the same fonts as HTML text, including `@font-face` fonts, with the pl
 
 The elements implement `HTMLMediaElement`: source selection from `src` or `<source>` children, `play()` and its promise, `pause()`, seeking, `loop`, `muted`, `volume`, `playbackRate`, `buffered`, `seekable`, `readyState`, `networkState`, and `error`. They fire events in the order Chromium fires them (the tests check this against recordings from Chromium).
 
-`controls` shows the platform's own player controls. `requestFullscreen()` on a video opens the platform's full-screen player; `document.fullscreenElement` and `fullscreenchange` follow it. `requestVideoFrameCallback` calls back once per new frame.
+`controls` shows the platform's own player controls. Calling `requestFullscreen()` on a video makes it fill the screen like any other element. The platform player's own fullscreen button does the same through `document.fullscreenElement` and `fullscreenchange`. `requestVideoFrameCallback` calls back once per new frame.
 
 Autoplay follows Chromium's policy: `autoplay` and `play()` work without a user gesture only when the element is muted. `new Audio(url)` plays without being added to the page.
 

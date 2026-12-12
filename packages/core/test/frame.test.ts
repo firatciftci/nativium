@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { decode, encode } from "#dom/frame-wire";
 import { installWindow } from "#dom/window";
-import { dom } from "#headless-internals";
+import { dom, internals, nodeIdOf } from "#headless-internals";
 import { html, nativeHost } from "#renderer";
 import { render } from "@sveltenative/core/headless";
 import Frames from "./fixtures/frame/Frames.svelte";
@@ -273,4 +273,23 @@ it("runs a classic script element with currentScript set", async () => {
   expect(Reflect.get(document, "currentScript")).toBeNull();
   Reflect.deleteProperty(globalThis, "__seen");
   await app.destroy();
+});
+
+it("gives a frame with tall content a native scroller unless scrolling is no", () => {
+  const app = render(Frames);
+  try {
+    const axes = (scrolling: string | null): number => {
+      const frame = document.createElement("iframe");
+      if (scrolling != null) frame.setAttribute("scrolling", scrolling);
+      document.body.append(frame);
+      const content = frame.contentDocument;
+      if (content == null) throw new Error("the frame has no document");
+      content.body.innerHTML = '<div style="height: 1000px"></div>';
+      app.settle();
+      return internals(app).core.scroll(nodeIdOf(frame))?.[0] ?? -1;
+    };
+    expect([axes(null), axes("no")]).toEqual([2, 0]);
+  } finally {
+    void app.destroy();
+  }
 });

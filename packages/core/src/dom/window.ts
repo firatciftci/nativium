@@ -113,6 +113,11 @@ import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import {
+  installMediaSession,
+  mediaSessionInterfaces,
+} from "#web/media-session";
+import { part } from "#web/parts";
+import {
   installWindowPerformance,
   rawTime,
   relativeTime,
@@ -148,6 +153,7 @@ import { installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import { installNamedProperties } from "./named-properties.ts";
+import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
 import { DOMStringMap } from "./string-map.ts";
@@ -1061,6 +1067,26 @@ function navigatorFields(kind: Profile): Record<string, unknown> {
   return fields;
 }
 
+function navigatorGPU(
+  host: Host | null | undefined,
+  kind: Profile,
+): Record<string, unknown> {
+  const load = host?.webgpu;
+  if (load == null) return {};
+  const fields = {};
+  Object.defineProperty(fields, "gpu", {
+    get: () => {
+      const webgpu = part("webgpu");
+      const native = load();
+      if (native != null) webgpu.setHost(native);
+      return webgpu.gpu(kind === "android" ? "rgba8unorm" : "bgra8unorm");
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  return fields;
+}
+
 class Navigator {
   constructor(token?: symbol, fields: Record<string, unknown> = {}) {
     if (token !== INTERNAL) throw illegalConstructor("Navigator");
@@ -1131,6 +1157,7 @@ export function installWindow(): void {
   exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
+  installReferrerPolicy();
   installScripts();
   const define = (name: string, value: unknown): void => {
     markPlatform(name, value);
@@ -1207,6 +1234,8 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installMediaSession()),
+    ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
   define("screen", new Screen(INTERNAL));
@@ -1356,6 +1385,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...mediaSessionInterfaces,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);

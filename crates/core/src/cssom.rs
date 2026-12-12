@@ -2792,10 +2792,13 @@ pub fn normalize_name(name: &str) -> String {
     }
 }
 
-pub fn parse_block(text: &str) -> Vec<Item> {
+pub fn parse_block(text: &str, quirks: bool) -> Vec<Item> {
     let mut items = Vec::new();
-    for declaration in css::parse_style_attribute(text) {
+    for mut declaration in css::parse_style_attribute(text) {
         let name = normalize_name(&declaration.name);
+        if quirks {
+            declaration.value = crate::style::quirky_value(&name, declaration.value);
+        }
         let guarded = items
             .iter()
             .any(|item: &Item| item.important && item.name == name)
@@ -3087,6 +3090,7 @@ pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
             .and_then(serde_json::Value::as_str)
             .unwrap_or("")
     };
+    let quirks = op.get("quirks").and_then(serde_json::Value::as_bool) == Some(true);
     let mut items = match op.get("items").and_then(serde_json::Value::as_array) {
         Some(list) => list
             .iter()
@@ -3104,14 +3108,19 @@ pub fn request(op: &serde_json::Value) -> Option<serde_json::Value> {
                 })
             })
             .collect(),
-        None => parse_block(text("text")),
+        None => parse_block(text("text"), quirks),
     };
     Some(match text("action") {
         "descriptor" => serde_json::json!({ "value": descriptor(text("name"), text("value")) }),
         "set" => {
             let important = op.get("important").and_then(serde_json::Value::as_bool) == Some(true);
             let verbatim = op.get("verbatim").and_then(serde_json::Value::as_bool) == Some(true);
-            let changed = set_with(&mut items, text("name"), text("value"), important, verbatim);
+            let value = if quirks {
+                crate::style::quirky_value(text("name"), text("value").to_owned())
+            } else {
+                text("value").to_owned()
+            };
+            let changed = set_with(&mut items, text("name"), &value, important, verbatim);
             let mut out = state(&items);
             out["changed"] = serde_json::json!(changed);
             out
@@ -3262,7 +3271,7 @@ mod tests {
 
     #[test]
     fn blocks_collapse_into_shorthands() {
-        let items = parse_block("margin: 1px; margin-left: 2px");
+        let items = parse_block("margin: 1px; margin-left: 2px", false);
         assert_eq!(serialize(&items), "margin: 1px 1px 1px 2px;");
     }
 }

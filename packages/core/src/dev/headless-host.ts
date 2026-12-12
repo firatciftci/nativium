@@ -10,6 +10,7 @@ import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
+import { headlessGL, headlessWebGPU } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
@@ -231,6 +232,8 @@ export class HeadlessHost {
     const host: Host = {
       platform: "headless",
       canvas: canvasRun,
+      gl: headlessGL,
+      webgpu: headlessWebGPU,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(this.page != null && { url: this.page }),

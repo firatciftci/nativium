@@ -15,7 +15,12 @@ import {
 } from "#renderer";
 import { dispatch, DOMException, Event, trust } from "#web/events";
 import { idl, illegal, unsupportedIndex } from "#web/idl";
-import { CSSStyleDeclaration, setParentRule, withProperties } from "./style.ts";
+import {
+  CSSStyleDeclaration,
+  parseInMode,
+  setParentRule,
+  withProperties,
+} from "./style.ts";
 
 type ScopeKey = number | object | undefined;
 
@@ -201,6 +206,12 @@ class RuleStyle extends CSSStyleDeclaration {
 }
 
 class CSSStyleSheet extends cssom.CSSStyleSheet {
+  override insertRule(
+    ...args: Parameters<cssom.CSSStyleSheet["insertRule"]>
+  ): number {
+    return parseInMode(this.ownerNode, () => super.insertRule(...args));
+  }
+
   override get cssRules(): cssom.CSSRuleList {
     const state = stateOf(this);
     if (!state.isOriginClean)
@@ -795,7 +806,9 @@ function matchChromiumRuleErrors(): void {
             "IndexSizeError",
           );
         try {
-          return Reflect.apply(original, this, [args[0], index]);
+          return parseInMode(rootSheet(this)?.ownerNode, () =>
+            Reflect.apply(original, this, [args[0], index]),
+          );
         } catch (error) {
           if (!(error instanceof DOMException) || error.name !== "SyntaxError")
             throw error;

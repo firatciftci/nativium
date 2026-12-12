@@ -7,6 +7,10 @@ let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/
   ? ["libEGL", "libGLESv2"]
   : []
 
+let gpu = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/SvelteNativeGPU.xcframework")
+  ? ["SvelteNativeGPU"]
+  : []
+
 let package = Package(
   name: "SvelteNative",
   platforms: [.iOS(.v26)],
@@ -14,7 +18,7 @@ let package = Package(
     .library(name: "SvelteNative", targets: ["SvelteNative"]),
     .library(name: "SvelteNativeGeolocation", targets: ["SvelteNativeGeolocation"]),
     .library(name: "SvelteNativeGL", targets: ["SvelteNativeGL"] + angle),
-  ],
+  ] + gpu.map { .library(name: $0, targets: [$0]) },
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
   ],
@@ -42,6 +46,6 @@ let package = Package(
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("CoreLocation")]
     ),
-  ] + angle.map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
+  ] + (angle + gpu).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
   cxxLanguageStandard: .cxx20
 )

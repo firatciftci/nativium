@@ -69,6 +69,7 @@ function serve(request: IncomingMessage, response: ServerResponse): void {
       .split("; ")
       .toSorted((left, right) => left.localeCompare(right))
       .join("; "),
+    request.headers.referer ?? "-",
   ]);
   request.resume();
   if (url.pathname === "/loop") {
@@ -152,6 +153,7 @@ it("types, filters, and checks responses across origins as Chromium does", async
   vi.stubGlobal("Request", Request);
   vi.stubGlobal("Response", Response);
   vi.stubGlobal("Headers", Headers);
+  vi.stubGlobal("location", new URL(`${a}/page`));
   try {
     const probe = runInThisContext(PROBE) as (
       a: string,

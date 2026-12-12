@@ -132,10 +132,17 @@ export function khronosCase(root: string, page: string): string {
         )}); };`,
       );
   }
+  const head = html.slice(0, Math.max(html.search(/<body\b/i), 0));
   const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? "";
-  const markup = body.replaceAll(SCRIPT, (whole, attributes: string) =>
-    isScript(attributes) ? "" : whole,
-  );
+  const data = [...head.matchAll(SCRIPT)]
+    .filter(([, attributes = ""]) => !isScript(attributes))
+    .map(([whole]) => whole);
+  const markup = [
+    ...data,
+    body.replaceAll(SCRIPT, (whole, attributes: string) =>
+      isScript(attributes) ? "" : whole,
+    ),
+  ].join("");
   return `new Promise((resolve) => {
   const before = new Set(Object.getOwnPropertyNames(globalThis));
   window._didNotifyFinishedToHarness = false;
@@ -170,8 +177,7 @@ export function khronosCase(root: string, page: string): string {
     clearTimeout(timer);
     for (const [name, original] of Object.entries(timers)) window[name] = original;
     for (const name of Object.getOwnPropertyNames(globalThis))
-      if (!before.has(name) && !Reflect.deleteProperty(globalThis, name))
-        globalThis[name] = undefined;
+      if (!before.has(name)) Reflect.deleteProperty(globalThis, name);
     resolve(JSON.stringify(results));
   };
   window.webglTestHarness = {

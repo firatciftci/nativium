@@ -4,6 +4,78 @@ import Foundation
 import SwiftUI
 import UIKit
 
+struct MediaCueRun: Sendable, Equatable {
+  var text: String
+  var bold: Bool
+  var italic: Bool
+  var underline: Bool
+
+  init(text: String, bold: Bool, italic: Bool, underline: Bool) {
+    self.text = text
+    self.bold = bold
+    self.italic = italic
+    self.underline = underline
+  }
+}
+
+extension MediaCueRun: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.text = try r.string()
+    self.bold = try r.bool()
+    self.italic = try r.bool()
+    self.underline = try r.bool()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.string(self.text)
+    w.bool(self.bold)
+    w.bool(self.italic)
+    w.bool(self.underline)
+  }
+}
+
+struct MediaCue: Sendable, Equatable {
+  var runs: [MediaCueRun]
+  var left: Double
+  var width: Double
+  var textAlign: String
+  var line: Double
+  var snapToLines: Bool
+  var lineAlign: String
+
+  init(runs: [MediaCueRun], left: Double, width: Double, textAlign: String, line: Double, snapToLines: Bool, lineAlign: String) {
+    self.runs = runs
+    self.left = left
+    self.width = width
+    self.textAlign = textAlign
+    self.line = line
+    self.snapToLines = snapToLines
+    self.lineAlign = lineAlign
+  }
+}
+
+extension MediaCue: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.runs = try r.array { (r: inout NativeReader) throws in try MediaCueRun(reading: &r) }
+    self.left = try r.f64()
+    self.width = try r.f64()
+    self.textAlign = try r.string()
+    self.line = try r.f64()
+    self.snapToLines = try r.bool()
+    self.lineAlign = try r.string()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    try w.array(self.runs) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
+    w.f64(self.left)
+    w.f64(self.width)
+    w.string(self.textAlign)
+    w.f64(self.line)
+    w.bool(self.snapToLines)
+    w.string(self.lineAlign)
+  }
+}
+
 struct MediaMetadata: Sendable, Equatable {
   var duration: Double
   var live: Bool
@@ -238,8 +310,9 @@ struct SnMediaProps: Sendable, Equatable {
   var fit: String
   var position: [Double]
   var rendering: String
+  var cues: [MediaCue]
 
-  init(kind: String, src: String, controls: Bool, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String) {
+  init(kind: String, src: String, controls: Bool, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue]) {
     self.kind = kind
     self.src = src
     self.controls = controls
@@ -253,6 +326,7 @@ struct SnMediaProps: Sendable, Equatable {
     self.fit = fit
     self.position = position
     self.rendering = rendering
+    self.cues = cues
   }
 }
 
@@ -271,6 +345,7 @@ extension SnMediaProps: NativeRecord {
     self.fit = try r.string()
     self.position = try r.array { (r: inout NativeReader) throws in try r.f64() }
     self.rendering = try r.string()
+    self.cues = try r.array { (r: inout NativeReader) throws in try MediaCue(reading: &r) }
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -287,6 +362,7 @@ extension SnMediaProps: NativeRecord {
     w.string(self.fit)
     try w.array(self.position) { (w: inout NativeWriter, x) throws in w.f64(x) }
     w.string(self.rendering)
+    try w.array(self.cues) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
   }
 }
 
@@ -320,7 +396,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "246536d3db86c0a6" }
+  static var nativeHash: String { "5b6a464162645165" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -569,7 +645,8 @@ extension SnMediaProps {
     static let fit = Changed(rawValue: 1024)
     static let position = Changed(rawValue: 2048)
     static let rendering = Changed(rawValue: 4096)
-    static let all = Changed(rawValue: 8191)
+    static let cues = Changed(rawValue: 8192)
+    static let all = Changed(rawValue: 16383)
   }
 }
 
@@ -589,6 +666,7 @@ final class SnMediaObservableProps {
   var fit: String
   var position: [Double]
   var rendering: String
+  var cues: [MediaCue]
 
   init(_ props: SnMediaProps) {
     kind = props.kind
@@ -604,6 +682,7 @@ final class SnMediaObservableProps {
     fit = props.fit
     position = props.position
     rendering = props.rendering
+    cues = props.cues
   }
 
   func update(_ props: SnMediaProps, changed: SnMediaProps.Changed) {
@@ -620,6 +699,7 @@ final class SnMediaObservableProps {
     if changed.contains(.fit) { fit = props.fit }
     if changed.contains(.position) { position = props.position }
     if changed.contains(.rendering) { rendering = props.rendering }
+    if changed.contains(.cues) { cues = props.cues }
   }
 }
 

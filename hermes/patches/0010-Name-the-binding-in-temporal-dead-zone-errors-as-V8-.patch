@@ -1,0 +1,1348 @@
+From ca6b6631637e5dd5788a56958c3bde6f4f9c3c8f Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 19:34:11 -0500
+Subject: [PATCH 10/10] Name the binding in temporal dead zone errors, as V8
+ does
+
+A read or write of a let, const, or class binding before its
+initialization threw "ReferenceError: accessing an uninitialized
+variable", which doesn't say which binding. ThrowIfInst now carries the
+name of the binding it guards, and ThrowIfEmpty takes it as a string ID
+operand, so the error says "Cannot access 'x' before initialization", as
+in V8. The interpreter and the SH backend use the name; the JIT keeps the
+old message. The this binding of a derived class constructor gets V8's
+message, "Must call super constructor in derived class before accessing
+'this' or returning from derived constructor". Calling super twice and
+returning a primitive from a derived constructor get V8's messages too.
+
+With a global lexical environment, V8 throws "x is not defined" when code
+reads a binding in the temporal dead zone that another script declared,
+and keeps "Cannot access 'x' before initialization" for code of the
+declaring script, including direct eval code. Each realm now records which
+script declared each global lexical binding, and RuntimeModule gets a
+lexical script ID (its script ID, or its caller's for direct eval code) to
+compare against when a read finds the binding uninitialized.
+
+The bytecode version goes to 100 because ThrowIfEmpty has a new operand.
+---
+ include/hermes/BCGen/HBC/BytecodeList.def     |  3 +-
+ include/hermes/BCGen/HBC/BytecodeVersion.h    |  2 +-
+ include/hermes/IR/IRBuilder.h                 |  3 +-
+ include/hermes/IR/Instrs.h                    | 13 ++-
+ include/hermes/VM/Runtime.h                   | 24 +++--
+ include/hermes/VM/RuntimeModule.h             | 13 +++
+ include/hermes/VM/static_h.h                  |  8 +-
+ lib/BCGen/HBC/BytecodeGenerator.cpp           |  2 +
+ lib/BCGen/HBC/ISel.cpp                        |  4 +-
+ lib/BCGen/HBC/Passes.cpp                      |  4 +-
+ lib/BCGen/SH/LoadConstants.cpp                |  4 +-
+ lib/BCGen/SH/SH.cpp                           | 10 ++-
+ lib/IR/IRBuilder.cpp                          |  6 +-
+ lib/IRGen/ESTreeIRGen-expr.cpp                |  3 +-
+ lib/IRGen/ESTreeIRGen-legacy-class.cpp        | 11 ++-
+ lib/IRGen/ESTreeIRGen.cpp                     | 14 ++-
+ lib/VM/Interpreter-slowpaths.cpp              |  2 +-
+ lib/VM/Interpreter.cpp                        |  6 +-
+ lib/VM/JSLib/HermesBuiltin.cpp                | 10 ++-
+ lib/VM/Runtime.cpp                            | 42 +++++++--
+ lib/VM/RuntimeModule.cpp                      |  3 +-
+ lib/VM/StaticH.cpp                            |  7 ++
+ test/BCGen/HBC/es6/tdz-check.js               |  5 +-
+ test/BCGen/SH/tdz-unionnarrow.js              |  8 +-
+ test/IRGen/es6/disable-tdz.js                 | 10 +--
+ test/IRGen/es6/for-let-tdz.js                 | 18 ++--
+ test/IRGen/es6/tdz-check.js                   | 10 +--
+ test/IRGen/flow/class-field-idz.js            |  4 +-
+ test/Optimizer/es6/tdz-dedup.js               | 18 ++--
+ test/Optimizer/inline-tdz-capture.js          |  2 +-
+ .../store_elimination_across_throw.js         |  2 +-
+ test/Optimizer/throw-if-empty-always.js       |  2 +-
+ test/Optimizer/uninit-prop-access-opt.js      |  6 +-
+ test/debugger/exec-classes.js                 |  8 +-
+ test/hermes/class-constructors.js             | 16 ++--
+ test/hermes/class-methods.js                  |  2 +-
+ test/hermes/for-await-of-tdz.js               |  2 +-
+ test/hermes/for-in-tdz.js                     |  2 +-
+ test/hermes/for-of-tdz.js                     |  2 +-
+ test/hermes/global-lexical-scope.js           |  2 +-
+ test/hermes/tdz-check.js                      |  8 +-
+ test/hermes/tdz-messages.js                   | 87 +++++++++++++++++++
+ test/shermes/const-check.js                   |  2 +-
+ test/shermes/default-args-tdz.js              |  2 +-
+ 44 files changed, 304 insertions(+), 108 deletions(-)
+ create mode 100644 test/hermes/tdz-messages.js
+
+diff --git a/include/hermes/BCGen/HBC/BytecodeList.def b/include/hermes/BCGen/HBC/BytecodeList.def
+index e7f95410..58e6ec05 100644
+--- a/include/hermes/BCGen/HBC/BytecodeList.def
++++ b/include/hermes/BCGen/HBC/BytecodeList.def
+@@ -669,7 +669,8 @@ DEFINE_OPCODE_1(Throw, Reg8)
+ /// If Arg2 is Empty, throw ReferenceError, otherwise move it into Arg1.
+ /// Arg1 is the destination of the return value
+ /// Arg2 is the value to check
+-DEFINE_OPCODE_2(ThrowIfEmpty, Reg8, Reg8)
++DEFINE_OPCODE_3(ThrowIfEmpty, Reg8, Reg8, UInt32)
++OPERAND_STRING_ID(ThrowIfEmpty, 3)
+ 
+ /// If Arg2 is Undefined, throw ReferenceError, otherwise move it into Arg1.
+ /// Arg1 is the destination of the return value
+diff --git a/include/hermes/BCGen/HBC/BytecodeVersion.h b/include/hermes/BCGen/HBC/BytecodeVersion.h
+index b2ffc21c..64390794 100644
+--- a/include/hermes/BCGen/HBC/BytecodeVersion.h
++++ b/include/hermes/BCGen/HBC/BytecodeVersion.h
+@@ -20,7 +20,7 @@ namespace hbc {
+ 
+ // Bytecode version generated by this version of the compiler.
+ // Updated: Feb 12, 2026
+-const static uint32_t BYTECODE_VERSION = 99;
++const static uint32_t BYTECODE_VERSION = 100;
+ 
+ } // namespace hbc
+ } // namespace hermes
+diff --git a/include/hermes/IR/IRBuilder.h b/include/hermes/IR/IRBuilder.h
+index 481f2874..e00365ff 100644
+--- a/include/hermes/IR/IRBuilder.h
++++ b/include/hermes/IR/IRBuilder.h
+@@ -553,7 +553,8 @@ class IRBuilder {
+ 
+   GetNewTargetInst *createGetNewTargetInst(Value *newTargetParam);
+ 
+-  ThrowIfInst *createThrowIfInst(Value *checkedValue, Type invalidTypes);
++  ThrowIfInst *
++  createThrowIfInst(Value *checkedValue, Type invalidTypes, Identifier name);
+ 
+   ThrowIfThisInitializedInst *createThrowIfThisInitializedInst(
+       Value *subclassCheckedThis);
+diff --git a/include/hermes/IR/Instrs.h b/include/hermes/IR/Instrs.h
+index 133e8062..ef4af0e6 100644
+--- a/include/hermes/IR/Instrs.h
++++ b/include/hermes/IR/Instrs.h
+@@ -4082,9 +4082,13 @@ class ThrowIfInst : public Instruction {
+   Type savedResultType_;
+ 
+  public:
+-  enum { CheckedValueIdx, InvalidTypesIdx };
++  enum { CheckedValueIdx, InvalidTypesIdx, NameIdx };
+ 
+-  explicit ThrowIfInst(Value *checkedValue, LiteralIRType *invalidTypes)
++  /// \p name is the binding the check guards, which the error message names.
++  explicit ThrowIfInst(
++      Value *checkedValue,
++      LiteralIRType *invalidTypes,
++      LiteralString *name)
+       : Instruction(ValueKind::ThrowIfInstKind),
+         savedResultType_(Type::createAnyType()) {
+     assert(
+@@ -4094,6 +4098,7 @@ class ThrowIfInst : public Instruction {
+         "invalidTypes set can only contain Empty or Uninit");
+     pushOperand(checkedValue);
+     pushOperand(invalidTypes);
++    pushOperand(name);
+ 
+     // Calculate the correct result type, to preserve invariants for
+     // instructions that use this result.
+@@ -4134,6 +4139,10 @@ class ThrowIfInst : public Instruction {
+     setOperand(invalidTypes, InvalidTypesIdx);
+   }
+ 
++  LiteralString *getName() const {
++    return cast<LiteralString>(getOperand(NameIdx));
++  }
++
+   static bool hasOutput() {
+     return true;
+   }
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index f91d688b..d5f57fbe 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -244,6 +244,10 @@ struct Realm {
+   /// Runtime::RealmSlot.
+   WeakRoot<ArrayStorageBase<HermesValue>> values{};
+   bool builtinsFrozen{false};
++  /// The lexical script ID of the script that declared each global lexical
++  /// binding. The names stay alive as keys of the global lexical record.
++  llvh::DenseMap<SymbolID, facebook::hermes::debugger::ScriptID>
++      globalLexicalScripts{};
+ };
+ 
+ /// The Runtime encapsulates the entire context of a VM. Multiple instances can
+@@ -690,11 +694,14 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// \return true and fill \p desc if the binding exists.
+   bool findGlobalLexical(SymbolID name, NamedPropertyDescriptor &desc);
+ 
+-  /// Read the global lexical binding \p name described by \p desc, throwing
+-  /// a ReferenceError if it is not initialized yet.
++  /// Read the global lexical binding \p name described by \p desc for code
++  /// in \p reader, throwing a ReferenceError if it is not initialized yet.
++  /// As in V8, the error says that the binding isn't defined unless
++  /// \p reader belongs to the script that declared it.
+   CallResult<HermesValue> getGlobalLexical(
+       SymbolID name,
+-      const NamedPropertyDescriptor &desc);
++      const NamedPropertyDescriptor &desc,
++      const CodeBlock *reader);
+ 
+   /// Write \p value to the global lexical binding \p name described by
+   /// \p desc. Unless \p isInit, throw for an uninitialized binding or a
+@@ -707,11 +714,12 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+ 
+   /// Run the checks of GlobalDeclarationInstantiation (ES2024 16.1.7) for the
+   /// names in \p lexicals, \p consts, and \p vars, then create the lexical
+-  /// bindings uninitialized.
++  /// bindings uninitialized. \p declarer is the code block of the script.
+   ExecutionStatus declareGlobals(
+       Handle<JSObject> lexicals,
+       Handle<JSObject> consts,
+-      Handle<JSObject> vars);
++      Handle<JSObject> vars,
++      const CodeBlock *declarer);
+ 
+   /// Clear the property caches of every loaded code block.
+   void clearPropertyCaches();
+@@ -888,6 +896,12 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// If \p message is not a string, it is converted using toString().
+   LLVM_NODISCARD ExecutionStatus raiseReferenceError(Handle<> message);
+ 
++  /// Raise the \c ReferenceError for an access to the binding \p name
++  /// before its initialization, where a binding named "this" is the this
++  /// binding of a derived class constructor.
++  /// \return ExecutionStatus::EXCEPTION
++  LLVM_NODISCARD ExecutionStatus raiseUninitializedBindingError(SymbolID name);
++
+   /// Raise a \c URIError exception.
+   /// \return ExecutionStatus::EXCEPTION
+   LLVM_NODISCARD ExecutionStatus raiseURIError(const TwineChar16 &msg);
+diff --git a/include/hermes/VM/RuntimeModule.h b/include/hermes/VM/RuntimeModule.h
+index f08bd381..5cef6dae 100644
+--- a/include/hermes/VM/RuntimeModule.h
++++ b/include/hermes/VM/RuntimeModule.h
+@@ -169,6 +169,11 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+   /// scriptID.
+   facebook::hermes::debugger::ScriptID scriptID_;
+ 
++  /// The scriptID of the script whose global lexical bindings this module's
++  /// code reads as its own: its own scriptID, or for direct eval code, the
++  /// lexical script ID of the caller.
++  facebook::hermes::debugger::ScriptID lexicalScriptID_;
++
+   /// A vector of cached hidden classes.
+   TransparentConservativeVector<WeakRoot<HiddenClass>>
+       objectLiteralHiddenClasses_;
+@@ -387,6 +392,14 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+     return scriptID_;
+   }
+ 
++  facebook::hermes::debugger::ScriptID getLexicalScriptID() const {
++    return lexicalScriptID_;
++  }
++
++  void setLexicalScriptID(facebook::hermes::debugger::ScriptID id) {
++    lexicalScriptID_ = id;
++  }
++
+   /// Allocate a new AddPropertyCacheEntry.
+   /// \return the index of the new entry, but if there's already too many to
+   /// allocate a new entry, return llvh::None.
+diff --git a/include/hermes/VM/static_h.h b/include/hermes/VM/static_h.h
+index 786cecb5..0b92d345 100644
+--- a/include/hermes/VM/static_h.h
++++ b/include/hermes/VM/static_h.h
+@@ -471,10 +471,16 @@ SHERMES_EXPORT SH_ATTRIBUTE_NORETURN void _sh_throw_reference_error_ascii(
+ /// Throw a ReferenceError for accessing uninitialized variable.
+ SHERMES_EXPORT SH_ATTRIBUTE_NORETURN void _sh_throw_empty(SHRuntime *shr);
+ 
++/// Throw a ReferenceError for accessing the binding \p name before its
++/// initialization.
++SHERMES_EXPORT SH_ATTRIBUTE_NORETURN void _sh_throw_empty_named(
++    SHRuntime *shr,
++    SHSymbolID name);
++
+ /// Throws a ReferenceError for double-initialization of `this`.
+ static inline SH_ATTRIBUTE_NORETURN void _sh_throw_this_already_initialized(
+     SHRuntime *shr) {
+-  _sh_throw_reference_error_ascii(shr, "Cannot call super constructor twice");
++  _sh_throw_reference_error_ascii(shr, "Super constructor may only be called once");
+ }
+ 
+ /// Throw a ReferenceError if the given derived class constructor's checked this
+diff --git a/lib/BCGen/HBC/BytecodeGenerator.cpp b/lib/BCGen/HBC/BytecodeGenerator.cpp
+index f6e91e14..17bb1c11 100644
+--- a/lib/BCGen/HBC/BytecodeGenerator.cpp
++++ b/lib/BCGen/HBC/BytecodeGenerator.cpp
+@@ -306,6 +306,8 @@ static bool isIdOperand(const Instruction *I, unsigned idx) {
+ 
+     case ValueKind::DeclareGlobalVarInstKind:
+       return idx == DeclareGlobalVarInst::NameIdx;
++    case ValueKind::ThrowIfInstKind:
++      return idx == ThrowIfInst::NameIdx;
+ 
+     case ValueKind::LIRAllocObjectFromBufferInstKind:
+       // AllocObjectFromBuffer stores the keys and values as alternating
+diff --git a/lib/BCGen/HBC/ISel.cpp b/lib/BCGen/HBC/ISel.cpp
+index 5ce52680..89aea921 100644
+--- a/lib/BCGen/HBC/ISel.cpp
++++ b/lib/BCGen/HBC/ISel.cpp
+@@ -1575,7 +1575,9 @@ void HBCISel::generateThrowIfInst(
+       "Only Empty/Undefined supported");
+   if (Inst->getInvalidTypes()->getData().isEmptyType()) {
+     BCFGen_->emitThrowIfEmpty(
+-        encodeValue(Inst), encodeValue(Inst->getCheckedValue()));
++        encodeValue(Inst),
++        encodeValue(Inst->getCheckedValue()),
++        BCFGen_->getIdentifierID(Inst->getName()));
+   } else {
+     BCFGen_->emitThrowIfUndefined(
+         encodeValue(Inst), encodeValue(Inst->getCheckedValue()));
+diff --git a/lib/BCGen/HBC/Passes.cpp b/lib/BCGen/HBC/Passes.cpp
+index 81ce0c8c..74c4613b 100644
+--- a/lib/BCGen/HBC/Passes.cpp
++++ b/lib/BCGen/HBC/Passes.cpp
+@@ -235,7 +235,9 @@ bool LoadConstants::operandMustBeLiteral(Instruction *Inst, unsigned opIndex) {
+       opIndex == CheckedTypeCastInst::SpecifiedTypeIdx) {
+     return true;
+   }
+-  if (llvh::isa<ThrowIfInst>(Inst) && opIndex == ThrowIfInst::InvalidTypesIdx) {
++  if (llvh::isa<ThrowIfInst>(Inst) &&
++      (opIndex == ThrowIfInst::InvalidTypesIdx ||
++       opIndex == ThrowIfInst::NameIdx)) {
+     return true;
+   }
+ 
+diff --git a/lib/BCGen/SH/LoadConstants.cpp b/lib/BCGen/SH/LoadConstants.cpp
+index 1f7e66ca..bf9cb15d 100644
+--- a/lib/BCGen/SH/LoadConstants.cpp
++++ b/lib/BCGen/SH/LoadConstants.cpp
+@@ -190,7 +190,9 @@ bool operandMustBeLiteral(Instruction *Inst, unsigned opIndex) {
+       opIndex == CheckedTypeCastInst::SpecifiedTypeIdx) {
+     return true;
+   }
+-  if (llvh::isa<ThrowIfInst>(Inst) && opIndex == ThrowIfInst::InvalidTypesIdx) {
++  if (llvh::isa<ThrowIfInst>(Inst) &&
++      (opIndex == ThrowIfInst::InvalidTypesIdx ||
++       opIndex == ThrowIfInst::NameIdx)) {
+     return true;
+   }
+ 
+diff --git a/lib/BCGen/SH/SH.cpp b/lib/BCGen/SH/SH.cpp
+index 56d12fc1..1073ed7e 100644
+--- a/lib/BCGen/SH/SH.cpp
++++ b/lib/BCGen/SH/SH.cpp
+@@ -2394,12 +2394,20 @@ class InstrGen {
+             Type::unionTy(Type::createEmpty(), Type::createUninit())) &&
+         "invalidTypes set can only contain Empty or Uninit");
+ 
++    std::string errorExpr = "_sh_throw_empty(shr)";
++    if (badTypes.isEmptyType()) {
++      llvh::raw_string_ostream errorOS{errorExpr};
++      errorExpr.clear();
++      errorOS << "_sh_throw_empty_named(shr, get_symbols(shUnit)["
++              << moduleGen_.stringTable.add(inst.getName()->getValue().str())
++              << "])";
++    }
+     _typeCastHelper(
+         inst.getType(),
+         badTypes,
+         ra_.getRegister(&inst),
+         ra_.getRegister(inst.getCheckedValue()),
+-        "_sh_throw_empty(shr)");
++        errorExpr.c_str());
+   }
+   void generateThrowIfThisInitializedInst(ThrowIfThisInitializedInst &inst) {
+     os_.indent(2);
+diff --git a/lib/IR/IRBuilder.cpp b/lib/IR/IRBuilder.cpp
+index f374baec..83fffbac 100644
+--- a/lib/IR/IRBuilder.cpp
++++ b/lib/IR/IRBuilder.cpp
+@@ -840,8 +840,10 @@ GetNewTargetInst *IRBuilder::createGetNewTargetInst(Value *newTargetParam) {
+ 
+ ThrowIfInst *IRBuilder::createThrowIfInst(
+     Value *checkedValue,
+-    Type invalidTypes) {
+-  auto *inst = new ThrowIfInst(checkedValue, getLiteralIRType(invalidTypes));
++    Type invalidTypes,
++    Identifier name) {
++  auto *inst = new ThrowIfInst(
++      checkedValue, getLiteralIRType(invalidTypes), getLiteralString(name));
+   insert(inst);
+   return inst;
+ }
+diff --git a/lib/IRGen/ESTreeIRGen-expr.cpp b/lib/IRGen/ESTreeIRGen-expr.cpp
+index 7e35489e..0936d549 100644
+--- a/lib/IRGen/ESTreeIRGen-expr.cpp
++++ b/lib/IRGen/ESTreeIRGen-expr.cpp
+@@ -1005,7 +1005,8 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::emitMemberLoad(
+                   fieldIndex,
+                   propName,
+                   Type::unionTy(irType, Type::createUninit())),
+-              Type::createUninit());
++              Type::createUninit(),
++              propIdent);
+         }
+         return MemberExpressionResult{inst, nullptr, baseValue};
+       }
+diff --git a/lib/IRGen/ESTreeIRGen-legacy-class.cpp b/lib/IRGen/ESTreeIRGen-legacy-class.cpp
+index 2cdae1e5..412ab0f5 100644
+--- a/lib/IRGen/ESTreeIRGen-legacy-class.cpp
++++ b/lib/IRGen/ESTreeIRGen-legacy-class.cpp
+@@ -685,7 +685,8 @@ Value *ESTreeIRGen::genLegacyDerivedThis() {
+       emitResolveScopeInstIfNeeded(checkedThis->getParent());
+   return Builder.createThrowIfInst(
+       Builder.createLoadFrameInst(baseConstructorScope, checkedThis),
+-      Type::createEmpty());
++      Type::createEmpty(),
++      Builder.createIdentifier("this"));
+ }
+ 
+ Value *ESTreeIRGen::genLegacyDirectSuper(ESTree::CallExpressionNode *call) {
+@@ -802,7 +803,8 @@ Value *ESTreeIRGen::genLegacyDerivedConstructorRet(
+   if (llvh::isa<LiteralUndefined>(returnValue)) {
+     return Builder.createThrowIfInst(
+         Builder.createLoadFrameInst(baseConstructorScope, checkedThis),
+-        Type::createEmpty());
++        Type::createEmpty(),
++        Builder.createIdentifier("this"));
+   }
+ 
+   // Every return statement in a derived class constructor must be either an
+@@ -846,12 +848,13 @@ Value *ESTreeIRGen::genLegacyDerivedConstructorRet(
+   Builder.setInsertionBlock(loadCheckedThisBB);
+   auto *checkedThisVal = Builder.createThrowIfInst(
+       Builder.createLoadFrameInst(baseConstructorScope, checkedThis),
+-      Type::createEmpty());
++      Type::createEmpty(),
++      Builder.createIdentifier("this"));
+   Builder.createBranchInst(returnBB);
+ 
+   Builder.setInsertionBlock(throwInvalidRetBB);
+   Builder.createThrowTypeErrorInst(Builder.getLiteralString(
+-      "Derived constructors may only return an object or undefined."));
++      "Derived constructors may only return object or undefined"));
+ 
+   Builder.setInsertionBlock(returnBB);
+   return Builder.createPhiInst(
+diff --git a/lib/IRGen/ESTreeIRGen.cpp b/lib/IRGen/ESTreeIRGen.cpp
+index 47f78087..b6bd29ae 100644
+--- a/lib/IRGen/ESTreeIRGen.cpp
++++ b/lib/IRGen/ESTreeIRGen.cpp
+@@ -1369,7 +1369,7 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
+           }
+ 
+           auto *thr = Builder.createThrowIfInst(
+-              Builder.getLiteralEmpty(), Type::createEmpty());
++              Builder.getLiteralEmpty(), Type::createEmpty(), var->getName());
+           // Pretend that the instruction, which always throws, returns a
+           // value with the correct type.
+           thr->setType(Type::subtractTy(var->getType(), Type::createEmpty()));
+@@ -1382,7 +1382,9 @@ Instruction *ESTreeIRGen::emitLoad(Value *from, bool inhibitThrow) {
+         }
+       } else {
+         res = Builder.createThrowIfInst(
+-            Builder.createLoadFrameInst(RSI, var), Type::createEmpty());
++            Builder.createLoadFrameInst(RSI, var),
++            Type::createEmpty(),
++            var->getName());
+       }
+     } else {
+       res = Builder.createLoadFrameInst(RSI, var);
+@@ -1447,14 +1449,18 @@ ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
+             }
+ 
+             auto thr = Builder.createThrowIfInst(
+-                Builder.getLiteralEmpty(), Type::createEmpty());
++                Builder.getLiteralEmpty(),
++                Type::createEmpty(),
++                var->getName());
+             thr->setType(Type::createUndefined());
+             thr->updateSavedResultType();
+           }
+         } else {
+           // Must verify whether the variable is initialized.
+           Builder.createThrowIfInst(
+-              Builder.createLoadFrameInst(RSI, var), Type::createEmpty());
++              Builder.createLoadFrameInst(RSI, var),
++              Type::createEmpty(),
++              var->getName());
+         }
+       }
+       auto constness = var->getConstness();
+diff --git a/lib/VM/Interpreter-slowpaths.cpp b/lib/VM/Interpreter-slowpaths.cpp
+index db9dd10e..9e8566ce 100644
+--- a/lib/VM/Interpreter-slowpaths.cpp
++++ b/lib/VM/Interpreter-slowpaths.cpp
+@@ -1444,7 +1444,7 @@ ExecutionStatus doGetByIdSlowPath_RJS(
+   if (tryProp) {
+     NamedPropertyDescriptor lexicalDesc;
+     if (LLVM_UNLIKELY(runtime.findGlobalLexical(id, lexicalDesc))) {
+-      auto res = runtime.getGlobalLexical(id, lexicalDesc);
++      auto res = runtime.getGlobalLexical(id, lexicalDesc, curCodeBlock);
+       if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+         return ExecutionStatus::EXCEPTION;
+       O1REG(GetById) = *res;
+diff --git a/lib/VM/Interpreter.cpp b/lib/VM/Interpreter.cpp
+index 2b47ef8c..bcb4d311 100644
+--- a/lib/VM/Interpreter.cpp
++++ b/lib/VM/Interpreter.cpp
+@@ -1500,8 +1500,8 @@ tailCall:
+       CASE(ThrowIfEmpty) {
+         if (LLVM_UNLIKELY(O2REG(ThrowIfEmpty).isEmpty())) {
+           SLOW_DEBUG(dbgs() << "Throwing ReferenceError for empty variable");
+-          CAPTURE_IP(runtime.raiseReferenceError(
+-              "accessing an uninitialized variable"));
++          CAPTURE_IP(runtime.raiseUninitializedBindingError(
++              ID(ip->iThrowIfEmpty.op3)));
+           goto exception;
+         }
+         O1REG(ThrowIfEmpty) = O2REG(ThrowIfEmpty);
+@@ -1527,7 +1527,7 @@ tailCall:
+           SLOW_DEBUG(
+               dbgs() << "Throwing Error for already initialized subclass this");
+           CAPTURE_IP(runtime.raiseReferenceError(
+-              "Cannot call super constructor twice"));
++              "Super constructor may only be called once"));
+           goto exception;
+         }
+         ip = NEXTINST(ThrowIfThisInitialized);
+diff --git a/lib/VM/JSLib/HermesBuiltin.cpp b/lib/VM/JSLib/HermesBuiltin.cpp
+index 313b49f7..2a0ed501 100644
+--- a/lib/VM/JSLib/HermesBuiltin.cpp
++++ b/lib/VM/JSLib/HermesBuiltin.cpp
+@@ -217,7 +217,9 @@ CallResult<HermesValue> hermesBuiltinDeclareGlobals(void *, Runtime &runtime) {
+   if (runtime.declareGlobals(
+           args.dyncastArg<JSObject>(0),
+           args.dyncastArg<JSObject>(1),
+-          args.dyncastArg<JSObject>(2)) == ExecutionStatus::EXCEPTION)
++          args.dyncastArg<JSObject>(2),
++          runtime.getCurrentFrame().getSavedCodeBlock()) ==
++      ExecutionStatus::EXCEPTION)
+     return ExecutionStatus::EXCEPTION;
+   return HermesValue::encodeUndefinedValue();
+ }
+@@ -261,8 +263,10 @@ CallResult<HermesValue> hermesBuiltinLoadGlobal(void *, Runtime &runtime) {
+   if (LLVM_UNLIKELY(nameRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   NamedPropertyDescriptor desc;
+-  if (runtime.findGlobalLexical(**nameRes, desc))
+-    return runtime.getGlobalLexical(**nameRes, desc);
++  if (runtime.findGlobalLexical(**nameRes, desc)) {
++    return runtime.getGlobalLexical(
++        **nameRes, desc, runtime.getCurrentFrame().getSavedCodeBlock());
++  }
+   auto res = JSObject::getNamed_RJS(runtime.getGlobal(), runtime, **nameRes);
+   if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 6fc16121..d8328bf5 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -1207,6 +1207,12 @@ CallResult<HermesValue> Runtime::runBytecode(
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto runtimeModule = *runtimeModuleRes;
++  if (flags.evalCode) {
++    if (const CodeBlock *caller = getCurrentFrame().getCalleeCodeBlock()) {
++      runtimeModule->setLexicalScriptID(
++          caller->getRuntimeModule()->getLexicalScriptID());
++    }
++  }
+   auto globalCode = runtimeModule->getCodeBlockMayAllocate(globalFunctionIndex);
+ 
+ #ifdef HERMES_ENABLE_DEBUGGER
+@@ -1773,17 +1779,33 @@ bool Runtime::findGlobalLexical(
+       Handle<JSObject>::vmcast(&globalLexicalRecord), *this, name, desc);
+ }
+ 
++ExecutionStatus Runtime::raiseUninitializedBindingError(SymbolID name) {
++  StringView view = getIdentifierTable().getStringViewForDev(*this, name);
++  if (view.equals(llvh::ArrayRef<char>("this", 4))) {
++    return raiseReferenceError(
++        "Must call super constructor in derived class before accessing "
++        "'this' or returning from derived constructor");
++  }
++  return raiseReferenceError(
++      TwineChar16("Cannot access '") + view + "' before initialization");
++}
++
+ CallResult<HermesValue> Runtime::getGlobalLexical(
+     SymbolID name,
+-    const NamedPropertyDescriptor &desc) {
++    const NamedPropertyDescriptor &desc,
++    const CodeBlock *reader) {
+   HermesValue value = JSObject::getNamedSlotValueUnsafe(
+                           vmcast<JSObject>(globalLexicalRecord), *this, desc)
+                           .unboxToHV(*this);
+   if (LLVM_UNLIKELY(value.isEmpty())) {
++    auto &scripts = currentRealm_->globalLexicalScripts;
++    auto it = scripts.find(name);
++    if (reader && it != scripts.end() &&
++        it->second == reader->getRuntimeModule()->getLexicalScriptID())
++      return raiseUninitializedBindingError(name);
+     return raiseReferenceError(
+-        TwineChar16("Cannot access '") +
+-        getIdentifierTable().getStringViewForDev(*this, name) +
+-        "' before initialization");
++        TwineChar16(getIdentifierTable().getStringViewForDev(*this, name)) +
++        " is not defined");
+   }
+   return value;
+ }
+@@ -1797,10 +1819,7 @@ ExecutionStatus Runtime::putGlobalLexical(
+     if (LLVM_UNLIKELY(JSObject::getNamedSlotValueUnsafe(
+                           vmcast<JSObject>(globalLexicalRecord), *this, desc)
+                           .isEmpty())) {
+-      return raiseReferenceError(
+-          TwineChar16("Cannot access '") +
+-          getIdentifierTable().getStringViewForDev(*this, name) +
+-          "' before initialization");
++      return raiseUninitializedBindingError(name);
+     }
+     if (LLVM_UNLIKELY(!desc.flags.writable))
+       return raiseTypeError("Assignment to constant variable.");
+@@ -1814,7 +1833,8 @@ ExecutionStatus Runtime::putGlobalLexical(
+ ExecutionStatus Runtime::declareGlobals(
+     Handle<JSObject> lexicals,
+     Handle<JSObject> consts,
+-    Handle<JSObject> vars) {
++    Handle<JSObject> vars,
++    const CodeBlock *declarer) {
+   GCScope gcScope{*this};
+   Handle<JSObject> global = getGlobal();
+   Handle<JSObject> lists[] = {lexicals, consts, vars};
+@@ -1882,6 +1902,10 @@ ExecutionStatus Runtime::declareGlobals(
+           *this,
+           desc.slot,
+           SmallHermesValue::encodeEmptyValue());
++      if (declarer) {
++        currentRealm_->globalLexicalScripts[name] =
++            declarer->getRuntimeModule()->getLexicalScriptID();
++      }
+     }
+   }
+   if (shadows)
+diff --git a/lib/VM/RuntimeModule.cpp b/lib/VM/RuntimeModule.cpp
+index 7516d4e5..ec48752e 100644
+--- a/lib/VM/RuntimeModule.cpp
++++ b/lib/VM/RuntimeModule.cpp
+@@ -34,7 +34,8 @@ RuntimeModule::RuntimeModule(
+       flags_(flags),
+       realm_(runtime.getCurrentRealm()),
+       sourceURL_(sourceURL),
+-      scriptID_(scriptID) {
++      scriptID_(scriptID),
++      lexicalScriptID_(scriptID) {
+   assert(realm_ && "a runtime module needs a realm");
+   // Reserve add cache entry 0 as an "always miss" entry.
+   addCacheEntries_.emplace_back();
+diff --git a/lib/VM/StaticH.cpp b/lib/VM/StaticH.cpp
+index 58925958..8204f473 100644
+--- a/lib/VM/StaticH.cpp
++++ b/lib/VM/StaticH.cpp
+@@ -410,6 +410,13 @@ extern "C" void _sh_throw_empty(SHRuntime *shr) {
+   _sh_throw_current(shr);
+ }
+ 
++LLVM_ATTRIBUTE_NOINLINE
++extern "C" void _sh_throw_empty_named(SHRuntime *shr, SHSymbolID name) {
++  Runtime &runtime = getRuntime(shr);
++  (void)runtime.raiseUninitializedBindingError(SymbolID::unsafeCreate(name));
++  _sh_throw_current(shr);
++}
++
+ static SHLegacyValue doCall(Runtime &runtime, PinnedHermesValue *callTarget) {
+   if (vmisa<NativeJSFunction>(*callTarget)) {
+     return NativeJSFunction::_legacyCall(
+diff --git a/test/BCGen/HBC/es6/tdz-check.js b/test/BCGen/HBC/es6/tdz-check.js
+index 74db4f47..e1f71b40 100644
+--- a/test/BCGen/HBC/es6/tdz-check.js
++++ b/test/BCGen/HBC/es6/tdz-check.js
+@@ -18,7 +18,7 @@ function foo() {
+ // CHECK-NEXT:  Bytecode version number: {{.*}}
+ // CHECK-NEXT:  Source hash: {{.*}}
+ // CHECK-NEXT:  Function count: 2
+-// CHECK-NEXT:  String count: 2
++// CHECK-NEXT:  String count: 3
+ // CHECK-NEXT:  BigInt count: 0
+ // CHECK-NEXT:  String Kind Entry count: 2
+ // CHECK-NEXT:  RegExp count: 0
+@@ -37,6 +37,7 @@ function foo() {
+ // CHECK:Global String Table:
+ // CHECK-NEXT:s0[ASCII, 0..5]: global
+ // CHECK-NEXT:i1[ASCII, 6..8] #9290584E: foo
++// CHECK-NEXT:i2[ASCII, 9..9] #0001E7F9: x
+ 
+ // CHECK:Function<global>(1 params, 3 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:Offset in debug table: source 0x0000
+@@ -56,7 +57,7 @@ function foo() {
+ // CHECK-NEXT:    LoadConstEmpty    r2
+ // CHECK-NEXT:    StoreToEnvironment r1, 0, r2
+ // CHECK-NEXT:    LoadConstEmpty    r1
+-// CHECK-NEXT:    ThrowIfEmpty      r1, r1
++// CHECK-NEXT:    ThrowIfEmpty      r1, r1, "x"
+ // CHECK-NEXT:    Ret               r1
+ 
+ // CHECK:Debug filename table:
+diff --git a/test/BCGen/SH/tdz-unionnarrow.js b/test/BCGen/SH/tdz-unionnarrow.js
+index 31eed6e6..d4c183ff 100644
+--- a/test/BCGen/SH/tdz-unionnarrow.js
++++ b/test/BCGen/SH/tdz-unionnarrow.js
+@@ -35,7 +35,7 @@ function f2() {
+ // CHKIR-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHKIR-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
+ // CHKIR-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.x]: any|empty
+-// CHKIR-NEXT:  %3 = ThrowIfInst (:any) empty: empty, type(empty)
++// CHKIR-NEXT:  %3 = ThrowIfInst (:any) empty: empty, type(empty), "x": string
+ // CHKIR-NEXT:  %4 = UnionNarrowTrustedInst (:any) empty: empty
+ // CHKIR-NEXT:  %5 = BinaryAddInst (:any) %4: any, 1: number
+ // CHKIR-NEXT:       ReturnInst %5: any
+@@ -61,7 +61,7 @@ function f2() {
+ // CHKIR-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
+ // CHKIR-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
+ // CHKIR-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+-// CHKIR-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHKIR-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "x": string
+ // CHKIR-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS2.x]: any|empty
+ // CHKIR-NEXT:  %5 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+ // CHKIR-NEXT:  %6 = UnionNarrowTrustedInst (:any) %5: any|empty
+@@ -78,7 +78,7 @@ function f2() {
+ // CHKLIR-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHKLIR-NEXT:  %2 = CreateScopeInst (:environment) %VS1: any, %1: environment
+ // CHKLIR-NEXT:       StoreFrameInst %2: environment, %0: empty, [%VS1.x]: empty
+-// CHKLIR-NEXT:  %4 = ThrowIfInst (:any) %0: empty, type(empty)
++// CHKLIR-NEXT:  %4 = ThrowIfInst (:any) %0: empty, type(empty), "x": string
+ // CHKLIR-NEXT:  %5 = LIRLoadConstInst (:number) 1: number
+ // CHKLIR-NEXT:  %6 = UnionNarrowTrustedInst (:any) %0: empty
+ // CHKLIR-NEXT:  %7 = BinaryAddInst (:string|number) %6: any, %5: number
+@@ -104,7 +104,7 @@ function f2() {
+ // CHKLIR-NEXT:%BB0:
+ // CHKLIR-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
+ // CHKLIR-NEXT:  %1 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS2.x]: empty|undefined|number
+-// CHKLIR-NEXT:  %2 = ThrowIfInst (:undefined|number) %1: empty|undefined|number, type(empty)
++// CHKLIR-NEXT:  %2 = ThrowIfInst (:undefined|number) %1: empty|undefined|number, type(empty), "x": string
+ // CHKLIR-NEXT:  %3 = LIRLoadConstInst (:number) 10: number
+ // CHKLIR-NEXT:       StoreFrameInst %0: environment, %3: number, [%VS2.x]: empty|undefined|number
+ // CHKLIR-NEXT:  %5 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS2.x]: empty|undefined|number
+diff --git a/test/IRGen/es6/disable-tdz.js b/test/IRGen/es6/disable-tdz.js
+index c7d70c5b..f4502087 100644
+--- a/test/IRGen/es6/disable-tdz.js
++++ b/test/IRGen/es6/disable-tdz.js
+@@ -46,8 +46,8 @@ function check1() {
+ // CHECK-NEXT:  %4 = CreateFunctionInst (:object) %1: environment, %VS1: any, %inner(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %4: object, [%VS1.inner]: any
+ // CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "glob": string
+-// CHECK-NEXT:  %7 = ThrowIfInst (:any) empty: empty, type(empty)
+-// CHECK-NEXT:  %8 = ThrowIfInst (:any) empty: empty, type(empty)
++// CHECK-NEXT:  %7 = ThrowIfInst (:any) empty: empty, type(empty), "x": string
++// CHECK-NEXT:  %8 = ThrowIfInst (:any) empty: empty, type(empty), "y": string
+ // CHECK-NEXT:  %9 = BinaryAddInst (:any) %7: any, %8: any
+ // CHECK-NEXT:        ReturnInst %9: any
+ // CHECK-NEXT:function_end
+@@ -59,13 +59,13 @@ function check1() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS2: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS1.x]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "x": string
+ // CHECK-NEXT:  %4 = UnaryIncInst (:number|bigint) %3: any
+ // CHECK-NEXT:  %5 = LoadFrameInst (:any|empty) %0: environment, [%VS1.x]: any|empty
+-// CHECK-NEXT:  %6 = ThrowIfInst (:any) %5: any|empty, type(empty)
++// CHECK-NEXT:  %6 = ThrowIfInst (:any) %5: any|empty, type(empty), "x": string
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %4: number|bigint, [%VS1.x]: any|empty
+ // CHECK-NEXT:  %8 = LoadFrameInst (:any|empty) %0: environment, [%VS1.y]: any|empty
+-// CHECK-NEXT:  %9 = ThrowIfInst (:any) %8: any|empty, type(empty)
++// CHECK-NEXT:  %9 = ThrowIfInst (:any) %8: any|empty, type(empty), "y": string
+ // CHECK-NEXT:        ReturnInst %9: any
+ // CHECK-NEXT:function_end
+ 
+diff --git a/test/IRGen/es6/for-let-tdz.js b/test/IRGen/es6/for-let-tdz.js
+index 7f295a32..3640adf3 100644
+--- a/test/IRGen/es6/for-let-tdz.js
++++ b/test/IRGen/es6/for-let-tdz.js
+@@ -495,7 +495,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS13: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS2.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -506,7 +506,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS14: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS2.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -517,7 +517,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS2: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS15: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS2.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -528,7 +528,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS4: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS16: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS4.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -539,7 +539,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS4: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS17: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS4.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -550,7 +550,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS6: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS18: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS6.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -561,7 +561,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS6: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS19: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS6.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -572,7 +572,7 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS8: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS20: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS8.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+ 
+@@ -583,6 +583,6 @@ function foo_var() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS11: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS21: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS11.i]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "i": string
+ // CHECK-NEXT:       ReturnInst %3: any
+ // CHECK-NEXT:function_end
+diff --git a/test/IRGen/es6/tdz-check.js b/test/IRGen/es6/tdz-check.js
+index 2272929c..9a65fd8c 100644
+--- a/test/IRGen/es6/tdz-check.js
++++ b/test/IRGen/es6/tdz-check.js
+@@ -70,8 +70,8 @@ function check4() {
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS1: any, %0: environment
+ // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.x]: any|empty
+ // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS1.y]: any|empty
+-// CHECK-NEXT:  %4 = ThrowIfInst (:any) empty: empty, type(empty)
+-// CHECK-NEXT:  %5 = ThrowIfInst (:any) empty: empty, type(empty)
++// CHECK-NEXT:  %4 = ThrowIfInst (:any) empty: empty, type(empty), "x": string
++// CHECK-NEXT:  %5 = ThrowIfInst (:any) empty: empty, type(empty), "y": string
+ // CHECK-NEXT:  %6 = BinaryAddInst (:any) %4: any, %5: any
+ // CHECK-NEXT:       ReturnInst %6: any
+ // CHECK-NEXT:function_end
+@@ -86,7 +86,7 @@ function check4() {
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.p]: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.b]: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS2.a]: any|empty
+-// CHECK-NEXT:  %6 = ThrowIfInst (:any) empty: empty, type(empty)
++// CHECK-NEXT:  %6 = ThrowIfInst (:any) empty: empty, type(empty), "a": string
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %6: any, [%VS2.b]: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS2.a]: any|empty
+ // CHECK-NEXT:  %9 = LoadFrameInst (:any|empty) %1: environment, [%VS2.a]: any|empty
+@@ -120,7 +120,7 @@ function check4() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS4: any, %0: environment
+ // CHECK-NEXT:       StoreFrameInst %1: environment, empty: empty, [%VS4.x]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:undefined) empty: empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:undefined) empty: empty, type(empty), "x": string
+ // CHECK-NEXT:       StoreFrameInst %1: environment, 10: number, [%VS4.x]: any|empty
+ // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS4.x]: any|empty
+ // CHECK-NEXT:  %6 = LoadFrameInst (:any|empty) %1: environment, [%VS4.x]: any|empty
+@@ -135,7 +135,7 @@ function check4() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS3: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS5: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS3.x]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "x": string
+ // CHECK-NEXT:  %4 = BinaryAddInst (:any) %3: any, 1: number
+ // CHECK-NEXT:       ReturnInst %4: any
+ // CHECK-NEXT:function_end
+diff --git a/test/IRGen/flow/class-field-idz.js b/test/IRGen/flow/class-field-idz.js
+index 98cc9ea2..8c3cd1b9 100644
+--- a/test/IRGen/flow/class-field-idz.js
++++ b/test/IRGen/flow/class-field-idz.js
+@@ -90,11 +90,11 @@ return C;
+ // CHECK-NEXT:  %11 = CallInst (:any) %9: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %10: undefined|object
+ // CHECK-NEXT:  %12 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+ // CHECK-NEXT:  %13 = PrLoadInst (:uninit|object) %0: object, 3: number, "p4": string
+-// CHECK-NEXT:  %14 = ThrowIfInst (:object) %13: uninit|object, type(uninit)
++// CHECK-NEXT:  %14 = ThrowIfInst (:object) %13: uninit|object, type(uninit), "p4": string
+ // CHECK-NEXT:  %15 = CallInst (:any) %12: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %14: object
+ // CHECK-NEXT:  %16 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+ // CHECK-NEXT:  %17 = PrLoadInst (:uninit|object) %0: object, 4: number, "p5": string
+-// CHECK-NEXT:  %18 = ThrowIfInst (:object) %17: uninit|object, type(uninit)
++// CHECK-NEXT:  %18 = ThrowIfInst (:object) %17: uninit|object, type(uninit), "p5": string
+ // CHECK-NEXT:  %19 = CallInst (:any) %16: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %18: object
+ // CHECK-NEXT:        ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/es6/tdz-dedup.js b/test/Optimizer/es6/tdz-dedup.js
+index aa2b48cd..8b55b3f9 100644
+--- a/test/Optimizer/es6/tdz-dedup.js
++++ b/test/Optimizer/es6/tdz-dedup.js
+@@ -86,13 +86,13 @@ function check_after_check() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
+ // CHECK-NEXT:  %2 = LoadFrameInst (:any|empty) %0: environment, [%VS1.x]: any|empty
+-// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:any) %2: any|empty, type(empty), "x": string
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS1.x]: any|empty
+ // CHECK-NEXT:  %5 = LoadFrameInst (:any) %0: environment, [%VS1.p]: any
+ // CHECK-NEXT:       CondBranchInst %5: any, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = LoadFrameInst (:any|empty) %0: environment, [%VS1.x]: any|empty
+-// CHECK-NEXT:  %8 = ThrowIfInst (:any) %7: any|empty, type(empty)
++// CHECK-NEXT:  %8 = ThrowIfInst (:any) %7: any|empty, type(empty), "x": string
+ // CHECK-NEXT:       ReturnInst %8: any
+ // CHECK-NEXT:%BB2:
+ // CHECK-NEXT:        BranchInst %BB3
+@@ -109,26 +109,26 @@ function check_after_check() {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %p: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.p]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+-// CHECK-NEXT:  %5 = ThrowIfInst (:any) %4: any|empty, type(empty)
++// CHECK-NEXT:  %5 = ThrowIfInst (:any) %4: any|empty, type(empty), "x": string
+ // CHECK-NEXT:  %6 = UnaryIncInst (:number|bigint) %5: any
+ // CHECK-NEXT:  %7 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+-// CHECK-NEXT:  %8 = ThrowIfInst (:any) %7: any|empty, type(empty)
++// CHECK-NEXT:  %8 = ThrowIfInst (:any) %7: any|empty, type(empty), "x": string
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %6: number|bigint, [%VS2.x]: any|empty
+ // CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS4.p]: any
+ // CHECK-NEXT:        CondBranchInst %10: any, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %12 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+-// CHECK-NEXT:  %13 = ThrowIfInst (:any) %12: any|empty, type(empty)
++// CHECK-NEXT:  %13 = ThrowIfInst (:any) %12: any|empty, type(empty), "x": string
+ // CHECK-NEXT:  %14 = UnaryIncInst (:number|bigint) %13: any
+ // CHECK-NEXT:  %15 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+-// CHECK-NEXT:  %16 = ThrowIfInst (:any) %15: any|empty, type(empty)
++// CHECK-NEXT:  %16 = ThrowIfInst (:any) %15: any|empty, type(empty), "x": string
+ // CHECK-NEXT:        StoreFrameInst %0: environment, %14: number|bigint, [%VS2.x]: any|empty
+ // CHECK-NEXT:        BranchInst %BB3
+ // CHECK-NEXT:%BB2:
+ // CHECK-NEXT:        BranchInst %BB3
+ // CHECK-NEXT:%BB3:
+ // CHECK-NEXT:  %20 = LoadFrameInst (:any|empty) %0: environment, [%VS2.x]: any|empty
+-// CHECK-NEXT:  %21 = ThrowIfInst (:any) %20: any|empty, type(empty)
++// CHECK-NEXT:  %21 = ThrowIfInst (:any) %20: any|empty, type(empty), "x": string
+ // CHECK-NEXT:        ReturnInst %21: any
+ // CHECK-NEXT:function_end
+ 
+@@ -186,7 +186,7 @@ function check_after_check() {
+ // CHKOPT-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHKOPT-NEXT:  %1 = CreateScopeInst (:environment) %VS3: any, %0: environment
+ // CHKOPT-NEXT:  %2 = LoadFrameInst (:empty|undefined|number) %0: environment, [%VS1.x]: empty|undefined|number
+-// CHKOPT-NEXT:  %3 = ThrowIfInst (:undefined|number) %2: empty|undefined|number, type(empty)
++// CHKOPT-NEXT:  %3 = ThrowIfInst (:undefined|number) %2: empty|undefined|number, type(empty), "x": string
+ // CHKOPT-NEXT:       StoreFrameInst %0: environment, 10: number, [%VS1.x]: empty|undefined|number
+ // CHKOPT-NEXT:  %5 = LoadFrameInst (:any) %0: environment, [%VS1.p]: any
+ // CHKOPT-NEXT:       CondBranchInst %5: any, %BB1, %BB2
+@@ -209,7 +209,7 @@ function check_after_check() {
+ // CHKOPT-NEXT:  %2 = LoadParamInst (:any) %p: any
+ // CHKOPT-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.p]: any
+ // CHKOPT-NEXT:  %4 = LoadFrameInst (:empty|number) %0: environment, [%VS2.x]: empty|number
+-// CHKOPT-NEXT:  %5 = ThrowIfInst (:number) %4: empty|number, type(empty)
++// CHKOPT-NEXT:  %5 = ThrowIfInst (:number) %4: empty|number, type(empty), "x": string
+ // CHKOPT-NEXT:  %6 = UnaryIncInst (:number) %5: number
+ // CHKOPT-NEXT:       StoreFrameInst %0: environment, %6: number, [%VS2.x]: empty|number
+ // CHKOPT-NEXT:  %8 = LoadFrameInst (:any) %1: environment, [%VS4.p]: any
+diff --git a/test/Optimizer/inline-tdz-capture.js b/test/Optimizer/inline-tdz-capture.js
+index a1b405c9..6edb3394 100644
+--- a/test/Optimizer/inline-tdz-capture.js
++++ b/test/Optimizer/inline-tdz-capture.js
+@@ -40,7 +40,7 @@
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadFrameInst (:empty|object) %0: environment, [%VS0.x]: empty|object
+-// CHECK-NEXT:  %2 = ThrowIfInst (:object) %1: empty|object, type(empty)
++// CHECK-NEXT:  %2 = ThrowIfInst (:object) %1: empty|object, type(empty), "x": string
+ // CHECK-NEXT:       ReturnInst 42: number
+ // CHECK-NEXT:function_end
+ 
+diff --git a/test/Optimizer/store_elimination_across_throw.js b/test/Optimizer/store_elimination_across_throw.js
+index 33543e8c..05f12e31 100644
+--- a/test/Optimizer/store_elimination_across_throw.js
++++ b/test/Optimizer/store_elimination_across_throw.js
+@@ -60,7 +60,7 @@
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.x]: undefined|number
+ // CHECK-NEXT:  %2 = LoadFrameInst (:empty|undefined) %0: environment, [%VS0.tdz]: empty|undefined
+-// CHECK-NEXT:  %3 = ThrowIfInst (:undefined) %2: empty|undefined, type(empty)
++// CHECK-NEXT:  %3 = ThrowIfInst (:undefined) %2: empty|undefined, type(empty), "tdz": string
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 1: number, [%VS0.x]: undefined|number
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/throw-if-empty-always.js b/test/Optimizer/throw-if-empty-always.js
+index 7df4a50b..b3d9defe 100644
+--- a/test/Optimizer/throw-if-empty-always.js
++++ b/test/Optimizer/throw-if-empty-always.js
+@@ -16,7 +16,7 @@ let x;
+ 
+ // CHECK:function global(): string|number
+ // CHECK-NEXT:%BB0:
+-// CHECK-NEXT:  %0 = ThrowIfInst (:any) empty: empty, type(empty)
++// CHECK-NEXT:  %0 = ThrowIfInst (:any) empty: empty, type(empty), "x": string
+ // CHECK-NEXT:  %1 = BinaryAddInst (:string|number) %0: any, 1: number
+ // CHECK-NEXT:       ReturnInst %1: string|number
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/uninit-prop-access-opt.js b/test/Optimizer/uninit-prop-access-opt.js
+index 7377d68c..5d87cd14 100644
+--- a/test/Optimizer/uninit-prop-access-opt.js
++++ b/test/Optimizer/uninit-prop-access-opt.js
+@@ -78,9 +78,9 @@ print(f());
+ // CHECK-NEXT:  %4 = AllocTypedObjectInst (:object) %3: object, "o": string, uninit: uninit, "y": string, 0: number
+ // CHECK-NEXT:  %5 = CallInst (:undefined) %2: object, %Foo(): functionCode, true: boolean, %0: environment, %2: object, %4: object
+ // CHECK-NEXT:  %6 = PrLoadInst (:uninit|object) %4: object, 0: number, "o": string
+-// CHECK-NEXT:  %7 = ThrowIfInst (:object) %6: uninit|object, type(uninit)
++// CHECK-NEXT:  %7 = ThrowIfInst (:object) %6: uninit|object, type(uninit), "o": string
+ // CHECK-NEXT:  %8 = PrLoadInst (:uninit|object) %4: object, 0: number, "o": string
+-// CHECK-NEXT:  %9 = ThrowIfInst (:object) %8: uninit|object, type(uninit)
++// CHECK-NEXT:  %9 = ThrowIfInst (:object) %8: uninit|object, type(uninit), "o": string
+ // CHECK-NEXT:        ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+@@ -96,7 +96,7 @@ print(f());
+ // CHECK-NEXT:  %0 = LoadParamInst (:object) %<this>: object
+ // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %2 = PrLoadInst (:uninit|object) %0: object, 0: number, "o": string
+-// CHECK-NEXT:  %3 = ThrowIfInst (:object) %2: uninit|object, type(uninit)
++// CHECK-NEXT:  %3 = ThrowIfInst (:object) %2: uninit|object, type(uninit), "o": string
+ // CHECK-NEXT:  %4 = PrLoadInst (:number) %3: object, 0: number, "i": string
+ // CHECK-NEXT:       PrStoreInst %4: number, %0: object, 1: number, "y": string, true: boolean
+ // CHECK-NEXT:  %6 = LoadFrameInst (:object) %1: environment, [%VS0.O]: object
+diff --git a/test/debugger/exec-classes.js b/test/debugger/exec-classes.js
+index e5e74c78..102798a1 100644
+--- a/test/debugger/exec-classes.js
++++ b/test/debugger/exec-classes.js
+@@ -84,7 +84,7 @@ try {
+ }
+ 
+ // CHECK-NEXT: Break on 'debugger' statement in D: {{.*}}:50:5
+-// CHECK-NEXT: Exception: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: Exception: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ // CHECK: Continuing execution
+ // CHECK-NEXT: C::C
+ // CHECK-NEXT: Break on 'debugger' statement in D: {{.*}}:53:5
+@@ -92,7 +92,7 @@ try {
+ // CHECK-NEXT: 20
+ // CHECK-NEXT: Continuing execution
+ // CHECK-NEXT: Break on 'debugger' statement in arr2: {{.*}}:62:26
+-// CHECK-NEXT: Exception: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: Exception: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+ // CHECK: Continuing execution
+ // CHECK-NEXT: C::C
+ // CHECK-NEXT: Break on 'debugger' statement in arr2: {{.*}}:62:26
+@@ -103,7 +103,7 @@ try {
+ // CHECK-NEXT: C::C
+ // CHECK-NEXT: { p1: 50 }
+ // CHECK-NEXT: C::C
+-// CHECK-NEXT: Exception: ReferenceError: Cannot call super constructor twice
++// CHECK-NEXT: Exception: ReferenceError: Super constructor may only be called once
+ // CHECK: Continuing execution
+ // CHECK-NEXT: C::C
+-// CHECK-NEXT: ReferenceError: Cannot call super constructor twice
++// CHECK-NEXT: ReferenceError: Super constructor may only be called once
+diff --git a/test/hermes/class-constructors.js b/test/hermes/class-constructors.js
+index d1123d3d..00d46591 100644
+--- a/test/hermes/class-constructors.js
++++ b/test/hermes/class-constructors.js
+@@ -87,7 +87,7 @@ class A {
+   let instance = new B(1, 2);
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+   }
+ })();
+ 
+@@ -103,7 +103,7 @@ class A {
+     new B();
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: Cannot call super constructor twice
++// CHECK-NEXT: ReferenceError: Super constructor may only be called once
+   }
+ })();
+ 
+@@ -131,7 +131,7 @@ class A {
+ // CHECK-NEXT: Base returning 2
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: Cannot call super constructor twice
++// CHECK-NEXT: ReferenceError: Super constructor may only be called once
+   }
+ })();
+ 
+@@ -171,7 +171,7 @@ class A {
+     new B();
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+   }
+ })();
+ 
+@@ -201,7 +201,7 @@ class A {
+   }
+   try {
+     new B(1);
+-// CHECK-NEXT: TypeError: Derived constructors may only return an object or undefined.
++// CHECK-NEXT: TypeError: Derived constructors may only return object or undefined
+   } catch (e) {
+     print(e);
+   }
+@@ -213,7 +213,7 @@ class A {
+   }
+   try {
+     new C(1);
+-// CHECK-NEXT: TypeError: Derived constructors may only return an object or undefined.
++// CHECK-NEXT: TypeError: Derived constructors may only return object or undefined
+   } catch (e) {
+     print(e);
+   }
+@@ -262,7 +262,7 @@ class A {
+     let instance = new B(1, 2);
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+   }
+   class C extends A {
+     constructor(a) {
+@@ -273,7 +273,7 @@ class A {
+     let instance = new C(1, 2);
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+   }
+ })();
+ 
+diff --git a/test/hermes/class-methods.js b/test/hermes/class-methods.js
+index 5e07b011..0dc3e306 100644
+--- a/test/hermes/class-methods.js
++++ b/test/hermes/class-methods.js
+@@ -118,7 +118,7 @@ print('class methods');
+     let inst1 = new C2();
+   } catch (e) {
+     print(e);
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
+   }
+ })();
+ 
+diff --git a/test/hermes/for-await-of-tdz.js b/test/hermes/for-await-of-tdz.js
+index de7e505c..a06749b1 100644
+--- a/test/hermes/for-await-of-tdz.js
++++ b/test/hermes/for-await-of-tdz.js
+@@ -19,4 +19,4 @@ for await (let [y, z = ()=>y] of [[x = ()=>y,]]) {
+ 
+ // CHECK:      function x() { [bytecode] }
+ // CHECK-NEXT: function x() { [bytecode] }
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Cannot access 'y' before initialization
+diff --git a/test/hermes/for-in-tdz.js b/test/hermes/for-in-tdz.js
+index 265f5861..43fc6cbf 100644
+--- a/test/hermes/for-in-tdz.js
++++ b/test/hermes/for-in-tdz.js
+@@ -19,4 +19,4 @@ for (let [y, z = ()=>y] in [x = ()=>y]) {
+ 
+ // CHECK: 0
+ // CHECK-NEXT: 0
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Cannot access 'y' before initialization
+diff --git a/test/hermes/for-of-tdz.js b/test/hermes/for-of-tdz.js
+index d883fa40..1182b7ca 100644
+--- a/test/hermes/for-of-tdz.js
++++ b/test/hermes/for-of-tdz.js
+@@ -19,4 +19,4 @@ for (let [y, z = ()=>y] of [[x = ()=>y,]]) {
+ 
+ // CHECK:      function x() { [bytecode] }
+ // CHECK-NEXT: function x() { [bytecode] }
+-// CHECK-NEXT: ReferenceError: accessing an uninitialized variable
++// CHECK-NEXT: ReferenceError: Cannot access 'y' before initialization
+diff --git a/test/hermes/global-lexical-scope.js b/test/hermes/global-lexical-scope.js
+index 50ba519b..80fbf41f 100644
+--- a/test/hermes/global-lexical-scope.js
++++ b/test/hermes/global-lexical-scope.js
+@@ -42,7 +42,7 @@ print(out.join("\n"));
+ // CHECK-NEXT: varThenLet!SyntaxError:Identifier 'v' has already been declared
+ // CHECK-NEXT: atomic=undefined
+ // CHECK-NEXT: tdz!ReferenceError:Cannot access 'late' before initialization
+-// CHECK-NEXT: tdzAfterThrow!ReferenceError:Cannot access 'dead' before initialization
++// CHECK-NEXT: tdzAfterThrow!ReferenceError:dead is not defined
+ // CHECK-NEXT: assignConst!TypeError:Assignment to constant variable.
+ // CHECK-NEXT: assignLet=7
+ // CHECK-NEXT: sloppyNew=4
+diff --git a/test/hermes/tdz-check.js b/test/hermes/tdz-check.js
+index 94155345..0bf3b8e8 100644
+--- a/test/hermes/tdz-check.js
++++ b/test/hermes/tdz-check.js
+@@ -25,13 +25,13 @@ test(() => {
+     print(a);
+     let a = 10;
+ });
+-//CHECK-NEXT: caught ReferenceError: accessing an uninitialized variable
++//CHECK-NEXT: caught ReferenceError: Cannot access 'a' before initialization
+ 
+ test(() => {
+     a = 10;
+     let a;
+ });
+-//CHECK-NEXT: caught ReferenceError: accessing an uninitialized variable
++//CHECK-NEXT: caught ReferenceError: Cannot access 'a' before initialization
+ 
+ test((p1) => {
+     if (p1)
+@@ -46,9 +46,9 @@ test(() => {
+     function init(p1) { return p1 ? 10 : x; }
+     return x;
+ });
+-//CHECK-NEXT: caught ReferenceError: accessing an uninitialized variable
++//CHECK-NEXT: caught ReferenceError: Cannot access 'x' before initialization
+ 
+ test(() => {
+     const foo = print(foo, typeof foo)
+ });
+-//CHECK-NEXT: caught ReferenceError: accessing an uninitialized variable
++//CHECK-NEXT: caught ReferenceError: Cannot access 'foo' before initialization
+diff --git a/test/hermes/tdz-messages.js b/test/hermes/tdz-messages.js
+new file mode 100644
+index 00000000..c6f504d3
+--- /dev/null
++++ b/test/hermes/tdz-messages.js
+@@ -0,0 +1,87 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 -Xes6-block-scoping -Xenable-tdz -Xglobal-lexical-scope %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 -Xes6-block-scoping -Xenable-tdz -Xglobal-lexical-scope %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -lazy -test262 -Xes6-block-scoping -Xenable-tdz -Xglobal-lexical-scope %s | %FileCheck --match-full-lines %s
++
++// A ReferenceError for the temporal dead zone names the binding. A read of a
++// global lexical binding from another script than the one that declares it
++// says that the binding is not defined, as in V8.
++
++var results = [];
++function check(label, f) {
++  try {
++    f();
++    results.push(label + " ok");
++  } catch (e) {
++    results.push(label + " " + e.constructor.name + ": " + e.message);
++  }
++}
++
++check("closure read", () => {
++  const read = () => early;
++  read();
++  const early = 1;
++});
++check("closure write", () => {
++  const write = () => {
++    early = 2;
++  };
++  write();
++  let early = 1;
++});
++class Base {}
++check("this before super", () => {
++  new (class extends Base {
++    constructor() {
++      this.x = 1;
++      super();
++    }
++  })();
++});
++check("no super", () => {
++  new (class extends Base {
++    constructor() {}
++  })();
++});
++
++$262.evalScript(
++  "function readLater() { return later; }" +
++    "function writeLater() { later = 2; }" +
++    "function readBroken() { return broken; }",
++);
++$262.evalScript(
++  'check("other script read", readLater);' +
++    'check("other script write", writeLater);' +
++    'check("same script read", () => later);' +
++    "check(\"direct eval\", () => eval('later'));" +
++    "check(\"indirect eval\", () => (0, eval)('later'));" +
++    "check(\"Function\", () => Function('return later')());" +
++    "let later = 1;",
++);
++try {
++  $262.evalScript("let broken = (() => { throw new Error('init'); })();");
++} catch (e) {}
++check("broken from function", readBroken);
++check("broken from script", () => $262.evalScript("broken"));
++check("broken write", () => $262.evalScript("broken = 1"));
++print(results.join("\n"));
++
++// CHECK: closure read ReferenceError: Cannot access 'early' before initialization
++// CHECK-NEXT: closure write ReferenceError: Cannot access 'early' before initialization
++// CHECK-NEXT: this before super ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
++// CHECK-NEXT: no super ReferenceError: Must call super constructor in derived class before accessing 'this' or returning from derived constructor
++// CHECK-NEXT: other script read ReferenceError: later is not defined
++// CHECK-NEXT: other script write ReferenceError: Cannot access 'later' before initialization
++// CHECK-NEXT: same script read ReferenceError: Cannot access 'later' before initialization
++// CHECK-NEXT: direct eval ReferenceError: Cannot access 'later' before initialization
++// CHECK-NEXT: indirect eval ReferenceError: later is not defined
++// CHECK-NEXT: Function ReferenceError: later is not defined
++// CHECK-NEXT: broken from function ReferenceError: broken is not defined
++// CHECK-NEXT: broken from script ReferenceError: broken is not defined
++// CHECK-NEXT: broken write ReferenceError: Cannot access 'broken' before initialization
+diff --git a/test/shermes/const-check.js b/test/shermes/const-check.js
+index 1c0a21f6..163f325f 100644
+--- a/test/shermes/const-check.js
++++ b/test/shermes/const-check.js
+@@ -12,7 +12,7 @@
+        try { x = 10 } catch (e) { print(e); }
+    }
+    fn();
+-   // CHECK: ReferenceError: accessing an uninitialized variable
++   // CHECK: ReferenceError: Cannot access 'x' before initialization
+    const x = 1;
+    fn();
+    // CHECK-NEXT: TypeError: assignment to constant variable 'x'
+diff --git a/test/shermes/default-args-tdz.js b/test/shermes/default-args-tdz.js
+index a154c10b..90a1fee4 100644
+--- a/test/shermes/default-args-tdz.js
++++ b/test/shermes/default-args-tdz.js
+@@ -15,4 +15,4 @@ try {
+ } catch (e) {
+     print(e)
+ }
+-//CHECK: ReferenceError: accessing an uninitialized variable
++//CHECK: ReferenceError: Cannot access 'b' before initialization
+-- 
+2.56.0
+

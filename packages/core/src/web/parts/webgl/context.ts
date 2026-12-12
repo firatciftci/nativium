@@ -1,3 +1,4 @@
+import { sourcePixels } from "#web/image-source";
 import type { GLNative } from "./native.ts";
 import type { GLObject, ObjectKind } from "./objects.ts";
 import { EXTENSIONS, SIGNATURES1, SIGNATURES2, WEBGL1, WEBGL2 } from "./idl.ts";
@@ -739,71 +740,6 @@ function boundBuffer(s: State, target: number): Binding {
   return s.buffers.get(target) ?? null;
 }
 
-function sourceSize(value: object): { width: number; height: number } {
-  for (const [width, height] of [
-    ["naturalWidth", "naturalHeight"],
-    ["videoWidth", "videoHeight"],
-    ["displayWidth", "displayHeight"],
-    ["width", "height"],
-  ] as const) {
-    const w: unknown = Reflect.get(value, width);
-    const h: unknown = Reflect.get(value, height);
-    if (typeof w === "number" && typeof h === "number")
-      return { width: w, height: h };
-  }
-  return { width: 0, height: 0 };
-}
-
-function sourcePixels(
-  s: State,
-  value: unknown,
-  method: string,
-): {
-  pixels: Uint8ClampedArray<ArrayBuffer>;
-  width: number;
-  height: number;
-} | null {
-  const ImageDataType: unknown = Reflect.get(globalThis, "ImageData");
-  if (typeof ImageDataType === "function" && value instanceof ImageDataType) {
-    const data: unknown = Reflect.get(value, "data");
-    const { width, height } = sourceSize(value);
-    if (data instanceof Uint8ClampedArray)
-      return { pixels: new Uint8ClampedArray(data), width, height };
-  }
-  if (typeof value !== "object" || value === null)
-    throw new TypeError(
-      `Failed to execute '${method}' on '${s.iface}': The provided value is not of type '(ImageBitmap or ImageData or HTMLImageElement or HTMLCanvasElement or HTMLVideoElement or OffscreenCanvas or VideoFrame)'.`,
-    );
-  const { width, height } = sourceSize(value);
-  if (width === 0 || height === 0)
-    return { pixels: new Uint8ClampedArray(0), width: 0, height: 0 };
-  const Offscreen: unknown = Reflect.get(globalThis, "OffscreenCanvas");
-  if (typeof Offscreen !== "function") return null;
-  const canvas: unknown = Reflect.construct(Offscreen, [width, height]);
-  const context: unknown = Reflect.apply(
-    Reflect.get(canvas as object, "getContext") as (type: string) => unknown,
-    canvas,
-    ["2d"],
-  );
-  if (typeof context !== "object" || context === null) return null;
-  Reflect.apply(
-    Reflect.get(context, "drawImage") as (...args: Array<unknown>) => void,
-    context,
-    [value, 0, 0],
-  );
-  const image: unknown = Reflect.apply(
-    Reflect.get(context, "getImageData") as (...args: Array<number>) => unknown,
-    context,
-    [0, 0, width, height],
-  );
-  const data: unknown =
-    typeof image === "object" && image !== null
-      ? Reflect.get(image, "data")
-      : null;
-  if (!(data instanceof Uint8ClampedArray)) return null;
-  return { pixels: new Uint8ClampedArray(data), width, height };
-}
-
 function uploadSource(
   s: State,
   method: string,
@@ -812,7 +748,10 @@ function uploadSource(
   type: number,
   upload: (width: number, height: number, data: ArrayBufferView) => void,
 ): void {
-  const source = sourcePixels(s, value, method);
+  const source = sourcePixels(
+    value,
+    `Failed to execute '${method}' on '${s.iface}': `,
+  );
   if (source == null) return;
   const { pixels, width, height } = source;
   if (s.premultiply) premultiply(pixels);
@@ -944,6 +883,16 @@ function isTexImageSource(value: unknown): boolean {
   );
 }
 
+const FLOAT_RGB = new WeakSet<State>();
+
+function floatInternalFormat(s: State, internal: number, type: number): number {
+  if (type !== C.FLOAT || !s.extensions.has("WEBGL_color_buffer_float"))
+    return internal;
+  if (internal === C.RGBA) return 0x88_14;
+  if (internal === C.RGB && FLOAT_RGB.has(s)) return 0x88_15;
+  return internal;
+}
+
 function texImage2D(s: State, args: Array<unknown>, isSub: boolean): void {
   const method = isSub ? "texSubImage2D" : "texImage2D";
   const n = (index: number): number => Number(args[index]);
@@ -978,7 +927,7 @@ function texImage2D(s: State, args: Array<unknown>, isSub: boolean): void {
         s.ctx,
         target,
         level,
-        n(2) | 0,
+        floatInternalFormat(s, n(2) | 0, type),
         width,
         height,
         n(5) | 0,
@@ -1512,7 +1461,8 @@ function getParameter(s: State, pname: number): unknown {
     case C.COMPRESSED_TEXTURE_FORMATS: {
       const count = getInteger(s, C.NUM_COMPRESSED_TEXTURE_FORMATS);
       const out = new Uint32Array(count);
-      host.getIntegerv(ctx, pname, out.buffer, 0, out.byteLength);
+      if (count > 0)
+        host.getIntegerv(ctx, pname, out.buffer, 0, out.byteLength);
       return out;
     }
     case C.DEPTH_TEST: {
@@ -3567,6 +3517,13 @@ function getExtension(s: State, requested: string): object | null {
     name === "EXT_color_buffer_float"
   )
     s.host.requestExtensionANGLE(s.ctx, "GL_EXT_float_blend");
+  if (
+    name === "WEBGL_color_buffer_float" &&
+    requestable(s).has("GL_CHROMIUM_color_buffer_float_rgb")
+  ) {
+    s.host.requestExtensionANGLE(s.ctx, "GL_CHROMIUM_color_buffer_float_rgb");
+    FLOAT_RGB.add(s);
+  }
   s.host.getError(s.ctx);
   const made = makeExtension(s, name);
   s.extensions.set(name, made);

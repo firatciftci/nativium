@@ -100,4 +100,20 @@ export const FAMILIES: Array<Family> = [
     native: {},
     units: { ios: "SvelteNativeGL", android: "gl" },
   },
+  {
+    name: "webgpu",
+    globals: [
+      "navigator.gpu",
+      "GPUBufferUsage",
+      "GPUColorWrite",
+      "GPUMapMode",
+      "GPUShaderStage",
+      "GPUTextureUsage",
+    ],
+    elements: [],
+    contexts: ["webgpu"],
+    purposes: [],
+    native: {},
+    units: { ios: "SvelteNativeGPU", android: "gpu" },
+  },
 ];

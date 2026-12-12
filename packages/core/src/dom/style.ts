@@ -1,4 +1,4 @@
-import { nativeHost } from "#renderer";
+import { documentMode, nativeHost, ownerOf } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl } from "#web/idl";
 import {
@@ -242,6 +242,39 @@ function nameOf(style: CSSStyleDeclaration, name: string): string | null {
   return isRaw(style) ? key : (resolve(key)?.name ?? null);
 }
 
+const parsing = { isQuirks: false };
+
+function isQuirksNode(owner: unknown): boolean {
+  return (
+    owner != null &&
+    typeof owner === "object" &&
+    documentMode(ownerOf(owner)) === "quirks"
+  );
+}
+
+export function parseInMode<T>(owner: unknown, run: () => T): T {
+  const isPrevious = parsing.isQuirks;
+  parsing.isQuirks = isQuirksNode(owner);
+  try {
+    return run();
+  } finally {
+    parsing.isQuirks = isPrevious;
+  }
+}
+
+function isQuirky(style: CSSStyleDeclaration): boolean {
+  if (parsing.isQuirks) return true;
+  const { node, parentRule } = stateOf(style);
+  const sheet: unknown =
+    parentRule == null ? null : Reflect.get(parentRule, "parentStyleSheet");
+  return isQuirksNode(
+    node ??
+      (sheet != null && typeof sheet === "object"
+        ? Reflect.get(sheet, "ownerNode")
+        : null),
+  );
+}
+
 function ask(
   style: CSSStyleDeclaration,
   request: Record<string, unknown>,
@@ -265,7 +298,9 @@ function ask(
   }
   if (isRaw(style)) return fallback(request);
   return JSON.parse(
-    host.animations(JSON.stringify({ op: "cssom", ...request })),
+    host.animations(
+      JSON.stringify({ op: "cssom", quirks: isQuirky(style), ...request }),
+    ),
   ) as Record<string, unknown>;
 }
 
@@ -310,11 +345,12 @@ function blockOf(
 function parsed(style: CSSStyleDeclaration, source: string): Block {
   if (isRaw(style))
     return blockOf(style, ask(style, { action: "parse", text: source }));
-  const found = blocks.get(source);
+  const key = isQuirky(style) ? `quirks\0${source}` : source;
+  const found = blocks.get(key);
   if (found != null) return found;
   if (blocks.size > 1024) blocks.clear();
   const block = blockOf(style, ask(style, { action: "parse", text: source }));
-  blocks.set(source, block);
+  blocks.set(key, block);
   return block;
 }
 
@@ -358,6 +394,7 @@ type StyleState = {
   source: Source | null;
   computed: ((name: string) => string | null) | null;
   parentRule: object | null;
+  node: object | null;
 };
 
 const states = new WeakMap<object, StyleState>();
@@ -490,6 +527,7 @@ export class CSSStyleDeclaration {
       source: owner != null && "read" in owner ? owner : attributeSource(owner),
       computed,
       parentRule: null,
+      node: owner != null && "read" in owner ? null : owner,
     });
   }
 

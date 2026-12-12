@@ -5,8 +5,17 @@ import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
 import * as urlpattern from "./parts/urlpattern.ts";
 import * as webgl from "./parts/webgl.ts";
+import * as webgpu from "./parts/webgpu.ts";
 
-const PARTS = { eventsource, streams, subtle, timing, urlpattern, webgl };
+const PARTS = {
+  eventsource,
+  streams,
+  subtle,
+  timing,
+  urlpattern,
+  webgl,
+  webgpu,
+};
 
 export type Parts = typeof PARTS;
 

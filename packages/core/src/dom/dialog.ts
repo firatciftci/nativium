@@ -38,6 +38,7 @@ type PopoverState = "auto" | "manual" | "hint";
 const layer = new ElementSet();
 const modals = new WeakSet<SNElement>();
 const popovers = new WeakSet<SNElement>();
+const fullscreens = new WeakSet<SNElement>();
 const watchers = new ElementSet();
 const elementWatchers = new WeakMap<SNElement, Watcher>();
 const requestResults = new WeakMap<SNElement, string | null>();
@@ -79,8 +80,31 @@ function publish(): void {
       element,
       isModal: modals.has(element),
       isPopover: popovers.has(element),
+      isFullscreen: fullscreens.has(element),
     })),
   );
+}
+
+export const fullscreenHooks = {
+  removed: (_element: SNElement): void => {},
+  didRequestClose: (): boolean => false,
+};
+
+export function isPopoverShowing(element: SNElement): boolean {
+  return popovers.has(element);
+}
+
+export function enterTopLayer(element: SNElement): void {
+  hideAutoPopoversUntil(topmostPopoverFor(element));
+  fullscreens.add(element);
+  addToLayer(element);
+  publish();
+}
+
+export function leaveTopLayer(element: SNElement): void {
+  fullscreens.delete(element);
+  if (!modals.has(element) && !popovers.has(element)) layer.delete(element);
+  publish();
 }
 
 function didAllowToggle(
@@ -539,7 +563,7 @@ function didInvoke(button: SNElement): boolean {
 
 function didRequestClose(): boolean {
   pruneDisconnected();
-  return didProcessCloseWatchers();
+  return fullscreenHooks.didRequestClose() || didProcessCloseWatchers();
 }
 
 const light: { target: SNElement | null; dialog: SNElement | null } = {
@@ -605,6 +629,7 @@ function pruneDisconnected(): void {
   let isChanged = false;
   for (const element of [...layer, ...watchers]) {
     if (isConnectedNode(element)) continue;
+    if (fullscreens.has(element)) fullscreenHooks.removed(element);
     if (popovers.has(element)) hidePopover(element, false, false);
     if (modals.delete(element)) isChanged = true;
     layer.delete(element);

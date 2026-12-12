@@ -1,0 +1,274 @@
+From a30aa86a6334c54b402a3bd03d0f1aad485a8018 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 20:00:53 -0500
+Subject: [PATCH 11/14] Give the legacy RegExp static accessors setters, as V8
+ does
+
+RegExp.input, $_, lastMatch, $&, lastParen, $+, leftContext, $`,
+rightContext, $', and $1 through $9 had only getters, so assigning to
+them threw in strict mode code. In V8 each of them is an accessor with a
+setter: the setter of input and $_ converts its argument to a string,
+which input then returns until the next successful match without changing
+what the other accessors read, and the other setters do nothing. The
+properties are now defined in V8's order, input first and $9 last.
+
+V8 doesn't check the receiver of these accessors, and neither does this
+change, so the test262 tests for the legacy RegExp features proposal that
+expect a TypeError for another receiver still fail.
+The prop-desc tests of the getter-only accessors go to the skip list
+for the same reason.
+---
+ include/hermes/VM/NativeFunctions.def         |  2 +
+ .../hermes/VM/RuntimeHermesValueFields.def    |  1 +
+ lib/VM/JSLib/RegExp.cpp                       | 96 +++++++++++++++----
+ lib/VM/JSRegExp.cpp                           |  1 +
+ test/hermes/regexp-legacy-accessors.js        | 50 ++++++++++
+ utils/testsuite/skiplist.json                 | 11 ++-
+ 6 files changed, 139 insertions(+), 22 deletions(-)
+ create mode 100644 test/hermes/regexp-legacy-accessors.js
+
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index c2692a84..94eeb4f8 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -283,6 +283,8 @@ NATIVE_FUNCTION(regExpConstructor)
+ NATIVE_FUNCTION(regExpDollarNumberGetter)
+ NATIVE_FUNCTION(regExpFlagPropertyGetter)
+ NATIVE_FUNCTION(regExpInputGetter)
++NATIVE_FUNCTION(regExpInputSetter)
++NATIVE_FUNCTION(regExpLegacyNoopSetter)
+ NATIVE_FUNCTION(regExpLastMatchGetter)
+ NATIVE_FUNCTION(regExpLastParenGetter)
+ NATIVE_FUNCTION(regExpLeftContextGetter)
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index f7a961f0..ce45f4c1 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -76,6 +76,7 @@ RUNTIME_HV_FIELD(regExpPrototype, JSObject)
+ RUNTIME_HV_FIELD(typedArrayBaseConstructor, NativeConstructor)
+ 
+ RUNTIME_SHARED_HV_FIELD(regExpLastInput, StringPrimitive)
++RUNTIME_SHARED_HV_FIELD(regExpLegacyInput, StringPrimitive)
+ RUNTIME_SHARED_HV_FIELD(strForSymbolNoDescription, StringPrimitive)
+ RUNTIME_SHARED_HV_FIELD(regExpLastRegExp, JSRegExp)
+ 
+diff --git a/lib/VM/JSLib/RegExp.cpp b/lib/VM/JSLib/RegExp.cpp
+index 4e70e811..de59ccc9 100644
+--- a/lib/VM/JSLib/RegExp.cpp
++++ b/lib/VM/JSLib/RegExp.cpp
+@@ -124,25 +124,63 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
+   defineGetter(proto, Predefined::dotAll, regExpFlagPropertyGetter, 's');
+   defineGetter(proto, Predefined::hasIndices, regExpFlagPropertyGetter, 'd');
+ 
+-  defineGetter(lv.cons, Predefined::dollar1, regExpDollarNumberGetter, 1);
+-  defineGetter(lv.cons, Predefined::dollar2, regExpDollarNumberGetter, 2);
+-  defineGetter(lv.cons, Predefined::dollar3, regExpDollarNumberGetter, 3);
+-  defineGetter(lv.cons, Predefined::dollar4, regExpDollarNumberGetter, 4);
+-  defineGetter(lv.cons, Predefined::dollar5, regExpDollarNumberGetter, 5);
+-  defineGetter(lv.cons, Predefined::dollar6, regExpDollarNumberGetter, 6);
+-  defineGetter(lv.cons, Predefined::dollar7, regExpDollarNumberGetter, 7);
+-  defineGetter(lv.cons, Predefined::dollar8, regExpDollarNumberGetter, 8);
+-  defineGetter(lv.cons, Predefined::dollar9, regExpDollarNumberGetter, 9);
+-  defineGetter(lv.cons, Predefined::leftContext, regExpLeftContextGetter);
+-  defineGetter(lv.cons, Predefined::dollarBacktick, regExpLeftContextGetter);
+-  defineGetter(lv.cons, Predefined::rightContext, regExpRightContextGetter);
+-  defineGetter(lv.cons, Predefined::dollarApostrophe, regExpRightContextGetter);
+-  defineGetter(lv.cons, Predefined::dollarUnderscore, regExpInputGetter);
+-  defineGetter(lv.cons, Predefined::input, regExpInputGetter);
+-  defineGetter(lv.cons, Predefined::dollarAmpersand, regExpLastMatchGetter);
+-  defineGetter(lv.cons, Predefined::lastMatch, regExpLastMatchGetter);
+-  defineGetter(lv.cons, Predefined::dollarPlus, regExpLastParenGetter);
+-  defineGetter(lv.cons, Predefined::lastParen, regExpLastParenGetter);
++  // The legacy static accessors follow V8: each has a setter, only the input
++  // setter changes anything, and none of them checks its receiver.
++  auto defineLegacy = [&](Predefined::Str sym,
++                          NativeFunctionPtr getter,
++                          NativeFunctionPtr setter,
++                          intptr_t ctx = 0) {
++    defineAccessor(
++        runtime,
++        lv.cons,
++        Predefined::getSymbolID(sym),
++        ctx ? reinterpret_cast<void *>(ctx) : nullptr,
++        getter,
++        setter,
++        false,
++        true);
++  };
++  defineLegacy(Predefined::input, regExpInputGetter, regExpInputSetter);
++  defineLegacy(
++      Predefined::dollarUnderscore, regExpInputGetter, regExpInputSetter);
++  defineLegacy(
++      Predefined::lastMatch, regExpLastMatchGetter, regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::dollarAmpersand,
++      regExpLastMatchGetter,
++      regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::lastParen, regExpLastParenGetter, regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::dollarPlus, regExpLastParenGetter, regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::leftContext, regExpLeftContextGetter, regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::dollarBacktick,
++      regExpLeftContextGetter,
++      regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::rightContext,
++      regExpRightContextGetter,
++      regExpLegacyNoopSetter);
++  defineLegacy(
++      Predefined::dollarApostrophe,
++      regExpRightContextGetter,
++      regExpLegacyNoopSetter);
++  const Predefined::Str dollars[] = {
++      Predefined::dollar1,
++      Predefined::dollar2,
++      Predefined::dollar3,
++      Predefined::dollar4,
++      Predefined::dollar5,
++      Predefined::dollar6,
++      Predefined::dollar7,
++      Predefined::dollar8,
++      Predefined::dollar9};
++  for (intptr_t i = 0; i < 9; ++i) {
++    defineLegacy(
++        dollars[i], regExpDollarNumberGetter, regExpLegacyNoopSetter, i + 1);
++  }
+ 
+   defineMethod(
+       runtime,
+@@ -1203,14 +1241,30 @@ CallResult<HermesValue> regExpRightContextGetter(void *ctx, Runtime &runtime) {
+ }
+ 
+ CallResult<HermesValue> regExpInputGetter(void *ctx, Runtime &runtime) {
+-  if (*runtime.regExpLastInput) {
+-    return runtime.regExpLastInput.getHermesValue();
++  if (*runtime.regExpLegacyInput) {
++    return runtime.regExpLegacyInput.getHermesValue();
+   }
+ 
+   return HermesValue::encodeStringValue(
+       runtime.getPredefinedString(Predefined::emptyString));
+ }
+ 
++/// Set the value that RegExp.input returns until the next successful match,
++/// without changing the match that the other legacy accessors read.
++CallResult<HermesValue> regExpInputSetter(void *ctx, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto strRes = toString_RJS(runtime, args.getArgHandle(0));
++  if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  runtime.regExpLegacyInput = strRes->get();
++  return HermesValue::encodeUndefinedValue();
++}
++
++CallResult<HermesValue> regExpLegacyNoopSetter(void *ctx, Runtime &runtime) {
++  return HermesValue::encodeUndefinedValue();
++}
++
+ CallResult<HermesValue> regExpLastMatchGetter(void *ctx, Runtime &runtime) {
+   auto match = runtime.regExpLastMatch;
+   if (match.size() >= 1 && *runtime.regExpLastInput) {
+diff --git a/lib/VM/JSRegExp.cpp b/lib/VM/JSRegExp.cpp
+index 474a9b0a..3d3496cc 100644
+--- a/lib/VM/JSRegExp.cpp
++++ b/lib/VM/JSRegExp.cpp
+@@ -378,6 +378,7 @@ CallResult<RegExpMatch> JSRegExp::search(
+     return ExecutionStatus::EXCEPTION;
+   } else if (!matchResult->empty()) {
+     runtime.regExpLastInput = strHandle;
++    runtime.regExpLegacyInput = strHandle;
+     runtime.regExpLastRegExp = selfHandle;
+     runtime.regExpLastMatch = *matchResult;
+   }
+diff --git a/test/hermes/regexp-legacy-accessors.js b/test/hermes/regexp-legacy-accessors.js
+new file mode 100644
+index 00000000..2b77e9ee
+--- /dev/null
++++ b/test/hermes/regexp-legacy-accessors.js
+@@ -0,0 +1,50 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// The legacy static RegExp accessors behave as in V8: each one has a setter,
++// only the setter of input and $_ changes anything, and none of them checks
++// its receiver.
++
++/(b)(c)/.exec("abcd");
++RegExp.input = "changed";
++print(
++  [RegExp.input, RegExp.$_, RegExp.$1, RegExp.lastMatch, RegExp.leftContext,
++   RegExp.rightContext, RegExp.lastParen].join("|"));
++// CHECK: changed|changed|b|bc|a|d|c
++
++RegExp.$_ = 42;
++print(typeof RegExp.input, RegExp.input);
++// CHECK-NEXT: string 42
++
++/q/.exec("xyz");
++print(RegExp.input, RegExp.$1);
++// CHECK-NEXT: 42 b
++
++/(y)/.exec("xyz");
++print(RegExp.input, RegExp.$1);
++// CHECK-NEXT: xyz y
++
++(function () {
++  "use strict";
++  RegExp.lastMatch = "ignored";
++  RegExp.$1 = "ignored";
++})();
++print(RegExp.lastMatch, RegExp.$1);
++// CHECK-NEXT: y y
++
++var input = Object.getOwnPropertyDescriptor(RegExp, "input");
++var dollar1 = Object.getOwnPropertyDescriptor(RegExp, "$1");
++print(input.get.name, input.set.name, input.set.length, dollar1.set.name);
++// CHECK-NEXT: get input set input 1 set $1
++print(dollar1.get.call({}), dollar1.get.call(undefined));
++// CHECK-NEXT: y y
++
++print(Object.getOwnPropertyNames(RegExp).join());
++// CHECK-NEXT: length,name,prototype,input,$_,lastMatch,$&,lastParen,$+,leftContext,$`,rightContext,$',$1,$2,$3,$4,$5,$6,$7,$8,$9
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 51327841..c85cabeb 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -106,6 +106,16 @@
+     }
+   ],
+   "skip_list": [
++    {
++      "paths": [
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/index/prop-desc.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastMatch/prop-desc.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastParen/prop-desc.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/leftContext/prop-desc.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/prop-desc.js"
++      ],
++      "comment": "V8 gives every legacy RegExp accessor a setter that does nothing, and Hermes follows V8."
++    },
+     {
+       "paths": [
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/index/this-cross-realm-constructor.js",
+@@ -3819,7 +3829,6 @@
+     "test262/test/annexB/built-ins/RegExp/prototype/Symbol.split/Symbol.match-getter-recompiles-source.js",
+     "test262/test/annexB/built-ins/RegExp/RegExp-control-escape-russian-letter.js",
+     "test262/test/annexB/built-ins/RegExp/RegExp-invalid-control-escape-character-class.js",
+-    "test262/test/annexB/built-ins/RegExp/legacy-accessors/input/prop-desc.js",
+     "test262/test/annexB/built-ins/RegExp/legacy-accessors/input/this-not-regexp-constructor.js",
+     "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastMatch/this-not-regexp-constructor.js",
+     "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-not-regexp-constructor.js",
+-- 
+2.56.0
+

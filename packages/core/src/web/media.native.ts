@@ -51,6 +51,23 @@ export interface MediaPoster {
   height: number;
 }
 
+export interface MediaCueRun {
+  text: string;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+}
+
+export interface MediaCue {
+  runs: Array<MediaCueRun>;
+  left: number;
+  width: number;
+  textAlign: string;
+  line: number;
+  snapToLines: boolean;
+  lineAlign: string;
+}
+
 export interface Media {
   props: {
     kind: string;
@@ -66,6 +83,7 @@ export interface Media {
     fit: string;
     position: Array<number>;
     rendering: string;
+    cues: Array<MediaCue>;
   };
   events: {
     metadata: Event<MediaMetadata>;

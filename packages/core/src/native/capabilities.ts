@@ -48,6 +48,7 @@ function pathOf(node: Node): string | null {
 }
 
 const GLOBALS = new Map<string, string>();
+const WORKER_FAMILIES = new Map<string, Record<string, Array<Location>>>();
 const ELEMENTS = new Map<string, string>();
 const CONTEXTS = new Map<string, string>();
 for (const family of FAMILIES) {
@@ -228,11 +229,15 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
   const exclude = new Set(familyNames(capabilities.exclude, "exclude"));
   const found: Found = new Map();
   let root = "";
+  let isWorker = false;
   const plugin: Plugin = {
     name: "sveltenative:capabilities",
     enforce: "post",
     configResolved(config) {
       root = config.root;
+      isWorker = config.plugins.some(
+        (item) => item.name === "sveltenative:worker-entry",
+      );
     },
     transform(code, id) {
       const file = id.split("?", 1)[0] ?? id;
@@ -262,6 +267,16 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
     },
     generateBundle(_, bundle) {
       const { families, specs } = bundleCapabilities(bundle, found);
+      const fromWorkers = WORKER_FAMILIES.get(root) ?? {};
+      if (isWorker) {
+        for (const [family, locations] of Object.entries(families))
+          (fromWorkers[family] ??= []).push(...locations);
+        WORKER_FAMILIES.set(root, fromWorkers);
+        return;
+      }
+      WORKER_FAMILIES.delete(root);
+      for (const [family, locations] of Object.entries(fromWorkers))
+        (families[family] ??= []).push(...locations);
       const manifest: Capabilities = {
         families,
         linked: [...new Set([...Object.keys(families), ...include])]
@@ -277,6 +292,9 @@ export function capabilitiesPlugin(capabilities: CapabilitiesConfig = {}): {
   return {
     plugin,
     detected: () =>
-      new Set([...found.values()].flat().map((use) => use.family)),
+      new Set([
+        ...[...found.values()].flat().map((use) => use.family),
+        ...Object.keys(WORKER_FAMILIES.get(root) ?? {}),
+      ]),
   };
 }

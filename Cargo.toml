@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu-node", "crates/node"]
+members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/node"]
 
 [workspace.package]
 edition = "2024"

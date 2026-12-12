@@ -18,6 +18,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private let events: SnMediaEvents
   private let screen = AVPlayerViewController()
   private let posterView = UIImageView()
+  private let cueOverlay = CueOverlay()
   private let bar = UIStackView()
   private let toggle = UIButton(type: .system)
   private let slider = UISlider()
@@ -129,6 +130,9 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     posterView.isHidden = true
     posterView.isUserInteractionEnabled = false
     addSubview(posterView)
+    cueOverlay.frame = bounds
+    cueOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    addSubview(cueOverlay)
     buildBar()
     observePlayer()
   }
@@ -237,6 +241,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     if changed.contains(.position) { position = props.position }
     if changed.contains(.src) { load(props.src) }
     if changed.contains(.playing) { wantsPlaying = props.playing }
+    if changed.contains(.cues) { cueOverlay.cues = props.cues }
   }
 
   private func load(_ src: String) {

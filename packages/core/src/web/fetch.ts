@@ -95,16 +95,80 @@ function executing(method: string, owner: string): string {
 }
 
 const headerLists = slotted<Map<string, Array<string>>>();
+const guarded = new WeakSet<Headers>();
+const FORBIDDEN_REQUEST_HEADERS = new Set([
+  "accept-charset",
+  "accept-encoding",
+  "access-control-request-headers",
+  "access-control-request-method",
+  "connection",
+  "content-length",
+  "cookie",
+  "cookie2",
+  "date",
+  "dnt",
+  "expect",
+  "host",
+  "keep-alive",
+  "origin",
+  "referer",
+  "set-cookie",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "user-agent",
+  "via",
+]);
+const METHOD_OVERRIDES = new Set([
+  "x-http-method",
+  "x-http-method-override",
+  "x-method-override",
+]);
+const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
+
+function isForbiddenRequestHeader(name: string, value: string): boolean {
+  if (
+    FORBIDDEN_REQUEST_HEADERS.has(name) ||
+    name.startsWith("proxy-") ||
+    name.startsWith("sec-")
+  )
+    return true;
+  if (!METHOD_OVERRIDES.has(name)) return false;
+  for (const method of value.split(","))
+    if (FORBIDDEN_METHODS.has(method.trim().toUpperCase())) return true;
+  return false;
+}
+
+function isDropped(headers: Headers, name: string, value: string): boolean {
+  return guarded.has(headers) && isForbiddenRequestHeader(name, value);
+}
 
 function addHeader(
-  list: Map<string, Array<string>>,
+  headers: Headers,
   name: string,
   value: string,
   context: string,
 ): void {
   const key = headerName(name, context);
   const normalized = headerValue(value, context);
+  if (isDropped(headers, key, normalized)) return;
+  const list = headerLists.slot(headers);
   list.set(key, [...(list.get(key) ?? []), normalized]);
+}
+
+function fillHeaders(
+  headers: Headers,
+  init: HeadersInit,
+  context: string,
+): void {
+  const entries =
+    init instanceof Headers
+      ? init.entries()
+      : Array.isArray(init)
+        ? init
+        : Object.entries(init);
+  for (const [name, value] of entries) addHeader(headers, name, value, context);
 }
 
 function* headerEntries(
@@ -123,32 +187,18 @@ function* headerEntries(
 
 export class Headers {
   constructor(init?: HeadersInit) {
-    const list = new Map<string, Array<string>>();
-    headerLists.slots.set(this, list);
-    if (init == null) return;
-    const entries =
-      init instanceof Headers
-        ? init.entries()
-        : Array.isArray(init)
-          ? init
-          : Object.entries(init);
-    for (const [name, value] of entries)
-      addHeader(list, name, value, "Failed to construct 'Headers': ");
+    headerLists.slots.set(this, new Map());
+    if (init != null)
+      fillHeaders(this, init, "Failed to construct 'Headers': ");
   }
 
   append(name: string, value: string): void {
-    addHeader(
-      headerLists.slot(this),
-      name,
-      value,
-      executing("append", "Headers"),
-    );
+    addHeader(this, name, value, executing("append", "Headers"));
   }
 
   delete(name: string): void {
-    headerLists
-      .slot(this)
-      .delete(headerName(name, executing("delete", "Headers")));
+    const key = headerName(name, executing("delete", "Headers"));
+    if (!isDropped(this, key, "")) headerLists.slot(this).delete(key);
   }
 
   get(name: string): string | null {
@@ -168,9 +218,11 @@ export class Headers {
   }
 
   set(name: string, value: string): void {
-    const list = headerLists.slot(this);
     const context = executing("set", "Headers");
-    list.set(headerName(name, context), [headerValue(value, context)]);
+    const key = headerName(name, context);
+    const normalized = headerValue(value, context);
+    if (!isDropped(this, key, normalized))
+      headerLists.slot(this).set(key, [normalized]);
   }
 
   entries(): IterableIterator<[string, string]> {
@@ -305,6 +357,7 @@ type RequestInit = {
   cache?: string;
   redirect?: string;
   referrer?: string;
+  referrerPolicy?: string;
   keepalive?: boolean;
   duplex?: "half";
 };
@@ -318,6 +371,82 @@ function baseURL(): string | undefined {
 }
 
 const CONSTRUCT_REQUEST = "Failed to construct 'Request': ";
+const CLIENT = "about:client";
+const REFERRER_POLICIES = new Set([
+  "",
+  "no-referrer",
+  "no-referrer-when-downgrade",
+  "same-origin",
+  "origin",
+  "strict-origin",
+  "origin-when-cross-origin",
+  "strict-origin-when-cross-origin",
+  "unsafe-url",
+]);
+const INIT_MEMBERS = new Set([
+  "method",
+  "headers",
+  "body",
+  "referrer",
+  "referrerPolicy",
+  "mode",
+  "credentials",
+  "cache",
+  "redirect",
+  "integrity",
+  "keepalive",
+  "signal",
+  "priority",
+  "duplex",
+  "window",
+]);
+
+export const clientPolicy = { read: (): string => "" };
+
+function isInitGiven(init: RequestInit): boolean {
+  const entries: Array<[string, unknown]> = Object.entries(init);
+  for (const [key, value] of entries)
+    if (value !== undefined && INIT_MEMBERS.has(key)) return true;
+  return false;
+}
+
+function referrerOf(init: RequestInit, inherited: string): string {
+  if (init.referrer === undefined) return inherited;
+  const value = init.referrer;
+  if (value === "") return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(value, baseURL());
+  } catch {
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}Referrer '${value}' is not a valid URL.`,
+    );
+  }
+  return parsed.href === CLIENT || parsed.origin !== originFrom(baseURL() ?? "")
+    ? CLIENT
+    : parsed.href;
+}
+
+function referrerFields(
+  init: RequestInit,
+  from: RequestSlot | null,
+): { referrer: string; referrerPolicy: string } {
+  const isReset = from == null || isInitGiven(init);
+  return {
+    referrer: referrerOf(init, isReset ? CLIENT : from.referrer),
+    referrerPolicy: referrerPolicyOf(init, isReset ? "" : from.referrerPolicy),
+  };
+}
+
+function referrerPolicyOf(init: RequestInit, inherited: string): string {
+  if (init.referrerPolicy === undefined) return inherited;
+  const value = init.referrerPolicy;
+  if (!REFERRER_POLICIES.has(value))
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}Failed to read the 'referrerPolicy' property from 'RequestInit': The provided value '${value}' is not a valid enum value of type ReferrerPolicy.`,
+    );
+  return value;
+}
 const CONSTRUCT_RESPONSE = "Failed to construct 'Response': ";
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 
@@ -420,9 +549,45 @@ type RequestSlot = BodySlot & {
   mode: string;
   cache: string;
   redirect: string;
+  referrer: string;
+  referrerPolicy: string;
 };
 
 const requests = slotted<RequestSlot>();
+const userAgentHeaders = new WeakMap<object, Array<[string, string]>>();
+
+export function setUserAgentHeader(
+  request: object,
+  name: string,
+  value: string,
+): void {
+  userAgentHeaders.set(request, [
+    ...(userAgentHeaders.get(request) ?? []),
+    [name, value],
+  ]);
+}
+
+function inheritUserAgentHeaders(from: unknown, to: Request): void {
+  const extra =
+    typeof from === "object" && from != null
+      ? userAgentHeaders.get(from)
+      : undefined;
+  if (extra != null) userAgentHeaders.set(to, extra);
+}
+
+function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
+  const headers = new Headers();
+  guarded.add(headers);
+  if (from != null && !isInitGiven(init)) {
+    const list = headerLists.slot(headers);
+    for (const [name, values] of headerLists.slot(from.headers))
+      list.set(name, [...values]);
+    return headers;
+  }
+  const source = init.headers ?? from?.headers;
+  if (source != null) fillHeaders(headers, source, CONSTRUCT_REQUEST);
+  return headers;
+}
 
 export class Request {
   constructor(input: string | URL | Request, init: RequestInit = {}) {
@@ -447,7 +612,7 @@ export class Request {
       stream = from.stream.pipeThrough(new (part("streams").TransformStream)());
       payload = payloads.get(input as Request) ?? null;
     }
-    const headers = new Headers(init.headers ?? from?.headers);
+    const headers = requestHeaders(init, from);
     const method = init.method ?? from?.method ?? "GET";
     const slot: RequestSlot = {
       owner: "Request",
@@ -462,6 +627,7 @@ export class Request {
       mode: init.mode ?? from?.mode ?? "cors",
       cache: init.cache ?? from?.cache ?? "default",
       redirect: init.redirect ?? from?.redirect ?? "follow",
+      ...referrerFields(init, from),
     };
     requests.slots.set(this, slot);
     if (payload != null) payloads.set(this, payload);
@@ -469,6 +635,7 @@ export class Request {
       headers.set("content-type", type);
     checkMode(this, init);
     captureBlob(this, input instanceof Request ? input : null);
+    inheritUserAgentHeaders(input, this);
     if (stream != null && (slot.method === "GET" || slot.method === "HEAD"))
       throw new TypeError(
         `${CONSTRUCT_REQUEST}Request with GET/HEAD method cannot have body.`,
@@ -501,6 +668,14 @@ export class Request {
 
   get redirect(): string {
     return requests.slot(this).redirect;
+  }
+
+  get referrer(): string {
+    return requests.slot(this).referrer;
+  }
+
+  get referrerPolicy(): string {
+    return requests.slot(this).referrerPolicy;
   }
 
   get signal(): AbortSignal | null {
@@ -550,7 +725,11 @@ export class Request {
       cache: slot.cache,
       redirect: slot.redirect,
     });
-    requests.slot(copy).stream = stream;
+    const copied = requests.slot(copy);
+    copied.stream = stream;
+    copied.referrer = slot.referrer;
+    copied.referrerPolicy = slot.referrerPolicy;
+    inheritUserAgentHeaders(this, copy);
     if (blobs.has(this)) blobs.set(copy, blobs.get(this) ?? null);
     const payload = payloads.get(this);
     if (payload != null) payloads.set(copy, payload);
@@ -859,6 +1038,8 @@ type Preflight = {
 type Flow = {
   readonly request: Request;
   readonly client: string;
+  referrer: URL | null;
+  policy: string;
   readonly headers: Headers;
   readonly urlList: Array<string>;
   method: string;
@@ -978,6 +1159,14 @@ function taint(flow: Flow, current: URL): void {
   flow.tainting = "opaque";
 }
 
+function originFrom(href: string): string {
+  try {
+    return new URL(href).origin;
+  } catch {
+    return "null";
+  }
+}
+
 function originOf(flow: Flow): string {
   return flow.isTainted ? "null" : flow.client;
 }
@@ -1071,7 +1260,7 @@ function* preflight(
   const answer = yield {
     method: "OPTIONS",
     url: current.href,
-    headers: asked,
+    headers: withReferer(flow, current, asked),
     body: null,
     stream: null,
     hasCredentials: false,
@@ -1118,6 +1307,7 @@ function follow(
     flow.payload = null;
     for (const name of REQUEST_BODY_HEADERS) flow.headers.delete(name);
   }
+  flow.policy = lastPolicy(wire.headers.get("referrer-policy")) || flow.policy;
   if (next.origin !== current.origin) {
     flow.headers.delete("authorization");
     if (current.origin !== flow.client) flow.isTainted = true;
@@ -1125,8 +1315,113 @@ function follow(
   flow.urlList.push(next.href);
 }
 
+function lastPolicy(header: string | null): string {
+  let policy = "";
+  for (const token of listOf(header)) {
+    const value = token.toLowerCase();
+    if (value !== "" && REFERRER_POLICIES.has(value)) policy = value;
+  }
+  return policy;
+}
+
+const REFERRER_LIMIT = 4096;
+const LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
+
+function isTrustworthy(url: URL): boolean {
+  if (url.protocol === "https:" || url.protocol === "wss:") return true;
+  const host = url.hostname;
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "[::1]" ||
+    LOOPBACK.test(host)
+  );
+}
+
+function refererOf(flow: Flow, current: URL): string | null {
+  const source = flow.referrer;
+  if (source == null) return null;
+  const origin = `${source.origin}/`;
+  return refererFor(flow.policy, {
+    full: source.href.length > REFERRER_LIMIT ? origin : source.href,
+    origin,
+    isSameOrigin: source.origin === current.origin,
+    isDowngrade: isTrustworthy(source) && !isTrustworthy(current),
+  });
+}
+
+function refererFor(
+  policy: string,
+  {
+    full,
+    origin,
+    isSameOrigin,
+    isDowngrade,
+  }: {
+    full: string;
+    origin: string;
+    isSameOrigin: boolean;
+    isDowngrade: boolean;
+  },
+): string | null {
+  switch (policy) {
+    case "no-referrer": {
+      return null;
+    }
+    case "origin": {
+      return origin;
+    }
+    case "unsafe-url": {
+      return full;
+    }
+    case "same-origin": {
+      return isSameOrigin ? full : null;
+    }
+    case "origin-when-cross-origin": {
+      return isSameOrigin ? full : origin;
+    }
+    case "no-referrer-when-downgrade": {
+      return isDowngrade ? null : full;
+    }
+    case "strict-origin": {
+      return isDowngrade ? null : origin;
+    }
+    default: {
+      if (isSameOrigin) return full;
+      return isDowngrade ? null : origin;
+    }
+  }
+}
+
+function referrerSource(request: Request, clientURL: string): URL | null {
+  if (request.referrer === "") return null;
+  let source: URL;
+  try {
+    source = new URL(
+      request.referrer === CLIENT ? clientURL : request.referrer,
+    );
+  } catch {
+    return null;
+  }
+  if (source.protocol !== "http:" && source.protocol !== "https:") return null;
+  source.username = "";
+  source.password = "";
+  source.hash = "";
+  return source;
+}
+
+function withReferer(flow: Flow, current: URL, headers: Headers): Headers {
+  const referer = refererOf(flow, current);
+  if (referer != null) headers.set("referer", referer);
+  return headers;
+}
+
 function hopOf(flow: Flow, current: URL): Hop {
-  const headers = new Headers(flow.headers);
+  const headers = withReferer(flow, current, new Headers(flow.headers));
+  const extra = userAgentHeaders.get(flow.request) ?? [];
+  for (const [name, value] of extra) headers.set(name, value);
+  const sent = headers.get("referer");
+  flow.referrer = sent == null ? null : new URL(sent);
   if (
     flow.tainting === "cors" ||
     (flow.method !== "GET" && flow.method !== "HEAD")
@@ -1159,14 +1454,19 @@ function check(flow: Flow, wire: Wire): void {
 
 function* fetching(
   request: Request,
-  client: string,
+  clientURL: string,
   body: Uint8Array<ArrayBuffer> | null,
   stream: ReadableStream<Uint8Array> | null,
   preflights: Map<string, Preflight>,
 ): Generator<Hop, Fetched, Wire> {
   const flow: Flow = {
     request,
-    client,
+    client: originFrom(clientURL),
+    referrer: referrerSource(request, clientURL),
+    policy:
+      request.referrerPolicy ||
+      clientPolicy.read() ||
+      "strict-origin-when-cross-origin",
     headers: new Headers(request.headers),
     urlList: [request.url],
     method: request.method,
@@ -1308,17 +1608,10 @@ export function createFetch(
   const pending = new Map<number, Pending>();
   const preflights = new Map<string, Preflight>();
   let nextId = 0;
-  const clientOrigin = (): string => {
-    const href =
-      (globalThis as { location?: { href?: string } }).location?.href ??
-      native.baseURL;
-    if (href == null) return "null";
-    try {
-      return new URL(href).origin;
-    } catch {
-      return "null";
-    }
-  };
+  const clientURL = (): string =>
+    (globalThis as { location?: { href?: string } }).location?.href ??
+    native.baseURL ??
+    "about:blank";
   const discard = (id: number): void => {
     if (pending.delete(id)) native.cancelRequest?.(id);
   };
@@ -1386,7 +1679,7 @@ export function createFetch(
             requestSync,
             fetching(
               request,
-              clientOrigin(),
+              clientURL(),
               payloads.get(request) ?? null,
               null,
               preflights,
@@ -1455,7 +1748,7 @@ export function createFetch(
         );
       });
     };
-    const steps = fetching(request, clientOrigin(), body, stream, preflights);
+    const steps = fetching(request, clientURL(), body, stream, preflights);
     let step = steps.next();
     while (step.done !== true) step = steps.next(await send(step.value));
     const response = responseOf(step.value);

@@ -46,6 +46,7 @@ import { INTL_MODULE, intlPolyfills } from "./vite-intl.ts";
 import { lazyParts } from "./vite-parts.ts";
 import {
   emitWorkers,
+  originalMetaURL,
   serveWorkers,
   workerEntryOf,
   workerPlugins,
@@ -825,10 +826,12 @@ function native(
   detected: () => ReadonlySet<string>,
 ): Plugin {
   let logger: Logger | null = null;
+  const project = { root: "" };
   const hub = new Hub(
     () => ({
       channel: "start",
       entry,
+      root: project.root,
       driver: path.posix.join("/@fs", DRIVER),
       globals: path.posix.join("/@fs", GLOBALS),
     }),
@@ -863,6 +866,7 @@ function native(
             ],
           },
         },
+        optimizeDeps: { rolldownOptions: { plugins: [originalMetaURL] } },
         builder: {
           async buildApp(builder) {
             const names = kit == null ? ["client", NATIVE] : [];
@@ -905,6 +909,7 @@ function native(
                               ? "module.exports = {};"
                               : null,
                         },
+                        originalMetaURL,
                         {
                           name: "sveltenative:runtime-shims",
                           transform: (code, id) => {
@@ -976,6 +981,7 @@ function native(
     },
     configureServer(server) {
       logger = server.config.logger;
+      project.root = normalizePath(server.config.root);
       workers.serve = serveWorkers(
         server,
         searchForWorkspaceRoot(server.config.root),

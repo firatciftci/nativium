@@ -246,6 +246,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(NSString *bas
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
+  platform->units = {{"webgpu", "@rpath/SvelteNativeGPU.framework/SvelteNativeGPU"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -934,6 +935,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   }
   _workers->install(rt, host);
   sveltenative::installUnit(rt, host, "gl", "@rpath/SvelteNativeGL.framework/SvelteNativeGL");
+  sveltenative::installUnit(rt, host, "webgpu", "@rpath/SvelteNativeGPU.framework/SvelteNativeGPU");
   global.setProperty(rt, "__sveltenative", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

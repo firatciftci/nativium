@@ -1,0 +1,227 @@
+From e9eede3e3d539cd8eef87ff4e506dfa549779c45 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 20:24:59 -0500
+Subject: [PATCH 14/14] Make the Iterator constructor native, so a subclass
+ new.target works
+
+The es-iterator-helpers polyfill defined Iterator as a JavaScript function
+that threw unless `this` came from a subclass, judged by `this.constructor`.
+Reflect.construct(Iterator, [], F) therefore threw for any F, and a
+new.target whose prototype isn't an object got Object.prototype instead of
+%Iterator.prototype% from its realm.
+
+Iterator is now a native constructor, as in ES2025 27.1.3.1: it throws
+when NewTarget is undefined or Iterator itself, with V8's messages, and
+otherwise does OrdinaryCreateFromConstructor(NewTarget,
+"%Iterator.prototype%"), which falls back to the prototype in the realm of
+NewTarget. The polyfill keeps the accessors it defines on
+Iterator.prototype.
+---
+ include/hermes/VM/NativeFunctions.def       |  1 +
+ include/hermes/VM/PredefinedStrings.def     |  1 +
+ lib/InternalJavaScript/06-IteratorObject.js | 31 +-------------
+ lib/VM/JSLib/IteratorPrototype.cpp          | 35 +++++++++++++++
+ test/hermes/iterator-constructor.js         | 47 +++++++++++++++++++++
+ utils/testsuite/skiplist.json               |  1 -
+ 6 files changed, 86 insertions(+), 30 deletions(-)
+ create mode 100644 test/hermes/iterator-constructor.js
+
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index 94eeb4f8..690df765 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -184,6 +184,7 @@ NATIVE_FUNCTION(shouldPauseOnThrow)
+ 
+ NATIVE_FUNCTION(isFinite)
+ NATIVE_FUNCTION(isNaN)
++NATIVE_FUNCTION(iteratorConstructor)
+ NATIVE_FUNCTION(iteratorPrototypeIterator)
+ NATIVE_FUNCTION(errorCaptureStackTrace)
+ NATIVE_FUNCTION(errorStackGetter)
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index faa7cda5..4cb56eb2 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -181,6 +181,7 @@ STR(isToplevel, "isToplevel")
+ 
+ STR(Array, "Array")
+ STR(ArrayIterator, "Array Iterator")
++STR(Iterator, "Iterator")
+ STR(isArray, "isArray")
+ STR(at, "at")
+ STR(join, "join")
+diff --git a/lib/InternalJavaScript/06-IteratorObject.js b/lib/InternalJavaScript/06-IteratorObject.js
+index 5f12d8e6..307f0347 100644
+--- a/lib/InternalJavaScript/06-IteratorObject.js
++++ b/lib/InternalJavaScript/06-IteratorObject.js
+@@ -43,27 +43,9 @@ if (typeof Symbol !== 'undefined' && Symbol.iterator) {
+ var iteratorPrototype = result;
+ 
+ // === Main Iterator Constructor ===
+-// From Iterator/implementation.js
++// The constructor itself is native (lib/VM/JSLib/IteratorPrototype.cpp).
+ 
+-var $defineProperty = hasPropertyDescriptors() && GetIntrinsic('%Object.defineProperty%', true);
+-
+-var $isPrototypeOf = callBound('Object.prototype.isPrototypeOf');
+-
+-var $Iterator = typeof Iterator === 'function' ? Iterator : function Iterator() {
+-	if (
+-		!(this instanceof Iterator)
+-		|| this.constructor === Iterator
+-		|| !$isPrototypeOf(Iterator, this.constructor)
+-	) {
+-		throw new TypeError('`Iterator` can not be called or constructed directly');
+-	}
+-};
+-
+-defineProperties(
+-	iteratorPrototype,
+-	{ constructor: $Iterator },
+-	{ constructor: function () { return $Iterator.constructor !== $Iterator; } }
+-);
++var $Iterator = Iterator;
+ 
+ Object.defineProperty(iteratorPrototype, 'constructor', {
+ 	configurable: true,
+@@ -89,12 +71,3 @@ Object.defineProperty(iteratorPrototype, Symbol.toStringTag, {
+ 	}
+ });
+ 
+-$Iterator.prototype = iteratorPrototype;
+-
+-$defineProperty($Iterator, 'prototype', { writable: false });
+-
+-defineProperties(
+-	globalThis,
+-	{ Iterator: $Iterator },
+-	{ Iterator: function () { return Iterator !== $Iterator; } }
+-);
+diff --git a/lib/VM/JSLib/IteratorPrototype.cpp b/lib/VM/JSLib/IteratorPrototype.cpp
+index 64845028..ebf37829 100644
+--- a/lib/VM/JSLib/IteratorPrototype.cpp
++++ b/lib/VM/JSLib/IteratorPrototype.cpp
+@@ -12,6 +12,7 @@
+ #include "JSLibInternal.h"
+ 
+ #include "hermes/VM/Runtime.h"
++#include "hermes/VM/StackFrame-inline.h"
+ 
+ namespace hermes {
+ namespace vm {
+@@ -19,6 +20,7 @@ namespace vm {
+ void populateIteratorPrototype(Runtime &runtime) {
+   struct : public Locals {
+     PinnedValue<NativeFunction> iteratorFunc;
++    PinnedValue<NativeConstructor> cons;
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
+ 
+@@ -41,6 +43,39 @@ void populateIteratorPrototype(Runtime &runtime) {
+       proto,
+       Predefined::getSymbolID(Predefined::SymbolIterator),
+       lv.iteratorFunc);
++
++  defineSystemConstructor(
++      runtime,
++      Predefined::getSymbolID(Predefined::Iterator),
++      iteratorConstructor,
++      proto,
++      0,
++      lv.cons);
++}
++
++/// ES2025 27.1.3.1 Iterator ( )
++CallResult<HermesValue> iteratorConstructor(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  // 1. If NewTarget is either undefined or the active function object, throw
++  // a TypeError exception.
++  if (!args.isConstructorCall())
++    return runtime.raiseTypeError("Constructor Iterator requires 'new'");
++  if (args.getNewTarget().getRaw() ==
++      HermesValue::encodeObjectValue(
++          runtime.getCurrentFrame()->getCalleeClosureUnsafe())
++          .getRaw())
++    return runtime.raiseTypeError(
++        "Abstract class Iterator not directly constructable");
++  // 2. Return ? OrdinaryCreateFromConstructor(NewTarget,
++  // "%Iterator.prototype%").
++  auto parentRes = NativeConstructor::parentForNewThis_RJS(
++      runtime,
++      Handle<Callable>::vmcast(&args.getNewTarget()),
++      Handle<JSObject>::vmcast(&runtime.iteratorPrototype));
++  if (LLVM_UNLIKELY(parentRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return JSObject::create(runtime, runtime.makeHandle(std::move(*parentRes)))
++      .getHermesValue();
+ }
+ 
+ CallResult<HermesValue> iteratorPrototypeIterator(void *, Runtime &runtime) {
+diff --git a/test/hermes/iterator-constructor.js b/test/hermes/iterator-constructor.js
+new file mode 100644
+index 00000000..5dc2abbd
+--- /dev/null
++++ b/test/hermes/iterator-constructor.js
+@@ -0,0 +1,47 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// Iterator throws when called or constructed directly, and otherwise creates
++// an object from new.target, falling back to Iterator.prototype.
++
++function attempt(f) {
++  try {
++    return f();
++  } catch (e) {
++    return e.name + ": " + e.message;
++  }
++}
++
++print(attempt(() => Iterator()));
++// CHECK: TypeError: Constructor Iterator requires 'new'
++print(attempt(() => new Iterator()));
++// CHECK-NEXT: TypeError: Abstract class Iterator not directly constructable
++
++class Sub extends Iterator {}
++var sub = new Sub();
++print(Object.getPrototypeOf(sub) === Sub.prototype, sub instanceof Iterator);
++// CHECK-NEXT: true true
++
++function F() {}
++F.prototype = Object.create(Iterator.prototype);
++print(Object.getPrototypeOf(Reflect.construct(Iterator, [], F)) === F.prototype);
++// CHECK-NEXT: true
++F.prototype = 1;
++print(Object.getPrototypeOf(Reflect.construct(Iterator, [], F)) === Iterator.prototype);
++// CHECK-NEXT: true
++
++print(Iterator.length, Iterator.name, Iterator.prototype.constructor === Iterator);
++// CHECK-NEXT: 0 Iterator true
++var desc = Object.getOwnPropertyDescriptor(Iterator, "prototype");
++print(desc.writable, desc.enumerable, desc.configurable);
++// CHECK-NEXT: false false false
++desc = Object.getOwnPropertyDescriptor(globalThis, "Iterator");
++print(desc.writable, desc.enumerable, desc.configurable);
++// CHECK-NEXT: true false true
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 3fa264d6..ba635a83 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -126,7 +126,6 @@
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js",
+         "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js",
+         "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js",
+-        "test262/test/built-ins/Iterator/proto-from-ctor-realm.js",
+         "test262/test/language/expressions/async-generator/eval-body-proto-realm.js"
+       ],
+       "comment": "Cross-realm variants of tests that fail for reasons unrelated to realms."
+-- 
+2.56.0
+

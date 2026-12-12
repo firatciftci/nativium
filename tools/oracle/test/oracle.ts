@@ -256,7 +256,10 @@ function headlessHit(
   y: number,
 ): number {
   const target = internals(app).core.hitTest(x, y);
-  const found = target == null ? -1 : ids.indexOf(target);
+  const retargeted = nativeDocument.elementFromPoint(x, y);
+  const isInFrame =
+    target != null && retargeted != null && !ids.includes(target);
+  const found = ids.indexOf(isInFrame ? nodeIdOf(retargeted) : (target ?? -1));
   const struck = elements[found];
   const svg = struck == null ? null : outerSvg(own(struck));
   return svg == null ? found : ids.indexOf(nodeIdOf(svg));

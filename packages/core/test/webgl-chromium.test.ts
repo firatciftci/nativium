@@ -459,6 +459,69 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
     }, "webgl2");
   });
 
+  it("reads integer framebuffers with Chromium's implementation format", async () => {
+    await compare(() => {
+      const gl = document.createElement("canvas").getContext("webgl2")!;
+      const formats: Array<[string, number, number, number, number]> = [
+        ["R8UI", gl.R8UI, gl.RED_INTEGER, gl.UNSIGNED_BYTE, gl.UNSIGNED_INT],
+        ["R16UI", gl.R16UI, gl.RED_INTEGER, gl.UNSIGNED_SHORT, gl.UNSIGNED_INT],
+        ["R16I", gl.R16I, gl.RED_INTEGER, gl.SHORT, gl.INT],
+        [
+          "RG16UI",
+          gl.RG16UI,
+          gl.RG_INTEGER,
+          gl.UNSIGNED_SHORT,
+          gl.UNSIGNED_INT,
+        ],
+        ["RGBA8I", gl.RGBA8I, gl.RGBA_INTEGER, gl.BYTE, gl.INT],
+        ["R32UI", gl.R32UI, gl.RED_INTEGER, gl.UNSIGNED_INT, gl.UNSIGNED_INT],
+      ];
+      return formats.map(([name, internal, format, type, wide]) => {
+        const framebuffer = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+        const texture = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, internal, 2, 2, 0, format, type, null);
+        gl.framebufferTexture2D(
+          gl.FRAMEBUFFER,
+          gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_2D,
+          texture,
+          0,
+        );
+        if (wide === gl.INT) gl.clearBufferiv(gl.COLOR, 0, [-7, 2, 3, 4]);
+        else gl.clearBufferuiv(gl.COLOR, 0, [201, 2, 3, 4]);
+        const implFormat = gl.getParameter(
+          gl.IMPLEMENTATION_COLOR_READ_FORMAT,
+        ) as number;
+        const implType = gl.getParameter(
+          gl.IMPLEMENTATION_COLOR_READ_TYPE,
+        ) as number;
+        const arrays = new Map<
+          number,
+          new (length: number) => ArrayBufferView & ArrayLike<number>
+        >([
+          [gl.UNSIGNED_BYTE, Uint8Array],
+          [gl.BYTE, Int8Array],
+          [gl.UNSIGNED_SHORT, Uint16Array],
+          [gl.SHORT, Int16Array],
+          [gl.UNSIGNED_INT, Uint32Array],
+          [gl.INT, Int32Array],
+        ]);
+        const View = arrays.get(implType) ?? Uint32Array;
+        const pixels = new View(16);
+        gl.readPixels(0, 0, 2, 2, implFormat, implType, pixels);
+        const implError = gl.getError();
+        gl.readPixels(0, 0, 1, 1, format, type, new Uint16Array(4));
+        const narrow = gl.getError();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(framebuffer);
+        gl.deleteTexture(texture);
+        return [name, implType, implError, narrow, pixels[0], pixels[1]];
+      });
+    }, "webgl2");
+  });
+
   it("loses and restores a context with events", async () => {
     await compare(async () => {
       const canvas = document.createElement("canvas");

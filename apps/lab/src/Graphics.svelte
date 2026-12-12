@@ -34,6 +34,7 @@
   let strokes = $state(0);
   let image = $state("");
   let webgl = $state("pending");
+  let webgpu = $state("pending");
 
   const VERTEX = `#version 300 es
 in vec2 position;
@@ -102,6 +103,76 @@ void main() {
     gl.readPixels(80, 50, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
     const linked = gl.getProgramParameter(program, gl.LINK_STATUS) === true;
     webgl = `${linked ? "linked" : "unlinked"} ${pixel.join(",")}`;
+  };
+
+  const SHADER = `struct Out {
+  @builtin(position) position: vec4f,
+  @location(0) color: vec3f,
+}
+@vertex fn vs(@builtin(vertex_index) i: u32) -> Out {
+  let points = array(vec2f(0, 0.8), vec2f(-0.8, -0.8), vec2f(0.8, -0.8));
+  let colors = array(vec3f(1, 0, 0), vec3f(0, 1, 0), vec3f(0, 0, 1));
+  return Out(vec4f(points[i], 0, 1), colors[i]);
+}
+@fragment fn fs(input: Out) -> @location(0) vec4f {
+  return vec4f(input.color, 1);
+}`;
+
+  async function render(canvas: HTMLCanvasElement): Promise<string> {
+    const adapter = await navigator.gpu.requestAdapter();
+    const context = canvas.getContext("webgpu") as GPUCanvasContext | null;
+    if (adapter == null || context == null) return "no WebGPU";
+    const device = await adapter.requestDevice();
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device, format, usage: 0x10 | 0x1 });
+    const module = device.createShaderModule({ code: SHADER });
+    const pipeline = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module },
+      fragment: { module, targets: [{ format }] },
+    });
+    const texture = context.getCurrentTexture();
+    const readback = device.createBuffer({ size: 4, usage: 0x8 | 0x1 });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: texture.createView(),
+          loadOp: "clear",
+          storeOp: "store",
+          clearValue: { r: 0.1, g: 0.1, b: 0.2, a: 1 },
+        },
+      ],
+    });
+    pass.setPipeline(pipeline);
+    pass.draw(3);
+    pass.end();
+    encoder.copyTextureToBuffer(
+      { texture, origin: { x: 80, y: 69 } },
+      { buffer: readback, bytesPerRow: 256 },
+      { width: 1, height: 1 },
+    );
+    device.queue.submit([encoder.finish()]);
+    await readback.mapAsync(1);
+    const [first = 0, green = 0, third = 0, alpha = 0] = new Uint8Array(
+      readback.getMappedRange(),
+    );
+    const [red, blue] =
+      format === "bgra8unorm" ? [third, first] : [first, third];
+    return `rendered ${[red, green, blue, alpha].join(",")}`;
+  }
+
+  const gpuTriangle: Attachment<HTMLCanvasElement> = (canvas) => {
+    canvas.width = 160;
+    canvas.height = 120;
+    render(canvas).then(
+      (result) => {
+        webgpu = result;
+      },
+      (error: unknown) => {
+        webgpu = String(error);
+      },
+    );
   };
 
   function series(): Array<number> {
@@ -198,6 +269,13 @@ void main() {
   ></canvas>
   <span class="graphics-webgl-status text-sm text-muted-foreground"
     >{webgl}</span
+  >
+  <canvas
+    class="graphics-webgpu h-30 w-40 self-start rounded-md"
+    {@attach gpuTriangle}
+  ></canvas>
+  <span class="graphics-webgpu-status text-sm text-muted-foreground"
+    >{webgpu}</span
   >
   {#if image !== ""}
     <img

@@ -1,0 +1,1197 @@
+From 128a70fbf1424490cd12c0ff92fa8d40c0918680 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:06:11 -0500
+Subject: [PATCH] Add realms: more than one global object and set of intrinsics
+ per runtime
+
+A Realm holds a global object, its intrinsics, its builtins, and its
+global lexical record. The Runtime keeps the current realm's values in its
+existing fields and copies them out of and into a Realm when it switches,
+so the many direct reads of runtime intrinsics stay as they are.
+
+Bytecode runs in the realm of its RuntimeModule (the realm that was
+current when it was loaded), and a NativeFunction runs in the realm it was
+created in. The interpreter switches realms when it enters a code block on
+a call, a return, or an exception unwind, and when it returns to native
+code. NativeFunction::_nativeCall switches for natives. Accessors, proxy
+traps, generator and async resumption, and jobs are all calls, so they
+need nothing more.
+
+GetFunctionRealm now decides the fallback prototype when new.target's
+prototype is not an object, in ordinaryCreateFromConstructor,
+NativeConstructor::parentForNewThis, and CreateThis.
+
+IHermesRealms adds createRealm() and runInRealm(global, fn) to the JSI
+runtime, and the console host adds $262.createRealm, so the test262
+cross-realm tests run. With HERMES_ENABLE_DEBUGGER, the internal bytecode
+copy is now made once and shared by every realm.
+
+Realms are not collected before the runtime is destroyed.
+---
+ API/hermes/hermes.cpp                         |  34 ++-
+ API/hermes/hermes.h                           |  27 +++
+ include/hermes/VM/Callable.h                  |  38 ++-
+ include/hermes/VM/CodeBlock.h                 |  11 +
+ include/hermes/VM/JSCallableProxy.h           |   3 +-
+ include/hermes/VM/Runtime.h                   |  70 ++++++
+ .../hermes/VM/RuntimeHermesValueFields.def    |  19 +-
+ include/hermes/VM/RuntimeModule.h             |   9 +
+ lib/ConsoleHost/ConsoleHost.cpp               |  38 +++
+ lib/VM/Callable.cpp                           |  14 +-
+ lib/VM/CodeBlock.cpp                          |   1 +
+ lib/VM/Interpreter-slowpaths.cpp              |   6 +-
+ lib/VM/Interpreter.cpp                        |   6 +
+ lib/VM/JSLib/JSLibInternal.cpp                |   2 +-
+ lib/VM/Operations.cpp                         |   8 +-
+ lib/VM/Runtime.cpp                            | 140 ++++++++++-
+ lib/VM/RuntimeModule.cpp                      |   2 +
+ test/hermes/realms.js                         | 222 ++++++++++++++++++
+ unittests/API/APITest.cpp                     |  47 ++++
+ utils/testsuite/skiplist.json                 |  25 +-
+ 20 files changed, 695 insertions(+), 27 deletions(-)
+ create mode 100644 test/hermes/realms.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 5052e3be..db0e2bf4 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -283,7 +283,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 private IHermesTestHelpers,
+                                 private InstallHermesFatalErrorHandler,
+                                 private jsi::Instrumentation,
+-                                public ISetEventLoopControl
++                                public ISetEventLoopControl,
++                                public IHermesRealms
+ #ifdef JSI_UNSTABLE
+     ,
+                                 public jsi::ISerialization,
+@@ -1371,6 +1372,10 @@ class HermesRuntimeImpl final : public HermesRuntime,
+   SHRuntime *getSHRuntime() noexcept override;
+   void *getVMRuntimeUnsafe() const override;
+   size_t rootsListLengthForTests() const override;
++  jsi::Object createRealm() override;
++  void runInRealm(
++      const jsi::Object &realmGlobal,
++      const std::function<void()> &fn) override;
+ 
+   ManagedValues<vm::PinnedHermesValue> hermesValues_;
+   ManagedValues<vm::WeakRoot<vm::JSObject>> weakHermesValues_;
+@@ -1635,10 +1640,37 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+ #endif
+   else if (interfaceUUID == ISetEventLoopControl::uuid) {
+     return static_cast<ISetEventLoopControl *>(this);
++  } else if (interfaceUUID == IHermesRealms::uuid) {
++    return static_cast<IHermesRealms *>(this);
+   }
+   return nullptr;
+ }
+ 
++jsi::Object HermesRuntimeImpl::createRealm() {
++  vm::GCScope gcScope(runtime_);
++  vm::Realm *realm = runtime_.createRealm();
++  return add<jsi::Object>(runtime_.getRealmGlobal(realm));
++}
++
++void HermesRuntimeImpl::runInRealm(
++    const jsi::Object &realmGlobal,
++    const std::function<void()> &fn) {
++  vm::Realm *realm =
++      runtime_.realmOfGlobal(vm::vmcast<vm::JSObject>(phv(realmGlobal)));
++  if (!realm)
++    throw jsi::JSINativeException(
++        "runInRealm: the object is not the global object of a realm");
++  struct RestoreRealm {
++    vm::Runtime &runtime;
++    vm::Realm *realm;
++    ~RestoreRealm() {
++      runtime.switchRealm(realm);
++    }
++  } restore{runtime_, runtime_.getCurrentRealm()};
++  runtime_.switchRealm(realm);
++  fn();
++}
++
+ #ifdef JSI_UNSTABLE
+ std::shared_ptr<jsi::Serialized> HermesRuntimeImpl::serialize(
+     const jsi::Value &value) {
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 1a66be93..e8275bd3 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -8,6 +8,7 @@
+ #pragma once
+ 
+ #include <exception>
++#include <functional>
+ #include <list>
+ #include <map>
+ #include <memory>
+@@ -172,6 +173,32 @@ class HERMES_EXPORT IHermesTestHelpers : public jsi::ICast {
+   ~IHermesTestHelpers() = default;
+ };
+ 
++/// Interface for creating realms: each realm has its own global object and
++/// intrinsics, and objects pass freely between the realms of one runtime. A
++/// function runs in the realm it was created in.
++class HERMES_EXPORT IHermesRealms : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0xc4014d80,
++      0xb0b8,
++      0x4cdd,
++      0xbd0c,
++      0x5f478ec5968e};
++
++  /// Create a new realm and return its global object.
++  virtual jsi::Object createRealm() = 0;
++
++  /// Call \p fn with the realm whose global object is \p realmGlobal as the
++  /// current realm. Code that \p fn evaluates runs in that realm, and the
++  /// host functions and objects it creates belong to it.
++  virtual void runInRealm(
++      const jsi::Object &realmGlobal,
++      const std::function<void()> &fn) = 0;
++
++ protected:
++  ~IHermesRealms() = default;
++};
++
+ #ifdef JSI_UNSTABLE
+ // Interface for methods that are exposed for tracing purposes.
+ class IHermesTracingHelpers : public jsi::ICast {
+diff --git a/include/hermes/VM/Callable.h b/include/hermes/VM/Callable.h
+index 139caba5..51680942 100644
+--- a/include/hermes/VM/Callable.h
++++ b/include/hermes/VM/Callable.h
+@@ -678,6 +678,8 @@ class NativeFunction : public Callable {
+   void *const context_;
+   /// Pointer to the actual code.
+   const NativeFunctionPtr functionPtr_;
++  /// The realm that this function runs in.
++  Realm *const realm_;
+ 
+ #ifdef HERMESVM_PROFILER_NATIVECALL
+   /// How many times the function was called.
+@@ -708,6 +710,10 @@ class NativeFunction : public Callable {
+     return functionPtr_;
+   }
+ 
++  Realm *getRealm() const {
++    return realm_;
++  }
++
+ #ifdef HERMESVM_PROFILER_NATIVECALL
+   uint32_t getCallCount() const {
+     return callCount_;
+@@ -751,7 +757,11 @@ class NativeFunction : public Callable {
+     auto t1 = HERMESVM_RDTSC();
+ #endif
+ 
+-    auto res = self->functionPtr_(self->context_, runtime);
++    Realm *calleeRealm = self->realm_;
++    auto res = LLVM_LIKELY(
++                   calleeRealm == runtime.getCurrentRealm() || !calleeRealm)
++        ? self->functionPtr_(self->context_, runtime)
++        : callInRealm(self, runtime, calleeRealm);
+ 
+ #ifdef HERMESVM_PROFILER_NATIVECALL
+     self->callDuration_ = HERMESVM_RDTSC() - t1;
+@@ -764,6 +774,10 @@ class NativeFunction : public Callable {
+     return createPseudoHandle(*res);
+   }
+ 
++  /// Call \p self with \p realm as the current realm, then switch back.
++  static CallResult<HermesValue>
++  callInRealm(NativeFunction *self, Runtime &runtime, Realm *realm);
++
+   /// Create an instance of NativeFunction.
+   /// \param parentHandle object to use as [[Prototype]].
+   /// \param parentEnvHandle the parent environment
+@@ -815,9 +829,29 @@ class NativeFunction : public Callable {
+       Handle<Environment> environment,
+       void *context,
+       NativeFunctionPtr functionPtr)
++      : NativeFunction(
++            runtime,
++            parent,
++            clazz,
++            environment,
++            context,
++            functionPtr,
++            runtime.getCurrentRealm()) {}
++
++  /// Create a NativeFunction that runs in \p realm, or in its caller's realm
++  /// if \p realm is nullptr.
++  NativeFunction(
++      Runtime &runtime,
++      Handle<JSObject> parent,
++      Handle<HiddenClass> clazz,
++      Handle<Environment> environment,
++      void *context,
++      NativeFunctionPtr functionPtr,
++      Realm *realm)
+       : Callable(runtime, *parent, *clazz, environment),
+         context_(context),
+-        functionPtr_(functionPtr) {}
++        functionPtr_(functionPtr),
++        realm_(realm) {}
+ 
+  protected:
+ #ifdef HERMES_MEMORY_INSTRUMENTATION
+diff --git a/include/hermes/VM/CodeBlock.h b/include/hermes/VM/CodeBlock.h
+index 5b58b87a..ee68d9d8 100644
+--- a/include/hermes/VM/CodeBlock.h
++++ b/include/hermes/VM/CodeBlock.h
+@@ -28,6 +28,8 @@
+ namespace hermes {
+ namespace vm {
+ 
++struct Realm;
++
+ class RuntimeModule;
+ class CodeBlock;
+ 
+@@ -47,6 +49,9 @@ class CodeBlock final : private llvh::TrailingObjects<
+   /// block.
+   RuntimeModule *const runtimeModule_;
+ 
++  /// The realm this code block runs in: the realm of its runtime module.
++  Realm *const realm_;
++
+   /// Pointer to the function header.
+   hbc::RuntimeFunctionHeader functionHeader_;
+ 
+@@ -87,6 +92,7 @@ class CodeBlock final : private llvh::TrailingObjects<
+ 
+   CodeBlock(
+       RuntimeModule *runtimeModule,
++      Realm *realm,
+       hbc::RuntimeFunctionHeader header,
+       const uint8_t *bytecode,
+       uint32_t functionID,
+@@ -94,6 +100,7 @@ class CodeBlock final : private llvh::TrailingObjects<
+       uint32_t writeCacheSize,
+       uint32_t privateNameCacheSize)
+       : runtimeModule_(runtimeModule),
++        realm_(realm),
+         functionHeader_(header),
+         bytecode_(bytecode),
+         functionID_(functionID),
+@@ -178,6 +185,10 @@ class CodeBlock final : private llvh::TrailingObjects<
+     return runtimeModule_;
+   }
+ 
++  Realm *getRealm() const {
++    return realm_;
++  }
++
+   const hbc::RuntimeFunctionHeader &getFunctionHeader() const {
+     return functionHeader_;
+   }
+diff --git a/include/hermes/VM/JSCallableProxy.h b/include/hermes/VM/JSCallableProxy.h
+index db5ea5c1..4004c1f2 100644
+--- a/include/hermes/VM/JSCallableProxy.h
++++ b/include/hermes/VM/JSCallableProxy.h
+@@ -48,7 +48,8 @@ class JSCallableProxy : public NativeFunction {
+             clazz,
+             Runtime::makeNullHandle<Environment>(),
+             nullptr /* context */,
+-            &JSCallableProxy::_proxyNativeCall) {}
++            &JSCallableProxy::_proxyNativeCall,
++            nullptr /* realm */) {}
+ 
+   /// \return the target function of this proxy. Can be nullptr (in the case of
+   /// a revoked proxy.)
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index 0fc05456..b3ed6b2b 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -233,6 +233,19 @@ class RuntimeBase : public SHRuntime {
+   void registerHeapSegment(unsigned idx, void *lowLim);
+ };
+ 
++/// The state of one ECMAScript realm: its global object, its intrinsics, and
++/// its builtins. The Runtime holds the current realm's values in its own
++/// fields, and copies them out of and into a Realm when it switches realms.
++struct Realm {
++#define RUNTIME_HV_FIELD(name, type) PinnedValue<type> name{};
++#define RUNTIME_SHARED_HV_FIELD(name, type)
++#include "hermes/VM/RuntimeHermesValueFields.def"
++  PinnedHermesValue global{HermesValue::encodeUndefinedValue()};
++  PinnedHermesValue globalLexicalRecord{HermesValue::encodeUndefinedValue()};
++  std::array<Callable *, BuiltinMethod::_count> builtins{};
++  bool builtinsFrozen{false};
++};
++
+ /// The Runtime encapsulates the entire context of a VM. Multiple instances can
+ /// exist and are completely independent from each other.
+ class Runtime : public RuntimeBase, public HandleRootOwner {
+@@ -627,6 +640,47 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Return the global object.
+   Handle<JSObject> getGlobal();
+ 
++  /// \return the realm that code is currently running in.
++  Realm *getCurrentRealm() const {
++    return currentRealm_;
++  }
++
++  /// Make \p realm the current realm.
++  void switchRealm(Realm *realm);
++
++  /// \return true if the current realm is the one the runtime started with.
++  bool isInitialRealm() const {
++    return currentRealm_ == realms_.front().get();
++  }
++
++  /// Create a new realm with its own global object and intrinsics. The current
++  /// realm does not change.
++  Realm *createRealm();
++
++  /// \return the realm whose global object is \p global, or nullptr.
++  Realm *realmOfGlobal(JSObject *global);
++
++  /// \return the global object of \p realm.
++  HermesValue getRealmGlobal(Realm *realm);
++
++  /// GetFunctionRealm (ES2024 7.3.24) of \p fn, or the current realm when it
++  /// has none.
++  Realm *getFunctionRealm(JSObject *fn);
++
++  /// \return the intrinsic of \p realm that has the same role in it as
++  /// \p intrinsic has in the current realm.
++  JSObject *intrinsicInRealm(JSObject *intrinsic, Realm *realm);
++
++  /// \return the intrinsic \p intrinsic of the current realm translated to
++  /// the realm of \p constructor, for a prototype that falls back to an
++  /// intrinsic (GetPrototypeFromConstructor, ES2024 10.1.14).
++  JSObject *intrinsicForConstructor(JSObject *intrinsic, JSObject *constructor) {
++    Realm *realm = getFunctionRealm(constructor);
++    return LLVM_LIKELY(realm == currentRealm_)
++        ? intrinsic
++        : intrinsicInRealm(intrinsic, realm);
++  }
++
+   /// Find \p name in the global lexical environment.
+   /// \return true and fill \p desc if the binding exists.
+   bool findGlobalLexical(SymbolID name, NamedPropertyDescriptor &desc);
+@@ -1289,6 +1343,22 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Set to true if we should enable ECMA-402 Intl APIs.
+   const bool hasIntl_;
+ 
++  /// The flags that initialize the global object of every realm.
++  bool enableHermesInternal_{true};
++  bool enableHermesInternalTestMethods_{false};
++
++  /// Every realm of this runtime. Realms are never freed before the runtime.
++  std::vector<std::unique_ptr<Realm>> realms_;
++
++  /// The realm that code is currently running in.
++  Realm *currentRealm_{nullptr};
++
++  /// Copy the current realm's values from the runtime's fields to \p realm.
++  void saveRealm(Realm &realm);
++
++  /// Copy the values of \p realm into the runtime's fields.
++  void loadRealm(Realm &realm);
++
+   /// Set to true if we are using microtasks.
+   const bool hasMicrotaskQueue_;
+ 
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index 42ca0007..7fe97d3e 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -9,6 +9,10 @@
+ #error "RUNTIME_HV_FIELD must be defined"
+ #endif
+ 
++#ifndef RUNTIME_SHARED_HV_FIELD
++#define RUNTIME_SHARED_HV_FIELD(name, type) RUNTIME_HV_FIELD(name, type)
++#endif
++
+ RUNTIME_HV_FIELD(objectConstructor, NativeConstructor)
+ RUNTIME_HV_FIELD(objectPrototype, JSObject)
+ 
+@@ -71,9 +75,9 @@ RUNTIME_HV_FIELD(regExpConstructor, NativeConstructor)
+ RUNTIME_HV_FIELD(regExpPrototype, JSObject)
+ RUNTIME_HV_FIELD(typedArrayBaseConstructor, NativeConstructor)
+ 
+-RUNTIME_HV_FIELD(regExpLastInput, StringPrimitive)
+-RUNTIME_HV_FIELD(strForSymbolNoDescription, StringPrimitive)
+-RUNTIME_HV_FIELD(regExpLastRegExp, JSRegExp)
++RUNTIME_SHARED_HV_FIELD(regExpLastInput, StringPrimitive)
++RUNTIME_SHARED_HV_FIELD(strForSymbolNoDescription, StringPrimitive)
++RUNTIME_SHARED_HV_FIELD(regExpLastRegExp, JSRegExp)
+ 
+ RUNTIME_HV_FIELD(throwTypeErrorAccessor, PropertyAccessor)
+ RUNTIME_HV_FIELD(arrayClass, HiddenClass)
+@@ -104,10 +108,10 @@ RUNTIME_HV_FIELD(functionPrototypeSymbolHasInstance, NativeFunction)
+ // TODO: for Serialization/Deserialization  after global object initialization
+ // we record specialCodeBlockDomain_ and create runtimemodule later need to
+ // revisit this in stage 2
+-RUNTIME_HV_FIELD(specialCodeBlockDomain_, Domain)
++RUNTIME_SHARED_HV_FIELD(specialCodeBlockDomain_, Domain)
+ 
+-RUNTIME_HV_FIELD(thrownValue_, HermesValue)
+-RUNTIME_HV_FIELD(keptObjects_, JSMapImpl<CellKind::JSSetKind>)
++RUNTIME_SHARED_HV_FIELD(thrownValue_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(keptObjects_, JSMapImpl<CellKind::JSSetKind>)
+ #ifdef HERMES_ENABLE_DEBUGGER
+ RUNTIME_HV_FIELD(debuggerInternalObject_, JSObject)
+ #endif // HERMES_ENABLE_DEBUGGER
+@@ -122,6 +126,7 @@ RUNTIME_HV_FIELD(intlNumberFormat, NativeConstructor)
+ RUNTIME_HV_FIELD(intlNumberFormatPrototype, JSObject)
+ #endif
+ 
+-RUNTIME_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
+ 
+ #undef RUNTIME_HV_FIELD
++#undef RUNTIME_SHARED_HV_FIELD
+diff --git a/include/hermes/VM/RuntimeModule.h b/include/hermes/VM/RuntimeModule.h
+index 3fc0a7ef..713c8983 100644
+--- a/include/hermes/VM/RuntimeModule.h
++++ b/include/hermes/VM/RuntimeModule.h
+@@ -27,6 +27,7 @@ template <typename HVType>
+ class ArrayStorageBase;
+ class CodeBlock;
+ class Runtime;
++struct Realm;
+ 
+ using BigIntID = uint32_t;
+ using StringID = uint32_t;
+@@ -152,6 +153,9 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+   /// Flags associated with the module.
+   RuntimeModuleFlags flags_{};
+ 
++  /// The realm that the code of this module runs in.
++  Realm *const realm_;
++
+   /// The sourceURL set explicitly for the module, or empty if none.
+   std::string sourceURL_{};
+ 
+@@ -316,6 +320,11 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+   /// \return the domain which owns this RuntimeModule.
+   inline Handle<Domain> getDomain(Runtime &);
+ 
++  /// \return the realm that the code of this module runs in.
++  Realm *getRealm() const {
++    return realm_;
++  }
++
+   /// \return a raw pointer to the domain which owns this RuntimeModule.
+   inline Domain *getDomainUnsafe(Runtime &);
+ 
+diff --git a/lib/ConsoleHost/ConsoleHost.cpp b/lib/ConsoleHost/ConsoleHost.cpp
+index 4007952e..95dd7a8b 100644
+--- a/lib/ConsoleHost/ConsoleHost.cpp
++++ b/lib/ConsoleHost/ConsoleHost.cpp
+@@ -332,6 +332,23 @@ static vm::CallResult<vm::HermesValue> hermescliGetScriptArgs(
+   return HermesValue::encodeObjectValue(*lv.arr);
+ }
+ 
++static void initTest262Harness(vm::Runtime &runtime);
++
++static vm::CallResult<vm::HermesValue> createRealm(void *, vm::Runtime &runtime) {
++  vm::Realm *callerRealm = runtime.getCurrentRealm();
++  vm::Realm *realm = runtime.createRealm();
++  runtime.switchRealm(realm);
++  initTest262Harness(runtime);
++  auto test262Res = vm::JSObject::getNamed_RJS(
++      runtime.getGlobal(),
++      runtime,
++      vm::Predefined::getSymbolID(vm::Predefined::test262));
++  runtime.switchRealm(callerRealm);
++  if (test262Res == vm::ExecutionStatus::EXCEPTION)
++    return vm::ExecutionStatus::EXCEPTION;
++  return test262Res->get();
++}
++
+ /// The test262 testsuite requires below harness symbols:
+ /// - $262, with properties:
+ ///     - global, alias to globalThis
+@@ -431,6 +448,27 @@ static void initTest262Harness(vm::Runtime &runtime) {
+         vm::Predefined::getSymbolID(vm::Predefined::evalScript));
+   }
+ 
++  // Define $262.createRealm
++  {
++    auto name = runtime
++                    .ignoreAllocationFailure(
++                        runtime.getIdentifierTable().getSymbolHandle(
++                            runtime, llvh::createASCIIRef("createRealm")))
++                    .get();
++    auto createRealmFn = vm::NativeFunction::create(
++        runtime,
++        runtime.functionPrototype,
++        vm::Runtime::makeNullHandle<vm::Environment>(),
++        nullptr,
++        createRealm,
++        name,
++        0,
++        vm::Runtime::makeNullHandle<vm::JSObject>());
++    runtime.ignoreAllocationFailure(
++        vm::JSObject::defineOwnProperty(
++            test262Obj, runtime, name, nonEnumerableDPF, createRealmFn));
++  }
++
+   // Define $262.detachArrayBuffer
+   auto prop = tryGetDefinedProperty(
+       global, vm::Predefined::getSymbolID(vm::Predefined::HermesInternal));
+diff --git a/lib/VM/Callable.cpp b/lib/VM/Callable.cpp
+index 398fede2..20a747d0 100644
+--- a/lib/VM/Callable.cpp
++++ b/lib/VM/Callable.cpp
+@@ -1226,6 +1226,17 @@ HermesValue NativeFunction::_jitCallImpl(Runtime *rt, JSObject *self) {
+   return *res;
+ }
+ 
++CallResult<HermesValue> NativeFunction::callInRealm(
++    NativeFunction *self,
++    Runtime &runtime,
++    Realm *realm) {
++  Realm *callerRealm = runtime.getCurrentRealm();
++  runtime.switchRealm(realm);
++  auto res = self->functionPtr_(self->context_, runtime);
++  runtime.switchRealm(callerRealm);
++  return res;
++}
++
+ //===----------------------------------------------------------------------===//
+ // class NativeConstructor
+ 
+@@ -1277,7 +1288,8 @@ CallResult<PseudoHandle<JSObject>> NativeConstructor::parentForNewThis_RJS(
+   }
+   if (vmisa<JSObject>(prototypeProp->get()))
+     return PseudoHandle<JSObject>::vmcast(std::move(prototypeProp.getValue()));
+-  return PseudoHandle<JSObject>{nativeCtorProto};
++  return createPseudoHandle(
++      runtime.intrinsicForConstructor(*nativeCtorProto, *newTarget));
+ }
+ 
+ #define NATIVE_CONSTRUCTOR(fun)                    \
+diff --git a/lib/VM/CodeBlock.cpp b/lib/VM/CodeBlock.cpp
+index 0517b161..e48752ea 100644
+--- a/lib/VM/CodeBlock.cpp
++++ b/lib/VM/CodeBlock.cpp
+@@ -162,6 +162,7 @@ std::unique_ptr<CodeBlock> CodeBlock::createCodeBlock(
+   void *mem = checkedMalloc(allocSize);
+   return std::unique_ptr<CodeBlock>(new (mem) CodeBlock(
+       runtimeModule,
++      runtimeModule->getRealm(),
+       header,
+       bytecode,
+       functionID,
+diff --git a/lib/VM/Interpreter-slowpaths.cpp b/lib/VM/Interpreter-slowpaths.cpp
+index e005cff4..0401bd78 100644
+--- a/lib/VM/Interpreter-slowpaths.cpp
++++ b/lib/VM/Interpreter-slowpaths.cpp
+@@ -950,7 +950,8 @@ CallResult<HermesValue> Interpreter::createThisImpl(
+     if (LLVM_LIKELY(shvPrototype.isObject())) {
+       lv.newTargetPrototype = vmcast<JSObject>(shvPrototype.getObject(runtime));
+     } else {
+-      lv.newTargetPrototype = runtime.objectPrototype;
++      lv.newTargetPrototype = runtime.intrinsicForConstructor(
++          *runtime.objectPrototype, *lv.newTarget);
+     }
+   } else {
+     GCScopeMarkerRAII marker{runtime};
+@@ -967,7 +968,8 @@ CallResult<HermesValue> Interpreter::createThisImpl(
+       lv.newTargetPrototype.castAndSetHermesValue<JSObject>(
+           newTargetProtoRes->get());
+     } else {
+-      lv.newTargetPrototype = runtime.objectPrototype;
++      lv.newTargetPrototype = runtime.intrinsicForConstructor(
++          *runtime.objectPrototype, *lv.newTarget);
+     }
+   }
+ 
+diff --git a/lib/VM/Interpreter.cpp b/lib/VM/Interpreter.cpp
+index 63126c23..2b47ef8c 100644
+--- a/lib/VM/Interpreter.cpp
++++ b/lib/VM/Interpreter.cpp
+@@ -106,6 +106,9 @@ namespace vm {
+ /// code block.
+ #define INIT_STATE_FOR_CODEBLOCK(codeBlock)                      \
+   do {                                                           \
++    if (LLVM_UNLIKELY(                                           \
++            (codeBlock)->getRealm() != runtime.getCurrentRealm())) \
++      runtime.switchRealm((codeBlock)->getRealm());              \
+     if (EnableCrashTrace) {                                      \
+       auto *bc = (codeBlock)->getRuntimeModule()->getBytecode(); \
+       bytecodeFileStart = bc->getRawBuffer().data();             \
+@@ -430,12 +433,15 @@ CallResult<HermesValue> Runtime::interpretFunctionImpl(
+ 
+   InterpreterState state{newCodeBlock, 0};
+   CallResult<HermesValue> res{ExecutionStatus::EXCEPTION};
++  Realm *callerRealm = currentRealm_;
+   if (HERMESVM_CRASH_TRACE &&
+       (getVMExperimentFlags() & experiments::CrashTrace)) {
+     res = Interpreter::interpretFunction<false, true>(*this, state);
+   } else {
+     res = Interpreter::interpretFunction<false, false>(*this, state);
+   }
++  if (LLVM_UNLIKELY(currentRealm_ != callerRealm))
++    switchRealm(callerRealm);
+ 
+   // Interpreter::interpretFunction saves/restores its IP via the runtime
+   // whenever a call out is made (see the CAPTURE_IP_* macros). Failing to
+diff --git a/lib/VM/JSLib/JSLibInternal.cpp b/lib/VM/JSLib/JSLibInternal.cpp
+index b2150459..8af4182e 100644
+--- a/lib/VM/JSLib/JSLibInternal.cpp
++++ b/lib/VM/JSLib/JSLibInternal.cpp
+@@ -409,7 +409,7 @@ CallResult<HermesValue> createDynamicFunction(
+     size.add(lv.body->getStringLength());
+ 
+     if (kind == DynamicFunctionKind::Normal && argCount == 1 &&
+-        isReturnThis(lv.body, runtime)) {
++        runtime.isInitialRealm() && isReturnThis(lv.body, runtime)) {
+       // If this raises an exception, we still return immediately.
+       lv.domain = Domain::create(runtime);
+       return JSFunction::create(
+diff --git a/lib/VM/Operations.cpp b/lib/VM/Operations.cpp
+index 79d79caa..027e2a68 100644
+--- a/lib/VM/Operations.cpp
++++ b/lib/VM/Operations.cpp
+@@ -1895,10 +1895,10 @@ CallResult<PseudoHandle<JSObject>> ordinaryCreateFromConstructor_RJS(
+   // 3. If proto is not an Object, then
+   // b. Set proto to realm's intrinsic object named intrinsicDefaultProto.
+   // 4. Return proto.
+-  return JSObject::create(
+-      runtime,
+-      LLVM_LIKELY(lv.proto->isObject()) ? Handle<JSObject>::vmcast(&lv.proto)
+-                                        : intrinsicDefaultProto);
++  if (LLVM_UNLIKELY(!lv.proto->isObject()))
++    lv.proto = HermesValue::encodeObjectValue(runtime.intrinsicForConstructor(
++        *intrinsicDefaultProto, *constructor));
++  return JSObject::create(runtime, Handle<JSObject>::vmcast(&lv.proto));
+ }
+ 
+ CallResult<bool>
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 2a9020ad..76f9bec4 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -382,6 +382,9 @@ Runtime::Runtime(
+   initPredefinedStrings();
+   // Initialize special code blocks pointing to their own runtime module.
+   // specialCodeBlockRuntimeModule_ will be owned by runtimeModuleList_.
++  realms_.push_back(std::make_unique<Realm>());
++  currentRealm_ = realms_.back().get();
++
+   RuntimeModuleFlags flags;
+   flags.hidesEpilogue = true;
+   specialCodeBlockDomain_ = Domain::create(*this).get();
+@@ -464,10 +467,12 @@ Runtime::Runtime(
+ 
+   global_ = JSObject::create(*this, objectPrototype).getHermesValue();
+ 
+-  JSLibFlags jsLibFlags{};
+-  jsLibFlags.enableHermesInternal = runtimeConfig.getEnableHermesInternal();
+-  jsLibFlags.enableHermesInternalTestMethods =
++  enableHermesInternal_ = runtimeConfig.getEnableHermesInternal();
++  enableHermesInternalTestMethods_ =
+       runtimeConfig.getEnableHermesInternalTestMethods();
++  JSLibFlags jsLibFlags{};
++  jsLibFlags.enableHermesInternal = enableHermesInternal_;
++  jsLibFlags.enableHermesInternalTestMethods = enableHermesInternalTestMethods_;
+   initGlobalObject(*this, jsLibFlags);
+ 
+   // Once the global object has been initialized, populate native builtins to
+@@ -635,6 +640,17 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
+ #include "hermes/VM/RuntimePHVFields.def"
+     acceptor.acceptPtr(objectPrototypeRawPtr, "objectPrototype");
+     acceptor.acceptPtr(functionPrototypeRawPtr, "functionPrototype");
++    for (auto &realm : realms_) {
++      if (realm.get() == currentRealm_)
++        continue;
++#define RUNTIME_HV_FIELD(name, type) acceptor.acceptNullablePV(realm->name);
++#define RUNTIME_SHARED_HV_FIELD(name, type)
++#include "hermes/VM/RuntimeHermesValueFields.def"
++      acceptor.acceptNullable(realm->global);
++      acceptor.acceptNullable(realm->globalLexicalRecord);
++      for (Callable *&builtin : realm->builtins)
++        acceptor.acceptPtr(builtin);
++    }
+     for (auto &rm : runtimeModuleList_)
+       rm.markRoots(acceptor, markLongLived);
+     jitContext_.markRoots(acceptor, markLongLived);
+@@ -1266,9 +1282,11 @@ Handle<JSObject> Runtime::runInternalJavaScript() {
+   // If the debugger is enabled we need to be able to set breakpoints in
+   // internal bytecode. Copy it into the heap to allow mutating it.
+   // Copy module into internalBytecodeCopy_ and use that instead.
+-  internalBytecodeCopy_.reset(
+-      static_cast<uint8_t *>(checkedMalloc(module.size())));
+-  std::memcpy(internalBytecodeCopy_.get(), module.data(), module.size());
++  if (!internalBytecodeCopy_) {
++    internalBytecodeCopy_.reset(
++        static_cast<uint8_t *>(checkedMalloc(module.size())));
++    std::memcpy(internalBytecodeCopy_.get(), module.data(), module.size());
++  }
+   module = {internalBytecodeCopy_.get(), module.size()};
+ #endif
+ 
+@@ -1394,6 +1412,116 @@ Handle<JSObject> Runtime::getGlobal() {
+   return Handle<JSObject>::vmcast(toPHV(&global_));
+ }
+ 
++void Runtime::saveRealm(Realm &realm) {
++#define RUNTIME_HV_FIELD(name, type) realm.name = name;
++#define RUNTIME_SHARED_HV_FIELD(name, type)
++#include "hermes/VM/RuntimeHermesValueFields.def"
++  realm.global = *toPHV(&global_);
++  realm.globalLexicalRecord = globalLexicalRecord;
++  std::copy(
++      builtins_.get(),
++      builtins_.get() + BuiltinMethod::_count,
++      realm.builtins.begin());
++  realm.builtinsFrozen = builtinsFrozen_;
++}
++
++void Runtime::loadRealm(Realm &realm) {
++#define RUNTIME_HV_FIELD(name, type) name = realm.name;
++#define RUNTIME_SHARED_HV_FIELD(name, type)
++#include "hermes/VM/RuntimeHermesValueFields.def"
++  *toPHV(&global_) = realm.global;
++  globalLexicalRecord = realm.globalLexicalRecord;
++  std::copy(realm.builtins.begin(), realm.builtins.end(), builtins_.get());
++  builtinsFrozen_ = realm.builtinsFrozen;
++  objectPrototypeRawPtr = *objectPrototype;
++  functionPrototypeRawPtr = *functionPrototype;
++}
++
++void Runtime::switchRealm(Realm *realm) {
++  if (realm == currentRealm_)
++    return;
++  saveRealm(*currentRealm_);
++  loadRealm(*realm);
++  currentRealm_ = realm;
++}
++
++Realm *Runtime::createRealm() {
++  Realm *callerRealm = currentRealm_;
++  saveRealm(*callerRealm);
++  realms_.push_back(std::make_unique<Realm>());
++  Realm *realm = realms_.back().get();
++  currentRealm_ = realm;
++  std::fill(builtins_.get(), builtins_.get() + BuiltinMethod::_count, nullptr);
++  builtinsFrozen_ = false;
++  globalLexicalRecord = HermesValue::encodeUndefinedValue();
++
++  objectPrototype = JSObject::create(*this, Runtime::makeNullHandle<JSObject>());
++  objectPrototypeRawPtr = *objectPrototype;
++  global_ = JSObject::create(*this, objectPrototype).getHermesValue();
++
++  JSLibFlags jsLibFlags{};
++  jsLibFlags.enableHermesInternal = enableHermesInternal_;
++  jsLibFlags.enableHermesInternalTestMethods = enableHermesInternalTestMethods_;
++  initGlobalObject(*this, jsLibFlags);
++  initNativeBuiltins();
++
++  bool jitEnabled = jitContext_.isEnabled();
++  jitContext_.setEnabled(false);
++  auto jsBuiltinsObj = runInternalJavaScript();
++  jitContext_.setEnabled(jitEnabled);
++  initJSBuiltins(jsBuiltinsObj);
++
++  switchRealm(callerRealm);
++  return realm;
++}
++
++Realm *Runtime::realmOfGlobal(JSObject *global) {
++  for (auto &realm : realms_) {
++    if (vmcast<JSObject>(getRealmGlobal(realm.get())) == global)
++      return realm.get();
++  }
++  return nullptr;
++}
++
++HermesValue Runtime::getRealmGlobal(Realm *realm) {
++  return realm == currentRealm_ ? *toPHV(&global_) : realm->global;
++}
++
++Realm *Runtime::getFunctionRealm(JSObject *fn) {
++  for (;;) {
++    if (auto *jsFunction = dyn_vmcast<JSFunction>(fn)) {
++      return jsFunction->getCodeBlock()->getRealm();
++    }
++    if (auto *proxy = dyn_vmcast<JSCallableProxy>(fn)) {
++      JSObject *target = proxy->getTarget(*this);
++      if (!target)
++        return currentRealm_;
++      fn = target;
++      continue;
++    }
++    if (auto *native = dyn_vmcast<NativeFunction>(fn)) {
++      Realm *realm = native->getRealm();
++      return realm ? realm : currentRealm_;
++    }
++    if (auto *bound = dyn_vmcast<BoundFunction>(fn)) {
++      fn = bound->getTarget(*this);
++      continue;
++    }
++    return currentRealm_;
++  }
++}
++
++JSObject *Runtime::intrinsicInRealm(JSObject *intrinsic, Realm *realm) {
++  HermesValue raw = HermesValue::encodeObjectValue(intrinsic);
++#define RUNTIME_HV_FIELD(name, type)                             \
++  if (name.getHermesValue().getRaw() == raw.getRaw() &&          \
++      realm->name.getHermesValue().isObject())                   \
++    return vmcast<JSObject>(realm->name.getHermesValue());
++#define RUNTIME_SHARED_HV_FIELD(name, type)
++#include "hermes/VM/RuntimeHermesValueFields.def"
++  return intrinsic;
++}
++
+ std::vector<llvh::ArrayRef<uint8_t>> Runtime::getEpilogues() {
+   std::vector<llvh::ArrayRef<uint8_t>> result;
+   for (const auto &m : runtimeModuleList_) {
+diff --git a/lib/VM/RuntimeModule.cpp b/lib/VM/RuntimeModule.cpp
+index 44b4b55d..7516d4e5 100644
+--- a/lib/VM/RuntimeModule.cpp
++++ b/lib/VM/RuntimeModule.cpp
+@@ -32,8 +32,10 @@ RuntimeModule::RuntimeModule(
+     : runtime_(runtime),
+       domain_(*domain, runtime),
+       flags_(flags),
++      realm_(runtime.getCurrentRealm()),
+       sourceURL_(sourceURL),
+       scriptID_(scriptID) {
++  assert(realm_ && "a runtime module needs a realm");
+   // Reserve add cache entry 0 as an "always miss" entry.
+   addCacheEntries_.emplace_back();
+ 
+diff --git a/test/hermes/realms.js b/test/hermes/realms.js
+new file mode 100644
+index 00000000..f185f78a
+--- /dev/null
++++ b/test/hermes/realms.js
+@@ -0,0 +1,222 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -lazy -test262 %s | %FileCheck --match-full-lines %s
++
++"use strict";
++
++var other = $262.createRealm();
++var g = other.global;
++var OP = Object.prototype;
++var GOP = g.Object.prototype;
++function protoOf(v) {
++  return Object.getPrototypeOf(v);
++}
++function ours(v) {
++  return protoOf(v) === OP;
++}
++function theirs(v) {
++  return protoOf(v) === GOP;
++}
++
++print("distinct", g !== globalThis, g.Array !== Array, GOP !== OP);
++// CHECK: distinct true true true
++print(
++  "shared",
++  g.Symbol.iterator === Symbol.iterator,
++  g.Symbol.for("k") === Symbol.for("k"),
++);
++// CHECK-NEXT: shared true true
++
++other.evalScript(
++  "function make() { return {}; }" +
++    "function sloppyThis() { return this; }" +
++    "function callBack(f) { var r = f(); return [r, {}]; }" +
++    "function thrower() { throw new Error('boom'); }" +
++    "function Ctor() { this.own = {}; }" +
++    "var getterObj = { get x() { return {}; }, set x(v) { this.got = [v, {}]; } };" +
++    "var trapHandler = { get: function () { return {}; } };" +
++    "function* gen() { var a = {}; yield a; yield {}; }" +
++    "async function later(p) { await p; return {}; }" +
++    "var lets = 1;",
++);
++
++print("call", theirs(g.make()), ours({}));
++// CHECK-NEXT: call true true
++var unbound = g.sloppyThis;
++var returnThis = new g.Function("return this");
++print("sloppyThis", unbound() === g, returnThis() === g, returnThis.call(true) instanceof g.Boolean);
++// CHECK-NEXT: sloppyThis true true true
++var revocable = g.Proxy.revocable(function () {}, {});
++revocable.revoke();
++try {
++  revocable.proxy();
++} catch (e) {
++  print("revokedProxy", e instanceof TypeError);
++}
++// CHECK-NEXT: revokedProxy true
++var pair = g.callBack(function () {
++  return {};
++});
++print("callback", ours(pair[0]), theirs(pair[1]));
++// CHECK-NEXT: callback true true
++
++print(
++  "natives",
++  protoOf(g.Array.of(1)) === g.Array.prototype,
++  protoOf(g.JSON.parse("{}")) === GOP,
++  protoOf(g.Object.keys({ a: 1 })) === g.Array.prototype,
++  protoOf(g.Array.prototype.map.call([1], function (x) {
++    return x;
++  })) === g.Array.prototype,
++  protoOf(g.Array.prototype.concat.call([1], [2])) === g.Array.prototype,
++);
++// CHECK-NEXT: natives true true true true true
++try {
++  g.Array.prototype.forEach.call([1], 5);
++} catch (e) {
++  print("nativeError", e instanceof g.TypeError, ours({}));
++}
++// CHECK-NEXT: nativeError true true
++
++try {
++  g.thrower();
++} catch (e) {
++  print("throw", e instanceof g.Error, ours({}));
++}
++// CHECK-NEXT: throw true true
++try {
++  [1].forEach(g.thrower);
++} catch (e) {
++  print("throwThroughNative", e instanceof g.Error, ours({}));
++}
++// CHECK-NEXT: throwThroughNative true true
++try {
++  g.callBack(function () {
++    throw new RangeError("ours");
++  });
++} catch (e) {
++  print("throwThroughOther", e instanceof RangeError, ours({}));
++}
++// CHECK-NEXT: throwThroughOther true true
++
++var made = new g.Ctor();
++print("construct", protoOf(made) === g.Ctor.prototype, theirs(made.own));
++// CHECK-NEXT: construct true true
++var Shell = new g.Function();
++Shell.prototype = null;
++print(
++  "protoFromCtor",
++  protoOf(Reflect.construct(Array, [], Shell)) === g.Array.prototype,
++  protoOf(Reflect.construct(Error, [], Shell)) === g.Error.prototype,
++  theirs(Reflect.construct(function () {}, [], Shell)),
++  protoOf(Reflect.construct(Map, [], Shell)) === g.Map.prototype,
++);
++// CHECK-NEXT: protoFromCtor true true true true
++var BoundShell = Shell.bind(null);
++BoundShell.prototype = null;
++print(
++  "boundProtoFromCtor",
++  protoOf(Reflect.construct(Array, [], BoundShell)) === g.Array.prototype,
++  theirs(new (new Proxy(Shell, {}))()),
++);
++// CHECK-NEXT: boundProtoFromCtor true true
++
++print("getter", theirs(g.getterObj.x));
++// CHECK-NEXT: getter true
++g.getterObj.x = 1;
++print("setter", theirs(g.getterObj.got[1]));
++// CHECK-NEXT: setter true
++var ourGetter = {
++  get y() {
++    return {};
++  },
++};
++print("otherReadsOurGetter", ours(g.eval("(function (o) { return o.y; })")(ourGetter)));
++// CHECK-NEXT: otherReadsOurGetter true
++
++var proxied = new Proxy({}, g.trapHandler);
++print("trap", theirs(proxied.anything), ours({}));
++// CHECK-NEXT: trap true true
++var otherProxy = new g.Proxy({}, {
++  get: function () {
++    return {};
++  },
++});
++print("ourTrapOnTheirProxy", ours(otherProxy.anything));
++// CHECK-NEXT: ourTrapOnTheirProxy true
++
++var it = g.gen();
++var first = it.next();
++print("generator", theirs(first), theirs(first.value), ours({}));
++// CHECK-NEXT: generator true true true
++var second = it.next();
++print("resumed", theirs(second.value), ours({}));
++// CHECK-NEXT: resumed true true
++var ourGen = (function* () {
++  yield {};
++})();
++print("ourGenFromOther", ours(g.eval("(function (i) { return i.next().value; })")(ourGen)));
++// CHECK-NEXT: ourGenFromOther true
++
++print(
++  "bound",
++  theirs(g.make.bind(null)()),
++  theirs(Function.prototype.call.call(g.make)),
++  theirs(Reflect.apply(g.make, null, [])),
++);
++// CHECK-NEXT: bound true true true
++
++print(
++  "eval",
++  theirs(g.eval("({})")),
++  theirs(new g.Function("return {}")()),
++  theirs(other.evalScript("({})")),
++);
++// CHECK-NEXT: eval true true true
++print("lexical", typeof lets, other.evalScript("lets"));
++// CHECK-NEXT: lexical undefined 1
++
++var realms = [];
++for (var i = 0; i < 20; ++i) realms.push($262.createRealm().global);
++var ok = true;
++for (var round = 0; round < 200; ++round) {
++  for (var r = 0; r < realms.length; ++r) {
++    var arr = realms[r].Array.of(round, r);
++    var obj = realms[r].JSON.parse("{\"a\":[1,2,3]}");
++    ok =
++      ok &&
++      protoOf(arr) === realms[r].Array.prototype &&
++      protoOf(obj.a) === realms[r].Array.prototype &&
++      ours({}) &&
++      protoOf([]) === Array.prototype;
++  }
++}
++print("many", ok);
++// CHECK-NEXT: many true
++
++var log = [];
++g.later(Promise.resolve()).then(function (v) {
++  log.push("async " + theirs(v) + " " + ours({}));
++});
++g.Promise.resolve().then(function () {
++  log.push("ourJob " + ours({}));
++});
++Promise.resolve().then(g.make).then(function (v) {
++  log.push("theirJob " + theirs(v));
++});
++new g.Promise(function (resolve) {
++  resolve({});
++}).then(function (v) {
++  log.push("executor " + ours(v));
++});
++setTimeout(function () {
++  print(log.sort().join(", "));
++}, 0);
++// CHECK-NEXT: async true true, executor true, ourJob true, theirJob true
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index 595b90d9..f5207c77 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -1139,6 +1139,53 @@ TEST_F(HermesRuntimeTestWithGlobalLexicalScope, SharedBindings) {
+   EXPECT_EQ(eval("l").asNumber(), 5);
+ }
+ 
++class HermesRuntimeTestWithRealms : public HermesRuntimeCustomConfigTest {
++ public:
++  HermesRuntimeTestWithRealms()
++      : HermesRuntimeCustomConfigTest(
++            ::hermes::vm::RuntimeConfig::Builder().build()) {}
++};
++
++TEST_F(HermesRuntimeTestWithRealms, Realms) {
++  auto *realms = castInterface<IHermesRealms>(rt.get());
++  ASSERT_NE(realms, nullptr);
++  Object main = rt->global();
++  Object frame = realms->createRealm();
++  EXPECT_FALSE(Object::strictEquals(*rt, frame, main));
++  realms->runInRealm(frame, [&] {
++    EXPECT_TRUE(Object::strictEquals(*rt, rt->global(), frame));
++    rt->evaluateJavaScript(
++        std::make_unique<StringBuffer>(
++            "var made = []; function make() { return {}; }"),
++        "");
++    rt->global().setProperty(
++        *rt,
++        "host",
++        Function::createFromHostFunction(
++            *rt,
++            PropNameID::forAscii(*rt, "host"),
++            0,
++            [](Runtime &rt, const Value &, const Value *, size_t) {
++              return Value(rt, rt.global());
++            }));
++  });
++  EXPECT_TRUE(Object::strictEquals(*rt, rt->global(), main));
++  main.setProperty(*rt, "frame", frame);
++  EXPECT_EQ(
++      rt->evaluateJavaScript(
++            std::make_unique<StringBuffer>(
++                "[Object.getPrototypeOf(frame.made) === frame.Array.prototype,"
++                " frame.made instanceof Array,"
++                " Object.getPrototypeOf(frame.make()) === frame.Object.prototype,"
++                " frame.host() === frame, typeof made, frame.Array === Array,"
++                " Object.getPrototypeOf([]) === Array.prototype].join()"),
++            "")
++          .asString(*rt)
++          .utf8(*rt),
++      "true,false,true,true,undefined,false,true");
++  EXPECT_THROW(realms->runInRealm(Object(*rt), [] {}), JSINativeException);
++}
++
+ class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
+  public:
+   HermesRuntimeTestWithTDZ()
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 778aac39..f80ba847 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -106,6 +106,28 @@
+     }
+   ],
+   "skip_list": [
++    {
++      "paths": [
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/index/this-cross-realm-constructor.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/input/this-cross-realm-constructor.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastMatch/this-cross-realm-constructor.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastParen/this-cross-realm-constructor.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/leftContext/this-cross-realm-constructor.js",
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js",
++        "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js",
++        "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js",
++        "test262/test/built-ins/Error/prototype/stack/setter-cross-realm.js",
++        "test262/test/built-ins/Iterator/proto-from-ctor-realm.js",
++        "test262/test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer-realm.js",
++        "test262/test/built-ins/TypedArrayConstructors/internals/Delete/detached-buffer-realm.js",
++        "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-buffer-realm.js",
++        "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer-realm.js",
++        "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/detached-buffer-realm.js",
++        "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/detached-buffer-realm.js",
++        "test262/test/language/expressions/async-generator/eval-body-proto-realm.js"
++      ],
++      "comment": "Cross-realm variants of tests that fail for reasons unrelated to realms."
++    },
+     {
+       "paths": [
+         "test262/test/built-ins/FinalizationRegistry/prototype/cleanupSome/"
+@@ -4421,8 +4443,7 @@
+   "permanent_unsupported_features": [
+     "Atomics",
+     "IsHTMLDDA",
+-    "SharedArrayBuffer",
+-    "cross-realm"
++    "SharedArrayBuffer"
+   ],
+   "intl_tests": [
+     "test262/test/intl402"
+-- 
+2.56.0
+

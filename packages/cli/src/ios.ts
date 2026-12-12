@@ -15,13 +15,13 @@ import type { Host } from "./hosts.ts";
 import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
 
-async function prepare(ios: Host): Promise<void> {
+async function prepare(ios: Host, shell: Shell): Promise<void> {
   if (ios.checkout != null) {
     const { prepareFrameworks } = (await import(
       pathToFileURL(path.join(ios.checkout, "scripts", "ios-frameworks.ts"))
         .href
-    )) as { prepareFrameworks: () => Promise<void> };
-    await prepareFrameworks();
+    )) as { prepareFrameworks: (units: Array<string>) => Promise<void> };
+    await prepareFrameworks(shell.linked.units.ios);
     return;
   }
   if (
@@ -528,7 +528,7 @@ async function buildIosApp(
   { simulator, team }: { simulator: boolean; team: string | undefined },
 ): Promise<Array<string>> {
   const ios = host("ios");
-  await prepare(ios);
+  await prepare(ios, app);
   const project = path.join(app.root, ".sveltenative", "ios");
   stage(app.bundle, path.join(project, "app"), "ios");
   write(
@@ -607,7 +607,7 @@ export async function buildIosDevApp(shell: Shell): Promise<string> {
 
 async function buildIosDevShell(shell: Shell): Promise<string> {
   const ios = host("ios");
-  await prepare(ios);
+  await prepare(ios, shell);
   const project = path.join(shell.root, ".sveltenative", "dev-ios");
   generate(shell, ios, project);
   xcodebuild(shell, project, "Debug", [

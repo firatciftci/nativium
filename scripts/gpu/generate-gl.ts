@@ -290,6 +290,14 @@ function rustAbi(entries: Array<Entry>): string {
       "#[unsafe(no_mangle)]",
       `pub unsafe extern "C" fn sn_gl_${snake(entry.name)}(${params})${abiReturn(entry.ret)} {`,
     );
+    if (entry.gl === "glReadPixels") {
+      lines.push(
+        "    with_api(ctx, (), |api| crate::read_pixels(ctx, api, [x, y, width, height], format, kind, pixels, pixels_len))",
+        "}",
+        "",
+      );
+      continue;
+    }
     const prelude: Array<string> = [];
     const args: Array<string> = [];
     const data = entry.params.findLast((param) => param.kind === "bytes");

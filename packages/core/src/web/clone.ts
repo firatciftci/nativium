@@ -142,7 +142,37 @@ function isDetached(buffer: ArrayBuffer): boolean {
   return detached === true;
 }
 
-function detach(buffer: ArrayBuffer): void {
+const pinned = new WeakSet<ArrayBuffer>();
+const guard = { isInstalled: false };
+
+export function pin(buffer: ArrayBuffer): void {
+  pinned.add(buffer);
+  if (guard.isInstalled) return;
+  guard.isInstalled = true;
+  for (const name of ["transfer", "transferToFixedLength"] as const) {
+    const original = Reflect.get(ArrayBuffer.prototype, name) as (
+      this: ArrayBuffer,
+      ...rest: Array<unknown>
+    ) => ArrayBuffer;
+    const methods = {
+      [name](this: ArrayBuffer, ...rest: Array<unknown>): ArrayBuffer {
+        if (pinned.has(this))
+          throw new TypeError(
+            "ArrayBuffer is not detachable and could not be cloned.",
+          );
+        return Reflect.apply(original, this, rest);
+      },
+    };
+    Reflect.defineProperty(ArrayBuffer.prototype, name, {
+      value: methods[name],
+      writable: true,
+      configurable: true,
+    });
+  }
+}
+
+export function detach(buffer: ArrayBuffer): void {
+  pinned.delete(buffer);
   const hermes: unknown = Reflect.get(globalThis, "HermesInternal");
   const native: unknown =
     hermes == null ? null : Reflect.get(hermes, "detachArrayBuffer");
@@ -812,8 +842,14 @@ function split(
       typeof item === "object" && item !== null
         ? registry.hooks?.idOf(item)
         : null;
-    if (id == null) buffers.push(bufferAt(item, buffers, index, prefix));
-    else if (id === -1)
+    if (id == null) {
+      const buffer = bufferAt(item, buffers, index, prefix);
+      if (pinned.has(buffer))
+        throw new TypeError(
+          `${prefix}Provided key doesn't match [[ArrayBufferDetachKey]]`,
+        );
+      buffers.push(buffer);
+    } else if (id === -1)
       throw cloneError(prefix, `Port at index ${index} is already neutered.`);
     else if (ports.includes(item as object))
       throw cloneError(

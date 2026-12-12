@@ -6,6 +6,7 @@ import {
   createElement,
   descendants,
   document,
+  documentMode,
   documentNodes,
   doesMatch,
   frameHostOf,
@@ -13,6 +14,7 @@ import {
   insertIntoDocument,
   queryAll,
   reacting,
+  setDocumentMode,
   setOwner,
   slots,
   SNDocument,
@@ -21,6 +23,7 @@ import {
   SNProcessingInstruction,
   SNText,
   textOf,
+  viewportElement,
 } from "#renderer";
 import { DOMException } from "#web/events";
 import type { Interface } from "./interfaces.ts";
@@ -98,12 +101,6 @@ function frameOverride(owner: SNDocument, name: string): Override | undefined {
 }
 
 const addresses = new WeakMap<SNDocument, string>();
-const quirky = new WeakSet<SNDocument>();
-
-export function setQuirky(owner: SNDocument, isQuirky: boolean): void {
-  if (isQuirky) quirky.add(owner);
-  else quirky.delete(owner);
-}
 
 export function newDocument(contentType: string, url?: string): SNDocument {
   const created = Reflect.construct<[], SNDocument>(
@@ -124,7 +121,7 @@ function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
 
 export function cloneDocument(source: SNDocument, isDeep: boolean): SNDocument {
   const clone = newDocument(slots(source).contentType, source.URL);
-  setQuirky(clone, source.compatMode === "BackCompat");
+  setDocumentMode(clone, documentMode(source));
   if (isDeep)
     for (const child of documentNodes(source))
       appendTo(clone, cloneOf(child, true, clone) as SNChild | SNDocumentType);
@@ -282,7 +279,7 @@ type Override = {
 
 const SECONDARY: Record<string, Override> = {
   documentElement: { get: rootOf },
-  scrollingElement: { get: rootOf },
+  scrollingElement: { get: viewportElement },
   firstElementChild: { get: rootOf },
   lastElementChild: { get: rootOf },
   childElementCount: { get: (owner) => (rootOf(owner) == null ? 0 : 1) },
@@ -301,7 +298,8 @@ const SECONDARY: Record<string, Override> = {
   URL: { get: (owner) => addresses.get(owner) ?? "about:blank" },
   documentURI: { get: (owner) => addresses.get(owner) ?? "about:blank" },
   compatMode: {
-    get: (owner) => (quirky.has(owner) ? "BackCompat" : "CSS1Compat"),
+    get: (owner) =>
+      documentMode(owner) === "quirks" ? "BackCompat" : "CSS1Compat",
   },
   activeElement: { get: (owner) => htmlChild(rootOf(owner), ["body"]) },
   cookie: { get: () => "", set: () => {} },

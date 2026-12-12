@@ -89,7 +89,6 @@
     "selector::default",
     "selector::first",
     "selector::first-line",
-    "selector::fullscreen",
     "selector::future",
     "selector::interest-source",
     "selector::interest-target",

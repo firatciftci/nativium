@@ -1,0 +1,543 @@
+From 19518dea76e70d5f21c069dd0caa26e664a83002 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 18:39:36 -0500
+Subject: [PATCH] Collect realms that are no longer reachable
+
+A realm's values now live in a GC-heap ArrayStorage instead of a malloc'd
+struct that the runtime marked as roots. The realm's global object (in a
+reserved internal slot), every Domain created in the realm, and every
+NativeFunction created in it hold the storage, and the runtime holds the
+storage of the current and the first realm. The Realm struct keeps only a
+WeakRoot to its storage. When marking weak roots, the runtime frees every
+realm whose storage is dead, right after it frees the RuntimeModules of
+dead Domains, so a realm goes away once nothing references its global
+object or its functions and it isn't current.
+
+Objects don't keep their realm alive (they need nothing from it), but
+their prototype chains reach the realm's intrinsics, and the native
+methods on those keep the realm alive.
+---
+ include/hermes/VM/Callable.h                  |  13 +-
+ include/hermes/VM/Domain.h                    |   4 +
+ include/hermes/VM/Runtime.h                   |  51 +++++--
+ .../hermes/VM/RuntimeHermesValueFields.def    |   5 +
+ lib/VM/Callable.cpp                           |   2 +
+ lib/VM/Domain.cpp                             |   3 +
+ lib/VM/Runtime.cpp                            | 136 ++++++++++++++----
+ test/hermes/realms-gc.js                      |  60 ++++++++
+ unittests/API/APITest.cpp                     |  38 +++++
+ 9 files changed, 274 insertions(+), 38 deletions(-)
+ create mode 100644 test/hermes/realms-gc.js
+
+diff --git a/include/hermes/VM/Callable.h b/include/hermes/VM/Callable.h
+index 51680942..86a904d8 100644
+--- a/include/hermes/VM/Callable.h
++++ b/include/hermes/VM/Callable.h
+@@ -680,6 +680,9 @@ class NativeFunction : public Callable {
+   const NativeFunctionPtr functionPtr_;
+   /// The realm that this function runs in.
+   Realm *const realm_;
++  /// The value storage of realm_, which keeps the realm alive while this
++  /// function is.
++  GCPointer<ArrayStorage> realmValues_;
+ 
+ #ifdef HERMESVM_PROFILER_NATIVECALL
+   /// How many times the function was called.
+@@ -851,7 +854,15 @@ class NativeFunction : public Callable {
+       : Callable(runtime, *parent, *clazz, environment),
+         context_(context),
+         functionPtr_(functionPtr),
+-        realm_(realm) {}
++        realm_(realm),
++        realmValues_(
++            runtime,
++            realm ? runtime.getCurrentRealmValues() : nullptr,
++            runtime.getHeap()) {
++    assert(
++        (!realm || realm == runtime.getCurrentRealm()) &&
++        "a native function is created in the current realm or in none");
++  }
+ 
+  protected:
+ #ifdef HERMES_MEMORY_INSTRUMENTATION
+diff --git a/include/hermes/VM/Domain.h b/include/hermes/VM/Domain.h
+index b25e6b67..7321b241 100644
+--- a/include/hermes/VM/Domain.h
++++ b/include/hermes/VM/Domain.h
+@@ -100,6 +100,10 @@ class Domain final : public GCCell {
+   /// Lazily allocated upon loading the first CJS modules into this domain.
+   GCPointer<NativeFunction> throwingRequire_{};
+ 
++  /// The value storage of the realm that this domain's code runs in, which
++  /// keeps the realm alive while the domain is.
++  GCPointer<ArrayStorage> realmValues_{};
++
+   /// The ID of the CJS module that should be evaluated immediately after the
+   /// first RuntimeModule has been loaded. This is set to the first CJS module
+   /// of the first RuntimeModule.
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index b3ed6b2b..f91d688b 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -235,14 +235,14 @@ class RuntimeBase : public SHRuntime {
+ 
+ /// The state of one ECMAScript realm: its global object, its intrinsics, and
+ /// its builtins. The Runtime holds the current realm's values in its own
+-/// fields, and copies them out of and into a Realm when it switches realms.
++/// fields, and copies them out of and into the realm's value storage when it
++/// switches realms. The storage lives in the GC heap, and the realm's global
++/// object, its domains, and its native functions hold it, so a realm is
++/// collected once none of those is reachable and it isn't current.
+ struct Realm {
+-#define RUNTIME_HV_FIELD(name, type) PinnedValue<type> name{};
+-#define RUNTIME_SHARED_HV_FIELD(name, type)
+-#include "hermes/VM/RuntimeHermesValueFields.def"
+-  PinnedHermesValue global{HermesValue::encodeUndefinedValue()};
+-  PinnedHermesValue globalLexicalRecord{HermesValue::encodeUndefinedValue()};
+-  std::array<Callable *, BuiltinMethod::_count> builtins{};
++  /// The realm's values while it isn't current, laid out as described by
++  /// Runtime::RealmSlot.
++  WeakRoot<ArrayStorageBase<HermesValue>> values{};
+   bool builtinsFrozen{false};
+ };
+ 
+@@ -645,6 +645,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+     return currentRealm_;
+   }
+ 
++  /// \return the value storage of the current realm, which keeps the realm
++  /// alive while something references it, or nullptr while the runtime is
++  /// still creating the first realm.
++  ArrayStorageBase<HermesValue> *getCurrentRealmValues() const;
++
+   /// Make \p realm the current realm.
+   void switchRealm(Realm *realm);
+ 
+@@ -1347,18 +1352,48 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   bool enableHermesInternal_{true};
+   bool enableHermesInternalTestMethods_{false};
+ 
+-  /// Every realm of this runtime. Realms are never freed before the runtime.
++  /// Every live realm of this runtime, the first realm first.
+   std::vector<std::unique_ptr<Realm>> realms_;
+ 
+   /// The realm that code is currently running in.
+   Realm *currentRealm_{nullptr};
+ 
++  /// The slots of a realm's value storage: one for each per-realm field of the
++  /// runtime, then the global object, the global lexical record, and the
++  /// builtins.
++  enum RealmSlot : uint32_t {
++#define RUNTIME_HV_FIELD(name, type) RealmSlot_##name,
++#define RUNTIME_SHARED_HV_FIELD(name, type)
++#include "hermes/VM/RuntimeHermesValueFields.def"
++    RealmSlotGlobal,
++    RealmSlotGlobalLexicalRecord,
++    RealmSlotBuiltins,
++    RealmSlotCount = RealmSlotBuiltins + BuiltinMethod::_count,
++  };
++
++  /// Allocate the value storage of a new realm.
++  Handle<ArrayStorageBase<HermesValue>> allocateRealmValues();
++
++  /// Make \p values the value storage of \p realm and of the realm whose
++  /// global object is \p global.
++  void attachRealmValues(
++      Realm &realm,
++      Handle<ArrayStorageBase<HermesValue>> values,
++      Handle<JSObject> global);
++
++  /// \return the value storage of \p realm, which isn't the current realm.
++  ArrayStorageBase<HermesValue> *realmValues(Realm &realm);
++
+   /// Copy the current realm's values from the runtime's fields to \p realm.
+   void saveRealm(Realm &realm);
+ 
+   /// Copy the values of \p realm into the runtime's fields.
+   void loadRealm(Realm &realm);
+ 
++  /// Clear the weak references to the value storage of realms that are no
++  /// longer reachable, and free those realms.
++  void markRealmRefs(WeakRootAcceptor &acceptor);
++
+   /// Set to true if we are using microtasks.
+   const bool hasMicrotaskQueue_;
+ 
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index 7fe97d3e..f7a961f0 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -128,5 +128,10 @@ RUNTIME_HV_FIELD(intlNumberFormatPrototype, JSObject)
+ 
+ RUNTIME_SHARED_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
+ 
++// The value storage of the current realm and of the first realm, which are
++// always alive.
++RUNTIME_SHARED_HV_FIELD(realmValues_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(initialRealmValues_, HermesValue)
++
+ #undef RUNTIME_HV_FIELD
+ #undef RUNTIME_SHARED_HV_FIELD
+diff --git a/lib/VM/Callable.cpp b/lib/VM/Callable.cpp
+index 20a747d0..7cc77fe1 100644
+--- a/lib/VM/Callable.cpp
++++ b/lib/VM/Callable.cpp
+@@ -1140,6 +1140,8 @@ const CallableVTable NativeFunction::vt{
+ void NativeFunctionBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
+   mb.addJSObjectOverlapSlots(JSObject::numOverlapSlots<NativeFunction>());
+   CallableBuildMeta(cell, mb);
++  const auto *self = static_cast<const NativeFunction *>(cell);
++  mb.addField("realmValues", &self->realmValues_);
+   mb.setJitCall(&NativeFunction::_jitCallImpl);
+   mb.setVTable(&NativeFunction::vt);
+ }
+diff --git a/lib/VM/Domain.cpp b/lib/VM/Domain.cpp
+index e1b819ac..bd80b570 100644
+--- a/lib/VM/Domain.cpp
++++ b/lib/VM/Domain.cpp
+@@ -38,10 +38,13 @@ void DomainBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
+   mb.setVTable(&Domain::vt);
+   mb.addField("cjsModules", &self->cjsModules_);
+   mb.addField("throwingRequire", &self->throwingRequire_);
++  mb.addField("realmValues", &self->realmValues_);
+ }
+ 
+ PseudoHandle<Domain> Domain::create(Runtime &runtime) {
+   auto *cell = runtime.makeAFixed<Domain, HasFinalizer::Yes>();
++  cell->realmValues_.set(
++      runtime, runtime.getCurrentRealmValues(), runtime.getHeap());
+   auto self = createPseudoHandle(cell);
+   return self;
+ }
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 76f9bec4..6fc16121 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -465,7 +465,16 @@ Runtime::Runtime(
+       JSObject::create(*this, Runtime::makeNullHandle<JSObject>());
+   objectPrototypeRawPtr = *objectPrototype;
+ 
+-  global_ = JSObject::create(*this, objectPrototype).getHermesValue();
++  {
++    auto values = allocateRealmValues();
++    auto global = JSObject::create(
++        *this,
++        objectPrototype,
++        Handle<HiddenClass>::vmcast(&rootClazzes_[1]));
++    global_ = global.getHermesValue();
++    attachRealmValues(*currentRealm_, values, getGlobal());
++    initialRealmValues_ = realmValues_;
++  }
+ 
+   enableHermesInternal_ = runtimeConfig.getEnableHermesInternal();
+   enableHermesInternalTestMethods_ =
+@@ -640,17 +649,6 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
+ #include "hermes/VM/RuntimePHVFields.def"
+     acceptor.acceptPtr(objectPrototypeRawPtr, "objectPrototype");
+     acceptor.acceptPtr(functionPrototypeRawPtr, "functionPrototype");
+-    for (auto &realm : realms_) {
+-      if (realm.get() == currentRealm_)
+-        continue;
+-#define RUNTIME_HV_FIELD(name, type) acceptor.acceptNullablePV(realm->name);
+-#define RUNTIME_SHARED_HV_FIELD(name, type)
+-#include "hermes/VM/RuntimeHermesValueFields.def"
+-      acceptor.acceptNullable(realm->global);
+-      acceptor.acceptNullable(realm->globalLexicalRecord);
+-      for (Callable *&builtin : realm->builtins)
+-        acceptor.acceptPtr(builtin);
+-    }
+     for (auto &rm : runtimeModuleList_)
+       rm.markRoots(acceptor, markLongLived);
+     jitContext_.markRoots(acceptor, markLongLived);
+@@ -789,6 +787,7 @@ void Runtime::markWeakRoots(WeakRootAcceptor &acceptor, bool markLongLived) {
+   // Call this first so that it can remove RuntimeModules whose owning Domain is
+   // dead from runtimeModuleList_, before marking long-lived WeakRoots in them.
+   markDomainRefInRuntimeModules(acceptor);
++  markRealmRefs(acceptor);
+   if (markLongLived) {
+     for (auto &entry : fixedWritePropCache_) {
+       acceptor.acceptWeak(entry.clazz);
+@@ -1412,31 +1411,99 @@ Handle<JSObject> Runtime::getGlobal() {
+   return Handle<JSObject>::vmcast(toPHV(&global_));
+ }
+ 
++Handle<ArrayStorage> Runtime::allocateRealmValues() {
++  auto res = ArrayStorage::create(*this, RealmSlotCount, RealmSlotCount);
++  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++    hermes_fatal("Unable to allocate the values of a realm");
++  return makeHandle<ArrayStorage>(*res);
++}
++
++void Runtime::attachRealmValues(
++    Realm &realm,
++    Handle<ArrayStorage> values,
++    Handle<JSObject> global) {
++  realm.values.set(*this, *values);
++  realmValues_ = values.getHermesValue();
++  JSObject::setNamedSlotValueUnsafe(
++      *global, *this, 0, SmallHermesValue::encodeObjectValue(*values, *this));
++}
++
++ArrayStorage *Runtime::realmValues(Realm &realm) {
++  return realm.values.getNonNull(*this, getHeap());
++}
++
++ArrayStorage *Runtime::getCurrentRealmValues() const {
++  HermesValue values = *realmValues_;
++  return values.isObject() ? vmcast<ArrayStorage>(values) : nullptr;
++}
++
++/// \return \p value as the heap can hold it: a field that holds no object
++/// is stored as empty.
++static HermesValue toRealmSlotValue(HermesValue value) {
++  return value.isObject() && !value.getObject()
++      ? HermesValue::encodeEmptyValue()
++      : value;
++}
++
++/// \return the field value stored as \p value by toRealmSlotValue.
++static HermesValue fromRealmSlotValue(HermesValue value) {
++  return value.isEmpty() ? HermesValue::encodeNullptrObjectValueUnsafe()
++                         : value;
++}
++
+ void Runtime::saveRealm(Realm &realm) {
+-#define RUNTIME_HV_FIELD(name, type) realm.name = name;
++  ArrayStorage *values = realmValues(realm);
++  GC &gc = getHeap();
++#define RUNTIME_HV_FIELD(name, type) \
++  values->set(RealmSlot_##name, toRealmSlotValue(name.getHermesValue()), gc);
+ #define RUNTIME_SHARED_HV_FIELD(name, type)
+ #include "hermes/VM/RuntimeHermesValueFields.def"
+-  realm.global = *toPHV(&global_);
+-  realm.globalLexicalRecord = globalLexicalRecord;
+-  std::copy(
+-      builtins_.get(),
+-      builtins_.get() + BuiltinMethod::_count,
+-      realm.builtins.begin());
++  values->set(RealmSlotGlobal, *toPHV(&global_), gc);
++  values->set(RealmSlotGlobalLexicalRecord, globalLexicalRecord, gc);
++  for (uint32_t i = 0; i < BuiltinMethod::_count; ++i) {
++    Callable *builtin = builtins_[i];
++    values->set(
++        RealmSlotBuiltins + i,
++        builtin ? HermesValue::encodeObjectValue(builtin)
++                : HermesValue::encodeNullValue(),
++        gc);
++  }
+   realm.builtinsFrozen = builtinsFrozen_;
+ }
+ 
+ void Runtime::loadRealm(Realm &realm) {
+-#define RUNTIME_HV_FIELD(name, type) name = realm.name;
++  ArrayStorage *values = realmValues(realm);
++#define RUNTIME_HV_FIELD(name, type) \
++  (PinnedHermesValue &)(name) = fromRealmSlotValue(values->at(RealmSlot_##name));
+ #define RUNTIME_SHARED_HV_FIELD(name, type)
+ #include "hermes/VM/RuntimeHermesValueFields.def"
+-  *toPHV(&global_) = realm.global;
+-  globalLexicalRecord = realm.globalLexicalRecord;
+-  std::copy(realm.builtins.begin(), realm.builtins.end(), builtins_.get());
++  *toPHV(&global_) = values->at(RealmSlotGlobal);
++  globalLexicalRecord = values->at(RealmSlotGlobalLexicalRecord);
++  for (uint32_t i = 0; i < BuiltinMethod::_count; ++i) {
++    HermesValue builtin = values->at(RealmSlotBuiltins + i);
++    builtins_[i] =
++        builtin.isObject() ? vmcast<Callable>(builtin) : nullptr;
++  }
+   builtinsFrozen_ = realm.builtinsFrozen;
++  realmValues_ = HermesValue::encodeObjectValue(values);
+   objectPrototypeRawPtr = *objectPrototype;
+   functionPrototypeRawPtr = *functionPrototype;
+ }
+ 
++void Runtime::markRealmRefs(WeakRootAcceptor &acceptor) {
++  Realm *initialRealm = realms_.front().get();
++  auto dead = std::remove_if(
++      realms_.begin() + 1, realms_.end(), [&](std::unique_ptr<Realm> &realm) {
++        acceptor.acceptWeak(realm->values);
++        assert(
++            (realm.get() != currentRealm_ || realm->values) &&
++            "the current realm must be alive");
++        return !realm->values;
++      });
++  realms_.erase(dead, realms_.end());
++  acceptor.acceptWeak(initialRealm->values);
++}
++
+ void Runtime::switchRealm(Realm *realm) {
+   if (realm == currentRealm_)
+     return;
+@@ -1446,18 +1513,27 @@ void Runtime::switchRealm(Realm *realm) {
+ }
+ 
+ Realm *Runtime::createRealm() {
++  GCScope gcScope(*this);
+   Realm *callerRealm = currentRealm_;
++  auto values = allocateRealmValues();
+   saveRealm(*callerRealm);
+   realms_.push_back(std::make_unique<Realm>());
+   Realm *realm = realms_.back().get();
++  realm->values.set(*this, *values);
+   currentRealm_ = realm;
++  realmValues_ = values.getHermesValue();
+   std::fill(builtins_.get(), builtins_.get() + BuiltinMethod::_count, nullptr);
+   builtinsFrozen_ = false;
+   globalLexicalRecord = HermesValue::encodeUndefinedValue();
+ 
+   objectPrototype = JSObject::create(*this, Runtime::makeNullHandle<JSObject>());
+   objectPrototypeRawPtr = *objectPrototype;
+-  global_ = JSObject::create(*this, objectPrototype).getHermesValue();
++  global_ = JSObject::create(
++                *this,
++                objectPrototype,
++                Handle<HiddenClass>::vmcast(&rootClazzes_[1]))
++                .getHermesValue();
++  attachRealmValues(*realm, values, getGlobal());
+ 
+   JSLibFlags jsLibFlags{};
+   jsLibFlags.enableHermesInternal = enableHermesInternal_;
+@@ -1484,7 +1560,8 @@ Realm *Runtime::realmOfGlobal(JSObject *global) {
+ }
+ 
+ HermesValue Runtime::getRealmGlobal(Realm *realm) {
+-  return realm == currentRealm_ ? *toPHV(&global_) : realm->global;
++  return realm == currentRealm_ ? *toPHV(&global_)
++                                : realmValues(*realm)->at(RealmSlotGlobal);
+ }
+ 
+ Realm *Runtime::getFunctionRealm(JSObject *fn) {
+@@ -1513,10 +1590,11 @@ Realm *Runtime::getFunctionRealm(JSObject *fn) {
+ 
+ JSObject *Runtime::intrinsicInRealm(JSObject *intrinsic, Realm *realm) {
+   HermesValue raw = HermesValue::encodeObjectValue(intrinsic);
+-#define RUNTIME_HV_FIELD(name, type)                             \
+-  if (name.getHermesValue().getRaw() == raw.getRaw() &&          \
+-      realm->name.getHermesValue().isObject())                   \
+-    return vmcast<JSObject>(realm->name.getHermesValue());
++  ArrayStorage *values = realmValues(*realm);
++#define RUNTIME_HV_FIELD(name, type)                                    \
++  if (name.getHermesValue().getRaw() == raw.getRaw() &&                 \
++      values->at(RealmSlot_##name).isObject())                          \
++    return vmcast<JSObject>(values->at(RealmSlot_##name));
+ #define RUNTIME_SHARED_HV_FIELD(name, type)
+ #include "hermes/VM/RuntimeHermesValueFields.def"
+   return intrinsic;
+diff --git a/test/hermes/realms-gc.js b/test/hermes/realms-gc.js
+new file mode 100644
+index 00000000..6bd6c328
+--- /dev/null
++++ b/test/hermes/realms-gc.js
+@@ -0,0 +1,60 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -lazy -test262 %s | %FileCheck --match-full-lines %s
++
++"use strict";
++
++// A realm is collected once nothing references its global object or its
++// functions, and a realm that is still referenced keeps working.
++
++var refs = [];
++var keptFunction;
++var keptObject;
++var keptGlobal;
++(function () {
++  for (var i = 0; i < 40; i++) {
++    var realm = $262.createRealm();
++    realm.global.data = new realm.global.Array(1000).fill(i);
++    refs.push(new WeakRef(realm.global));
++    if (i === 1) keptFunction = realm.global.Array.prototype.map;
++    if (i === 2) keptObject = realm.evalScript("({ make() { return [1, 2]; } })");
++    if (i === 3) keptGlobal = realm.global;
++  }
++})();
++
++setTimeout(function () {
++  gc();
++  var collected = 0;
++  for (var i = 4; i < refs.length; i++) {
++    if (refs[i].deref() === undefined) collected++;
++  }
++  print("collected", collected > 30);
++  // CHECK: collected true
++  print("kept", [1, 2, 3].every(function (i) { return refs[i].deref() !== undefined; }));
++  // CHECK-NEXT: kept true
++
++  var doubled = keptFunction.call([1, 2, 3], function (x) { return x * 2; });
++  print(doubled.join(), doubled instanceof Array);
++  // CHECK-NEXT: 2,4,6 false
++  var made = keptObject.make();
++  print(made.length, made instanceof Array);
++  // CHECK-NEXT: 2 false
++  print(keptGlobal.Array.of(4) instanceof keptGlobal.Array, keptGlobal.data[0]);
++  // CHECK-NEXT: true 3
++
++  for (var j = 0; j < 300; j++) {
++    var other = $262.createRealm();
++    other.global.Array.from([j]).map(function (x) { return x; });
++    other.evalScript("var x = [1, 2, 3].map(function (v) { return v; });");
++  }
++  gc();
++  print(keptFunction.call([5], function (x) { return x; })[0]);
++  // CHECK-NEXT: 5
++}, 0);
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index f5207c77..c7ea463a 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -1186,6 +1186,44 @@ TEST_F(HermesRuntimeTestWithRealms, Realms) {
+   EXPECT_THROW(realms->runInRealm(Object(*rt), [] {}), JSINativeException);
+ }
+ 
++TEST_F(HermesRuntimeTestWithRealms, RealmsAreCollected) {
++  auto *realms = castInterface<IHermesRealms>(rt.get());
++  ASSERT_NE(realms, nullptr);
++  auto makeRealm = [&] {
++    Object global = realms->createRealm();
++    realms->runInRealm(global, [&] {
++      rt->evaluateJavaScript(
++          std::make_unique<StringBuffer>(
++              "var data = new Array(1000).fill(1);"
++              " function make() { return []; }"),
++          "");
++    });
++    return global;
++  };
++  std::vector<WeakObject> dropped;
++  for (int i = 0; i < 20; ++i)
++    dropped.emplace_back(*rt, makeRealm());
++  Object kept = makeRealm();
++  Function make = makeRealm().getPropertyAsFunction(*rt, "make");
++  WeakObject keptByFunction(*rt, make.getProperty(*rt, "constructor").asObject(*rt));
++  rt->instrumentation().collectGarbage("");
++
++  for (auto &weak : dropped)
++    EXPECT_TRUE(weak.lock(*rt).isUndefined());
++  EXPECT_FALSE(keptByFunction.lock(*rt).isUndefined());
++  rt->global().setProperty(*rt, "make", make);
++  rt->global().setProperty(*rt, "kept", kept);
++  EXPECT_EQ(
++      rt->evaluateJavaScript(
++            std::make_unique<StringBuffer>(
++                "[make() instanceof Array, Array.isArray(make()),"
++                " kept.data.length, kept.make() instanceof kept.Array].join()"),
++            "")
++          .asString(*rt)
++          .utf8(*rt),
++      "false,true,1000,true");
++}
++
+ class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
+  public:
+   HermesRuntimeTestWithTDZ()
+-- 
+2.56.0
+

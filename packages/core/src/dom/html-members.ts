@@ -508,7 +508,12 @@ function showSelectPicker(select: SNElement): void {
     );
 }
 
-const SCRIPT_TYPES = new Set(["classic", "importmap", "module"]);
+const SCRIPT_TYPES = new Set([
+  "classic",
+  "importmap",
+  "module",
+  "speculationrules",
+]);
 
 function define(name: string, descriptors: PropertyDescriptorMap): void {
   Object.defineProperties(interfaces.named(name).prototype, descriptors);

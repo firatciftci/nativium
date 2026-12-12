@@ -1,0 +1,246 @@
+From e8dfb51cc6a200b0e32ec66469f4ad6e4deaa2e7 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 20:03:52 -0500
+Subject: [PATCH 12/14] Treat detached and out-of-bounds TypedArray indices as
+ absent
+
+This backports static_h commit 168fed9c4862 ("Fix TypedArray internal
+methods to handle detached buffers correctly"): a TypedArray whose buffer
+is detached has no indexed properties, so [[HasProperty]],
+[[GetOwnProperty]], [[Delete]], and [[OwnPropertyKeys]] treat every index
+as absent.
+
+It also makes [[DefineOwnProperty]] return false for an array index that
+is not a valid integer index, because it is out of bounds or the buffer
+is detached, as ES2024 10.4.5.3 says. Before, the define added an ordinary
+named property, so Object.defineProperty(ta, 5, {value: 1}) on a
+one-element array left a "5" key behind. The TypeError message is V8's.
+---
+ lib/VM/JSObject.cpp                        | 10 ++++++
+ lib/VM/JSTypedArray.cpp                    | 22 ++++++++++--
+ test/hermes/TypedArray.js                  |  5 ++-
+ test/hermes/typedarray-detached-indices.js | 40 ++++++++++++++++++++++
+ utils/testsuite/skiplist.json              | 18 ----------
+ 5 files changed, 71 insertions(+), 24 deletions(-)
+ create mode 100644 test/hermes/typedarray-detached-indices.js
+
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index 86e269bd..83699462 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -15,6 +15,7 @@
+ #include "hermes/VM/JSArray.h"
+ #include "hermes/VM/JSObject-inline.h"
+ #include "hermes/VM/JSProxy.h"
++#include "hermes/VM/JSTypedArray.h"
+ #include "hermes/VM/NativeState.h"
+ #include "hermes/VM/Operations.h"
+ #include "hermes/VM/PropertyAccessor.h"
+@@ -2356,6 +2357,15 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
+     return true;
+   }
+ 
++  // ES2024 10.4.5.3 [[DefineOwnProperty]]: an index that is not a valid
++  // integer index of a TypedArray, because it is out of bounds or the buffer
++  // is detached, can't be defined.
++  if (LLVM_UNLIKELY(vmisa<JSTypedArrayBase>(selfHandle.get()))) {
++    if (opFlags.getThrowOnError())
++      return runtime.raiseTypeError("Invalid typed array index");
++    return false;
++  }
++
+   /// Can we add new properties?
+   if (!selfHandle->isExtensible()) {
+     if (opFlags.getThrowOnError()) {
+diff --git a/lib/VM/JSTypedArray.cpp b/lib/VM/JSTypedArray.cpp
+index b712df49..504eb7b2 100644
+--- a/lib/VM/JSTypedArray.cpp
++++ b/lib/VM/JSTypedArray.cpp
+@@ -37,16 +37,23 @@ void TypedArrayBaseBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
+ 
+ std::pair<uint32_t, uint32_t> JSTypedArrayBase::_getOwnIndexedRangeImpl(
+     JSObject *selfObj,
+-    PointerBase &) {
++    PointerBase &base) {
+   auto *self = vmcast<JSTypedArrayBase>(selfObj);
++  // ECMA-2026 10.4.5: A detached TypedArray has no indexed properties.
++  if (LLVM_UNLIKELY(!self->attached(base)))
++    return {0, 0};
+   return {0, self->getLength()};
+ }
+ 
+ bool JSTypedArrayBase::_haveOwnIndexedImpl(
+     JSObject *selfObj,
+-    Runtime &,
++    Runtime &runtime,
+     uint32_t index) {
+   auto *self = vmcast<JSTypedArrayBase>(selfObj);
++  // ECMA-2026 10.4.5.2 [[HasProperty]]: If the buffer is detached, no indexed
++  // properties exist.
++  if (LLVM_UNLIKELY(!self->attached(runtime)))
++    return false;
+   // Check whether the index is within the storage.
+   return index < self->getLength();
+ }
+@@ -56,6 +63,10 @@ OptValue<PropertyFlags> JSTypedArrayBase::_getOwnIndexedPropertyFlagsImpl(
+     Runtime &runtime,
+     uint32_t index) {
+   auto *self = vmcast<JSTypedArrayBase>(selfObj);
++  // ECMA-2026 10.4.5.4 [[GetOwnProperty]]: If the buffer is detached, no
++  // indexed properties exist.
++  if (LLVM_UNLIKELY(!self->attached(runtime)))
++    return llvh::None;
+   // Check whether the index is within the storage.
+   if (LLVM_UNLIKELY(index >= self->getLength())) {
+     return llvh::None;
+@@ -88,10 +99,15 @@ bool JSTypedArrayBase::_deleteOwnIndexedImpl(
+ 
+ bool JSTypedArrayBase::_checkAllOwnIndexedImpl(
+     JSObject *selfObj,
+-    Runtime &,
++    Runtime &runtime,
+     ObjectVTable::CheckAllOwnIndexedMode /*mode*/) {
+   auto *self = vmcast<JSTypedArrayBase>(selfObj);
+ 
++  // ECMA-2026 10.4.5: A detached TypedArray has no indexed properties, so all
++  // (zero) indexed properties trivially satisfy sealed/frozen requirements.
++  if (LLVM_UNLIKELY(!self->attached(runtime)))
++    return true;
++
+   // If we have any indexed properties at all, they don't satisfy the
+   // requirements.
+   return self->getLength() == 0;
+diff --git a/test/hermes/TypedArray.js b/test/hermes/TypedArray.js
+index 26e9f4eb..153759b8 100644
+--- a/test/hermes/TypedArray.js
++++ b/test/hermes/TypedArray.js
+@@ -348,13 +348,12 @@ cons.forEach(function(TypedArray) {
+   for(var i in view)
+     result.push(i);
+   assert.arrayEqual(result, ["0", "1", "2", "3", "4"]);
+-  // Detach the buffer. Result should be the same because
+-  // IsDetachedBuffer is not checked in ES6 9.4.5.6 [[OwnPropertyKeys]].
++  // Detach the buffer. No keys should be enumerable.
+   HermesInternal.detachArrayBuffer(view.buffer);
+   result = [];
+   for(var i in view)
+     result.push(i);
+-  assert.arrayEqual(result, ["0", "1", "2", "3", "4"]);
++  assert.arrayEqual(result, []);
+ });
+ 
+ // Check basic writability properties
+diff --git a/test/hermes/typedarray-detached-indices.js b/test/hermes/typedarray-detached-indices.js
+new file mode 100644
+index 00000000..2f092113
+--- /dev/null
++++ b/test/hermes/typedarray-detached-indices.js
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -Xhermes-internal-test-methods %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -Xhermes-internal-test-methods %s | %FileCheck --match-full-lines %s
++
++// A TypedArray whose buffer is detached has no elements, and an index that is
++// out of bounds or on a detached buffer can't be defined.
++
++function detached() {
++  var ta = new Uint8Array(4);
++  HermesInternal.detachArrayBuffer(ta.buffer);
++  return ta;
++}
++
++var ta = detached();
++print(ta.length, ta[0], 0 in ta, Object.hasOwn(ta, 0));
++// CHECK: 0 undefined false false
++print(Object.getOwnPropertyDescriptor(ta, 0), JSON.stringify(Object.keys(ta)));
++// CHECK-NEXT: undefined []
++print(delete ta[0], (function () { "use strict"; return delete ta[0]; })());
++// CHECK-NEXT: true true
++print(Reflect.defineProperty(ta, 0, { value: 1 }), Object.getOwnPropertyNames(ta).length);
++// CHECK-NEXT: false 0
++try {
++  Object.defineProperty(ta, 0, { value: 1 });
++} catch (e) {
++  print(e.name + ": " + e.message);
++}
++// CHECK-NEXT: TypeError: Invalid typed array index
++
++var inBounds = new Uint8Array(1);
++print(Reflect.defineProperty(inBounds, 5, { value: 1 }), JSON.stringify(Object.keys(inBounds)));
++// CHECK-NEXT: false ["0"]
++print(Reflect.defineProperty(inBounds, 0, { value: 7 }), inBounds[0]);
++// CHECK-NEXT: true 7
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index c85cabeb..7765d9c1 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -128,12 +128,6 @@
+         "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js",
+         "test262/test/built-ins/Error/prototype/stack/setter-cross-realm.js",
+         "test262/test/built-ins/Iterator/proto-from-ctor-realm.js",
+-        "test262/test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer-realm.js",
+-        "test262/test/built-ins/TypedArrayConstructors/internals/Delete/detached-buffer-realm.js",
+-        "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-buffer-realm.js",
+-        "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer-realm.js",
+-        "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/detached-buffer-realm.js",
+-        "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/detached-buffer-realm.js",
+         "test262/test/language/expressions/async-generator/eval-body-proto-realm.js"
+       ],
+       "comment": "Cross-realm variants of tests that fail for reasons unrelated to realms."
+@@ -890,7 +884,6 @@
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/defined-negative-length.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer-throws.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-greater-than-last-index.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-lower-than-zero.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-minus-zero.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-not-integer.js",
+@@ -926,11 +919,6 @@
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/byteoffset-to-number-detachbuffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/detachedbuffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/length-to-number-detachbuffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer-key-is-not-numeric-index.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Delete/BigInt/detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/enumerate-detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/BigInt/detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/detached-buffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/BigInt/abrupt-from-ordinary-has-parent-hasproperty.js",
+     "test262/test/built-ins/TypedArrays/object-arg-iterator-not-callable-throws.js",
+     "test262/test/built-ins/TypedArrays/from/iter-invoke-error.js",
+@@ -953,11 +941,7 @@
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/detached-buffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/detached-buffer-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/detached-buffer-throws-realm.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/GetOwnProperty/enumerate-detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/detached-buffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/Set/detached-buffer.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/Delete/detached-buffer.js",
+     "test262/test/built-ins/TypedArrays/buffer-arg-byteoffset-to-number-detachbuffer.js",
+     "test262/test/built-ins/TypedArrays/buffer-arg-detachedbuffer.js",
+     "test262/test/built-ins/TypedArrays/internals/DefineOwnProperty/detached-buffer.js",
+@@ -987,7 +971,6 @@
+     "test262/test/built-ins/TypedArrays/internals/HasProperty/abrupt-from-ordinary-has-parent-hasproperty.js",
+     "test262/test/built-ins/TypedArrays/internals/HasProperty/key-is-minus-zero.js",
+     "test262/test/built-ins/TypedArrays/internals/HasProperty/key-is-greater-than-last-index.js",
+-    "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-greater-than-last-index.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-numeric-index-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-lower-than-zero.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/key-is-not-integer.js",
+@@ -2509,7 +2492,6 @@
+     "test262/test/staging/sm/TypedArray/has-property-op.js",
+     "test262/test/staging/sm/TypedArray/constructor-non-detached.js",
+     "test262/test/staging/sm/TypedArray/map-species.js",
+-    "test262/test/staging/sm/TypedArray/test-integrity-level-detached.js",
+     "test262/test/staging/sm/TypedArray/entries.js",
+     "test262/test/staging/sm/TypedArray/test-integrity-level.js",
+     "test262/test/staging/sm/TypedArray/slice-bitwise-same.js",
+-- 
+2.56.0
+

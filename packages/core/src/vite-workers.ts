@@ -193,6 +193,22 @@ function nameOf(file: string): string {
   return path.basename(file, path.extname(file)).replaceAll(/[^\w-]/g, "_");
 }
 
+const META_URL = /\bimport\.meta\.url\b/gu;
+
+export const originalMetaURL: Rolldown.Plugin = {
+  name: "sveltenative:original-meta-url",
+  transform: (code, id) => {
+    if (!id.includes("/node_modules/") || !code.includes("import.meta.url"))
+      return null;
+    const file = path.posix.join(
+      "/@fs",
+      normalizePath(id.replace(/\?.*$/su, "")),
+    );
+    const original = `new URL(${JSON.stringify(file)}, import.meta.url).href`;
+    return code.replaceAll(META_URL, () => original);
+  },
+};
+
 export type WorkerFiles = {
   assets: Map<string, string | Uint8Array>;
   workers: Set<string>;
@@ -212,7 +228,7 @@ async function workerURL(
     file,
     isTest ? "development" : config.mode,
   );
-  const fileName = `${config.build.assetsDir}/${nameOf(file)}-${hashOf(bundle.code)}.js`;
+  const fileName = `__sveltenative/worker/${nameOf(file)}-${hashOf(bundle.code)}.js`;
   if (isTest) {
     const out = path.join(config.cacheDir, "sveltenative-workers", fileName);
     mkdirSync(path.dirname(out), { recursive: true });

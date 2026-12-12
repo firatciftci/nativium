@@ -1,0 +1,5 @@
+{
+  "name": "webgpu",
+  "private": true,
+  "type": "module"
+}

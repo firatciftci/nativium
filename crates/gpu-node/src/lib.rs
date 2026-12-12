@@ -1,4 +1,5 @@
 pub mod gl;
+pub mod webgpu;
 
 use core::ffi::c_void;
 
@@ -29,7 +30,11 @@ pub(crate) fn strings(joined: String) -> Vec<u8> {
     joined.into_bytes()
 }
 
-fn view(buffer: Option<ArrayBuffer>, offset: f64, length: f64) -> Result<&'static mut [u8]> {
+pub(crate) fn view(
+    buffer: Option<ArrayBuffer>,
+    offset: f64,
+    length: f64,
+) -> Result<&'static mut [u8]> {
     let (pointer, len) = bytes(buffer, offset, length)?;
     if len == 0 {
         return Ok(&mut []);

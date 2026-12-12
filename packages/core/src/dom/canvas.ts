@@ -23,6 +23,7 @@ import {
   OffscreenCanvas,
   Surface,
   webglContext,
+  webgpuContext,
 } from "#web/canvas";
 import { commands, OP } from "#web/canvas-commands";
 import CanvasView from "#web/canvas.native";
@@ -282,7 +283,10 @@ export function installCanvas(): void {
           );
         const { surface } = canvas;
         if (type !== "2d") {
-          const gl = webglContext(surface, this, type, options, afterFrame);
+          const gl =
+            type === "webgpu"
+              ? webgpuContext(surface, this, afterFrame)
+              : webglContext(surface, this, type, options, afterFrame);
           if (gl != null) {
             surface.ensure();
             canvas.sync();

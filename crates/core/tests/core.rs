@@ -2473,6 +2473,38 @@ fn css_masks_cover_html_elements() {
 }
 
 #[test]
+fn gradient_masks_that_vary_along_one_axis_stay_one_pixel_strips() {
+    let mut b = Builder::new();
+    let fade = "linear-gradient(to top, black, black 50%, transparent), linear-gradient(to bottom, black, black 100%, transparent), linear-gradient(to left, black, black 100%, transparent), linear-gradient(to right, black, black 100%, transparent)";
+    let column = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            &format!("width: 40px; height: 80px; mask-image: {fade}; mask-composite: intersect"),
+        )],
+    );
+    let grid = b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 40px; height: 80px; mask-image: linear-gradient(to top, black 50%, transparent), linear-gradient(to left, black 50%, transparent); mask-composite: intersect",
+        )],
+    );
+    let mut core = b.core();
+    core.update();
+    let column = core.svg_mask(column).expect("column");
+    assert_eq!((column.width, column.height), (1, 80));
+    assert_eq!(column.alpha.len(), 80);
+    assert!(column.alpha[0] < 10);
+    assert!(column.alpha[20] > 120 && column.alpha[20] < 135);
+    assert_eq!(column.alpha[60], 255);
+    let grid = core.svg_mask(grid).expect("grid");
+    assert_eq!((grid.width, grid.height), (40, 80));
+}
+
+#[test]
 fn masked_groups_carry_their_mask_coverage() {
     use sveltenative_core::{Member, Role};
     let mut b = Builder::new();

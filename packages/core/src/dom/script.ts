@@ -20,6 +20,7 @@ import {
   linkModule,
   registerImportMap,
 } from "#web/modules";
+import { addSpeculationRules } from "./speculation.ts";
 
 const JAVASCRIPT = new Set([
   "application/ecmascript",
@@ -39,6 +40,8 @@ const JAVASCRIPT = new Set([
   "text/x-ecmascript",
   "text/x-javascript",
 ]);
+
+const SCRIPT_KINDS = new Set(["module", "importmap", "speculationrules"]);
 
 const pending = watchElements("script");
 const claimed = new Set<SNElement>();
@@ -137,23 +140,32 @@ function essenceOf(type: string | null, language: string | null): string {
   return language == null || language === "" ? "" : `text/${language}`;
 }
 
-function kind(element: SNElement): "classic" | "module" | "importmap" | null {
+function kind(
+  element: SNElement,
+): "classic" | "module" | "importmap" | "speculationrules" | null {
   const type = element.getAttribute("type");
   const essence = essenceOf(type, element.getAttribute("language"));
   if (essence === "") return "classic";
   const lowered = essence.toLowerCase();
   if (JAVASCRIPT.has(lowered)) return "classic";
   if (type == null) return null;
-  return lowered === "module" || lowered === "importmap" ? lowered : null;
+  return SCRIPT_KINDS.has(lowered)
+    ? (lowered as "module" | "importmap" | "speculationrules")
+    : null;
 }
 
-function prepareImportMap(
+function prepareData(
   element: SNElement,
+  type: "importmap" | "speculationrules",
   src: string | null,
   source: string,
 ): void {
   if (src != null) {
     fire(element, "error");
+    return;
+  }
+  if (type === "speculationrules") {
+    addSpeculationRules(element, source);
     return;
   }
   try {
@@ -171,8 +183,8 @@ function prepare(element: SNElement): void {
   if (type == null) return;
   pending.delete(element);
   if (!isMainDocumentNode(element)) return;
-  if (type === "importmap") {
-    prepareImportMap(element, src, source);
+  if (type === "importmap" || type === "speculationrules") {
+    prepareData(element, type, src, source);
     return;
   }
   if (type === "module") {

@@ -72,10 +72,12 @@ internal enum class SnDeviceObservable {
   NetworkChanged,
 }
 
-internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2a6") {
+internal abstract class SnDeviceSpec : NativeModule("sn.device", "e0fd0ac57599be73") {
   abstract fun vibrate(pattern: List<Double>)
 
   abstract fun keepAwake(isAwake: Boolean)
+
+  abstract fun fullscreen(isActive: Boolean, hasNavigation: Boolean)
 
   abstract fun orientation(): OrientationReading
 
@@ -99,7 +101,7 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
       nativeFailed(error)
       return
     }
-    nativeEmit(8, w)
+    nativeEmit(9, w)
   }
 
   fun emitNetworkChanged(detail: NetworkReading) {
@@ -110,15 +112,15 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
       nativeFailed(error)
       return
     }
-    nativeEmit(9, w)
+    nativeEmit(10, w)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("()V", "(Z)V", "()[B", "(DLjava/lang/String;)V", "()V", "()[B", "()[B", "()V", "", "")
+  final override val nativeSignatures: Array<String> = arrayOf("()V", "(Z)V", "(ZZ)V", "()[B", "(DLjava/lang/String;)V", "()V", "()[B", "()[B", "()V", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      8 -> observe(SnDeviceObservable.BatteryChanged, active)
-      9 -> observe(SnDeviceObservable.NetworkChanged, active)
+      9 -> observe(SnDeviceObservable.BatteryChanged, active)
+      10 -> observe(SnDeviceObservable.NetworkChanged, active)
     }
   }
 
@@ -135,7 +137,12 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
   }
 
   @Keep
-  protected fun __sn2(): ByteArray {
+  protected fun __sn2(a0: Boolean, a1: Boolean) {
+    fullscreen(a0, a1)
+  }
+
+  @Keep
+  protected fun __sn3(): ByteArray {
     val value = orientation()
     val w = nativeWriter()
     value.write(w)
@@ -143,7 +150,7 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
   }
 
   @Keep
-  protected fun __sn3(call: Double, a0: String) {
+  protected fun __sn4(call: Double, a0: String) {
     nativeLaunch(call) {
       lockOrientation(a0)
       NativeResult.Void
@@ -151,12 +158,12 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
   }
 
   @Keep
-  protected fun __sn4() {
+  protected fun __sn5() {
     unlockOrientation()
   }
 
   @Keep
-  protected fun __sn5(): ByteArray {
+  protected fun __sn6(): ByteArray {
     val value = battery()
     val w = nativeWriter()
     value.write(w)
@@ -164,7 +171,7 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
   }
 
   @Keep
-  protected fun __sn6(): ByteArray {
+  protected fun __sn7(): ByteArray {
     val value = network()
     val w = nativeWriter()
     value.write(w)
@@ -172,7 +179,7 @@ internal abstract class SnDeviceSpec : NativeModule("sn.device", "150f47a701dea2
   }
 
   @Keep
-  protected fun __sn7() {
+  protected fun __sn8() {
     val r = nativeReader()
     val a0 = r.optional { this.f64() }
     setBadge(a0)

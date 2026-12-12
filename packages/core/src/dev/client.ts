@@ -39,8 +39,21 @@ function receiveVite(payload: Payload): void {
   vite.deliver?.(payload as HotPayload);
 }
 
+function servedURL(file: string, root: string): string {
+  const served =
+    root !== "" && file.startsWith(`${root}/`)
+      ? file.slice(root.length)
+      : `/@fs${file.startsWith("/") ? "" : "/"}${file}`;
+  const base =
+    native.baseURL ?? ("location" in globalThis ? location.href : undefined);
+  return base == null
+    ? `file://${file.startsWith("/") ? "" : "/"}${encodeURI(file)}`
+    : `${/^[a-z][\w+.-]*:\/\/[^/?#]*/iu.exec(base)?.[0] ?? ""}${encodeURI(served)}`;
+}
+
 async function boot(
   entry: string,
+  root: string,
   driver: string,
   globals: string,
 ): Promise<void> {
@@ -52,7 +65,7 @@ async function boot(
       createImportMeta: (path) => ({
         filename: path,
         dirname: path.slice(0, path.lastIndexOf("/")),
-        url: `file://${path.startsWith("/") ? "" : "/"}${encodeURI(path)}`,
+        url: servedURL(path, root),
         env: {
           MODE: "development",
           DEV: true,
@@ -94,5 +107,5 @@ async function boot(
 listen((message) => {
   if (message.channel === "vite") receiveVite(message.payload as Payload);
   else if (message.channel === "start")
-    void boot(message.entry, message.driver, message.globals);
+    void boot(message.entry, message.root, message.driver, message.globals);
 });

@@ -900,6 +900,11 @@ fn node_of(
     } else {
         effects_of(style)
     };
+    if effects & SN_EFFECT_BACKGROUND_IMAGES != 0 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
+        effects_key = hasher.finish();
+    }
     let filter_key = core.html_filter_key(node.node);
     if filter_key != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2501,7 +2506,7 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
     }) else {
         return empty;
     };
-    let mut area = [0.0, 0.0, frame.width, frame.height];
+    let mut area = [0.0; 4];
     let (clips, clip_count) = core.table_paint(id).map_or((std::ptr::null(), 0), |table| {
         (table.clips.as_ptr(), table.clips.len())
     });
@@ -2628,7 +2633,12 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
             resolution: 1.0,
         };
         match image {
-            paint::Image::None => {}
+            paint::Image::None => {
+                layer.origin = [0.0; 4];
+                layer.size = [-1.0; 2];
+                layer.tile = [0.0; 4];
+                layer.step = [0.0; 2];
+            }
             paint::Image::Url(url) => {
                 layer.kind = 1;
                 layer.url = SnStr::of(url);

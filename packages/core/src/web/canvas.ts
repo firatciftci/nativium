@@ -492,6 +492,53 @@ export function webglContext(
   return context;
 }
 
+export function webgpuContext(
+  surface: Surface,
+  canvas: EventTarget,
+  schedule: (run: () => void) => void,
+): object | null {
+  const existing = surface.context;
+  if (existing != null)
+    return part("webgpu").isCanvasContext(existing) ? existing : null;
+  const load = nativeHost()?.webgpu;
+  if (load == null) return null;
+  const webgpu = part("webgpu");
+  const native = load();
+  if (native != null) webgpu.setHost(native);
+  const state = { isScheduled: false };
+  const context = webgpu.createCanvasContext({
+    canvas,
+    width: () => surface.width,
+    height: () => surface.height,
+    publish: (pixels, width, height) => {
+      if (width !== surface.width || height !== surface.height) return;
+      commands.target(surface.ensure());
+      commands.query(
+        OP.putImageData,
+        [width, height, 0, 0, 0, 0, width, height],
+        pixels.buffer as ArrayBuffer,
+      );
+    },
+    changed: () => {
+      if (state.isScheduled) return;
+      state.isScheduled = true;
+      schedule(() => {
+        state.isScheduled = false;
+        webgpu.presentCanvas(context);
+      });
+    },
+  });
+  surface.context = context;
+  surface.beforeRead = () => {
+    webgpu.presentCanvas(context);
+  };
+  surface.onResize = () => {
+    webgpu.resizeCanvas(context);
+  };
+  surface.ensure();
+  return context;
+}
+
 const metrics = slotted<Array<number>>();
 
 export class TextMetrics {
@@ -2077,7 +2124,11 @@ export class OffscreenCanvas extends EventTarget {
         setTimeout(run, 0);
       });
       if (gl !== undefined) return gl;
-      if (["bitmaprenderer", "webgpu"].includes(type)) return null;
+      if (type === "webgpu")
+        return webgpuContext(target, this, (run) => {
+          setTimeout(run, 0);
+        });
+      if (type === "bitmaprenderer") return null;
       throw new TypeError(
         `${prefix("getContext", "OffscreenCanvas")}The provided value '${type}' is not a valid enum value of type OffscreenRenderingContextType.`,
       );

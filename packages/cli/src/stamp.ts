@@ -13,6 +13,8 @@ export function sourceStamp(platform: NativePlatform): string {
   const sources = [
     "crates/core",
     "crates/gl",
+    "crates/gpu",
+    "scripts/gpu/dawn.ts",
     `hosts/${platform}`,
     `packages/cli/src/${platform}.ts`,
     "hermes",

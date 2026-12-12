@@ -1160,7 +1160,11 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func engineScrollTo(_ target: UInt32, x: Double, y: Double) {
-    guard let scroller = scroller(for: target) else { return }
+    guard let scroller = scroller(for: target) else {
+      renderer.restore(target, at: CGPoint(x: x, y: y))
+      engine?.setScroll(target, x: x, y: y)
+      return
+    }
     let next = scroller.offset(for: CGPoint(x: x, y: y))
     if next != scroller.contentOffset { scroller.setContentOffset(next, animated: false) }
   }

@@ -161,7 +161,7 @@ for (const name of PREBUILT)
     throw new Error(
       `crates/node/npm/${name}/sveltenative.node is missing; download it from the windows workflow artifacts`,
     );
-await prepareFrameworks();
+await prepareFrameworks(["SvelteNativeGPU"]);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
 run(

@@ -17,6 +17,9 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.Surface
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.sveltenative.specs.BatteryReading
 import dev.sveltenative.specs.NetworkReading
 import dev.sveltenative.specs.OrientationReading
@@ -65,6 +68,15 @@ internal class DeviceHost : SnDeviceSpec() {
     val window = activity?.window ?: return
     if (isAwake) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+  }
+
+  override fun fullscreen(isActive: Boolean, hasNavigation: Boolean) {
+    val window = activity?.window ?: return
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.show(WindowInsetsCompat.Type.systemBars())
+    if (!isActive) return
+    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    controller.hide(if (hasNavigation) WindowInsetsCompat.Type.statusBars() else WindowInsetsCompat.Type.systemBars())
   }
 
   override fun orientation(): OrientationReading {

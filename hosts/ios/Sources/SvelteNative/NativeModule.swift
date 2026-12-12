@@ -681,7 +681,7 @@ final class NativeModules {
   static var registered: Array<any NativeModule.Type> = [
     PermissionsHost.self, SystemHost.self, StorageHost.self, ClipboardHost.self, SocketsHost.self, UploadsHost.self,
     FilesHost.self, ShareHost.self, ContactsHost.self, GamepadHost.self, DeviceHost.self, SensorsHost.self, FormsHost.self, EditorHost.self, SnFrameViewModule.self, SnCanvasViewModule.self,
-    SnMediaViewModule.self,
+    SnMediaViewModule.self, MediaSessionHost.self,
   ]
   fileprivate static var bindings: Dictionary<ObjectIdentifier, (owner: NativeModules, base: Int)> = [:]
   private static var nextObject = 0.0

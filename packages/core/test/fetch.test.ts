@@ -3,7 +3,13 @@ import { ReadableStream, TransformStream } from "web-streams-polyfill";
 import type { Host } from "#host";
 import { connection } from "#connection";
 import { AbortController } from "#web/events";
-import { createFetch, Headers, Request, Response } from "#web/fetch";
+import {
+  clientPolicy,
+  createFetch,
+  Headers,
+  Request,
+  Response,
+} from "#web/fetch";
 import { Blob, File, FORM_DATA, FORM_ENTRIES, FormData } from "#web/form-data";
 import { TextDecoderStream } from "#web/streams";
 
@@ -77,6 +83,7 @@ it("sends resolved requests with the navigator user agent and streams the respon
       headers: [
         ["content-type", "text/plain;charset=UTF-8"],
         ["origin", "http://localhost:5173"],
+        ["referer", "http://localhost:5173/feed/"],
         ["user-agent", navigator.userAgent],
         ["x-token", "abc"],
       ],
@@ -671,4 +678,29 @@ it("follows the platform's FormData semantics", async () => {
 
 it("follows the platform's Blob and File semantics", async () => {
   expect(await blobSemantics(ours)).toEqual(await blobSemantics(node));
+});
+
+it("drops the referrer on a downgrade and falls back to the client's policy", async () => {
+  vi.stubGlobal("location", { href: "https://app.test/page?q#top" });
+  const { fetch, sent } = transport();
+  void fetch("http://plain.test/a", { mode: "no-cors" });
+  void fetch("https://secure.test/b", { mode: "no-cors" });
+  void fetch("http://plain.test/c", {
+    mode: "no-cors",
+    referrerPolicy: "unsafe-url",
+  });
+  clientPolicy.read = () => "origin";
+  void fetch("https://app.test/d");
+  clientPolicy.read = () => "";
+  await vi.waitFor(() => {
+    expect(sent).toHaveLength(4);
+  });
+  expect(
+    sent.map(({ headers }) => new Headers(headers).get("referer")),
+  ).toEqual([
+    null,
+    "https://app.test/",
+    "https://app.test/page?q",
+    "https://app.test/",
+  ]);
 });

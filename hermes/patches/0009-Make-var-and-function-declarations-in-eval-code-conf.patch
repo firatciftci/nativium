@@ -1,0 +1,181 @@
+From ad43fc39c6ddc19084a0df9ddbfade594785e267 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 19:15:59 -0500
+Subject: [PATCH 09/10] Make var and function declarations in eval code
+ configurable globals
+
+EvalDeclarationInstantiation creates the global bindings of eval code
+with CreateGlobalVarBinding and CreateGlobalFunctionBinding with D set to
+true, so a var or function that direct or indirect eval code declares at
+global scope is a configurable property of the global object and can be
+deleted. Hermes made them non-configurable, as for script code.
+
+RuntimeModuleFlags gets an evalCode flag, which evalInEnvironment sets for
+everything except scripts, and DeclareGlobalVar uses it for the property's
+configurable attribute. This passes 23 more test262 tests under
+language/eval-code, annexB/language/eval-code, and language/global-code,
+and unskips those that the skip list names one by one.
+---
+ include/hermes/VM/RuntimeModule.h           |  9 ++++++
+ lib/VM/Interpreter-slowpaths.cpp            |  2 +-
+ lib/VM/JSLib/eval.cpp                       |  4 ++-
+ test/hermes/eval-global-var-configurable.js | 35 +++++++++++++++++++++
+ utils/testsuite/skiplist.json               | 12 -------
+ 5 files changed, 48 insertions(+), 14 deletions(-)
+ create mode 100644 test/hermes/eval-global-var-configurable.js
+
+diff --git a/include/hermes/VM/RuntimeModule.h b/include/hermes/VM/RuntimeModule.h
+index 713c8983..f08bd381 100644
+--- a/include/hermes/VM/RuntimeModule.h
++++ b/include/hermes/VM/RuntimeModule.h
+@@ -60,6 +60,11 @@ union RuntimeModuleFlags {
+     /// Function.prototype.toString() returns "[native code]" instead of the
+     /// actual source. This is used for InternalJavaScript and extensions.
+     bool funcsAreBuiltins : 1;
++
++    /// Whether this runtime module holds eval code, whose var and function
++    /// declarations create configurable properties of the global object
++    /// (EvalDeclarationInstantiation, ES2024 19.2.1.3).
++    bool evalCode : 1;
+   };
+   uint8_t flags;
+   RuntimeModuleFlags() : flags(0) {}
+@@ -365,6 +370,10 @@ class RuntimeModule final : public llvh::ilist_node<RuntimeModule> {
+ 
+   /// \return whether functions in this module should be treated as builtins,
+   /// i.e., their toString() returns "[native code]".
++  bool isEvalCode() const {
++    return flags_.evalCode;
++  }
++
+   bool funcsAreBuiltins() const {
+     return flags_.funcsAreBuiltins;
+   }
+diff --git a/lib/VM/Interpreter-slowpaths.cpp b/lib/VM/Interpreter-slowpaths.cpp
+index 0401bd78..db9dd10e 100644
+--- a/lib/VM/Interpreter-slowpaths.cpp
++++ b/lib/VM/Interpreter-slowpaths.cpp
+@@ -1019,7 +1019,7 @@ ExecutionStatus Interpreter::declareGlobalVarImpl(
+     const Inst *ip) {
+   GCScopeMarkerRAII mark{runtime};
+   DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
+-  dpf.configurable = 0;
++  dpf.configurable = curCodeBlock->getRuntimeModule()->isEvalCode();
+   // Do not overwrite existing globals with undefined.
+   dpf.setValue = 0;
+ 
+diff --git a/lib/VM/JSLib/eval.cpp b/lib/VM/JSLib/eval.cpp
+index c70ec8a3..e47a5d65 100644
+--- a/lib/VM/JSLib/eval.cpp
++++ b/lib/VM/JSLib/eval.cpp
+@@ -122,9 +122,11 @@ CallResult<HermesValue> evalInEnvironment(
+ 
+   // TODO: pass a sourceURL derived from a '//# sourceURL' comment.
+   llvh::StringRef sourceURL{};
++  RuntimeModuleFlags flags;
++  flags.evalCode = !isScript;
+   return runtime.runBytecode(
+       std::move(bytecode),
+-      RuntimeModuleFlags{},
++      flags,
+       sourceURL,
+       environment,
+       thisArg,
+diff --git a/test/hermes/eval-global-var-configurable.js b/test/hermes/eval-global-var-configurable.js
+new file mode 100644
+index 00000000..52cd7f5b
+--- /dev/null
++++ b/test/hermes/eval-global-var-configurable.js
+@@ -0,0 +1,35 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -lazy %s | %FileCheck --match-full-lines %s
++
++// Var and function declarations in eval code create configurable global
++// properties (EvalDeclarationInstantiation), while those in a script don't.
++
++function describe(name) {
++  var desc = Object.getOwnPropertyDescriptor(globalThis, name);
++  return desc
++    ? [desc.configurable, desc.enumerable, desc.writable].join("/")
++    : "none";
++}
++
++(0, eval)("var evalVar = 1; function evalFn() {}");
++print("var", describe("evalVar"), "function", describe("evalFn"));
++// CHECK: var true/true/true function true/true/true
++print(delete globalThis.evalVar, delete globalThis.evalFn, describe("evalVar"));
++// CHECK-NEXT: true true none
++
++var scriptVar = 1;
++function scriptFn() {}
++print("script", describe("scriptVar"), describe("scriptFn"));
++// CHECK-NEXT: script false/true/true false/true/true
++
++(0, eval)("var scriptVar = 2;");
++print("redeclared", describe("scriptVar"), scriptVar);
++// CHECK-NEXT: redeclared false/true/true 2
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index f80ba847..51327841 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -2708,7 +2708,6 @@
+     "test262/test/staging/sm/global/eval-01.js",
+     "test262/test/staging/sm/global/parenthesized-eval-is-direct.js",
+     "test262/test/staging/sm/global/bug-320887.js",
+-    "test262/test/language/global-code/script-decl-lex-var-declared-via-eval.js",
+     "test262/test/built-ins/Object/prototype/setPrototypeOf-with-non-circular-values.js",
+     "test262/test/built-ins/Object/prototype/setPrototypeOf-with-non-circular-values-__proto__.js",
+     "test262/test/built-ins/Array/prototype/toSorted/length.js",
+@@ -3900,22 +3899,14 @@
+       "paths": [
+         "test262/test/annexB/built-ins/RegExp/RegExp-leading-escape-BMP.js",
+         "test262/test/annexB/built-ins/RegExp/RegExp-trailing-escape-BMP.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-if-decl-else-decl-a-eval-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-switch-dflt-eval-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-if-decl-no-else-eval-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-if-decl-else-decl-b-eval-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-switch-case-eval-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-switch-case-eval-global-existing-non-enumerable-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-if-decl-else-decl-b-eval-global-existing-non-enumerable-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-block-decl-eval-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-if-decl-else-stmt-eval-global-existing-non-enumerable-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-if-stmt-else-decl-eval-global-existing-non-enumerable-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-if-decl-no-else-eval-global-existing-non-enumerable-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-if-decl-else-decl-a-eval-global-existing-non-enumerable-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-block-decl-eval-global-existing-non-enumerable-global-init.js",
+         "test262/test/annexB/language/eval-code/indirect/global-switch-dflt-eval-global-existing-non-enumerable-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-if-decl-else-stmt-eval-global-init.js",
+-        "test262/test/annexB/language/eval-code/indirect/global-if-stmt-else-decl-eval-global-init.js",
+         "test262/test/built-ins/AsyncFunction/proto-from-ctor-realm.js",
+         "test262/test/built-ins/Function/15.3.5.4_2-12gs.js",
+         "test262/test/built-ins/Function/15.3.5.4_2-14gs.js",
+@@ -3933,7 +3924,6 @@
+         "test262/test/language/eval-code/indirect/always-non-strict.js",
+         "test262/test/language/eval-code/indirect/lex-env-heritage.js",
+         "test262/test/language/eval-code/indirect/var-env-var-strict.js",
+-        "test262/test/language/eval-code/indirect/var-env-func-init-global-new.js",
+         "test262/test/language/eval-code/indirect/lex-env-no-init-cls.js",
+         "test262/test/language/eval-code/indirect/var-env-func-strict.js",
+         "test262/test/language/eval-code/indirect/non-definable-global-generator.js",
+@@ -3941,10 +3931,8 @@
+         "test262/test/language/eval-code/indirect/lex-env-no-init-let.js",
+         "test262/test/language/eval-code/indirect/non-definable-function-with-variable.js",
+         "test262/test/language/eval-code/indirect/non-definable-function-with-function.js",
+-        "test262/test/language/eval-code/indirect/var-env-var-init-global-new.js",
+         "test262/test/language/eval-code/indirect/global-env-rec-eval.js",
+         "test262/test/language/eval-code/indirect/non-definable-global-function.js",
+-        "test262/test/language/eval-code/indirect/var-env-func-init-global-update-configurable.js",
+         "test262/test/language/expressions/arrow-function/scope-body-lex-distinct.js",
+         "test262/test/language/expressions/assignment/S11.13.1_A6_T1.js",
+         "test262/test/language/expressions/assignment/S11.13.1_A6_T2.js",
+-- 
+2.56.0
+

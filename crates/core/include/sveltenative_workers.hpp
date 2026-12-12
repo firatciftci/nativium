@@ -11,6 +11,7 @@
 #endif
 
 #include "sveltenative_subtle.hpp"
+#include "sveltenative_units.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -92,6 +93,7 @@ struct WorkerPlatform {
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
   std::function<std::unique_ptr<WorkerNative>(std::shared_ptr<WorkerPort> port)> native;
+  std::vector<std::pair<std::string, std::string>> units;
 };
 
 namespace detail {
@@ -551,6 +553,7 @@ class Worker {
       return detail::arrayBuffer(rt, bytes.data(), bytes.size());
     }));
     installNative(rt, host);
+    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library);
     global.setProperty(rt, "__sveltenative", host);
 
     auto timer = [this](bool repeats) {

@@ -228,6 +228,15 @@ it("draws a WebGL 2 triangle, or reports that WebGL is missing", async () => {
   });
 });
 
+it("draws a WebGPU triangle, or reports that WebGPU is missing", async () => {
+  const app = open();
+  const status = byClass(app, "graphics-webgpu-status");
+  await vi.waitFor(() => {
+    app.settle();
+    expect(text(app, status)).toMatch(/^(?:rendered 102,75,77,255|no WebGPU)$/);
+  });
+});
+
 it("types and composes into the rich text box through the keyboard bridge", () => {
   const app = open();
   const note = byClass(app, "rich-note");

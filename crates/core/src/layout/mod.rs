@@ -1502,6 +1502,12 @@ impl<'a> Layout<'a> {
             height: length(known.height),
         };
         self.state.boxes[viewport].cache.clear();
+        if let Some(&root) = self.state.boxes[viewport].children.first()
+            && let Some(html) = self.state.boxes[root].element
+            && self.tree.mode_of(html) == crate::style::Mode::Quirks
+        {
+            self.apply_quirks(root, known);
+        }
         let output = self.compute(
             viewport,
             LayoutInput {
@@ -1532,6 +1538,281 @@ impl<'a> Layout<'a> {
         node.layout.location = Point { x: left, y: top };
         node.layout.size = known;
         node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
+    }
+
+    fn apply_quirks(&mut self, root: usize, viewport: Size<f32>) {
+        let mut stack = vec![root];
+        let mut order = Vec::new();
+        let mut parents = rustc_hash::FxHashMap::default();
+        while let Some(b) = stack.pop() {
+            order.push(b);
+            for &child in self.state.boxes[b].children.iter().rev() {
+                parents.insert(child, b);
+                stack.push(child);
+            }
+        }
+        let mut changed = Vec::new();
+        for &b in &order {
+            let Some(style) = self.element_style(b) else {
+                continue;
+            };
+            if style.quirky_margins == [false; 2] {
+                continue;
+            }
+            let top = if style.quirky_margins[0] && self.adjoins_quirky(b, false, &parents) {
+                LengthPercentageAuto::length(0.0)
+            } else {
+                lpa(style.margin[0])
+            };
+            let bottom = if style.quirky_margins[1] && self.adjoins_quirky(b, true, &parents) {
+                LengthPercentageAuto::length(0.0)
+            } else {
+                lpa(style.margin[2])
+            };
+            let margin = &mut self.state.boxes[b].style.margin;
+            if margin.top != top || margin.bottom != bottom {
+                margin.top = top;
+                margin.bottom = bottom;
+                changed.push(b);
+            }
+        }
+        let html_height =
+            self.fill_quirk(root, viewport.height, viewport.width, false, &mut changed);
+        let body = self.state.boxes[root]
+            .children
+            .iter()
+            .copied()
+            .find(|&child| {
+                self.state.boxes[child]
+                    .element
+                    .and_then(|id| self.tree.element(id))
+                    .is_some_and(|element| &*element.tag == "body")
+            });
+        let body_height = match (body, html_height) {
+            (Some(body), Some(height)) => {
+                self.fill_quirk(body, height, viewport.width, true, &mut changed)
+            }
+            _ => None,
+        };
+        for &b in &order {
+            let Some(style) = self.element_style(b) else {
+                continue;
+            };
+            let Some(len) = style.height.filter(|len| len.pct != 0.0 && len.expr == 0) else {
+                continue;
+            };
+            let Some(basis) = self.quirky_basis(
+                b,
+                &parents,
+                [root, body.unwrap_or(root)],
+                viewport.height,
+                html_height,
+                body_height,
+            ) else {
+                continue;
+            };
+            let height = Dimension::length(snap(len.px + len.pct / 100.0 * basis));
+            if self.state.boxes[b].style.size.height != height {
+                self.state.boxes[b].style.size.height = height;
+                changed.push(b);
+            }
+        }
+        for b in changed {
+            let mut at = b;
+            loop {
+                self.state.boxes[at].cache.clear();
+                match parents.get(&at) {
+                    Some(&parent) => at = parent,
+                    None => break,
+                }
+            }
+        }
+    }
+
+    fn element_style(&self, b: usize) -> Option<&'a ComputedStyle> {
+        self.state.boxes[b].element.and_then(|id| self.style(id))
+    }
+
+    fn adjoins_quirky(
+        &self,
+        b: usize,
+        end: bool,
+        parents: &rustc_hash::FxHashMap<usize, usize>,
+    ) -> bool {
+        let mut child = b;
+        loop {
+            let Some(&parent) = parents.get(&child) else {
+                return false;
+            };
+            let siblings = &self.state.boxes[parent].children;
+            let outer = if end {
+                siblings
+                    .iter()
+                    .rev()
+                    .find(|&&sibling| self.in_flow(sibling))
+            } else {
+                siblings.iter().find(|&&sibling| self.in_flow(sibling))
+            };
+            if outer != Some(&child) {
+                return false;
+            }
+            let Some(style) = self.element_style(parent) else {
+                return false;
+            };
+            let tag = self.state.boxes[parent]
+                .element
+                .and_then(|id| self.tree.element(id))
+                .map(|element| &*element.tag);
+            if matches!(tag, Some("td" | "th")) || !end && tag == Some("body") {
+                return true;
+            }
+            let edge = if end { 2 } else { 0 };
+            if style.display != Display::Block
+                || style.flow_root
+                || style.float != crate::style::Float::None
+                || is_out_of_flow(style)
+                || style.overflow_y != taffy::Overflow::Visible
+                || style.border(edge) != 0.0
+                || style.padding[edge].px != 0.0
+                || style.padding[edge].pct != 0.0
+            {
+                return false;
+            }
+            child = parent;
+        }
+    }
+
+    fn in_flow(&self, b: usize) -> bool {
+        self.element_style(b)
+            .is_none_or(|style| !is_out_of_flow(style) && style.float == crate::style::Float::None)
+    }
+
+    fn fill_quirk(
+        &mut self,
+        b: usize,
+        available: f32,
+        basis: f32,
+        collapses: bool,
+        changed: &mut Vec<usize>,
+    ) -> Option<f32> {
+        let style = self.element_style(b)?;
+        let edges = style.border(0)
+            + style.border(2)
+            + style.padding[0].resolve(basis)
+            + style.padding[2].resolve(basis);
+        if let Some(height) = style.height {
+            return (height.pct == 0.0 && height.expr == 0).then(|| {
+                if style.box_sizing == taffy::BoxSizing::BorderBox {
+                    height.px - edges
+                } else {
+                    height.px
+                }
+            });
+        }
+        if style.float != crate::style::Float::None || is_out_of_flow(style) {
+            return None;
+        }
+        let margin = |side: usize, end: bool| {
+            let own = style.margin[side].map_or(0.0, |len| len.resolve(basis));
+            if !collapses || style.border(side) != 0.0 || style.padding[side].resolve(basis) != 0.0
+            {
+                return own;
+            }
+            own.max(self.collapsed_margin(b, end, basis))
+        };
+        let outer = available - margin(0, false) - margin(2, true);
+        let content = (outer - edges).max(0.0);
+        let min = LengthPercentageAuto::length(snap(
+            if style.box_sizing == taffy::BoxSizing::BorderBox {
+                outer.max(edges)
+            } else {
+                content
+            },
+        ));
+        if self.state.boxes[b].style.min_size.height != min {
+            self.state.boxes[b].style.min_size.height = min;
+            changed.push(b);
+        }
+        Some(content)
+    }
+
+    fn collapsed_margin(&self, b: usize, end: bool, basis: f32) -> f32 {
+        use taffy::util::ResolveOrZero;
+        let mut most = 0.0f32;
+        let mut at = b;
+        loop {
+            let children = &self.state.boxes[at].children;
+            let child = if end {
+                children.iter().rev().find(|&&child| self.in_flow(child))
+            } else {
+                children.iter().find(|&&child| self.in_flow(child))
+            };
+            let Some(&child) = child else {
+                return most;
+            };
+            let Some(style) = self.element_style(child) else {
+                return most;
+            };
+            let side = if end { 2 } else { 0 };
+            let margin = match self.state.boxes[child].style.margin.top {
+                _ if end => self.state.boxes[child].style.margin.bottom,
+                top => top,
+            };
+            let resolved = if margin.is_auto() {
+                0.0
+            } else {
+                margin.resolve_or_zero(Some(basis), resolve_calc)
+            };
+            most = most.max(resolved);
+            if style.display != Display::Block
+                || style.flow_root
+                || style.overflow_y != taffy::Overflow::Visible
+                || style.border(side) != 0.0
+                || style.padding[side].resolve(basis) != 0.0
+                || style.height.is_some()
+            {
+                return most;
+            }
+            at = child;
+        }
+    }
+
+    fn quirky_basis(
+        &self,
+        b: usize,
+        parents: &rustc_hash::FxHashMap<usize, usize>,
+        [root, body]: [usize; 2],
+        viewport: f32,
+        html: Option<f32>,
+        filled: Option<f32>,
+    ) -> Option<f32> {
+        let parent = *parents.get(&b)?;
+        if self
+            .element_style(parent)
+            .is_none_or(|style| style.height.is_some())
+        {
+            return None;
+        }
+        let mut at = parent;
+        loop {
+            if at == body && body != root {
+                return filled;
+            }
+            if at == root {
+                return html;
+            }
+            let style = self.element_style(at)?;
+            if let Some(height) = style.height {
+                return (height.pct == 0.0 && height.expr == 0).then_some(height.px);
+            }
+            if style.display != Display::Block || is_out_of_flow(style) {
+                return None;
+            }
+            let Some(&up) = parents.get(&at) else {
+                return Some(viewport);
+            };
+            at = up;
+        }
     }
 
     fn lay_out_foreign(&mut self, b: usize, size: Size<f32>) {
@@ -3421,6 +3702,18 @@ impl<'a> Layout<'a> {
                     queue(self.state, child, &mut work);
                 }
             }
+            let host = self.state.boxes[p].up;
+            if self.state.boxes[p].element.is_none()
+                && let Some(host_box) = self.state.boxes.get(host)
+                && let Some(element) = host_box.element
+                && let Some(content) = self.frame_content(host, host_box.layout)
+                && index
+                    .get(&element)
+                    .and_then(|&at| render.get(at))
+                    .is_some_and(|node| node.content != content)
+            {
+                queue(self.state, host, &mut work);
+            }
         }
         if top == HTML
             && let Some(html) = self.state.box_of(HTML)
@@ -3794,6 +4087,21 @@ impl<'a> Layout<'a> {
         true
     }
 
+    fn frame_content(&self, b: usize, used: taffy::Layout) -> Option<[f32; 2]> {
+        let [inner] = self.state.boxes[b].children[..] else {
+            return None;
+        };
+        let element = self.tree.element(self.state.boxes[b].element?)?;
+        if self.state.boxes[inner].element.is_some() || element.svg || element.tag != "iframe" {
+            return None;
+        }
+        let inner = self.state.boxes[inner].layout;
+        Some([
+            used.size.width - used.border.left - used.border.right + inner.scroll_width(),
+            used.size.height - used.border.top - used.border.bottom + inner.scroll_height(),
+        ])
+    }
+
     fn box_node(
         &self,
         b: usize,
@@ -3820,6 +4128,8 @@ impl<'a> Layout<'a> {
         };
         let content = if element == HTML {
             [viewport[0].max(w), viewport[1].max(h)]
+        } else if let Some(content) = self.frame_content(b, used) {
+            content
         } else {
             let client = |size: f32, a: f32, b: f32, bar: f32| (size - a - b - bar).max(0.0);
             [

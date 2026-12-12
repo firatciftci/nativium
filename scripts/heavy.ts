@@ -41,6 +41,7 @@ const cache = path.join(os.homedir(), ".cache", "sveltenative");
 const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
+const remote = readRemote();
 const capacity = Number(
   process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
 );
@@ -215,7 +216,24 @@ function simulators(name: string): Array<string> {
     .map(({ udid }) => udid);
 }
 
+function readRemote(): { host: string; ports: Record<string, number> } | null {
+  try {
+    return JSON.parse(
+      readFileSync(
+        path.join(os.homedir(), ".config", "sveltenative", "emulators.json"),
+        "utf8",
+      ),
+    ) as { host: string; ports: Record<string, number> };
+  } catch {
+    return null;
+  }
+}
+
 function emulatorSerial(name: string): string | null {
+  if (remote != null) {
+    const port = remote.ports[name];
+    return port == null ? null : `emulator-${port}`;
+  }
   const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
   const emulator =
     sdk == null ? "emulator" : path.join(sdk, "emulator", "emulator");
@@ -288,6 +306,20 @@ function stopStaleApps(serial: string): void {
     output("adb", ["-s", serial, "shell", "am", "force-stop", id]);
 }
 
+async function bootRemote(name: string, serial: string): Promise<void> {
+  if (remote == null || isBooted(serial)) return;
+  output("ssh", [
+    remote.host,
+    `launchctl kickstart gui/$(id -u)/dev.sveltenative.emu.${name}`,
+  ]);
+  const deadline = Date.now() + 300_000;
+  while (!isBooted(serial)) {
+    if (Date.now() > deadline)
+      throw new Error(`heavy: ${name} did not boot on ${remote.host}`);
+    await delay(2000);
+  }
+}
+
 async function stopStaleAppsOnBoot(
   serial: string,
   isRunning: () => boolean,
@@ -306,13 +338,16 @@ process.on("exit", () => {
   for (const file of owned) rmSync(file, { force: true });
 });
 
+function defaultBudget(device: Device | undefined): number {
+  if (device == null) return 3000;
+  if (remote != null && device.platform === "android") return 500;
+  return DEVICE_BUDGETS[device.platform];
+}
+
 async function run(): Promise<void> {
   if (deviceName != null) owned.push(await lease(deviceName));
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
-  const budget = Number(
-    options.get("mem") ??
-      (device == null ? 3000 : DEVICE_BUDGETS[device.platform]),
-  );
+  const budget = Number(options.get("mem") ?? defaultBudget(device));
   if (!Number.isSafeInteger(budget))
     throw new TypeError("heavy: --mem takes a whole number of megabytes");
   if (process.env.SN_HEAVY_LOCK !== "held") {
@@ -320,6 +355,8 @@ async function run(): Promise<void> {
     owned.push(holder, `${holder}.protocol`);
   }
   const serial = device?.env.ANDROID_SERIAL;
+  if (serial != null && deviceName != null)
+    await bootRemote(deviceName, serial);
   const isBootedFirst = serial != null && isBooted(serial);
   if (serial != null && isBootedFirst) stopStaleApps(serial);
   const child = spawn(command ?? "", args, {

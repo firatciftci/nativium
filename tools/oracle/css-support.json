@@ -2206,7 +2206,7 @@
     "selector::focus": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":focus"},
     "selector::focus-visible": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":focus-visible"},
     "selector::focus-within": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":focus-within"},
-    "selector::fullscreen": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":":fullscreen"},
+    "selector::fullscreen": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":fullscreen"},
     "selector::future": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":":future"},
     "selector::has-slotted": {"chromium":false,"bcd":false,"core":false,"status":"unshipped","example":":has-slotted"},
     "selector::has()": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":has(a)","examples":[":has(a)",":has(en)",":has(ltr)",":has(--a)",":has(select)",":has(*)",":has(left)",":has(a, b)"]},

@@ -12,7 +12,6 @@ import {
   onFlush,
   setNaturalSize,
   slots,
-  SNDocument,
   SNElement,
   watchAttributes,
   watchElements,
@@ -20,9 +19,26 @@ import {
 import { addImageSource } from "#web/canvas";
 import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
+import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
+import {
+  fullscreenExits,
+  installFullscreen,
+  nativeFullscreen,
+} from "./fullscreen.ts";
+import {
+  addTextTrackTo,
+  displayCues,
+  displayHooks,
+  installTextTracks,
+  textTrackInterfaces,
+  textTracksEmptied,
+  textTracksOf,
+  textTracksSeeked,
+  timeMarchesOn,
+} from "./text-tracks.ts";
 
 type View = NonNullable<ReturnType<typeof mountView<MediaSpec>>>;
 
@@ -196,7 +212,6 @@ const released = new FinalizationRegistry<View>((view) => {
   view.close();
 });
 const installed = { isDone: false, isScheduled: false };
-const fullscreen: { element: SNElement | null } = { element: null };
 
 function runTasks(): void {
   installed.isScheduled = false;
@@ -208,8 +223,37 @@ function runTasks(): void {
   task?.run();
 }
 
-function fire(target: SNElement, type: string, isBubbling = false): void {
-  target.dispatchEvent(new Event(type, { bubbles: isBubbling }));
+const SESSION_EVENTS = new Set([
+  "playing",
+  "pause",
+  "ended",
+  "emptied",
+  "durationchange",
+  "ratechange",
+  "seeked",
+  "volumechange",
+]);
+
+function fire(target: SNElement, type: string): void {
+  switch (type) {
+    case "seeked": {
+      textTracksSeeked(target);
+      break;
+    }
+    case "timeupdate":
+    case "playing":
+    case "pause": {
+      timeMarchesOn(target);
+      break;
+    }
+    case "emptied": {
+      textTracksEmptied(target);
+      break;
+    }
+    // No default
+  }
+  target.dispatchEvent(new Event(type));
+  if (SESSION_EVENTS.has(type)) mediaPlaybackChanged(target, type);
 }
 
 function resolved(url: string): string {
@@ -267,6 +311,7 @@ class Media {
   private stamp = 0;
   private nativeLevel = NOTHING;
   private hasLoadedData = false;
+  private isPresenting = false;
   private canAutoplay = true;
   private isDeferred = false;
   private ignoresPreloadNone = false;
@@ -386,6 +431,7 @@ class Media {
       ...(slots(element).tag === "video" && element.isConnected
         ? presentation(element)
         : { fit: "contain", position: [0.5, 0.5], rendering: "auto" }),
+      cues: slots(element).tag === "video" ? displayCues(element) : [],
     };
   }
 
@@ -603,12 +649,10 @@ class Media {
   }
 
   private fullscreen(isActive: boolean): void {
-    const previous = fullscreen.element;
-    fullscreen.element = isActive ? this.element : null;
-    if (previous !== fullscreen.element)
-      this.queue(() => {
-        fire(this.element, "fullscreenchange", true);
-      });
+    this.isPresenting = isActive;
+    this.queue(() => {
+      nativeFullscreen(this.element, isActive);
+    });
   }
 
   private select(): void {
@@ -903,6 +947,12 @@ class Media {
     return found;
   }
 
+  dismiss(): void {
+    if (!this.isPresenting) return;
+    this.isPresenting = false;
+    this.view?.methods.fullscreen(false);
+  }
+
   requestFrame(callback: (now: number, metadata: object) => void): number {
     this.nextFrameCallback += 1;
     this.frameCallbacks.set(this.nextFrameCallback, callback);
@@ -912,16 +962,6 @@ class Media {
 
   cancelFrame(id: number): void {
     this.frameCallbacks.delete(id);
-  }
-
-  async requestFullscreen(): Promise<void> {
-    if (this.view == null || slots(this.element).tag !== "video")
-      throw new TypeError("Fullscreen request denied");
-    this.view.methods.fullscreen(true);
-  }
-
-  exitFullscreen(): void {
-    this.view?.methods.fullscreen(false);
   }
 }
 
@@ -1063,6 +1103,11 @@ function defineProperties(): void {
     load: { value: (media) => media.load(true) },
     play: { value: async (media) => media.play() },
     pause: { value: (media) => media.pause() },
+    textTracks: { get: (media) => textTracksOf(media.element) },
+    addTextTrack: {
+      value: (media, ...args: Array<unknown>) =>
+        addTextTrackTo(media.element, args),
+    },
     canPlayType: { value: (_media, type: string) => playability(type) },
     requestVideoFrameCallback: {
       value: (media, callback: (now: number, metadata: object) => void) =>
@@ -1070,31 +1115,6 @@ function defineProperties(): void {
     },
     cancelVideoFrameCallback: {
       value: (media, id: number) => media.cancelFrame(id),
-    },
-  });
-  Object.defineProperty(SNElement.prototype, "requestFullscreen", {
-    configurable: true,
-    writable: true,
-    async value(this: SNElement): Promise<void> {
-      if (slots(this).tag !== "video")
-        throw new TypeError("Fullscreen request denied");
-      return mediaOf(this).requestFullscreen();
-    },
-  });
-}
-
-function defineDocument(): void {
-  Object.defineProperties(SNDocument.prototype, {
-    fullscreenElement: { configurable: true, get: () => fullscreen.element },
-    fullscreenEnabled: { configurable: true, get: () => true },
-    exitFullscreen: {
-      configurable: true,
-      writable: true,
-      async value(): Promise<void> {
-        const { element } = fullscreen;
-        if (element == null) throw new TypeError("Document not active");
-        mediaOf(element).exitFullscreen();
-      },
     },
   });
 }
@@ -1112,7 +1132,12 @@ export function installMedia(): void {
   if (installed.isDone) return;
   installed.isDone = true;
   defineProperties();
-  defineDocument();
+  installTextTracks();
+  displayHooks.changed = (element) => states.get(element)?.push();
+  installFullscreen();
+  fullscreenExits.left = (element) => {
+    states.get(element)?.dismiss();
+  };
   addImageSource((value) => {
     if (!(value instanceof SNElement) || slots(value).tag !== "video") return;
     const frame = mediaOf(value).frame();
@@ -1162,4 +1187,9 @@ function syncMedia(): void {
     }
 }
 
-export const mediaWindowGlobals = { Audio, MediaError, TimeRanges };
+export const mediaWindowGlobals = {
+  Audio,
+  MediaError,
+  TimeRanges,
+  ...textTrackInterfaces,
+};

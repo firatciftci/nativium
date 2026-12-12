@@ -117,6 +117,9 @@ impl State {
     pub const EXPANDED: u32 = 65536;
     pub const DOCUMENT_ROOT: u32 = 131072;
     pub const GRANTED: u32 = 262144;
+    pub const QUIRKS: u32 = 524288;
+    pub const LIMITED_QUIRKS: u32 = 1048576;
+    pub const FULLSCREEN: u32 = 2097152;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -816,6 +819,36 @@ impl Tree {
             .is_some_and(|element| element.state.has(State::DOCUMENT_ROOT))
     }
 
+    pub fn document_mode(&self, root: NodeId) -> crate::style::Mode {
+        let state = self
+            .element_children(root)
+            .chain(
+                self.node(root)
+                    .host
+                    .into_iter()
+                    .flat_map(|host| self.element_children(host)),
+            )
+            .filter_map(|child| self.element(child))
+            .map(|element| element.state)
+            .find(|state| state.has(State::DOCUMENT_ROOT));
+        mode_of_state(state)
+    }
+
+    pub fn mode_of(&self, id: NodeId) -> crate::style::Mode {
+        if self.frames.is_empty() {
+            return crate::style::Mode::NoQuirks;
+        }
+        if self.is_frame_root(id) {
+            return self.document_mode(id);
+        }
+        let state = std::iter::successors(Some(id), |&node| self.node(node).parent)
+            .take_while(|&node| node != HTML)
+            .filter_map(|node| self.element(node))
+            .map(|element| element.state)
+            .find(|state| state.has(State::DOCUMENT_ROOT));
+        mode_of_state(state)
+    }
+
     pub fn has_frames(&self) -> bool {
         !self.frames.is_empty()
     }
@@ -1113,5 +1146,13 @@ impl Iterator for Children<'_> {
         let current = self.next?;
         self.next = self.tree.node(current).next;
         Some(current)
+    }
+}
+
+fn mode_of_state(state: Option<State>) -> crate::style::Mode {
+    match state {
+        Some(state) if state.has(State::QUIRKS) => crate::style::Mode::Quirks,
+        Some(state) if state.has(State::LIMITED_QUIRKS) => crate::style::Mode::LimitedQuirks,
+        _ => crate::style::Mode::NoQuirks,
     }
 }

@@ -7,9 +7,21 @@ import UserNotifications
   static var mask: UIInterfaceOrientationMask?
 }
 
+@MainActor enum Immersive {
+  static var isActive = false
+}
+
 open class SvelteNativeHostController: UIViewController {
   override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
     OrientationLock.mask ?? super.supportedInterfaceOrientations
+  }
+
+  override open var prefersStatusBarHidden: Bool {
+    Immersive.isActive || super.prefersStatusBarHidden
+  }
+
+  override open var prefersHomeIndicatorAutoHidden: Bool {
+    Immersive.isActive || super.prefersHomeIndicatorAutoHidden
   }
 }
 
@@ -69,6 +81,13 @@ final class DeviceHost: SnDeviceSpec {
 
   func keepAwake(isAwake: Bool) throws {
     UIApplication.shared.isIdleTimerDisabled = isAwake
+  }
+
+  func fullscreen(isActive: Bool, hasNavigation: Bool) throws {
+    Immersive.isActive = isActive
+    let controller = nativeView?.window?.rootViewController
+    controller?.setNeedsStatusBarAppearanceUpdate()
+    controller?.setNeedsUpdateOfHomeIndicatorAutoHidden()
   }
 
   func orientation() throws -> OrientationReading {

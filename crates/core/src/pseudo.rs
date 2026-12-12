@@ -391,9 +391,11 @@ impl Core {
     ) -> Option<ComputedStyle> {
         let element = self.tree.element(id)?;
         if matches!(style.display, Display::None | Display::Contents)
-            || !element
-                .state
-                .has(crate::tree::State::MODAL | crate::tree::State::POPOVER_OPEN)
+            || !element.state.has(
+                crate::tree::State::MODAL
+                    | crate::tree::State::POPOVER_OPEN
+                    | crate::tree::State::FULLSCREEN,
+            )
         {
             return None;
         }

@@ -21,6 +21,7 @@ export class HeadlessDevice {
 
   readonly vibrations: Array<Array<number>> = [];
   isAwake = false;
+  fullscreen: "off" | "hidden" | "navigation" = "off";
   locked: string | null = null;
   badge: number | "flag" = 0;
   battery: HeadlessBattery = {
@@ -60,6 +61,10 @@ export class HeadlessDevice {
       },
       keepAwake: (isAwake: boolean) => {
         this.isAwake = isAwake;
+      },
+      fullscreen: (isActive: boolean, hasNavigation: boolean) => {
+        if (!isActive) this.fullscreen = "off";
+        else this.fullscreen = hasNavigation ? "navigation" : "hidden";
       },
       orientation: () => {
         const [width, height] = this.viewport();

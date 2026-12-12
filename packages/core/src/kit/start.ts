@@ -1,7 +1,8 @@
 import type { FormPost, SNElement } from "#renderer";
 import type { Attributes, Template } from "#template";
+import { dropPrefetches } from "#dom/speculation";
 import { body, document, handleFormPosts, html } from "#renderer";
-import { cacheData } from "./data.ts";
+import { cacheData, servePrefetches } from "./data.ts";
 
 type Payload = {
   base: string;
@@ -168,6 +169,7 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
 export async function startKit(kit: Kit, payload: Payload): Promise<void> {
   const env = { ...payload, env: await publicEnv(payload) };
   Object.assign(globalThis, { __sveltenative_kit: env });
+  servePrefetches();
   const started = cacheData(payload.version, async () => {
     const client = await kit.client();
     await client.invalidateAll();
@@ -187,6 +189,7 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
     return true;
   });
   await kit.start(await kit.app(), target);
+  dropPrefetches();
   started();
   const { goto } = await kit.client();
   Object.assign(globalThis, {

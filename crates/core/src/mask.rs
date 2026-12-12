@@ -332,7 +332,7 @@ pub fn render(
     let cycle = |count: usize, at: usize| at % count.max(1);
     let area_of = |reference: u8| &areas[[0, 1, 2, 2, 0, 0, 0][usize::from(reference)]];
     let size = [width, height];
-    let mut result: Option<Vec<u8>> = None;
+    let mut result: Option<Alpha> = None;
     for (at, source) in sources.into_iter().enumerate().rev() {
         let clip = mask.clips[cycle(mask.clips.len(), at)];
         let clip = (clip != NO_CLIP)
@@ -402,18 +402,20 @@ pub fn render(
         };
         let composite = mask.composites[cycle(mask.composites.len(), at)];
         result = Some(match result {
-            None => alpha.into_full(width as usize, height as usize),
-            Some(mut below) => {
-                alpha.composite(&mut below, width as usize, composite);
-                below
-            }
+            None => alpha,
+            Some(below) => alpha.composite(below, width as usize, height as usize, composite),
         });
     }
+    let (width, height, alpha) = match result? {
+        Alpha::Full(alpha) => (width, height, alpha),
+        Alpha::Line(0, line) => (1, height, line),
+        Alpha::Line(_, line) => (width, 1, line),
+    };
     Some(MaskImage {
         rect: bounds,
         width,
         height,
-        alpha: result?,
+        alpha,
     })
 }
 
@@ -445,22 +447,48 @@ impl Alpha {
         }
     }
 
-    fn composite(&self, below: &mut [u8], width: usize, composite: u8) {
-        let scaled = |value: u32| ((value + 127) / 255).min(255) as u8;
-        match composite {
-            4 => below.fill(0),
-            5 | 13 => self.each(below, width, |s, _| scaled(s * 255)),
-            1 | 8 => self.each(below, width, |s, d| scaled(s * (255 - d))),
-            2 | 7 | 11 => self.each(below, width, |s, d| scaled(s * d)),
-            9 => {}
-            12 => self.each(below, width, |s, d| scaled(d * (255 - s))),
-            3 | 14 => self.each(below, width, |s, d| scaled(s * (255 - d) + d * (255 - s))),
-            15 => self.each(below, width, |s, d| scaled((s + d) * 255)),
-            _ => self.each(below, width, |s, d| scaled(s * 255 + d * (255 - s))),
+    fn uniform(&self) -> Option<u8> {
+        match self {
+            Self::Line(_, line) if line.windows(2).all(|pair| pair[0] == pair[1]) => {
+                line.first().copied()
+            }
+            _ => None,
         }
     }
 
-    fn each(&self, below: &mut [u8], width: usize, blend: impl Fn(u32, u32) -> u8) {
+    fn composite(self, below: Self, width: usize, height: usize, composite: u8) -> Self {
+        let blend = blender(composite);
+        let (source_value, below_value) = (self.uniform(), below.uniform());
+        match (self, below, source_value, below_value) {
+            (Self::Line(axis, line), Self::Line(below_axis, mut below), _, _)
+                if axis == below_axis =>
+            {
+                for (d, &s) in below.iter_mut().zip(&line) {
+                    *d = blend(u32::from(s), u32::from(*d));
+                }
+                Self::Line(axis, below)
+            }
+            (_, Self::Line(axis, mut below), Some(s), _) => {
+                for d in &mut below {
+                    *d = blend(u32::from(s), u32::from(*d));
+                }
+                Self::Line(axis, below)
+            }
+            (Self::Line(axis, mut line), _, _, Some(d)) => {
+                for s in &mut line {
+                    *s = blend(u32::from(*s), u32::from(d));
+                }
+                Self::Line(axis, line)
+            }
+            (source, below, _, _) => {
+                let mut below = below.into_full(width, height);
+                source.each(&mut below, width, blend);
+                Self::Full(below)
+            }
+        }
+    }
+
+    fn each(&self, below: &mut [u8], width: usize, blend: fn(u32, u32) -> u8) {
         for (y, row) in below.chunks_exact_mut(width).enumerate() {
             match self {
                 Self::Full(alpha) => {
@@ -481,6 +509,24 @@ impl Alpha {
                 }
             }
         }
+    }
+}
+
+fn scaled(value: u32) -> u8 {
+    ((value + 127) / 255).min(255) as u8
+}
+
+fn blender(composite: u8) -> fn(u32, u32) -> u8 {
+    match composite {
+        4 => |_, _| 0,
+        5 | 13 => |s, _| scaled(s * 255),
+        1 | 8 => |s, d| scaled(s * (255 - d)),
+        2 | 7 | 11 => |s, d| scaled(s * d),
+        9 => |_, d| d as u8,
+        12 => |s, d| scaled(d * (255 - s)),
+        3 | 14 => |s, d| scaled(s * (255 - d) + d * (255 - s)),
+        15 => |s, d| scaled((s + d) * 255),
+        _ => |s, d| scaled(s * 255 + d * (255 - s)),
     }
 }
 

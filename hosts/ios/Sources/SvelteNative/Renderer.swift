@@ -232,6 +232,10 @@ final class Renderer {
     return canvas
   }
 
+  func restore(_ id: UInt32, at offset: CGPoint) {
+    if id != 0 { offsets[id] = offset }
+  }
+
   func scrolled(_ scroller: Scroller) {
     guard !isBusy else { return }
     let id = scroller.nodeID
@@ -454,12 +458,6 @@ final class Renderer {
     entry.view = view
     realized += 1
     configure(entry, view)
-    if let scroller = view.scroller, let offset = offsets[entry.node.id] {
-      let delegate = scroller.delegate
-      scroller.delegate = nil
-      scroller.contentOffset = scroller.offset(for: offset)
-      scroller.delegate = delegate
-    }
     insert(entry, view)
     for id in entry.children {
       guard let child = entries[id], child.view == nil, shows(child) else { continue }
@@ -514,6 +512,15 @@ final class Renderer {
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
     view.embed(owner.embedded(node.id))
+    if let scroller = view.scroller, let offset = offsets[node.id] {
+      let next = scroller.offset(for: offset)
+      if next != scroller.contentOffset {
+        let delegate = scroller.delegate
+        scroller.delegate = nil
+        scroller.contentOffset = next
+        scroller.delegate = delegate
+      }
+    }
     accessibility(entry, view)
     if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
     view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })

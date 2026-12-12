@@ -19,4 +19,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "sveltenative"
 include(":gl")
+include(":gpu")
 include(":decoders")

@@ -133,7 +133,7 @@ const MEMBERS: Record<string, string> = {
   HTMLObjectElement:
     "checkValidity form reportValidity setCustomValidity validationMessage validity willValidate",
   HTMLMediaElement:
-    "autoplay buffered canPlayType controls crossOrigin currentSrc currentTime defaultMuted defaultPlaybackRate duration ended error load loop muted networkState pause paused play playbackRate played preload readyState seekable seeking src srcObject volume",
+    "addTextTrack autoplay buffered canPlayType controls crossOrigin currentSrc currentTime defaultMuted defaultPlaybackRate duration ended error load loop muted networkState pause paused play playbackRate played preload readyState seekable seeking src srcObject textTracks volume",
   HTMLMetaElement: "media name",
   HTMLMeterElement: "labels max min value",
   HTMLOListElement: "type",

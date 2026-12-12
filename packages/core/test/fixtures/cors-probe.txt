@@ -131,6 +131,78 @@ async (a, b) => {
   await run("cookieNoCorsInclude", `${b}/x?n=noCorsInclude`, { mode: "no-cors", credentials: "include" });
   await run("cookieHttpOnly", `${a}/x?${query({ "set-cookie": "h1=1; Path=/; HttpOnly" }, { n: "httpOnly" })}`);
   await run("cookieAfterHttpOnly", `${a}/x?n=afterHttpOnly`);
+  const policies = ["", "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin", "origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url"];
+  for (const policy of policies) {
+    await run(`policySame ${policy}`, `${a}/x?n=policySame-${policy}`, { referrerPolicy: policy });
+    await run(`policyCross ${policy}`, `${b}/x?${query(star, { n: `policyCross-${policy}` })}`, { referrerPolicy: policy });
+  }
+  await run("referrerPath", `${a}/x?n=referrerPath`, { referrer: "/other?q=1#frag", referrerPolicy: "unsafe-url" });
+  await run("referrerEmpty", `${a}/x?n=referrerEmpty`, { referrer: "" });
+  await run("referrerForeign", `${a}/x?n=referrerForeign`, { referrer: "http://other.test/page" });
+  await run("referrerClient", `${a}/x?n=referrerClient`, { referrer: "about:client" });
+  await run("referrerLong", `${b}/x?${query(star, { n: "referrerLong" })}`, { referrer: `/${"x".repeat(5000)}`, referrerPolicy: "unsafe-url" });
+  await run("referrerPreflight", `${b}/x?${query(mine, { n: "referrerPut", pre: JSON.stringify({ ...mine, "access-control-allow-methods": "PUT" }) })}`, { method: "PUT", referrerPolicy: "unsafe-url" });
+  await run("policyRedirect", to(`${b}/x?${query(star, { n: "afterPolicyRedirect" })}`, { "referrer-policy": "no-referrer, bogus" }), { referrerPolicy: "unsafe-url" });
+  await run("policyRedirectOrigin", to(`${a}/x?n=afterOriginRedirect`, { "referrer-policy": "origin" }));
+  const describeRequest = (make) => {
+    try {
+      const request = make();
+      return [request.referrer, request.referrerPolicy];
+    } catch (error) {
+      return `${error.name}: ${error.message}`;
+    }
+  };
+  const base = new Request(`${a}/x`, { referrer: "/from", referrerPolicy: "origin" });
+  out.referrers = [
+    () => new Request(`${a}/x`),
+    () => new Request(`${a}/x`, { referrer: "" }),
+    () => new Request(`${a}/x`, { referrer: "/from#frag" }),
+    () => new Request(`${a}/x`, { referrer: `${b}/from` }),
+    () => new Request(`${a}/x`, { referrer: "about:client" }),
+    () => new Request(`${a}/x`, { referrer: "http://[" }),
+    () => new Request(`${a}/x`, { referrerPolicy: "bogus" }),
+    () => base,
+    () => new Request(base),
+    () => new Request(base, {}),
+    () => new Request(base, { method: "GET" }),
+    () => new Request(base, { referrerPolicy: "unsafe-url" }),
+    () => base.clone(),
+  ].map(describeRequest).map((entry) =>
+    typeof entry === "string" ? entry : entry.map((part) => part.replace(a, "A").replace(b, "B")),
+  );
+  const forbidden = { "accept-charset": "x", "accept-encoding": "x", "access-control-request-headers": "x", "access-control-request-method": "x", "access-control-request-private-network": "x", "access-control-request-local-network": "x", connection: "x", "content-length": "1", cookie: "x", cookie2: "x", date: "x", dnt: "1", expect: "x", host: "x", "keep-alive": "x", origin: "x", referer: "x", "set-cookie": "x", te: "x", trailer: "x", "transfer-encoding": "x", upgrade: "x", via: "x", "user-agent": "x", "Sec-Purpose": "x", "sec-fetch-mode": "x", "Proxy-Authorization": "x", "x-http-method-override": "GET, trace", "x-method-override": "PUT", "x-http-method": " connect ", "permissions-policy": "x", "x-ok": "1" };
+  const names = (headers) => [...headers].map(([name]) => name);
+  const guard = (change) => {
+    try {
+      const request = new Request(`${a}/x`);
+      change(request.headers);
+      return [...request.headers];
+    } catch (error) {
+      return `${error.name}: ${error.message}`;
+    }
+  };
+  out.forbidden = [
+    names(new Request(`${a}/x`, { headers: forbidden }).headers),
+    names(new Headers(forbidden)),
+    names(new Request(new Request(`${a}/x`, { headers: forbidden })).headers),
+    guard((headers) => {
+      headers.set("sec-x", "1");
+      headers.append("proxy-x", "1");
+      headers.set("host", "h");
+      headers.set("x-y", "1");
+      headers.delete("x-y");
+      headers.append("x-method-override", "track");
+      headers.append("x-method-override", "patch");
+    }),
+    guard((headers) => headers.set("sec-x", "bad\nvalue")),
+    guard((headers) => headers.delete("sec-x y")),
+  ];
+  try {
+    out.forbiddenName = String(new Request(`${a}/x`, { headers: { "a b": "1" } }));
+  } catch (error) {
+    out.forbiddenName = `${error.name}: ${error.message}`;
+  }
+  await run("forbiddenSent", `${a}/x?n=forbiddenSent`, { headers: { referer: "http://evil.test/", origin: "http://evil.test", cookie: "z=1" } });
   const log = (await (await fetch(`${a}/log`)).json());
   out.log = log.map((entry) =>
     entry.map((part) => part.replace(a, "A").replace(b, "B")),

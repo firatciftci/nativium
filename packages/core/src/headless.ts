@@ -9,6 +9,7 @@ import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
 import type { HeadlessInternals } from "./headless-internals.ts";
+import type { HeadlessMediaSession } from "./headless-media-session.ts";
 import type {
   HeadlessNativeTools,
   HeadlessStub,
@@ -31,7 +32,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
-import { headlessGL } from "./headless-gl.ts";
+import { headlessGL, headlessWebGPU } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -318,6 +319,8 @@ class Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+
+  readonly mediaSession: HeadlessMediaSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
 
@@ -420,6 +423,7 @@ class Headless {
       },
       canvas: canvasRun,
       gl: headlessGL,
+      webgpu: headlessWebGPU,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -440,6 +444,7 @@ class Headless {
     this.device = web.device;
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
+    this.mediaSession = web.mediaSession;
     this.contacts = web.contacts;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
@@ -1119,6 +1124,11 @@ export type {
   HeadlessGeolocation,
   HeadlessPosition,
 } from "./headless-geolocation.ts";
+export type {
+  HeadlessMediaSession,
+  HeadlessMediaSessionCommand,
+  HeadlessMediaSessionState,
+} from "./headless-media-session.ts";
 export type {
   HeadlessCall,
   HeadlessNativeTools,

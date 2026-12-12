@@ -17,6 +17,7 @@ const PART_NAMES = [
   "timing",
   "urlpattern",
   "webgl",
+  "webgpu",
 ];
 const ENTRY = "\0sveltenative:part";
 

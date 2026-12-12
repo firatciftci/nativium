@@ -984,6 +984,7 @@ impl Core {
         self.frame_envs.get(&root).copied().unwrap_or(Env {
             width: 300.0,
             height: 150.0,
+            mode: self.tree.document_mode(root),
             ..self.env
         })
     }
@@ -1015,6 +1016,7 @@ impl Core {
                 Env {
                     width: inner(node.frame.width, 1, 3),
                     height: inner(node.frame.height, 0, 2),
+                    mode: self.tree.document_mode(root),
                     ..self.env
                 },
             );
@@ -4326,7 +4328,39 @@ impl Core {
         HTML
     }
 
+    fn frame_overflow(&self, host: NodeId) -> Option<(Overflow, Overflow)> {
+        let root = self
+            .tree
+            .element(host)?
+            .shadow
+            .filter(|&root| self.tree.is_frame_root(root))?;
+        let html = self
+            .tree
+            .element_children(root)
+            .chain(self.tree.element_children(host))
+            .find(|&child| self.tag(child) == Some("html"))?;
+        let of = |id: NodeId| {
+            self.style(id)
+                .map_or((Overflow::Visible, Overflow::Visible), |style| {
+                    (style.overflow_x, style.overflow_y)
+                })
+        };
+        let overflow = of(html);
+        if overflow != (Overflow::Visible, Overflow::Visible) {
+            return Some(overflow);
+        }
+        Some(
+            self.tree
+                .element_children(html)
+                .find(|&child| self.tag(child) == Some("body"))
+                .map_or(overflow, of),
+        )
+    }
+
     fn is_scroll_container(&self, node: NodeId) -> bool {
+        if self.frame_overflow(node).is_some() {
+            return true;
+        }
         let scrolls = |overflow: Overflow| matches!(overflow, Overflow::Hidden | Overflow::Scroll);
         self.style(node).is_some_and(|style| {
             (scrolls(style.overflow_x) || scrolls(style.overflow_y))
@@ -4795,6 +4829,20 @@ impl Core {
         let Some(style) = self.style(id) else {
             return 0;
         };
+        if let Some((x, y)) = self.frame_overflow(id) {
+            let open =
+                |overflow: Overflow| matches!(overflow, Overflow::Visible | Overflow::Scroll);
+            let fixed = self
+                .tree
+                .element(id)
+                .and_then(|element| element.attr("scrolling"))
+                .is_some_and(|value| value.eq_ignore_ascii_case("no"));
+            let width = node.frame.width - style.border(1) - style.border(3);
+            let height = node.frame.height - style.border(0) - style.border(2);
+            let horizontal = !fixed && open(x) && node.content[0] > width + 0.5;
+            let vertical = !fixed && open(y) && node.content[1] > height + 0.5;
+            return u8::from(horizontal) | (u8::from(vertical) << 1);
+        }
         if id == tree::BODY
             && self.style(HTML).is_some_and(|html| {
                 (html.overflow_x, html.overflow_y) == (Overflow::Visible, Overflow::Visible)
@@ -5725,6 +5773,9 @@ impl Core {
     }
 
     pub(crate) fn clips_content(&self, id: NodeId) -> bool {
+        if self.frame_overflow(id).is_some() {
+            return true;
+        }
         self.drawings.contains_key(&id)
             && self
                 .tree

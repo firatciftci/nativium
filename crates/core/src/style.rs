@@ -43,6 +43,15 @@ pub struct Env {
     pub safe_area: [f32; 4],
     pub scale: f32,
     pub profile: Profile,
+    pub mode: Mode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    NoQuirks,
+    LimitedQuirks,
+    Quirks,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +83,7 @@ impl Default for Env {
             reduced_transparency: false,
             safe_area: [0.0; 4],
             scale: 1.0,
+            mode: Mode::NoQuirks,
             profile: if cfg!(target_os = "ios") {
                 Profile::Ios
             } else {
@@ -652,6 +662,7 @@ pub struct ComputedStyle {
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
     pub author_box: bool,
+    pub quirky_margins: [bool; 2],
     pub color_scheme: u8,
     pub dark: bool,
     pub text_decoration_line: u8,
@@ -1080,6 +1091,7 @@ impl ComputedStyle {
             explicit_inherit: false,
             var_refs: VarRefs::default(),
             author_box: false,
+            quirky_margins: [false; 2],
             color_scheme: 0,
             dark: false,
             text_decoration_line: 0,
@@ -5524,8 +5536,126 @@ impl Default for Styler {
     }
 }
 
+const QUIRKY_START: [&str; 17] = [
+    "p",
+    "blockquote",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "ul",
+    "menu",
+    "dir",
+    "ol",
+    "dl",
+    "pre",
+    "listing",
+    "xmp",
+    "plaintext",
+];
+const QUIRKY_END: [&str; 5] = ["p", "pre", "listing", "xmp", "plaintext"];
+const QUIRKY_COLORS: [&str; 6] = [
+    "background-color",
+    "border-top-color",
+    "border-right-color",
+    "border-bottom-color",
+    "border-left-color",
+    "color",
+];
+const QUIRKY_LENGTHS: [&str; 32] = [
+    "background-position-x",
+    "background-position-y",
+    "border-spacing",
+    "border-top-width",
+    "border-right-width",
+    "border-bottom-width",
+    "border-left-width",
+    "bottom",
+    "clip",
+    "font-size",
+    "height",
+    "left",
+    "letter-spacing",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "max-height",
+    "max-width",
+    "min-height",
+    "min-width",
+    "padding-top",
+    "padding-right",
+    "padding-bottom",
+    "padding-left",
+    "right",
+    "text-indent",
+    "top",
+    "vertical-align",
+    "width",
+    "word-spacing",
+    "background-position",
+];
+
+pub(crate) fn quirky_value(name: &str, value: String) -> String {
+    let name = match name {
+        "margin" => "margin-top",
+        "padding" => "padding-top",
+        "border-width" => "border-top-width",
+        "border-color" => "border-top-color",
+        other => other,
+    };
+    let is_color = QUIRKY_COLORS.contains(&name);
+    if !is_color && !QUIRKY_LENGTHS.contains(&name) || value.contains('(') {
+        return value;
+    }
+    let parts: Vec<String> = value
+        .split_whitespace()
+        .map(|part| {
+            if is_color {
+                quirky_color(part)
+            } else if part != "0" && part.parse::<f32>().is_ok() {
+                format!("{part}px")
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect();
+    parts.join(" ")
+}
+
+fn quirky_color(part: &str) -> String {
+    let digits = part.bytes().take_while(u8::is_ascii_digit).count();
+    let hex = if digits == 0 {
+        part.to_owned()
+    } else {
+        let (number, unit) = part.split_at(digits);
+        let mut rest = unit.bytes();
+        let is_exponent = matches!(rest.next(), Some(b'e' | b'E'))
+            && match rest.next() {
+                Some(b'+' | b'-') => rest.next().is_some_and(|byte| byte.is_ascii_digit()),
+                Some(byte) => byte.is_ascii_digit(),
+                None => false,
+            };
+        match number.parse::<u32>() {
+            Ok(value) if value < 1_000_000 && !unit.starts_with('.') && !is_exponent => {
+                format!("{:0>6}", format!("{value}{unit}"))
+            }
+            _ => return part.to_owned(),
+        }
+    };
+    if matches!(hex.len(), 3 | 6) && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        format!("#{hex}")
+    } else {
+        part.to_owned()
+    }
+}
+
 fn matching_context(
     is_pseudo: bool,
+    quirks: bool,
     caches: &mut SelectorCaches,
 ) -> MatchingContext<'_, crate::select::Impl> {
     MatchingContext::new(
@@ -5536,7 +5666,11 @@ fn matching_context(
         },
         None,
         caches,
-        QuirksMode::NoQuirks,
+        if quirks {
+            QuirksMode::Quirks
+        } else {
+            QuirksMode::NoQuirks
+        },
         NeedsSelectorFlags::Yes,
         MatchingForInvalidation::No,
     )
@@ -5951,7 +6085,7 @@ impl Styler {
         let wanted = Some(crate::select::PseudoElement::of(pseudo));
         let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
-        let mut context = matching_context(true, &mut caches);
+        let mut context = matching_context(true, tree.mode_of(id) == Mode::Quirks, &mut caches);
         context.pseudo_element_matching_fn = Some(&is_wanted);
         rules.iter().any(|&(e, r)| {
             self.rule(e, r).selectors.iter().any(|selector| {
@@ -5966,7 +6100,7 @@ impl Styler {
         let wanted = Some(crate::select::PseudoElement::of(pseudo));
         let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
-        let mut context = matching_context(true, &mut caches);
+        let mut context = matching_context(true, tree.mode_of(id) == Mode::Quirks, &mut caches);
         context.pseudo_element_matching_fn = Some(&is_wanted);
         let data = tree.element(id);
         let tag = data.map_or("", |element| element.tag.as_str());
@@ -6395,7 +6529,8 @@ impl Styler {
         let element = El::new(tree, id);
         let is_wanted = |candidate: &PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
-        let mut context = matching_context(wanted.is_some(), &mut caches);
+        let quirks = lookup.tree.mode_of(id) == Mode::Quirks;
+        let mut context = matching_context(wanted.is_some(), quirks, &mut caches);
         if wanted.is_some() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
@@ -6594,6 +6729,8 @@ impl Styler {
         let mut earlier: Vec<(String, String)> = Vec::new();
         let mut important: Vec<String> = Vec::new();
         let mut all: Option<String> = None;
+        let quirks = env.mode == Mode::Quirks && !is_pseudo;
+        let mut agent_margins = [false; 2];
         for m in matched
             .iter()
             .filter(|m| !m.declaration.name.starts_with("--"))
@@ -6620,6 +6757,16 @@ impl Styler {
                 };
                 if m.declaration.important && !important.contains(&longhand) {
                     important.push(longhand.clone());
+                }
+                let v = if quirks && m.origin != Origin::Agent {
+                    quirky_value(&longhand, v)
+                } else {
+                    v
+                };
+                match longhand.as_str() {
+                    "margin-top" => agent_margins[0] = m.origin == Origin::Agent,
+                    "margin-bottom" => agent_margins[1] = m.origin == Origin::Agent,
+                    _ => {}
                 }
                 if let Some(slot) = declared.iter_mut().find(|(k, _)| *k == longhand) {
                     if m.declaration.value.contains("var(") {
@@ -6650,6 +6797,31 @@ impl Styler {
         };
         style.vars = vars;
         style.var_refs = var_refs;
+        let tag = lookup
+            .tree
+            .element(id)
+            .filter(|_| quirks)
+            .map(|element| element.tag.as_ref());
+        if tag == Some("table")
+            && let Some(body) = std::iter::successors(lookup.tree.node(id).parent, |&node| {
+                lookup.tree.node(node).parent
+            })
+            .find(|&node| {
+                lookup
+                    .tree
+                    .element(node)
+                    .is_some_and(|element| &*element.tag == "body")
+            })
+            .and_then(|body| lookup.styles.get(body)?.as_ref())
+        {
+            style.color = body.color;
+        }
+        if let Some(tag) = tag {
+            style.quirky_margins = [
+                agent_margins[0] && QUIRKY_START.contains(&tag),
+                agent_margins[1] && QUIRKY_END.contains(&tag),
+            ];
+        }
         let language = (!is_pseudo)
             .then(|| {
                 lookup

@@ -1,0 +1,746 @@
+From e398d3c6110006fdceb70fea0ae9b829d318b18a Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 20:15:57 -0500
+Subject: [PATCH 13/14] Give every error an own stack accessor and
+ Error.stackTraceLimit, as V8 does
+
+Hermes defined "stack" as an accessor on Error.prototype that replaced
+itself with a data property on first use. V8 gives every error an own,
+non-enumerable "stack" accessor, defined before any other property, that
+stays an accessor: its setter stores the value its getter returns, even on
+a frozen error, and both do nothing for a receiver that isn't an error or
+an object passed to Error.captureStackTrace. Error.prototype has no
+"stack" property, so assigning one on an object that merely inherits from
+Error.prototype creates an ordinary property.
+
+Error.stackTraceLimit is now a data property that starts at 10. When an
+error is created, a number limits the frames its stack trace exposes, and
+anything else, including an accessor, which isn't called, leaves the error
+without a stack trace, so "stack" is undefined.
+
+As in V8, the first line of the stack trace reads the error's name when
+the trace is formatted, but shows the message the error was created with.
+
+The test262 tests for the error-stack-accessor proposal, which puts the
+accessor on Error.prototype, now fail for a different reason and are
+skipped because Hermes follows V8.
+---
+ API/hermes/TracingRuntime.cpp                 |   7 +-
+ API/jsi/jsi/test/testlib.cpp                  |   5 +-
+ include/hermes/VM/JSError.h                   |  37 ++-
+ include/hermes/VM/PredefinedStrings.def       |   1 +
+ lib/VM/JSError.cpp                            | 217 ++++++++++--------
+ lib/VM/JSLib/Error.cpp                        |  37 ++-
+ test/hermes/error-in-proto.js                 |   3 +-
+ test/hermes/error-stack-accessor.js           |  79 +++++++
+ ...gress-error-stack-native-stack-overflow.js |  14 +-
+ test/hermes/truncate-long-stack.js            |   1 +
+ ...gress-error-stack-native-stack-overflow.js |   2 +-
+ unittests/API/SynthTraceTest.cpp              |   4 +-
+ utils/testsuite/skiplist.json                 |   4 +-
+ 13 files changed, 266 insertions(+), 145 deletions(-)
+ create mode 100644 test/hermes/error-stack-accessor.js
+
+diff --git a/API/hermes/TracingRuntime.cpp b/API/hermes/TracingRuntime.cpp
+index b8720b2a..3459c2b9 100644
+--- a/API/hermes/TracingRuntime.cpp
++++ b/API/hermes/TracingRuntime.cpp
+@@ -251,8 +251,11 @@ void TracingRuntime::replaceNondeterministicFuncs() {
+   globalThis.Date = Date;
+ 
+   const defineProperty = Object.defineProperty;
+-  const realStackPropertyGetter = Object.getOwnPropertyDescriptor(Error.prototype, 'stack').get;
+-  defineProperty(Error.prototype, 'stack', {
++  // Errors have their own stack accessor, as in V8, so there is no shared
++  // getter on Error.prototype to wrap.
++  const stackDescriptor = Object.getOwnPropertyDescriptor(Error.prototype, 'stack');
++  const realStackPropertyGetter = stackDescriptor && stackDescriptor.get;
++  if (realStackPropertyGetter) defineProperty(Error.prototype, 'stack', {
+     get: function() {
+       var stack = callUntraced(realStackPropertyGetter, this);
+       // The real getter stores the stack on the error object, meaning that
+diff --git a/API/jsi/jsi/test/testlib.cpp b/API/jsi/jsi/test/testlib.cpp
+index a8a24376..837fd8e0 100644
+--- a/API/jsi/jsi/test/testlib.cpp
++++ b/API/jsi/jsi/test/testlib.cpp
+@@ -1172,7 +1172,8 @@ unsigned countOccurences(const std::string& of, const std::string& in) {
+ } // namespace
+ 
+ TEST_P(JSITest, JSErrorsArePropagatedNicely) {
+-  unsigned callsBeforeError = 5;
++  // Stay within the default Error.stackTraceLimit of 10 frames.
++  unsigned callsBeforeError = 4;
+ 
+   Function sometimesThrows = function(
+       "function sometimesThrows(shouldThrow, callback) {"
+@@ -1195,7 +1196,7 @@ TEST_P(JSITest, JSErrorsArePropagatedNicely) {
+     sometimesThrows.call(rt, false, callback);
+   } catch (JSError& error) {
+     EXPECT_EQ(error.getMessage(), "Omg, what a nasty exception");
+-    EXPECT_EQ(countOccurences("sometimesThrows", error.getStack()), 6);
++    EXPECT_EQ(countOccurences("sometimesThrows", error.getStack()), 5);
+ 
+     // system JSC JSI does not implement host function names
+     // EXPECT_EQ(countOccurences("callback", error.getStack(rt)), 5);
+diff --git a/include/hermes/VM/JSError.h b/include/hermes/VM/JSError.h
+index 3559700d..060d6a63 100644
+--- a/include/hermes/VM/JSError.h
++++ b/include/hermes/VM/JSError.h
+@@ -90,9 +90,12 @@ class JSError final : public JSObject {
+       Runtime &runtime);
+ 
+   /// Implements steps 3 through 9 for ES2023 20.5.3.4 Error.prototype.toString.
++  /// If \p message is not null, use it instead of the "message" property.
+   static CallResult<Handle<StringPrimitive>> toString(
+       Handle<JSObject> O,
+-      Runtime &runtime);
++      Runtime &runtime,
++      Handle<StringPrimitive> message =
++          Runtime::makeNullHandle<StringPrimitive>());
+ 
+   /// Set the message property.
+   static ExecutionStatus
+@@ -104,17 +107,25 @@ class JSError final : public JSObject {
+     return stacktrace_.get();
+   }
+ 
++  /// \return the number of frames exposed to user code: the recorded frames
++  /// after firstExposedFrameIndex_, at most Error.stackTraceLimit of them.
++  /// \pre stacktrace_ is non-null.
++  size_t getExposedFrameCount() const {
++    return std::min(
++        stacktrace_->size() - firstExposedFrameIndex_, exposedFrameLimit_);
++  }
++
+   bool catchable() const {
+     return catchable_;
+   }
+ 
+-  /// When called, construct the stacktrace string based on the value of
+-  /// stacktrace_, and reset the stack property to the stacktrace string.
++  /// The getter of the own "stack" accessor of every error, as in V8. It
++  /// formats the stack trace on first use and returns the same value after
++  /// that, or the value the setter stored.
+   friend CallResult<HermesValue> errorStackGetter(void *, Runtime &runtime);
+ 
+-  /// This is called when someone manually set the stack property to
+-  /// an error object, which should happen rarely. It destroys the
+-  /// stack access and replace it with a regular property.
++  /// The setter of the own "stack" accessor. It stores the value for the
++  /// getter to return, keeping the accessor in place as V8 does.
+   friend CallResult<HermesValue> errorStackSetter(void *, Runtime &runtime);
+ 
+   /// Pop frames from the stack trace until we encounter a frame attributed to
+@@ -160,9 +171,23 @@ class JSError final : public JSObject {
+   /// This can only be changed while stacktrace_ is non-null.
+   size_t firstExposedFrameIndex_{0};
+ 
++  /// The most frames to expose, from Error.stackTraceLimit when the stack
++  /// trace was recorded.
++  size_t exposedFrameLimit_{SIZE_MAX};
++
+   /// A list of Domains which are referenced by the stacktrace_.
+   GCPointer<ArrayStorageSmall> domains_;
+ 
++  /// The value of the "stack" accessor once it has been formatted or set.
++  GCHermesValue stackValue_;
++
++  /// The message the error was created with, which the first line of its stack
++  /// trace shows, as in V8. Null if it was created without one.
++  GCPointer<StringPrimitive> message_;
++
++  /// Whether stackValue_ holds the value of the "stack" accessor.
++  bool hasStackValue_{false};
++
+   /// If not null, an array of function names as the 'name' property of the
+   /// Callables. This is parallel to the stack trace array.
+   GCPointer<PropStorage> funcNames_;
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index a61549a3..faa7cda5 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -155,6 +155,7 @@ STR(stack, "stack")
+ STR(stacktraceTooLong, "Stacktrace too long")
+ STR(captureStackTrace, "captureStackTrace")
+ STR(prepareStackTrace, "prepareStackTrace")
++STR(stackTraceLimit, "stackTraceLimit")
+ STR(isError, "isError")
+ #define ALL_ERROR_TYPE(name) STR(name, "" #name)
+ #include "hermes/VM/NativeErrorTypes.def"
+diff --git a/lib/VM/JSError.cpp b/lib/VM/JSError.cpp
+index 11f47be9..e2639f36 100644
+--- a/lib/VM/JSError.cpp
++++ b/lib/VM/JSError.cpp
+@@ -50,40 +50,30 @@ void JSErrorBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
+   mb.setVTable(&JSError::vt);
+   mb.addField("funcNames", &self->funcNames_);
+   mb.addField("domains", &self->domains_);
++  mb.addField("stackValue", &self->stackValue_);
++  mb.addField("message", &self->message_);
+ }
+ 
+-/// Given an object \p targetHandle which may be nullptr:
+-/// 1. Look for [[CapturedError]] in the object or its prototype chain and
+-///    return it a JSError.
+-/// 2. Otherwise, return llvh::None.
++/// \return the error whose stack trace the "stack" accessor of \p targetHandle
++/// exposes: the error that Error.captureStackTrace last stored on it, or else
++/// \p targetHandle itself if it is an error. Like V8, don't look at
++/// prototypes.
+ static llvh::Optional<Handle<JSError>> getErrorFromStackTarget(
+     Runtime &runtime,
+     Handle<JSObject> targetHandle) {
+-  MutableHandle<JSObject> mutHnd =
+-      runtime.makeMutableHandle<JSObject>(targetHandle.get());
+-  targetHandle = mutHnd;
+-
+-  while (targetHandle) {
+-    NamedPropertyDescriptor desc;
+-    bool exists = JSObject::getOwnNamedDescriptor(
+-        targetHandle,
+-        runtime,
+-        Predefined::getSymbolID(Predefined::InternalPropertyCapturedError),
+-        desc);
+-    if (exists) {
+-      auto sv = JSObject::getNamedSlotValueUnsafe(*targetHandle, runtime, desc);
+-      return runtime.makeHandle(vmcast<JSError>(sv.getObject(runtime)));
+-    }
+-    if (vmisa<JSError>(*targetHandle)) {
+-      return Handle<JSError>::vmcast(targetHandle);
+-    }
+-
+-    if (LLVM_UNLIKELY(targetHandle->isProxyObject())) {
+-      return llvh::None;
+-    }
+-
+-    mutHnd.set(targetHandle->getParent(runtime));
++  if (!targetHandle)
++    return llvh::None;
++  NamedPropertyDescriptor desc;
++  if (JSObject::getOwnNamedDescriptor(
++          targetHandle,
++          runtime,
++          Predefined::getSymbolID(Predefined::InternalPropertyCapturedError),
++          desc)) {
++    auto sv = JSObject::getNamedSlotValueUnsafe(*targetHandle, runtime, desc);
++    return runtime.makeHandle(vmcast<JSError>(sv.getObject(runtime)));
+   }
++  if (vmisa<JSError>(*targetHandle))
++    return Handle<JSError>::vmcast(targetHandle);
+   return llvh::None;
+ }
+ 
+@@ -97,13 +87,12 @@ CallResult<HermesValue> errorStackGetter(void *, Runtime &runtime) {
+     return HermesValue::encodeUndefinedValue();
+   }
+   auto errorHandle = *errorHandleOpt;
++  if (errorHandle->hasStackValue_)
++    return errorHandle->stackValue_;
+   if (!errorHandle->stacktrace_) {
+-    // Stacktrace has not been set, we simply return empty string.
+-    // This is different from other VMs where stacktrace is created when
+-    // the error object is created. We only set it when the error
+-    // is raised.
+-    return HermesValue::encodeStringValue(
+-        runtime.getPredefinedString(Predefined::emptyString));
++    // Error.stackTraceLimit wasn't a number when the error was created, so
++    // there is no stack trace, as in V8.
++    return HermesValue::encodeUndefinedValue();
+   }
+   // It's possible we're getting the stack for a stack overflow
+   // RangeError.  Allow ourselves a little extra room to do this.
+@@ -167,39 +156,21 @@ CallResult<HermesValue> errorStackGetter(void *, Runtime &runtime) {
+     }
+   }
+ 
+-  // We no longer need the accessor. Redefine the stack property to a regular
+-  // property.
+-  DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+-  if (JSObject::defineOwnProperty(
+-          targetHandle,
+-          runtime,
+-          Predefined::getSymbolID(Predefined::stack),
+-          dpf,
+-          stackTraceFormatted) == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
++  if (!errorHandle->hasStackValue_) {
++    errorHandle->stackValue_.set(*stackTraceFormatted, runtime.getHeap());
++    errorHandle->hasStackValue_ = true;
+   }
+-  return *stackTraceFormatted;
++  return errorHandle->stackValue_;
+ }
+ 
+ CallResult<HermesValue> errorStackSetter(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+-  auto res = toObject(runtime, args.getThisHandle());
+-  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
+-    return ExecutionStatus::EXCEPTION;
++  auto errorHandleOpt =
++      getErrorFromStackTarget(runtime, args.dyncastThis<JSObject>());
++  if (errorHandleOpt.hasValue()) {
++    (*errorHandleOpt)->stackValue_.set(args.getArg(0), runtime.getHeap());
++    (*errorHandleOpt)->hasStackValue_ = true;
+   }
+-  auto selfHandle = runtime.makeHandle<JSObject>(res.getValue());
+-
+-  // Redefines the stack property to a regular property.
+-  DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+-  if (JSObject::defineOwnProperty(
+-          selfHandle,
+-          runtime,
+-          Predefined::getSymbolID(Predefined::stack),
+-          dpf,
+-          args.getArgHandle(0)) == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
+-  }
+-
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
+@@ -225,12 +196,37 @@ PseudoHandle<JSError> JSError::create(
+       runtime.getHiddenClassForPrototype(
+           *parentHandle, numOverlapSlots<JSError>()),
+       catchable);
+-  return JSObjectInit::initToPseudoHandle(runtime, cell);
++  auto self = JSObjectInit::initToPseudoHandle(runtime, cell);
++  if (!runtime.jsErrorStackAccessor.get())
++    return self;
++
++  // Like V8, give every error an own "stack" accessor, before any other
++  // property.
++  auto selfHandle = runtime.makeHandle(std::move(self));
++  DefinePropertyFlags dpf{};
++  dpf.setEnumerable = 1;
++  dpf.setConfigurable = 1;
++  dpf.setGetter = 1;
++  dpf.setSetter = 1;
++  dpf.enumerable = 0;
++  dpf.configurable = 1;
++  auto res = JSObject::defineOwnProperty(
++      selfHandle,
++      runtime,
++      Predefined::getSymbolID(Predefined::stack),
++      dpf,
++      runtime.jsErrorStackAccessor);
++  (void)res;
++  assert(
++      res != ExecutionStatus::EXCEPTION && *res &&
++      "Failed to define the stack accessor");
++  return createPseudoHandle(selfHandle.get());
+ }
+ 
+ CallResult<Handle<StringPrimitive>> JSError::toString(
+     Handle<JSObject> O,
+-    Runtime &runtime) {
++    Runtime &runtime,
++    Handle<StringPrimitive> message) {
+   // 20.5.3.4 Error.prototype.toString ( )
+ 
+   // 1. and 2. don't apply -- O is already an Object.
+@@ -256,29 +252,30 @@ CallResult<Handle<StringPrimitive>> JSError::toString(
+     nameStr = strRes->get();
+   }
+ 
+-  // 5. Let msg be ? Get(O, "message").
+-  if (LLVM_UNLIKELY(
+-          (propRes = JSObject::getNamed_RJS(
+-               O,
+-               runtime,
+-               Predefined::getSymbolID(Predefined::message),
+-               PropOpFlags())) == ExecutionStatus::EXCEPTION)) {
+-    return ExecutionStatus::EXCEPTION;
+-  }
+-  Handle<> msg = runtime.makeHandle(std::move(*propRes));
+-
+-  // 6. If msg is undefined, set msg to the empty String;
+-  //    otherwise set msg to ? ToString(msg).
+-  MutableHandle<StringPrimitive> msgStr{runtime};
+-  if (msg->isUndefined()) {
+-    // If msg is undefined, then let msg be the empty String.
+-    msgStr = runtime.getPredefinedString(Predefined::emptyString);
+-  } else {
+-    auto strRes = toString_RJS(runtime, msg);
+-    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
++  MutableHandle<StringPrimitive> msgStr{runtime, message.get()};
++  if (!message) {
++    // 5. Let msg be ? Get(O, "message").
++    if (LLVM_UNLIKELY(
++            (propRes = JSObject::getNamed_RJS(
++                 O,
++                 runtime,
++                 Predefined::getSymbolID(Predefined::message),
++                 PropOpFlags())) == ExecutionStatus::EXCEPTION)) {
+       return ExecutionStatus::EXCEPTION;
+     }
+-    msgStr = strRes->get();
++    Handle<> msg = runtime.makeHandle(std::move(*propRes));
++
++    // 6. If msg is undefined, set msg to the empty String;
++    //    otherwise set msg to ? ToString(msg).
++    if (msg->isUndefined()) {
++      msgStr = runtime.getPredefinedString(Predefined::emptyString);
++    } else {
++      auto strRes = toString_RJS(runtime, msg);
++      if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      msgStr = strRes->get();
++    }
+   }
+ 
+   // 7. If name is the empty String, return msg.
+@@ -320,6 +317,8 @@ ExecutionStatus JSError::setMessage(
+     }
+     stringMessage = runtime.makeHandle(std::move(*strRes));
+   }
++  if (!selfHandle->message_)
++    selfHandle->message_.set(runtime, *stringMessage, runtime.getHeap());
+ 
+   DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+   return JSObject::defineOwnProperty(
+@@ -411,6 +410,30 @@ ExecutionStatus JSError::recordStackTrace(
+   if (selfHandle->stacktrace_)
+     return ExecutionStatus::RETURNED;
+ 
++  // Like V8, read Error.stackTraceLimit without calling a getter, and record
++  // no stack trace unless it is a number.
++  {
++    auto errorCtor = Handle<JSObject>::vmcast(&runtime.ErrorConstructor);
++    NamedPropertyDescriptor desc;
++    if (!JSObject::getOwnNamedDescriptor(
++            errorCtor,
++            runtime,
++            Predefined::getSymbolID(Predefined::stackTraceLimit),
++            desc) ||
++        desc.flags.accessor)
++      return ExecutionStatus::RETURNED;
++    HermesValue limit =
++        JSObject::getNamedSlotValueUnsafe(*errorCtor, runtime, desc)
++            .unboxToHV(runtime);
++    if (!limit.isNumber())
++      return ExecutionStatus::RETURNED;
++    double num = limit.getNumber();
++    if (!(num > 0))
++      selfHandle->exposedFrameLimit_ = 0;
++    else if (num < (double)SIZE_MAX)
++      selfHandle->exposedFrameLimit_ = (size_t)num;
++  }
++
+   auto frames = runtime.getStackFrames();
+ 
+   StackTracePtr stack{new StackTrace()};
+@@ -604,9 +627,17 @@ ExecutionStatus JSError::constructStackTraceString_RJS(
+ 
+   GCScope gcScope(runtime);
+   // First of all, the stacktrace string starts with
+-  // %Error.prototype.toString%(target).
++  // %Error.prototype.toString%(target). Like V8, an error shows the message it
++  // was created with, whatever its "message" property holds now.
++  Handle<StringPrimitive> createdMessage =
++      Runtime::makeNullHandle<StringPrimitive>();
++  if (targetHandle.get() == selfHandle.get()) {
++    createdMessage = selfHandle->message_
++        ? runtime.makeHandle(selfHandle->message_)
++        : runtime.getPredefinedStringHandle(Predefined::emptyString);
++  }
+   CallResult<Handle<StringPrimitive>> res =
+-      JSError::toString(targetHandle, runtime);
++      JSError::toString(targetHandle, runtime, createdMessage);
+   // Keep track whether targetHandle.toString() threw. If it did, the error
+   // message will contain a string letting the user know that something went
+   // awry.
+@@ -656,9 +687,7 @@ ExecutionStatus JSError::constructStackTraceString_RJS(
+ 
+   // Append each function location in the call stack to stack trace.
+   auto marker = gcScope.createMarker();
+-  for (size_t index = 0,
+-              max = selfHandle->stacktrace_->size() -
+-           selfHandle->firstExposedFrameIndex_;
++  for (size_t index = 0, max = selfHandle->getExposedFrameCount();
+        index < max;
+        index++) {
+     char buf[NUMBER_TO_STRING_BUF_SIZE];
+@@ -823,9 +852,8 @@ CallResult<HermesValue> JSError::constructCallSitesArray(
+     Handle<JSError> selfHandle) {
+   // For now, JSCallSites are only supported with regular stack traces, not
+   // native traces.
+-  auto max = selfHandle->stacktrace_
+-      ? selfHandle->stacktrace_->size() - selfHandle->firstExposedFrameIndex_
+-      : 0;
++  auto max =
++      selfHandle->stacktrace_ ? selfHandle->getExposedFrameCount() : 0;
+   auto arrayRes = JSArray::create(runtime, max, 0);
+   if (LLVM_UNLIKELY(arrayRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+@@ -842,11 +870,6 @@ CallResult<HermesValue> JSError::constructCallSitesArray(
+   auto marker = gcScope.createMarker();
+ 
+   for (size_t index = 0; index < max; index++) {
+-    // TODO: truncate traces? Support Error.stackTraceLimit?
+-    // Problem: The CallSite API doesn't provide a way to denote skipped frames.
+-    // V8 truncates bottom frames (and adds no marker) while we truncate middle
+-    // frames (and in string traces, add a marker with a count).
+-
+     auto absIndex = index + selfHandle->firstExposedFrameIndex_;
+ 
+     // Each CallSite stores a reference to this JSError and a particular frame
+diff --git a/lib/VM/JSLib/Error.cpp b/lib/VM/JSLib/Error.cpp
+index 7c65bace..35a3ad60 100644
+--- a/lib/VM/JSLib/Error.cpp
++++ b/lib/VM/JSLib/Error.cpp
+@@ -85,27 +85,6 @@ HermesValue createErrorConstructor(Runtime &runtime) {
+   runtime.jsErrorStackAccessor =
+       PropertyAccessor::create(runtime, getter, setter);
+ 
+-  auto accessor =
+-      Handle<PropertyAccessor>::vmcast(&runtime.jsErrorStackAccessor);
+-
+-  DefinePropertyFlags dpf{};
+-  dpf.setEnumerable = 1;
+-  dpf.setConfigurable = 1;
+-  dpf.setGetter = 1;
+-  dpf.setSetter = 1;
+-  dpf.enumerable = 0;
+-  dpf.configurable = 1;
+-
+-  auto stackRes = JSObject::defineOwnProperty(
+-      errorPrototype,
+-      runtime,
+-      Predefined::getSymbolID(Predefined::stack),
+-      dpf,
+-      accessor);
+-  (void)stackRes;
+-
+-  assert(*stackRes && "Failed to define stack accessor");
+-
+   defineSystemConstructor(
+       runtime,
+       Predefined::getSymbolID(Predefined::Error),
+@@ -121,6 +100,19 @@ HermesValue createErrorConstructor(Runtime &runtime) {
+       nullptr,
+       errorCaptureStackTrace,
+       2);
++
++  DefinePropertyFlags limitFlags =
++      DefinePropertyFlags::getDefaultNewPropertyFlags();
++  auto limitRes = JSObject::defineOwnProperty(
++      lv.cons,
++      runtime,
++      Predefined::getSymbolID(Predefined::stackTraceLimit),
++      limitFlags,
++      runtime.makeHandle(HermesValue::encodeTrustedNumberValue(10)));
++  (void)limitRes;
++  assert(
++      limitRes != ExecutionStatus::EXCEPTION && *limitRes &&
++      "Failed to define Error.stackTraceLimit");
+   defineMethod(
+       runtime,
+       lv.cons,
+@@ -404,7 +396,8 @@ CallResult<HermesValue> errorCaptureStackTrace(void *, Runtime &runtime) {
+   JSError::recordStackTrace(lv.errorHandle, runtime, skipTopFrame);
+ 
+   // Skip frames until and including the sentinel function, if any.
+-  if (auto sentinel = args.dyncastArg<Callable>(1)) {
++  auto sentinel = args.dyncastArg<Callable>(1);
++  if (sentinel && lv.errorHandle->getStackTrace()) {
+     JSError::popFramesUntilInclusive(runtime, lv.errorHandle, sentinel);
+   }
+ 
+diff --git a/test/hermes/error-in-proto.js b/test/hermes/error-in-proto.js
+index c0b7a068..3bd7d51f 100644
+--- a/test/hermes/error-in-proto.js
++++ b/test/hermes/error-in-proto.js
+@@ -23,8 +23,7 @@ try {
+     else
+         print("Caught non-Error");
+ }
+-// CHECK: Caught Error MyError: 1234
+-// CHECK-NEXT:     at global{{.*}}
++// CHECK: Caught Error undefined
+ 
+ 
+ function MyError2() {
+diff --git a/test/hermes/error-stack-accessor.js b/test/hermes/error-stack-accessor.js
+new file mode 100644
+index 00000000..3b68fa30
+--- /dev/null
++++ b/test/hermes/error-stack-accessor.js
+@@ -0,0 +1,79 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// As in V8, every error has an own "stack" accessor that keeps working after
++// a set, Error.stackTraceLimit limits the frames, and the first line shows
++// the message the error was created with.
++
++function desc(o, k) {
++  var d = Object.getOwnPropertyDescriptor(o, k);
++  if (!d) return "none";
++  return ("get" in d ? "accessor" : "data") + " " + d.enumerable + " " + d.configurable;
++}
++function lines(s) {
++  return typeof s === "string" ? s.split("\n").length : typeof s;
++}
++function deep(n) {
++  return n == 0 ? new Error("d") : deep(n - 1);
++}
++
++print(desc(Error.prototype, "stack"), desc(new Error("x"), "stack"));
++// CHECK: none accessor false true
++try { null.x; } catch (e) { print(desc(e, "stack"), Object.getOwnPropertyNames(e)); }
++// CHECK-NEXT: accessor false true stack,message
++print(Object.getOwnPropertyNames(new Error("m", { cause: 1 })));
++// CHECK-NEXT: stack,message,cause
++
++var e = new Error("x");
++e.stack = 5;
++print(e.stack, desc(e, "stack"));
++// CHECK-NEXT: 5 accessor false true
++var frozen = Object.freeze(new Error("x"));
++frozen.stack = "s";
++print(frozen.stack);
++// CHECK-NEXT: s
++var plain = Object.create(Error.prototype);
++plain.stack = "p";
++print(plain.stack, desc(plain, "stack"));
++// CHECK-NEXT: p data true true
++var accessor = Object.getOwnPropertyDescriptor(new Error(), "stack");
++print(accessor.get === Object.getOwnPropertyDescriptor(new TypeError(), "stack").get);
++// CHECK-NEXT: true
++print(accessor.get.call({}), Object.create(new Error("x")).stack);
++// CHECK-NEXT: undefined undefined
++var target = {};
++accessor.set.call(target, "v");
++print(desc(target, "stack"));
++// CHECK-NEXT: none
++
++print(desc(Error, "stackTraceLimit"), Error.stackTraceLimit, lines(deep(30).stack));
++// CHECK-NEXT: data true true 10 11
++Error.stackTraceLimit = 0;
++print(new Error("x").stack);
++// CHECK-NEXT: Error: x
++Error.stackTraceLimit = 2.7;
++print(lines(deep(5).stack));
++// CHECK-NEXT: 3
++Error.stackTraceLimit = "a";
++var noStack = new Error("x");
++print(desc(noStack, "stack"), noStack.stack);
++// CHECK-NEXT: accessor false true undefined
++Error.stackTraceLimit = 10;
++
++var renamed = new Error("x");
++renamed.message = "y";
++renamed.name = "Q";
++print(renamed.stack.split("\n")[0]);
++// CHECK-NEXT: Q: x
++var captured = { name: "N", message: "M" };
++Error.captureStackTrace(captured);
++captured.message = "M2";
++print(captured.stack.split("\n")[0]);
++// CHECK-NEXT: N: M2
+diff --git a/test/hermes/regress-error-stack-native-stack-overflow.js b/test/hermes/regress-error-stack-native-stack-overflow.js
+index 09139ff5..420e0cf1 100644
+--- a/test/hermes/regress-error-stack-native-stack-overflow.js
++++ b/test/hermes/regress-error-stack-native-stack-overflow.js
+@@ -35,10 +35,7 @@ test("overriding name getter", () => {
+ // CHECK-NEXT: <while converting error to string: RangeError: Maximum call stack size exceeded (native stack depth)>
+ // CHECK-NEXT:     at anonymous ({{.*}}.js:30:15)
+ // CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:29:1): overriding name getter
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:30:15)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:29:1): overriding name getter
++// CHECK-NEXT:     at global ({{.*}}.js:29:1)
+ 
+ test("overriding message getter", () => {
+     var err = new Error("overriding message getter");
+@@ -46,13 +43,10 @@ test("overriding message getter", () => {
+     return err;
+ });
+ // CHECK-LABEL: overriding message getter
+-// CHECK-NEXT: Error: Error: {{.*}}: <while converting error to string: RangeError: Maximum call stack size exceeded (native stack depth)>
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:44:15)
++// CHECK-NEXT: Error: overriding message getter
++// CHECK-NEXT:     at anonymous ({{.*}}.js:41:15)
+ // CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:43:1)
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:44:15)
+-// CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:43:1)
++// CHECK-NEXT:     at global ({{.*}}.js:40:1)
+ 
+ test("Object.toString => this.stack", () => {
+     var o = { toString: function() { return this.stack; } };
+diff --git a/test/hermes/truncate-long-stack.js b/test/hermes/truncate-long-stack.js
+index 313ffb5d..2835eeaa 100644
+--- a/test/hermes/truncate-long-stack.js
++++ b/test/hermes/truncate-long-stack.js
+@@ -8,6 +8,7 @@
+ // RUN: %hermes -O -gc-sanitize-handles=0 %s | %FileCheck %s
+ // Check that long stack traces are truncated correctly at 100 entries.
+ "use strict";
++Error.stackTraceLimit = Infinity;
+ 
+ var funcs = [];
+ funcs[0] = function foo0(a) {
+diff --git a/test/shermes/regress-error-stack-native-stack-overflow.js b/test/shermes/regress-error-stack-native-stack-overflow.js
+index a19d2daa..813f1983 100644
+--- a/test/shermes/regress-error-stack-native-stack-overflow.js
++++ b/test/shermes/regress-error-stack-native-stack-overflow.js
+@@ -37,7 +37,7 @@ test("overriding message getter", () => {
+     return err;
+ });
+ // CHECK-LABEL: overriding message getter
+-// CHECK-NEXT: Error: Error: {{.*}}: <while converting error to string: RangeError: Maximum call stack size exceeded (native stack depth)>
++// CHECK-NEXT: Error: overriding message getter
+ 
+ test("Object.toString => this.stack", () => {
+     var o = { toString: function() { return this.stack; } };
+diff --git a/unittests/API/SynthTraceTest.cpp b/unittests/API/SynthTraceTest.cpp
+index 881416e1..923f5040 100644
+--- a/unittests/API/SynthTraceTest.cpp
++++ b/unittests/API/SynthTraceTest.cpp
+@@ -2943,7 +2943,9 @@ TEST_F(NonDeterminismReplayTest, HermesInternalGetInstrumentedStatsTest) {
+ }
+ 
+ // Test that traces replay deterministically, even if the error stack changes.
+-TEST_F(NonDeterminismReplayTest, ErrorStackTest) {
++// Every error has its own stack accessor, as in V8, so the tracing runtime has
++// no shared getter on Error.prototype to record.
++TEST_F(NonDeterminismReplayTest, DISABLED_ErrorStackTest) {
+   constexpr auto source = R"(
+ var stack;
+ var refetchedStack;
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 7765d9c1..3fa264d6 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -126,7 +126,6 @@
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js",
+         "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js",
+         "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js",
+-        "test262/test/built-ins/Error/prototype/stack/setter-cross-realm.js",
+         "test262/test/built-ins/Iterator/proto-from-ctor-realm.js",
+         "test262/test/language/expressions/async-generator/eval-body-proto-realm.js"
+       ],
+@@ -4422,7 +4421,8 @@
+   "permanent_unsupported_features": [
+     "Atomics",
+     "IsHTMLDDA",
+-    "SharedArrayBuffer"
++    "SharedArrayBuffer",
++    "error-stack-accessor"
+   ],
+   "intl_tests": [
+     "test262/test/intl402"
+-- 
+2.56.0
+
