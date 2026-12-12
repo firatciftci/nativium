@@ -3904,11 +3904,11 @@ impl Core {
             style::Display::Grid | style::Display::InlineGrid
         ) && let Some(taffy::DetailedLayoutInfo::Grid(info)) = self.layout.detailed(id)
         {
-            return Some(grid::used_tracks(if columns {
-                &info.columns
+            return Some(if columns {
+                grid::used_tracks(&info.columns, &[])
             } else {
-                &info.rows
-            }));
+                grid::used_tracks(&info.rows, self.layout.grown(id))
+            });
         }
         let used = match (side("margin-"), side("padding-")) {
             (Some(i), _) if style.margin[i].is_none_or(|len| len.pct != 0.0) => Some((i, true)),
@@ -4081,6 +4081,17 @@ impl Core {
         Some(origin)
     }
 
+    fn flow_padding_box(&self, id: NodeId) -> Option<[f32; 4]> {
+        let style = self.style(id)?;
+        let [x, y, width, height] = self.layout.flow_frame(id)?;
+        Some([
+            x + style.border(3),
+            y + style.border(0),
+            width - style.border(1) - style.border(3),
+            height - style.border(0) - style.border(2),
+        ])
+    }
+
     fn padding_box(&self, id: NodeId) -> Option<[f32; 4]> {
         let style = self.style(id)?;
         let frame = self.render_node(id)?.frame;
@@ -4194,13 +4205,27 @@ impl Core {
                                 || !fixed && style.position != Position::Static
                         })
                     })
-                    .and_then(|ancestor| self.padding_box(ancestor))
+                    .and_then(|ancestor| {
+                        self.flow_padding_box(ancestor)
+                            .or_else(|| self.padding_box(ancestor))
+                    })
                     .unwrap_or(viewport);
                 if let Some(len) = style.inset[side] {
                     return Some(len.resolve(block[2 + axis]));
                 }
-                let [x, y] = self.layout_origin(id)?;
-                let (frame, margin) = (node.frame, node.margin);
+                let margin = node.margin;
+                let ([x, y], frame) = match self.layout.flow_frame(id) {
+                    Some([x, y, width, height]) => (
+                        [x, y],
+                        Frame {
+                            x,
+                            y,
+                            width,
+                            height,
+                        },
+                    ),
+                    None => (self.layout_origin(id)?, node.frame),
+                };
                 Some(match side {
                     0 => y - margin[0] - block[1],
                     1 => block[0] + block[2] - (x + frame.width + margin[1]),
@@ -5527,7 +5552,7 @@ impl Core {
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events != 1
-                    && !(node.id == node.style_of
+                    && !(node.node == node.style_of
                         && matches!(
                             style.display,
                             Display::TableRowGroup
@@ -6081,7 +6106,7 @@ impl Core {
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
             .filter_map(|index| self.client(id, index))
-            .reduce(Frame::union)
+            .reduce(Frame::bounding)
     }
 
     fn client(&self, id: NodeId, index: usize) -> Option<Frame> {

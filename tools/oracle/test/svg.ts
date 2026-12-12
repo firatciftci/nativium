@@ -29,6 +29,7 @@ const HTML_PIXELS = new Set([
   "FragmentSnap",
   "MaskCompositeLegacy",
   "MaskHtml",
+  "MulticolFragmentPaint",
   "MulticolPaint",
   "RoundedBleed",
   "TextDecorationPaint",
