@@ -1,5 +1,5 @@
 ---
-title: @nativium/vite
+title: "@nativium/vite"
 ---
 
 <!-- generated: vite -->
@@ -15,7 +15,7 @@ import { nativium } from "@nativium/vite";
 Returns the Vite plugins that build your app for iOS and Android next to the web build. Put it after the plugin of your framework (such as [`svelte`](nativium-svelte#svelte) or [`sveltekit`](nativium-sveltekit#sveltekit)) and after any other plugins in `vite.config.ts`.
 
 - `entry` is the module the native build starts from (`/src/main.ts` by default)
-- `intl` sets up the [`Intl` polyfills](web-apis#intl)
+- `intl` sets up the [`Intl` polyfills](internationalization)
 - `app` describes the release app
 
 <!-- generated: vite-nativium -->
@@ -315,7 +315,7 @@ export type AppOptions = {
 
 ### IntlOptions
 
-Lists the locales whose data the `Intl` polyfills bundle; setting `false` turns the polyfills off (see [`Intl`](web-apis#intl)).
+Lists the locales whose data the `Intl` polyfills bundle; setting `false` turns the polyfills off (see [Internationalization](internationalization)).
 
 <!-- generated: vite-IntlOptions -->
 

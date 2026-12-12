@@ -295,6 +295,10 @@ export default antfu(
     },
   },
   {
+    files: ["documentation/docs/*/examples/**/*.ts"],
+    rules: { "ts/restrict-template-expressions": "off" },
+  },
+  {
     files: ["packages/cli/src/web.ts"],
     rules: { "unicorn/consistent-function-scoping": "off" },
   },

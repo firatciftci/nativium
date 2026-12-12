@@ -1,5 +1,5 @@
 ---
-title: @nativium/core/integration
+title: "@nativium/core/integration"
 ---
 
 These connect a framework to Nativium. Unlike an app that renders to the DOM, which doesn't need them, a framework that batches its updates needs them, so that its changes reach the screen in the same frame as the event that caused them. [`@nativium/svelte`](nativium-svelte) is built on them.

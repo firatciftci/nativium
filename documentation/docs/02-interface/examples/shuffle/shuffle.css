@@ -1,0 +1,53 @@
+:root {
+  color-scheme: dark;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  box-sizing: border-box;
+  height: 100dvh;
+  margin: 0;
+  padding: calc(env(safe-area-inset-top) + 1.5rem) 1.5rem
+    calc(env(safe-area-inset-bottom) + 1.5rem);
+  background: #0b100e;
+  font-family: system-ui, sans-serif;
+}
+
+ul {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.625rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  border-radius: 1rem;
+  background: color-mix(in oklab, #e67e4c, #1a6e5b var(--mix));
+}
+
+button {
+  height: 3.25rem;
+  border: none;
+  border-radius: 1.625rem;
+  background: #f6f4f0;
+  color: #0e1a17;
+  font:
+    600 1.0625rem system-ui,
+    sans-serif;
+}
+
+::view-transition-group(*) {
+  animation-duration: 600ms;
+  animation-timing-function: cubic-bezier(0.3, 1.2, 0.4, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*) {
+    animation: none;
+  }
+}

@@ -1,0 +1,30 @@
+<form>
+  <h1>Book a table</h1>
+  <label>
+    Name
+    <input name="name" autocomplete="name" required />
+  </label>
+  <label>
+    Email
+    <input name="email" type="email" autocomplete="email" required />
+  </label>
+  <label>
+    Date
+    <input name="date" type="date" required />
+  </label>
+  <label>
+    Guests
+    <select name="guests">
+      <option>1</option>
+      <option selected>2</option>
+      <option>3</option>
+      <option>4</option>
+    </select>
+  </label>
+  <label class="check">
+    <input name="outside" type="checkbox" />
+    Sit outside
+  </label>
+  <button>Book</button>
+  <p role="status"></p>
+</form>

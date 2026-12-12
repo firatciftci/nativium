@@ -1,5 +1,5 @@
 ---
-title: @nativium/core/headless
+title: "@nativium/core/headless"
 ---
 
 The harness that [headless tests](headless-tests) use.
@@ -198,7 +198,7 @@ export interface Headless {
 
 <!-- end generated -->
 
-- `natives` holds the tools for [testing custom native code](custom-native-code#testing)
+- `natives` holds the tools for testing [native modules](native-modules) and [native views](native-views)
 - `settle()` flushes Svelte's updates into the core, loads images, and runs animation frames until nothing is left to do
 - `now()` returns the harness clock in milliseconds, and `advance(milliseconds)` moves it forward one frame at a time
 - `find(isMatch)` returns the first element that matches, `byText(text)` the first element whose trimmed text is `text`, and `byTag(tag)` the first element with that tag (each throws when nothing matches). `elements()` iterates over every element

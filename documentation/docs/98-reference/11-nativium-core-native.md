@@ -1,8 +1,8 @@
 ---
-title: @nativium/core/native
+title: "@nativium/core/native"
 ---
 
-These declare [custom native code](custom-native-code) without a framework. A Svelte app imports them from [`@nativium/svelte/native`](nativium-svelte), where `defineView` returns a Svelte component.
+These declare [native modules](native-modules) and [native views](native-views) without a framework. A Svelte app imports them from [`@nativium/svelte/native`](nativium-svelte), where `defineView` returns a Svelte component.
 
 <!-- generated: native -->
 

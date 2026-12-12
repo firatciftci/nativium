@@ -295,6 +295,19 @@ importers:
         specifier: workspace:*
         version: link:../../packages/cli
 
+  apps/examples:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
+
   apps/feed:
     dependencies:
       '@nativium/svelte':

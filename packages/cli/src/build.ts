@@ -43,6 +43,7 @@ export type Shell = {
 export type App = Shell & { bundle: string };
 
 const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
+const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
 const PLUGIN = "nativium:native";
 const HERMESC: Partial<Record<string, string>> = {
   darwin: "osx-bin/hermesc",
@@ -211,7 +212,7 @@ export async function devShell(
     version: "1.0",
     build: 1,
     icon: ICON,
-    splash: { image: ICON, background: "#ffffff" },
+    splash: { image: SPLASH, background: "#ffffff" },
     origin: null,
     stamp: devStamp(platform, linked),
     driver: false,
@@ -281,7 +282,9 @@ export async function bundleApp(
     splash: {
       image:
         options.splash?.image == null
-          ? icon
+          ? options.icon == null
+            ? SPLASH
+            : icon
           : path.resolve(root, options.splash.image),
       background: options.splash?.background ?? "#ffffff",
     },

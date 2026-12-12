@@ -1,5 +1,5 @@
 ---
-title: @nativium/svelte
+title: "@nativium/svelte"
 ---
 
 The Svelte integration for Nativium.

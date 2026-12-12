@@ -1,0 +1,40 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 2rem;
+  min-height: 100dvh;
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+
+output {
+  font-size: 7rem;
+  font-weight: 200;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+nav {
+  display: flex;
+  gap: 0.75rem;
+}
+
+button {
+  width: 5rem;
+  height: 3.5rem;
+  border: none;
+  border-radius: 1.75rem;
+  background: light-dark(#eceae4, #262b29);
+  color: inherit;
+  font: 300 1.75rem system-ui;
+  transition: scale 150ms;
+
+  &:active {
+    scale: 0.94;
+  }
+}

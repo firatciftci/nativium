@@ -1,5 +1,5 @@
 ---
-title: @nativium/sveltekit
+title: "@nativium/sveltekit"
 ---
 
 The SvelteKit integration for Nativium, described in [SvelteKit on native](sveltekit-on-native).

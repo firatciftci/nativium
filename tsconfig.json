@@ -27,6 +27,7 @@
     "tools/*/test",
     "apps/*/src",
     "apps/*/*.ts",
+    "documentation/docs/*/examples",
     "scripts",
     "*.ts",
     "*.js"

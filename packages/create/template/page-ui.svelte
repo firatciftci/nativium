@@ -53,7 +53,7 @@
     padding: 12px 20px;
     border: none;
     border-radius: 12px;
-    background: #ff3e00;
+    background: #1a6e5b;
     color: white;
     font-size: 1rem;
   }

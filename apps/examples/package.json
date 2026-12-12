@@ -1,0 +1,16 @@
+{
+  "name": "examples",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*",
+    "nativium": "workspace:*"
+  }
+}

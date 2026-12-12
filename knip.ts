@@ -30,7 +30,7 @@ function scripts(source: string): string {
 export default {
   workspaces: {
     ".": {
-      entry: ["scripts/*.ts", "documentation/docs/**/examples/*.svelte"],
+      entry: ["scripts/*.ts", "documentation/docs/*/examples/*/*.ts"],
       ignoreDependencies: ["@sveltejs/package", "@nativium/ui", "preact"],
     },
     "apps/kit": {

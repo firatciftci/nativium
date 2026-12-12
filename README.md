@@ -1,6 +1,6 @@
 <div align="center">
 
-<a href="https://nativium.dev"><img src=".github/assets/logo.svg" width="96" height="118" alt="Nativium logo"></a>
+<a href="https://nativium.dev"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.svg"><img src=".github/assets/logo.svg" width="96" height="96" alt="Nativium logo"></picture></a>
 
 <h1>Nativium</h1>
 
