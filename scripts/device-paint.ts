@@ -40,6 +40,10 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .frag { padding: 4px; border: 3px solid rgb(30 60 200); background: rgb(250 220 220); }
 .lines { font: 16px/22px sans-serif; color: transparent; padding-left: 4.3px; }
 .lines span { background: rgb(40 40 40); border: 3px solid rgb(30 200 60); }
+.flex { display: flex; flex-direction: column; gap: 3px; }
+.flex b { height: 20px; margin: 0; }
+.cols table { width: 80px; border-spacing: 3px; background: rgb(220 220 220); }
+.cols td { height: 25px; padding: 0; background: rgb(200 60 60); }
 </style>
 <div class="g">
 <div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
@@ -48,6 +52,8 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe odd">${"<b></b>".repeat(18)}</div>
 <div class="probe cols"><div class="frag">${"<b></b>".repeat(11)}</div></div>
 <div class="probe lines"><span>wide words wrap over several lines here</span></div>
+<div class="probe cols"><div class="frag flex">${"<b></b>".repeat(7)}</div></div>
+<div class="probe cols"><table>${"<tr><td></td><td></td></tr>".repeat(5)}</table></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";

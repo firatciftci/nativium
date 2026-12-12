@@ -19,6 +19,19 @@
   <div class="probe lines" data-pixels>
     <span>wide words wrap over several lines here</span>
   </div>
+  <div class="probe cols" data-pixels>
+    <div class="frag flex">
+      {#each { length: 7 } as _, index (index)}<b></b>{/each}
+    </div>
+  </div>
+  <div class="probe cols" data-pixels>
+    <table>
+      <tbody>
+        {#each { length: 5 } as _, index (index)}<tr><td></td><td></td></tr
+          >{/each}
+      </tbody>
+    </table>
+  </div>
 </div>
 
 <style>
@@ -83,5 +96,28 @@
   .lines span {
     background: rgb(40 40 40);
     border: 3px solid rgb(30 200 60);
+  }
+
+  .flex {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .flex b {
+    height: 20px;
+    margin: 0;
+  }
+
+  .cols table {
+    width: 80px;
+    border-spacing: 3px;
+    background: rgb(220 220 220);
+  }
+
+  .cols td {
+    height: 25px;
+    padding: 0;
+    background: rgb(200 60 60);
   }
 </style>
