@@ -1449,7 +1449,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
                 0.0,
             ],
         };
-        if node.id & crate::layout::SYNTHETIC != 0 || member.is_some() {
+        if member.is_some() {
             out.push(Placement {
                 slot,
                 frame: [x, y, width, height],

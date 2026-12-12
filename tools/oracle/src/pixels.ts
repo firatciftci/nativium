@@ -57,3 +57,10 @@ export function mismatch(
   const share = compared === 0 ? 0 : off / compared;
   return { share: share > 0.02 ? share : 0, wrong: wrong > 20 ? wrong : 0 };
 }
+
+export function exactMismatch(expected: Image, actual: Image): number {
+  let wrong = 0;
+  for (let at = 0; at < expected.width * expected.height * 4; at += 4)
+    if (channelDifference(expected, actual, at, at) > 64) wrong++;
+  return wrong;
+}
