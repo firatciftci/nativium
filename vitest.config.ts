@@ -1,9 +1,17 @@
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vitest/config";
-import { svelte } from "./packages/svelte/src/vite.ts";
 import { nativium } from "./packages/vite/src/index.ts";
 
+const CUSTOM_ELEMENT = /<svelte:options\s[^>]*\bcustomElement\b/;
+
 export default defineConfig({
-  plugins: [svelte(), nativium()],
+  plugins: [
+    svelte({
+      dynamicCompileOptions: ({ code }) =>
+        CUSTOM_ELEMENT.test(code) ? { customElement: true } : undefined,
+    }),
+    nativium(),
+  ],
   test: {
     globalSetup: ["scripts/test-binding.ts", "scripts/test-chromium.ts"],
     setupFiles: ["scripts/test-watchdog.ts"],

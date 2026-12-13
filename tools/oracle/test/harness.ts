@@ -6,8 +6,8 @@ import {
   removeStyle,
   styles,
 } from "@nativium/core/internal/renderer";
-import { svelte } from "@nativium/svelte/vite";
 import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Buffer } from "node:buffer";
 import {
   mkdirSync,

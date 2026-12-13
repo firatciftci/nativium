@@ -918,12 +918,14 @@ type Ongoing = {
 };
 
 const api: {
+  isLoadingInPlace: boolean;
   ongoing: Ongoing | null;
   transition: NavigationTransition | null;
   upcoming: Map<string, Tracker>;
   isFocusChanged: boolean;
   activation: NavigationActivation | null;
 } = {
+  isLoadingInPlace: false,
   ongoing: null,
   transition: null,
   upcoming: new Map(),
@@ -1408,6 +1410,26 @@ function commitUpdate(
   updateEntries(type, from, disposed);
 }
 
+function loadInPlace(url: URL, type: "push" | "replace", state: unknown): void {
+  const previous = session.current;
+  previous.scroll = scrollOf();
+  if (url.href !== previous.url.href) urlChanged(url.href, type);
+  const entry: Entry = {
+    ...session.fresh(url, type === "replace" ? previous.key : newKey()),
+    state,
+    scrollRestoration: previous.scrollRestoration,
+  };
+  session.put(entry, type === "replace");
+  if (type === "replace") return;
+  session.activation = { type, from: previous };
+  api.activation = new NavigationActivation(
+    INTERNAL,
+    type,
+    objectOf(previous),
+    objectOf(entry),
+  );
+}
+
 function commitFragment(
   url: URL,
   type: "push" | "replace",
@@ -1566,9 +1588,15 @@ function navigateTo(url: URL, options: NavigateOptions): void {
       ? null
       : instead != null
         ? () => {
-            instead((href) => {
+            const loading = instead((href) => {
               leaveTo(new URL(href, current), type);
             });
+            if (loading == null) return;
+            api.isLoadingInPlace = true;
+            const done = (): void => {
+              api.isLoadingInPlace = false;
+            };
+            react(NativePromise.resolve(loading.done), done, done);
           }
         : isSameOrigin
           ? () => {
@@ -1693,6 +1721,10 @@ function addEntry(
     );
   const classic = deserialize(bytes, []);
   const type = isReplace ? "replace" : "push";
+  if (api.isLoadingInPlace) {
+    loadInPlace(next, type, classic);
+    return;
+  }
   const destination: Destination = {
     url: next,
     entry: null,

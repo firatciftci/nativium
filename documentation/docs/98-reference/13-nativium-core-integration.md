@@ -71,3 +71,25 @@ export function onSettle(flush: () => void): void;
 ```
 
 <!-- end generated -->
+
+## Frameworks that start Vite themselves
+
+An integration package exports `integration()` from its `./vite` entry, which `nativium` looks for in the app's `package.json`. Some frameworks, such as Nuxt, start Vite themselves, so their apps have no `vite.config.ts`. For those, the `Integration` that `integration()` returns can have a `runner`, which `nativium dev` and `nativium build` call instead of starting Vite:
+
+```ts
+import type { Build, DevServer, Integration } from "@nativium/vite/integration";
+import { nativeApi } from "@nativium/vite/integration";
+
+type Runner = {
+  dev: (
+    root: string,
+    options: { port: number | undefined },
+  ) => Promise<DevServer>;
+  build: (
+    root: string,
+    options: { outDir: string | undefined },
+  ) => Promise<Build>;
+};
+```
+
+`dev` starts the framework's dev server with `nativium()` among its Vite plugins. It returns its `origin`, a `close` function, and the `api` of the Nativium plugin, which `nativeApi(config.plugins)` finds in the resolved Vite config. The server must also serve the WebSocket that the plugin attaches to Vite's HTTP server. `build` runs the framework's production build, including the native build. It returns the Vite `root`, the native `outDir`, and the same `api`. When no integration has a `runner`, the CLI starts Vite from `vite.config.ts`.

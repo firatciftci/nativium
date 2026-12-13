@@ -1,0 +1,18 @@
+{
+  "name": "framework-nuxt",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "nuxt build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "nuxt": "4.7.1",
+    "vue": "^3.5.47"
+  },
+  "devDependencies": {
+    "@nativium/nuxt": "workspace:*",
+    "nativium": "workspace:*"
+  }
+}

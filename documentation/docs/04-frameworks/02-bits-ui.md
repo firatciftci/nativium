@@ -8,7 +8,7 @@ With `@nativium/ui`, the dialogs, sheets, menus, and popovers of [Bits UI](https
 pnpm add @nativium/ui bits-ui
 ```
 
-The [Svelte integration](svelte) finds the package and swaps the imports of `bits-ui` and `vaul-svelte` in the native app, including the shadcn-svelte components in your project. If you'd rather do it yourself, pass `ui: false` to `svelte` or `sveltekit` and import from `@nativium/ui`.
+The [Svelte integration](svelte) finds the package and swaps the imports of `bits-ui` and `vaul-svelte` in the native app, including the shadcn-svelte components in your project.
 
 | Component                               | On iOS               | On Android      |
 | --------------------------------------- | -------------------- | --------------- |

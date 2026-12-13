@@ -1,0 +1,25 @@
+{
+  "name": "framework-angular",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@angular/common": "^22.3.3",
+    "@angular/compiler": "^22.3.3",
+    "@angular/core": "^22.3.3",
+    "@angular/platform-browser": "^22.3.3",
+    "@nativium/core": "workspace:*",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@analogjs/vite-plugin-angular": "^3.1.0",
+    "@angular/build": "^22.3.1",
+    "@angular/compiler-cli": "^22.3.3",
+    "@nativium/vite": "workspace:*",
+    "nativium": "workspace:*",
+    "typescript": "6.0.3"
+  }
+}

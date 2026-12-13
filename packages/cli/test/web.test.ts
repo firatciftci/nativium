@@ -1,6 +1,6 @@
 import { Controller } from "@nativium/core/internal/dev";
-import { svelte } from "@nativium/svelte/vite";
 import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it } from "vitest";
