@@ -525,7 +525,7 @@
         country = event.currentTarget.value;
         query = "";
       }}
-      class="max-h-60 w-[calc(100%-2rem)] overflow-y-auto rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
+      class="max-h-60 overflow-y-auto rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
     >
       {#each matches as name (name)}
         <option class="country-option" value={name}>{name}</option>
