@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: runtime fixes in frame realms
+
+- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints an inline handler's source text and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, its generator, async, and async generator function constructors inherit from that `Function`, and its `Error` stacks drop the frames of `call` and `apply`. `fixRealm()` in `classic-script.ts` installs them when the frame's realm is created.
+- On Hermes, a frame realm uses the app's `Intl` object and the app's locale methods on `Date`, `Number`, and `String`, because those come from the polyfills that the runtime installs lazily and only in the app's realm. Without them, a frame's `Intl` lacked `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, and `Segmenter` on Android. Running the polyfills in each realm would need a bundle of their own, so for now `Intl` in a frame is the app's object, unlike in Chromium.
+- On sn-intl and sn-android, a probe runs 23 checks of `Intl`, the locale methods, `Function`, and stacks in the app and in a frame. The app and the frame give the same results. In the headless host, the frame test compares the handler text and the `toString` and `Function` shapes with Chromium.
+
 ### 2026-12-13: the load target and the selection in frames
 
 - The `load` event at a frame's window has the frame's document as its target, as HTML's legacy target override specifies. `dispatch()` takes the override and gives it to the event as its target, while the event's path still holds only the window.
