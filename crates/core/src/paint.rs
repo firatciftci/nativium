@@ -1912,6 +1912,9 @@ pub fn invert_projective(m: &Projective) -> Option<Projective> {
 }
 
 pub fn unproject(m: &Projective, x: f32, y: f32) -> Option<(f32, f32)> {
+    if let [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 1.0] = *m {
+        return Some((x - tx, y - ty));
+    }
     let inverse = invert_exact(m)?;
     let (x, y) = (f64::from(x), f64::from(y));
     let [u, v, w] = [0, 1, 2].map(|row| inverse[row] * x + inverse[3 + row] * y + inverse[6 + row]);
