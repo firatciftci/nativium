@@ -19,6 +19,7 @@ export default antfu(
       "packages/core/test/fixtures/specs/golden/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",
+      "packages/create/template/react-router/**",
     ],
     stylistic: false,
     markdown: false,

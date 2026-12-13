@@ -122,3 +122,46 @@ it("rejects a template it doesn't know, and Bits UI without Svelte", () => {
     scaffold("b", { template: "preact", tailwind: false, ui: true }),
   ).toThrow("--ui needs");
 });
+
+it("writes a React Router app with its routes in app/", () => {
+  const app = scaffold("routes", {
+    template: "react-router",
+    tailwind: true,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
+    `import { nativium } from "@nativium/vite";
+import { reactRouter } from "@react-router/dev/vite";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [
+    tailwindcss(),
+    reactRouter(),
+    nativium({
+      app: {
+        name: "routes",
+        id: "com.example.routes",
+        origin: "https://example.com",
+      },
+    }),
+  ],
+});
+`,
+  );
+  for (const file of [
+    "react-router.config.ts",
+    "app/routes.ts",
+    "app/routes/home.tsx",
+    "app/app.css",
+  ])
+    expect(readFileSync(path.join(app, file), "utf8")).not.toBe("");
+  expect(readFileSync(path.join(app, "app/root.tsx"), "utf8")).toContain(
+    'import "./app.css";',
+  );
+  const manifest = JSON.parse(
+    readFileSync(path.join(app, "package.json"), "utf8"),
+  ) as { devDependencies: Record<string, string> };
+  expect(manifest.devDependencies["@nativium/react-router"]).toBeDefined();
+});

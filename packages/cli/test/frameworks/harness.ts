@@ -34,11 +34,11 @@ const FIND = `((selector) => {
   return search(document);
 })`;
 
-function text(selector: string): string {
+export function text(selector: string): string {
   return String.raw`${FIND}(${JSON.stringify(selector)})?.textContent.replaceAll(/\s+/g, " ").trim() ?? null`;
 }
 
-function tap(selector: string): string {
+export function tap(selector: string): string {
   return `${FIND}(${JSON.stringify(selector)}).click()`;
 }
 
@@ -75,18 +75,51 @@ async function serve(
   };
 }
 
-const ENV = Object.fromEntries(
+export const ENV = Object.fromEntries(
   Object.entries(env).filter(
     ([key]) =>
       !key.startsWith("VITEST") && key !== "NODE_ENV" && key !== "TEST",
   ),
 );
 
-async function stop(child: ChildProcess): Promise<void> {
+export async function stop(child: ChildProcess): Promise<void> {
   if (child.exitCode != null) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   child.kill("SIGINT");
   await exited;
+}
+
+export function devServer(
+  root: string,
+  args: Array<string>,
+): { child: ChildProcess; output: Array<string>; started: Promise<string> } {
+  const output: Array<string> = [];
+  const child = spawn(process.execPath, [CLI, "dev", ...args, "--port", "0"], {
+    cwd: root,
+    env: ENV,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Buffer) => {
+      output.push(chunk.toString());
+    });
+  const started = vi.waitFor(
+    () => {
+      expect(child.exitCode, output.join("")).toBeNull();
+      return findServer(root).url;
+    },
+    { timeout: 120_000, interval: 100 },
+  );
+  return { child, output, started };
+}
+
+export async function bundleApp(root: string, out: string): Promise<string> {
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [BUNDLE, root, out],
+    { cwd: root, env: ENV, maxBuffer: 64 * 1024 * 1024 },
+  );
+  return JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as string;
 }
 
 export function testFramework(name: string, title: string): void {
@@ -95,25 +128,10 @@ export function testFramework(name: string, title: string): void {
   );
 
   it(`runs ${title} in development`, async () => {
-    const output: Array<string> = [];
-    const child = spawn(
-      process.execPath,
-      [CLI, "dev", "headless", "--port", "0"],
-      { cwd: root, env: ENV, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    for (const stream of [child.stdout, child.stderr])
-      stream.on("data", (chunk: Buffer) => {
-        output.push(chunk.toString());
-      });
+    const { child, output, started } = devServer(root, ["headless"]);
     let controller: Controller | null = null;
     try {
-      const url = await vi.waitFor(
-        () => {
-          expect(child.exitCode, output.join("")).toBeNull();
-          return findServer(root).url;
-        },
-        { timeout: 120_000, interval: 100 },
-      );
+      const url = await started;
       const entry = /<script type="module" src="([^"]+)"/.exec(
         readFileSync(path.join(root, "index.html"), "utf8"),
       )?.[1];
@@ -152,12 +170,7 @@ export function testFramework(name: string, title: string): void {
 
   it(`runs ${title} in a release build`, async () => {
     const out = mkdtempSync(path.join(tmpdir(), `nativium-${name}-`));
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [BUNDLE, root, out],
-      { env: ENV, maxBuffer: 64 * 1024 * 1024 },
-    );
-    const bundle = JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as string;
+    const bundle = await bundleApp(root, out);
     const server = await serve(bundle);
     const host = new HeadlessHost(`http://localhost:${server.port}/`, {
       script: path.join(bundle, "main.js"),

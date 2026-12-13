@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: React Router on native
+
+- `@nativium/react-router` pairs with `reactRouter()` through its `react-router:virtual-modules` plugin, which React Router's child compiler keeps. Because the child compiler loads the Vite config again without React Router's main plugin, pairing with that plugin's name would fail there.
+- At build time, the native entry builds the route manifest from React Router's plugin context (`__reactRouterPluginContext` in the resolved config). It reads each route file's exports with Vite's `parseSync`, which gives `hasLoader`, `hasAction`, and the rest.
+- The app creates its own data router from React Router's exported internals (`createClientRoutes`, `createRouter`, and the single-fetch data strategy) and renders it with `createRoot(document)`. React 19 adopts the document's `html`, `head`, and `body` for the `Layout` component. `HydratedRouter` needs the server's hydration stream, which a phone doesn't have.
+- The single-fetch strategy skips the first page's server data when the page appears to have been server-rendered. The data strategy gets `isSpaMode: true`, so the first page fetches its `.data` like every later page. The app renders once the router has that data, so that no fallback flashes first.
+- React Router loads route modules with `import()` of a URL, which Hermes can't compile. In the native environment, those calls become `__nativium_import`, which maps each route module to a dynamic import of its file. The same rewrite runs in the dependency optimizer for development. `<Scripts />` and `<ScrollRestoration />` render nothing in the native app, because their inline scripts would never run.
+- `frameworks/react-router` runs in development and in a release build on the headless host in `pnpm fast`, with its loaders on a `nativium dev` server. It passed on both sn-shared and sn-android-2.
+
 ### 2026-12-13: nativium() finds integrations automatically
 
 - An app uses its framework's own Vite plugin (`svelte()` from `@sveltejs/vite-plugin-svelte`, `sveltekit()` from `@sveltejs/kit/vite`) and puts `nativium()` after it. The `svelte` and `sveltekit` exports, which wrapped those plugins, are gone.

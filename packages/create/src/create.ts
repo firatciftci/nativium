@@ -9,7 +9,12 @@ import {
 import path from "node:path";
 import process from "node:process";
 
-export const TEMPLATES = ["svelte", "sveltekit", "preact"] as const;
+export const TEMPLATES = [
+  "svelte",
+  "sveltekit",
+  "preact",
+  "react-router",
+] as const;
 
 export const OPTIONS = {
   template: { type: "string", default: "svelte" },
@@ -101,6 +106,25 @@ const FRAMEWORKS: Record<Template, Framework> = {
     imports: {},
     plugins: [],
   },
+  "react-router": {
+    runtime: [
+      "@react-router/node",
+      "@react-router/serve",
+      "isbot",
+      "react",
+      "react-dom",
+      "react-router",
+    ],
+    tools: [
+      "@nativium/react-router",
+      "@react-router/dev",
+      "@types/react",
+      "@types/react-dom",
+    ],
+    check: "react-router typegen && tsc",
+    imports: { "@react-router/dev/vite": "{ reactRouter }" },
+    plugins: ["reactRouter()"],
+  },
 };
 
 function packageJson(
@@ -167,6 +191,13 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
       entry: "/src/main.tsx",
       app: { ${title}, ${id} },
     }`,
+    "react-router": `{
+      app: {
+        ${title},
+        ${id},
+        origin: "https://example.com",
+      },
+    }`,
   };
   const plugins = [
     ...(tailwind ? ["tailwindcss()"] : []),
@@ -212,11 +243,22 @@ function indexHtml(name: string, entry: string): string {
     .replace("%entry%", () => entry);
 }
 
+function rootTsx(hasTailwind: boolean): string {
+  const root = read("react-router/root.tsx");
+  return hasTailwind
+    ? root.replace(
+        'from "react-router";\n',
+        'from "react-router";\nimport "./app.css";\n',
+      )
+    : root;
+}
+
 function files(name: string, options: Options): Record<string, File> {
   const { template, tailwind, ui } = options;
   const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
   const shared = {
-    ".gitignore": "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.nativium/\n",
+    ".gitignore":
+      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.nativium/\n",
     "package.json": packageJson(name, options),
     "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
     "vite.config.ts": viteConfig(name, options),
@@ -234,6 +276,24 @@ function files(name: string, options: Options): Record<string, File> {
       ...(tailwind && {
         "src/routes/+layout.svelte": { from: "layout.svelte" },
       }),
+    };
+  if (template === "react-router")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: {
+          ...TSCONFIG.compilerOptions,
+          jsx: "react-jsx",
+          rootDirs: [".", "./.react-router/types"],
+        },
+        include: [".react-router/types/**/*", "app", "*.ts"],
+      }),
+      "react-router.config.ts": { from: "react-router/react-router.config.ts" },
+      "app/root.tsx": rootTsx(tailwind),
+      "app/routes.ts": { from: "react-router/routes.ts" },
+      "app/routes/home.tsx": { from: "react-router/home.tsx" },
+      ...(tailwind && { "app/app.css": { from: "app.css" } }),
     };
   if (template === "preact")
     return {
@@ -274,7 +334,7 @@ export function create(
     throw new Error(
       `${JSON.stringify(template)} isn't a template; use one of ${TEMPLATES.join(", ")}`,
     );
-  if (ui && known === "preact")
+  if (ui && known !== "svelte" && known !== "sveltekit")
     throw new Error("--ui needs the svelte or sveltekit template");
   const target = path.resolve(directory);
   if (existsSync(target) && readdirSync(target).length > 0)
