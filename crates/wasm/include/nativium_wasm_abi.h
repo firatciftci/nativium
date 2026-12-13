@@ -57,6 +57,7 @@ void sn_wasm_region_free(const void *owner);
 bool sn_wasm_memory_resize(SnWasmContext *context, uint32_t memory, double length);
 void *sn_wasm_memory_owner(SnWasmContext *context, uint32_t memory);
 void sn_wasm_owner_free(void *owner);
+bool sn_wasm_shared_resize(const void *owner, double length);
 double sn_wasm_share(SnWasmContext *context, uint32_t handle);
 uint32_t sn_wasm_adopt(SnWasmContext *context, double token);
 bool sn_wasm_custom_sections(SnWasmContext *context, uint32_t module, const uint8_t *name, size_t name_len);

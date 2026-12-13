@@ -754,6 +754,46 @@ export const SCENARIOS: Record<string, Entry> = {
         const next = memory.toResizableBuffer();
         return [shape(next), next === resizable];
       });
+      const shared = new WebAssembly.Memory({
+        initial: 1,
+        maximum: 4,
+        shared: true,
+      });
+      const sharedShape = (buffer: SharedArrayBuffer): unknown => [
+        Object.prototype.toString.call(buffer),
+        buffer.byteLength,
+        buffer.growable,
+        buffer.maxByteLength,
+        Object.isFrozen(buffer),
+      ];
+      const fixedShared = shared.buffer as unknown as SharedArrayBuffer;
+      const growable =
+        shared.toResizableBuffer() as unknown as SharedArrayBuffer;
+      const sharedView = new Uint8Array(growable);
+      result.sharedResizable = [
+        sharedShape(growable),
+        sharedShape(fixedShared),
+        (shared.buffer as unknown) === growable,
+        (shared.toResizableBuffer() as unknown) === growable,
+      ];
+      result.sharedGrow = settle(() => {
+        growable.grow(2 * page);
+        return [sharedShape(growable), sharedView.length];
+      });
+      result.sharedGrowOdd = settle(() => growable.grow(2 * page + 3));
+      result.sharedGrowDown = settle(() => growable.grow(page));
+      result.sharedMemoryGrow = [
+        shared.grow(1),
+        sharedShape(growable),
+        (shared.buffer as unknown) === growable,
+      ];
+      const sharedFixed =
+        shared.toFixedLengthBuffer() as unknown as SharedArrayBuffer;
+      result.sharedFixed = [
+        sharedShape(sharedFixed),
+        (shared.buffer as unknown) === sharedFixed,
+        sharedShape(growable),
+      ];
       const unbounded = new WebAssembly.Memory({ initial: 1 });
       result.fixedTransfer = settle(() => unbounded.buffer.transfer());
       result.fixedPost = settle(() =>
