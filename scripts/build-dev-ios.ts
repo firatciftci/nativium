@@ -1,9 +1,9 @@
 import { devShell } from "nativium/internal/build";
 import { buildIosDevApp } from "nativium/internal/ios";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { simctl } from "./simctl.ts";
 
 const { values, positionals } = parseArgs({
   options: { device: { type: "string" } },
@@ -17,4 +17,4 @@ const root =
     : path.resolve(target);
 process.chdir(root);
 const app = await buildIosDevApp(await devShell(root, "ios"));
-execFileSync("xcrun", ["simctl", "install", device, app], { stdio: "inherit" });
+simctl(["install", device, app]);

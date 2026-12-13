@@ -1,0 +1,2033 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 10:47:16 -0500
+Subject: [PATCH] Name the receiver in user stack frames as V8 does
+
+A user function's frame now reads the way V8 prints it. A method call
+names the receiver's type ("at Object.method", "at Foo.bar"), adds
+" [as name]" when the function was reached through another property,
+and uses "<anonymous>" for an unnamed function. A call with an undefined,
+null, or global receiver prints only the function's name, and an
+anonymous function or a script's global code prints only its location.
+The type and the method name are found when the stack is captured,
+without running JavaScript.
+
+Generators keep the receiver of the call that created them, so their
+frames and those of async functions name it too, and the inner function
+of an async function now takes the function's own name instead of an
+"?anon_N_" label. FuncSigOpts no longer replaces an unused this
+argument with 0, because the frame's receiver is observable in the
+trace. A displayName that isn't a nonempty string is ignored.
+---
+ include/hermes/VM/JSGeneratorObject.h         |  13 +-
+ lib/IRGen/ESTreeIRGen-func.cpp                |   2 +-
+ lib/Optimizer/Scalar/FuncSigOpts.cpp          |   4 +-
+ lib/VM/Interpreter.cpp                        |   6 +-
+ lib/VM/JSError.cpp                            | 279 +++++++++++++++++-
+ lib/VM/JSGeneratorObject.cpp                  |   5 +-
+ test/BCGen/HBC/async-function.js              |  47 ++-
+ test/IRGen/async-function-in-finally.js       |  20 +-
+ test/IRGen/async-function.js                  |  64 ++--
+ test/Optimizer/callee.js                      |  12 +-
+ test/Optimizer/constructor_callee.js          |   2 +-
+ test/Optimizer/func_sig_opts.js               |  24 +-
+ .../function-analysis-call-closure.js         |   2 +-
+ .../function-analysis-chained-vars.js         |   4 +-
+ .../function-analysis-single-store.js         |   2 +-
+ test/Optimizer/inline-recursive-indirect.js   |   6 +-
+ test/Optimizer/inline-recursive.js            |   2 +-
+ test/Optimizer/noinline-directive.js          |   4 +-
+ .../regress-function-analysis-iter.js         |   4 +-
+ .../regress-optional-chaining-await.js        |  12 +-
+ test/Optimizer/uninit-prop-access-opt.js      |   4 +-
+ test/SourceMap/symbolicator.js.in             |   4 +-
+ test/debugger/break-uncaught.js               |   2 +-
+ test/debugger/step-in-async.js                |   2 +-
+ test/debugger/vars-async-arrow.js             |   4 +-
+ test/hermes/console-host-job-throw.js         |   4 +-
+ test/hermes/error-capture-stack-trace.js      |  16 +-
+ .../error-prepare-stack-trace-uncaught-2.js   |   2 +-
+ test/hermes/error-prepare-stack-trace.js      |   4 +-
+ test/hermes/error.js                          |   2 +-
+ test/hermes/eval-errors.js                    |   2 +-
+ test/hermes/execution-time-limit-eval.js      |   2 +-
+ test/hermes/prohibit-invoke.js                |  12 +-
+ ...-capture-stack-trace-native-constructor.js |  12 +-
+ ...gress-error-stack-native-stack-overflow.js |  12 +-
+ test/hermes/source-url-error.js               |   2 +-
+ test/hermes/stack-builtin-frames.js           |  34 +--
+ test/hermes/stack-method-frames.js            | 146 +++++++++
+ test/hermes/stacktrace-bound.js               |   8 +-
+ test/hermes/stacktrace.js                     |  36 +--
+ test/hermes/truncate-long-stack.js            |  14 +-
+ unittests/API/APITest.cpp                     |   2 +-
+ 42 files changed, 635 insertions(+), 205 deletions(-)
+ create mode 100644 test/hermes/stack-method-frames.js
+
+diff --git a/include/hermes/VM/JSGeneratorObject.h b/include/hermes/VM/JSGeneratorObject.h
+index ae55318f..b87e1459 100644
+--- a/include/hermes/VM/JSGeneratorObject.h
++++ b/include/hermes/VM/JSGeneratorObject.h
+@@ -35,10 +35,13 @@ class JSGeneratorObject final : public JSObject {
+     return cell->getKind() == CellKind::JSGeneratorObjectKind;
+   }
+ 
++  /// \p receiver is the this value of the call that created the generator,
++  /// which stack traces show for the generator's frames.
+   static CallResult<PseudoHandle<JSGeneratorObject>> create(
+       Runtime &runtime,
+       Handle<Callable> innerFunction,
+-      Handle<JSObject> parentHandle);
++      Handle<JSObject> parentHandle,
++      Handle<> receiver = Runtime::getUndefinedValue());
+ 
+   /// \return the inner function.
+   static PseudoHandle<Callable> getInnerFunction(
+@@ -47,6 +50,11 @@ class JSGeneratorObject final : public JSObject {
+     return createPseudoHandle(self->innerFunction_.get(runtime));
+   }
+ 
++  /// \return the this value of the call that created the generator.
++  HermesValue getReceiver() const {
++    return receiver_;
++  }
++
+  public:
+   JSGeneratorObject(
+       Runtime &runtime,
+@@ -57,6 +65,9 @@ class JSGeneratorObject final : public JSObject {
+  private:
+   /// The inner function that is called when this generator is advanced.
+   GCPointer<Callable> innerFunction_;
++
++  /// The this value of the call that created the generator.
++  GCHermesValue receiver_;
+ };
+ 
+ } // namespace vm
+diff --git a/lib/IRGen/ESTreeIRGen-func.cpp b/lib/IRGen/ESTreeIRGen-func.cpp
+index 55f94034..a1f4aaa8 100644
+--- a/lib/IRGen/ESTreeIRGen-func.cpp
++++ b/lib/IRGen/ESTreeIRGen-func.cpp
+@@ -852,7 +852,7 @@ Value *ESTreeIRGen::emitCreateAsyncFunctionInnerClosure(
+     ESTree::Node *parentNode,
+     Variable *innerClosureVar) {
+   auto *gen = genGeneratorFunction(
+-      genAnonymousLabelName(originalName.isValid() ? originalName.str() : ""),
++      originalName,
+       functionNode,
+       parentVarScope,
+       capturedState.homeObject,
+diff --git a/lib/Optimizer/Scalar/FuncSigOpts.cpp b/lib/Optimizer/Scalar/FuncSigOpts.cpp
+index 743da56b..6c3d4e5e 100644
+--- a/lib/Optimizer/Scalar/FuncSigOpts.cpp
++++ b/lib/Optimizer/Scalar/FuncSigOpts.cpp
+@@ -128,7 +128,9 @@ static bool performFSO(Function *F, std::vector<Function *> &worklist) {
+       }
+     }
+ 
+-    for (unsigned i = 0, e = caller->getNumArguments(); i < e; i++) {
++    // Start after the this argument: stack traces show the receiver of a
++    // method call, even when the callee never reads it.
++    for (unsigned i = 1, e = caller->getNumArguments(); i < e; i++) {
+       // Remember which arguments are unused by the callee (parameters with no
+       // users and undeclared parameters).
+       if (i >= numFormalParam || !F->getJSDynamicParam(i)->hasUsers()) {
+diff --git a/lib/VM/Interpreter.cpp b/lib/VM/Interpreter.cpp
+index 6996f827..7af9c31b 100644
+--- a/lib/VM/Interpreter.cpp
++++ b/lib/VM/Interpreter.cpp
+@@ -150,7 +150,11 @@ CallResult<PseudoHandle<JSGeneratorObject>> Interpreter::createGenerator_RJS(
+       ? Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype)
+       : Handle<JSObject>::vmcast(&runtime.generatorPrototype);
+ 
+-  return JSGeneratorObject::create(runtime, innerFunc, prototype);
++  return JSGeneratorObject::create(
++      runtime,
++      innerFunc,
++      prototype,
++      Handle<>(&runtime.getCurrentFrame().getThisArgRef()));
+ }
+ 
+ CallResult<Handle<Arguments>> Interpreter::reifyArgumentsSlowPath(
+diff --git a/lib/VM/JSError.cpp b/lib/VM/JSError.cpp
+index e9f79754..847a7848 100644
+--- a/lib/VM/JSError.cpp
++++ b/lib/VM/JSError.cpp
+@@ -14,6 +14,7 @@
+ #include "hermes/VM/JSArray.h"
+ #include "hermes/VM/JSCallSite.h"
+ #include "hermes/VM/JSNativeFunctions.h"
++#include "hermes/VM/JSGeneratorObject.h"
+ #include "hermes/VM/JSProxy.h"
+ #include "hermes/VM/PropertyAccessor.h"
+ #include "hermes/VM/RuntimeModule-inline.h"
+@@ -367,6 +368,17 @@ static Handle<PropStorage> getCallStackFunctionNames(
+       NamedPropertyDescriptor desc;
+       JSObject *propObj = JSObject::getNamedDescriptorPredefined(
+           callableHandle, runtime, Predefined::displayName, desc);
++      // A displayName that isn't a nonempty string is ignored.
++      if (propObj) {
++        HermesValue displayName = desc.flags.accessor ||
++                desc.flags.proxyObject || desc.flags.hostObject
++            ? HermesValue::encodeUndefinedValue()
++            : JSObject::getNamedSlotValueUnsafe(propObj, runtime, desc)
++                  .unboxToHV(runtime);
++        if (!displayName.isString() ||
++            displayName.getString()->getStringLength() == 0)
++          propObj = nullptr;
++      }
+ 
+       if (!propObj) {
+         propObj = JSObject::getNamedDescriptorPredefined(
+@@ -498,11 +510,191 @@ static bool isOmittedNative(HermesValue callee) {
+       ptr == reflectApply || ptr == reflectConstruct;
+ }
+ 
++/// \return whether \p name is an IdentifierName. Every non-ASCII character
++/// counts as an identifier character.
++static bool isIdentifierName(const StringPrimitive *name) {
++  uint32_t length = name->getStringLength();
++  if (length == 0)
++    return false;
++  for (uint32_t i = 0; i < length; ++i) {
++    char16_t c = name->at(i);
++    bool letter = (c >= u'a' && c <= u'z') || (c >= u'A' && c <= u'Z') ||
++        c == u'$' || c == u'_' || c >= 0x80;
++    if (!letter && !(i > 0 && c >= u'0' && c <= u'9'))
++      return false;
++  }
++  return true;
++}
++
++/// \return whether the property \p desc of \p owner holds \p fn as its value,
++/// getter, or setter. This never runs JavaScript.
++static bool holdsFunction(
++    Runtime &runtime,
++    JSObject *owner,
++    NamedPropertyDescriptor desc,
++    Callable *fn) {
++  if (desc.flags.proxyObject || desc.flags.hostObject)
++    return false;
++  HermesValue value =
++      JSObject::getNamedSlotValueUnsafe(owner, runtime, desc).unboxToHV(runtime);
++  if (desc.flags.accessor) {
++    auto *accessor = vmcast<PropertyAccessor>(value);
++    return accessor->getter.get(runtime) == fn ||
++        accessor->setter.get(runtime) == fn;
++  }
++  return value.isObject() && value.getObject() == fn;
++}
++
++/// The most properties that a stack trace searches for a method's name.
++static constexpr uint32_t kMaxMethodSearch = 1000;
++
++/// \return the name of the enumerable string-keyed property of \p receiver
++/// or its prototype chain that holds \p fn, as V8's GetMethodName finds it
++/// when the function's own name doesn't, or null if there is none or more
++/// than one. This never runs JavaScript.
++static StringPrimitive *
++findMethodName(Runtime &runtime, Handle<JSObject> receiver, Callable *fn) {
++  OptValue<SymbolID> found;
++  bool ambiguous = false;
++  uint32_t searched = 0;
++  MutableHandle<JSObject> obj{runtime, receiver.get()};
++  while (obj.get() && !ambiguous && searched <= kMaxMethodSearch) {
++    if (obj->isProxyObject() || obj->isHostObject())
++      break;
++    JSObject::forEachOwnPropertyWhile(
++        obj,
++        runtime,
++        [&](Runtime &, uint32_t, ComputedPropertyDescriptor) {
++          return ++searched <= kMaxMethodSearch;
++        },
++        [&](Runtime &runtime, SymbolID id, NamedPropertyDescriptor desc) {
++          if (++searched > kMaxMethodSearch)
++            return false;
++          if (id.isNotUniqued() || !desc.flags.enumerable ||
++              !holdsFunction(runtime, *obj, desc, fn))
++            return true;
++          if (found) {
++            ambiguous = true;
++            return false;
++          }
++          found = id;
++          return true;
++        });
++    obj = obj->getParent(runtime);
++  }
++  if (!found || ambiguous || searched > kMaxMethodSearch)
++    return nullptr;
++  return runtime.getIdentifierTable().getStringPrim(runtime, *found);
++}
++
++/// \return the object where a method lookup on \p receiver starts: the
++/// receiver itself, or the prototype of a primitive's wrapper.
++static Handle<JSObject> methodLookupStart(
++    Runtime &runtime,
++    Handle<> receiver) {
++  if (receiver->isObject())
++    return Handle<JSObject>::vmcast(receiver);
++  if (receiver->isString())
++    return Handle<JSObject>::vmcast(&runtime.stringPrototype);
++  if (receiver->isNumber())
++    return Handle<JSObject>::vmcast(&runtime.numberPrototype);
++  if (receiver->isBool())
++    return Handle<JSObject>::vmcast(&runtime.booleanPrototype);
++  if (receiver->isSymbol())
++    return Handle<JSObject>::vmcast(&runtime.symbolPrototype);
++  if (receiver->isBigInt())
++    return Handle<JSObject>::vmcast(&runtime.bigintPrototype);
++  return Runtime::makeNullHandle<JSObject>();
++}
++
++/// \return whether \p name ends with \p method after a dot, as "o.f" does
++/// with "f".
++static bool endsWithDottedMethod(
++    llvh::ArrayRef<char16_t> name,
++    const StringPrimitive *method) {
++  uint32_t length = method->getStringLength();
++  if (name.size() <= length || name[name.size() - length - 1] != u'.')
++    return false;
++  for (uint32_t i = 0; i < length; ++i) {
++    if (name[name.size() - length + i] != method->at(i))
++      return false;
++  }
++  return true;
++}
++
++/// Append to \p out how V8 names the frame of a method call of \p callee on
++/// \p receiver, whose type name is \p type and whose own name is \p name
++/// (null if it has none): "Foo.bar", "Object.inner [as named]", "get x", or
++/// "Object.<anonymous>".
++static void appendMethodCallName(
++    Runtime &runtime,
++    Handle<> receiver,
++    Handle<Callable> callee,
++    Handle<StringPrimitive> type,
++    Handle<StringPrimitive> name,
++    SmallU16String<32> &out) {
++  SmallU16String<32> nameChars;
++  if (name)
++    name->appendUTF16String(nameChars);
++  // Like V8, look the method up by its name without a "get " or "set "
++  // prefix, then among the enumerable properties.
++  llvh::ArrayRef<char16_t> lookupName = nameChars;
++  if (lookupName.size() > 4 &&
++      (lookupName[0] == u'g' || lookupName[0] == u's') &&
++      lookupName.slice(1, 3).equals(llvh::ArrayRef<char16_t>(u"et ", 3)))
++    lookupName = lookupName.drop_front(4);
++  Handle<JSObject> start = methodLookupStart(runtime, receiver);
++  bool namedMatch = false;
++  if (name && start) {
++    auto key = StringPrimitive::createEfficient(runtime, lookupName);
++    if (LLVM_UNLIKELY(key == ExecutionStatus::EXCEPTION)) {
++      runtime.clearThrownValue();
++    } else {
++      auto id = runtime.getIdentifierTable().getSymbolHandleFromPrimitive(
++          runtime, createPseudoHandle(vmcast<StringPrimitive>(*key)));
++      if (LLVM_UNLIKELY(id == ExecutionStatus::EXCEPTION)) {
++        runtime.clearThrownValue();
++      } else {
++        NamedPropertyDescriptor desc;
++        JSObject *owner =
++            JSObject::getNamedDescriptorUnsafe(start, runtime, **id, desc);
++        namedMatch = owner && holdsFunction(runtime, owner, desc, *callee);
++      }
++    }
++  }
++  StringPrimitive *method =
++      !namedMatch && start ? findMethodName(runtime, start, *callee) : nullptr;
++  if (!name) {
++    type->appendUTF16String(out);
++    out.append(u".");
++    if (method)
++      method->appendUTF16String(out);
++    else
++      out.append(u"<anonymous>");
++    return;
++  }
++  // V8 qualifies only a name that is an identifier other than the type name.
++  if (isIdentifierName(name.get()) && !name->equals(type.get())) {
++    type->appendUTF16String(out);
++    out.append(u".");
++  }
++  out.append(nameChars.begin(), nameChars.end());
++  if (method && !method->equals(name.get()) &&
++      !endsWithDottedMethod(nameChars, method)) {
++    out.append(u" [as ");
++    method->appendUTF16String(out);
++    out.append(u"]");
++  }
++}
++
+ /// Given the current stack frames, return an array saying how to show each of
+ /// them, as described for JSError::frameKinds_. Parallel to
+ /// getCallStackFunctionNames. In case of error returns a nullptr handle.
+-static Handle<PropStorage>
+-getCallStackFrameKinds(Runtime &runtime, bool skipTopFrame, size_t sizeHint) {
++static Handle<PropStorage> getCallStackFrameKinds(
++    Runtime &runtime,
++    bool skipTopFrame,
++    size_t sizeHint,
++    Handle<PropStorage> funcNames) {
+   auto arrRes = PropStorage::create(runtime, sizeHint);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+     runtime.clearThrownValue();
+@@ -511,8 +703,11 @@ getCallStackFrameKinds(Runtime &runtime, bool skipTopFrame, size_t sizeHint) {
+   MutableHandle<PropStorage> kinds{runtime, vmcast<PropStorage>(*arrRes)};
+ 
+   llvh::SmallVector<bool, 32> internal;
+-  for (StackFramePtr cf : runtime.getStackFrames())
++  llvh::SmallVector<StackFramePtr, 32> frames;
++  for (StackFramePtr cf : runtime.getStackFrames()) {
+     internal.push_back(isInternalCallee(cf.getCalleeClosureOrCBRef()));
++    frames.push_back(cf);
++  }
+ 
+   GCScope gcScope(runtime);
+   MutableHandle<> kind{runtime};
+@@ -547,6 +742,62 @@ getCallStackFrameKinds(Runtime &runtime, bool skipTopFrame, size_t sizeHint) {
+       kind = *str;
+     } else if (cf.isConstructorCall()) {
+       kind = HermesValue::encodeBoolValue(true);
++    } else if (CodeBlock *codeBlock = cf.getCalleeCodeBlock()) {
++      kind = HermesValue::encodeUndefinedValue();
++      // As in V8, a name property that holds a string names the frame, even
++      // an empty one, and otherwise the function's own name does.
++      HermesValue value = funcNames && kindsIndex < funcNames->size()
++          ? funcNames->at(kindsIndex).unboxToHV(runtime)
++          : HermesValue::encodeUndefinedValue();
++      StringPrimitive *nameStr = value.isString()
++          ? value.getString()
++          : runtime.getStringPrimFromSymbolID(codeBlock->getNameMayAllocate());
++      Handle<StringPrimitive> name = nameStr->getStringLength() > 0
++          ? runtime.makeHandle(nameStr)
++          : Runtime::makeNullHandle<StringPrimitive>();
++      bool globalCode = codeBlock->getFunctionID() ==
++              codeBlock->getRuntimeModule()
++                  ->getBytecode()
++                  ->getGlobalFunctionIndex() &&
++          name &&
++          name->equals(runtime.getPredefinedString(Predefined::global));
++      MutableHandle<> receiver{runtime, cf.getThisArgRef()};
++      // A generator's body runs in an inner function, which its methods call
++      // with the inner function as this. Show the generator's receiver.
++      if (index + 1 < frames.size() &&
++          receiver->getRaw() == callee.getRaw()) {
++        if (auto *generator = dyn_vmcast<JSGeneratorObject>(
++                frames[index + 1].getThisArgRef()))
++          receiver = generator->getReceiver();
++      }
++      auto *typeName = vmisa<Callable>(callee)
++          ? receiverTypeName(runtime, receiver)
++          : nullptr;
++      Handle<StringPrimitive> type = typeName
++          ? runtime.makeHandle(typeName)
++          : Runtime::makeNullHandle<StringPrimitive>();
++      SmallU16String<32> display;
++      if (type) {
++        appendMethodCallName(
++            runtime,
++            receiver,
++            Handle<Callable>::vmcast(Handle<>(&cf.getCalleeClosureOrCBRef())),
++            type,
++            name,
++            display);
++        auto str =
++            StringPrimitive::createEfficient(runtime, display.arrayRef());
++        if (LLVM_UNLIKELY(str == ExecutionStatus::EXCEPTION)) {
++          runtime.clearThrownValue();
++          return Runtime::makeNullHandle<PropStorage>();
++        }
++        kind = *str;
++      } else if (!name || globalCode) {
++        // V8 shows only the location of an anonymous function or of a
++        // script's global code.
++        kind = HermesValue::encodeStringValue(
++            runtime.getPredefinedString(Predefined::emptyString));
++      }
+     } else {
+       kind = HermesValue::encodeUndefinedValue();
+     }
+@@ -705,7 +956,7 @@ ExecutionStatus JSError::recordStackTrace(
+       "Function names and stack trace must have same size.");
+ 
+   auto frameKinds =
+-      getCallStackFrameKinds(runtime, skipTopFrame, stack->size());
++      getCallStackFrameKinds(runtime, skipTopFrame, stack->size(), funcNames);
+   assert(
+       (!frameKinds || frameKinds->size() == stack->size()) &&
+       "Frame kinds and stack trace must have same size.");
+@@ -893,21 +1144,37 @@ ExecutionStatus JSError::constructStackTraceString_RJS(
+     if (kind.isBool() && !kind.getBool())
+       continue;
+ 
++    auto *bcFrame = std::get_if<BytecodeStackTraceInfo>(&frame);
++    bool user = bcFrame && bcFrame->codeBlock &&
++        !bcFrame->codeBlock->getRuntimeModule()->hidesEpilogue();
++
+     stack.append(u"\n    at ");
++    if (user && kind.isString()) {
++      // The frame's whole name, or only its location if the name is empty.
++      SmallU16String<32> location;
++      appendBytecodeFrame(virtualOffsetCache, bcFrame, location);
++      if (kind.getString()->getStringLength() == 0) {
++        stack.append(location.begin() + 2, location.end() - 1);
++        continue;
++      }
++      kind.getString()->appendUTF16String(stack);
++      stack.append(location.begin(), location.end());
++      continue;
++    }
+     if (kind.isBool())
+       stack.append(u"new ");
+     else if (kind.isString())
+       kind.getString()->appendUTF16String(stack);
+ 
+     if (!appendFunctionNameAtIndex(runtime, selfHandle, absIndex, stack))
+-      stack.append(u"anonymous");
++      stack.append(kind.isBool() ? u"<anonymous>" : u"anonymous");
+ 
+     if (kind.isString()) {
+       stack.append(u" (<anonymous>)");
+       continue;
+     }
+ 
+-    if (auto *bcFrame = std::get_if<BytecodeStackTraceInfo>(&frame)) {
++    if (bcFrame) {
+       appendBytecodeFrame(virtualOffsetCache, bcFrame, stack);
+     } else if (auto *nativeFrame = std::get_if<NativeStackTraceInfo>(&frame)) {
+       appendNativeFrame(runtime, nativeFrame, stack);
+diff --git a/lib/VM/JSGeneratorObject.cpp b/lib/VM/JSGeneratorObject.cpp
+index 40e7ca07..b1b1a7aa 100644
+--- a/lib/VM/JSGeneratorObject.cpp
++++ b/lib/VM/JSGeneratorObject.cpp
+@@ -32,18 +32,21 @@ void JSGeneratorObjectBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
+   const auto *self = static_cast<const JSGeneratorObject *>(cell);
+   mb.setVTable(&JSGeneratorObject::vt);
+   mb.addField("innerFunction", &self->innerFunction_);
++  mb.addField("receiver", &self->receiver_);
+ }
+ 
+ CallResult<PseudoHandle<JSGeneratorObject>> JSGeneratorObject::create(
+     Runtime &runtime,
+     Handle<Callable> innerFunction,
+-    Handle<JSObject> parentHandle) {
++    Handle<JSObject> parentHandle,
++    Handle<> receiver) {
+   auto *cell = runtime.makeAFixed<JSGeneratorObject>(
+       runtime,
+       parentHandle,
+       runtime.getHiddenClassForPrototype(
+           *parentHandle, numOverlapSlots<JSGeneratorObject>()));
+   cell->innerFunction_.set(runtime, *innerFunction, runtime.getHeap());
++  cell->receiver_.set(*receiver, runtime.getHeap());
+   return JSObjectInit::initToPseudoHandle(runtime, cell);
+ }
+ 
+diff --git a/test/BCGen/HBC/async-function.js b/test/BCGen/HBC/async-function.js
+index 15b3bf05..17c96c76 100644
+--- a/test/BCGen/HBC/async-function.js
++++ b/test/BCGen/HBC/async-function.js
+@@ -27,7 +27,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:  Bytecode version number: {{.*}}
+ // CHECK-NEXT:  Source hash: {{.*}}
+ // CHECK-NEXT:  Function count: 10
+-// CHECK-NEXT:  String count: 11
++// CHECK-NEXT:  String count: 8
+ // CHECK-NEXT:  BigInt count: 0
+ // CHECK-NEXT:  String Kind Entry count: 2
+ // CHECK-NEXT:  RegExp count: 0
+@@ -45,16 +45,13 @@ var simpleAsyncFE = async function () {
+ 
+ // CHECK:Global String Table:
+ // CHECK-NEXT:s0[ASCII, 0..-1]:
+-// CHECK-NEXT:s1[ASCII, 0..19]: ?anon_1_simpleReturn
+-// CHECK-NEXT:s2[ASCII, 20..38]: ?anon_3_simpleAwait
+-// CHECK-NEXT:s3[ASCII, 39..59]: ?anon_6_simpleAsyncFE
+-// CHECK-NEXT:s4[ASCII, 60..120]: Generator functions may not be called on executing generators
+-// CHECK-NEXT:s5[ASCII, 121..126]: global
+-// CHECK-NEXT:i6[ASCII, 127..130] #B553E7BD: done
+-// CHECK-NEXT:i7[ASCII, 131..143] #4CCB9499: simpleAsyncFE
+-// CHECK-NEXT:i8[ASCII, 144..154] #FD482E4F: simpleAwait
+-// CHECK-NEXT:i9[ASCII, 155..166] #EB416734: simpleReturn
+-// CHECK-NEXT:i10[ASCII, 167..171] #DF50693D: value
++// CHECK-NEXT:s1[ASCII, 0..60]: Generator functions may not be called on executing generators
++// CHECK-NEXT:s2[ASCII, 61..66]: global
++// CHECK-NEXT:i3[ASCII, 67..70] #B553E7BD: done
++// CHECK-NEXT:i4[ASCII, 71..83] #4CCB9499: simpleAsyncFE
++// CHECK-NEXT:i5[ASCII, 84..94] #FD482E4F: simpleAwait
++// CHECK-NEXT:i6[ASCII, 95..106] #EB416734: simpleReturn
++// CHECK-NEXT:i7[ASCII, 107..111] #DF50693D: value
+ 
+ // CHECK:Literal Value Buffer:
+ // CHECK-NEXT:null
+@@ -67,8 +64,8 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:false
+ 
+ // CHECK:Object Key Buffer:
+-// CHECK-NEXT:[String 10]
+-// CHECK-NEXT:[String 6]
++// CHECK-NEXT:[String 7]
++// CHECK-NEXT:[String 3]
+ 
+ // CHECK:Object Shape Table:
+ // CHECK-NEXT:0[0, 2]
+@@ -84,26 +81,26 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    DeclareGlobalVar  "simpleReturn"
+ // CHECK-NEXT:    DeclareGlobalVar  "simpleAwait"
+ // CHECK-NEXT:    DeclareGlobalVar  "simpleAsyncFE"
+-// CHECK-NEXT:    CreateClosure     r1, r2, NCFunction<?anon_1_simpleReturn>
++// CHECK-NEXT:    CreateClosure     r1, r2, NCFunction<simpleReturn>
+ // CHECK-NEXT:    StoreToEnvironment r2, 0, r1
+ // CHECK-NEXT:    CreateClosure     r1, r2, NCFunction<simpleReturn>
+ // CHECK-NEXT:    GetGlobalObject   r3
+ // CHECK-NEXT:    PutByIdLoose      r3, r1, 0, "simpleReturn"
+-// CHECK-NEXT:    CreateClosure     r1, r2, NCFunction<?anon_3_simpleAwait>
++// CHECK-NEXT:    CreateClosure     r1, r2, NCFunction<simpleAwait>
+ // CHECK-NEXT:    StoreToEnvironment r2, 1, r1
+ // CHECK-NEXT:    CreateClosure     r1, r2, NCFunction<simpleAwait>
+ // CHECK-NEXT:    GetGlobalObject   r3
+ // CHECK-NEXT:    PutByIdLoose      r3, r1, 1, "simpleAwait"
+ // CHECK-NEXT:    LoadConstUndefined r3
+ // CHECK-NEXT:    Mov               r1, r3
+-// CHECK-NEXT:    CreateClosure     r3, r2, NCFunction<?anon_6_simpleAsyncFE>
++// CHECK-NEXT:    CreateClosure     r3, r2, NCFunction<simpleAsyncFE>
+ // CHECK-NEXT:    StoreToEnvironment r2, 2, r3
+ // CHECK-NEXT:    CreateClosure     r2, r2, NCFunction<simpleAsyncFE>
+ // CHECK-NEXT:    GetGlobalObject   r3
+ // CHECK-NEXT:    PutByIdLoose      r3, r2, 2, "simpleAsyncFE"
+ // CHECK-NEXT:    Ret               r1
+ 
+-// CHECK:NCFunction<?anon_1_simpleReturn>(1 params, 3 registers, 0 numbers, 0 non-pointers):
++// CHECK:NCFunction<simpleReturn>(1 params, 3 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:    GetParentEnvironment r0, 0
+ // CHECK-NEXT:    GetParentEnvironment r1, 0
+ // CHECK-NEXT:    CreateEnvironment r1, r1, 7
+@@ -115,7 +112,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    StoreNPToEnvironment r1, 2, r2
+ // CHECK-NEXT:    LoadConstZero     r2
+ // CHECK-NEXT:    StoreNPToEnvironment r1, 6, r2
+-// CHECK-NEXT:    CreateGenerator   r1, r1, Function<?anon_1_simpleReturn>
++// CHECK-NEXT:    CreateGenerator   r1, r1, Function<simpleReturn>
+ // CHECK-NEXT:    Ret               r1
+ 
+ // CHECK:NCFunction<simpleReturn>(1 params, 17 registers, 0 numbers, 0 non-pointers):
+@@ -133,7 +130,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    Call4             r1, r1, r2, r3, r4, r5
+ // CHECK-NEXT:    Ret               r1
+ 
+-// CHECK:NCFunction<?anon_3_simpleAwait>(1 params, 3 registers, 0 numbers, 0 non-pointers):
++// CHECK:NCFunction<simpleAwait>(1 params, 3 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:    GetParentEnvironment r0, 0
+ // CHECK-NEXT:    GetParentEnvironment r1, 0
+ // CHECK-NEXT:    CreateEnvironment r1, r1, 9
+@@ -145,7 +142,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    StoreNPToEnvironment r1, 8, r2
+ // CHECK-NEXT:    LoadConstZero     r2
+ // CHECK-NEXT:    StoreNPToEnvironment r1, 7, r2
+-// CHECK-NEXT:    CreateGenerator   r1, r1, Function<?anon_3_simpleAwait>
++// CHECK-NEXT:    CreateGenerator   r1, r1, Function<simpleAwait>
+ // CHECK-NEXT:    Ret               r1
+ 
+ // CHECK:NCFunction<simpleAwait>(1 params, 17 registers, 0 numbers, 0 non-pointers):
+@@ -163,7 +160,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    Call4             r1, r1, r2, r3, r4, r5
+ // CHECK-NEXT:    Ret               r1
+ 
+-// CHECK:NCFunction<?anon_6_simpleAsyncFE>(1 params, 3 registers, 0 numbers, 0 non-pointers):
++// CHECK:NCFunction<simpleAsyncFE>(1 params, 3 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:    GetParentEnvironment r0, 0
+ // CHECK-NEXT:    GetParentEnvironment r1, 0
+ // CHECK-NEXT:    CreateEnvironment r1, r1, 9
+@@ -175,7 +172,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    StoreNPToEnvironment r1, 8, r2
+ // CHECK-NEXT:    LoadConstZero     r2
+ // CHECK-NEXT:    StoreNPToEnvironment r1, 7, r2
+-// CHECK-NEXT:    CreateGenerator   r1, r1, Function<?anon_6_simpleAsyncFE>
++// CHECK-NEXT:    CreateGenerator   r1, r1, Function<simpleAsyncFE>
+ // CHECK-NEXT:    Ret               r1
+ 
+ // CHECK:NCFunction<simpleAsyncFE>(1 params, 17 registers, 0 numbers, 0 non-pointers):
+@@ -193,7 +190,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:    Call4             r1, r1, r2, r3, r4, r5
+ // CHECK-NEXT:    Ret               r1
+ 
+-// CHECK:Function<?anon_1_simpleReturn>(1 params, 17 registers, 0 numbers, 0 non-pointers):
++// CHECK:Function<simpleReturn>(1 params, 17 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:Offset in debug table: source 0x0030
+ // CHECK-NEXT:    LoadParam         r3, 2
+ // CHECK-NEXT:    LoadParam         r4, 1
+@@ -278,7 +275,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:1: start = L4, end = L10, target = L5
+ // CHECK-NEXT:2: start = L3, end = L5, target = L5
+ 
+-// CHECK:Function<?anon_3_simpleAwait>(1 params, 21 registers, 0 numbers, 0 non-pointers):
++// CHECK:Function<simpleAwait>(1 params, 21 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:Offset in debug table: source 0x0045
+ // CHECK-NEXT:    LoadParam         r3, 2
+ // CHECK-NEXT:    LoadParam         r4, 1
+@@ -408,7 +405,7 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:3: start = L7, end = L15, target = L8
+ // CHECK-NEXT:4: start = L6, end = L8, target = L8
+ 
+-// CHECK:Function<?anon_6_simpleAsyncFE>(1 params, 21 registers, 0 numbers, 0 non-pointers):
++// CHECK:Function<simpleAsyncFE>(1 params, 21 registers, 0 numbers, 0 non-pointers):
+ // CHECK-NEXT:Offset in debug table: source 0x0064
+ // CHECK-NEXT:    LoadParam         r3, 2
+ // CHECK-NEXT:    LoadParam         r4, 1
+diff --git a/test/IRGen/async-function-in-finally.js b/test/IRGen/async-function-in-finally.js
+index 0edb72ea..a8a2a3e2 100644
+--- a/test/IRGen/async-function-in-finally.js
++++ b/test/IRGen/async-function-in-finally.js
+@@ -51,9 +51,9 @@ function main(cond) {
+ // CHECK-NEXT:       TryStartInst %BB1, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %6 = CatchInst (:any)
+-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %1: environment, %VS1: any, %?anon_1_g(): functionCode
++// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %1: environment, %VS1: any, %g(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %7: object, [%VS1.?anon_0_g_innerClosure]: object
+-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %1: environment, %VS1: any, %g(): functionCode
++// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %1: environment, %VS1: any, %"g 1#"(): functionCode
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %9: object, [%VS1.g]: any
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %9: object, [%VS1.g#1]: any
+ // CHECK-NEXT:  %12 = LoadFrameInst (:any) %1: environment, [%VS1.g#1]: any
+@@ -71,18 +71,18 @@ function main(cond) {
+ // CHECK-NEXT:%BB6:
+ // CHECK-NEXT:        TryEndInst %BB1, %BB8
+ // CHECK-NEXT:%BB7:
+-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %1: environment, %VS1: any, %?anon_1_g(): functionCode
++// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %1: environment, %VS1: any, %g(): functionCode
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %21: object, [%VS1.?anon_0_g_innerClosure]: object
+-// CHECK-NEXT:  %23 = CreateFunctionInst (:object) %1: environment, %VS1: any, %g(): functionCode
++// CHECK-NEXT:  %23 = CreateFunctionInst (:object) %1: environment, %VS1: any, %"g 1#"(): functionCode
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %23: object, [%VS1.g]: any
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %23: object, [%VS1.g#1]: any
+ // CHECK-NEXT:  %26 = LoadFrameInst (:any) %1: environment, [%VS1.g#1]: any
+ // CHECK-NEXT:  %27 = CallInst (:any) %26: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:        ReturnInst 1: number
+ // CHECK-NEXT:%BB8:
+-// CHECK-NEXT:  %29 = CreateFunctionInst (:object) %1: environment, %VS1: any, %?anon_1_g(): functionCode
++// CHECK-NEXT:  %29 = CreateFunctionInst (:object) %1: environment, %VS1: any, %g(): functionCode
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %29: object, [%VS1.?anon_0_g_innerClosure]: object
+-// CHECK-NEXT:  %31 = CreateFunctionInst (:object) %1: environment, %VS1: any, %g(): functionCode
++// CHECK-NEXT:  %31 = CreateFunctionInst (:object) %1: environment, %VS1: any, %"g 1#"(): functionCode
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %31: object, [%VS1.g]: any
+ // CHECK-NEXT:        StoreFrameInst %1: environment, %31: object, [%VS1.g#1]: any
+ // CHECK-NEXT:  %34 = LoadFrameInst (:any) %1: environment, [%VS1.g#1]: any
+@@ -90,17 +90,17 @@ function main(cond) {
+ // CHECK-NEXT:        BranchInst %BB2
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function ?anon_1_g(): any
++// CHECK:function g(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS1: any, %"?anon_1_g 1#"(): functionCode
++// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS1: any, %"g 2#"(): functionCode
+ // CHECK-NEXT:       ReturnInst %2: object
+ // CHECK-NEXT:function_end
+ 
+ // CHECK:scope %VS2 []
+ 
+-// CHECK:function g(): any
++// CHECK:function "g 1#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsLooseInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+@@ -115,7 +115,7 @@ function main(cond) {
+ 
+ // CHECK:scope %VS3 []
+ 
+-// CHECK:generator inner "?anon_1_g 1#"(): any
++// CHECK:generator inner "g 2#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = AllocStackInst (:boolean) $?anon_0_isReturn_prologue: any
+ // CHECK-NEXT:  %1 = ResumeGeneratorInst (:any) %0: boolean
+diff --git a/test/IRGen/async-function.js b/test/IRGen/async-function.js
+index ffacbe06..b14f9b62 100644
+--- a/test/IRGen/async-function.js
++++ b/test/IRGen/async-function.js
+@@ -33,7 +33,7 @@ var simpleAsyncFE = async function () {
+ 
+ // Auto-generated content below. Please do not modify manually.
+ 
+-// CHECK:scope %VS0 [?anon_0_simpleReturn_innerClosure: object, ?anon_2_simpleAwait_innerClosure: object, ?anon_4_nonSimpleArrayDestructuring_innerClosure: object, ?anon_7_simpleAsyncFE_innerClosure: object]
++// CHECK:scope %VS0 [?anon_0_simpleReturn_innerClosure: object, ?anon_1_simpleAwait_innerClosure: object, ?anon_2_nonSimpleArrayDestructuring_innerClosure: object, ?anon_4_simpleAsyncFE_innerClosure: object]
+ 
+ // CHECK:function global(): any
+ // CHECK-NEXT:%BB0:
+@@ -42,39 +42,39 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:       DeclareGlobalVarInst "simpleAwait": string
+ // CHECK-NEXT:       DeclareGlobalVarInst "nonSimpleArrayDestructuring": string
+ // CHECK-NEXT:       DeclareGlobalVarInst "simpleAsyncFE": string
+-// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %?anon_1_simpleReturn(): functionCode
++// CHECK-NEXT:  %5 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleReturn(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %5: object, [%VS0.?anon_0_simpleReturn_innerClosure]: object
+-// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleReturn(): functionCode
++// CHECK-NEXT:  %7 = CreateFunctionInst (:object) %0: environment, %VS0: any, %"simpleReturn 1#"(): functionCode
+ // CHECK-NEXT:       StorePropertyLooseInst %7: object, globalObject: object, "simpleReturn": string
+-// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %?anon_3_simpleAwait(): functionCode
+-// CHECK-NEXT:        StoreFrameInst %0: environment, %9: object, [%VS0.?anon_2_simpleAwait_innerClosure]: object
+-// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleAwait(): functionCode
++// CHECK-NEXT:  %9 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleAwait(): functionCode
++// CHECK-NEXT:        StoreFrameInst %0: environment, %9: object, [%VS0.?anon_1_simpleAwait_innerClosure]: object
++// CHECK-NEXT:  %11 = CreateFunctionInst (:object) %0: environment, %VS0: any, %"simpleAwait 1#"(): functionCode
+ // CHECK-NEXT:        StorePropertyLooseInst %11: object, globalObject: object, "simpleAwait": string
+-// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %?anon_5_nonSimpleArrayDestructuring(): functionCode
+-// CHECK-NEXT:        StoreFrameInst %0: environment, %13: object, [%VS0.?anon_4_nonSimpleArrayDestructuring_innerClosure]: object
+-// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nonSimpleArrayDestructuring(): functionCode
++// CHECK-NEXT:  %13 = CreateFunctionInst (:object) %0: environment, %VS0: any, %nonSimpleArrayDestructuring(): functionCode
++// CHECK-NEXT:        StoreFrameInst %0: environment, %13: object, [%VS0.?anon_2_nonSimpleArrayDestructuring_innerClosure]: object
++// CHECK-NEXT:  %15 = CreateFunctionInst (:object) %0: environment, %VS0: any, %"nonSimpleArrayDestructuring 1#"(): functionCode
+ // CHECK-NEXT:        StorePropertyLooseInst %15: object, globalObject: object, "nonSimpleArrayDestructuring": string
+-// CHECK-NEXT:  %17 = AllocStackInst (:any) $?anon_6_ret: any
++// CHECK-NEXT:  %17 = AllocStackInst (:any) $?anon_3_ret: any
+ // CHECK-NEXT:        StoreStackInst undefined: undefined, %17: any
+-// CHECK-NEXT:  %19 = CreateFunctionInst (:object) %0: environment, %VS0: any, %?anon_8_simpleAsyncFE(): functionCode
+-// CHECK-NEXT:        StoreFrameInst %0: environment, %19: object, [%VS0.?anon_7_simpleAsyncFE_innerClosure]: object
+-// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleAsyncFE(): functionCode
++// CHECK-NEXT:  %19 = CreateFunctionInst (:object) %0: environment, %VS0: any, %simpleAsyncFE(): functionCode
++// CHECK-NEXT:        StoreFrameInst %0: environment, %19: object, [%VS0.?anon_4_simpleAsyncFE_innerClosure]: object
++// CHECK-NEXT:  %21 = CreateFunctionInst (:object) %0: environment, %VS0: any, %"simpleAsyncFE 1#"(): functionCode
+ // CHECK-NEXT:        StorePropertyLooseInst %21: object, globalObject: object, "simpleAsyncFE": string
+ // CHECK-NEXT:  %23 = LoadStackInst (:any) %17: any
+ // CHECK-NEXT:        ReturnInst %23: any
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function ?anon_1_simpleReturn(): any
++// CHECK:function simpleReturn(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"?anon_1_simpleReturn 1#"(): functionCode
++// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"simpleReturn 2#"(): functionCode
+ // CHECK-NEXT:       ReturnInst %2: object
+ // CHECK-NEXT:function_end
+ 
+ // CHECK:scope %VS1 []
+ 
+-// CHECK:function simpleReturn(): any
++// CHECK:function "simpleReturn 1#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsLooseInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+@@ -87,34 +87,34 @@ var simpleAsyncFE = async function () {
+ // CHECK-NEXT:       ReturnInst %7: any
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function ?anon_3_simpleAwait(): any
++// CHECK:function simpleAwait(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"?anon_3_simpleAwait 1#"(): functionCode
++// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"simpleAwait 2#"(): functionCode
+ // CHECK-NEXT:       ReturnInst %2: object
+ // CHECK-NEXT:function_end
+ 
+ // CHECK:scope %VS2 []
+ 
+-// CHECK:function simpleAwait(): any
++// CHECK:function "simpleAwait 1#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsLooseInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+ // CHECK-NEXT:  %2 = CoerceThisNSInst (:object) %1: any
+ // CHECK-NEXT:  %3 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %4 = CreateScopeInst (:environment) %VS2: any, %3: environment
+-// CHECK-NEXT:  %5 = LoadFrameInst (:object) %3: environment, [%VS0.?anon_2_simpleAwait_innerClosure]: object
++// CHECK-NEXT:  %5 = LoadFrameInst (:object) %3: environment, [%VS0.?anon_1_simpleAwait_innerClosure]: object
+ // CHECK-NEXT:  %6 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
+ // CHECK-NEXT:  %7 = CallInst (:any) %6: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: object, %2: object, %0: object
+ // CHECK-NEXT:       ReturnInst %7: any
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function ?anon_5_nonSimpleArrayDestructuring(): any
++// CHECK:function nonSimpleArrayDestructuring(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"?anon_5_nonSimpleArrayDestructuring 1#"(): functionCode
++// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"nonSimpleArrayDestructuring 2#"(): functionCode
+ // CHECK-NEXT:  %3 = LoadPropertyInst (:any) %2: object, "next": string
+ // CHECK-NEXT:  %4 = CallInst (:any) %3: any, empty: any, false: boolean, empty: any, undefined: undefined, %2: object
+ // CHECK-NEXT:       ReturnInst %2: object
+@@ -122,37 +122,37 @@ var simpleAsyncFE = async function () {
+ 
+ // CHECK:scope %VS3 []
+ 
+-// CHECK:function nonSimpleArrayDestructuring(): any
++// CHECK:function "nonSimpleArrayDestructuring 1#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsLooseInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+ // CHECK-NEXT:  %2 = CoerceThisNSInst (:object) %1: any
+ // CHECK-NEXT:  %3 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %4 = CreateScopeInst (:environment) %VS3: any, %3: environment
+-// CHECK-NEXT:  %5 = LoadFrameInst (:object) %3: environment, [%VS0.?anon_4_nonSimpleArrayDestructuring_innerClosure]: object
++// CHECK-NEXT:  %5 = LoadFrameInst (:object) %3: environment, [%VS0.?anon_2_nonSimpleArrayDestructuring_innerClosure]: object
+ // CHECK-NEXT:  %6 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
+ // CHECK-NEXT:  %7 = CallInst (:any) %6: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: object, %2: object, %0: object
+ // CHECK-NEXT:       ReturnInst %7: any
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function ?anon_8_simpleAsyncFE(): any
++// CHECK:function simpleAsyncFE(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+-// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"?anon_8_simpleAsyncFE 1#"(): functionCode
++// CHECK-NEXT:  %2 = CreateGeneratorInst (:object) %1: environment, %VS0: any, %"simpleAsyncFE 2#"(): functionCode
+ // CHECK-NEXT:       ReturnInst %2: object
+ // CHECK-NEXT:function_end
+ 
+ // CHECK:scope %VS4 []
+ 
+-// CHECK:function simpleAsyncFE(): any
++// CHECK:function "simpleAsyncFE 1#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsLooseInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+ // CHECK-NEXT:  %2 = CoerceThisNSInst (:object) %1: any
+ // CHECK-NEXT:  %3 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %4 = CreateScopeInst (:environment) %VS4: any, %3: environment
+-// CHECK-NEXT:  %5 = LoadFrameInst (:object) %3: environment, [%VS0.?anon_7_simpleAsyncFE_innerClosure]: object
++// CHECK-NEXT:  %5 = LoadFrameInst (:object) %3: environment, [%VS0.?anon_4_simpleAsyncFE_innerClosure]: object
+ // CHECK-NEXT:  %6 = GetBuiltinClosureInst (:object) [HermesBuiltin.spawnAsync]: number
+ // CHECK-NEXT:  %7 = CallInst (:any) %6: object, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %5: object, %2: object, %0: object
+ // CHECK-NEXT:       ReturnInst %7: any
+@@ -160,7 +160,7 @@ var simpleAsyncFE = async function () {
+ 
+ // CHECK:scope %VS5 []
+ 
+-// CHECK:generator inner "?anon_1_simpleReturn 1#"(): any
++// CHECK:generator inner "simpleReturn 2#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = AllocStackInst (:boolean) $?anon_0_isReturn_prologue: any
+ // CHECK-NEXT:  %1 = ResumeGeneratorInst (:any) %0: boolean
+@@ -176,7 +176,7 @@ var simpleAsyncFE = async function () {
+ 
+ // CHECK:scope %VS6 [x: any]
+ 
+-// CHECK:generator inner "?anon_3_simpleAwait 1#"(): any
++// CHECK:generator inner "simpleAwait 2#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = AllocStackInst (:boolean) $?anon_0_isReturn_prologue: any
+ // CHECK-NEXT:  %1 = ResumeGeneratorInst (:any) %0: boolean
+@@ -204,7 +204,7 @@ var simpleAsyncFE = async function () {
+ 
+ // CHECK:scope %VS7 [x: any]
+ 
+-// CHECK:generator inner "?anon_5_nonSimpleArrayDestructuring 1#"(?anon_2_param: any): any
++// CHECK:generator inner "nonSimpleArrayDestructuring 2#"(?anon_2_param: any): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = AllocStackInst (:boolean) $?anon_0_isReturn_prologue: any
+ // CHECK-NEXT:  %1 = ResumeGeneratorInst (:any) %0: boolean
+@@ -273,7 +273,7 @@ var simpleAsyncFE = async function () {
+ 
+ // CHECK:scope %VS8 [x: any]
+ 
+-// CHECK:generator inner "?anon_8_simpleAsyncFE 1#"(): any
++// CHECK:generator inner "simpleAsyncFE 2#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = AllocStackInst (:boolean) $?anon_0_isReturn_prologue: any
+ // CHECK-NEXT:  %1 = ResumeGeneratorInst (:any) %0: boolean
+diff --git a/test/Optimizer/callee.js b/test/Optimizer/callee.js
+index 0ca8fec2..5518cf8a 100644
+--- a/test/Optimizer/callee.js
++++ b/test/Optimizer/callee.js
+@@ -68,7 +68,7 @@ function load_store_multiple_test() {
+ // CHECK:function fuzz(): number
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
+-// CHECK-NEXT:  %1 = CallInst (:number) %0: object, %foo(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 12: number
++// CHECK-NEXT:  %1 = CallInst (:number) %0: object, %foo(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 12: number
+ // CHECK-NEXT:       ReturnInst 12: number
+ // CHECK-NEXT:function_end
+ 
+@@ -89,7 +89,7 @@ function load_store_multiple_test() {
+ // CHECK-NEXT:  %1 = CreateFunctionInst (:object) %0: environment, %VS0: any, %ping(): functionCode
+ // CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %k(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %2: object, [%VS0.k]: object
+-// CHECK-NEXT:  %4 = CallInst (:number) %1: object, %ping(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %4 = CallInst (:number) %1: object, %ping(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst 123: number
+ // CHECK-NEXT:function_end
+ 
+@@ -101,7 +101,7 @@ function load_store_multiple_test() {
+ // CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %"foo 2#"(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS1.foo]: object
+ // CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS1: any, %bar(): functionCode
+-// CHECK-NEXT:  %4 = CallInst (:number) %3: object, %bar(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %4 = CallInst (:number) %3: object, %bar(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst %4: number
+ // CHECK-NEXT:function_end
+ 
+@@ -120,7 +120,7 @@ function load_store_multiple_test() {
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS0.k]: object
+-// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %k(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 123: number
++// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %k(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 123: number
+ // CHECK-NEXT:       ReturnInst 123: number
+ // CHECK-NEXT:function_end
+ 
+@@ -139,8 +139,8 @@ function load_store_multiple_test() {
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS1.foo]: object
+-// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, true: boolean, 7: number
+-// CHECK-NEXT:  %3 = CallInst (:number) %1: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, true: boolean, 8: number
++// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, true: boolean, 7: number
++// CHECK-NEXT:  %3 = CallInst (:number) %1: object, %"foo 2#"(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, true: boolean, 8: number
+ // CHECK-NEXT:  %4 = BinaryAddInst (:number) %2: number, %3: number
+ // CHECK-NEXT:       ReturnInst %4: number
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/constructor_callee.js b/test/Optimizer/constructor_callee.js
+index 401e5589..e6481212 100644
+--- a/test/Optimizer/constructor_callee.js
++++ b/test/Optimizer/constructor_callee.js
+@@ -60,7 +60,7 @@ function ctor_load_store_test() {
+ // CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %"use_this 1#"(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS0.use_this]: object
+ // CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %construct_use_this(): functionCode
+-// CHECK-NEXT:  %4 = CallInst (:object) %3: object, %construct_use_this(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %4 = CallInst (:object) %3: object, %construct_use_this(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst %4: object
+ // CHECK-NEXT:function_end
+ 
+diff --git a/test/Optimizer/func_sig_opts.js b/test/Optimizer/func_sig_opts.js
+index 584c7209..c77b61d3 100644
+--- a/test/Optimizer/func_sig_opts.js
++++ b/test/Optimizer/func_sig_opts.js
+@@ -87,7 +87,7 @@ function test_async() {
+ // CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %foo(): functionCode
+ // CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %bar(): functionCode
+ // CHECK-NEXT:       StorePropertyStrictInst %2: object, %0: any, "p": string
+-// CHECK-NEXT:  %4 = CallInst (:number) %1: object, %foo(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 1: number, 2: number
++// CHECK-NEXT:  %4 = CallInst (:number) %1: object, %foo(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, 2: number
+ // CHECK-NEXT:  %5 = CallInst (:string|number|bigint) %2: object, %bar(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 1: number, 2: number
+ // CHECK-NEXT:  %6 = BinaryAddInst (:string|number) %4: number, %5: string|number|bigint
+ // CHECK-NEXT:       ReturnInst %6: string|number
+@@ -96,8 +96,8 @@ function test_async() {
+ // CHECK:function return_types(p: any): number
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %builder(): functionCode
+-// CHECK-NEXT:  %1 = CallInst (:number) %0: object, %builder(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
+-// CHECK-NEXT:  %2 = CallInst (:number) %0: object, %builder(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
++// CHECK-NEXT:  %1 = CallInst (:number) %0: object, %builder(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
++// CHECK-NEXT:  %2 = CallInst (:number) %0: object, %builder(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:  %3 = FAddInst (:number) %1: number, %2: number
+ // CHECK-NEXT:       ReturnInst %3: number
+ // CHECK-NEXT:function_end
+@@ -136,10 +136,10 @@ function test_async() {
+ // CHECK:function test_async(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS1: any, empty: any
+-// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %?anon_1_asyncFn(): functionCode
++// CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %asyncFn(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %1: object, [%VS1.?anon_0_asyncFn_innerClosure]: object
+-// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS1: any, %asyncFn(): functionCode
+-// CHECK-NEXT:  %4 = CallInst (:any) %3: object, %asyncFn(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined, 1: number
++// CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS1: any, %"asyncFn 1#"(): functionCode
++// CHECK-NEXT:  %4 = CallInst (:any) %3: object, %"asyncFn 1#"(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined, 1: number
+ // CHECK-NEXT:       ReturnInst %4: any
+ // CHECK-NEXT:function_end
+ 
+@@ -178,7 +178,7 @@ function test_async() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %e: any
+ // CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS0.foo2]: object
+-// CHECK-NEXT:  %3 = CallInst (:string|number) %2: object, %foo2(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %1: any, 2: number, 1: number, 0: number, 0: number, 0: number
++// CHECK-NEXT:  %3 = CallInst (:string|number) %2: object, %foo2(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, %1: any, 2: number, 1: number, 0: number, 0: number, 0: number
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+@@ -187,7 +187,7 @@ function test_async() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %e: any
+ // CHECK-NEXT:  %2 = LoadFrameInst (:object) %0: environment, [%VS0.foo2]: object
+-// CHECK-NEXT:  %3 = CallInst (:string|number) %2: object, %foo2(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %1: any, 2: number, 3: number, 0: number, 0: number
++// CHECK-NEXT:  %3 = CallInst (:string|number) %2: object, %foo2(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, %1: any, 2: number, 3: number, 0: number, 0: number
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+@@ -211,17 +211,17 @@ function test_async() {
+ 
+ // CHECK:scope %VS3 [x: any, generator_state: number]
+ 
+-// CHECK:function ?anon_1_asyncFn(x: any): object
++// CHECK:function asyncFn(x: any): object
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS3: any, empty: any
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %x: any
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS3.x]: any
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS3.generator_state]: number
+-// CHECK-NEXT:  %4 = CreateGeneratorInst (:object) %0: environment, %VS3: any, %"?anon_1_asyncFn 1#"(): functionCode
++// CHECK-NEXT:  %4 = CreateGeneratorInst (:object) %0: environment, %VS3: any, %"asyncFn 2#"(): functionCode
+ // CHECK-NEXT:       ReturnInst %4: object
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function asyncFn(): any [allCallsitesKnownInStrictMode]
++// CHECK:function "asyncFn 1#"(): any [allCallsitesKnownInStrictMode]
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsStrictInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:undefined) %<this>: undefined
+@@ -300,7 +300,7 @@ function test_async() {
+ // CHECK-NEXT:        ReturnInst %46: object
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:generator inner "?anon_1_asyncFn 1#"(action: number, value: any): any
++// CHECK:generator inner "asyncFn 2#"(action: number, value: any): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = LoadParamInst (:any) %value: any
+ // CHECK-NEXT:  %1 = LoadParamInst (:number) %action: number
+diff --git a/test/Optimizer/function-analysis-call-closure.js b/test/Optimizer/function-analysis-call-closure.js
+index 5db83b33..ae6f7043 100644
+--- a/test/Optimizer/function-analysis-call-closure.js
++++ b/test/Optimizer/function-analysis-call-closure.js
+@@ -28,7 +28,7 @@ function main() {
+ // CHECK:function main(): undefined
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %f(): functionCode
+-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %f(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
++// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %f(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+diff --git a/test/Optimizer/function-analysis-chained-vars.js b/test/Optimizer/function-analysis-chained-vars.js
+index 807b8932..65da36db 100644
+--- a/test/Optimizer/function-analysis-chained-vars.js
++++ b/test/Optimizer/function-analysis-chained-vars.js
+@@ -44,7 +44,7 @@ function main() {
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS0.i]: number
+ // CHECK-NEXT:  %3 = CreateFunctionInst (:object) %0: environment, %VS0: any, %x(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %3: object, [%VS0.x]: object
+-// CHECK-NEXT:  %5 = CallInst (:object) %1: object, %foo(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %5 = CallInst (:object) %1: object, %foo(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+@@ -74,6 +74,6 @@ function main() {
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS1.y]: object
+ // CHECK-NEXT:  %2 = ResolveScopeInst (:environment) %VS0: any, %VS1: any, %0: environment
+-// CHECK-NEXT:  %3 = CallInst (:number) %1: object, %x(): functionCode, true: boolean, %2: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %3 = CallInst (:number) %1: object, %x(): functionCode, true: boolean, %2: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/function-analysis-single-store.js b/test/Optimizer/function-analysis-single-store.js
+index 2e293598..4486c05e 100644
+--- a/test/Optimizer/function-analysis-single-store.js
++++ b/test/Optimizer/function-analysis-single-store.js
+@@ -28,7 +28,7 @@ function main(x) {
+ // CHECK:function main(x: any): undefined
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %f(): functionCode
+-// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %f(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number
++// CHECK-NEXT:  %1 = CallInst (:undefined) %0: object, %f(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+diff --git a/test/Optimizer/inline-recursive-indirect.js b/test/Optimizer/inline-recursive-indirect.js
+index d5db2310..cdbb7ddc 100644
+--- a/test/Optimizer/inline-recursive-indirect.js
++++ b/test/Optimizer/inline-recursive-indirect.js
+@@ -44,7 +44,7 @@
+ // CHECK-NEXT:  %2 = CreateFunctionInst (:object) %1: environment, %VS1: any, %fact(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: object, [%VS1.fact]: object
+ // CHECK-NEXT:  %4 = CreateFunctionInst (:object) %1: environment, %VS1: any, %f(): functionCode
+-// CHECK-NEXT:  %5 = CallInst (:number) %4: object, %f(): functionCode, true: boolean, %1: environment, undefined: undefined, 0: number, 0: number
++// CHECK-NEXT:  %5 = CallInst (:number) %4: object, %f(): functionCode, true: boolean, %1: environment, undefined: undefined, undefined: undefined, 0: number
+ // CHECK-NEXT:       ReturnInst %5: number
+ // CHECK-NEXT:function_end
+ 
+@@ -59,7 +59,7 @@
+ // CHECK-NEXT:%BB2:
+ // CHECK-NEXT:  %5 = LoadFrameInst (:object) %0: environment, [%VS1.fact]: object
+ // CHECK-NEXT:  %6 = FSubtractInst (:number) %1: number, 1: number
+-// CHECK-NEXT:  %7 = CallInst (:number) %5: object, %fact(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number, %6: number
++// CHECK-NEXT:  %7 = CallInst (:number) %5: object, %fact(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined, %6: number
+ // CHECK-NEXT:  %8 = FMultiplyInst (:number) %1: number, %7: number
+ // CHECK-NEXT:       ReturnInst %8: number
+ // CHECK-NEXT:function_end
+@@ -68,7 +68,7 @@
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS1: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS1.fact]: object
+-// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %fact(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number, 99: number
++// CHECK-NEXT:  %2 = CallInst (:number) %1: object, %fact(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined, 99: number
+ // CHECK-NEXT:  %3 = FMultiplyInst (:number) 100: number, %2: number
+ // CHECK-NEXT:       ReturnInst %3: number
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/inline-recursive.js b/test/Optimizer/inline-recursive.js
+index 7aca6fdf..f21f077f 100644
+--- a/test/Optimizer/inline-recursive.js
++++ b/test/Optimizer/inline-recursive.js
+@@ -38,6 +38,6 @@
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = GetParentScopeInst (:environment) %VS0: any, %parentScope: environment
+ // CHECK-NEXT:  %1 = LoadFrameInst (:object) %0: environment, [%VS0.f]: object
+-// CHECK-NEXT:  %2 = CallInst (:any) %1: object, %f(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %2 = CallInst (:any) %1: object, %f(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       UnreachableInst
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/noinline-directive.js b/test/Optimizer/noinline-directive.js
+index a30508c1..34165899 100644
+--- a/test/Optimizer/noinline-directive.js
++++ b/test/Optimizer/noinline-directive.js
+@@ -57,11 +57,11 @@ function outer(a) {
+ // CHECK-NEXT:  %1 = CreateFunctionInst (:object) empty: any, empty: any, %fooNoInline(): functionCode
+ // CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %fooNoInlineLast(): functionCode
+ // CHECK-NEXT:  %3 = BinaryAddInst (:string|number) %0: any, 5: number
+-// CHECK-NEXT:  %4 = CallInst (:string|number) %1: object, %fooNoInline(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %0: any
++// CHECK-NEXT:  %4 = CallInst (:string|number) %1: object, %fooNoInline(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, %0: any
+ // CHECK-NEXT:  %5 = BinaryAddInst (:string|number) %3: string|number, %4: string|number
+ // CHECK-NEXT:  %6 = BinaryAddInst (:string|number) %0: any, 50: number
+ // CHECK-NEXT:  %7 = BinaryAddInst (:string|number) %5: string|number, %6: string|number
+-// CHECK-NEXT:  %8 = CallInst (:string|number) %2: object, %fooNoInlineLast(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, %0: any
++// CHECK-NEXT:  %8 = CallInst (:string|number) %2: object, %fooNoInlineLast(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, %0: any
+ // CHECK-NEXT:  %9 = BinaryAddInst (:string|number) %7: string|number, %8: string|number
+ // CHECK-NEXT:        ReturnInst %9: string|number
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/regress-function-analysis-iter.js b/test/Optimizer/regress-function-analysis-iter.js
+index 4077bcde..80a3e137 100644
+--- a/test/Optimizer/regress-function-analysis-iter.js
++++ b/test/Optimizer/regress-function-analysis-iter.js
+@@ -53,13 +53,13 @@
+ // CHECK-NEXT:  %4 = PhiInst (:number) %6: number, %BB2, %12: number, %BB5
+ // CHECK-NEXT:       ReturnInst %4: number
+ // CHECK-NEXT:%BB2:
+-// CHECK-NEXT:  %6 = CallInst (:number) %1: object, %f1(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %6 = CallInst (:number) %1: object, %f1(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:       BranchInst %BB1
+ // CHECK-NEXT:%BB3:
+ // CHECK-NEXT:  %8 = TryLoadGlobalPropertyInst (:any) globalObject: object, "b": string
+ // CHECK-NEXT:       CondBranchInst %8: any, %BB5, %BB4
+ // CHECK-NEXT:%BB4:
+-// CHECK-NEXT:  %10 = CallInst (:number) %1: object, %f1(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %10 = CallInst (:number) %1: object, %f1(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:        BranchInst %BB5
+ // CHECK-NEXT:%BB5:
+ // CHECK-NEXT:  %12 = PhiInst (:number) %10: number, %BB4, 0: number, %BB3
+diff --git a/test/Optimizer/regress-optional-chaining-await.js b/test/Optimizer/regress-optional-chaining-await.js
+index 1a4e0619..ec8bf10b 100644
+--- a/test/Optimizer/regress-optional-chaining-await.js
++++ b/test/Optimizer/regress-optional-chaining-await.js
+@@ -19,27 +19,27 @@ async function thisFn() {
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS0: any, empty: any
+ // CHECK-NEXT:       DeclareGlobalVarInst "thisFn": string
+-// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %?anon_1_thisFn(): functionCode
++// CHECK-NEXT:  %2 = CreateFunctionInst (:object) empty: any, empty: any, %thisFn(): functionCode
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %2: object, [%VS0.?anon_0_thisFn_innerClosure]: object
+-// CHECK-NEXT:  %4 = CreateFunctionInst (:object) %0: environment, %VS0: any, %thisFn(): functionCode
++// CHECK-NEXT:  %4 = CreateFunctionInst (:object) %0: environment, %VS0: any, %"thisFn 1#"(): functionCode
+ // CHECK-NEXT:       StorePropertyLooseInst %4: object, globalObject: object, "thisFn": string
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+ // CHECK:scope %VS1 [<this>: any, generator_state: number, idx: number]
+ 
+-// CHECK:function ?anon_1_thisFn(): object
++// CHECK:function thisFn(): object
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateScopeInst (:environment) %VS1: any, empty: any
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+ // CHECK-NEXT:       StoreFrameInst %0: environment, %1: any, [%VS1.<this>]: any
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS1.idx]: number
+ // CHECK-NEXT:       StoreFrameInst %0: environment, 0: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:  %5 = CreateGeneratorInst (:object) %0: environment, %VS1: any, %"?anon_1_thisFn 1#"(): functionCode
++// CHECK-NEXT:  %5 = CreateGeneratorInst (:object) %0: environment, %VS1: any, %"thisFn 2#"(): functionCode
+ // CHECK-NEXT:       ReturnInst %5: object
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:function thisFn(): any
++// CHECK:function "thisFn 1#"(): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateArgumentsLooseInst (:object)
+ // CHECK-NEXT:  %1 = LoadParamInst (:any) %<this>: any
+@@ -51,7 +51,7 @@ async function thisFn() {
+ // CHECK-NEXT:       ReturnInst %6: any
+ // CHECK-NEXT:function_end
+ 
+-// CHECK:generator inner "?anon_1_thisFn 1#"(action: number, value: any): any
++// CHECK:generator inner "thisFn 2#"(action: number, value: any): any
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = LoadParamInst (:any) %value: any
+ // CHECK-NEXT:  %1 = LoadParamInst (:number) %action: number
+diff --git a/test/Optimizer/uninit-prop-access-opt.js b/test/Optimizer/uninit-prop-access-opt.js
+index 5d87cd14..d43aa00f 100644
+--- a/test/Optimizer/uninit-prop-access-opt.js
++++ b/test/Optimizer/uninit-prop-access-opt.js
+@@ -42,7 +42,7 @@ print(f());
+ // CHECK:function global(): undefined
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = CreateFunctionInst (:object) empty: any, empty: any, %""(): functionCode
+-// CHECK-NEXT:  %1 = CallInst [njsf] (:undefined) %0: object, %""(): functionCode, true: boolean, empty: any, undefined: undefined, 0: number, 0: number
++// CHECK-NEXT:  %1 = CallInst [njsf] (:undefined) %0: object, %""(): functionCode, true: boolean, empty: any, undefined: undefined, undefined: undefined, 0: number
+ // CHECK-NEXT:       ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+ 
+@@ -64,7 +64,7 @@ print(f());
+ // CHECK-NEXT:        StoreFrameInst %0: environment, %10: object, [%VS0.?Foo.prototype]: object
+ // CHECK-NEXT:        StorePropertyStrictInst %10: object, %8: object, "prototype": string
+ // CHECK-NEXT:  %13 = TryLoadGlobalPropertyInst (:any) globalObject: object, "print": string
+-// CHECK-NEXT:  %14 = CallInst [njsf] (:undefined) %2: object, %f(): functionCode, true: boolean, %0: environment, undefined: undefined, 0: number
++// CHECK-NEXT:  %14 = CallInst [njsf] (:undefined) %2: object, %f(): functionCode, true: boolean, %0: environment, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:  %15 = CallInst (:any) %13: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:        ReturnInst undefined: undefined
+ // CHECK-NEXT:function_end
+diff --git a/test/SourceMap/symbolicator.js.in b/test/SourceMap/symbolicator.js.in
+index afe5638b..922e57c9 100644
+--- a/test/SourceMap/symbolicator.js.in
++++ b/test/SourceMap/symbolicator.js.in
+@@ -4,7 +4,7 @@ exports = {};
+ // Symbolicate the STACKTRACE variable with the SOURCEMAP variable.
+ function doSymbolication() {
+   var sourceMapInstance = new exports.sourceMap.SourceMapConsumer(JSON.parse(SOURCEMAP))
+-  var symbolicated = STACKTRACE.replace(/\(address at .*?:(\d+):(\d+)\)/g,
++  var symbolicated = STACKTRACE.replace(/address at [^\s()]*?:(\d+):(\d+)/g,
+       function(match, line, col) {
+         var original = sourceMapInstance.originalPositionFor({
+           line: Number(line),
+@@ -14,7 +14,7 @@ function doSymbolication() {
+         // SourceMapConsumer: 1-based lines, 0-based columns
+         // Hermes: 1-based lines, 1-based columns
+         var column = original.column != null ? original.column + 1 : original.column;
+-        return '(' + original.source + ':' + original.line + ':' + column + ')';
++        return original.source + ':' + original.line + ':' + column;
+       }
+   );
+   symbolicated = symbolicated.replace(/address at /g, '')
+diff --git a/test/debugger/break-uncaught.js b/test/debugger/break-uncaught.js
+index 8fd34dd2..10f9f72f 100644
+--- a/test/debugger/break-uncaught.js
++++ b/test/debugger/break-uncaught.js
+@@ -25,4 +25,4 @@ foo();
+ 
+ // CHECK:      Error: asdf
+ // CHECK-NEXT:     at foo ({{.*}}:17:9)
+-// CHECK-NEXT:     at global ({{.*}}:19:1)
++// CHECK-NEXT:     at {{.*}}:19:1
+diff --git a/test/debugger/step-in-async.js b/test/debugger/step-in-async.js
+index 9c0ce664..7cb585e9 100644
+--- a/test/debugger/step-in-async.js
++++ b/test/debugger/step-in-async.js
+@@ -23,7 +23,7 @@ test().then(() => {
+ // CHECK:Break on 'debugger' statement in global: {{.*}}step-in-async.js[3]:15:1
+ // CHECK-NEXT:Set breakpoint 1 at {{.*}}step-in-async.js[3]:12:3
+ // CHECK-NEXT:Continuing execution
+-// CHECK-NEXT:Break on breakpoint 1 in ?anon_3_test: {{.*}}step-in-async.js[3]:12:3
++// CHECK-NEXT:Break on breakpoint 1 in test: {{.*}}step-in-async.js[3]:12:3
+ // CHECK-NEXT:inside async function
+ // CHECK-NEXT:Stepped to global: {{.*}}step-in-async.js[3]:17:8
+ // CHECK-NEXT:Continuing execution
+diff --git a/test/debugger/vars-async-arrow.js b/test/debugger/vars-async-arrow.js
+index 7216ec8e..b21d37f1 100644
+--- a/test/debugger/vars-async-arrow.js
++++ b/test/debugger/vars-async-arrow.js
+@@ -18,6 +18,6 @@ x();
+ 
+ // Auto-generated content below. Please do not modify manually.
+ 
+-// CHECK:Break on 'debugger' statement in ?anon_4_x: {{.*}}vars-async-arrow.js[3]:14:3
+-// CHECK-NEXT:this = function ?anon_4_x() { [bytecode] }
++// CHECK:Break on 'debugger' statement in x: {{.*}}vars-async-arrow.js[3]:14:3
++// CHECK-NEXT:this = function x() { [bytecode] }
+ // CHECK-NEXT:Continuing execution
+diff --git a/test/hermes/console-host-job-throw.js b/test/hermes/console-host-job-throw.js
+index cd93b653..4e3d1501 100644
+--- a/test/hermes/console-host-job-throw.js
++++ b/test/hermes/console-host-job-throw.js
+@@ -41,11 +41,11 @@ queueMicrotask(_ => {
+ // CHECK-NEXT: job1
+ // CHECK-NEXT: job2
+ // CHECK-NEXT: Uncaught Error: from job2
+-// CHECK-NEXT:  at anonymous ({{.*}})
++// CHECK-NEXT:  at {{.*}}
+ 
+ // CHECK-NEXT: job3
+ // CHECK-NEXT: job4
+ // CHECK-NEXT: Uncaught Error: from job4
+-// CHECK-NEXT:  at anonymous ({{.*}})
++// CHECK-NEXT:  at {{.*}}
+ 
+ // CHECK-NEXT: job5
+diff --git a/test/hermes/error-capture-stack-trace.js b/test/hermes/error-capture-stack-trace.js
+index a4e1cbf3..105921f8 100644
+--- a/test/hermes/error-capture-stack-trace.js
++++ b/test/hermes/error-capture-stack-trace.js
+@@ -32,7 +32,7 @@ print(a());
+ //CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:12)
+ //CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:10)
+ //CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:29:7)
++//CHECK-NEXT:  at {{.*/error-capture-stack-trace.js}}:29:7
+ 
+ // Skips the top frame (`c`)
+ print(a(c));
+@@ -40,24 +40,24 @@ print(a(c));
+ //CHECK-NEXT:  at f ({{.*/error-capture-stack-trace.js}}:19:12)
+ //CHECK-NEXT:  at b ({{.*/error-capture-stack-trace.js}}:21:10)
+ //CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:38:7)
++//CHECK-NEXT:  at {{.*/error-capture-stack-trace.js}}:38:7
+ 
+ // Skips everything down to `b`
+ print(a(b));
+ //CHECK-NEXT: Error
+ //CHECK-NEXT:  at a ({{.*/error-capture-stack-trace.js}}:25:10)
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:46:7)
++//CHECK-NEXT:  at {{.*/error-capture-stack-trace.js}}:46:7
+ 
+ // Skips everything down to `a`
+ print(a(a));
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:  at global ({{.*/error-capture-stack-trace.js}}:52:7)
++//CHECK-NEXT:  at {{.*/error-capture-stack-trace.js}}:52:7
+ 
+ // Drills through a bound sentinel function to reach the underlying JSFunction
+ var bound_a = a.bind(null);
+ print(bound_a(bound_a));
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:  at global ({{.*}})
++//CHECK-NEXT:  at {{.*}}
+ 
+ // Skips the entire stack if the sentinel is a function that's not found
+ print(a(() => {}));
+@@ -69,7 +69,7 @@ var err = {get name() { return 'Foo'; }};
+ Error.captureStackTrace(err);
+ print(err.stack);
+ //CHECK-NEXT: Foo
+-//CHECK-NEXT:  at global ({{.*}})
++//CHECK-NEXT:  at {{.*}}
+ 
+ // Calling with no args
+ function captureOnInvalid() {
+@@ -115,7 +115,7 @@ var err = (function makeErr() { return new Error(); })();
+ Error.captureStackTrace(err);
+ print(err.stack);
+ //CHECK: Error
+-//CHECK-NEXT:  at global ({{.*}})
++//CHECK-NEXT:  at {{.*}}
+ 
+ // Overrides an already-called stack getter on an Error instance
+ var err = (function makeErr() { return new Error(); })();
+@@ -125,7 +125,7 @@ print(err.stack);
+ Error.captureStackTrace(err);
+ print(err.stack);
+ //CHECK: Error
+-//CHECK-NEXT:  at global ({{.*}})
++//CHECK-NEXT:  at {{.*}}
+ 
+ // Throws if the target object is frozen
+ try {
+diff --git a/test/hermes/error-prepare-stack-trace-uncaught-2.js b/test/hermes/error-prepare-stack-trace-uncaught-2.js
+index 88a8b374..847b01b3 100644
+--- a/test/hermes/error-prepare-stack-trace-uncaught-2.js
++++ b/test/hermes/error-prepare-stack-trace-uncaught-2.js
+@@ -13,5 +13,5 @@
+ Error.prepareStackTrace = (e, callSites) => {throw new Error("inner")};
+ throw new Error("outer");
+ // CHECK: Uncaught Error: outer
+-// CHECK-NEXT: at global ([[SRC]]:14:7)
++// CHECK-NEXT: at [[SRC]]:14:7
+ // CHECK-EMPTY
+diff --git a/test/hermes/error-prepare-stack-trace.js b/test/hermes/error-prepare-stack-trace.js
+index aac827d1..3c674c51 100644
+--- a/test/hermes/error-prepare-stack-trace.js
++++ b/test/hermes/error-prepare-stack-trace.js
+@@ -12,7 +12,7 @@
+ Error.prepareStackTrace = (e, callSites) => e.stack;
+ print((new Error).stack);
+ //CHECK: Error
+-//CHECK-NEXT: at global ({{.*/error-prepare-stack-trace\.js}}:13:8)
++//CHECK-NEXT: at {{.*/error-prepare-stack-trace\.js}}:13:8
+ 
+ Error.prepareStackTrace = (e, callSites) => callSites;
+ 
+@@ -80,7 +80,7 @@ printCallSites([1].map(_ => Error().stack)[0]);
+ Error.prepareStackTrace = {};
+ print((new Error).stack);
+ //CHECK: Error
+-//CHECK-NEXT: at global ({{.*/error-prepare-stack-trace\.js}}:81:8)
++//CHECK-NEXT: at {{.*/error-prepare-stack-trace\.js}}:81:8
+ 
+ function printCallSite(callSite) {
+   var s = '';
+diff --git a/test/hermes/error.js b/test/hermes/error.js
+index a8f697a2..40c48dc3 100644
+--- a/test/hermes/error.js
++++ b/test/hermes/error.js
+@@ -103,4 +103,4 @@ Object.defineProperty(e, "message", {
+ });
+ print(e.stack);
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:     at global{{.*}}
++//CHECK-NEXT:     at {{.*}}
+diff --git a/test/hermes/eval-errors.js b/test/hermes/eval-errors.js
+index 4ff30aa8..1e3c263f 100644
+--- a/test/hermes/eval-errors.js
++++ b/test/hermes/eval-errors.js
+@@ -33,4 +33,4 @@ try {
+ }
+ //CHECK: SyntaxError: 1:41:with statement is not supported
+ //CHECK-NEXT:     at new Function (<anonymous>)
+-//CHECK-NEXT:     at global ({{.*}}eval-errors.js:{{.*}}:13)
++//CHECK-NEXT:     at {{.*}}eval-errors.js:{{.*}}:13
+diff --git a/test/hermes/execution-time-limit-eval.js b/test/hermes/execution-time-limit-eval.js
+index fed81e8c..6346b721 100644
+--- a/test/hermes/execution-time-limit-eval.js
++++ b/test/hermes/execution-time-limit-eval.js
+@@ -26,4 +26,4 @@ entryPoint();
+ //CHECK-NEXT:    at helper {{.*}}
+ //CHECK-NEXT:    at entryPoint {{.*}}
+ //CHECK-NEXT:    at eval {{.*}}
+-//CHECK-NEXT:    at global {{.*}}
++//CHECK-NEXT:    at {{.*}}
+diff --git a/test/hermes/prohibit-invoke.js b/test/hermes/prohibit-invoke.js
+index e3fb3911..bac866e8 100644
+--- a/test/hermes/prohibit-invoke.js
++++ b/test/hermes/prohibit-invoke.js
+@@ -15,8 +15,8 @@
+   } catch (e) {
+     print("caught", e.stack);
+ //CHECK: caught TypeError: Function is not a constructor
+-//CHECK-NEXT: at anonymous ({{.*}}prohibit-invoke.js:{{.*}})
+-//CHECK-NEXT: at global ({{.*}}prohibit-invoke.js:{{.*}})
++//CHECK-NEXT: at {{.*}}prohibit-invoke.js:{{.*}}
++//CHECK-NEXT: at {{.*}}prohibit-invoke.js:{{.*}}
+   }
+ 
+   arrow1();
+@@ -41,8 +41,8 @@ globalThis.a = "a";
+   } catch (e) {
+     print(e.stack);
+ //CHECK-NEXT: TypeError: Function is not a constructor
+-//CHECK-NEXT: at anonymous ({{.*}}prohibit-invoke.js:{{.*}})
+-//CHECK-NEXT: at global ({{.*}}prohibit-invoke.js:{{.*}})
++//CHECK-NEXT: at {{.*}}prohibit-invoke.js:{{.*}}
++//CHECK-NEXT: at {{.*}}prohibit-invoke.js:{{.*}}
+   }
+ 
+   try {
+@@ -50,8 +50,8 @@ globalThis.a = "a";
+   } catch (e) {
+     print(e.stack);
+ //CHECK-NEXT: TypeError: Function is not a constructor
+-//CHECK-NEXT: at anonymous ({{.*}}prohibit-invoke.js:{{.*}})
+-//CHECK-NEXT: at global ({{.*}}prohibit-invoke.js:{{.*}})
++//CHECK-NEXT: at {{.*}}prohibit-invoke.js:{{.*}}
++//CHECK-NEXT: at {{.*}}prohibit-invoke.js:{{.*}}
+   }
+ })();
+ 
+diff --git a/test/hermes/regress-error-capture-stack-trace-native-constructor.js b/test/hermes/regress-error-capture-stack-trace-native-constructor.js
+index 4f9309fc..9171e45e 100644
+--- a/test/hermes/regress-error-capture-stack-trace-native-constructor.js
++++ b/test/hermes/regress-error-capture-stack-trace-native-constructor.js
+@@ -23,7 +23,7 @@ print((new BaseError()).stack);
+ // CHECK-LABEL: BaseError()
+ // CHECK-NEXT: Error
+ // CHECK-NEXT:     at new BaseError ({{.*}}.js:14:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:22:8)
++// CHECK-NEXT:     at {{.*}}.js:22:8
+ 
+ print("BaseError(Error)");
+ print((new BaseError(Error)).stack);
+@@ -39,7 +39,7 @@ print("BaseError(BaseError)");
+ print((new BaseError(BaseError)).stack);
+ // CHECK-LABEL: BaseError(BaseError)
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at global ({{.*}}.js:39:8)
++// CHECK-NEXT:     at {{.*}}.js:39:8
+ 
+ print("BaseError(BaseError.constructor)");
+ print((new BaseError(BaseError.constructor)).stack);
+@@ -50,9 +50,9 @@ print("DerivedError()");
+ print((new DerivedError()).stack);
+ // CHECK-LABEL: DerivedError()
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
++// CHECK-NEXT:     at DerivedError.BaseError ({{.*}}.js:14:11)
+ // CHECK-NEXT:     at new DerivedError ({{.*}}.js:18:15)
+-// CHECK-NEXT:     at global ({{.*}}.js:50:8)
++// CHECK-NEXT:     at {{.*}}.js:50:8
+ 
+ print("DerivedError(Error)");
+ print((new DerivedError(Error)).stack);
+@@ -69,7 +69,7 @@ print((new DerivedError(BaseError)).stack);
+ // CHECK-LABEL: DerivedError(BaseError)
+ // CHECK-NEXT: Error
+ // CHECK-NEXT:     at new DerivedError ({{.*}}.js:18:15)
+-// CHECK-NEXT:     at global ({{.*}}.js:68:8)
++// CHECK-NEXT:     at {{.*}}.js:68:8
+ 
+ print("DerivedError(BaseError.constructor)");
+ print((new DerivedError(BaseError.constructor)).stack);
+@@ -80,7 +80,7 @@ print("DerivedError(DerivedError)");
+ print((new DerivedError(DerivedError)).stack);
+ // CHECK-LABEL: DerivedError(DerivedError)
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at global ({{.*}}.js:80:8)
++// CHECK-NEXT:     at {{.*}}.js:80:8
+ 
+ print("DerivedError(DerivedError.constructor)");
+ print((new DerivedError(DerivedError.constructor)).stack);
+diff --git a/test/hermes/regress-error-stack-native-stack-overflow.js b/test/hermes/regress-error-stack-native-stack-overflow.js
+index 420e0cf1..6056bec4 100644
+--- a/test/hermes/regress-error-stack-native-stack-overflow.js
++++ b/test/hermes/regress-error-stack-native-stack-overflow.js
+@@ -22,9 +22,9 @@ test("overriding toString", () => {
+ });
+ // CHECK-LABEL: overriding toString
+ // CHECK-NEXT: Error: overriding toString
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:19:15)
++// CHECK-NEXT:     at {{.*}}.js:19:15
+ // CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:18:1)
++// CHECK-NEXT:     at {{.*}}.js:18:1
+ 
+ test("overriding name getter", () => {
+     var err = new Error("overriding name getter");
+@@ -33,9 +33,9 @@ test("overriding name getter", () => {
+ });
+ // CHECK-LABEL: overriding name getter
+ // CHECK-NEXT: <while converting error to string: RangeError: Maximum call stack size exceeded (native stack depth)>
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:30:15)
++// CHECK-NEXT:     at {{.*}}.js:30:15
+ // CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:29:1)
++// CHECK-NEXT:     at {{.*}}.js:29:1
+ 
+ test("overriding message getter", () => {
+     var err = new Error("overriding message getter");
+@@ -44,9 +44,9 @@ test("overriding message getter", () => {
+ });
+ // CHECK-LABEL: overriding message getter
+ // CHECK-NEXT: Error: overriding message getter
+-// CHECK-NEXT:     at anonymous ({{.*}}.js:41:15)
++// CHECK-NEXT:     at {{.*}}.js:41:15
+ // CHECK-NEXT:     at test ({{.*}}.js:15:11)
+-// CHECK-NEXT:     at global ({{.*}}.js:40:1)
++// CHECK-NEXT:     at {{.*}}.js:40:1
+ 
+ test("Object.toString => this.stack", () => {
+     var o = { toString: function() { return this.stack; } };
+diff --git a/test/hermes/source-url-error.js b/test/hermes/source-url-error.js
+index 229ecab7..94c02240 100644
+--- a/test/hermes/source-url-error.js
++++ b/test/hermes/source-url-error.js
+@@ -19,4 +19,4 @@ try{ throw new Error(); } catch (e) {
+     print(e.stack);
+ }
+ //CHECK-NEXT: Error
+-//CHECK-NEXT:   at global (foo:18:12)
++//CHECK-NEXT:   at foo:18:12
+diff --git a/test/hermes/stack-builtin-frames.js b/test/hermes/stack-builtin-frames.js
+index 3137772e..9c5469fe 100644
+--- a/test/hermes/stack-builtin-frames.js
++++ b/test/hermes/stack-builtin-frames.js
+@@ -61,28 +61,28 @@ print(
+   return out.join("\n");
+ })());
+ 
+-// CHECK: forEach: at anonymous | at Array.forEach (<anonymous>) | at forEach
+-// CHECK-NEXT: map: at anonymous | at Array.map (<anonymous>) | at map
+-// CHECK-NEXT: sort: at anonymous | at Array.sort (<anonymous>) | at sort
+-// CHECK-NEXT: arrayFrom: at anonymous | at Array.from (<anonymous>) | at arrayFrom
+-// CHECK-NEXT: jsonParse: at anonymous | at JSON.parse (<anonymous>) | at jsonParse
+-// CHECK-NEXT: jsonStringify: at toJSON | at JSON.stringify (<anonymous>) | at jsonStringify
+-// CHECK-NEXT: replace: at anonymous | at String.replace (<anonymous>) | at replace
+-// CHECK-NEXT: mapForEach: at anonymous | at Map.forEach (<anonymous>) | at mapForEach
+-// CHECK-NEXT: typed: at anonymous | at Uint8Array.forEach (<anonymous>) | at typed
+-// CHECK-NEXT: arrayLike: at anonymous | at Object.forEach (<anonymous>) | at arrayLike
+-// CHECK-NEXT: subclass: at anonymous | at MyArr.forEach (<anonymous>) | at subclass
+-// CHECK-NEXT: promise: at anonymous | at new Promise (<anonymous>) | at promise
++// CHECK: forEach: at <loc> | at Array.forEach (<anonymous>) | at forEach
++// CHECK-NEXT: map: at <loc> | at Array.map (<anonymous>) | at map
++// CHECK-NEXT: sort: at <loc> | at Array.sort (<anonymous>) | at sort
++// CHECK-NEXT: arrayFrom: at <loc> | at Array.from (<anonymous>) | at arrayFrom
++// CHECK-NEXT: jsonParse: at Object.<anonymous> | at JSON.parse (<anonymous>) | at jsonParse
++// CHECK-NEXT: jsonStringify: at Object.toJSON | at JSON.stringify (<anonymous>) | at jsonStringify
++// CHECK-NEXT: replace: at <loc> | at String.replace (<anonymous>) | at replace
++// CHECK-NEXT: mapForEach: at <loc> | at Map.forEach (<anonymous>) | at mapForEach
++// CHECK-NEXT: typed: at <loc> | at Uint8Array.forEach (<anonymous>) | at typed
++// CHECK-NEXT: arrayLike: at <loc> | at Object.forEach (<anonymous>) | at arrayLike
++// CHECK-NEXT: subclass: at <loc> | at MyArr.forEach (<anonymous>) | at subclass
++// CHECK-NEXT: promise: at <loc> | at new Promise (<anonymous>) | at promise
+ // CHECK-NEXT: call: at f | at call
+ // CHECK-NEXT: apply: at f | at apply
+ // CHECK-NEXT: reflectApply: at f | at reflectApply
+ // CHECK-NEXT: reflectConstruct: at new F | at reflectConstruct
+ // CHECK-NEXT: bound: at f | at bound
+-// CHECK-NEXT: stringFn: at toString | at String (<anonymous>) | at stringFn
+-// CHECK-NEXT: getter: at get | at Object.assign (<anonymous>) | at getter
+-// CHECK-NEXT: objectKeysProxy: at ownKeys | at Object.keys (<anonymous>) | at objectKeysProxy
+-// CHECK-NEXT: some: at anonymous | at Array.some (<anonymous>) | at some
+-// CHECK-NEXT: findOnString: at anonymous | at String.find (<anonymous>) | at findOnString
++// CHECK-NEXT: stringFn: at Object.toString | at String (<anonymous>) | at stringFn
++// CHECK-NEXT: getter: at Object.get [as x] | at Object.assign (<anonymous>) | at getter
++// CHECK-NEXT: objectKeysProxy: at Object.ownKeys | at Object.keys (<anonymous>) | at objectKeysProxy
++// CHECK-NEXT: some: at <loc> | at Array.some (<anonymous>) | at some
++// CHECK-NEXT: findOnString: at <loc> | at String.find (<anonymous>) | at findOnString
+ // CHECK-NEXT: staticThrow: at JSON.parse (<anonymous>) | at staticThrow
+ // CHECK-NEXT: nullCall: at nullCall
+ // CHECK-NEXT: builtinThrow: at Array.reduceRight (<anonymous>) | at builtinThrow
+diff --git a/test/hermes/stack-method-frames.js b/test/hermes/stack-method-frames.js
+new file mode 100644
+index 00000000..89a1a86c
+--- /dev/null
++++ b/test/hermes/stack-method-frames.js
+@@ -0,0 +1,146 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -Xmicrotask-queue %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -fno-inline -Xmicrotask-queue %s | %FileCheck --match-full-lines %s
++
++// User frames name the receiver as V8 does. The expectations are Chromium's
++// output for this file.
++
++function frameName(stack) {
++  var line = stack.split("\n")[1].trim().slice(3);
++  var open = line.indexOf(" (");
++  return open < 0 ? "<location>" : line.slice(0, open);
++}
++function grab() {
++  return frameName(new Error().stack.replace(/\n[^\n]*/, ""));
++}
++function show(label, name) {
++  print(label + ": " + name);
++}
++
++var obj = {
++  method: function () { return grab(); },
++  named: function inner() { return grab(); },
++  arrow: () => grab(),
++  shorthand() { return grab(); },
++  "a b"() { return grab(); },
++  "1"() { return grab(); },
++  get getter() { return grab(); },
++  [Symbol.iterator]() { return grab(); },
++  "get x"() { return grab(); },
++};
++obj.alias = obj.method;
++show("method", obj.method());
++show("named", obj.named());
++show("arrow", obj.arrow());
++show("shorthand", obj.shorthand());
++show("alias", obj.alias());
++show("space", obj["a b"]());
++show("numeric", obj[1]());
++show("getter", obj.getter);
++show("symbol", obj[Symbol.iterator]());
++show("getSpace", obj["get x"]());
++
++class Foo {
++  bar() { return grab(); }
++  static stat() { return grab(); }
++  #priv() { return grab(); }
++  callPriv() { return this.#priv(); }
++  *gen() { yield grab(); }
++  async run() { await null; return grab(); }
++}
++class Sub extends Foo {}
++show("class", new Foo().bar());
++show("subclass", new Sub().bar());
++show("static", Foo.stat());
++show("subStatic", Sub.stat());
++show("generator", new Foo().gen().next().value);
++show("private", new Foo().callPriv());
++
++var proto = { inherited() { return grab(); } };
++show("inherited", Object.create(proto).inherited());
++var bare = Object.create(null);
++bare.m = function m() { return grab(); };
++show("nullProto", bare.m());
++var tagged = { [Symbol.toStringTag]: "Tagged", m() { return grab(); } };
++show("tagged", tagged.m());
++
++function plain() { return grab(); }
++function sloppyNamed() { return grab(); }
++show("plain", plain());
++show("callObject", sloppyNamed.call({}));
++show("callArray", sloppyNamed.call([]));
++show("callNumber", function () { "use strict"; return grab(); }.call(5));
++show("iife", (function () { return grab(); })());
++
++function fnRecv() {}
++fnRecv.m = function m2() { return grab(); };
++show("functionReceiver", fnRecv.m());
++var funcs = [function foo0() { return grab(); }];
++show("arrayElement", funcs[0]());
++
++function rename(name) {
++  var f = function original() { return grab(); };
++  Object.defineProperty(f, "name", { value: name });
++  return f;
++}
++show("emptyName", { m: rename("") }.m());
++show("numberName", { m: rename(1234) }.m());
++show("dottedName", { m: rename("a.b") }.m());
++show("typeName", { m: rename("Object") }.m());
++show("typePrefix", { m: rename("Objectx") }.m());
++show("getPrefix", { m: rename("get m") }.m());
++show("dottedMethod", { m: rename("o.m") }.m());
++show("unnamedGlobal", rename("")());
++
++var holder = {};
++Object.defineProperty(holder, "x", { get: rename("zzz") });
++show("hiddenGetter", holder.x);
++var source = {};
++Object.defineProperty(source, "y", { enumerable: true, get: function get() { show("assignGetter", grab()); return 1; } });
++Object.assign({}, source);
++
++new Foo().run().then(function (name) { show("async", name); });
++
++// CHECK: method: Object.method
++// CHECK-NEXT: named: Object.inner [as named]
++// CHECK-NEXT: arrow: Object.arrow
++// CHECK-NEXT: shorthand: Object.shorthand
++// CHECK-NEXT: alias: Object.method
++// CHECK-NEXT: space: a b
++// CHECK-NEXT: numeric: 1
++// CHECK-NEXT: getter: get getter
++// CHECK-NEXT: symbol: [Symbol.iterator]
++// CHECK-NEXT: getSpace: get x
++// CHECK-NEXT: class: Foo.bar
++// CHECK-NEXT: subclass: Sub.bar
++// CHECK-NEXT: static: Foo.stat
++// CHECK-NEXT: subStatic: Sub.stat
++// CHECK-NEXT: generator: Foo.gen
++// CHECK-NEXT: private: #priv
++// CHECK-NEXT: inherited: Object.inherited
++// CHECK-NEXT: nullProto: Object.m
++// CHECK-NEXT: tagged: Tagged.m
++// CHECK-NEXT: plain: plain
++// CHECK-NEXT: callObject: Object.sloppyNamed
++// CHECK-NEXT: callArray: Array.sloppyNamed
++// CHECK-NEXT: callNumber: Number.<anonymous>
++// CHECK-NEXT: iife: <location>
++// CHECK-NEXT: functionReceiver: fnRecv.m2 [as m]
++// CHECK-NEXT: arrayElement: Array.foo0
++// CHECK-NEXT: emptyName: Object.m
++// CHECK-NEXT: numberName: Object.original [as m]
++// CHECK-NEXT: dottedName: a.b [as m]
++// CHECK-NEXT: typeName: Object [as m]
++// CHECK-NEXT: typePrefix: Object.Objectx [as m]
++// CHECK-NEXT: getPrefix: get m
++// CHECK-NEXT: dottedMethod: o.m
++// CHECK-NEXT: unnamedGlobal: <location>
++// CHECK-NEXT: hiddenGetter: Object.zzz
++// CHECK-NEXT: assignGetter: Object.get [as y]
++// CHECK-NEXT: async: Foo.run
+diff --git a/test/hermes/stacktrace-bound.js b/test/hermes/stacktrace-bound.js
+index 09ffaa3a..11ac09b1 100644
+--- a/test/hermes/stacktrace-bound.js
++++ b/test/hermes/stacktrace-bound.js
+@@ -14,17 +14,17 @@ function foo() {
+ try { foo() } catch (e) { print(e.stack) }
+ // CHECK: Error: qwerty
+ // CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:9)
+-// CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:14:7)
++// CHECK-NEXT:     at {{.*}}/stacktrace-bound.js:14:7
+ 
+ try { foo.bind(null)() } catch (e) { print(e.stack) }
+ // CHECK: Error: qwerty
+ // CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:9)
+-// CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:19:21)
++// CHECK-NEXT:     at {{.*}}/stacktrace-bound.js:19:21
+ 
+ try { foo.bind(null).bind(null)() } catch (e) { print(e.stack) }
+ // CHECK: Error: qwerty
+ // CHECK-NEXT:     at foo ({{.*}}/stacktrace-bound.js:11:9)
+-// CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:24:32)
++// CHECK-NEXT:     at {{.*}}/stacktrace-bound.js:24:32
+ 
+ function chain1() {
+   chain2bound();
+@@ -40,7 +40,7 @@ try { chain1.bind(null)() } catch (e) { print(e.stack) }
+ // CHECK: Error: asdf
+ // CHECK-NEXT:     at chain2 ({{.*}}/stacktrace-bound.js:34:9)
+ // CHECK-NEXT:     at chain1 ({{.*}}/stacktrace-bound.js:30:3)
+-// CHECK-NEXT:     at global ({{.*}}/stacktrace-bound.js:39:24)
++// CHECK-NEXT:     at {{.*}}/stacktrace-bound.js:39:24
+ 
+ function bar() {
+   throw new Error("oops");
+diff --git a/test/hermes/stacktrace.js b/test/hermes/stacktrace.js
+index 53548355..c2b5bc74 100644
+--- a/test/hermes/stacktrace.js
++++ b/test/hermes/stacktrace.js
+@@ -30,7 +30,7 @@ try {
+ //CHECK-NEXT:     at anonVar ({{.*}}stacktrace.js:13:13)
+ //CHECK-NEXT:     at bar ({{.*}}stacktrace.js:15:5)
+ //CHECK-NEXT:     at foo ({{.*}}stacktrace.js:17:3)
+-//CHECK-NEXT:     at global ({{.*}}stacktrace.js:22:5)
++//CHECK-NEXT:     at {{.*}}stacktrace.js:22:5
+ 
+ try {
+   Object.a();
+@@ -38,7 +38,7 @@ try {
+   print(e.stack);
+ }
+ //CHECK-LABEL: TypeError: undefined is not a function
+-//CHECK-NEXT:     at global ({{.*}}stacktrace.js:36:10)
++//CHECK-NEXT:     at {{.*}}stacktrace.js:36:10
+ 
+ function throwit() { throw new Error("EvalTest"); }
+ try {
+@@ -50,7 +50,7 @@ try {
+ //CHECK-LABEL: Error: EvalTest
+ //CHECK-NEXT:    at throwit ({{.*}}stacktrace.js:43:28)
+ //CHECK-NEXT:    at eval (:1:1)
+-//CHECK-NEXT:    at global ({{.*}}stacktrace.js:45:3)
++//CHECK-NEXT:    at {{.*}}stacktrace.js:45:3
+ 
+ function runAndPrint(f) {
+   try {
+@@ -70,7 +70,7 @@ runAndPrint(function() {
+ //CHECK-NEXT: Error: 1
+ //CHECK-NEXT:     at thrower ({{.*}})
+ //CHECK-NEXT:     at Array.forEach (<anonymous>)
+-//CHECK-NEXT:     at anonymous ({{.*}})
++//CHECK-NEXT:     at {{.*}}stacktrace.js:{{[0-9]+}}:{{[0-9]+}}
+ 
+ runAndPrint(function() {
+   "amatchmec".replace("matchme", thrower);
+@@ -78,15 +78,15 @@ runAndPrint(function() {
+ //CHECK-LABEL: Error: matchme
+ //CHECK-NEXT:     at thrower ({{.*}})
+ //CHECK-NEXT:     at String.replace (<anonymous>)
+-//CHECK-NEXT:     at anonymous ({{.*}})
++//CHECK-NEXT:     at {{.*}}stacktrace.js:{{[0-9]+}}:{{[0-9]+}}
+ 
+ runAndPrint(function() {
+   Math.abs({valueOf: thrower});
+ })
+ //CHECK-LABEL: Error
+-//CHECK-NEXT:     at thrower ({{.*}})
++//CHECK-NEXT:     at Object.thrower [as valueOf] ({{.*}})
+ //CHECK-NEXT:     at Math.abs (<anonymous>)
+-//CHECK-NEXT:     at anonymous ({{.*}})
++//CHECK-NEXT:     at {{.*}}stacktrace.js:{{[0-9]+}}:{{[0-9]+}}
+ 
+ 
+ // Ensure that the 'name' property is respected correctly.
+@@ -108,7 +108,7 @@ runAndPrint(func)
+ Object.defineProperty(func, 'name', {writable:true, value:''})
+ runAndPrint(func)
+ //CHECK-LABEL: Error
+-//CHECK-NEXT:    at original ({{.*}})
++//CHECK-NEXT:    at {{.*}}stacktrace.js:94:9
+ 
+ // Only report names that are strings, not numbers or others.
+ Object.defineProperty(func, 'name', {writable:true, value:1234})
+@@ -134,35 +134,35 @@ function cosFactory(name, errorText) {
+ 
+ runAndPrint(cosFactory(123, "CosTest1"));
+ //CHECK-LABEL: Error: CosTest1
+-//CHECK-NEXT:    at valueOf ({{.*}})
++//CHECK-NEXT:    at Object.valueOf ({{.*}})
+ //CHECK-NEXT:    at anonymous (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+-//CHECK-NEXT:    at global ({{.*}})
++//CHECK-NEXT:    at {{.*}}
+ 
+ runAndPrint(cosFactory(null, "CosTest2"));
+ //CHECK-LABEL: Error: CosTest2
+-//CHECK-NEXT:    at valueOf ({{.*}})
++//CHECK-NEXT:    at Object.valueOf ({{.*}})
+ //CHECK-NEXT:    at anonymous (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+-//CHECK-NEXT:    at global ({{.*}})
++//CHECK-NEXT:    at {{.*}}
+ 
+ runAndPrint(cosFactory('', "CosTest3"));
+ //CHECK-LABEL: Error: CosTest3
+-//CHECK-NEXT:    at valueOf ({{.*}})
++//CHECK-NEXT:    at Object.valueOf ({{.*}})
+ //CHECK-NEXT:    at anonymous (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+-//CHECK-NEXT:    at global ({{.*}})
++//CHECK-NEXT:    at {{.*}}
+ 
+ runAndPrint(cosFactory('totallycosine', "CosTest4"));
+ //CHECK-LABEL: Error: CosTest4
+-//CHECK-NEXT:    at valueOf ({{.*}})
++//CHECK-NEXT:    at Object.valueOf ({{.*}})
+ //CHECK-NEXT:    at totallycosine (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+-//CHECK-NEXT:    at global ({{.*}})
++//CHECK-NEXT:    at {{.*}}
+ 
+ // Accessors should be ignored.
+ func = function original2() { throw new Error("original2"); }
+@@ -211,7 +211,7 @@ try {
+   print(e.stack);
+ }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at map2 ({{.*}}stacktrace.js:206:11)
++//CHECK-NEXT:     at Array.map2 ({{.*}}stacktrace.js:206:11)
+ 
+ let object = {
+   someMethod: function() {
+@@ -223,7 +223,7 @@ object.someMethod.displayName = 'anotherMethod';
+ 
+ try { object.someMethod(); } catch (e) { print(e.stack); }
+ //CHECK-LABEL: Error: oops
+-//CHECK-NEXT:     at anotherMethod ({{.*}}stacktrace.js:218:11)
++//CHECK-NEXT:     at Object.anotherMethod [as someMethod] ({{.*}}stacktrace.js:218:11)
+ 
+ function *gen() {
+   print(new Error().stack);
+diff --git a/test/hermes/truncate-long-stack.js b/test/hermes/truncate-long-stack.js
+index 2835eeaa..c1917ebc 100644
+--- a/test/hermes/truncate-long-stack.js
++++ b/test/hermes/truncate-long-stack.js
+@@ -27,12 +27,12 @@ try {
+ }
+ //CHECK:      caught exception
+ //CHECK-NEXT: {{.*}}deep stack
+-//CHECK-NEXT: at foo0
+-//CHECK-NEXT: at foo1
++//CHECK-NEXT: at Array.foo0
++//CHECK-NEXT: at Array.foo1
+ //CHECK:      ... skipping 51 frames
+-//CHECK-NEXT: at foo101
+-//CHECK-NEXT: at foo102
+-//CHECK:      at foo148
+-//CHECK-NEXT: at foo149
+-//CHECK-NEXT: at global
++//CHECK-NEXT: at Array.foo101
++//CHECK-NEXT: at Array.foo102
++//CHECK:      at Array.foo148
++//CHECK-NEXT: at Array.foo149
++//CHECK-NEXT: at {{.*}}truncate-long-stack.js:{{[0-9]+}}:{{[0-9]+}}
+ //CHECK-NEXT: end
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index 3fccfa84..48f26c3a 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -336,7 +336,7 @@ c.doSomething(a, 15);
+     FAIL() << "Expected JSIException";
+   } catch (const facebook::jsi::JSIException &err) {
+     EXPECT_STREQ(
+-        "Property 'invalidRef' doesn't exist\n\nReferenceError: Property 'invalidRef' doesn't exist\n    at anonymous (script.ts:8:9)\n    at global (script.ts:12:3)",
++        "Property 'invalidRef' doesn't exist\n\nReferenceError: Property 'invalidRef' doesn't exist\n    at MyClass.doSomething (script.ts:8:9)\n    at script.ts:12:3",
+         err.what());
+   }
+ }
