@@ -62,8 +62,6 @@ export class HeadlessPush {
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
     data?: string | Uint8Array,
   ): Promise<void> {
-    const id = String(++this.next);
-    const endpoint = new URL(subscription.endpoint);
     const payload =
       data == null
         ? ""
@@ -72,14 +70,18 @@ export class HeadlessPush {
             Buffer.from(subscription.keys.auth, "base64url"),
             Buffer.from(data),
           ).toString("base64");
+    await this.deliver(
+      new URL(subscription.endpoint).searchParams.get("subscription") ?? "",
+      payload,
+    );
+  }
+
+  async deliver(subscription: string, payload: string): Promise<void> {
+    const id = String(++this.next);
     const done = new Promise<void>((resolve) => {
       this.waiting.set(id, resolve);
     });
-    this.emit("received", {
-      id,
-      subscription: endpoint.searchParams.get("subscription") ?? "",
-      payload,
-    });
+    this.emit("received", { id, subscription, payload });
     await done;
   }
 
