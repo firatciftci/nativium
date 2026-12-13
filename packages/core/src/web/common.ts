@@ -194,8 +194,12 @@ if (native?.webrtc != null)
     "RTCPeerConnection",
     "RTCPeerConnectionIceErrorEvent",
     "RTCPeerConnectionIceEvent",
+    "RTCRtpReceiver",
+    "RTCRtpSender",
+    "RTCRtpTransceiver",
     "RTCSctpTransport",
     "RTCSessionDescription",
+    "RTCTrackEvent",
   ]);
 
 if (native?.request != null) {

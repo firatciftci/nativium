@@ -395,6 +395,7 @@ function buildWebRTC(units: ReadonlyArray<string>): void {
       "-Wl,-dead_strip",
       "-Wl,-exported_symbol,_sn_unit_install",
       "-Wl,-exported_symbol,_sn_unit_set_post",
+      "-Wl,-exported_symbol,_sn_unit_set_tracks",
       "-install_name",
       "@rpath/NativiumWebRTC.framework/NativiumWebRTC",
       "-o",

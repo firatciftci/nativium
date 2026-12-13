@@ -5,6 +5,7 @@ import path from "node:path";
 import type { GLHost } from "./web/parts/webgl/context.ts";
 import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
 import type { WebRTCHost } from "./web/parts/webrtc/wire.ts";
+import { trackBinding } from "./headless-tracks.ts";
 import { platform } from "./platform.ts";
 
 const SWIFTSHADER = 4;
@@ -25,7 +26,7 @@ type Addon = GLHost &
   Omit<WebRTCHost, "webrtcLoad"> & {
     init: (egl: string, gles: string, platform: number) => boolean;
     webgpuLoad: (path: string) => boolean;
-    webrtcLoad: (path: string, deliver: () => void) => boolean;
+    webrtcLoad: (path: string, deliver: () => void, tracks: number) => boolean;
   };
 
 const loaded: {
@@ -87,7 +88,8 @@ export function headlessWebRTC(): WebRTCHost | null {
   if (!existsSync(library)) return null;
   const native = addon();
   loaded.webrtc = {
-    webrtcLoad: (deliver) => native.webrtcLoad(library, deliver),
+    webrtcLoad: (deliver) =>
+      native.webrtcLoad(library, deliver, trackBinding.tracksTable()),
     webrtcCall: (op, args, out, data, offset, length) =>
       native.webrtcCall(op, args, out, data, offset, length),
     webrtcPoll: (out) => native.webrtcPoll(out),

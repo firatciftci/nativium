@@ -27,6 +27,13 @@ export const OP = {
   restartIce: 12,
   shouldFireNegotiation: 13,
   channelInfo: 14,
+  addTrack: 15,
+  addTransceiver: 16,
+  removeTrack: 17,
+  replaceTrack: 18,
+  setDirection: 19,
+  stopTransceiver: 20,
+  transceivers: 21,
 } as const;
 
 export const EVENT = {

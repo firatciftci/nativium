@@ -11,7 +11,17 @@ import {
 } from "#web/events";
 import { Blob, blobBytes, bytesOfView } from "#web/form-data";
 import { idl } from "#web/idl";
+import {
+  hostTrack,
+  MediaStream,
+  MediaStreamTrack,
+} from "#web/parts/mediastream";
 import type { Dict } from "./convert.ts";
+import type {
+  RTCRtpReceiver,
+  RTCRtpTransceiver,
+  TransceiverSet,
+} from "./rtp.ts";
 import type { Reader, WebRTCHost } from "./wire.ts";
 import {
   dictionary,
@@ -21,6 +31,17 @@ import {
   member,
   stringSequence,
 } from "./convert.ts";
+import {
+  closeTransceivers,
+  readDirection,
+  readKind,
+  RTCRtpSender,
+  senderTransceiver,
+  setSenderTrack,
+  syncTransceivers,
+  transceiverId,
+  transceiverOf,
+} from "./rtp.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
 const TOKEN = Symbol("webrtc");
@@ -388,6 +409,7 @@ type PeerSlot = {
   pendingOffers: number;
   pendingAnswers: number;
   sctp: RTCSctpTransport | null;
+  rtp: TransceiverSet;
 };
 
 const peerSlots = new WeakMap<object, PeerSlot>();
@@ -396,6 +418,26 @@ function peerSlot(self: object): PeerSlot {
   const found = peerSlots.get(self);
   if (found == null) throw new TypeError("Illegal invocation");
   return found;
+}
+
+function applyTransceivers(
+  slot: PeerSlot,
+  id: number,
+  prefix: string,
+): RTCRtpTransceiver {
+  const reader = host().result();
+  if (id === 0) {
+    const error = readError(reader);
+    throw new DOMException(`${prefix}${error.message}`, "InvalidStateError");
+  }
+  syncTransceivers(slot.rtp, reader, null);
+  const transceiver = transceiverOf(slot.rtp, id);
+  if (transceiver == null)
+    throw new DOMException(
+      `${prefix}The transceiver is missing.`,
+      "OperationError",
+    );
+  return transceiver;
 }
 
 function updateDescriptions(slot: PeerSlot, reader: Reader): void {
@@ -428,6 +470,11 @@ function applyState(
   const signaling = reader.string() as SignalingState;
   updateDescriptions(slot, reader);
   updateSctp(slot, reader);
+  const fireTracks = syncTransceivers(
+    slot.rtp,
+    reader,
+    slot.isClosed ? null : peer,
+  );
   if (slot.isClosed) return;
   if (
     signaling === "have-remote-offer" &&
@@ -439,6 +486,7 @@ function applyState(
     slot.pendingRemote = pendingRemote;
   }
   changeSignalingState(peer, slot, signaling);
+  fireTracks();
 }
 
 function updateSctp(slot: PeerSlot, reader: Reader): void {
@@ -692,6 +740,26 @@ export class RTCPeerConnection extends EventTarget {
       pendingOffers: 0,
       pendingAnswers: 0,
       sctp: null,
+      rtp: {
+        list: [],
+        streams: new Map(),
+        control: {
+          setDirection: (transceiver, direction) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .string(direction)
+              .call(OP.setDirection),
+          stop: (transceiver) =>
+            host().number(id).number(transceiver).call(OP.stopTransceiver),
+          replace: (transceiver, track) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .number(track == null ? 0 : hostTrack(track))
+              .call(OP.replaceTrack),
+        },
+      },
     });
     peers.set(id, this);
     registry.register(this, id);
@@ -988,11 +1056,13 @@ export class RTCPeerConnection extends EventTarget {
     return new Promise((resolve, reject) => {
       const id = request({
         resolve: (reader) => {
+          reader.string();
           updateDescriptions(slot, reader);
           if (!slot.isClosed) resolve();
         },
         reject: (reader) => {
           const error = readError(reader);
+          reader.string();
           updateDescriptions(slot, reader);
           if (!slot.isClosed) reject(toException(error, "addIceCandidate"));
         },
@@ -1156,12 +1226,129 @@ export class RTCPeerConnection extends EventTarget {
     return readChannel(target.result());
   }
 
+  addTrack(...args: Array<unknown>): RTCRtpSender {
+    if (args.length === 0)
+      throw missingArguments("RTCPeerConnection", 1, 0, "addTrack");
+    const slot = peerSlot(this);
+    const prefix = "Failed to execute 'addTrack' on 'RTCPeerConnection': ";
+    const [track, ...rest] = args;
+    if (!(track instanceof MediaStreamTrack))
+      throw new TypeError(
+        `${prefix}parameter 1 is not of type 'MediaStreamTrack'.`,
+      );
+    const streams: Array<string> = [];
+    for (const [index, stream] of rest.entries()) {
+      if (!(stream instanceof MediaStream))
+        throw new TypeError(
+          `${prefix}parameter ${index + 2} is not of type 'MediaStream'.`,
+        );
+      streams.push(stream.id);
+    }
+    if (slot.signalingState === "closed")
+      throw new DOMException(`${prefix}${CLOSED_MESSAGE}`, "InvalidStateError");
+    if (slot.rtp.list.some((item) => item.sender.track === track))
+      throw new DOMException(
+        `${prefix}A sender already exists for the track.`,
+        "InvalidAccessError",
+      );
+    const target = host().number(slot.id).number(hostTrack(track));
+    target.number(streams.length);
+    for (const stream of streams) target.string(stream);
+    const transceiver = applyTransceivers(
+      slot,
+      target.call(OP.addTrack),
+      prefix,
+    );
+    setSenderTrack(transceiver, track);
+    return transceiver.sender;
+  }
+
+  removeTrack(sender: unknown): void {
+    if (arguments.length === 0)
+      throw missingArguments("RTCPeerConnection", 1, 0, "removeTrack");
+    const slot = peerSlot(this);
+    const prefix = "Failed to execute 'removeTrack' on 'RTCPeerConnection': ";
+    if (!(sender instanceof RTCRtpSender))
+      throw new TypeError(
+        `${prefix}parameter 1 is not of type 'RTCRtpSender'.`,
+      );
+    if (slot.signalingState === "closed")
+      throw new DOMException(`${prefix}${CLOSED_MESSAGE}`, "InvalidStateError");
+    const transceiver = senderTransceiver(slot.rtp, sender);
+    if (transceiver == null)
+      throw new DOMException(
+        `${prefix}The sender was not created by this peer connection.`,
+        "InvalidAccessError",
+      );
+    if (sender.track == null) return;
+    const result = host()
+      .number(slot.id)
+      .number(transceiverId(transceiver))
+      .call(OP.removeTrack);
+    applyTransceivers(slot, result, prefix);
+    setSenderTrack(transceiver, null);
+  }
+
+  addTransceiver(...args: Array<unknown>): RTCRtpTransceiver {
+    if (args.length === 0)
+      throw missingArguments("RTCPeerConnection", 1, 0, "addTransceiver");
+    const slot = peerSlot(this);
+    const prefix =
+      "Failed to execute 'addTransceiver' on 'RTCPeerConnection': ";
+    const [trackOrKind, init] = args;
+    const track = trackOrKind instanceof MediaStreamTrack ? trackOrKind : null;
+    const kind = track == null ? readKind(trackOrKind, prefix) : track.kind;
+    const dict = dictionary(init, "RTCRtpTransceiverInit", prefix);
+    const direction =
+      dict.direction === undefined
+        ? "sendrecv"
+        : readDirection(dict.direction, prefix);
+    const streams: Array<string> = [];
+    const given = (dict.streams ?? []) as Iterable<unknown>;
+    for (const stream of given) {
+      if (!(stream instanceof MediaStream))
+        throw new TypeError(
+          `${member("RTCRtpTransceiverInit", "streams", prefix)}Failed to convert value to 'MediaStream'.`,
+        );
+      streams.push(stream.id);
+    }
+    if (slot.signalingState === "closed")
+      throw new DOMException(`${prefix}${CLOSED_MESSAGE}`, "InvalidStateError");
+    const target = host()
+      .number(slot.id)
+      .number(track == null ? 0 : hostTrack(track))
+      .string(kind)
+      .string(direction)
+      .number(streams.length);
+    for (const stream of streams) target.string(stream);
+    const transceiver = applyTransceivers(
+      slot,
+      target.call(OP.addTransceiver),
+      prefix,
+    );
+    setSenderTrack(transceiver, track);
+    return transceiver;
+  }
+
+  getTransceivers(): Array<RTCRtpTransceiver> {
+    return [...peerSlot(this).rtp.list];
+  }
+
+  getSenders(): Array<RTCRtpSender> {
+    return peerSlot(this).rtp.list.map((item) => item.sender);
+  }
+
+  getReceivers(): Array<RTCRtpReceiver> {
+    return peerSlot(this).rtp.list.map((item) => item.receiver);
+  }
+
   close(): void {
     const slot = peerSlot(this);
     slot.pendingOffers = 0;
     slot.pendingAnswers = 0;
     if (slot.signalingState === "closed") return;
     host().number(slot.id).call(OP.closePeer);
+    closeTransceivers(slot.rtp);
     slot.isClosed = true;
     slot.iceConnectionState = "closed";
     slot.connectionState = "closed";
@@ -1183,6 +1370,7 @@ withEventHandlers(RTCPeerConnection, [
   "icegatheringstatechange",
   "connectionstatechange",
   "datachannel",
+  "track",
 ]);
 idl(RTCPeerConnection);
 

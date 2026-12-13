@@ -13,6 +13,7 @@ import {
   loopback,
   offer,
   pairs,
+  transceivers,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
 
@@ -208,6 +209,7 @@ try {
     for (const [name, probe] of [
       ["loopback", loopback],
       ["validation", validation],
+      ["transceivers", transceivers],
     ] as Array<[string, () => Promise<unknown>]>) {
       const ours = retried(name, probe);
       const theirs = await reference.page.evaluate(probe);

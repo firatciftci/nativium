@@ -34,7 +34,7 @@ unsafe extern "C" fn wake(_: *mut c_void) {
     }
 }
 
-fn open(path: &str) -> Option<Engine> {
+fn open(path: &str, tracks: f64) -> Option<Engine> {
     let library = unsafe { libloading::Library::new(path) }.ok()?;
     unsafe {
         let init = *library
@@ -43,6 +43,11 @@ fn open(path: &str) -> Option<Engine> {
         let call = *library.get(b"sn_webrtc_call\0").ok()?;
         let poll = *library.get(b"sn_webrtc_poll\0").ok()?;
         let release = *library.get(b"sn_webrtc_release\0").ok()?;
+        if let Ok(set_tracks) =
+            library.get::<unsafe extern "C" fn(*const c_void)>(b"sn_unit_set_tracks\0")
+        {
+            set_tracks(tracks as usize as *const c_void);
+        }
         if init(wake, core::ptr::null_mut()) == 0 {
             return None;
         }
@@ -60,7 +65,7 @@ fn engine() -> Option<&'static Engine> {
 }
 
 #[napi]
-pub fn webrtc_load(path: String, deliver: Function<(), ()>) -> Result<bool> {
+pub fn webrtc_load(path: String, deliver: Function<(), ()>, tracks: f64) -> Result<bool> {
     if DELIVER.get().is_none() {
         let tsfn = deliver
             .build_threadsafe_function::<()>()
@@ -69,7 +74,7 @@ pub fn webrtc_load(path: String, deliver: Function<(), ()>) -> Result<bool> {
             .build_callback(|_| Ok(()))?;
         let _ = DELIVER.set(tsfn);
     }
-    Ok(ENGINE.get_or_init(|| open(&path)).is_some())
+    Ok(ENGINE.get_or_init(|| open(&path, tracks)).is_some())
 }
 
 #[napi]

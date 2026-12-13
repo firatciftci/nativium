@@ -1043,14 +1043,22 @@ pub mod tracks {
 
     #[napi]
     pub fn track_source_push(source: u32, width: u32, height: u32) {
+        static PHASE: AtomicU32 = AtomicU32::new(0);
+        let phase = PHASE.fetch_add(7, Ordering::Relaxed);
+        let (w, h) = (width as usize, height as usize);
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let luma: Vec<u8> = (0..w * h)
+            .map(|index| ((index % w + index / w + phase as usize) % 256) as u8)
+            .collect();
+        let chroma = vec![128u8; cw * ch];
         let frame = core::SnVideoFrame {
             format: core::FORMAT_I420,
             width,
             height,
             rotation: 0,
             timestamp_us: 0,
-            planes: [std::ptr::null(); 3],
-            strides: [0; 3],
+            planes: [luma.as_ptr(), chroma.as_ptr(), chroma.as_ptr()],
+            strides: [w as i32, cw as i32, cw as i32],
             handle: std::ptr::null_mut(),
         };
         unsafe { core::sn_source_push_video(source, &frame) };

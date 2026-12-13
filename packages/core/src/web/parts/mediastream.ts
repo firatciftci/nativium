@@ -31,6 +31,7 @@ export type TrackHost = {
 };
 
 export type TrackInit = {
+  id?: string;
   label?: string;
   settings?: () => Record<string, unknown>;
   capabilities?: () => Record<string, unknown>;
@@ -140,6 +141,39 @@ export function hostTrack(track: MediaStreamTrack): number {
   return trackSlot(track).id;
 }
 
+export function remoteStream(id: string): MediaStream {
+  const stream = new MediaStream();
+  streamSlot(stream).id = id;
+  return stream;
+}
+
+export function addRemoteTrack(
+  stream: MediaStream,
+  added: MediaStreamTrack,
+  isFiring: boolean,
+): void {
+  const slot = streamSlot(stream);
+  if (slot.tracks.includes(added)) return;
+  slot.tracks.push(added);
+  trackSlot(added).streams.add(stream);
+  slot.active = isActive(slot);
+  if (isFiring)
+    fire(stream, new MediaStreamTrackEvent("addtrack", { track: added }));
+}
+
+export function removeRemoteTrack(
+  stream: MediaStream,
+  removed: MediaStreamTrack,
+): void {
+  const slot = streamSlot(stream);
+  const index = slot.tracks.indexOf(removed);
+  if (index === -1) return;
+  slot.tracks.splice(index, 1);
+  trackSlot(removed).streams.delete(stream);
+  fire(stream, new MediaStreamTrackEvent("removetrack", { track: removed }));
+  refreshActive(stream);
+}
+
 export class MediaStreamTrack extends EventTarget {
   constructor(token?: symbol, id?: number, init?: TrackInit) {
     if (token !== TOKEN || id == null)
@@ -151,7 +185,7 @@ export class MediaStreamTrack extends EventTarget {
     const state = host.state(id);
     const slot: TrackSlot = {
       id,
-      uuid: crypto.randomUUID(),
+      uuid: init?.id ?? crypto.randomUUID(),
       kind: host.kind(id) === 1 ? "video" : "audio",
       label: init?.label ?? "",
       enabled: true,

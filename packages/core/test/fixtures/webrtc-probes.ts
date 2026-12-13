@@ -289,3 +289,77 @@ export async function pairs(): Promise<unknown> {
       found.push(stat);
   return found;
 }
+
+export async function transceivers(): Promise<unknown> {
+  const outcome = (run: () => unknown): string => {
+    try {
+      run();
+      return "ok";
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  };
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  const other = new RTCPeerConnection();
+  const audio = a.addTransceiver("audio");
+  const video = a.addTransceiver("video", { direction: "sendonly" });
+  const results: Array<unknown> = [
+    [audio.mid, audio.direction, audio.currentDirection, video.direction],
+    [a.getTransceivers().length, a.getSenders().length],
+    a
+      .getReceivers()
+      .map((receiver) => [
+        receiver.track.kind,
+        receiver.track.readyState,
+        receiver.track.muted,
+      ]),
+    [audio.sender.track, audio.receiver.track.kind],
+    outcome(() => a.addTransceiver("text")),
+    outcome(() =>
+      a.addTransceiver("audio", {
+        direction: "bogus" as RTCRtpTransceiverDirection,
+      }),
+    ),
+    outcome(() => a.removeTrack(other.addTransceiver("audio").sender)),
+  ];
+  const tracks: Array<unknown> = [];
+  b.ontrack = (event) => {
+    tracks.push([
+      event.track.kind,
+      event.streams.length,
+      event.transceiver.mid,
+      event.receiver === event.transceiver.receiver,
+      event.track === event.receiver.track,
+      b.signalingState,
+    ]);
+  };
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription as RTCSessionDescriptionInit);
+  tracks.push("remote set");
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription as RTCSessionDescriptionInit);
+  results.push(
+    tracks,
+    a.getTransceivers().map((item) => [item.mid, item.currentDirection]),
+    b
+      .getTransceivers()
+      .map((item) => [item.mid, item.direction, item.currentDirection]),
+  );
+  audio.direction = "inactive";
+  results.push(audio.direction, audio.currentDirection);
+  video.stop();
+  results.push([
+    video.direction,
+    video.currentDirection,
+    video.receiver.track.readyState,
+  ]);
+  a.close();
+  results.push(
+    a.getTransceivers().map((item) => [item.direction, item.currentDirection]),
+    a.getSenders().length,
+  );
+  b.close();
+  other.close();
+  return results;
+}
