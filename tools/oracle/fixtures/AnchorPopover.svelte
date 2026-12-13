@@ -7,6 +7,8 @@
   <button class="b1" bind:this={first}>a</button>
   <button class="b2" bind:this={second}>b</button>
   <div class="named">c</div>
+  <button class="b3" popovertarget="p5">i</button>
+  <button class="b4" commandfor="p6" command="show-popover">j</button>
 </div>
 <div
   popover="manual"
@@ -30,6 +32,14 @@
 >
   g
 </div>
+<div popover="manual" id="p5" class="p5">k</div>
+<div popover="manual" id="p6" class="p6">l</div>
+<div
+  {@attach () => {
+    for (const name of [".b3", ".b4"])
+      document.querySelector<HTMLButtonElement>(name)?.click();
+  }}
+></div>
 <dialog class="modal" {@attach (node) => node.showModal()}>h</dialog>
 
 <style>
@@ -81,6 +91,16 @@
 
   .p4 {
     position-area: top;
+  }
+
+  .p5,
+  .p6 {
+    margin: 0;
+    position-area: bottom;
+  }
+
+  .p6 {
+    position-area: top span-left;
   }
 
   .modal {
