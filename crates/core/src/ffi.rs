@@ -1491,7 +1491,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
 }
 
 pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
-    let tree = core.paint_tree(0..core.rendered().len());
+    let tree = core.shared_paint_tree(0..core.rendered().len());
     let ordinals = tree.ordinals();
     let placements = placements(core, &tree);
     let mut out = Vec::with_capacity(ordinals.len());
@@ -1537,7 +1537,7 @@ impl Frames {
         self.removed.clear();
         self.pieces.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
-        let tree = core.paint_tree(0..core.rendered().len());
+        let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
         if changes.layout || self.seen.is_empty() || self.three_d || three_d {
             self.collect_all(core, &tree, &forced);
