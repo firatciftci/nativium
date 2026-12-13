@@ -3,7 +3,7 @@ import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import * as mediastream from "#web/parts/mediastream";
-import { streams } from "./fixtures/mediastream-probes.ts";
+import { playback, streams } from "./fixtures/mediastream-probes.ts";
 
 installWindow();
 Reflect.set(globalThis, "__nativium", { tracks: headlessTracks });
@@ -58,7 +58,29 @@ async function settle(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 50));
 }
 
+async function framedSource(): Promise<MediaStreamTrack> {
+  const { source: id, track } = source();
+  trackBinding.trackSourceMuted(id, true);
+  await settle();
+  const timer = setInterval(() => {
+    trackBinding.trackSourceMuted(id, false);
+    trackBinding.trackSourcePush(id, 640, 480);
+  }, 30);
+  track.addEventListener("ended", () => clearInterval(timer));
+  return track;
+}
+
 describe("mediaStream against Chromium", () => {
+  it("plays a stream in a video element as Chromium does", async () => {
+    const expected = await page.evaluate(playback);
+    Reflect.set(globalThis, "makeTrack", framedSource);
+    try {
+      expect(await playback()).toEqual(expected);
+    } finally {
+      Reflect.set(globalThis, "makeTrack", async () => source().track);
+    }
+  });
+
   it("manages tracks and streams as Chromium does", async () => {
     expect(await streams()).toEqual(await page.evaluate(streams));
   });

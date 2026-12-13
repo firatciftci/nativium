@@ -93,3 +93,112 @@ export async function streams(): Promise<unknown> {
   for (const track of cloned.getTracks()) track.stop();
   return log;
 }
+
+export async function playback(): Promise<unknown> {
+  const make = Reflect.get(
+    globalThis,
+    "makeTrack",
+  ) as () => Promise<MediaStreamTrack>;
+  const track = await make();
+  const stream = new MediaStream([track]);
+  const video = document.createElement("video");
+  document.body.append(video);
+  const events: Array<string> = [];
+  const types = [
+    "loadstart",
+    "durationchange",
+    "loadedmetadata",
+    "loadeddata",
+    "canplay",
+    "canplaythrough",
+    "play",
+    "playing",
+    "pause",
+    "resize",
+    "emptied",
+    "suspend",
+    "waiting",
+    "abort",
+    "error",
+    "ended",
+    "volumechange",
+    "stalled",
+  ];
+  for (const type of types)
+    video.addEventListener(type, () => {
+      events.push(
+        `${type} ${video.readyState} ${video.networkState} ${video.paused}`,
+      );
+    });
+  let updates = 0;
+  video.addEventListener("timeupdate", () => {
+    updates += 1;
+  });
+  const before = [video.srcObject, video.networkState, video.readyState];
+  video.muted = true;
+  video.srcObject = stream;
+  const assigned = [
+    video.srcObject === stream,
+    video.currentSrc,
+    video.src,
+    video.networkState,
+    video.readyState,
+  ];
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const tick = [video.networkState, video.readyState];
+  await video.play();
+  const played = [
+    video.paused,
+    video.readyState,
+    video.networkState,
+    video.duration,
+    video.videoWidth,
+    video.videoHeight,
+  ];
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const playing = [
+    video.paused,
+    video.readyState,
+    video.networkState,
+    video.duration,
+    video.seekable.length,
+    video.buffered.length,
+    video.currentTime > 0,
+    video.ended,
+    video.preload,
+    video.autoplay,
+  ];
+  let error = "";
+  try {
+    Reflect.set(video, "srcObject", {});
+  } catch (error_) {
+    error = `${(error_ as Error).name}: ${(error_ as Error).message}`;
+  }
+  video.pause();
+  const paused = [video.paused, video.currentTime > 0];
+  video.srcObject = null;
+  const nulled = [video.networkState, video.readyState];
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const cleared = [
+    video.networkState,
+    video.readyState,
+    video.videoWidth,
+    Number.isNaN(video.duration),
+    video.currentTime,
+  ];
+  track.stop();
+  video.remove();
+  return {
+    before,
+    assigned,
+    tick,
+    played,
+    playing,
+    error,
+    paused,
+    nulled,
+    cleared,
+    events,
+    updates: updates > 0,
+  };
+}
