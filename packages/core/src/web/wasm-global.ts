@@ -1,7 +1,10 @@
 import { nativeHost } from "#connection";
+import { registerLazyHostType } from "./host-types.ts";
 import { part } from "./parts.ts";
 
 export function installWebAssembly(): void {
+  for (const name of ["WebAssembly.Module", "WebAssembly.Memory"])
+    registerLazyHostType(name, () => Reflect.get(globalThis, "WebAssembly"));
   const original: unknown = Reflect.get(globalThis, "WebAssembly");
   const settle = (value: unknown): void => {
     if (value === undefined) {

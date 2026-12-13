@@ -5,12 +5,14 @@ mod messages;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use wasmtime::{
     AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
     ExternType, Func, FuncType, Global, GlobalType, HeapTopType, Instance, Memory, MemoryType,
-    Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted, Store,
-    StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap, Val, ValType,
+    Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
+    SharedMemory, Store, StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap,
+    Val, ValType,
 };
 
 pub use ffi::*;
@@ -61,6 +63,7 @@ enum Object {
     Module(Module, Arc<[u8]>),
     Func(Func),
     Memory(Memory),
+    SharedMemory(SharedMemory),
     Table(Table),
     Global(Global),
     Tag(Tag),
@@ -71,6 +74,7 @@ impl Object {
     fn key(&self) -> Option<String> {
         match self {
             Object::Memory(memory) => Some(format!("{memory:?}")),
+            Object::SharedMemory(memory) => Some(format!("shared {:p}", memory.data().as_ptr())),
             Object::Table(table) => Some(format!("{table:?}")),
             Object::Global(global) => Some(format!("{global:?}")),
             Object::Tag(tag) => Some(format!("{tag:?}")),
@@ -79,6 +83,14 @@ impl Object {
         }
     }
 }
+
+enum Shared {
+    Module(Module, Arc<[u8]>),
+    Memory(SharedMemory),
+}
+
+static REGISTRY: LazyLock<Mutex<HashMap<u64, Shared>>> = LazyLock::new(Default::default);
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 struct State {
     scratch: *mut u64,
@@ -288,6 +300,7 @@ impl Context {
                 Object::Module(module, bytes) => Object::Module(module.clone(), bytes.clone()),
                 Object::Func(func) => Object::Func(*func),
                 Object::Memory(memory) => Object::Memory(*memory),
+                Object::SharedMemory(memory) => Object::SharedMemory(memory.clone()),
                 Object::Table(table) => Object::Table(*table),
                 Object::Global(global) => Object::Global(*global),
                 Object::Tag(tag) => Object::Tag(*tag),
@@ -347,6 +360,14 @@ impl Context {
         true
     }
 
+    pub fn custom_sections(&mut self, handle: u32, name: &str) -> bool {
+        let Some(Object::Module(_, bytes)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::custom_sections(&bytes, name);
+        true
+    }
+
     pub fn instantiate(&mut self, handle: u32, base: u32) -> bool {
         let Some(Object::Module(module, _)) = self.object(handle) else {
             return self.fail(STATUS_ERROR, "not a module".into()) != 0;
@@ -362,6 +383,7 @@ impl Context {
                 _ => match self.object(value) {
                     Some(Object::Func(func)) => Extern::Func(func),
                     Some(Object::Memory(memory)) => Extern::Memory(memory),
+                    Some(Object::SharedMemory(memory)) => Extern::SharedMemory(memory),
                     Some(Object::Table(table)) => Extern::Table(table),
                     Some(Object::Global(global)) => Extern::Global(global),
                     Some(Object::Tag(tag)) => Extern::Tag(tag),
@@ -395,10 +417,12 @@ impl Context {
             handles.push(match external {
                 Extern::Func(func) => func_handle(&mut store, func),
                 Extern::Memory(memory) => store.data_mut().shared(Object::Memory(memory)),
+                Extern::SharedMemory(memory) => {
+                    store.data_mut().shared(Object::SharedMemory(memory))
+                }
                 Extern::Table(table) => store.data_mut().shared(Object::Table(table)),
                 Extern::Global(global) => store.data_mut().shared(Object::Global(global)),
                 Extern::Tag(tag) => store.data_mut().shared(Object::Tag(tag)),
-                _ => 0,
             });
         }
         self.text = handles
@@ -482,7 +506,28 @@ impl Context {
         STATUS_ERROR
     }
 
-    pub fn memory_new(&mut self, initial: u64, maximum: Option<u64>, index64: bool) -> u32 {
+    pub fn memory_new(
+        &mut self,
+        initial: u64,
+        maximum: Option<u64>,
+        index64: bool,
+        shared: bool,
+    ) -> u32 {
+        if shared {
+            let created = match maximum {
+                Some(maximum) => MemoryType::builder()
+                    .shared(true)
+                    .memory64(index64)
+                    .min(initial)
+                    .max(Some(maximum))
+                    .build(),
+                None => return self.fail(STATUS_TYPE, "maximum".into()),
+            };
+            return match created.and_then(|ty| SharedMemory::new(engine::engine(), ty)) {
+                Ok(memory) => store!(self).data_mut().shared(Object::SharedMemory(memory)),
+                Err(error) => self.fail(STATUS_ERROR, error.to_string()),
+            };
+        }
         let ty = if index64 {
             MemoryType::new64(initial, maximum)
         } else {
@@ -504,24 +549,71 @@ impl Context {
                 let store = store!(self);
                 (memory.data_ptr(&store), memory.data_size(&store))
             }
+            Some(Object::SharedMemory(memory)) => {
+                (memory.data().as_ptr() as *mut u8, memory.data_size())
+            }
             _ => (std::ptr::null_mut(), 0),
         }
     }
 
-    pub fn memory_grow(&mut self, handle: u32, delta: u64) -> i64 {
-        let Some(Object::Memory(memory)) = self.object(handle) else {
-            return -1;
+    pub fn memory_owner(&mut self, handle: u32) -> Option<SharedMemory> {
+        match self.object(handle) {
+            Some(Object::SharedMemory(memory)) => Some(memory),
+            _ => None,
+        }
+    }
+
+    pub fn share(&mut self, handle: u32) -> u64 {
+        let object = match self.object(handle) {
+            Some(Object::Module(module, bytes)) => Shared::Module(module, bytes),
+            Some(Object::SharedMemory(memory)) => Shared::Memory(memory),
+            _ => return 0,
         };
-        memory
-            .grow(store!(self), delta)
-            .map_or(-1, |old| old as i64)
+        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut registry) = REGISTRY.lock() {
+            registry.insert(token, object);
+            return token;
+        }
+        0
+    }
+
+    pub fn adopt(&mut self, token: u64) -> u32 {
+        let object = REGISTRY
+            .lock()
+            .ok()
+            .and_then(|mut registry| registry.remove(&token));
+        match object {
+            Some(Shared::Module(module, bytes)) => self.add(Object::Module(module, bytes)),
+            Some(Shared::Memory(memory)) => {
+                let object = Object::SharedMemory(memory);
+                let mut store = store!(self);
+                let state = store.data_mut();
+                match object.key() {
+                    Some(key) if state.externs.contains_key(&key) => state.add(object),
+                    _ => state.shared(object),
+                }
+            }
+            None => 0,
+        }
+    }
+
+    pub fn memory_grow(&mut self, handle: u32, delta: u64) -> i64 {
+        match self.object(handle) {
+            Some(Object::Memory(memory)) => memory
+                .grow(store!(self), delta)
+                .map_or(-1, |old| old as i64),
+            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
+            _ => -1,
+        }
     }
 
     pub fn memory_type(&mut self, handle: u32) -> bool {
-        let Some(Object::Memory(memory)) = self.object(handle) else {
-            return false;
+        let ty = match self.object(handle) {
+            Some(Object::Memory(memory)) => memory.ty(store!(self)),
+            Some(Object::SharedMemory(memory)) => memory.ty(),
+            _ => return false,
         };
-        self.text = describe::memory_type(&memory.ty(store!(self)));
+        self.text = describe::memory_type(&ty);
         true
     }
 

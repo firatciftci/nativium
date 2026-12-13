@@ -66,7 +66,6 @@ const LIKE = new Map<string, [Array<string>, Array<string>]>([
 ]);
 const NAMED = new Set(["operation", "attribute", "const"]);
 const INTERFACES = new Set(["interface", "namespace", "callback interface"]);
-const ENGINE_ONLY = new Set(["WebAssembly"]);
 const APP = {
   "main.ts":
     'import { mount } from "svelte";\nimport App from "./App.svelte";\n\nmount(App, { target: document.body });\n',
@@ -402,10 +401,7 @@ export async function apiCore(
   const out: Record<string, boolean | null> = {};
   for (const [index, item] of side.items.entries()) {
     if (!wanted.has(item.id)) continue;
-    const root = item.id.replace(/^[\w-]+:/, "").split(".", 1)[0] ?? "";
-    out[item.id] = ENGINE_ONLY.has(root)
-      ? null
-      : (side.chromium[index] ?? false);
+    out[item.id] = side.chromium[index] ?? false;
   }
   return out;
 }

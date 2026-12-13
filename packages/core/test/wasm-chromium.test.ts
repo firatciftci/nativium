@@ -77,14 +77,34 @@ await page.route("http://localhost/", async (route) =>
   }),
 );
 await page.goto("http://localhost/");
+const isolated = await browser.newPage({
+  viewport: { width: 390, height: 844 },
+});
+await isolated.route("http://localhost/", async (route) =>
+  route.fulfill({
+    body: "<!doctype html><html><body></body></html>",
+    contentType: "text/html",
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  }),
+);
+await isolated.goto("http://localhost/");
 
 afterAll(async () => {
   await browser.close();
 });
 
-async function compare(scenario: Scenario): Promise<void> {
-  const expected = await page.evaluate(scenario, modules);
-  const app = render(Counter);
+async function compare(
+  scenario: Scenario,
+  isCrossOriginIsolated = false,
+): Promise<void> {
+  const expected = await (isCrossOriginIsolated ? isolated : page).evaluate(
+    scenario,
+    modules,
+  );
+  const app = render(Counter, { crossOriginIsolated: isCrossOriginIsolated });
   try {
     const source = vm.runInNewContext("Function.prototype.toString") as (
       this: unknown,
@@ -699,4 +719,99 @@ it("compiles and instantiates responses like Chromium", async () => {
       ],
     };
   });
+});
+
+const sharing: Scenario = async ({ add }) => {
+  const settle = (run: () => unknown): unknown => {
+    try {
+      return ["ok", Object.prototype.toString.call(run())];
+    } catch (error) {
+      return [(error as Error).name, (error as Error).message];
+    }
+  };
+  const memory = new WebAssembly.Memory({
+    initial: 1,
+    maximum: 4,
+    shared: true,
+  });
+  const first = memory.buffer;
+  const isSame = memory.buffer === first;
+  const grown = memory.grow(1);
+  const second = memory.buffer;
+  const module = new WebAssembly.Module(new Uint8Array(add ?? []));
+  const result: Record<string, unknown> = {
+    isolated: Reflect.get(globalThis, "crossOriginIsolated"),
+    tag: Object.prototype.toString.call(first),
+    same: isSame,
+    frozen: [
+      Object.isFrozen(first),
+      first.byteLength,
+      Reflect.get(first, "growable"),
+    ],
+    grown,
+    after: [first.byteLength, second.byteLength, first === second],
+    past: settle(() => memory.grow(5)),
+    missing: settle(() => new WebAssembly.Memory({ initial: 1, shared: true })),
+    plain: settle(() =>
+      structuredClone(new WebAssembly.Memory({ initial: 1 })),
+    ),
+    memory: settle(() => structuredClone(memory)),
+    module: settle(() => structuredClone(module)),
+  };
+  if (result.isolated !== true) return result;
+  const clone = structuredClone(memory);
+  new Uint8Array(clone.buffer)[5] = 42;
+  const copy = structuredClone(module);
+  const { exports } = new WebAssembly.Instance(copy);
+  return {
+    ...result,
+    shared: [
+      new Uint8Array(memory.buffer)[5],
+      clone === memory,
+      clone instanceof WebAssembly.Memory,
+      clone.buffer.byteLength,
+    ],
+    copied: [
+      copy === module,
+      (exports.add as (a: number, b: number) => number)(2, 3),
+    ],
+  };
+};
+
+it("shares memories and modules like Chromium", async () => {
+  await compare(sharing);
+  await compare(sharing, true);
+});
+
+it("hands modules and shared memories to workers like Chromium", async () => {
+  await compare(async ({ add }) => {
+    const module = new WebAssembly.Module(new Uint8Array(add ?? []));
+    const memory = new WebAssembly.Memory({
+      initial: 1,
+      maximum: 2,
+      shared: true,
+    });
+    const source = `onmessage = ({ data }) => {
+      const { exports } = new WebAssembly.Instance(data.module);
+      const view = new Int32Array(data.memory.buffer);
+      Atomics.store(view, 1, exports.add(40, 2));
+      postMessage([
+        Object.prototype.toString.call(data.module),
+        data.memory instanceof WebAssembly.Memory,
+        data.memory.buffer.byteLength,
+      ]);
+    };`;
+    const worker = new Worker(
+      URL.createObjectURL(new Blob([source], { type: "text/javascript" })),
+    );
+    const reply = new Promise<unknown>((resolve) => {
+      worker.addEventListener("message", (event) => resolve(event.data), {
+        once: true,
+      });
+    });
+    worker.postMessage({ module, memory });
+    const answer = await reply;
+    worker.terminate();
+    return [answer, Atomics.load(new Int32Array(memory.buffer), 1)];
+  }, true);
 });

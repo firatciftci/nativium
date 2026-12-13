@@ -1,8 +1,10 @@
+import { registerHostType } from "#web/host-types";
 import { looksNative } from "#web/idl";
+import { isCrossOriginIsolated } from "#web/isolation";
 import type { Callable } from "./wasm/convert.ts";
 import type { WasmFactory } from "./wasm/host.ts";
 import type { FuncType } from "./wasm/runtime.ts";
-import { copyBytes, customSections, headerError } from "./wasm/binary.ts";
+import { copyBytes, headerError } from "./wasm/binary.ts";
 import {
   defaultValue,
   enforceRange,
@@ -28,7 +30,7 @@ type ExternType =
 type ImportEntry = ExternType & { module: string; name: string };
 type ExportEntry = ExternType & { name: string; index?: number };
 type Description = { imports: Array<ImportEntry>; exports: Array<ExportEntry> };
-type Compiled = { handle: number; bytes: Uint8Array; description: Description };
+type Compiled = { handle: number; description: Description };
 type ErrorType = new (message: string) => Error;
 type Raw = new (...args: Array<unknown>) => object;
 type Exports = Record<string, unknown>;
@@ -201,7 +203,7 @@ export function createWebAssembly(
     const handle = host.compile(bytes);
     if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
     const description = runtime.json<Description>(host.describe(handle));
-    return { handle, bytes, description };
+    return { handle, description };
   };
 
   const scratch = <T>(run: (base: number) => T): T => {
@@ -228,6 +230,11 @@ export function createWebAssembly(
 
     static is(value: unknown): boolean {
       return isObject(value) && #compiled in value;
+    }
+
+    static adopt(handle: number): RawModule {
+      const description = runtime.json<Description>(host.describe(handle));
+      return new RawModule(CREATE, { handle, description });
     }
 
     readonly #compiled!: Compiled;
@@ -265,6 +272,7 @@ export function createWebAssembly(
         const buffer = memory.#buffer;
         if (
           buffer == null ||
+          memory.#isShared ||
           host.memoryBuffer(memory.#handle).byteLength === buffer.byteLength
         ) {
           continue;
@@ -273,6 +281,12 @@ export function createWebAssembly(
         detach(buffer);
         memory.#buffer = null;
       }
+    }
+
+    static shared(value: object): number | undefined {
+      return isObject(value) && #isShared in value && value.#isShared
+        ? value.#handle
+        : undefined;
     }
 
     static #check(value: unknown, context: string): RawMemory {
@@ -292,27 +306,43 @@ export function createWebAssembly(
         context,
         MAX_PAGES,
       );
-      const handle = host.memoryNew(initial, maximum, isIndex64);
+      const isShared = Boolean(Reflect.get(descriptor, "shared"));
+      if (isShared && maximum < 0)
+        throw new TypeError(
+          `${context}: If shared is true, maximum property should be defined.`,
+        );
+      const handle = host.memoryNew(initial, maximum, isIndex64, isShared);
       if (handle === 0)
         throw new RangeError(`${context}: could not allocate memory`);
       return handle;
     }
 
     readonly #handle: number;
+    readonly #isShared: boolean;
     #buffer: ArrayBuffer | null = null;
 
     constructor(...args: Array<unknown>) {
       this.#handle =
         args[0] === CREATE ? Number(args[1]) : RawMemory.#create(args[0]);
+      this.#isShared = runtime.json<{ shared: boolean }>(
+        host.memoryType(this.#handle),
+      ).shared;
       RawMemory.#known.set(this.#handle, this);
     }
 
     get buffer(): ArrayBuffer {
       const memory = RawMemory.#check(this, "WebAssembly.Memory.buffer");
       runtime.drain();
-      if (memory.#buffer == null || memory.#buffer.detached)
+      const current = memory.#buffer;
+      if (memory.#isShared) {
+        const fresh = host.memoryBuffer(memory.#handle);
+        if (current?.byteLength === fresh.byteLength) return current;
+        memory.#buffer = Object.freeze(fresh);
+        return fresh;
+      }
+      if (current == null || current.detached)
         memory.#buffer = host.memoryBuffer(memory.#handle);
-      return memory.#buffer;
+      return memory.#buffer ?? current ?? new ArrayBuffer(0);
     }
 
     grow(delta: unknown): number {
@@ -322,7 +352,7 @@ export function createWebAssembly(
       runtime.drain();
       if (old < 0)
         throw new RangeError(`${context}: Maximum memory size exceeded`);
-      if (memory.#buffer != null) detach(memory.#buffer);
+      if (memory.#buffer != null && !memory.#isShared) detach(memory.#buffer);
       memory.#buffer = null;
       return old;
     }
@@ -730,10 +760,21 @@ export function createWebAssembly(
     },
     customSections(module: unknown, sectionName: unknown): unknown {
       const context = "WebAssembly.Module.customSections()";
-      const { bytes } = RawModule.compiled(module, context);
+      const { handle } = RawModule.compiled(module, context);
       if (sectionName === undefined)
         throw new TypeError(`${context}: Argument 1 is required`);
-      return customSections(bytes, String(sectionName));
+      host.customSections(handle, String(sectionName));
+      const text = host.text();
+      if (text === "") return [];
+      return text.split(",").map((hex) => {
+        const section = new Uint8Array(hex.length / 2);
+        for (const index of section.keys())
+          section[index] = Number.parseInt(
+            hex.slice(index * 2, index * 2 + 2),
+            16,
+          );
+        return section.buffer;
+      });
     },
   });
 
@@ -793,6 +834,28 @@ export function createWebAssembly(
       throw new CompileError(`${STREAMING}Empty WebAssembly module`);
     return bytes;
   };
+
+  registerHostType({
+    name: "WebAssembly.Module",
+    matches: (value) => RawModule.is(value),
+    clone: (value) => [
+      host.share(RawModule.compiled(value, "WebAssembly.Module").handle),
+    ],
+    create: ([token = 0]) => RawModule.adopt(host.adopt(token)),
+  });
+  registerHostType({
+    name: "WebAssembly.Memory",
+    matches: (value) => RawMemory.handle(value) != null,
+    refuse: (value) => {
+      if (RawMemory.shared(value) == null)
+        return "#<Memory> could not be cloned.";
+      return isCrossOriginIsolated()
+        ? null
+        : "SharedArrayBuffer transfer requires self.crossOriginIsolated.";
+    },
+    clone: (value) => [host.share(RawMemory.shared(value) ?? 0)],
+    create: ([token = 0]) => RawMemory.of(host.adopt(token)),
+  });
 
   const namespace = {};
   defineMethods(namespace, {

@@ -146,8 +146,48 @@ pub unsafe extern "C" fn sn_wasm_memory_new(
     initial: f64,
     maximum: f64,
     index64: bool,
+    shared: bool,
 ) -> u32 {
-    unsafe { self::context(context) }.memory_new(initial as u64, self::maximum(maximum), index64)
+    unsafe { self::context(context) }.memory_new(
+        initial as u64,
+        self::maximum(maximum),
+        index64,
+        shared,
+    )
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`. Pass a non-null result to
+/// `sn_wasm_owner_free` once nothing uses the memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_owner(context: *mut Context, memory: u32) -> *mut c_void {
+    match unsafe { self::context(context) }.memory_owner(memory) {
+        Some(owner) => Box::into_raw(Box::new(owner)).cast(),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// # Safety
+/// `owner` came from `sn_wasm_memory_owner`, on any thread, once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_owner_free(owner: *mut c_void) {
+    if !owner.is_null() {
+        drop(unsafe { Box::from_raw(owner.cast::<wasmtime::SharedMemory>()) });
+    }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_share(context: *mut Context, handle: u32) -> f64 {
+    unsafe { self::context(context) }.share(handle) as f64
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_adopt(context: *mut Context, token: f64) -> u32 {
+    unsafe { self::context(context) }.adopt(token as u64)
 }
 
 /// # Safety
@@ -337,4 +377,16 @@ pub unsafe extern "C" fn sn_wasm_exception_get(
     base: u32,
 ) -> u32 {
     unsafe { self::context(context) }.exception_get(exception, index, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`; `name` points to `name_len` bytes of UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_custom_sections(
+    context: *mut Context,
+    module: u32,
+    name: *const u8,
+    name_len: usize,
+) -> bool {
+    unsafe { self::context(context).custom_sections(module, text(name, name_len)) }
 }

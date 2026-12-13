@@ -34,37 +34,3 @@ export function headerError(bytes: Uint8Array): string | null {
     return `expected version ${hex(VERSION)}, found ${hex(version)} @+4`;
   return null;
 }
-
-function readLeb(bytes: Uint8Array, position: { at: number }): number {
-  let result = 0;
-  let shift = 0;
-  for (;;) {
-    const byte = bytes[position.at] ?? 0;
-    position.at += 1;
-    result += (byte & 0x7f) * 2 ** shift;
-    if ((byte & 0x80) === 0) return result;
-    shift += 7;
-  }
-}
-
-export function customSections(
-  bytes: Uint8Array,
-  name: string,
-): Array<ArrayBuffer> {
-  const found: Array<ArrayBuffer> = [];
-  const decoder = new TextDecoder();
-  const position = { at: 8 };
-  while (position.at < bytes.length) {
-    const id = bytes[position.at] ?? 0;
-    position.at += 1;
-    const end = readLeb(bytes, position) + position.at;
-    if (id === 0) {
-      const length = readLeb(bytes, position);
-      const start = position.at + length;
-      if (decoder.decode(bytes.subarray(position.at, start)) === name)
-        found.push(bytes.slice(start, end).buffer);
-    }
-    position.at = end;
-  }
-  return found;
-}

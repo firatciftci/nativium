@@ -153,20 +153,50 @@ impl WasmContext {
     }
 
     #[napi]
-    pub fn memory_new(&self, env: Env, initial: f64, maximum: f64, index64: bool) -> u32 {
+    pub fn memory_new(
+        &self,
+        env: Env,
+        initial: f64,
+        maximum: f64,
+        index64: bool,
+        shared: bool,
+    ) -> u32 {
         let maximum = if maximum < 0.0 {
             None
         } else {
             Some(maximum as u64)
         };
         self.inner(&env)
-            .memory_new(initial as u64, maximum, index64)
+            .memory_new(initial as u64, maximum, index64, shared)
     }
 
     #[napi]
     pub fn memory_buffer(&self, env: Env, memory: u32) -> Result<Unknown<'static>> {
-        let (data, len) = self.inner(&env).memory_data(memory);
-        external(&env, data, len)
+        let context = self.inner(&env);
+        let (data, len) = context.memory_data(memory);
+        match context.memory_owner(memory) {
+            #[cfg(not(windows))]
+            Some(owner) => {
+                let value = unsafe { crate::v8::external_shared_array_buffer(data, len, owner) };
+                Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) })
+            }
+            _ => external(&env, data, len),
+        }
+    }
+
+    #[napi]
+    pub fn custom_sections(&self, env: Env, module: u32, name: String) -> bool {
+        self.inner(&env).custom_sections(module, &name)
+    }
+
+    #[napi]
+    pub fn share(&self, env: Env, handle: u32) -> f64 {
+        self.inner(&env).share(handle) as f64
+    }
+
+    #[napi]
+    pub fn adopt(&self, env: Env, token: f64) -> u32 {
+        self.inner(&env).adopt(token as u64)
     }
 
     #[napi]

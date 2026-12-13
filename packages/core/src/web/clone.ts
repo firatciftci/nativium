@@ -304,6 +304,8 @@ class Writer {
   private host(value: object): boolean {
     const hook = hostHookOf(value);
     if (hook == null) return false;
+    const refusal = hook.refuse?.(value);
+    if (refusal != null) throw cloneError(this.prefix, refusal);
     const encode = this.hosts.has(value) ? hook.transfer : hook.clone;
     if (encode == null)
       throw cloneError(this.prefix, `${hook.name} object could not be cloned.`);

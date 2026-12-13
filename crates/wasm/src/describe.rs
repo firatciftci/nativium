@@ -207,6 +207,33 @@ fn export_indices(bytes: &[u8]) -> Vec<u64> {
     Vec::new()
 }
 
+pub fn custom_sections(bytes: &[u8], name: &str) -> String {
+    let mut sections = Vec::new();
+    let mut position = 8;
+    while position < bytes.len() {
+        let id = bytes[position];
+        position += 1;
+        let Some(size) = leb(bytes, &mut position) else {
+            break;
+        };
+        let end = (position + size as usize).min(bytes.len());
+        if id == 0
+            && let Some(length) = leb(bytes, &mut position)
+        {
+            let start = (position + length as usize).min(end);
+            if &bytes[position..start] == name.as_bytes() {
+                let hex: String = bytes[start..end]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                sections.push(hex);
+            }
+        }
+        position = end;
+    }
+    sections.join(",")
+}
+
 pub fn module(module: &Module, bytes: &[u8]) -> String {
     let mut out = String::from("{\"imports\":[");
     for (index, import) in module.imports().enumerate() {

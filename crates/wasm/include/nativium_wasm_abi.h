@@ -22,7 +22,7 @@ bool sn_wasm_func_type(SnWasmContext *context, uint32_t func);
 uint32_t sn_wasm_invoke(SnWasmContext *context, uint32_t func, uint32_t base);
 void sn_wasm_release(SnWasmContext *context, uint32_t handle);
 size_t sn_wasm_released(SnWasmContext *context, uint32_t *out, size_t capacity);
-uint32_t sn_wasm_memory_new(SnWasmContext *context, double initial, double maximum, bool index64);
+uint32_t sn_wasm_memory_new(SnWasmContext *context, double initial, double maximum, bool index64, bool shared);
 uint8_t *sn_wasm_memory_data(SnWasmContext *context, uint32_t memory, size_t *length);
 double sn_wasm_memory_grow(SnWasmContext *context, uint32_t memory, double delta);
 bool sn_wasm_memory_type(SnWasmContext *context, uint32_t memory);
@@ -44,6 +44,12 @@ bool sn_wasm_tag_type(SnWasmContext *context, uint32_t tag);
 uint32_t sn_wasm_exception_new(SnWasmContext *context, uint32_t tag, uint32_t base);
 uint32_t sn_wasm_exception_tag(SnWasmContext *context, uint32_t exception);
 uint32_t sn_wasm_exception_get(SnWasmContext *context, uint32_t exception, uint32_t index, uint32_t base);
+
+void *sn_wasm_memory_owner(SnWasmContext *context, uint32_t memory);
+void sn_wasm_owner_free(void *owner);
+double sn_wasm_share(SnWasmContext *context, uint32_t handle);
+uint32_t sn_wasm_adopt(SnWasmContext *context, double token);
+bool sn_wasm_custom_sections(SnWasmContext *context, uint32_t module, const uint8_t *name, size_t name_len);
 
 #ifdef __cplusplus
 }

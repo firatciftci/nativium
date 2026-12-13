@@ -1,3 +1,4 @@
+#include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
 #include <cstdint>
@@ -141,14 +142,33 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
     for (size_t index = 0; index < found; index++) list.setValueAtIndex(rt, index, static_cast<double>(ids[index]));
     return list;
   });
-  define(rt, host, "memoryNew", 3, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
-    return jsi::Value(static_cast<double>(
-        sn_wasm_memory_new(wasm, real(args, count, 0), real(args, count, 1), flag(args, count, 2))));
+  define(rt, host, "memoryNew", 4, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_memory_new(wasm, real(args, count, 0), real(args, count, 1),
+                                                             flag(args, count, 2), flag(args, count, 3))));
   });
   define(rt, host, "memoryBuffer", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    uint32_t memory = whole(args, count, 0);
     size_t length = 0;
-    uint8_t *data = sn_wasm_memory_data(wasm, whole(args, count, 0), &length);
-    return external(rt, data, length);
+    uint8_t *data = sn_wasm_memory_data(wasm, memory, &length);
+    void *owner = sn_wasm_memory_owner(wasm, memory);
+    if (owner == nullptr) return external(rt, data, length);
+    auto *shared = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt);
+    if (shared == nullptr) {
+      sn_wasm_owner_free(owner);
+      throw jsi::JSError(rt, "shared memory needs Hermes's IHermesSharedMemory");
+    }
+    return jsi::Value(rt, shared->createSharedArrayBuffer(data, length, [owner] { sn_wasm_owner_free(owner); }));
+  });
+  define(rt, host, "customSections", 2, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    std::string name = utf8(rt, args, count, 1);
+    return jsi::Value(
+        sn_wasm_custom_sections(wasm, whole(args, count, 0), reinterpret_cast<const uint8_t *>(name.data()), name.size()));
+  });
+  define(rt, host, "share", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_share(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "adopt", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_adopt(wasm, real(args, count, 0))));
   });
   define(rt, host, "memoryGrow", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     return jsi::Value(sn_wasm_memory_grow(wasm, whole(args, count, 0), real(args, count, 1)));

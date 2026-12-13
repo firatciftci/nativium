@@ -9,7 +9,12 @@ export type WasmHost = {
   invoke: (func: number, base: number) => number;
   release: (handle: number) => void;
   released: () => Iterable<number>;
-  memoryNew: (initial: number, maximum: number, isIndex64: boolean) => number;
+  memoryNew: (
+    initial: number,
+    maximum: number,
+    isIndex64: boolean,
+    isShared: boolean,
+  ) => number;
   memoryBuffer: (memory: number) => ArrayBuffer;
   memoryGrow: (memory: number, delta: number) => number;
   memoryType: (memory: number) => boolean;
@@ -29,6 +34,9 @@ export type WasmHost = {
   tableGet: (table: number, index: number, base: number) => number;
   tableSet: (table: number, index: number, base: number) => number;
   tableGrow: (table: number, delta: number, base: number) => number;
+  customSections: (module: number, name: string) => boolean;
+  share: (handle: number) => number;
+  adopt: (token: number) => number;
   jsTag: () => number;
   tagNew: (params: string) => number;
   tagType: (tag: number) => boolean;

@@ -33,9 +33,13 @@ android {
     }
   }
 
+  buildFeatures {
+    prefab = true
+  }
+
   packaging {
     jniLibs {
-      excludes += listOf("**/libjsi.so", "**/libc++_shared.so")
+      excludes += listOf("**/libjsi.so", "**/libc++_shared.so", "**/libhermesvm.so")
     }
   }
 
@@ -49,6 +53,10 @@ android {
   publishing {
     singleVariant("release")
   }
+}
+
+dependencies {
+  implementation("com.facebook.hermes:hermes-android:$hermesVersion")
 }
 
 publishing {
