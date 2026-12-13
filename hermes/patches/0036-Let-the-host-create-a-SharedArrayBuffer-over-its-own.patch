@@ -1,0 +1,520 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:14:52 -0500
+Subject: [PATCH] Let the host create a SharedArrayBuffer over its own memory
+
+A host that runs WebAssembly keeps a shared memory in a block it allocates itself, and Hermes could only make a SharedArrayBuffer over a block it allocated. IHermesSharedMemory::createSharedArrayBuffer(data, size, release) makes one over the host's memory, and release runs on any thread once no SharedArrayBuffer in any runtime uses it. getSharedArrayBufferBlock of the result works as for any other SharedArrayBuffer, so workers can share the memory.
+
+waitAtomics and notifyAtomics wait and notify at an address through the waiter list that Atomics.wait, Atomics.waitAsync, and Atomics.notify use, so memory.atomic.wait32, memory.atomic.wait64, and memory.atomic.notify in WebAssembly code and Atomics in JavaScript wake each other. HermesInternal has all three as test methods.
+---
+ API/hermes/hermes.cpp                       |  29 ++++++
+ API/hermes/hermes.h                         |  24 +++++
+ include/hermes/VM/AtomicsWaiters.h          |  33 +++++++
+ include/hermes/VM/JSArrayBuffer.h           |   9 ++
+ lib/VM/JSArrayBuffer.cpp                    |  20 +++-
+ lib/VM/JSLib/Atomics.cpp                    | 101 ++++++++++++--------
+ lib/VM/JSLib/HermesInternal.cpp             |  82 ++++++++++++++++
+ test/hermes/external-shared-array-buffer.js |  43 +++++++++
+ 8 files changed, 301 insertions(+), 40 deletions(-)
+ create mode 100644 include/hermes/VM/AtomicsWaiters.h
+ create mode 100644 test/hermes/external-shared-array-buffer.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 5499050f..500d7275 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -29,6 +29,7 @@
+ #include "hermes/VM/GC.h"
+ #include "hermes/VM/HostModel.h"
+ #include "hermes/VM/JSArray.h"
++#include "hermes/VM/AtomicsWaiters.h"
+ #include "hermes/VM/JSArrayBuffer.h"
+ #include "hermes/VM/JSError.h"
+ #include "hermes/VM/JSLib.h"
+@@ -1403,6 +1404,13 @@ class HermesRuntimeImpl final : public HermesRuntime,
+   void setWindowProxyTarget(
+       const jsi::Object &proxy,
+       const jsi::Object &global) override;
++  jsi::Object createSharedArrayBuffer(
++      uint8_t *data,
++      size_t size,
++      std::function<void()> release) override;
++  int waitAtomics(void *address, uint64_t expected, bool is64, double timeout)
++      override;
++  uint32_t notifyAtomics(void *address, double count) override;
+   std::shared_ptr<void> getSharedArrayBufferBlock(
+       const jsi::Object &object) override;
+   jsi::Object createSharedArrayBuffer(
+@@ -1818,6 +1826,27 @@ jsi::Object HermesRuntimeImpl::createSharedArrayBuffer(
+   return add<jsi::Object>(lv.buf.getHermesValue());
+ }
+ 
++jsi::Object HermesRuntimeImpl::createSharedArrayBuffer(
++    uint8_t *data,
++    size_t size,
++    std::function<void()> release) {
++  return createSharedArrayBuffer(vm::JSArrayBuffer::createExternalSharedDataBlock(
++      data, size, std::move(release)));
++}
++
++int HermesRuntimeImpl::waitAtomics(
++    void *address,
++    uint64_t expected,
++    bool is64,
++    double timeout) {
++  return static_cast<int>(vm::waitAtomics(
++      static_cast<uint8_t *>(address), expected, is64, timeout));
++}
++
++uint32_t HermesRuntimeImpl::notifyAtomics(void *address, double count) {
++  return vm::notifyAtomics(static_cast<uint8_t *>(address), count);
++}
++
+ void HermesRuntimeImpl::setAgentCanBlock(bool canBlock) {
+   runtime_.setAgentCanBlock(canBlock);
+ }
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 09f36b30..a364a830 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -404,6 +404,30 @@ class HERMES_EXPORT IHermesSharedMemory : public jsi::ICast {
+   virtual jsi::Object createSharedArrayBuffer(
+       const std::shared_ptr<void> &block) = 0;
+ 
++  /// Create a SharedArrayBuffer of \p size bytes over \p data, memory that
++  /// the host owns, such as a WebAssembly shared memory. \p release runs, on
++  /// any thread, once no SharedArrayBuffer in any runtime uses the memory.
++  /// getSharedArrayBufferBlock of the result returns a block that other
++  /// runtimes can share.
++  virtual jsi::Object createSharedArrayBuffer(
++      uint8_t *data,
++      size_t size,
++      std::function<void()> release) = 0;
++
++  /// Block the calling thread as Atomics.wait does on the element at
++  /// \p address, which holds \p expected (64 bits wide if \p is64, else
++  /// 32), until it is notified or \p timeout milliseconds pass (infinity
++  /// for no timeout). Waiters of every runtime in the process share one list,
++  /// so Atomics.notify wakes this wait, and notifyAtomics wakes theirs.
++  /// \return 0 when notified, 1 when the element didn't hold \p expected,
++  /// and 2 when the wait timed out.
++  virtual int
++  waitAtomics(void *address, uint64_t expected, bool is64, double timeout) = 0;
++
++  /// Wake up to \p count waiters of Atomics.wait, Atomics.waitAsync, and
++  /// waitAtomics at \p address. \return how many were woken.
++  virtual uint32_t notifyAtomics(void *address, double count) = 0;
++
+   /// Set whether Atomics.wait may suspend this runtime's thread. A browser's
+   /// window can't, and its workers can. The default is true.
+   virtual void setAgentCanBlock(bool canBlock) = 0;
+diff --git a/include/hermes/VM/AtomicsWaiters.h b/include/hermes/VM/AtomicsWaiters.h
+new file mode 100644
+index 00000000..8aea187c
+--- /dev/null
++++ b/include/hermes/VM/AtomicsWaiters.h
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#ifndef HERMES_VM_ATOMICSWAITERS_H
++#define HERMES_VM_ATOMICSWAITERS_H
++
++#include <cstdint>
++
++namespace hermes {
++namespace vm {
++
++/// The result of a wait in the process-wide waiter list.
++enum class AtomicsWaitResult { Ok, NotEqual, TimedOut };
++
++/// Block the calling thread as Atomics.wait does until the waiter at
++/// \p address is notified, unless the element there no longer holds
++/// \p expected (64 bits wide if \p is64, else 32), or until \p timeout
++/// milliseconds pass (infinity for no timeout).
++AtomicsWaitResult
++waitAtomics(uint8_t *address, uint64_t expected, bool is64, double timeout);
++
++/// Wake up to \p count waiters of Atomics.wait and Atomics.waitAsync at
++/// \p address, in any runtime. \return how many were woken.
++uint32_t notifyAtomics(uint8_t *address, double count);
++
++} // namespace vm
++} // namespace hermes
++
++#endif
+diff --git a/include/hermes/VM/JSArrayBuffer.h b/include/hermes/VM/JSArrayBuffer.h
+index de760f75..07d102c7 100644
+--- a/include/hermes/VM/JSArrayBuffer.h
++++ b/include/hermes/VM/JSArrayBuffer.h
+@@ -13,6 +13,7 @@
+ #include "hermes/VM/Runtime.h"
+ 
+ #include <atomic>
++#include <functional>
+ 
+ namespace hermes {
+ namespace vm {
+@@ -141,6 +142,14 @@ class JSArrayBuffer final : public JSObject {
+   /// \pre resizable() && shared() && newSize <= maxSize()
+   static bool grow(JSArrayBuffer *self, size_type newSize);
+ 
++  /// \return a block for setSharedDataBlock over \p size bytes at \p data,
++  /// memory that the host owns. \p release runs, on any thread, once no
++  /// SharedArrayBuffer in any runtime uses the block.
++  static std::shared_ptr<void> createExternalSharedDataBlock(
++      uint8_t *data,
++      size_type size,
++      std::function<void()> release);
++
+   /// Makes \p self a SharedArrayBuffer over \p block, a block returned by
+   /// getSharedDataBlock in this or another runtime.
+   static void setSharedDataBlock(
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index 2cd8cc0e..45cd49a7 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -323,15 +323,33 @@ struct SharedDataBlock {
+   bool growable = false;
+   JSArrayBuffer::size_type maxSize = 0;
+   std::atomic<JSArrayBuffer::size_type> length{0};
++  /// Releases memory that the host owns, instead of freeing it.
++  std::function<void()> release;
+   SharedDataBlock() = default;
+   SharedDataBlock(const SharedDataBlock &) = delete;
+   SharedDataBlock &operator=(const SharedDataBlock &) = delete;
+   ~SharedDataBlock() {
+-    free(data);
++    if (release)
++      release();
++    else
++      free(data);
+   }
+ };
+ } // namespace
+ 
++std::shared_ptr<void> JSArrayBuffer::createExternalSharedDataBlock(
++    uint8_t *data,
++    size_type size,
++    std::function<void()> release) {
++  auto block = std::make_shared<SharedDataBlock>();
++  block->data = data;
++  block->size = size;
++  block->maxSize = size;
++  block->length.store(size, std::memory_order_seq_cst);
++  block->release = std::move(release);
++  return block;
++}
++
+ ExecutionStatus JSArrayBuffer::createSharedDataBlock(
+     Runtime &runtime,
+     Handle<JSArrayBuffer> self,
+diff --git a/lib/VM/JSLib/Atomics.cpp b/lib/VM/JSLib/Atomics.cpp
+index bbdfae4d..9d0d35e6 100644
+--- a/lib/VM/JSLib/Atomics.cpp
++++ b/lib/VM/JSLib/Atomics.cpp
+@@ -11,6 +11,7 @@
+ //===----------------------------------------------------------------------===//
+ #include "JSLibInternal.h"
+ 
++#include "hermes/VM/AtomicsWaiters.h"
+ #include "hermes/VM/BigIntPrimitive.h"
+ #include "hermes/VM/JSArrayBuffer.h"
+ #include "hermes/VM/JSTypedArray.h"
+@@ -673,24 +674,13 @@ CallResult<HermesValue> atomicsStore(void *, Runtime &runtime) {
+   return value;
+ }
+ 
+-/// ES2025 25.4.13 Atomics.wait ( typedArray, index, value, timeout )
+-CallResult<HermesValue> atomicsWait(void *, Runtime &runtime) {
+-  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+-  auto requestRes = validateWait(runtime, args);
+-  if (LLVM_UNLIKELY(requestRes == ExecutionStatus::EXCEPTION))
+-    return ExecutionStatus::EXCEPTION;
+-  WaitRequest &request = *requestRes;
+-  if (!runtime.agentCanBlock()) {
+-    return runtime.raiseTypeError(
+-        "Atomics.wait cannot be called in this context");
+-  }
+-
++/// ES2025 25.4.3.14 DoWait steps 11-32 for a sync waiter: block the calling
++/// thread until \p request's waiter is notified or times out.
++AtomicsWaitResult waitOn(const WaitRequest &request) {
+   WaiterList &list = waiterList();
+   std::unique_lock<std::mutex> lock(list.mutex);
+-  if (!holdsValue(request)) {
+-    return HermesValue::encodeStringValue(
+-        runtime.getPredefinedString(Predefined::notEqual));
+-  }
++  if (!holdsValue(request))
++    return AtomicsWaitResult::NotEqual;
+   std::condition_variable wakeup;
+   Waiter waiter;
+   waiter.block = request.block;
+@@ -706,8 +696,32 @@ CallResult<HermesValue> atomicsWait(void *, Runtime &runtime) {
+   }
+   if (!waiter.notified) {
+     list.waiters.remove(&waiter);
+-    return HermesValue::encodeStringValue(
+-        runtime.getPredefinedString(Predefined::timedOut));
++    return AtomicsWaitResult::TimedOut;
++  }
++  return AtomicsWaitResult::Ok;
++}
++
++/// ES2025 25.4.13 Atomics.wait ( typedArray, index, value, timeout )
++CallResult<HermesValue> atomicsWait(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto requestRes = validateWait(runtime, args);
++  if (LLVM_UNLIKELY(requestRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  WaitRequest &request = *requestRes;
++  if (!runtime.agentCanBlock()) {
++    return runtime.raiseTypeError(
++        "Atomics.wait cannot be called in this context");
++  }
++
++  switch (waitOn(request)) {
++    case AtomicsWaitResult::NotEqual:
++      return HermesValue::encodeStringValue(
++          runtime.getPredefinedString(Predefined::notEqual));
++    case AtomicsWaitResult::TimedOut:
++      return HermesValue::encodeStringValue(
++          runtime.getPredefinedString(Predefined::timedOut));
++    case AtomicsWaitResult::Ok:
++      break;
+   }
+   return HermesValue::encodeStringValue(
+       runtime.getPredefinedString(Predefined::ok));
+@@ -815,27 +829,7 @@ CallResult<HermesValue> atomicsNotify(void *, Runtime &runtime) {
+     return HermesValue::encodeTrustedNumberValue(0);
+   uint8_t *address = typedArray->data(runtime) +
+       *indexRes * typedArray->getByteWidth();
+-
+-  WaiterList &list = waiterList();
+-  std::lock_guard<std::mutex> lock(list.mutex);
+-  double notified = 0;
+-  for (auto it = list.waiters.begin();
+-       it != list.waiters.end() && notified < count;) {
+-    Waiter *waiter = *it;
+-    if (waiter->address != address) {
+-      ++it;
+-      continue;
+-    }
+-    it = list.waiters.erase(it);
+-    ++notified;
+-    if (waiter->wakeup) {
+-      waiter->notified = true;
+-      waiter->wakeup->notify_one();
+-    } else {
+-      settleAsyncWaiter(waiter, true);
+-    }
+-  }
+-  return HermesValue::encodeTrustedNumberValue(notified);
++  return HermesValue::encodeTrustedNumberValue(notifyAtomics(address, count));
+ }
+ 
+ /// ES2025 25.4.10 Atomics.pause ( [ N ] )
+@@ -855,6 +849,35 @@ CallResult<HermesValue> atomicsPause(void *, Runtime &runtime) {
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++AtomicsWaitResult
++waitAtomics(uint8_t *address, uint64_t expected, bool is64, double timeout) {
++  return waitOn(WaitRequest{
++      address, nullptr, is64, expected, std::isnan(timeout) ? INFINITY : std::max(timeout, 0.0)});
++}
++
++uint32_t notifyAtomics(uint8_t *address, double count) {
++  WaiterList &list = waiterList();
++  std::lock_guard<std::mutex> lock(list.mutex);
++  uint32_t notified = 0;
++  for (auto it = list.waiters.begin();
++       it != list.waiters.end() && notified < count;) {
++    Waiter *waiter = *it;
++    if (waiter->address != address) {
++      ++it;
++      continue;
++    }
++    it = list.waiters.erase(it);
++    ++notified;
++    if (waiter->wakeup) {
++      waiter->notified = true;
++      waiter->wakeup->notify_one();
++    } else {
++      settleAsyncWaiter(waiter, true);
++    }
++  }
++  return notified;
++}
++
+ const std::shared_ptr<AtomicsAgent> &Runtime::getAtomicsAgent() {
+   if (!atomicsAgent_)
+     atomicsAgent_ = std::make_shared<AtomicsAgent>();
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index c09b8c07..487cd5cd 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -10,6 +10,7 @@
+ #include "hermes/BCGen/HBC/BytecodeFileFormat.h"
+ #include "hermes/Support/Base64vlq.h"
+ #include "hermes/Support/OSCompat.h"
++#include "hermes/VM/AtomicsWaiters.h"
+ #include "hermes/VM/Callable.h"
+ #include "hermes/VM/JSArray.h"
+ #include "hermes/VM/JSArrayBuffer.h"
+@@ -20,6 +21,7 @@
+ #include "hermes/VM/PrimitiveBox.h"
+ #include "hermes/VM/StackFrame-inline.h"
+ #include "hermes/VM/StringView.h"
++#include "llvh/Support/raw_ostream.h"
+ 
+ #include <cstring>
+ #include <random>
+@@ -101,6 +103,79 @@ CallResult<HermesValue> hermesInternalSetSyntaxErrorCallback(
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++namespace {
++/// The address of element \p index of the integer typed array \p value, or
++/// null if \p value isn't a typed array or \p index is out of range.
++uint8_t *elementAddress(Runtime &runtime, HermesValue value, HermesValue index) {
++  auto *view = dyn_vmcast<JSTypedArrayBase>(value);
++  if (!view || !index.isNumber() || view->isOutOfBounds(runtime))
++    return nullptr;
++  double i = index.getNumber();
++  if (i < 0 || i >= view->getLength(runtime))
++    return nullptr;
++  return view->data(runtime) +
++      static_cast<size_t>(i) * view->getByteWidth();
++}
++} // namespace
++
++/// HermesInternal.createExternalSharedArrayBuffer(size) makes a
++/// SharedArrayBuffer over memory that the host allocates and releases, as
++/// IHermesSharedMemory does, and prints when it releases the memory.
++CallResult<HermesValue> hermesInternalCreateExternalSharedArrayBuffer(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  if (!args.getArg(0).isNumber())
++    return runtime.raiseTypeError("createExternalSharedArrayBuffer needs a size");
++  auto size = static_cast<JSArrayBuffer::size_type>(args.getArg(0).getNumber());
++  auto *data = static_cast<uint8_t *>(calloc(1, size ? size : 1));
++  struct : public Locals {
++    PinnedValue<JSArrayBuffer> buf;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.buf = JSArrayBuffer::create(
++      runtime, Handle<JSObject>::vmcast(&runtime.sharedArrayBufferPrototype));
++  JSArrayBuffer::setSharedDataBlock(
++      runtime,
++      lv.buf,
++      JSArrayBuffer::createExternalSharedDataBlock(data, size, [data, size] {
++        free(data);
++        llvh::outs() << "released " << size << "\n";
++        llvh::outs().flush();
++      }));
++  return lv.buf.getHermesValue();
++}
++
++/// HermesInternal.notifyAtomics(typedArray, index, count) wakes the waiters at
++/// an element as a host can, through the process-wide waiter list.
++CallResult<HermesValue> hermesInternalNotifyAtomics(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  uint8_t *address = elementAddress(runtime, args.getArg(0), args.getArg(1));
++  if (!address)
++    return runtime.raiseTypeError("notifyAtomics needs an element");
++  double count = args.getArg(2).isNumber() ? args.getArg(2).getNumber()
++                                           : INFINITY;
++  return HermesValue::encodeTrustedNumberValue(notifyAtomics(address, count));
++}
++
++/// HermesInternal.waitAtomics(int32Array, index, value, timeout) waits at an
++/// element as a host can, and returns "ok", "not-equal", or "timed-out".
++CallResult<HermesValue> hermesInternalWaitAtomics(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  uint8_t *address = elementAddress(runtime, args.getArg(0), args.getArg(1));
++  if (!address || !args.getArg(2).isNumber() || !args.getArg(3).isNumber())
++    return runtime.raiseTypeError("waitAtomics needs an element and a value");
++  auto result = waitAtomics(
++      address,
++      static_cast<uint32_t>(static_cast<int32_t>(args.getArg(2).getNumber())),
++      false,
++      args.getArg(3).getNumber());
++  return HermesValue::encodeStringValue(runtime.getPredefinedString(
++      result == AtomicsWaitResult::Ok           ? Predefined::ok
++          : result == AtomicsWaitResult::NotEqual ? Predefined::notEqual
++                                                  : Predefined::timedOut));
++}
++
+ /// HermesInternal.createWindowProxy(global) makes a WindowProxy for a realm's
+ /// global object, as IHermesWindowProxy does.
+ CallResult<HermesValue> hermesInternalCreateWindowProxy(
+@@ -1028,6 +1103,13 @@ HermesValue createHermesInternalObject(
+         1);
+     defineInternMethodAndSymbol(
+         "setSyntaxErrorCallback", hermesInternalSetSyntaxErrorCallback, 1);
++    defineInternMethodAndSymbol(
++        "createExternalSharedArrayBuffer",
++        hermesInternalCreateExternalSharedArrayBuffer,
++        1);
++    defineInternMethodAndSymbol(
++        "notifyAtomics", hermesInternalNotifyAtomics, 3);
++    defineInternMethodAndSymbol("waitAtomics", hermesInternalWaitAtomics, 4);
+     defineInternMethodAndSymbol(
+         "setWindowProxyTarget", hermesInternalSetWindowProxyTarget, 2);
+   }
+diff --git a/test/hermes/external-shared-array-buffer.js b/test/hermes/external-shared-array-buffer.js
+new file mode 100644
+index 00000000..864ac0ae
+--- /dev/null
++++ b/test/hermes/external-shared-array-buffer.js
+@@ -0,0 +1,43 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -w -Xhermes-internal-test-methods -Xmicrotask-queue -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -w -Xhermes-internal-test-methods -Xmicrotask-queue -O %s | %FileCheck --match-full-lines %s
++
++// A host can make a SharedArrayBuffer over memory that it owns, release it
++// once no buffer uses it (here, when the runtime shuts down), and wait and notify through the waiter list that
++// Atomics uses.
++
++var make = HermesInternal.createExternalSharedArrayBuffer;
++(function () {
++  var sab = make(16);
++  print(Object.prototype.toString.call(sab), sab.byteLength, sab.growable);
++  // CHECK: [object SharedArrayBuffer] 16 false
++
++  var view = new Int32Array(sab);
++  print(view[0], Atomics.add(view, 1, 5), Atomics.load(view, 1));
++  // CHECK-NEXT: 0 0 5
++  print(new Uint8Array(sab.slice(4, 5))[0], sab.slice(0) instanceof SharedArrayBuffer);
++  // CHECK-NEXT: 5 true
++
++  print(HermesInternal.waitAtomics(view, 1, 4, 0));
++  // CHECK-NEXT: not-equal
++  print(HermesInternal.waitAtomics(view, 1, 5, 10));
++  // CHECK-NEXT: timed-out
++  print(HermesInternal.notifyAtomics(view, 0, 1));
++  // CHECK-NEXT: 0
++
++  var waiting = Atomics.waitAsync(view, 2, 0);
++  print(waiting.async);
++  // CHECK-NEXT: true
++  waiting.value.then(print.bind(null, "waitAsync"));
++  print(HermesInternal.notifyAtomics(view, 2));
++  // CHECK-NEXT: 1
++})();
++
++// CHECK-NEXT: waitAsync ok
++// CHECK-NEXT: released 16
