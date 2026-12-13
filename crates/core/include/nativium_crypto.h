@@ -52,6 +52,54 @@ size_t sn_aes_gcm(const uint8_t *key,
                   uint8_t *out,
                   size_t capacity);
 
+size_t sn_ml_kem_public(uint32_t level, uint64_t handle, uint8_t *out, size_t capacity);
+
+size_t sn_ml_kem_encapsulate(uint32_t level,
+                             const uint8_t *public_,
+                             size_t length,
+                             uint8_t *out,
+                             size_t capacity,
+                             uint8_t *shared);
+
+bool sn_ml_kem_decapsulate(uint32_t level,
+                           uint64_t handle,
+                           const uint8_t *ciphertext,
+                           size_t length,
+                           uint8_t *shared);
+
+size_t sn_ml_dsa_public(uint32_t level, uint64_t handle, uint8_t *out, size_t capacity);
+
+size_t sn_ml_dsa_sign(uint32_t level,
+                      uint64_t handle,
+                      const uint8_t *message,
+                      size_t message_length,
+                      const uint8_t *context,
+                      size_t context_length,
+                      uint8_t *out,
+                      size_t capacity);
+
+bool sn_ml_dsa_verify(uint32_t level,
+                      const uint8_t *public_,
+                      size_t public_length,
+                      const uint8_t *message,
+                      size_t message_length,
+                      const uint8_t *context,
+                      size_t context_length,
+                      const uint8_t *signature,
+                      size_t signature_length);
+
+size_t sn_chacha20_poly1305(const uint8_t *key,
+                            size_t key_length,
+                            const uint8_t *iv,
+                            size_t iv_length,
+                            const uint8_t *aad,
+                            size_t aad_length,
+                            const uint8_t *data,
+                            size_t data_length,
+                            bool encrypt,
+                            uint8_t *out,
+                            size_t capacity);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
