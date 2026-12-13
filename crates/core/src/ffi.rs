@@ -1831,6 +1831,14 @@ pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
     core.core.tick(now)
 }
 
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tick_scrolled(core: *mut SnCore, now: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core.tick_scrolled(now)
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct SnTrack {
