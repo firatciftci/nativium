@@ -9,3 +9,6 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "pulley", "gc", "gc-drc", "std", "threads"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

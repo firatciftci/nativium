@@ -1,6 +1,8 @@
 mod describe;
 mod engine;
 mod ffi;
+#[cfg(unix)]
+pub mod linear;
 mod messages;
 
 use std::collections::HashMap;

@@ -1,3 +1,5 @@
+#[cfg(unix)]
+use std::sync::Arc;
 use std::sync::OnceLock;
 use wasmtime::{Config, Engine, Module};
 
@@ -15,6 +17,8 @@ fn config() -> Config {
     config.wasm_simd(true);
     config.wasm_relaxed_simd(true);
     config.wasm_extended_const(true);
+    #[cfg(unix)]
+    config.with_host_memory(Arc::new(crate::linear::Creator));
     if cfg!(target_os = "ios") {
         config.target("pulley64").expect("pulley64 is built in");
         config.memory_reservation(0);

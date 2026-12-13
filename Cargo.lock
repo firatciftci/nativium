@@ -1370,6 +1370,7 @@ dependencies = [
 name = "nativium-wasm"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "wasmtime",
 ]
 
