@@ -372,6 +372,31 @@ export function looksNative(value: object, name: string): void {
   interfaceNames.set(value, name);
 }
 
+export function replaceable(
+  target: object,
+  name: string,
+  read: () => unknown,
+): PropertyDescriptor {
+  const accessors = {
+    get [name](): unknown {
+      return read();
+    },
+    set [name](value: unknown) {
+      Object.defineProperty(target, name, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    },
+  };
+  return {
+    ...Object.getOwnPropertyDescriptor(accessors, name),
+    enumerable: true,
+    configurable: true,
+  };
+}
+
 const sourceTexts = new WeakMap<object, string>();
 
 export function withSourceText(value: object, text: string): void {

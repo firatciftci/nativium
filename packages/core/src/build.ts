@@ -13,6 +13,7 @@ export {
   TARGET,
   workerRuntime,
 } from "./script-build.ts";
+export { ROUTES, type Routes } from "./server-data.ts";
 export { PARSER_PATH } from "./web/classic-script.ts";
 export { PARTS_GLOBAL, PARTS_PATH, SHARED_GLOBAL } from "./web/part-loader.ts";
 export { REALM_PATH, RUNTIME_PATH } from "./web/runtime-path.ts";

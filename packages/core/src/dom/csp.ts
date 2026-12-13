@@ -1,0 +1,190 @@
+import type { SNDocument } from "#renderer";
+import type { DeclaredPolicy, PolicyList } from "#web/csp";
+import { nativeHost } from "#connection";
+import {
+  document,
+  frameHostOf,
+  ownerOf,
+  policyHooks,
+  SNElement,
+  watchElements,
+} from "#renderer";
+import {
+  declaredPolicies,
+  evalRefusal,
+  hasTrustedTypesEval,
+  isAllowedInline,
+  isAllowedURL,
+  parsePolicies,
+  policyState,
+} from "#web/csp";
+import { dispatch } from "#web/events";
+import { trustedString, trustedValueOf } from "#web/trusted-types";
+import { incumbentGlobal } from "./realms.ts";
+import { nonceOf, setNonce } from "./svg-dom.ts";
+
+const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;
+const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;
+const lists = new WeakMap<SNDocument, PolicyList>();
+const metas = watchElements("meta");
+const applied = new WeakSet<SNElement>();
+const state = { declared: DECLARED_POLICIES };
+
+function parentDocument(owner: SNDocument): SNDocument | null {
+  const host = frameHostOf(owner);
+  return host == null ? null : ownerOf(host);
+}
+
+function selfURL(owner: SNDocument): string {
+  const parent = parentDocument(owner);
+  const isLocal = owner.URL === "about:srcdoc" || owner.URL === "about:blank";
+  return parent != null && isLocal ? selfURL(parent) : owner.URL;
+}
+
+function create(owner: SNDocument): PolicyList {
+  const parent = parentDocument(owner);
+  const inherited =
+    parent == null
+      ? owner === document
+        ? declaredPolicies(state.declared)
+        : []
+      : [...policiesOf(parent).policies];
+  return {
+    policies: inherited,
+    url: () => owner.URL,
+    self: () => selfURL(owner),
+    referrer: () => owner.referrer,
+    deliver: (event, target) => {
+      const isElementTarget =
+        target instanceof SNElement &&
+        target.isConnected &&
+        target.ownerDocument === owner;
+      dispatch(isElementTarget ? target : owner, event);
+    },
+  };
+}
+
+export function policiesOf(owner: SNDocument): PolicyList {
+  const found = lists.get(owner);
+  if (found != null) return found;
+  const list = create(owner);
+  lists.set(owner, list);
+  return list;
+}
+
+export function currentPolicies(): PolicyList {
+  const global = incumbentGlobal();
+  if (global === globalThis) return policiesOf(document);
+  const owner: unknown = Reflect.get(global, "document");
+  return policiesOf(owner instanceof Object ? (owner as SNDocument) : document);
+}
+
+export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
+  state.declared = declared;
+  policyState.response = declared;
+  lists.delete(document);
+}
+
+function applyMeta(meta: SNElement): void {
+  if (applied.has(meta) || !meta.isConnected) return;
+  const owner = meta.ownerDocument;
+  if (owner?.head == null || meta.parentNode !== owner.head) return;
+  const equiv = meta.getAttribute("http-equiv")?.toLowerCase();
+  const content = meta.getAttribute("content");
+  if (equiv !== "content-security-policy" || content == null) return;
+  applied.add(meta);
+  policiesOf(owner).policies.push(...parsePolicies(content, "enforce", true));
+}
+
+export function elementPolicies(element: SNElement): PolicyList {
+  return policiesOf(ownerOf(element));
+}
+
+export function hideNonce(element: SNElement): void {
+  const attribute = element.getAttribute("nonce");
+  if (attribute == null || attribute === "" || !element.isConnected) return;
+  const isHeader = elementPolicies(element).policies.some(
+    (policy) => !policy.isMeta,
+  );
+  if (!isHeader) return;
+  const value = nonceOf(element);
+  element.setAttribute("nonce", "");
+  setNonce(element, value);
+}
+
+export function canLoad(directive: string, url: string): boolean {
+  return isAllowedURL(policiesOf(document), directive, url, { location: null });
+}
+
+const REQUIRED_SCRIPT = "This document requires 'TrustedScript' assignment.";
+const TRUSTED_EVAL =
+  "Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.";
+
+function trustedSource(
+  source: string,
+  isFunction: boolean,
+): string | { error: string } {
+  try {
+    return trustedString(
+      "TrustedScript",
+      source,
+      source,
+      isFunction ? "Function" : "eval",
+      "",
+    );
+  } catch (error) {
+    if (error instanceof TypeError && error.message === REQUIRED_SCRIPT)
+      return { error: TRUSTED_EVAL };
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function functionSource(args: Array<unknown>): string {
+  const texts = args.map(
+    (arg) => trustedValueOf(arg, "TrustedScript") ?? String(arg),
+  );
+  return `(function anonymous(${texts.slice(0, -1).join(",")}\n) {\n${texts.at(-1) ?? ""}\n})`;
+}
+
+function generatedCode(
+  global: object,
+  source: string | undefined,
+  original: unknown,
+): string | { error: string } | undefined {
+  if (source === undefined) return undefined;
+  const owner: unknown = Reflect.get(global, "document");
+  const list = policiesOf(
+    owner instanceof Object ? (owner as SNDocument) : document,
+  );
+  const isFunction = Array.isArray(original);
+  const values: Array<unknown> = isFunction ? original : [original];
+  const isTrusted =
+    values.length > 0 &&
+    values.every((value) => trustedValueOf(value, "TrustedScript") != null);
+  const compiled = isFunction ? functionSource(values) : source;
+  const text = isTrusted ? compiled : trustedSource(compiled, isFunction);
+  if (typeof text !== "string") return text;
+  const refusal =
+    isTrusted && hasTrustedTypesEval(list) ? null : evalRefusal(list, text);
+  if (refusal != null) return { error: refusal };
+  return text === compiled ? undefined : text;
+}
+
+export function installPolicies(): void {
+  nativeHost()?.setCodeGenerationCallback?.(generatedCode);
+  policyState.current = currentPolicies;
+  policyState.response = RESPONSE_POLICIES;
+  policyHooks.inserted = () => {
+    for (const meta of metas) applyMeta(meta);
+  };
+  policyHooks.allowsURL = (element, directive, url) =>
+    isAllowedURL(elementPolicies(element), directive, url);
+  policyHooks.allowsStyle = (element, text) =>
+    isAllowedInline(elementPolicies(element), "style-src-attr", text, {
+      element,
+    });
+  policyHooks.inserted();
+}
+
+export { SecurityPolicyViolationEvent } from "#web/csp";
+export { nonceOf } from "./svg-dom.ts";

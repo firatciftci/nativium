@@ -4,6 +4,7 @@ use crate::Core;
 use crate::layout::{Frame, Paint};
 use crate::paint;
 use crate::tree::{Kind, NodeId};
+use crate::values::Rgba;
 
 struct Run<'a> {
     index: usize,
@@ -169,6 +170,118 @@ impl Core {
                 out.push((frame, run.index, from, to));
                 reaches = (to == count && end > last).then_some(index + 1);
             }
+        }
+        out
+    }
+
+    fn set_highlights(&mut self, list: &Value) {
+        let mut next = Vec::new();
+        for entry in list.as_array().into_iter().flatten() {
+            let Some(name) = entry.get(0).and_then(Value::as_str) else {
+                continue;
+            };
+            let name = crate::select::intern_highlight(name);
+            for part in entry.get(1).and_then(Value::as_array).into_iter().flatten() {
+                if let Some([node, start, end]) = part.as_array().and_then(|part| {
+                    let values: Vec<u32> = part
+                        .iter()
+                        .filter_map(Value::as_u64)
+                        .map(|value| value as u32)
+                        .collect();
+                    <[u32; 3]>::try_from(values).ok()
+                }) {
+                    next.push((name, node, start, end));
+                }
+            }
+        }
+        if next == self.highlights {
+            return;
+        }
+        let mut touched: Vec<NodeId> = self
+            .highlights
+            .iter()
+            .chain(&next)
+            .map(|&(_, node, ..)| node)
+            .collect();
+        touched.sort_unstable();
+        touched.dedup();
+        for id in touched {
+            if let Some((letter, _)) = self.letter_split(id) {
+                self.changes.touched.push(letter);
+            }
+            self.changes.touched.push(id);
+        }
+        self.highlights = next;
+    }
+
+    fn originating_text(&self, id: NodeId) -> NodeId {
+        self.tree
+            .get(id)
+            .and_then(|node| node.parent)
+            .filter(|&pseudo| self.tree.is_first_letter(pseudo))
+            .and_then(|pseudo| self.tree.node(pseudo).next)
+            .unwrap_or(id)
+    }
+
+    pub(crate) fn highlight_spans(&self, position: usize) -> Vec<crate::decoration::HighlightSpan> {
+        let mut out = Vec::new();
+        if self.highlights.is_empty() {
+            return out;
+        }
+        let Some(run) = self.run(position) else {
+            return out;
+        };
+        let node = &self.render[position];
+        let Some(known) = self
+            .style(node.style_of)
+            .and_then(|style| style.custom_highlights.clone())
+        else {
+            return out;
+        };
+        let text = self.originating_text(node.node);
+        let count = run.source.len() - 1;
+        let (first, last) = (run.source[0], run.source[count]);
+        let mut colors: Vec<Option<Rgba>> = vec![None; count];
+        let span = |kind: u8, from: usize, to: usize, color: Rgba| {
+            let (start, end) = (self.edge(&run, from), self.edge(&run, to));
+            crate::decoration::HighlightSpan {
+                kind,
+                x: start.min(end),
+                width: (end - start).abs(),
+                color,
+            }
+        };
+        for &(name, id, start, end) in &self.highlights {
+            if id != text || start >= last || end <= first {
+                continue;
+            }
+            let Some(&(_, [color, background])) = known.iter().find(|(known, _)| *known == name)
+            else {
+                continue;
+            };
+            let from = run.source[..count].iter().filter(|&&at| at < start).count();
+            let to = run.source[..count].iter().filter(|&&at| at < end).count();
+            if from >= to {
+                continue;
+            }
+            if let Some(background) = background {
+                out.push(span(0, from, to, background));
+            }
+            if let Some(color) = color {
+                colors[from..to].fill(Some(color));
+            }
+        }
+        let mut at = 0;
+        while at < count {
+            let Some(color) = colors[at] else {
+                at += 1;
+                continue;
+            };
+            let end = (at..count)
+                .find(|&index| colors[index] != Some(color))
+                .unwrap_or(count);
+            out.push(span(1, at, end, color));
+            at = end;
         }
         out
     }
@@ -700,12 +813,46 @@ impl Core {
                 )
             }
             Some("declared") => self.declared(number("node") as NodeId),
+            Some("highlights") => {
+                self.set_highlights(parsed.get("list").unwrap_or(&Value::Null));
+                Value::Null
+            }
+            Some("highlightSpans") => {
+                self.update();
+                let id = number("node") as NodeId;
+                let begin = self.render_index.get(&id).copied().unwrap_or_default();
+                let mut out = Vec::new();
+                for position in begin..begin + self.fragments(id).len() {
+                    let Some(corner) = self.absolute(position, true) else {
+                        continue;
+                    };
+                    for span in self.highlight_spans(position) {
+                        out.push(json!([
+                            span.kind,
+                            corner.x + span.x,
+                            span.width,
+                            span.color.to_css()
+                        ]));
+                    }
+                }
+                json!(out)
+            }
             Some("highlight") => {
                 self.update();
                 let id = number("node") as NodeId;
+                let name = parsed.get("name").and_then(Value::as_str);
                 self.style(id).map_or(Value::Null, |style| {
-                    let [color, background] =
-                        style.highlight.as_deref().copied().unwrap_or([None, None]);
+                    let [color, background] = match name {
+                        Some(name) => {
+                            let index = crate::select::intern_highlight(name);
+                            style
+                                .custom_highlights
+                                .as_deref()
+                                .and_then(|list| list.iter().find(|(known, _)| *known == index))
+                                .map_or([None, None], |(_, colors)| *colors)
+                        }
+                        None => style.highlight.as_deref().copied().unwrap_or([None, None]),
+                    };
                     json!([
                         color.unwrap_or(style.color).to_css(),
                         background

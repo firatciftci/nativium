@@ -4,6 +4,7 @@ import { DOMException } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { part } from "./parts.ts";
 import { QuotaExceededError } from "./storage.ts";
+import { backends } from "./subtle-backend.ts";
 
 const MAX_BYTES = 65_536;
 const PREFIX = "Failed to execute 'getRandomValues' on 'Crypto': ";
@@ -33,8 +34,6 @@ export function isArrayBuffer(value: unknown): value is ArrayBuffer {
     return false;
   }
 }
-
-const backends: { current: SubtleBackend | null } = { current: null };
 
 export function subtlePart(): ReturnType<typeof part<"subtle">> {
   const loaded = part("subtle");

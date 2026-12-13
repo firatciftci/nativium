@@ -1,5 +1,5 @@
 import type { Host } from "#host";
-import type { LinkNavigation } from "#renderer";
+import type { LinkNavigation, SNElement } from "#renderer";
 import type { FormData } from "#web/form-data";
 import {
   autofocusDelegate,
@@ -10,9 +10,12 @@ import {
   html,
   nativeHost,
   navigationHooks,
+  ownerOf,
   scrollToFragment,
 } from "#renderer";
+import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
+import { isAllowedInline } from "#web/csp";
 import {
   AbortController,
   AbortSignal,
@@ -37,6 +40,7 @@ import { navigationTiming } from "#web/performance";
 import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
+import { policiesOf } from "./csp.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
 import { fireOnWindow } from "./window-target.ts";
 
@@ -306,13 +310,24 @@ function rejected(error: unknown): NavigationResult {
   return resultOf(tracker);
 }
 
-const entrySlots = slotted<{ entry: Entry }>();
-const entryObjects = new WeakMap<Entry, NavigationHistoryEntry>();
+type Entries = { entries: Array<Entry>; document: number };
+type FrameSession = Entries & {
+  index: number;
+  activation: NavigationActivation | null;
+};
 
-function objectOf(entry: Entry): NavigationHistoryEntry {
+const entrySlots = slotted<{ entry: Entry; owner: Entries }>();
+const entryObjects = new WeakMap<Entry, NavigationHistoryEntry>();
+const frameSessions = new WeakMap<Navigation, FrameSession>();
+
+function objectOf(
+  entry: Entry,
+  owner: Entries = session,
+): NavigationHistoryEntry {
   let object = entryObjects.get(entry);
   if (object == null) {
     object = new NavigationHistoryEntry(INTERNAL, entry);
+    entrySlots.slot(object).owner = owner;
     entryObjects.set(entry, object);
   }
   return object;
@@ -329,7 +344,7 @@ export class NavigationHistoryEntry extends EventTarget {
     super();
     if (token !== INTERNAL || entry == null)
       throw illegalConstructor("NavigationHistoryEntry");
-    entrySlots.slots.set(this, { entry });
+    entrySlots.slots.set(this, { entry, owner: session });
   }
 
   get key(): string {
@@ -345,11 +360,13 @@ export class NavigationHistoryEntry extends EventTarget {
   }
 
   get index(): number {
-    return session.entries.indexOf(entrySlots.slot(this).entry);
+    const { entry, owner } = entrySlots.slot(this);
+    return owner.entries.indexOf(entry);
   }
 
   get sameDocument(): boolean {
-    return entrySlots.slot(this).entry.document === session.document;
+    const { entry, owner } = entrySlots.slot(this);
+    return entry.document === owner.document;
   }
 
   getState(): unknown {
@@ -944,6 +961,13 @@ function serializedState(state: unknown, method: string): Uint8Array | null {
         .bytes;
 }
 
+function frameLoadError(): DOMException {
+  return new DOMException(
+    "A frame's document can't be replaced through its navigation object",
+    "NotSupportedError",
+  );
+}
+
 const HISTORY_BEHAVIORS = new Set<unknown>(["auto", "push", "replace"]);
 
 export class Navigation extends EventTarget {
@@ -960,43 +984,51 @@ export class Navigation extends EventTarget {
   }
 
   get currentEntry(): NavigationHistoryEntry | null {
-    return objectOf(session.current);
+    const frame = frameSessions.get(this);
+    if (frame == null) return objectOf(session.current);
+    const entry = frame.entries[frame.index];
+    return entry == null ? null : objectOf(entry, frame);
   }
 
   get transition(): NavigationTransition | null {
-    return api.transition;
+    return frameSessions.has(this) ? null : api.transition;
   }
 
   get activation(): NavigationActivation | null {
-    return api.activation;
+    const frame = frameSessions.get(this);
+    return frame == null ? api.activation : frame.activation;
   }
 
   get canGoBack(): boolean {
-    return session.index > 0;
+    return (frameSessions.get(this) ?? session).index > 0;
   }
 
   get canGoForward(): boolean {
-    return session.index < session.entries.length - 1;
+    const { index, entries } = frameSessions.get(this) ?? session;
+    return index < entries.length - 1;
   }
 
   back(options: { info?: unknown } | null = {}): NavigationResult {
-    const entry = session.entries[session.index - 1];
+    const { index, entries } = frameSessions.get(this) ?? session;
+    const entry = entries[index - 1];
     if (entry == null)
       return rejected(new DOMException("Cannot go back", "InvalidStateError"));
-    return traverseToKey(entry.key, options?.info);
+    return this.traverseTo(entry.key, options);
   }
 
   entries(): Array<NavigationHistoryEntry> {
-    return session.entries.map((entry) => objectOf(entry));
+    const owner = frameSessions.get(this) ?? session;
+    return owner.entries.map((entry) => objectOf(entry, owner));
   }
 
   forward(options: { info?: unknown } | null = {}): NavigationResult {
-    const entry = session.entries[session.index + 1];
+    const { index, entries } = frameSessions.get(this) ?? session;
+    const entry = entries[index + 1];
     if (entry == null)
       return rejected(
         new DOMException("Cannot go forward", "InvalidStateError"),
       );
-    return traverseToKey(entry.key, options?.info);
+    return this.traverseTo(entry.key, options);
   }
 
   navigate(
@@ -1009,6 +1041,7 @@ export class Navigation extends EventTarget {
   ): NavigationResult {
     if (arguments.length === 0)
       throw missingArguments("Navigation", 1, 0, "navigate");
+    if (frameSessions.has(this)) return rejected(frameLoadError());
     const href = String(url);
     const given = (options ?? {}) as Partial<NonNullable<typeof options>>;
     const handling =
@@ -1043,6 +1076,7 @@ export class Navigation extends EventTarget {
   reload(
     options: { info?: unknown; state?: unknown } | null = {},
   ): NavigationResult {
+    if (frameSessions.has(this)) return rejected(frameLoadError());
     const given = (options ?? {}) as Partial<NonNullable<typeof options>>;
     let state: Uint8Array | null;
     try {
@@ -1061,7 +1095,16 @@ export class Navigation extends EventTarget {
   ): NavigationResult {
     if (arguments.length === 0)
       throw missingArguments("Navigation", 1, 0, "traverseTo");
-    return traverseToKey(String(key), options?.info);
+    const frame = frameSessions.get(this);
+    if (frame == null) return traverseToKey(String(key), options?.info);
+    const current = frame.entries[frame.index];
+    if (current?.key !== String(key))
+      return rejected(new DOMException("Invalid key", "InvalidStateError"));
+    const entry = objectOf(current, frame);
+    const tracker = newTracker(options?.info, null, current.key);
+    tracker.committed.resolve(entry);
+    tracker.finished.resolve(entry);
+    return resultOf(tracker);
   }
 
   updateCurrentEntry(options?: { state: unknown } | null): void {
@@ -1080,10 +1123,28 @@ export class Navigation extends EventTarget {
       null,
       "storage",
     ).bytes;
-    const entry = session.current;
+    const frame = frameSessions.get(this);
+    if (frame == null) {
+      const entry = session.current;
+      entry.navigationState = bytes;
+      session.save();
+      fireCurrentEntryChange(null, objectOf(entry));
+      return;
+    }
+    const entry = frame.entries[frame.index];
+    if (entry == null)
+      throw new DOMException(
+        `${failure}updateCurrent() cannot be called when navigation.current is null.`,
+        "InvalidStateError",
+      );
     entry.navigationState = bytes;
-    session.save();
-    fireCurrentEntryChange(null, objectOf(entry));
+    fire(
+      this,
+      new NavigationCurrentEntryChangeEvent("currententrychange", {
+        navigationType: null,
+        from: objectOf(entry, frame),
+      }),
+    );
   }
 }
 
@@ -1096,6 +1157,37 @@ withEventHandlers(Navigation, [
 idl(Navigation);
 
 export const navigation = new Navigation(INTERNAL);
+
+export function frameNavigation(): {
+  navigation: Navigation;
+  commit: (url: string) => void;
+} {
+  const frame: FrameSession = {
+    entries: [],
+    index: 0,
+    document: 0,
+    activation: null,
+  };
+  const own = new Navigation(INTERNAL);
+  frameSessions.set(own, frame);
+  return {
+    navigation: own,
+    commit: (url) => {
+      const previous = frame.entries[frame.index];
+      frame.document += 1;
+      const entry = session.fresh(new URL(url));
+      entry.document = frame.document;
+      frame.entries = [entry];
+      frame.index = 0;
+      frame.activation = new NavigationActivation(
+        INTERNAL,
+        "replace",
+        previous == null ? null : objectOf(previous, frame),
+        objectOf(entry, frame),
+      );
+    },
+  };
+}
 
 function fire(target: EventTarget, event: Event): void {
   trust(event);
@@ -1958,11 +2050,34 @@ export function installNavigation(): void {
     objectOf(session.current),
   );
   navigationHooks.navigate = (href, link) => {
-    navigateTo(new URL(href, session.current.url), { handling: "auto", link });
+    const url = new URL(href, session.current.url);
+    if (url.protocol === "javascript:") runJavaScriptURL(url, link.source);
+    else navigateTo(url, { handling: "auto", link });
   };
   navigationHooks.focusChanged = () => {
     if (api.ongoing != null) api.isFocusChanged = true;
   };
+}
+
+function runJavaScriptURL(url: URL, source: SNElement): void {
+  const owner = ownerOf(source);
+  if (owner !== document) return;
+  const isAllowed = isAllowedInline(
+    policiesOf(owner),
+    "script-src-elem",
+    url.href,
+    { isNavigation: true },
+  );
+  if (!isAllowed) return;
+  let code: string;
+  try {
+    code = decodeURIComponent(url.href.slice("javascript:".length));
+  } catch {
+    code = url.href.slice("javascript:".length);
+  }
+  setTimeout(() => {
+    runClassicScript(code, document.URL);
+  }, 0);
 }
 
 export const navigationGlobals = {

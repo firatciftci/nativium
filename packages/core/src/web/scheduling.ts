@@ -1,7 +1,10 @@
 import type { TaskPriority } from "./events.ts";
+import { runClassicScript } from "./classic-script.ts";
+import { hasTrustedTypesEval, isAllowedEval, policyState } from "./csp.ts";
 import { AbortSignal, onAbort, taskPriority, TaskSignal } from "./events.ts";
 import { idl } from "./idl.ts";
 import { JobVariable } from "./job-context.ts";
+import { trustedString, trustedValueOf } from "./trusted-types.ts";
 
 type State = {
   priority: TaskPriority | TaskSignal;
@@ -95,42 +98,89 @@ function settle(
   });
 }
 
+function scriptURL(): string {
+  const location: unknown = Reflect.get(globalThis, "location");
+  return location == null ? "" : String(location);
+}
+
+function stringHandler(
+  name: "setTimeout" | "setInterval",
+  handler: unknown,
+): { source: string; isBlocked: boolean } {
+  const owner = "document" in globalThis ? "Window" : "WorkerGlobalScope";
+  const source = trustedString(
+    "TrustedScript",
+    handler,
+    String(handler),
+    `${owner} ${name}`,
+    `Failed to execute '${name}' on '${owner}': `,
+  );
+  const isTrusted = trustedValueOf(handler, "TrustedScript") != null;
+  const list = policyState.current();
+  const isBlocked =
+    !(isTrusted && hasTrustedTypesEval(list)) && !isAllowedEval(list, source);
+  return { source, isBlocked };
+}
+
+const NESTING_LIMIT = 5;
+const CLAMP = 4;
+const timers = new Map<number, { native: number; pending: Set<Entry> }>();
+const nesting = { level: 0, lastId: 0 };
+
 function routeTimers(): void {
-  const entries = new Map<number, Set<Entry>>();
+  const nativeTimeout: unknown = Reflect.get(globalThis, "setTimeout");
+  const nativeClear: unknown = Reflect.get(globalThis, "clearTimeout");
+  if (typeof nativeTimeout !== "function" || typeof nativeClear !== "function")
+    return;
   for (const name of ["setTimeout", "setInterval"] as const) {
-    const native: unknown = Reflect.get(globalThis, name);
-    if (typeof native !== "function") continue;
     const routed = {
       [name](handler: unknown, ...rest: Array<unknown>): number {
-        if (typeof handler !== "function")
-          return Reflect.apply(native, globalThis, [
-            handler,
-            ...rest,
-          ]) as number;
+        const code =
+          typeof handler === "function" ? null : stringHandler(name, handler);
         const [timeout, ...args] = rest;
-        const id = Reflect.apply(native, globalThis, [
-          () => {
-            const pending = entries.get(id) ?? new Set();
-            entries.set(id, pending);
-            const entry: Entry = {
-              rank: () => TIMER_RANK,
-              run: () => {
-                pending.delete(entry);
-                if (name === "setTimeout" && pending.size === 0)
-                  entries.delete(id);
-                Reflect.apply(handler, globalThis, args);
-              },
-            };
-            pending.add(entry);
-            queue.push(entry);
-            try {
-              runNext();
-            } finally {
-              schedule();
-            }
-          },
-          timeout,
-        ]) as number;
+        const callback =
+          code == null
+            ? (handler as (...values: Array<unknown>) => void)
+            : () => {
+                if (!code.isBlocked) runClassicScript(code.source, scriptURL());
+              };
+        const isRepeating = name === "setInterval" && code?.isBlocked !== true;
+        const id = ++nesting.lastId;
+        const timer = { native: 0, pending: new Set<Entry>() };
+        timers.set(id, timer);
+        const arm = (level: number): void => {
+          const wanted = Number(timeout);
+          const isShort = Number.isNaN(wanted) || wanted < CLAMP;
+          const delay = isShort && level > NESTING_LIMIT ? CLAMP : timeout;
+          timer.native = Reflect.apply(nativeTimeout, globalThis, [
+            () => {
+              const entry: Entry = {
+                rank: () => TIMER_RANK,
+                run: () => {
+                  timer.pending.delete(entry);
+                  if (!isRepeating) timers.delete(id);
+                  const outer = nesting.level;
+                  nesting.level = level + 1;
+                  try {
+                    Reflect.apply(callback, globalThis, args);
+                  } finally {
+                    nesting.level = outer;
+                    if (isRepeating && timers.get(id) === timer) arm(level + 1);
+                  }
+                },
+              };
+              timer.pending.add(entry);
+              queue.push(entry);
+              try {
+                runNext();
+              } finally {
+                schedule();
+              }
+            },
+            delay,
+          ]) as number;
+        };
+        arm(nesting.level);
         return id;
       },
     }[name];
@@ -141,15 +191,13 @@ function routeTimers(): void {
     });
   }
   for (const name of ["clearTimeout", "clearInterval"] as const) {
-    const native: unknown = Reflect.get(globalThis, name);
-    if (typeof native !== "function") continue;
     const routed = {
-      [name](id?: number): void {
-        Reflect.apply(native, globalThis, [id]);
-        if (id == null) return;
-        const pending = entries.get(id) ?? [];
-        for (const entry of pending) remove(entry);
-        entries.delete(id);
+      [name](id?: unknown): void {
+        const timer = timers.get(Number(id));
+        if (timer == null) return;
+        timers.delete(Number(id));
+        Reflect.apply(nativeClear, globalThis, [timer.native]);
+        for (const entry of timer.pending) remove(entry);
       },
     }[name];
     Object.defineProperty(globalThis, name, {
@@ -293,7 +341,37 @@ export class Scheduler {
 
 idl(Scheduler);
 
+const stringTimers = { isRouted: false };
+
+export function routeStringTimers(): void {
+  if (stringTimers.isRouted) return;
+  stringTimers.isRouted = true;
+  for (const name of ["setTimeout", "setInterval"] as const) {
+    const native: unknown = Reflect.get(globalThis, name);
+    if (typeof native !== "function") continue;
+    const routed = {
+      [name](handler: unknown, ...rest: Array<unknown>): unknown {
+        if (typeof handler === "function")
+          return Reflect.apply(native, globalThis, [handler, ...rest]);
+        const code = stringHandler(name, handler);
+        return Reflect.apply(native, globalThis, [
+          () => {
+            if (!code.isBlocked) runClassicScript(code.source, scriptURL());
+          },
+          rest[0],
+        ]);
+      },
+    }[name];
+    Object.defineProperty(globalThis, name, {
+      value: routed,
+      writable: true,
+      configurable: true,
+    });
+  }
+}
+
 export function installScheduler(isRouted: boolean): Scheduler {
   if (isRouted) routeTimers();
+  else routeStringTimers();
   return new Scheduler(SCHEDULER);
 }

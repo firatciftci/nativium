@@ -215,6 +215,17 @@ pub struct SnTextPaint {
     pub gap_count: usize,
     pub stroke_width: f32,
     pub stroke_color: SnColor,
+    pub highlights: *const SnTextSpan,
+    pub highlight_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnTextSpan {
+    pub kind: u8,
+    pub x: f32,
+    pub width: f32,
+    pub color: SnColor,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -1230,7 +1241,10 @@ fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64
         .rendered()
         .get(position)
         .is_some_and(|node| matches!(&node.paint, Paint::Text { gaps, .. } if !gaps.is_empty()));
-    if !spaced && !crate::decoration::is_decorated(style) {
+    if !spaced
+        && !crate::decoration::is_decorated(style)
+        && core.highlight_spans(position).is_empty()
+    {
         return (0, 0);
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2391,6 +2405,7 @@ pub(crate) struct TextBuffers {
     mark: String,
     gaps: Vec<u32>,
     gap_sizes: Vec<f32>,
+    highlights: Vec<SnTextSpan>,
 }
 
 /// # Safety
@@ -2414,7 +2429,18 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             gaps: Vec::new(),
             stroke_width: 0.0,
             stroke_color: Rgba::TRANSPARENT,
+            highlights: Vec::new(),
         });
+    text.highlights = paint
+        .highlights
+        .iter()
+        .map(|span| SnTextSpan {
+            kind: span.kind,
+            x: span.x,
+            width: span.width,
+            color: span.color.into(),
+        })
+        .collect();
     text.lines = paint
         .lines
         .iter()
@@ -2476,6 +2502,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         gap_count: text.gaps.len(),
         stroke_width: paint.stroke_width,
         stroke_color: paint.stroke_color.into(),
+        highlights: text.highlights.as_ptr(),
+        highlight_count: text.highlights.len(),
     }
 }
 

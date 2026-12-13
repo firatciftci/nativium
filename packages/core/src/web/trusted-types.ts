@@ -1,6 +1,12 @@
+import {
+  isAllowedPolicyName,
+  isSinkAllowed,
+  policyState,
+  trustedTypeRequirements,
+} from "./csp.ts";
 import { idl, illegal, slotted } from "./idl.ts";
 
-type Kind = "TrustedHTML" | "TrustedScript" | "TrustedScriptURL";
+export type Kind = "TrustedHTML" | "TrustedScript" | "TrustedScriptURL";
 type Method =
   | "createHTML"
   | "createParserOptions"
@@ -131,7 +137,15 @@ const policies = slotted<{
   callbacks: Partial<Record<Method, Callback>>;
 }>();
 const factories = slotted<object>();
-const state: { default: TrustedTypePolicy | null } = { default: null };
+const state: { default: TrustedTypePolicy | null; names: Set<string> } = {
+  default: null,
+  names: new Set(),
+};
+const CREATORS: Record<Kind, Method> = {
+  TrustedHTML: "createHTML",
+  TrustedScript: "createScript",
+  TrustedScriptURL: "createScriptURL",
+};
 
 function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
@@ -346,7 +360,12 @@ export class TrustedTypePolicyFactory {
       policyName,
       readCallbacks(options),
     );
+    if (!isAllowedPolicyName(policyState.current(), policyName, state.names))
+      throw new TypeError(
+        `Failed to execute 'createPolicy' on 'TrustedTypePolicyFactory': Policy "${policyName}" disallowed.`,
+      );
     checkDefault(policyName);
+    state.names.add(policyName);
     if (policyName === "default") state.default = policy;
     return policy;
   }
@@ -440,3 +459,38 @@ export class TrustedTypePolicyFactory {
 idl(TrustedTypePolicyFactory);
 
 export const trustedTypes = new TrustedTypePolicyFactory(TOKEN);
+
+export function trustedValueOf(value: unknown, kind: Kind): string | null {
+  return typeof value === "object" && value != null && kinds.get(value) === kind
+    ? (values.get(value) ?? "")
+    : null;
+}
+
+export function isTrustedTypeRequired(): boolean {
+  return trustedTypeRequirements(policyState.current()).length > 0;
+}
+
+export function trustedString(
+  kind: Kind,
+  value: unknown,
+  text: string,
+  sink: string,
+  prefix: string,
+): string {
+  const trusted = trustedValueOf(value, kind);
+  if (trusted != null) return trusted;
+  const list = policyState.current();
+  const required = trustedTypeRequirements(list);
+  if (list == null || required.length === 0) return text;
+  const policy = state.default;
+  const method = CREATORS[kind];
+  if (policy != null && policies.slot(policy).callbacks[method] != null) {
+    const result = run(policy, method, [text, kind, sink]);
+    if (result != null) return String(result);
+  }
+  if (!isSinkAllowed(list, required, sink, text, kind))
+    throw new TypeError(
+      `${prefix}This document requires '${kind}' assignment.`,
+    );
+  return text;
+}

@@ -261,3 +261,38 @@ function listenOnWindow(): Array<unknown> {
 it("adds listeners to the window through EventTarget.prototype like Chromium", async () => {
   expect(listenOnWindow()).toEqual(await page.evaluate(listenOnWindow));
 });
+
+function originProbe(): unknown {
+  const shape = (target: object): unknown => {
+    const descriptor = Object.getOwnPropertyDescriptor(target, "origin");
+    if (descriptor == null) return null;
+    return [
+      descriptor.get?.name,
+      descriptor.get?.length,
+      descriptor.set?.name,
+      descriptor.set?.length,
+      descriptor.enumerable,
+      descriptor.configurable,
+    ];
+  };
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  const inner = frame.contentWindow as Window & { origin: string };
+  const out: Record<string, unknown> = {
+    window: shape(globalThis),
+    prototype: shape(Window.prototype),
+    frame: shape(inner),
+    isString: typeof origin === "string",
+  };
+  inner.origin = "replaced";
+  out.frameAfter = [
+    inner.origin,
+    Object.keys(Object.getOwnPropertyDescriptor(inner, "origin") ?? {}),
+  ];
+  frame.remove();
+  return out;
+}
+
+it("gives window and frame windows a replaceable origin accessor like Chromium", async () => {
+  expect(originProbe()).toEqual(await page.evaluate(originProbe));
+});

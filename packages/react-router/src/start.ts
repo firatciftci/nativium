@@ -4,6 +4,7 @@ import type {
   UNSAFE_AssetsManifest as Manifest,
   UNSAFE_RouteModules as RouteModules,
 } from "react-router";
+import { serverData } from "@nativium/core/integration";
 import { createElement, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -140,6 +141,7 @@ export async function startReactRouter(
       },
     },
   });
+  serverData({ refresh: async () => router.revalidate() });
   router.initialize();
   if (!router.state.initialized)
     await new Promise<void>((resolve) => {

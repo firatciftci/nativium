@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import type { DeclaredPolicy } from "./csp.ts";
 import type { BrowserIdentity } from "./user-agent.ts";
 import { NETWORK, post } from "./messaging.ts";
 import { setRelay } from "./relay.ts";
@@ -14,6 +15,8 @@ export type WorkerSettings = {
   identity: BrowserIdentity | null;
   platform: string;
   crossOriginIsolated: boolean;
+  policies?: Array<DeclaredPolicy>;
+  responsePolicies?: Array<DeclaredPolicy>;
 };
 
 export const native = (globalThis as typeof globalThis & { __nativium: Host })

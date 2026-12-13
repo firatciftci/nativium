@@ -53,6 +53,15 @@ pub struct TextPaint {
     pub gaps: Vec<(u32, f32)>,
     pub stroke_width: f32,
     pub stroke_color: Rgba,
+    pub highlights: Vec<HighlightSpan>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HighlightSpan {
+    pub kind: u8,
+    pub x: f32,
+    pub width: f32,
+    pub color: Rgba,
 }
 
 pub fn is_decorated(style: &ComputedStyle) -> bool {
@@ -131,6 +140,7 @@ pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
         gaps: gaps.to_vec(),
         stroke_width: text.stroke_width,
         stroke_color: text.stroke_color.resolve(style.color),
+        highlights: core.highlight_spans(position),
     })
 }
 

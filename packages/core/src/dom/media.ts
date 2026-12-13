@@ -17,12 +17,14 @@ import {
   watchElements,
 } from "#renderer";
 import { addImageSource } from "#web/canvas";
+import { isAllowedURL } from "#web/csp";
 import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
+import { elementPolicies } from "./csp.ts";
 import {
   fullscreenExits,
   installFullscreen,
@@ -52,6 +54,7 @@ const CURRENT = 2;
 const FUTURE = 3;
 const ENOUGH = 4;
 const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+const REJECTED = "MEDIA_ELEMENT_ERROR: Media load rejected by URL safety check";
 
 const CONSTANTS = {
   NETWORK_EMPTY: EMPTY,
@@ -680,6 +683,10 @@ class Media {
           this.failSource("MEDIA_ELEMENT_ERROR: Empty src attribute");
           return;
         }
+        if (!isAllowedURL(elementPolicies(element), "media-src", element.src)) {
+          this.failSource(REJECTED);
+          return;
+        }
         this.currentSrc = element.src;
         this.deferIfIdle();
         this.push();
@@ -707,7 +714,8 @@ class Media {
       if (
         src != null &&
         src !== "" &&
-        (type == null || playability(type) !== "")
+        (type == null || playability(type) !== "") &&
+        isAllowedURL(elementPolicies(source), "media-src", source.src)
       ) {
         this.candidate = source;
         this.currentSrc = source.src;

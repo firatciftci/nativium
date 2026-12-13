@@ -123,6 +123,7 @@ import {
   textEntries,
   writeClipboard,
 } from "./web/clipboard.ts";
+import { internalFetch } from "./web/csp.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
@@ -143,6 +144,7 @@ import {
   HashChangeEvent,
   InputEvent,
   int32,
+  isHandlerProperty,
   KeyboardEvent,
   LISTENER_CHANGED,
   MessageEvent,
@@ -173,6 +175,7 @@ import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
 import System from "./web/system.native.ts";
+import { trustedString } from "./web/trusted-types.ts";
 
 const LEGACY_EVENTS = new Map<string, typeof Event | string>([
   ["beforeunloadevent", "BeforeUnloadEvent"],
@@ -363,6 +366,7 @@ const validation = { isStale: false };
 const watched = new Map<string, ElementSet>();
 
 const flushStarting = new Set<() => void>();
+const flushEnding = new Set<() => void>();
 const shadows = { count: 0 };
 
 export type CustomHooks = {
@@ -444,6 +448,118 @@ export function didRequestClose(): boolean {
 
 export const frameHooks = { inserted: (): void => {} };
 
+const scriptTexts = new WeakMap<SNElement, string>();
+
+function isHTMLScript(node: unknown): node is SNElement {
+  return (
+    node instanceof SNElement &&
+    slots(node).tag === "script" &&
+    node.namespaceURI === HTML_NAMESPACE
+  );
+}
+
+export function trustedScriptText(element: SNElement): string | undefined {
+  return scriptTexts.get(element);
+}
+
+export function setScriptText(
+  element: SNElement,
+  property: string,
+  value: unknown,
+  text: string,
+): void {
+  const prefix = setting(property, "HTMLScriptElement");
+  const checked = trustedString(
+    "TrustedScript",
+    value,
+    text,
+    `HTMLScriptElement ${property}`,
+    prefix,
+  );
+  scriptTexts.set(element, checked);
+  during(prefix, () => {
+    replaceAll(element, checked === "" ? [] : [createText(checked)]);
+  });
+}
+
+export function trustedAttribute(
+  element: SNElement,
+  name: string,
+  value: unknown,
+  prefix: string,
+): string {
+  const text = String(value);
+  if (name.startsWith("on") && isHandlerProperty(element, name))
+    return trustedString(
+      "TrustedScript",
+      value,
+      text,
+      `Element ${name}`,
+      prefix,
+    );
+  if (name === "src" && isHTMLScript(element))
+    return trustedString(
+      "TrustedScriptURL",
+      value,
+      text,
+      "HTMLScriptElement src",
+      prefix,
+    );
+  if (
+    name === "srcdoc" &&
+    slots(element).tag === "iframe" &&
+    element.namespaceURI === HTML_NAMESPACE
+  )
+    return trustedString(
+      "TrustedHTML",
+      value,
+      text,
+      "HTMLIFrameElement srcdoc",
+      prefix,
+    );
+  return text;
+}
+
+export const policyHooks = {
+  inserted: (): void => {},
+  allowsStyle: (_element: SNElement, _text: string): boolean => true,
+  allowsURL: (_element: SNElement, _directive: string, _url: string): boolean =>
+    true,
+};
+
+const styleWrites = { isCSSOM: false };
+const blockedStyles = new WeakSet<SNElement>();
+
+export function writeStyleFromCSSOM(element: SNElement, text: string): void {
+  styleWrites.isCSSOM = true;
+  try {
+    element.setAttribute("style", text);
+  } finally {
+    styleWrites.isCSSOM = false;
+  }
+}
+
+function appliedStyleText(element: SNElement, text: string): string {
+  if (styleWrites.isCSSOM || policyHooks.allowsStyle(element, text)) {
+    blockedStyles.delete(element);
+    return text;
+  }
+  blockedStyles.add(element);
+  return "";
+}
+
+export function appliedStyle(element: SNElement): string {
+  return blockedStyles.has(element)
+    ? ""
+    : (slots(element).attributes.get("style") ?? "");
+}
+
+const parserInserted = new WeakSet<SNElement>();
+
+export function isParserInserted(element: SNElement): boolean {
+  return parserInserted.has(element);
+}
+
 export const scriptHooks = {
   inserted: (): void => {},
   cloned: (_from: SNElement, _to: SNElement): void => {},
@@ -476,6 +592,7 @@ function inserting<T>(run: () => T): T {
     } finally {
       insertion.depth -= 1;
       if (insertion.depth === 0) {
+        policyHooks.inserted();
         frameHooks.inserted();
         scriptHooks.inserted();
       }
@@ -510,6 +627,10 @@ export function watchHandlerAttributes(
 
 export function beforeFlush(listener: () => void): void {
   flushStarting.add(listener);
+}
+
+export function afterFlush(listener: () => void): void {
+  flushEnding.add(listener);
 }
 
 export function watchSheetOwners(changed: (owner: SNElement) => void): void {
@@ -626,22 +747,25 @@ class Bridge {
       this.title = title;
       this.words.push(OP.setTitle, this.string(title));
     }
-    if (this.backend == null || this.words.length === 0) return;
-    const words = new Uint32Array(this.words);
-    const { strings } = this;
-    this.words = [];
-    this.strings = [];
-    const start = performance.now();
-    this.backend.apply(words, strings);
-    const flushed = {
-      words: words.length,
-      strings: strings.length,
-      milliseconds: performance.now() - start,
-    };
-    for (const listener of this.flushListeners) listener(flushed);
-    for (const listener of layoutListeners) listener();
-    settle(isScheduled);
-    resnap(isScheduled);
+    if (this.backend == null) return;
+    if (this.words.length > 0) {
+      const words = new Uint32Array(this.words);
+      const { strings } = this;
+      this.words = [];
+      this.strings = [];
+      const start = performance.now();
+      this.backend.apply(words, strings);
+      const flushed = {
+        words: words.length,
+        strings: strings.length,
+        milliseconds: performance.now() - start,
+      };
+      for (const listener of this.flushListeners) listener(flushed);
+      for (const listener of layoutListeners) listener();
+      settle(isScheduled);
+      resnap(isScheduled);
+    }
+    for (const listener of flushEnding) listener();
   }
 }
 
@@ -1371,6 +1495,10 @@ export abstract class SNNode extends EventTarget {
     }
     if (this instanceof SNCharacterData) {
       this.data = text;
+      return;
+    }
+    if (isHTMLScript(this)) {
+      setScriptText(this, "textContent", value, text);
       return;
     }
     const parent = asParent(this, "textContent");
@@ -2108,6 +2236,20 @@ export class SNElement extends SNNode {
   }
 
   set innerText(value: unknown) {
+    if (isHTMLScript(this)) {
+      const text = trustedString(
+        "TrustedScript",
+        value,
+        emptyIfNull(value),
+        "HTMLScriptElement innerText",
+        setting("innerText", "HTMLScriptElement"),
+      );
+      scriptTexts.set(this, text);
+      during(setting("innerText", "HTMLScriptElement"), () => {
+        replaceAll(this, textWithBreaks(text));
+      });
+      return;
+    }
     during(setting("innerText", "HTMLScriptElement"), () => {
       replaceAll(this, textWithBreaks(emptyIfNull(value)));
     });
@@ -2123,7 +2265,14 @@ export class SNElement extends SNNode {
 
   set innerHTML(value: unknown) {
     const context = setting("innerHTML", "Element");
-    const fragment = markupFragment(this, this, emptyIfNull(value), context);
+    const markup = trustedString(
+      "TrustedHTML",
+      value,
+      emptyIfNull(value),
+      "Element innerHTML",
+      context,
+    );
+    const fragment = markupFragment(this, this, markup, context);
     during(context, () => {
       replaceAll(templateContent(this) ?? this, [fragment]);
     });
@@ -2189,6 +2338,13 @@ export class SNElement extends SNNode {
 
   set outerHTML(value: unknown) {
     const failure = setting("outerHTML", "Element");
+    const markup = trustedString(
+      "TrustedHTML",
+      value,
+      emptyIfNull(value),
+      "Element outerHTML",
+      failure,
+    );
     if (this.parentNode instanceof SNDocument)
       throw new DOMException(
         `${failure}This element's parent is a Document, which may not be modified.`,
@@ -2202,7 +2358,7 @@ export class SNElement extends SNNode {
         markupFragment(
           this,
           parent instanceof SNElement ? parent : null,
-          emptyIfNull(value),
+          markup,
           failure,
         ),
       ],
@@ -2211,6 +2367,13 @@ export class SNElement extends SNNode {
   }
 
   insertAdjacentHTML(position: string, value: unknown): void {
+    const markup = trustedString(
+      "TrustedHTML",
+      value,
+      String(value),
+      "Element insertAdjacentHTML",
+      executing("insertAdjacentHTML", "Element"),
+    );
     const place = adjacentPlace(this, position, "insertAdjacentHTML");
     if (place == null)
       throw new DOMException(
@@ -2223,7 +2386,7 @@ export class SNElement extends SNNode {
       markupFragment(
         this,
         parent instanceof SNElement ? parent : null,
-        String(value),
+        markup,
         executing("insertAdjacentHTML", "Element"),
       ),
       anchor,
@@ -2253,7 +2416,12 @@ export class SNElement extends SNNode {
   }
 
   setAttribute(name: string, value: unknown): void {
-    writeAttribute(this, attributeName(this, name), String(value));
+    const key = attributeName(this, name);
+    writeAttribute(
+      this,
+      key,
+      trustedAttribute(this, key, value, executing("setAttribute", "Element")),
+    );
   }
 
   removeAttribute(name: string): void {
@@ -2314,7 +2482,11 @@ export class SNElement extends SNNode {
   }
 
   set src(next: unknown) {
-    writeAttribute(this, "src", String(next));
+    writeAttribute(
+      this,
+      "src",
+      trustedAttribute(this, "src", next, setting("src", "HTMLScriptElement")),
+    );
   }
 
   get href(): string | SVGAnimatedString | undefined {
@@ -3377,14 +3549,15 @@ export class SNShadowRoot extends SNFragment {
   }
 
   set innerHTML(value: unknown) {
-    replaceAll(this, [
-      markupFragment(
-        this,
-        this.host,
-        emptyIfNull(value),
-        setting("innerHTML", "ShadowRoot"),
-      ),
-    ]);
+    const context = setting("innerHTML", "ShadowRoot");
+    const markup = trustedString(
+      "TrustedHTML",
+      value,
+      emptyIfNull(value),
+      "ShadowRoot innerHTML",
+      context,
+    );
+    replaceAll(this, [markupFragment(this, this.host, markup, context)]);
   }
 
   getHTML(options?: HTMLOptions): string {
@@ -4822,11 +4995,26 @@ export function documentBaseURI(owner = roots().document): string {
     )
       first = base;
   if (first == null) return address;
+  let href: string;
   try {
-    return new URL(slots(first).attributes.get("href") ?? "", address).href;
+    href = new URL(slots(first).attributes.get("href") ?? "", address).href;
   } catch {
     return "about:blank";
   }
+  return isAllowedBase(first, href) ? href : address;
+}
+
+const baseChecks = new WeakMap<
+  SNElement,
+  { href: string; isAllowed: boolean }
+>();
+
+function isAllowedBase(base: SNElement, href: string): boolean {
+  const known = baseChecks.get(base);
+  if (known?.href === href) return known.isAllowed;
+  const isAllowed = policyHooks.allowsURL(base, "base-uri", href);
+  baseChecks.set(base, { href, isAllowed });
+  return isAllowed;
 }
 
 const attributeWatchers = new Map<
@@ -5042,6 +5230,11 @@ function parsedTag(name: string, namespace: string): string {
     : name;
 }
 
+function parsedScript(element: SNElement): void {
+  if (insertion.isScriptable) parserInserted.add(element);
+  else parserCreated(element);
+}
+
 function fromParsed(
   node: DefaultTreeAdapterMap["childNode"],
   isDeclarative = false,
@@ -5058,10 +5251,8 @@ function fromParsed(
     customName,
     namespace === "" ? null : namespace,
   );
-  if (!insertion.isScriptable) {
-    watched.get("script")?.delete(element);
-    if (node.tagName === "script") parserCreated(element);
-  }
+  if (!insertion.isScriptable) watched.get("script")?.delete(element);
+  if (node.tagName === "script") parsedScript(element);
   parsedAttributes(element, node.attrs);
   const children =
     "content" in node ? node.content.childNodes : node.childNodes;
@@ -5944,7 +6135,7 @@ async function shapeAccess(url: string): Promise<void> {
     return;
   }
   try {
-    await fetch(resolved);
+    await internalFetch(resolved);
     allow(true);
   } catch {
     allow(false);
@@ -6519,17 +6710,36 @@ function writeRawAttribute(
     return;
   }
   if (slots(element).attributes.get(name) === text) return;
+  const bridged = bridgedText(element, name, text);
   slots(element).attributes.set(name, text);
   slotAttributeChanged(element, name);
   attributeChanged(element, name, text);
   if (name === "src" && slots(element).tag === "img")
     imageSourceChanged(element, text);
   if (name === "style") bridge.syncBase();
-  bridgeAttribute(element, name, text);
+  bridgeAttribute(element, name, bridged);
   hiddenSet(element, name);
 }
 
 const imageLoads = new WeakMap<SNElement, ResourceRecord>();
+const blockedImages = new WeakSet<SNElement>();
+
+export function isBlockedImage(element: SNElement): boolean {
+  return blockedImages.has(element);
+}
+
+function bridgedText(element: SNElement, name: string, text: string): string {
+  if (name === "style") return appliedStyleText(element, text);
+  if (name !== "src" || slots(element).tag !== "img") return text;
+  blockedImages.delete(element);
+  if (
+    text === "" ||
+    policyHooks.allowsURL(element, "img-src", resolveURL(text, element))
+  )
+    return text;
+  blockedImages.add(element);
+  return "data:,";
+}
 
 function imageSourceChanged(element: SNElement, text: string): void {
   slots(element).isImageComplete = text === "";
@@ -6538,7 +6748,9 @@ function imageSourceChanged(element: SNElement, text: string): void {
 
 function trackImageLoad(element: SNElement, text: string): void {
   const record =
-    text === "" || ownerOf(element) !== roots().document
+    text === "" ||
+    blockedImages.has(element) ||
+    ownerOf(element) !== roots().document
       ? null
       : startImage(resolveURL(text, element));
   if (record == null) imageLoads.delete(element);
@@ -7348,9 +7560,10 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
       typeof value === "string" ? value : value.name,
     ]),
   );
+  const url = new URL(action);
+  if (method === "get") url.search = params.toString();
+  if (!policyHooks.allowsURL(form, "form-action", url.href)) return;
   if (method === "get") {
-    const url = new URL(action);
-    url.search = params.toString();
     submitNavigation(submitter ?? form, url.href, null, null);
     return;
   }
@@ -7367,7 +7580,7 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
       body,
     });
     if (handled != null) return handled;
-    void fetch(action, { method: "POST", body }).then((response) => {
+    void internalFetch(action, { method: "POST", body }).then((response) => {
       leave(response.url === "" ? action : response.url);
     });
     return null;
@@ -7411,7 +7624,7 @@ function downloadName(requested: string, response: Response, url: URL): string {
 
 function download(anchor: SNElement, url: URL): void {
   const requested = slots(anchor).attributes.get("download") ?? "";
-  void fetch(url.href)
+  void internalFetch(url.href)
     .then(async (response) => {
       if (!response.ok) return;
       const blob = await response.blob();

@@ -1,0 +1,115 @@
+import type { Routes } from "@nativium/core/internal/build";
+import type { Build, Origin } from "@nativium/vite/integration";
+import type { IncomingMessage } from "node:http";
+import { HeadlessHost } from "@nativium/core/internal/dev";
+import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+
+const BINARY = /^(?:image|audio|video|font)\/|octet-stream/;
+const HOP = new Set([
+  "connection",
+  "content-encoding",
+  "content-length",
+  "date",
+  "keep-alive",
+  "set-cookie",
+  "transfer-encoding",
+]);
+const IDLE = 500;
+const LIMIT = 30_000;
+
+async function bodyOf(
+  request: IncomingMessage,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  if (request.method === "GET" || request.method === "HEAD") return null;
+  const chunks: Array<Buffer> = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+export async function prerender(
+  build: Build,
+  start: (build: Build) => Promise<Origin>,
+): Promise<Routes> {
+  const main = path.join(build.outDir, "main.js");
+  const id = createHash("sha256")
+    .update(readFileSync(main))
+    .digest("hex")
+    .slice(0, 16);
+  const responses: Routes["responses"] = {};
+  const origin = await start(build);
+  const target = new URL(origin.url).origin;
+  const traffic = { pending: 0, last: Date.now(), own: "" };
+  const proxy = createServer((request, response) => {
+    traffic.pending += 1;
+    void (async () => {
+      try {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(request.headers))
+          if (name !== "host" && typeof value === "string")
+            headers.set(
+              name,
+              value.startsWith(traffic.own)
+                ? target + value.slice(traffic.own.length)
+                : value,
+            );
+        const answer = await fetch(new URL(request.url ?? "/", origin.url), {
+          method: request.method ?? "GET",
+          headers,
+          body: await bodyOf(request),
+          redirect: "manual",
+        });
+        const body = Buffer.from(await answer.arrayBuffer());
+        const kept: Array<[string, string]> = [];
+        for (const [name, value] of answer.headers)
+          if (!HOP.has(name)) kept.push([name, value]);
+        const type = answer.headers.get("content-type") ?? "";
+        if (
+          request.method === "GET" &&
+          answer.status === 200 &&
+          !BINARY.test(type)
+        )
+          responses[request.url ?? "/"] = {
+            status: 200,
+            headers: kept,
+            body: body.toString("utf8"),
+          };
+        response.writeHead(answer.status, kept);
+        response.end(body);
+      } catch {
+        response.writeHead(502);
+        response.end();
+      } finally {
+        traffic.pending -= 1;
+        traffic.last = Date.now();
+      }
+    })();
+  });
+  await new Promise<void>((resolve) => {
+    proxy.listen(0, "127.0.0.1", resolve);
+  });
+  const address = proxy.address();
+  const port =
+    address == null || typeof address === "string" ? 0 : address.port;
+  traffic.own = `http://127.0.0.1:${port}`;
+  const host = new HeadlessHost(`${traffic.own}/`, { script: main });
+  try {
+    await host.start();
+    const begun = Date.now();
+    traffic.last = Math.max(traffic.last, begun);
+    while (
+      Date.now() - begun < LIMIT &&
+      (traffic.pending > 0 || Date.now() - traffic.last < IDLE)
+    )
+      await new Promise((resolve) => setTimeout(resolve, 25));
+  } finally {
+    host.close();
+    proxy.closeAllConnections();
+    await new Promise((resolve) => proxy.close(resolve));
+    await origin.close();
+  }
+  return { id, responses };
+}

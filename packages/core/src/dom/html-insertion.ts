@@ -2,6 +2,7 @@ import type { WritableStream } from "web-streams-polyfill";
 import type { SNChild, SNFragment, SNNode } from "#renderer";
 import {
   createFragment,
+  executing,
   nodeTree,
   parseHTML,
   replaceAll,
@@ -13,6 +14,7 @@ import {
 } from "#renderer";
 import { looksNative } from "#web/idl";
 import { part } from "#web/parts";
+import { trustedString } from "#web/trusted-types";
 import { renderDocument } from "./document-members.ts";
 import { newDocument } from "./documents.ts";
 import { HTML_NAMESPACE, SVG_NAMESPACE } from "./interfaces.ts";
@@ -182,7 +184,15 @@ function descriptor(
       ),
     );
   return method(owner, member, 1, (self: Target, [markup, options]) => {
-    const text = String(markup);
+    const text = isSafe
+      ? String(markup)
+      : trustedString(
+          "TrustedHTML",
+          markup,
+          String(markup),
+          `${ownerName(self)} ${member}`,
+          executing(member, ownerName(self)),
+        );
     const config = configOf(options, isSafe, member, ownerName(self));
     if (
       where !== "set" &&
@@ -216,7 +226,15 @@ function parser(isSafe: boolean): (...args: Array<unknown>) => SNDocument {
   const member = isSafe ? "parseHTML" : "parseHTMLUnsafe";
   const parse = (...args: Array<unknown>): SNDocument => {
     required(args.length, 1, member, "Document");
-    const markup = String(args[0]);
+    const markup = isSafe
+      ? String(args[0])
+      : trustedString(
+          "TrustedHTML",
+          args[0],
+          String(args[0]),
+          `Document ${member}`,
+          executing(member, "Document"),
+        );
     const config = configOf(
       args[1],
       isSafe,

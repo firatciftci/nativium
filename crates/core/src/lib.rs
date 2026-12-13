@@ -425,6 +425,7 @@ pub struct Core {
     shape_asks: Vec<Rc<str>>,
     layout: LayoutState,
     changes: Changes,
+    highlights: Vec<(u32, NodeId, u32, u32)>,
     render: Vec<RenderNode>,
     render_index: rustc_hash::FxHashMap<NodeId, usize>,
     main_len: usize,
@@ -513,6 +514,7 @@ impl Core {
                 layout: true,
                 ..Changes::default()
             },
+            highlights: Vec::new(),
             render: Vec::new(),
             render_index: rustc_hash::FxHashMap::default(),
             main_len: 0,
@@ -2014,9 +2016,19 @@ impl Core {
                             animated.placeholder =
                                 Some(std::rc::Rc::new(style::Placeholder::of(&placeholder)));
                         }
+                        if !styler.custom_highlight_names().is_empty() {
+                            animated.custom_highlights =
+                                custom_highlights(styler, &lookup, id, &animated, &initial, &env);
+                        }
                         if styler.has_highlights()
-                            && let Some([color, background]) =
-                                styler.highlight(&lookup, id, &animated, &initial, &env)
+                            && let Some([color, background]) = styler.highlight(
+                                &lookup,
+                                id,
+                                &animated,
+                                &initial,
+                                &env,
+                                select::PseudoElement::Selection,
+                            )
                         {
                             let [inherited_color, inherited_background] = animated
                                 .highlight
@@ -6711,4 +6723,38 @@ fn first_strong(tree: &Tree, id: NodeId) -> Option<bool> {
         }
     }
     None
+}
+
+fn custom_highlights(
+    styler: &Styler,
+    lookup: &container::Lookup,
+    id: NodeId,
+    style: &ComputedStyle,
+    initial: &ComputedStyle,
+    env: &Env,
+) -> Option<Rc<[style::CustomHighlight]>> {
+    let mut merged: Vec<style::CustomHighlight> = style
+        .custom_highlights
+        .as_deref()
+        .unwrap_or_default()
+        .to_vec();
+    for &name in styler.custom_highlight_names() {
+        let Some([color, background]) = styler.highlight(
+            lookup,
+            id,
+            style,
+            initial,
+            env,
+            select::PseudoElement::Highlight(name),
+        ) else {
+            continue;
+        };
+        match merged.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, colors)) => {
+                *colors = [color.or(colors[0]), background.or(colors[1])];
+            }
+            None => merged.push((name, [color, background])),
+        }
+    }
+    (!merged.is_empty()).then(|| merged.into())
 }

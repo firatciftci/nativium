@@ -1,3 +1,4 @@
+import { nativeHost } from "#connection";
 import { nodeFetch } from "./headless-web.ts";
 
 type FontCore = {
@@ -18,8 +19,10 @@ export async function loadFontFace(
   let status = 3;
   for (const source of face.sources) {
     if (source.local) continue;
+    const url = new URL(source.url, base);
+    if (!(nativeHost()?.allowsLoad?.("font-src", url.href) ?? true)) continue;
     try {
-      const response = await nodeFetch(new URL(source.url, base));
+      const response = await nodeFetch(url);
       const tag = String.fromCodePoint(
         ...new Uint8Array(await response.arrayBuffer()).subarray(0, 4),
       );
