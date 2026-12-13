@@ -5185,6 +5185,7 @@ struct Shared {
     env: Env,
     rem: f32,
     rlh: f32,
+    query: [f32; 2],
 }
 
 impl Shared {
@@ -6461,7 +6462,8 @@ impl Styler {
             return Some(result);
         }
         let mut matched: Vec<Matched> = Vec::new();
-        let started = self.collect(lookup, id, pseudo.copied(), None, starting, &mut matched);
+        let started = tree.element(id).is_some()
+            && self.collect(lookup, id, pseudo.copied(), None, starting, &mut matched);
         if starting && !started {
             return None;
         }
@@ -6524,6 +6526,11 @@ impl Styler {
             env: *env,
             rem: lookup.rem,
             rlh: lookup.rlh,
+            query: if self.dependencies().containers {
+                lookup.query_units(id)
+            } else {
+                [env.width, env.height]
+            },
         };
         let parent_id = tree.node(id).parent.filter(|_| !key.is_root);
         let is_parent = |candidate: Option<NodeId>| {
@@ -6533,17 +6540,12 @@ impl Styler {
             };
             style.is_some_and(|style| std::ptr::eq(style, parent) || style == parent)
         };
-        let query_units = self.dependencies().query_units;
         let mut shared = self.shared.borrow_mut();
         let entries = shared.entry(key.hash()).or_default();
-        let result = match entries.iter().find(|entry| {
-            entry.key == key
-                && if query_units {
-                    entry.parent == parent_id
-                } else {
-                    is_parent(entry.parent)
-                }
-        }) {
+        let result = match entries
+            .iter()
+            .find(|entry| entry.key == key && is_parent(entry.parent))
+        {
             Some(entry) => entry.result.clone(),
             None => {
                 let result = Rc::new(
@@ -7287,9 +7289,12 @@ impl Styler {
         } else {
             [env.width, env.height]
         };
-        let uses_lines = declared
-            .iter()
-            .any(|(_, value)| value.contains("lh") || value.contains("LH"));
+        let uses_lines = declared.iter().any(|(_, value)| {
+            value
+                .as_bytes()
+                .windows(2)
+                .any(|pair| pair.eq_ignore_ascii_case(b"lh"))
+        });
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
@@ -7385,17 +7390,17 @@ impl Styler {
         }
         if !self.registered.is_empty() && !Rc::ptr_eq(&style.vars, &parent.vars) {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
-            for (name, registration) in &self.registered {
-                let Some(text) = style.vars.get(name) else {
+            for name in style.vars.changed(&parent.vars) {
+                let Some(registration) = self.registered.get(&name) else {
                     continue;
                 };
-                if parent.vars.get(name) == Some(text) {
+                let Some(text) = style.vars.get(&name) else {
                     continue;
-                }
+                };
                 let value = registered_value(&registration.syntax, text, &units, style.color)
                     .or_else(|| registration.initial.clone());
                 if value.as_ref() != Some(text) {
-                    canonical.push((name.clone(), value));
+                    canonical.push((name, value));
                 }
             }
             if !canonical.is_empty() {
