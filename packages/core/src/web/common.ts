@@ -7,7 +7,7 @@ import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { installTransfer, structuredClone } from "./clone.ts";
+import { structuredClone } from "./clone.ts";
 import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
@@ -20,6 +20,7 @@ import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
+import { Lock, LockManager } from "./locks.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { installPerformance } from "./performance.ts";
 import { installScheduler, Scheduler } from "./scheduling.ts";
@@ -29,6 +30,15 @@ import {
   TextDecoderStream,
   TextEncoderStream,
 } from "./streams.ts";
+import { installTransfer } from "./transfer.ts";
+import {
+  TrustedHTML,
+  TrustedScript,
+  TrustedScriptURL,
+  TrustedTypePolicy,
+  TrustedTypePolicyFactory,
+  trustedTypes,
+} from "./trusted-types.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
 import {
@@ -80,6 +90,14 @@ defineFrom("streams", [
   "CountQueuingStrategy",
 ]);
 define("scheduler", installScheduler(native != null));
+define("Lock", Lock);
+define("LockManager", LockManager);
+define("TrustedHTML", TrustedHTML);
+define("TrustedScript", TrustedScript);
+define("TrustedScriptURL", TrustedScriptURL);
+define("TrustedTypePolicy", TrustedTypePolicy);
+define("TrustedTypePolicyFactory", TrustedTypePolicyFactory);
+define("trustedTypes", trustedTypes);
 define("Scheduler", Scheduler);
 define("TaskController", TaskController);
 define("TaskSignal", TaskSignal);
