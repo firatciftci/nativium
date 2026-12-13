@@ -14,3 +14,20 @@ export type Presented = {
 };
 
 export type Present = (overlay: Overlay) => Presented | null;
+
+export type MenuHost = {
+  readonly anchor: HTMLElement;
+  readonly mode: "dropdown" | "context";
+  readonly root: HTMLElement;
+  select: (item: HTMLElement) => boolean;
+  opened: () => void;
+  closed: () => void;
+};
+
+export type MenuView = {
+  show: () => void;
+  hide: () => void;
+  destroy: () => void;
+};
+
+export type AttachMenu = (host: MenuHost) => MenuView | null;

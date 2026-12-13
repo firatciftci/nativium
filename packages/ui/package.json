@@ -22,6 +22,7 @@
     "./popover": "./src/popover.ts",
     "./tooltip": "./src/tooltip.ts",
     "./link-preview": "./src/link-preview.ts",
+    "./menu": "./src/menu.ts",
     "./alert-dialog": "./src/alert-dialog.ts",
     "./elements.css": "./src/elements.css",
     "./svelte": {

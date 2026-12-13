@@ -66,3 +66,5 @@ function open(overlay: Overlay): Presented {
 }
 
 export const present: Present = open;
+
+export { attachMenu } from "./menu.ts";

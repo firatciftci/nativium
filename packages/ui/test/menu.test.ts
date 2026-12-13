@@ -1,46 +1,104 @@
 import "./setup.ts";
-import { render } from "@nativium/svelte/headless";
-import { expect, it } from "vitest";
-import MenuItems from "./fixtures/MenuItems.svelte";
+import type { Headless } from "@nativium/core/headless";
+import { launch } from "@nativium/core/headless";
+import { afterEach, expect, it } from "vitest";
+import "@nativium/ui/menu";
 
-it("toggles checkbox and radio items that keep the menu open, unless onSelect cancels", async () => {
-  const app = render(MenuItems);
-  const byClass = (name: string): ReturnType<typeof app.find> =>
-    app.find((element) => element.getAttribute("class") === name);
-  const choose = (title: string): void => {
-    if (app.surfaces().length === 0) app.tap(byClass("trigger"));
-    app.select(title);
-  };
-  for (const title of ["Wrap", "Grid", "Locked", "Small"]) choose(title);
-  expect(app.text(byClass("state")).trim().split(/\s+/)).toEqual([
-    "true",
-    "true",
-    "false",
-    "small",
-  ]);
-  await app.destroy();
+const apps: Array<Headless> = [];
+const log: Array<string> = [];
+
+afterEach(async () => {
+  for (const app of apps.splice(0)) await app.destroy();
+  log.length = 0;
 });
 
-it("keeps the native menu open and updates it when an item keeps it open, as Bits UI does", async () => {
-  const app = render(MenuItems);
-  const trigger = app.find(
-    (element) => element.getAttribute("class") === "trigger",
+function open(): Headless {
+  const app = launch((body) => {
+    body.innerHTML = `<div class="root">
+<button id="options">Options</button>
+<nv-menu for="options">
+  <nv-menuitem class="profile">Profile <kbd>⌘P</kbd></nv-menuitem>
+  <nv-menuitem disabled>Billing</nv-menuitem>
+  <hr>
+  <nv-menuitemcheckbox class="bold" keepopen>Bold</nv-menuitemcheckbox>
+  <fieldset>
+    <legend>Size</legend>
+    <nv-menuitemradio checked>Small</nv-menuitemradio>
+    <nv-menuitemradio class="large">Large</nv-menuitemradio>
+  </fieldset>
+  <nv-submenu>
+    <nv-menuitem>Share</nv-menuitem>
+    <nv-menu><nv-menuitem class="mail">Mail</nv-menuitem></nv-menu>
+  </nv-submenu>
+</nv-menu>
+<p id="saved">Saved</p>
+<nv-menu for="saved" context><nv-menuitem class="rename">Rename</nv-menuitem></nv-menu></div>`;
+    const root = body.querySelector(".root");
+    root?.addEventListener("click", (event) => {
+      const target = event.target as Element;
+      if (target.localName.startsWith("nv-menuitem"))
+        log.push(`click:${target.textContent.trim().split(" ", 1).join("")}`);
+    });
+    root?.addEventListener("change", (event) => {
+      log.push(`change:${(event.target as Element).textContent.trim()}`);
+    });
+  });
+  apps.push(app);
+  return app;
+}
+
+it("builds a native menu from its items and runs the one the user picks", () => {
+  const app = open();
+  app.tap(app.find((element) => element.id === "options"));
+  const [menu] = app.surfaces();
+  expect(menu?.name).toBe("menu");
+  expect(menu?.items).toMatchObject([
+    {
+      kind: "section",
+      children: [
+        { kind: "item", title: "Profile", shortcut: "⌘P" },
+        { kind: "item", title: "Billing", disabled: true },
+      ],
+    },
+    {
+      kind: "section",
+      children: [{ kind: "checkbox", title: "Bold", checked: false }],
+    },
+    {
+      kind: "section",
+      title: "Size",
+      children: [
+        { kind: "radio", title: "Small", checked: true },
+        { kind: "radio", title: "Large", checked: false },
+      ],
+    },
+    {
+      kind: "section",
+      children: [
+        { kind: "submenu", title: "Share", children: [{ title: "Mail" }] },
+      ],
+    },
+  ]);
+  app.select("Bold");
+  expect(JSON.stringify(app.surfaces()[0]?.items)).toContain(
+    '"title":"Bold","checked":true',
   );
-  const entry = (title: string): unknown =>
-    (app.surfaces()[0]?.items as Array<{ title: string }> | null)?.find(
-      (item) => item.title === title,
-    );
-  app.tap(trigger);
-  app.select("Wrap");
-  expect(app.surfaces()).toHaveLength(1);
-  expect(trigger.dataset.state).toBe("open");
-  expect(entry("Wrap")).toMatchObject({ checked: true });
-  app.select("Locked");
-  expect(app.surfaces()).toHaveLength(1);
-  app.select("Small");
-  expect(entry("Small")).toMatchObject({ checked: true });
-  app.select("Reset");
-  expect(app.surfaces()).toHaveLength(0);
-  expect(trigger.dataset.state).toBe("closed");
-  await app.destroy();
+  app.select("Large");
+  expect(log).toEqual([
+    "click:Bold",
+    "change:Bold",
+    "click:Large",
+    "change:Large",
+  ]);
+  expect(app.surfaces()).toEqual([]);
+  expect(
+    app.find((element) => element.localName === "nv-menu").hasAttribute("open"),
+  ).toBe(false);
+});
+
+it("opens a context menu from a long press", () => {
+  const app = open();
+  app.longPress(app.find((element) => element.id === "saved"));
+  app.select("Rename");
+  expect(log).toEqual(["click:Rename"]);
 });

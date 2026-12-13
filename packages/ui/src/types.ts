@@ -1,6 +1,13 @@
 import type { NvAlertDialog } from "./alert-dialog.ts";
 import type { NvDialog } from "./dialog.ts";
 import type { NvLinkPreview } from "./link-preview.ts";
+import type {
+  NvMenu,
+  NvMenuItem,
+  NvMenuItemCheckbox,
+  NvMenuItemRadio,
+  NvSubmenu,
+} from "./menu.ts";
 import type { NvPopover } from "./popover.ts";
 import type { NvSheet } from "./sheet.ts";
 import type { NvTooltip } from "./tooltip.ts";
@@ -43,7 +50,29 @@ type Anchored<Element> = {
   events: { beforetoggle: ToggleEvent; toggle: ToggleEvent };
 };
 
+type Item<Element> = {
+  element: Element;
+  properties: {
+    checked: boolean;
+    defaultchecked: boolean;
+    disabled: boolean;
+    keepopen: boolean;
+    label: string;
+    variant: "destructive";
+  };
+  events: { change: Event };
+};
+
 export type Elements = {
+  "nv-menu": {
+    element: NvMenu;
+    properties: { open: boolean; for: string; context: boolean };
+    events: { beforetoggle: ToggleEvent; toggle: ToggleEvent };
+  };
+  "nv-menuitem": Item<NvMenuItem>;
+  "nv-menuitemcheckbox": Item<NvMenuItemCheckbox>;
+  "nv-menuitemradio": Item<NvMenuItemRadio>;
+  "nv-submenu": { element: NvSubmenu; properties: object; events: object };
   "nv-popover": Anchored<NvPopover>;
   "nv-tooltip": Anchored<NvTooltip>;
   "nv-link-preview": Anchored<NvLinkPreview>;
