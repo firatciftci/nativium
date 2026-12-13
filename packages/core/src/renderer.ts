@@ -67,6 +67,7 @@ import {
   caretPosition,
   controlSelection,
   directionOf,
+  focusControl,
   moveCaretToEnd,
   onControlSelection,
   onRangeGeometry,
@@ -1674,7 +1675,7 @@ function elementsByClass(root: SNParent, names: string): Array<SNElement> {
 
 function reflect(
   target: object,
-  properties: Record<string, "string" | "boolean" | "url" | "length">,
+  properties: Record<string, "string" | "boolean" | "url">,
 ): void {
   for (const [property, kind] of Object.entries(properties)) {
     const attribute = property.toLowerCase();
@@ -1684,18 +1685,12 @@ function reflect(
         const value = slots(this).attributes.get(attribute);
         if (kind === "boolean") return value != null;
         if (kind === "url") return value == null ? "" : resolveURL(value, this);
-        if (kind === "length") {
-          const length = /^\s*\d+/.exec(value ?? "")?.[0];
-          return length == null ? -1 : Number(length);
-        }
         return value ?? "";
       },
       set(this: SNElement, value: unknown) {
         const isSet = Boolean(value);
         if (kind === "boolean")
           writeAttribute(this, attribute, isSet ? "" : null);
-        else if (kind === "length")
-          writeAttribute(this, attribute, String(int32(value)));
         else writeAttribute(this, attribute, String(value));
       },
     });
@@ -3168,8 +3163,6 @@ reflect(SNElement.prototype, {
   autofocus: "boolean",
   noValidate: "boolean",
   formNoValidate: "boolean",
-  maxLength: "length",
-  minLength: "length",
   open: "boolean",
 });
 
@@ -3871,14 +3864,17 @@ export function replaceData(
 }
 
 export class SNText extends SNCharacterData {
-  constructor(nodeId: number, data: string) {
-    super(nodeId, "text", data);
+  constructor(data: unknown = "") {
+    const text = String(data);
+    super(bridge.id(), "text", text);
+    bridge.emit(OP.createText, slots(this).nodeId, bridge.string(text));
   }
 }
 
 export class SNComment extends SNCharacterData {
-  constructor(nodeId: number, data: string) {
-    super(nodeId, "comment", data);
+  constructor(data: unknown = "") {
+    super(bridge.id(), "comment", String(data));
+    bridge.emit(OP.createComment, slots(this).nodeId);
   }
 }
 
@@ -4198,10 +4194,19 @@ slots(head).next = body;
 slots(body).parent = html;
 slots(body).prev = head;
 
-export const selection = new Selection(() => {
-  const element = focus.element;
-  return element != null && isSelectable(element) ? element : null;
-});
+export const selection = new Selection(() => roots().document);
+const documentSelections = new WeakMap<SNDocument, Selection>();
+
+export function documentSelection(owner: SNDocument): Selection {
+  if (owner === roots().document) return selection;
+  const found =
+    documentSelections.get(owner) ??
+    new Selection(() =>
+      frameHostOf(owner)?.isConnected === true ? owner : null,
+    );
+  documentSelections.set(owner, found);
+  return found;
+}
 
 function treeNode(node: object): TreeNode {
   return node as TreeNode;
@@ -4679,7 +4684,7 @@ export class SNDocument extends EventTarget {
   }
 
   getSelection(): Selection {
-    return selection;
+    return documentSelection(this);
   }
 
   caretPositionFromPoint(x: number, y: number): CaretPosition | null {
@@ -4865,15 +4870,11 @@ export function createBareElement(
 }
 
 export function createText(data: string): SNText {
-  const text = new SNText(bridge.id(), data);
-  bridge.emit(OP.createText, slots(text).nodeId, bridge.string(data));
-  return text;
+  return new SNText(data);
 }
 
 export function createComment(data: string): SNComment {
-  const comment = new SNComment(bridge.id(), data);
-  bridge.emit(OP.createComment, slots(comment).nodeId);
-  return comment;
+  return new SNComment(data);
 }
 
 export function createInstruction(
@@ -8426,6 +8427,7 @@ function focusElement(
     return;
   }
   focus.element = next;
+  if (isSelectable(next)) focusControl(documentSelection(ownerOf(next)), next);
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
   setFocusState(
