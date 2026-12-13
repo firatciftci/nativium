@@ -15,8 +15,6 @@ const STYLE = `
   ${BOX.map((property) => `${property}: inherit;`).join("\n  ")}
   inset: auto;
   margin: 0;
-  position-area: block-end span-inline-end;
-  position-try-fallbacks: flip-block;
 }
 `;
 
@@ -40,6 +38,9 @@ export class NvCombobox extends Base {
   #listeners: Array<[string, (event: Event) => void]> = [];
   #observer: MutationObserver | null = null;
   #isReflecting = false;
+  readonly #reposition = (): void => {
+    this.#place();
+  };
 
   constructor() {
     super();
@@ -63,8 +64,7 @@ export class NvCombobox extends Base {
         event.target instanceof Element
           ? event.target.closest<HTMLElement>("option")
           : null;
-      if (option != null && option.closest("nv-combobox") === this)
-        this.#choose(option);
+      if (option?.closest("nv-combobox") === this) this.#choose(option);
     });
   }
 
@@ -182,14 +182,47 @@ export class NvCombobox extends Base {
     });
   }
 
+  #place(): void {
+    const input = this.#input;
+    if (input == null || !this.open) return;
+    const rect = input.getBoundingClientRect();
+    const top = visualViewport?.offsetTop ?? 0;
+    const bottom =
+      visualViewport == null ? innerHeight : top + visualViewport.height;
+    const below = bottom - rect.bottom;
+    const above = rect.top - top;
+    const style = this.#surface.style;
+    style.left = `${rect.left}px`;
+    style.minWidth = `${rect.width}px`;
+    style.maxHeight = "";
+    const natural = this.#surface.getBoundingClientRect().height;
+    const isBelow = below >= natural || below >= above;
+    const room = Math.max(isBelow ? below : above, 0);
+    if (natural > room) style.maxHeight = `${room}px`;
+    style.top = `${isBelow ? rect.bottom : rect.top - Math.min(natural, room)}px`;
+  }
+
+  #track(isTracking: boolean): void {
+    const method = isTracking ? "addEventListener" : "removeEventListener";
+    window[method]("scroll", this.#reposition, true);
+    window[method]("resize", this.#reposition);
+    visualViewport?.[method]("resize", this.#reposition);
+    visualViewport?.[method]("scroll", this.#reposition);
+  }
+
   #sync(): void {
     if (!this.isConnected) return;
     const isShown = this.#surface.matches(":popover-open");
-    if (!isShown && this.open)
+    if (!isShown && this.open) {
       this.#surface.showPopover(
         this.#input == null ? {} : { source: this.#input },
       );
-    else if (isShown && !this.open) this.#surface.hidePopover();
+      this.#track(true);
+    } else if (isShown && !this.open) {
+      this.#surface.hidePopover();
+      this.#track(false);
+    }
+    this.#place();
     if (!this.open) this.#activate(null);
     if (this.#input != null) this.#input.ariaExpanded = String(this.open);
   }
@@ -199,6 +232,7 @@ export class NvCombobox extends Base {
     this.#surface.popover = "manual";
     this.#observer ??= new MutationObserver(() => {
       this.#decorate();
+      this.#place();
     });
     this.#observer.observe(this, { childList: true, subtree: true });
     this.#bind();
@@ -207,6 +241,7 @@ export class NvCombobox extends Base {
   }
 
   disconnectedCallback(): void {
+    this.#track(false);
     this.#observer?.disconnect();
     for (const [type, listener] of this.#listeners)
       this.#input?.removeEventListener(type, listener);
