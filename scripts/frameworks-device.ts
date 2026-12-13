@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { simctl } from "./simctl.ts";
 
 type Release = "dev" | "preview" | "vinext" | "nuxt";
 type Origin = {
@@ -77,7 +78,7 @@ function run(command: string, args: Array<string>, cwd = root): string {
 
 function terminate(id: string): void {
   try {
-    run("xcrun", ["simctl", "terminate", udid ?? "", id]);
+    simctl(["terminate", udid ?? "", id]);
   } catch {}
 }
 
@@ -300,9 +301,8 @@ function launchIos(cwd: string, port: number): () => void {
     "raw",
     path.join(bundle, "Info.plist"),
   ]).trim();
-  run("xcrun", ["simctl", "install", udid ?? "", bundle]);
-  run("xcrun", [
-    "simctl",
+  simctl(["install", udid ?? "", bundle]);
+  simctl([
     "launch",
     "--terminate-running-process",
     udid ?? "",
@@ -312,7 +312,7 @@ function launchIos(cwd: string, port: number): () => void {
   ]);
   return () => {
     terminate(id);
-    run("xcrun", ["simctl", "uninstall", udid ?? "", id]);
+    simctl(["uninstall", udid ?? "", id]);
   };
 }
 
@@ -472,6 +472,6 @@ try {
     failures += results.filter((result) => !result).length;
   }
 } finally {
-  if (platform === "ios") run("xcrun", ["simctl", "shutdown", udid ?? ""]);
+  if (platform === "ios") simctl(["shutdown", udid ?? ""]);
 }
 process.exitCode = failures > 0 ? 1 : 0;

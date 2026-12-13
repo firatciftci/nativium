@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { simctl } from "./simctl.ts";
 
 type Holder = { pid: number; budget: number; protocol: number };
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
@@ -279,13 +280,11 @@ function isSimulatorBooted(udid: string): boolean {
 
 function bootSimulator(udid: string): void {
   if (isSimulatorBooted(udid)) return;
-  output("xcrun", ["simctl", "boot", udid]);
   try {
-    execFileSync("xcrun", ["simctl", "bootstatus", udid, "-b"], {
-      stdio: "ignore",
-      timeout: BOOT_SECONDS * 1000,
-      killSignal: "SIGKILL",
-    });
+    simctl(["boot", udid], BOOT_SECONDS);
+  } catch {}
+  try {
+    simctl(["bootstatus", udid, "-b"], BOOT_SECONDS);
   } catch {}
   if (!isSimulatorBooted(udid))
     throw new Error(
