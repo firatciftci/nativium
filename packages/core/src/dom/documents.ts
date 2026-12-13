@@ -84,7 +84,6 @@ const FRAME_SHARED = new Set([
   "activeElement",
   "cookie",
   "execCommand",
-  "getSelection",
   "hasFocus",
 ]);
 

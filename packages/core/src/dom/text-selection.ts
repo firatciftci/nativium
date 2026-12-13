@@ -6,6 +6,7 @@ import {
   caretPoint,
   computedOf,
   document,
+  documentSelection,
   editControl,
   flush,
   highlightPieces,
@@ -15,8 +16,10 @@ import {
   nodesOf,
   nodeTree,
   onLayout,
+  ownerOf,
   selection,
   slots,
+  SNDocument,
   SNElement,
   SNText,
   suppressClick,
@@ -31,7 +34,7 @@ import {
 } from "#web/clipboard";
 import Editor from "#web/editor.native";
 import { Event, MouseEvent } from "#web/events";
-import type { TreeNode } from "./selection.ts";
+import type { Selection, TreeNode } from "./selection.ts";
 import { clipboardHtml, clipboardText } from "./clipboard-html.ts";
 import { isContentEditable } from "./document-members.ts";
 import { editContent } from "./editing.ts";
@@ -113,6 +116,7 @@ const SELECTION_COLORS = {
 };
 
 const state: {
+  selection: Selection | null;
   isActive: boolean;
   isMenuShown: boolean;
   isApplying: boolean;
@@ -121,6 +125,7 @@ const state: {
   drag: Drag | null;
   shown: string;
 } = {
+  selection: null,
   isActive: false,
   isMenuShown: false,
   isApplying: false,
@@ -296,14 +301,27 @@ function canSelect(node: TreeNode): boolean {
   );
 }
 
+function shownSelection(): Selection {
+  return state.selection ?? selection;
+}
+
 function apply(
   range: Range | null,
   isActive: boolean,
   isBackward = false,
 ): void {
   state.isApplying = true;
-  if (range == null) selection.removeAllRanges();
-  else selectByUser(selection, range, profile() === "ios", isBackward);
+  if (range == null) shownSelection().removeAllRanges();
+  else {
+    const node = range.startContainer;
+    const owner = node instanceof SNDocument ? node : ownerOf(node);
+    selectByUser(
+      documentSelection(owner),
+      range,
+      profile() === "ios",
+      isBackward,
+    );
+  }
   state.isApplying = false;
   state.isActive = isActive;
   state.isMenuShown = isActive;
@@ -386,7 +404,7 @@ function tapText(x: number, y: number): void {
 }
 
 function current(): Range | null {
-  const range = selectedRange(selection);
+  const range = selectedRange(shownSelection());
   if (range == null) return null;
   const owner = elementOf(range.startContainer);
   if ((owner != null && isTextControl(owner)) || range.collapsed) return null;
@@ -497,7 +515,7 @@ function snapshot(): string {
       isShown && state.isMenuShown && state.drag == null
         ? platformMenu()
         : null,
-    text: isShown ? selection.toString() : "",
+    text: isShown ? shownSelection().toString() : "",
   });
 }
 
@@ -794,7 +812,8 @@ function act(action: unknown): void {
 }
 
 export function installTextSelection(): void {
-  selectionHooks.changed = () => {
+  selectionHooks.changed = (changed) => {
+    state.selection = changed;
     if (!state.isApplying) {
       state.isActive = false;
       state.isMenuShown = false;

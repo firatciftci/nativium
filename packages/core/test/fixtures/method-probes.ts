@@ -2768,4 +2768,73 @@ export const methodProbes: Record<string, () => unknown> = {
     );
     return results;
   },
+  async selectionAroundTextControls() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      "<p>main text</p><input value=hello><textarea>area</textarea>";
+    document.body.append(host);
+    const [paragraph, input, area] = [...host.children] as [
+      HTMLElement,
+      HTMLInputElement,
+      HTMLTextAreaElement,
+    ];
+    const selection = document.getSelection();
+    if (selection == null) return "no selection";
+    const out: Array<unknown> = [];
+    const name = (node: Node | null): string | null =>
+      node == null ? null : node === host ? "host" : node.nodeName;
+    const state = (label: string): void => {
+      const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+      out.push([
+        label,
+        selection.type,
+        selection.rangeCount,
+        selection.isCollapsed,
+        String(selection),
+        name(selection.anchorNode),
+        selection.anchorOffset,
+        name(selection.focusNode),
+        selection.focusOffset,
+        range?.collapsed,
+        name(range?.startContainer ?? null),
+        range?.startOffset,
+        selection.direction,
+      ]);
+    };
+    selection.removeAllRanges();
+    state("start");
+    input.focus();
+    state("focus");
+    input.setSelectionRange(1, 3, "backward");
+    state("range");
+    input.blur();
+    state("blur");
+    area.focus();
+    area.select();
+    state("area");
+    area.blur();
+    input.focus();
+    state("refocus");
+    selection.collapse(paragraph, 0);
+    state("collapse while focused");
+    input.blur();
+    input.focus();
+    input.remove();
+    state("removed");
+    host.append(input);
+    input.focus();
+    selection.removeAllRanges();
+    state("removeAllRanges while focused");
+    input.blur();
+    state("blur after removeAllRanges");
+    selection.selectAllChildren(paragraph);
+    state("paragraph");
+    host.remove();
+    out.push([
+      selection.type,
+      selection.rangeCount,
+      selection.anchorNode === document.body,
+    ]);
+    return out;
+  },
 };

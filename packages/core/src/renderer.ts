@@ -67,6 +67,7 @@ import {
   caretPosition,
   controlSelection,
   directionOf,
+  focusControl,
   moveCaretToEnd,
   onControlSelection,
   onRangeGeometry,
@@ -4193,10 +4194,19 @@ slots(head).next = body;
 slots(body).parent = html;
 slots(body).prev = head;
 
-export const selection = new Selection(() => {
-  const element = focus.element;
-  return element != null && isSelectable(element) ? element : null;
-});
+export const selection = new Selection(() => roots().document);
+const documentSelections = new WeakMap<SNDocument, Selection>();
+
+export function documentSelection(owner: SNDocument): Selection {
+  if (owner === roots().document) return selection;
+  const found =
+    documentSelections.get(owner) ??
+    new Selection(() =>
+      frameHostOf(owner)?.isConnected === true ? owner : null,
+    );
+  documentSelections.set(owner, found);
+  return found;
+}
 
 function treeNode(node: object): TreeNode {
   return node as TreeNode;
@@ -4674,7 +4684,7 @@ export class SNDocument extends EventTarget {
   }
 
   getSelection(): Selection {
-    return selection;
+    return documentSelection(this);
   }
 
   caretPositionFromPoint(x: number, y: number): CaretPosition | null {
@@ -8414,6 +8424,7 @@ function focusElement(
     return;
   }
   focus.element = next;
+  if (isSelectable(next)) focusControl(documentSelection(ownerOf(next)), next);
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
   setFocusState(
