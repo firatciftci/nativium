@@ -53,3 +53,71 @@ body {
   background-color: var(--background);
   color: var(--foreground);
 }
+
+:is(nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.5rem;
+  border-radius: 0.125rem;
+  font-size: 0.875rem;
+  outline: none;
+}
+
+:is(nv-menuitemcheckbox, nv-menuitemradio) {
+  padding-inline-start: 2rem;
+}
+
+:is(nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio):focus {
+  background: var(--accent);
+}
+
+:is(nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio)[disabled] {
+  opacity: 0.5;
+}
+
+nv-menuitem[variant="destructive"] {
+  color: var(--destructive);
+}
+
+nv-menuitemcheckbox[checked]::before,
+nv-menuitemradio[checked]::before {
+  position: absolute;
+  inset-inline-start: 0.5rem;
+  width: 1rem;
+  text-align: center;
+}
+
+nv-menuitemcheckbox[checked]::before {
+  content: "✓";
+}
+
+nv-menuitemradio[checked]::before {
+  content: "•";
+}
+
+nv-menu hr {
+  margin: 0.25rem -0.25rem;
+  border-color: var(--border);
+}
+
+nv-menu fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+nv-menu legend {
+  padding: 0.375rem 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+nv-menu kbd {
+  margin-inline-start: auto;
+  font-family: inherit;
+  font-size: 0.75rem;
+  letter-spacing: 0.1em;
+  color: var(--muted-foreground);
+}

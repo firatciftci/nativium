@@ -2,14 +2,13 @@
   import "@nativium/ui/alert-dialog";
   import "@nativium/ui/dialog";
   import "@nativium/ui/link-preview";
+  import "@nativium/ui/menu";
   import "@nativium/ui/popover";
   import "@nativium/ui/sheet";
   import "@nativium/ui/tooltip";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
   import * as Combobox from "#ui/combobox";
-  import * as ContextMenu from "#ui/context-menu";
-  import * as DropdownMenu from "#ui/dropdown-menu";
   import * as Select from "#ui/select";
   import Busy from "./Busy.svelte";
   import Editing from "./Editing.svelte";
@@ -200,19 +199,23 @@
           <input type="checkbox" class="size-4" />
           Videos
         </label>
-        <ContextMenu.Root>
-          <ContextMenu.Trigger
-            class="saved rounded-md border border-dashed border-border px-3 py-2 text-sm"
-            >Saved filter: Weekend</ContextMenu.Trigger
+        <div
+          id="saved-filter"
+          class="saved rounded-md border border-dashed border-border px-3 py-2 text-sm"
+        >
+          Saved filter: Weekend
+        </div>
+        <nv-menu
+          for="saved-filter"
+          context
+          class="w-48 rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
+        >
+          <nv-menuitem
+            onselect={() => {
+              last = "Renamed saved filter";
+            }}>Rename</nv-menuitem
           >
-          <ContextMenu.Content class="w-48">
-            <ContextMenu.Item
-              onSelect={() => {
-                last = "Renamed saved filter";
-              }}>Rename</ContextMenu.Item
-            >
-          </ContextMenu.Content>
-        </ContextMenu.Root>
+        </nv-menu>
         <Button
           class="apply"
           commandfor="filters"
@@ -270,101 +273,112 @@
     <p class="text-sm text-muted-foreground">
       Bold: {bold ? "on" : "off"}, size: {size}
     </p>
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger>
-        {#snippet child({ props })}
-          <Button variant="outline" class="menu-trigger self-start" {...props}
-            >Options</Button
-          >
-        {/snippet}
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Content class="w-56">
-        <DropdownMenu.Group>
-          <DropdownMenu.Label>Account</DropdownMenu.Label>
-          <DropdownMenu.Item
-            onSelect={() => {
-              last = "Opened profile";
-            }}
-            >{@render icon([
-              "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
-              "M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
-            ])}Profile <DropdownMenu.Shortcut>⌘P</DropdownMenu.Shortcut
-            ></DropdownMenu.Item
-          >
-          <DropdownMenu.Item disabled>Billing</DropdownMenu.Item>
-        </DropdownMenu.Group>
-        <DropdownMenu.Separator />
-        <DropdownMenu.CheckboxItem bind:checked={bold} closeOnSelect={false}
-          >Bold</DropdownMenu.CheckboxItem
-        >
-        <DropdownMenu.Separator />
-        <DropdownMenu.RadioGroup bind:value={size}>
-          <DropdownMenu.RadioItem value="small">Small</DropdownMenu.RadioItem>
-          <DropdownMenu.RadioItem value="medium">Medium</DropdownMenu.RadioItem>
-          <DropdownMenu.RadioItem value="large">Large</DropdownMenu.RadioItem>
-        </DropdownMenu.RadioGroup>
-        <DropdownMenu.Separator />
-        <DropdownMenu.Sub>
-          <DropdownMenu.SubTrigger
-            >{@render icon([
-              "M12 2v13",
-              "m16 6-4-4-4 4",
-              "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
-            ])}Share</DropdownMenu.SubTrigger
-          >
-          <DropdownMenu.SubContent>
-            <DropdownMenu.Item
-              onSelect={() => {
-                last = "Shared by email";
-              }}>Email</DropdownMenu.Item
-            >
-            <DropdownMenu.Item
-              onSelect={() => {
-                last = "Shared by message";
-              }}>Message</DropdownMenu.Item
-            >
-          </DropdownMenu.SubContent>
-        </DropdownMenu.Sub>
-        <DropdownMenu.Separator />
-        <DropdownMenu.Item
-          variant="destructive"
-          onSelect={() => {
-            last = "Signed out";
+    <Button variant="outline" id="options" class="menu-trigger self-start"
+      >Options</Button
+    >
+    <nv-menu
+      for="options"
+      class="w-56 rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
+    >
+      <fieldset>
+        <legend>Account</legend>
+        <nv-menuitem
+          onselect={() => {
+            last = "Opened profile";
           }}
           >{@render icon([
-            "m16 17 5-5-5-5",
-            "M21 12H9",
-            "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
-          ])}Sign out</DropdownMenu.Item
+            "M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2",
+            "M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+          ])}Profile <kbd>⌘P</kbd></nv-menuitem
         >
-      </DropdownMenu.Content>
-    </DropdownMenu.Root>
-
-    <ContextMenu.Root>
-      <ContextMenu.Trigger
-        class="area flex h-24 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground"
-        >Press and hold here</ContextMenu.Trigger
+        <nv-menuitem disabled>Billing</nv-menuitem>
+      </fieldset>
+      <hr />
+      <nv-menuitemcheckbox
+        keepopen
+        checked={bold}
+        onchange={(event) => {
+          bold = event.currentTarget.checked;
+        }}>Bold</nv-menuitemcheckbox
       >
-      <ContextMenu.Content class="w-48">
-        <ContextMenu.Item
-          onSelect={() => {
-            last = "Copied";
-          }}>Copy</ContextMenu.Item
+      <hr />
+      <fieldset>
+        {#each ["small", "medium", "large"] as value (value)}
+          <nv-menuitemradio
+            checked={size === value}
+            onchange={() => {
+              size = value;
+            }}>{value[0]?.toUpperCase()}{value.slice(1)}</nv-menuitemradio
+          >
+        {/each}
+      </fieldset>
+      <hr />
+      <nv-submenu>
+        <nv-menuitem
+          >{@render icon([
+            "M12 2v13",
+            "m16 6-4-4-4 4",
+            "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
+          ])}Share</nv-menuitem
         >
-        <ContextMenu.Item
-          onSelect={() => {
-            last = "Pasted";
-          }}>Paste</ContextMenu.Item
+        <nv-menu
+          class="w-56 rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
         >
-        <ContextMenu.Separator />
-        <ContextMenu.Item
-          variant="destructive"
-          onSelect={() => {
-            last = "Removed";
-          }}>Remove</ContextMenu.Item
-        >
-      </ContextMenu.Content>
-    </ContextMenu.Root>
+          <nv-menuitem
+            onselect={() => {
+              last = "Shared by email";
+            }}>Email</nv-menuitem
+          >
+          <nv-menuitem
+            onselect={() => {
+              last = "Shared by message";
+            }}>Message</nv-menuitem
+          >
+        </nv-menu>
+      </nv-submenu>
+      <hr />
+      <nv-menuitem
+        variant="destructive"
+        onselect={() => {
+          last = "Signed out";
+        }}
+        >{@render icon([
+          "m16 17 5-5-5-5",
+          "M21 12H9",
+          "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4",
+        ])}Sign out</nv-menuitem
+      >
+    </nv-menu>
+
+    <div
+      id="press-area"
+      class="area flex h-24 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground"
+    >
+      Press and hold here
+    </div>
+    <nv-menu
+      for="press-area"
+      context
+      class="w-48 rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
+    >
+      <nv-menuitem
+        onselect={() => {
+          last = "Copied";
+        }}>Copy</nv-menuitem
+      >
+      <nv-menuitem
+        onselect={() => {
+          last = "Pasted";
+        }}>Paste</nv-menuitem
+      >
+      <hr />
+      <nv-menuitem
+        variant="destructive"
+        onselect={() => {
+          last = "Removed";
+        }}>Remove</nv-menuitem
+      >
+    </nv-menu>
   </section>
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
