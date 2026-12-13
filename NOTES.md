@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: A window's index properties in Hermes
+
+- A window's index properties belong to the WindowProxy in HTML: `delete window[0]` returns `false` while a frame is at that index, and defining or setting any index throws in strict code, which a plain Hermes global object can't do. Patch `0028` lets the host handle the array index properties of a realm's global object. JSI exposes it as `IHermesGlobalIndices`, and the shared host as `setGlobalIndexHandler(global, handler)` and `setGlobalIndex(global, index, value)`. The handler gets the operation (`defineProperty`, `set`, or `deleteProperty`), the index, and whether the operation throws. Its result decides the operation. `setGlobalIndex` puts a frame at an index, or removes it when the value is `undefined`, without calling the handler.
+- The new lit test (`global-index-handler.js`) installs a handler that throws errors with Chromium's messages. Its expected output is Chromium's for a window with one child frame. A probe with the same cases, run in a realm made by the shared host, gives that output on sn-shared and sn-android-2. test262 still fails the same 240 tests. For check-hermes, the result stays at its baseline of 18.
+- The web API track still defines the index properties itself, so the NOTES entry on frame index properties stays until it moves to the handler.
+
 ### 2026-12-13: promises from other realms in Hermes
 
 - Every realm runs Hermes's internal bytecode, so each realm's `Promise` class made its own private names. A promise from a frame therefore failed the brand check: `Promise.prototype.then.call(framePromise)` threw where Chromium accepts it. Patch `0027` gives the internal bytecode one set of private names for the whole runtime, keyed by their description. The private fields standing in for the internal slots of `Promise` and `AsyncFromSyncIterator` now work across realms, as the spec's internal slots do. Private names in page code still belong to their class.
