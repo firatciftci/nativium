@@ -1,5 +1,6 @@
 import type { NvAlertDialog } from "./alert-dialog.ts";
 import type { NvDialog } from "./dialog.ts";
+import type { NvSheet } from "./sheet.ts";
 
 type ClosedBy = "any" | "closerequest" | "none";
 
@@ -15,6 +16,19 @@ export type Elements = {
     element: NvDialog;
     properties: { open: boolean; closedby: ClosedBy; returnValue: string };
     events: DialogEvents;
+  };
+  "nv-sheet": {
+    element: NvSheet;
+    properties: {
+      open: boolean;
+      closedby: ClosedBy;
+      returnValue: string;
+      "snap-points": string;
+      "snap-point": string;
+      modal: "true" | "false";
+      "backdrop-from": number;
+    };
+    events: DialogEvents & { snap: Event };
   };
   "nv-alert-dialog": {
     element: NvAlertDialog;

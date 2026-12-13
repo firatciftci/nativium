@@ -1,11 +1,11 @@
 <script lang="ts">
   import "@nativium/ui/alert-dialog";
   import "@nativium/ui/dialog";
+  import "@nativium/ui/sheet";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
   import * as Combobox from "#ui/combobox";
   import * as ContextMenu from "#ui/context-menu";
-  import * as Drawer from "#ui/drawer";
   import * as DropdownMenu from "#ui/dropdown-menu";
   import * as HoverCard from "#ui/hover-card";
   import * as Popover from "#ui/popover";
@@ -21,8 +21,7 @@
   let name = $state("Ada Lovelace");
   let draft = $state("Ada Lovelace");
   let dialog = $state(false);
-  let drawer = $state(false);
-  let snap = $state<number | string | null>("148px");
+  let snap = $state("148px");
   let bold = $state(false);
   let size = $state("medium");
   let last = $state("Nothing yet");
@@ -80,9 +79,8 @@
       <Button
         variant="outline"
         class="dialog-trigger"
-        onclick={() => {
-          dialog = true;
-        }}>Edit profile</Button
+        commandfor="edit-profile"
+        command="--show">Edit profile</Button
       >
       <nv-dialog
         id="edit-profile"
@@ -178,19 +176,22 @@
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Sheet</h2>
-    <Drawer.Root bind:open={drawer}>
-      <Drawer.Trigger>
-        {#snippet child({ props })}
-          <Button variant="outline" class="drawer-trigger self-start" {...props}
-            >Filters</Button
-          >
-        {/snippet}
-      </Drawer.Trigger>
-      <Drawer.Content>
-        <Drawer.Header>
-          <Drawer.Title>Filters</Drawer.Title>
-          <Drawer.Description>Pick what the feed shows.</Drawer.Description>
-        </Drawer.Header>
+    <Button
+      variant="outline"
+      class="drawer-trigger self-start"
+      commandfor="filters"
+      command="--show">Filters</Button
+    >
+    <nv-sheet
+      id="filters"
+      class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground"
+      aria-labelledby="filters-title"
+    >
+      <div class="flex flex-col gap-4">
+        <div class="flex flex-col gap-1.5 pb-2">
+          <h2 id="filters-title" class="font-semibold">Filters</h2>
+          <p class="text-sm text-muted-foreground">Pick what the feed shows.</p>
+        </div>
         <label class="flex items-center gap-3 text-sm">
           <input type="checkbox" class="size-4" checked />
           Photos
@@ -212,51 +213,56 @@
             >
           </ContextMenu.Content>
         </ContextMenu.Root>
-        <Drawer.Footer>
-          <Drawer.Close>
-            {#snippet child({ props })}
-              <Button
-                class="apply"
-                {...props}
-                onclick={() => {
-                  last = "Applied filters";
-                }}>Apply</Button
-              >
-            {/snippet}
-          </Drawer.Close>
-        </Drawer.Footer>
-      </Drawer.Content>
-    </Drawer.Root>
-    <Drawer.Root snapPoints={["148px", "355px", 1]} bind:activeSnapPoint={snap}>
-      <Drawer.Trigger>
-        {#snippet child({ props })}
-          <Button variant="outline" class="snap-trigger self-start" {...props}
-            >Snap points</Button
-          >
-        {/snippet}
-      </Drawer.Trigger>
-      <Drawer.Content class="h-full">
-        <Drawer.Header>
-          <Drawer.Title>Snap points</Drawer.Title>
-          <Drawer.Description>At: {snap}</Drawer.Description>
-        </Drawer.Header>
-      </Drawer.Content>
-    </Drawer.Root>
-    <Drawer.Root modal={false}>
-      <Drawer.Trigger>
-        {#snippet child({ props })}
-          <Button variant="outline" class="player-trigger self-start" {...props}
-            >Mini player</Button
-          >
-        {/snippet}
-      </Drawer.Trigger>
-      <Drawer.Content>
-        <Drawer.Header>
-          <Drawer.Title>Now playing</Drawer.Title>
-          <Drawer.Description>The page behind stays usable.</Drawer.Description>
-        </Drawer.Header>
-      </Drawer.Content>
-    </Drawer.Root>
+        <Button
+          class="apply"
+          commandfor="filters"
+          command="--close"
+          onclick={() => {
+            last = "Applied filters";
+          }}>Apply</Button
+        >
+      </div>
+    </nv-sheet>
+    <Button
+      variant="outline"
+      class="snap-trigger self-start"
+      commandfor="snaps"
+      command="--show">Snap points</Button
+    >
+    <nv-sheet
+      id="snaps"
+      class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground"
+      aria-labelledby="snaps-title"
+      snap-points="148px 355px 1"
+      snap-point={snap}
+      onsnap={(event) => {
+        snap = event.currentTarget.snapPoint ?? snap;
+      }}
+    >
+      <div class="flex flex-col gap-1.5 pb-2">
+        <h2 id="snaps-title" class="font-semibold">Snap points</h2>
+        <p class="text-sm text-muted-foreground">At: {snap}</p>
+      </div>
+    </nv-sheet>
+    <Button
+      variant="outline"
+      class="player-trigger self-start"
+      commandfor="player"
+      command="--show">Mini player</Button
+    >
+    <nv-sheet
+      id="player"
+      class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground"
+      aria-labelledby="player-title"
+      modal="false"
+    >
+      <div class="flex flex-col gap-1.5 pb-2">
+        <h2 id="player-title" class="font-semibold">Now playing</h2>
+        <p class="text-sm text-muted-foreground">
+          The page behind stays usable.
+        </p>
+      </div>
+    </nv-sheet>
   </section>
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">

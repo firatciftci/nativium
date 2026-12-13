@@ -18,6 +18,7 @@
       "default": "./src/web/index.ts"
     },
     "./dialog": "./src/dialog.ts",
+    "./sheet": "./src/sheet.ts",
     "./alert-dialog": "./src/alert-dialog.ts",
     "./elements.css": "./src/elements.css",
     "./svelte": {

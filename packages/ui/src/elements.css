@@ -1,4 +1,5 @@
 nv-dialog:not(:defined),
-nv-alert-dialog:not(:defined) {
+nv-alert-dialog:not(:defined),
+nv-sheet:not(:defined) {
   display: none;
 }

@@ -52,14 +52,14 @@ dialog[data-nativium-surface]::backdrop {
 `;
 
 const FORWARDED = ["beforetoggle", "toggle", "cancel", "close"];
-const LABELS = ["aria-label", "aria-labelledby", "aria-describedby"];
+const LABELS = new Set(["aria-label", "aria-labelledby", "aria-describedby"]);
 const CLOSED_BY = ["any", "closerequest", "none"] as const;
 const dialogs: { HTMLDialogElement?: typeof HTMLDialogElement } = globalThis;
 const hasClosedBy =
   dialogs.HTMLDialogElement != null &&
   "closedBy" in dialogs.HTMLDialogElement.prototype;
 
-type ClosedBy = (typeof CLOSED_BY)[number];
+export type ClosedBy = (typeof CLOSED_BY)[number];
 
 function forward(event: Event): Event {
   if (event instanceof ToggleEvent)
@@ -87,7 +87,6 @@ export class NvDialog extends Base {
   #presented: Presented | null = null;
   #isReflecting = false;
   protected readonly kind: Overlay["name"] = "dialog";
-  protected readonly defaultClosedBy: ClosedBy = "any";
   protected readonly dialog: HTMLDialogElement;
 
   constructor() {
@@ -124,7 +123,8 @@ export class NvDialog extends Base {
       this.dialog.close();
       return;
     }
-    this.dialog.showModal();
+    if (this.isModal()) this.dialog.showModal();
+    else this.dialog.show();
     if (this.dialog.open) this.#presented = present(this.#overlay());
     else this.#reflect(false);
   }
@@ -134,21 +134,13 @@ export class NvDialog extends Base {
       name: this.kind,
       surface: this.dialog,
       props: () => this.props(),
-      request: (reason) => this.#request(reason),
+      request: (reason) => this.request(reason),
       dismissed: () => {
         this.#presented = null;
         if (this.dialog.open) this.dialog.close();
       },
       event: (type, detail) => this.nativeEvent(type, detail),
     };
-  }
-
-  #request(reason: string): boolean {
-    const closedBy = this.closedBy;
-    if (closedBy === "none" || (reason === "outside" && closedBy !== "any"))
-      return false;
-    this.dialog.requestClose();
-    return !this.dialog.open;
   }
 
   #inner(event: Event): void {
@@ -261,7 +253,8 @@ export class NvDialog extends Base {
     if (name === "open") {
       if (!this.#isReflecting) this.#sync();
     } else if (name === "closedby") this.#closedBy();
-    else this.#label(name);
+    else if (LABELS.has(name)) this.#label(name);
+    else this.updated();
   }
 
   get open(): boolean {
@@ -275,7 +268,8 @@ export class NvDialog extends Base {
   get closedBy(): ClosedBy {
     const value = this.getAttribute("closedby")?.toLowerCase();
     return (
-      CLOSED_BY.find((candidate) => candidate === value) ?? this.defaultClosedBy
+      CLOSED_BY.find((candidate) => candidate === value) ??
+      this.defaultClosedBy()
     );
   }
 
@@ -307,6 +301,22 @@ export class NvDialog extends Base {
   toggle(isOpen?: boolean): boolean {
     this.open = isOpen ?? !this.open;
     return this.open;
+  }
+
+  protected request(reason: string): boolean {
+    const closedBy = this.closedBy;
+    if (closedBy === "none" || (reason === "outside" && closedBy !== "any"))
+      return false;
+    this.dialog.requestClose();
+    return !this.dialog.open;
+  }
+
+  protected defaultClosedBy(): ClosedBy {
+    return "any";
+  }
+
+  protected isModal(): boolean {
+    return true;
   }
 
   protected props(): Record<string, unknown> {

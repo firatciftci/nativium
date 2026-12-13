@@ -3,6 +3,13 @@ import type { Overlay, Present, Presented } from "./overlay.ts";
 
 const FALLBACK = 1000;
 
+function propsOf(overlay: Overlay): Record<string, unknown> {
+  const props: Record<string, unknown> = { surface: nodeIdOf(overlay.surface) };
+  for (const [name, value] of Object.entries(overlay.props()))
+    props[name] = (typeof value === "object" ? nodeIdOf(value) : null) ?? value;
+  return props;
+}
+
 function open(overlay: Overlay): Presented {
   const { surface } = overlay;
   surface.dataset.nativiumSurface = overlay.name === "alert" ? "fit" : "fill";
@@ -20,7 +27,7 @@ function open(overlay: Overlay): Presented {
   };
   const view = new NativeView(
     overlay.name,
-    { ...overlay.props(), surface: nodeIdOf(surface) },
+    propsOf(overlay),
     (type, detail) => {
       switch (type) {
         case "dismiss-request": {
@@ -41,7 +48,7 @@ function open(overlay: Overlay): Presented {
   views.push(view);
   return {
     update: () => {
-      if (!isDone) view.update(overlay.props());
+      if (!isDone) view.update(propsOf(overlay));
     },
     dismiss: () => {
       if (isDone || isRequested || timer != null) return;

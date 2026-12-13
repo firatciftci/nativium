@@ -393,9 +393,6 @@ importers:
       tailwind-merge:
         specifier: 3.7.3
         version: 3.7.3
-      vaul-svelte:
-        specifier: 1.0.0-next.7
-        version: 1.0.0-next.7(svelte@5.60.2(@typescript-eslint/types@8.75.0))
     devDependencies:
       '@nativium/vite':
         specifier: workspace:*
