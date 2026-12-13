@@ -2,7 +2,7 @@
 title: Animations
 ---
 
-Transitions, keyframes, view transitions, scroll-driven animations, and `element.animate()` all run on a phone, with the same timing and the same events as in Chrome. This one moves fifteen tiles with a single view transition:
+Transitions, keyframes, scroll-driven animations, and `element.animate()` all run on a phone, with the same timing and the same events as in Chrome. This example measures fifteen tiles before and after it shuffles them, then animates each one to its new place:
 
 ```ts src=./examples/shuffle/shuffle.ts
 
@@ -17,6 +17,8 @@ Transitions, keyframes, view transitions, scroll-driven animations, and `element
 ```
 
 Because the core plays them, a running animation needs no JavaScript.
+
+`document.startViewTransition()` also runs on a phone, but only the change itself happens. Nativium doesn't animate view transitions yet.
 
 ## Entering and leaving
 
