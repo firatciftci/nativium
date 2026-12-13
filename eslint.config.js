@@ -17,6 +17,7 @@ export default antfu(
       "packages/core/src/web/parts/webgl/idl.ts",
       "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
+      "packages/core/test/fixtures/subtle/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",
       "packages/create/template/nuxt/**",

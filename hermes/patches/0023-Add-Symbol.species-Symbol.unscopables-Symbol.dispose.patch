@@ -1,0 +1,2101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 04:56:41 -0500
+Subject: [PATCH] Add Symbol.species, Symbol.unscopables, Symbol.dispose, and
+ Symbol.asyncDispose
+
+The Symbol constructor lists its well-known symbols in V8's order. Array, ArrayBuffer, SharedArrayBuffer, Map, Set, Promise, RegExp, and %TypedArray% get a get [Symbol.species] accessor that returns this, and SpeciesConstructor reads it.
+
+Array.prototype.concat, filter, flat, flatMap, map, slice, and splice create their result with ArraySpeciesCreate. The plain array keeps its fast paths, and a species constructor gets CreateDataPropertyOrThrow and Set as the spec orders them. ArrayBuffer.prototype.slice and SharedArrayBuffer.prototype.slice construct their result through the species constructor and validate it. RegExp.prototype[Symbol.split] and [Symbol.matchAll] construct the splitter or matcher with the species constructor; split runs the spec's exec loop when the species isn't %RegExp%. TypedArray.prototype.map creates its result before it calls the callback, and slice copies bytes forward when a species result shares the buffer.
+
+Array.prototype[Symbol.unscopables] holds the spec's names on a null-prototype object.
+
+The Symbol.species and Symbol.unscopables test262 features now run.
+---
+ include/hermes/VM/NativeFunctions.def   |   1 +
+ include/hermes/VM/PredefinedStrings.def |   6 +
+ include/hermes/VM/PredefinedSymbols.def |   4 +
+ lib/VM/JSLib/Array.cpp                  | 405 +++++++++++++++++++++---
+ lib/VM/JSLib/ArrayBuffer.cpp            | 103 ++++--
+ lib/VM/JSLib/JSLibInternal.cpp          |  17 +
+ lib/VM/JSLib/JSLibInternal.h            |  12 +
+ lib/VM/JSLib/Map.cpp                    |   2 +
+ lib/VM/JSLib/RegExp.cpp                 | 285 ++++++++++++++++-
+ lib/VM/JSLib/Set.cpp                    |   2 +
+ lib/VM/JSLib/SharedArrayBuffer.cpp      |  20 +-
+ lib/VM/JSLib/Symbol.cpp                 | 107 ++-----
+ lib/VM/JSLib/TypedArray.cpp             |  98 ++++--
+ lib/VM/JSTypedArray.cpp                 |  14 +-
+ lib/VM/Operations.cpp                   |  24 +-
+ test/hermes/species.js                  | 134 ++++++++
+ utils/testsuite/skiplist.json           | 102 +++---
+ 17 files changed, 1059 insertions(+), 277 deletions(-)
+ create mode 100644 test/hermes/species.js
+
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index 4ace2641..7ee0ed93 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -13,6 +13,7 @@
+ #endif
+ 
+ NATIVE_FUNCTION(arrayBufferConstructor)
++NATIVE_FUNCTION(speciesGetter)
+ NATIVE_FUNCTION(arrayBufferIsView)
+ 
+ NATIVE_FUNCTION(arrayBufferPrototypeByteLength)
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index 06c3103b..bed14b3e 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -547,6 +547,12 @@ STR(squareSymbolMatchAll, "[Symbol.matchAll]")
+ STR(squareSymbolSearch, "[Symbol.search]")
+ STR(squareSymbolReplace, "[Symbol.replace]")
+ STR(squareSymbolSplit, "[Symbol.split]")
++STR(squareSymbolSpecies, "[Symbol.species]")
++STR(species, "species")
++STR(unscopables, "unscopables")
++STR(dispose, "dispose")
++STR(asyncDispose, "asyncDispose")
++STR(toSorted, "toSorted")
+ 
+ STR(TextEncoder, "TextEncoder")
+ STR(encode, "encode")
+diff --git a/include/hermes/VM/PredefinedSymbols.def b/include/hermes/VM/PredefinedSymbols.def
+index f0735c6b..02d700fc 100644
+--- a/include/hermes/VM/PredefinedSymbols.def
++++ b/include/hermes/VM/PredefinedSymbols.def
+@@ -24,5 +24,9 @@ SYM(SymbolMatchAll, "Symbol.matchAll")
+ SYM(SymbolSearch, "Symbol.search")
+ SYM(SymbolReplace, "Symbol.replace")
+ SYM(SymbolSplit, "Symbol.split")
++SYM(SymbolSpecies, "Symbol.species")
++SYM(SymbolUnscopables, "Symbol.unscopables")
++SYM(SymbolDispose, "Symbol.dispose")
++SYM(SymbolAsyncDispose, "Symbol.asyncDispose")
+ 
+ #undef SYM
+diff --git a/lib/VM/JSLib/Array.cpp b/lib/VM/JSLib/Array.cpp
+index b821e08d..33ae7347 100644
+--- a/lib/VM/JSLib/Array.cpp
++++ b/lib/VM/JSLib/Array.cpp
+@@ -368,6 +368,51 @@ HermesValue createArrayConstructor(Runtime &runtime) {
+       nullptr,
+       arrayFrom,
+       1);
++  defineSpeciesGetter(runtime, lv.cons);
++
++  // ES2024 23.1.3.41 Array.prototype [ @@unscopables ].
++  {
++    struct : public Locals {
++      PinnedValue<JSObject> unscopables;
++    } ulv;
++    LocalsRAII ulraii(runtime, &ulv);
++    ulv.unscopables = JSObject::create(runtime, Runtime::makeNullHandle<JSObject>());
++    static const Predefined::Str names[] = {
++        Predefined::at,
++        Predefined::copyWithin,
++        Predefined::entries,
++        Predefined::fill,
++        Predefined::find,
++        Predefined::findIndex,
++        Predefined::findLast,
++        Predefined::findLastIndex,
++        Predefined::flat,
++        Predefined::flatMap,
++        Predefined::includes,
++        Predefined::keys,
++        Predefined::toReversed,
++        Predefined::toSorted,
++        Predefined::toSpliced,
++        Predefined::values,
++    };
++    for (Predefined::Str name : names) {
++      defineProperty(
++          runtime,
++          ulv.unscopables,
++          Predefined::getSymbolID(name),
++          Runtime::getBoolValue(true),
++          DefinePropertyFlags::getDefaultNewPropertyFlags());
++    }
++    DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
++    dpf.writable = 0;
++    dpf.enumerable = 0;
++    defineProperty(
++        runtime,
++        arrayPrototype,
++        Predefined::getSymbolID(Predefined::SymbolUnscopables),
++        ulv.unscopables,
++        dpf);
++  }
+ 
+   return lv.cons.getHermesValue();
+ }
+@@ -847,6 +892,246 @@ CallResult<HermesValue> arrayPrototypeAt(void *, Runtime &runtime) {
+   return propRes->getHermesValue();
+ }
+ 
++/// ES2024 10.4.2.3 ArraySpeciesCreate steps 1-7 for \p originalArray.
++/// \return undefined when the result is ArrayCreate(length), or else the
++/// constructor C to call as Construct(C, « length »).
++static CallResult<HermesValue> arraySpeciesConstructor(
++    Runtime &runtime,
++    Handle<JSObject> originalArray) {
++  struct : Locals {
++    PinnedValue<> C;
++  } lv;
++  LocalsRAII lraii{runtime, &lv};
++  // 1. Let isArray be ? IsArray(originalArray).
++  auto isArrayRes = isArray(runtime, *originalArray);
++  if (LLVM_UNLIKELY(isArrayRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  // 2. If isArray is false, return ? ArrayCreate(length).
++  if (!*isArrayRes) {
++    return HermesValue::encodeUndefinedValue();
++  }
++  // 3. Let C be ? Get(originalArray, "constructor").
++  auto cRes = JSObject::getNamed_RJS(
++      originalArray, runtime, Predefined::getSymbolID(Predefined::constructor));
++  if (LLVM_UNLIKELY(cRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.C = std::move(*cRes);
++  // 4. If IsConstructor(C) is true, then if C is %Array% of another realm,
++  // set C to undefined.
++  if (isConstructor(runtime, *lv.C)) {
++    auto *ctor = vmcast<JSObject>(*lv.C);
++    Realm *realmC = runtime.getFunctionRealm(ctor);
++    if (realmC != runtime.getCurrentRealm() &&
++        ctor ==
++            runtime.intrinsicInRealm(
++                runtime.arrayConstructor.get(), realmC)) {
++      lv.C = HermesValue::encodeUndefinedValue();
++    }
++  }
++  // 5. If C is an Object, then
++  if (lv.C->isObject()) {
++    // a. Set C to ? Get(C, @@species).
++    auto speciesRes = JSObject::getNamed_RJS(
++        Handle<JSObject>::vmcast(&lv.C),
++        runtime,
++        Predefined::getSymbolID(Predefined::SymbolSpecies));
++    if (LLVM_UNLIKELY(speciesRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.C = std::move(*speciesRes);
++    // b. If C is null, set C to undefined.
++    if (lv.C->isNull()) {
++      lv.C = HermesValue::encodeUndefinedValue();
++    }
++  }
++  // 6. If C is undefined, return ? ArrayCreate(length).
++  if (lv.C->isUndefined()) {
++    return HermesValue::encodeUndefinedValue();
++  }
++  // 7. If IsConstructor(C) is false, throw a TypeError exception.
++  if (!isConstructor(runtime, *lv.C)) {
++    return runtime.raiseTypeError(
++        "object.constructor[Symbol.species] is not a constructor");
++  }
++  // Construct(%Array%, « length ») is ArrayCreate(length).
++  if (lv.C.getHermesValue().getRaw() ==
++      runtime.arrayConstructor.getHermesValue().getRaw()) {
++    return HermesValue::encodeUndefinedValue();
++  }
++  return *lv.C;
++}
++
++/// ES2024 10.4.2.3 ArraySpeciesCreate step 8: \return ? Construct(\p C,
++/// « \p length »).
++static CallResult<HermesValue>
++constructArraySpecies(Runtime &runtime, Handle<> C, uint64_t length) {
++  auto res = Callable::executeConstruct1(
++      Handle<Callable>::vmcast(C),
++      runtime,
++      runtime.makeHandle(HermesValue::encodeUntrustedNumberValue(length)));
++  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return res->get();
++}
++
++/// ES2024 10.4.2.3 ArraySpeciesCreate(\p originalArray, \p length). Sets
++/// \p plain to whether the result is ArrayCreate(length).
++static CallResult<HermesValue> arraySpeciesCreate(
++    Runtime &runtime,
++    Handle<JSObject> originalArray,
++    uint64_t length,
++    bool &plain) {
++  auto ctorRes = arraySpeciesConstructor(runtime, originalArray);
++  if (LLVM_UNLIKELY(ctorRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  plain = ctorRes->isUndefined();
++  if (!plain) {
++    return constructArraySpecies(runtime, runtime.makeHandle(*ctorRes), length);
++  }
++  if (LLVM_UNLIKELY(length > std::numeric_limits<uint32_t>::max())) {
++    return runtime.raiseRangeError("invalid array length");
++  }
++  auto arrRes = JSArray::create(runtime, length, length);
++  if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return arrRes->getHermesValue();
++}
++
++/// Perform ? CreateDataPropertyOrThrow(\p obj, ! ToString(\p index),
++/// \p value).
++static ExecutionStatus createDataPropertyOrThrow(
++    Runtime &runtime,
++    Handle<JSObject> obj,
++    uint64_t index,
++    Handle<> value) {
++  return JSObject::defineOwnComputedPrimitive(
++             obj,
++             runtime,
++             runtime.makeHandle(HermesValue::encodeTrustedNumberValue(index)),
++             DefinePropertyFlags::getDefaultNewPropertyFlags(),
++             value,
++             PropOpFlags().plusThrowOnError())
++      .getStatus();
++}
++
++/// Perform ? Set(\p obj, "length", \p length, true).
++static ExecutionStatus
++setLengthOrThrow(Runtime &runtime, Handle<JSObject> obj, uint64_t length) {
++  return JSObject::putNamed_RJS(
++             obj,
++             runtime,
++             Predefined::getSymbolID(Predefined::length),
++             runtime.makeHandle(HermesValue::encodeTrustedNumberValue(length)),
++             PropOpFlags().plusThrowOnError())
++      .getStatus();
++}
++
++/// ES2024 23.1.3.2 Array.prototype.concat from step 3, when
++/// ArraySpeciesCreate(O, 0) calls the constructor \p C.
++static CallResult<HermesValue> arrayConcatWithSpecies(
++    Runtime &runtime,
++    NativeArgs args,
++    Handle<JSObject> O,
++    Handle<> C) {
++  struct : Locals {
++    PinnedValue<JSObject> A;
++    PinnedValue<> E;
++    PinnedValue<> k;
++    PinnedValue<> value;
++  } lv;
++  LocalsRAII lraii{runtime, &lv};
++  GCScope gcScope(runtime);
++  auto aRes = constructArraySpecies(runtime, C, 0);
++  if (LLVM_UNLIKELY(aRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.A = vmcast<JSObject>(*aRes);
++  // 3. Let n be 0.
++  uint64_t n = 0;
++  constexpr uint64_t maxLength = ((uint64_t)1 << 53) - 1;
++  auto marker = gcScope.createMarker();
++  // 4-5. For each element E of « O » followed by the arguments,
++  for (int64_t i = -1, argCount = args.getArgCount(); i < argCount; ++i) {
++    lv.E = i < 0 ? O.getHermesValue() : args.getArg(i);
++    // a. Let spreadable be ? IsConcatSpreadable(E).
++    auto spreadable = isConcatSpreadable(runtime, lv.E);
++    if (LLVM_UNLIKELY(spreadable == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    if (!*spreadable) {
++      // c.i. If n ≥ 2**53 - 1, throw a TypeError exception.
++      if (n >= maxLength) {
++        return runtime.raiseTypeError(
++            "Array.prototype.concat result out of space");
++      }
++      // ii. Perform ? CreateDataPropertyOrThrow(A, ! ToString(𝔽(n)), E).
++      if (LLVM_UNLIKELY(
++              createDataPropertyOrThrow(runtime, lv.A, n, lv.E) ==
++              ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      ++n;
++      continue;
++    }
++    // b.i. Let len be ? LengthOfArrayLike(E).
++    auto obj = Handle<JSObject>::vmcast(&lv.E);
++    auto lenRes = JSObject::getNamed_RJS(
++        obj, runtime, Predefined::getSymbolID(Predefined::length));
++    if (LLVM_UNLIKELY(lenRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.value = std::move(*lenRes);
++    auto lengthRes = toLengthU64(runtime, lv.value);
++    if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    uint64_t len = *lengthRes;
++    // ii. If n + len > 2**53 - 1, throw a TypeError exception.
++    if (n + len > maxLength) {
++      return runtime.raiseTypeError(
++          "Array.prototype.concat result out of space");
++    }
++    // iii-iv. Repeat, while k < len,
++    for (uint64_t k = 0; k < len; ++k, ++n) {
++      gcScope.flushToMarker(marker);
++      lv.k = HermesValue::encodeTrustedNumberValue(k);
++      // 2. Let exists be ? HasProperty(E, P).
++      auto existsRes = JSObject::hasComputed(obj, runtime, lv.k);
++      if (LLVM_UNLIKELY(existsRes == ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      if (!*existsRes) {
++        continue;
++      }
++      // 3.a. Let subElement be ? Get(E, P).
++      auto valueRes = JSObject::getComputed_RJS(obj, runtime, lv.k);
++      if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      lv.value = std::move(*valueRes);
++      // b. Perform ? CreateDataPropertyOrThrow(A, ! ToString(𝔽(n)),
++      // subElement).
++      if (LLVM_UNLIKELY(
++              createDataPropertyOrThrow(runtime, lv.A, n, lv.value) ==
++              ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++    }
++  }
++  // 6. Perform ? Set(A, "length", 𝔽(n), true).
++  if (LLVM_UNLIKELY(
++          setLengthOrThrow(runtime, lv.A, n) == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  // 7. Return A.
++  return lv.A.getHermesValue();
++}
++
+ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   struct : Locals {
+@@ -868,6 +1153,16 @@ CallResult<HermesValue> arrayPrototypeConcat(void *, Runtime &runtime) {
+   }
+   lv.O.castAndSetHermesValue<JSObject>(*objRes);
+ 
++  // 2. Let A be ? ArraySpeciesCreate(O, 0).
++  auto ctorRes = arraySpeciesConstructor(runtime, lv.O);
++  if (LLVM_UNLIKELY(ctorRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  if (!ctorRes->isUndefined()) {
++    return arrayConcatWithSpecies(
++        runtime, args, lv.O, runtime.makeHandle(*ctorRes));
++  }
++
+   // Need a signed type here to account for uint32 and -1.
+   int64_t argCount = args.getArgCount();
+ 
+@@ -1972,7 +2267,7 @@ inline CallResult<HermesValue> arrayPrototypeForEach(void *, Runtime &runtime) {
+ /// If mapperFunction is null, thisArg is ignored.
+ static CallResult<uint64_t> flattenIntoArray(
+     Runtime &runtime,
+-    Handle<JSArray> target,
++    Handle<JSObject> target,
+     Handle<JSObject> source,
+     uint64_t sourceLen,
+     uint64_t start,
+@@ -2136,7 +2431,7 @@ CallResult<HermesValue> arrayPrototypeFlat(void *ctx, Runtime &runtime) {
+   struct : Locals {
+     PinnedValue<JSObject> O;
+     PinnedValue<> len;
+-    PinnedValue<JSArray> A;
++    PinnedValue<JSObject> A;
+   } lv;
+   LocalsRAII lraii{runtime, &lv};
+ 
+@@ -2172,11 +2467,12 @@ CallResult<HermesValue> arrayPrototypeFlat(void *ctx, Runtime &runtime) {
+     depthNum = depthNumRes->getNumber();
+   }
+   // 5. Let A be ? ArraySpeciesCreate(O, 0).
+-  auto ARes = JSArray::create(runtime, 0, 0);
++  bool plain;
++  auto ARes = arraySpeciesCreate(runtime, lv.O, 0, plain);
+   if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  lv.A = std::move(*ARes);
++  lv.A = vmcast<JSObject>(*ARes);
+ 
+   // 6. Perform ? FlattenIntoArray(A, O, sourceLen, 0, depthNum).
+   if (LLVM_UNLIKELY(
+@@ -2201,7 +2497,7 @@ CallResult<HermesValue> arrayPrototypeFlatMap(void *ctx, Runtime &runtime) {
+   struct : Locals {
+     PinnedValue<JSObject> O;
+     PinnedValue<> len;
+-    PinnedValue<JSArray> A;
++    PinnedValue<JSObject> A;
+   } lv;
+   LocalsRAII lraii{runtime, &lv};
+ 
+@@ -2233,11 +2529,12 @@ CallResult<HermesValue> arrayPrototypeFlatMap(void *ctx, Runtime &runtime) {
+   // 4. If thisArg is present, let T be thisArg; else let T be undefined.
+   auto T = args.getArgHandle(1);
+   // 5. Let A be ? ArraySpeciesCreate(O, 0).
+-  auto ARes = JSArray::create(runtime, 0, 0);
++  bool plain;
++  auto ARes = arraySpeciesCreate(runtime, lv.O, 0, plain);
+   if (LLVM_UNLIKELY(ARes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  lv.A = std::move(*ARes);
++  lv.A = vmcast<JSObject>(*ARes);
+ 
+   // 6. Perform ? FlattenIntoArray(A, O, sourceLen, 0, 1, mapperFunction, T).
+   if (LLVM_UNLIKELY(
+@@ -2274,7 +2571,7 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
+     PinnedValue<JSObject> O;
+     PinnedValue<> lenProp;
+     PinnedValue<> k;
+-    PinnedValue<JSArray> A;
++    PinnedValue<JSObject> A;
+     PinnedValue<JSObject> descObj;
+     PinnedValue<SymbolID> tmpPropNameStorage;
+     PinnedValue<> kValue;
+@@ -2329,18 +2626,16 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
+ 
+   // Create the result array.
+   double count = std::max(fin - k, 0.0);
+-  uint32_t count32 = truncateToUInt32(count);
+-  if (LLVM_UNLIKELY(count32 != count)) {
+-    return runtime.raiseRangeError("invalid array length");
+-  }
+-  auto arrRes = JSArray::create(runtime, count, count);
++  // Let A be ? ArraySpeciesCreate(O, count).
++  bool plain;
++  auto arrRes = arraySpeciesCreate(runtime, lv.O, count, plain);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  lv.A = std::move(*arrRes);
++  lv.A = vmcast<JSObject>(*arrRes);
+ 
+   // Next index in A to write to.
+-  uint32_t n = 0;
++  uint64_t n = 0;
+ 
+   auto marker = gcScope.createMarker();
+ 
+@@ -2359,7 +2654,9 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
+     if (LLVM_LIKELY(!(*propRes)->isEmpty())) {
+       lv.kValue = std::move(*propRes);
+       if (LLVM_UNLIKELY(
+-              JSArray::setElementAt(lv.A, runtime, n, lv.kValue) ==
++              (plain ? JSArray::setElementAt(
++                           Handle<JSArray>::vmcast(&lv.A), runtime, n, lv.kValue)
++                     : createDataPropertyOrThrow(runtime, lv.A, n, lv.kValue)) ==
+               ExecutionStatus::EXCEPTION))
+         return ExecutionStatus::EXCEPTION;
+     }
+@@ -2369,8 +2666,11 @@ CallResult<HermesValue> arrayPrototypeSlice(void *, Runtime &runtime) {
+     gcScope.flushToMarker(marker);
+   }
+ 
++  // Perform ? Set(A, "length", 𝔽(n), true).
+   if (LLVM_UNLIKELY(
+-          JSArray::setLengthProperty(lv.A, runtime, n) ==
++          (plain ? JSArray::setLengthProperty(
++                       Handle<JSArray>::vmcast(&lv.A), runtime, n)
++                 : setLengthOrThrow(runtime, lv.A, n)) ==
+           ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   return lv.A.getHermesValue();
+@@ -2506,7 +2806,7 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
+     PinnedValue<JSObject> O;
+     PinnedValue<JSArray> OArray;
+     PinnedValue<> lenProp;
+-    PinnedValue<JSArray> A;
++    PinnedValue<JSObject> A;
+     PinnedValue<> from;
+     PinnedValue<> to;
+     PinnedValue<JSObject> fromDescObj;
+@@ -2589,20 +2889,19 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
+     return runtime.raiseTypeError("Array.prototype.splice result out of space");
+   }
+ 
+-  if (LLVM_UNLIKELY(actualDeleteCount > std::numeric_limits<uint32_t>::max())) {
+-    return runtime.raiseRangeError("invalid array length");
+-  }
+-  auto arrRes = JSArray::create(runtime, actualDeleteCount, actualDeleteCount);
++  // Let A be ? ArraySpeciesCreate(O, actualDeleteCount).
++  bool plain;
++  auto arrRes = arraySpeciesCreate(runtime, lv.O, actualDeleteCount, plain);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  lv.A = std::move(*arrRes);
++  lv.A = vmcast<JSObject>(*arrRes);
+ 
+   // Number of new items to add to the array.
+   uint32_t itemCount = args.getArgCount() > 2 ? args.getArgCount() - 2 : 0;
+ 
+   // If we can use the fast path, do so.
+-  if (LLVM_LIKELY(*lv.OArray) &&
++  if (LLVM_LIKELY(plain) && LLVM_LIKELY(*lv.OArray) &&
+       LLVM_LIKELY(
+           arrayFastPathCheck(runtime, *lv.OArray, *runtime.arrayClass, len)) &&
+       LLVM_LIKELY(len - actualDeleteCount < UINT32_MAX - itemCount)) {
+@@ -2613,7 +2912,7 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
+         runtime,
+         lv.OArray,
+         (uint32_t)len,
+-        lv.A,
++        Handle<JSArray>::vmcast(&lv.A),
+         (uint32_t)actualStart,
+         (uint32_t)actualDeleteCount,
+         itemCount,
+@@ -2638,7 +2937,13 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
+       if (LLVM_LIKELY(!(*propRes)->isEmpty())) {
+         lv.fromValue = std::move(*propRes);
+         if (LLVM_UNLIKELY(
+-                JSArray::setElementAt(lv.A, runtime, j, lv.fromValue) ==
++                (plain ? JSArray::setElementAt(
++                             Handle<JSArray>::vmcast(&lv.A),
++                             runtime,
++                             j,
++                             lv.fromValue)
++                       : createDataPropertyOrThrow(
++                             runtime, lv.A, j, lv.fromValue)) ==
+                 ExecutionStatus::EXCEPTION))
+           return ExecutionStatus::EXCEPTION;
+       }
+@@ -2646,8 +2951,10 @@ CallResult<HermesValue> arrayPrototypeSplice(void *, Runtime &runtime) {
+       gcScope.flushToMarker(gcMarker);
+     }
+ 
+-    if (LLVM_UNLIKELY(
+-            JSArray::setLengthProperty(lv.A, runtime, actualDeleteCount) ==
++    if (plain &&
++        LLVM_UNLIKELY(
++            JSArray::setLengthProperty(
++                Handle<JSArray>::vmcast(&lv.A), runtime, actualDeleteCount) ==
+             ExecutionStatus::EXCEPTION))
+       return ExecutionStatus::EXCEPTION;
+   }
+@@ -3662,7 +3969,7 @@ CallResult<HermesValue> arrayPrototypeMap(void *, Runtime &runtime) {
+   struct : Locals {
+     PinnedValue<JSObject> O;
+     PinnedValue<> lenProp;
+-    PinnedValue<JSArray> A;
++    PinnedValue<JSObject> A;
+     PinnedValue<> k;
+     PinnedValue<JSObject> descObj;
+     PinnedValue<SymbolID> tmpPropNameStorage;
+@@ -3695,15 +4002,13 @@ CallResult<HermesValue> arrayPrototypeMap(void *, Runtime &runtime) {
+         "Array.prototype.map() requires a callable argument");
+   }
+ 
+-  // Resultant array.
+-  if (LLVM_UNLIKELY(len > std::numeric_limits<uint32_t>::max())) {
+-    return runtime.raiseRangeError("invalid array length");
+-  }
+-  auto arrRes = JSArray::create(runtime, len, len);
++  // 4. Let A be ? ArraySpeciesCreate(O, len).
++  bool plain;
++  auto arrRes = arraySpeciesCreate(runtime, lv.O, len, plain);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  lv.A = std::move(*arrRes);
++  lv.A = vmcast<JSObject>(*arrRes);
+ 
+   // Current index to execute callback on.
+   lv.k = HermesValue::encodeTrustedNumberValue(0);
+@@ -3737,8 +4042,13 @@ CallResult<HermesValue> arrayPrototypeMap(void *, Runtime &runtime) {
+       }
+       lv.value = std::move(*callRes);
+       if (LLVM_UNLIKELY(
+-              JSArray::setElementAt(
+-                  lv.A, runtime, lv.k->getDouble(), lv.value) ==
++              (plain ? JSArray::setElementAt(
++                           Handle<JSArray>::vmcast(&lv.A),
++                           runtime,
++                           lv.k->getDouble(),
++                           lv.value)
++                     : createDataPropertyOrThrow(
++                           runtime, lv.A, lv.k->getDouble(), lv.value)) ==
+               ExecutionStatus::EXCEPTION))
+         return ExecutionStatus::EXCEPTION;
+     }
+@@ -3754,7 +4064,7 @@ CallResult<HermesValue> arrayPrototypeFilter(void *, Runtime &runtime) {
+   struct : Locals {
+     PinnedValue<JSObject> O;
+     PinnedValue<> lenProp;
+-    PinnedValue<JSArray> A;
++    PinnedValue<JSObject> A;
+     PinnedValue<> k;
+     PinnedValue<> kValue;
+     PinnedValue<JSObject> descObj;
+@@ -3787,14 +4097,13 @@ CallResult<HermesValue> arrayPrototypeFilter(void *, Runtime &runtime) {
+         "Array.prototype.filter() requires a callable argument");
+   }
+ 
+-  if (LLVM_UNLIKELY(len > std::numeric_limits<uint32_t>::max())) {
+-    return runtime.raiseRangeError("invalid array length");
+-  }
+-  auto arrRes = JSArray::create(runtime, len, 0);
++  // 4. Let A be ? ArraySpeciesCreate(O, 0).
++  bool plain;
++  auto arrRes = arraySpeciesCreate(runtime, lv.O, 0, plain);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  lv.A = std::move(*arrRes);
++  lv.A = vmcast<JSObject>(*arrRes);
+ 
+   // Index in the original array.
+   uint64_t k = 0;
+@@ -3830,7 +4139,9 @@ CallResult<HermesValue> arrayPrototypeFilter(void *, Runtime &runtime) {
+       if (toBoolean(callRes->get())) {
+         // Add the element to the array if it passes the callback.
+         if (LLVM_UNLIKELY(
+-                JSArray::setElementAt(lv.A, runtime, to, lv.kValue) ==
++                (plain ? JSArray::setElementAt(
++                           Handle<JSArray>::vmcast(&lv.A), runtime, to, lv.kValue)
++                     : createDataPropertyOrThrow(runtime, lv.A, to, lv.kValue)) ==
+                 ExecutionStatus::EXCEPTION))
+           return ExecutionStatus::EXCEPTION;
+         ++to;
+@@ -3840,8 +4151,10 @@ CallResult<HermesValue> arrayPrototypeFilter(void *, Runtime &runtime) {
+     k += 1;
+   }
+ 
+-  if (LLVM_UNLIKELY(
+-          JSArray::setLengthProperty(lv.A, runtime, to) ==
++  if (plain &&
++      LLVM_UNLIKELY(
++          JSArray::setLengthProperty(
++              Handle<JSArray>::vmcast(&lv.A), runtime, to) ==
+           ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   return lv.A.getHermesValue();
+diff --git a/lib/VM/JSLib/ArrayBuffer.cpp b/lib/VM/JSLib/ArrayBuffer.cpp
+index 118e3cb5..eca6fde5 100644
+--- a/lib/VM/JSLib/ArrayBuffer.cpp
++++ b/lib/VM/JSLib/ArrayBuffer.cpp
+@@ -128,6 +128,8 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
+       arrayBufferIsView,
+       1);
+ 
++  defineSpeciesGetter(runtime, lv.cons);
++
+   return lv.cons.getHermesValue();
+ }
+ 
+@@ -265,6 +267,76 @@ CallResult<HermesValue> arrayBufferPrototypeDetached(void *, Runtime &runtime) {
+   return HermesValue::encodeBoolValue(!self->attached());
+ }
+ 
++CallResult<Handle<JSArrayBuffer>> arrayBufferSpeciesCreate(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    uint32_t newLen) {
++  bool shared = self->shared();
++  const char *name = shared ? "SharedArrayBuffer" : "ArrayBuffer";
++  auto defaultConstructor = Handle<Callable>::vmcast(
++      shared ? &runtime.sharedArrayBufferConstructor
++             : &runtime.arrayBufferConstructor);
++  auto ctorRes = speciesConstructor(self, runtime, defaultConstructor);
++  if (LLVM_UNLIKELY(ctorRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  struct : public Locals {
++    PinnedValue<JSArrayBuffer> result;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  if ((*ctorRes).getHermesValue().getRaw() ==
++      defaultConstructor.getHermesValue().getRaw()) {
++    lv.result = JSArrayBuffer::create(
++        runtime,
++        Handle<JSObject>::vmcast(
++            shared ? &runtime.sharedArrayBufferPrototype
++                   : &runtime.arrayBufferPrototype));
++    auto status = shared
++        ? JSArrayBuffer::createSharedDataBlock(runtime, lv.result, newLen)
++        : JSArrayBuffer::createDataBlock(runtime, lv.result, newLen);
++    if (LLVM_UNLIKELY(status == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    return runtime.makeHandle(lv.result.get());
++  }
++  auto newRes = Callable::executeConstruct1(
++      *ctorRes,
++      runtime,
++      runtime.makeHandle(HermesValue::encodeTrustedNumberValue(newLen)));
++  if (LLVM_UNLIKELY(newRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  // Perform ? RequireInternalSlot(new, [[ArrayBufferData]]), and check that
++  // IsSharedArrayBuffer(new) matches.
++  auto *created = dyn_vmcast<JSArrayBuffer>(newRes->get());
++  if (!created || created->shared() != shared) {
++    const char *receiver = !created ? "#<Object>"
++        : created->shared()         ? "#<SharedArrayBuffer>"
++                                    : "#<ArrayBuffer>";
++    return runtime.raiseTypeError(
++        TwineChar16("Method ") + name +
++        ".prototype.slice called on incompatible receiver " + receiver);
++  }
++  lv.result = created;
++  // If IsDetachedBuffer(new) is true, throw a TypeError exception.
++  if (!shared && !lv.result->attached()) {
++    return runtime.raiseTypeError(
++        "Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
++  }
++  // If SameValue(new, O) is true, throw a TypeError exception.
++  if (lv.result.get() == self.get()) {
++    return runtime.raiseTypeError(
++        TwineChar16(name) + " subclass returned this from species constructor");
++  }
++  // If ArrayBufferByteLength(new) < newLen, throw a TypeError exception.
++  if (lv.result->size() < newLen) {
++    return runtime.raiseTypeError(
++        TwineChar16("Derived ") + name +
++        " constructor created a buffer which was too small");
++  }
++  return runtime.makeHandle(lv.result.get());
++}
++
+ CallResult<HermesValue> arrayBufferPrototypeSlice(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto start = args.getArgHandle(0);
+@@ -330,30 +402,17 @@ CallResult<HermesValue> arrayBufferPrototypeSlice(void *, Runtime &runtime) {
+   // Reduce the doubles to integers for addition and creation
+   JSArrayBuffer::size_type first_int = first;
+   JSArrayBuffer::size_type newLen_int = newLen;
+-  // 13. Let ctor be SpeciesConstructor(O, %ArrayBuffer%).
+-  // 14. ReturnIfAbrupt(ctor).
+-  // 15. Let new be Construct(ctor, «newLen»).
+-  // 16. ReturnIfAbrupt(new).
+-
+-  lv.newBuf.castAndSetHermesValue<JSArrayBuffer>(
+-      JSArrayBuffer::create(
+-          runtime, Handle<JSObject>::vmcast(&runtime.arrayBufferPrototype))
+-          .getHermesValue());
+-
+-  if (JSArrayBuffer::createDataBlock(runtime, lv.newBuf, newLen_int) ==
+-      ExecutionStatus::EXCEPTION) {
++  // 15-21. Let new be ? Construct(SpeciesConstructor(O, %ArrayBuffer%),
++  // « newLen »), and validate it.
++  auto newRes = arrayBufferSpeciesCreate(runtime, self, newLen_int);
++  if (LLVM_UNLIKELY(newRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  // 17. If new does not have an [[ArrayBufferData]] internal slot, throw a
+-  // TypeError exception.
+-  // 18. If IsDetachedBuffer(new) is true, throw a TypeError exception.
+-  // 19. If SameValue(new, O) is true, throw a TypeError exception.
+-  // 20. If the value of new’s [[ArrayBufferByteLength]] internal
+-  // slot < newLen, throw a TypeError exception.
+-  // 21. NOTE: Side-effects of the above steps may have detached O.
+-  // 22. If IsDetachedBuffer(O) is true, throw a TypeError exception.
+-  if (!self->attached() || !lv.newBuf->attached()) {
+-    return runtime.raiseTypeError("Cannot split with detached ArrayBuffers");
++  lv.newBuf = **newRes;
++  // 22-23. NOTE: Side-effects of the above steps may have detached O.
++  if (!self->attached()) {
++    return runtime.raiseTypeError(
++        "Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
+   }
+ 
+   // 23. Let fromBuf be the value of O’s [[ArrayBufferData]] internal slot.
+diff --git a/lib/VM/JSLib/JSLibInternal.cpp b/lib/VM/JSLib/JSLibInternal.cpp
+index 1b72293a..714c4984 100644
+--- a/lib/VM/JSLib/JSLibInternal.cpp
++++ b/lib/VM/JSLib/JSLibInternal.cpp
+@@ -131,6 +131,23 @@ NativeFunction *defineMethod(
+       dpf);
+ }
+ 
++CallResult<HermesValue> speciesGetter(void *, Runtime &runtime) {
++  return runtime.getCurrentFrame().getNativeArgs().getThisArg();
++}
++
++void defineSpeciesGetter(Runtime &runtime, Handle<JSObject> cons) {
++  defineAccessor(
++      runtime,
++      cons,
++      Predefined::getSymbolID(Predefined::SymbolSpecies),
++      Predefined::getSymbolID(Predefined::squareSymbolSpecies),
++      nullptr,
++      speciesGetter,
++      nullptr,
++      false,
++      true);
++}
++
+ void defineAccessor(
+     Runtime &runtime,
+     Handle<JSObject> objectHandle,
+diff --git a/lib/VM/JSLib/JSLibInternal.h b/lib/VM/JSLib/JSLibInternal.h
+index dbddf9dd..17d5ccbd 100644
+--- a/lib/VM/JSLib/JSLibInternal.h
++++ b/lib/VM/JSLib/JSLibInternal.h
+@@ -116,6 +116,18 @@ void defineAccessor(
+     bool enumerable,
+     bool configurable);
+ 
++/// ES2024 25.1.6.7 steps 15-21 and 25.2.5.6 steps 14-20 of
++/// ArrayBuffer.prototype.slice and SharedArrayBuffer.prototype.slice: construct
++/// the result through SpeciesConstructor(self) and validate it.
++CallResult<Handle<JSArrayBuffer>> arrayBufferSpeciesCreate(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    uint32_t newLen);
++
++/// Define get [Symbol.species] on the constructor \p cons, which returns its
++/// this value.
++void defineSpeciesGetter(Runtime &runtime, Handle<JSObject> cons);
++
+ /// Define an accessor in an object instance.
+ /// \param objectHandle the instance where the accessor is defined.
+ /// \param name the name of the accessor.
+diff --git a/lib/VM/JSLib/Map.cpp b/lib/VM/JSLib/Map.cpp
+index 1c03bebf..8e327520 100644
+--- a/lib/VM/JSLib/Map.cpp
++++ b/lib/VM/JSLib/Map.cpp
+@@ -143,6 +143,8 @@ HermesValue createMapConstructor(Runtime &runtime) {
+       mapGroupBy,
+       2);
+ 
++  defineSpeciesGetter(runtime, lv.cons);
++
+   return lv.cons.getHermesValue();
+ }
+ 
+diff --git a/lib/VM/JSLib/RegExp.cpp b/lib/VM/JSLib/RegExp.cpp
+index de59ccc9..6d351452 100644
+--- a/lib/VM/JSLib/RegExp.cpp
++++ b/lib/VM/JSLib/RegExp.cpp
+@@ -12,6 +12,8 @@
+ 
+ #include "JSLibInternal.h"
+ 
++#include "hermes/VM/ArrayLike.h"
++
+ #include "hermes/VM/JSObject.h"
+ #include "hermes/VM/JSRegExpStringIterator.h"
+ #include "hermes/VM/Operations.h"
+@@ -228,6 +230,8 @@ HermesValue createRegExpConstructor(Runtime &runtime) {
+ 
+   defineGetter(proto, Predefined::flags, regExpFlagsGetter);
+ 
++  defineSpeciesGetter(runtime, lv.cons);
++
+   return lv.cons.getHermesValue();
+ }
+ 
+@@ -1481,6 +1485,233 @@ CallResult<HermesValue> getSubstitution(
+ 
+ /// ES11 21.2.5.8
+ /// TODO(T69340954): make this compliant once we support species constructor.
++/// \return ? Construct(\p C, « \p R, \p flags »).
++static CallResult<HermesValue> constructWithRegExpAndFlags(
++    Runtime &runtime,
++    Handle<Callable> C,
++    Handle<JSObject> R,
++    Handle<StringPrimitive> flags) {
++  struct : public Locals {
++    PinnedValue<> thisArg;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  auto thisRes = Callable::createThisForConstruct_RJS(C, runtime, C);
++  if (LLVM_UNLIKELY(thisRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.thisArg = std::move(*thisRes);
++  auto callRes = Callable::executeCall2(
++      C,
++      runtime,
++      lv.thisArg,
++      R.getHermesValue(),
++      flags.getHermesValue(),
++      true);
++  if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return (*callRes)->isObject() ? callRes->get() : lv.thisArg.get();
++}
++
++/// ES2024 22.2.6.14 RegExp.prototype [ @@split ] from step 7, when
++/// SpeciesConstructor(rx, %RegExp%) is the constructor \p C other than
++/// %RegExp%, so every step is observable.
++static CallResult<HermesValue> regExpSplitWithSpecies(
++    Runtime &runtime,
++    Handle<JSObject> rx,
++    Handle<StringPrimitive> S,
++    Handle<StringPrimitive> flags,
++    Handle<Callable> C,
++    Handle<> limit) {
++  GCScope gcScope{runtime};
++  struct : public Locals {
++    PinnedValue<StringPrimitive> newFlags;
++    PinnedValue<JSObject> splitter;
++    PinnedValue<JSArray> A;
++    PinnedValue<> z;
++    PinnedValue<> tmp;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++
++  // 7. If flags contains "u" or flags contains "v", let unicodeMatching be
++  // true. 8-9. If flags contains "y", let newFlags be flags, else flags and
++  // "y".
++  bool unicodeMatching = false;
++  bool sticky = false;
++  auto flagsView = StringPrimitive::createStringView(runtime, flags);
++  for (char16_t c : flagsView) {
++    unicodeMatching |= c == u'u' || c == u'v';
++    sticky |= c == u'y';
++  }
++  if (sticky) {
++    lv.newFlags = flags.get();
++  } else {
++    auto concatRes = StringPrimitive::concat(
++        runtime, flags, StringPrimitive::createNoThrow(runtime, "y"));
++    if (LLVM_UNLIKELY(concatRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.newFlags = vmcast<StringPrimitive>(*concatRes);
++  }
++  // 10. Let splitter be ? Construct(C, « rx, newFlags »).
++  auto splitterRes = constructWithRegExpAndFlags(runtime, C, rx, lv.newFlags);
++  if (LLVM_UNLIKELY(splitterRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.splitter = vmcast<JSObject>(*splitterRes);
++  // 11. Let A be ! ArrayCreate(0).
++  auto arrRes = JSArray::create(runtime, 0, 0);
++  if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.A = std::move(*arrRes);
++  // 12. Let lengthA be 0.
++  uint32_t lengthA = 0;
++  // 13. If limit is undefined, let lim be 2**32 - 1; else let lim be ?
++  // ToUint32(limit).
++  uint32_t lim = 0xffffffff;
++  if (!limit->isUndefined()) {
++    auto intRes = toUInt32_RJS(runtime, limit);
++    if (LLVM_UNLIKELY(intRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lim = intRes->getNumber();
++  }
++  // 14. If lim = 0, return A.
++  if (lim == 0) {
++    return lv.A.getHermesValue();
++  }
++  auto push = [&](Handle<> value) -> ExecutionStatus {
++    if (LLVM_UNLIKELY(
++            JSArray::setElementAt(lv.A, runtime, lengthA, value) ==
++            ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    ++lengthA;
++    return JSArray::setLengthProperty(lv.A, runtime, lengthA).getStatus();
++  };
++  // 15. Let size be the length of S.
++  uint32_t size = S->getStringLength();
++  // 16. If size = 0, then
++  if (size == 0) {
++    // a. Let z be ? RegExpExec(splitter, S).
++    auto execRes = regExpExec(runtime, lv.splitter, S);
++    if (LLVM_UNLIKELY(execRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    // b. If z is not null, return A.
++    if (!execRes->isNull()) {
++      return lv.A.getHermesValue();
++    }
++    // c. Perform ! CreateDataPropertyOrThrow(A, "0", S).
++    if (LLVM_UNLIKELY(push(S) == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    // d. Return A.
++    return lv.A.getHermesValue();
++  }
++  // 17. Let p be 0. 18. Let q be p.
++  uint32_t p = 0;
++  uint32_t q = p;
++  auto marker = gcScope.createMarker();
++  // 19. Repeat, while q < size,
++  while (q < size) {
++    gcScope.flushToMarker(marker);
++    // a. Perform ? Set(splitter, "lastIndex", 𝔽(q), true).
++    if (LLVM_UNLIKELY(
++            setLastIndex(lv.splitter, runtime, q) ==
++            ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    // b. Let z be ? RegExpExec(splitter, S).
++    auto execRes = regExpExec(runtime, lv.splitter, S);
++    if (LLVM_UNLIKELY(execRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.z = *execRes;
++    // c. If z is null, set q to AdvanceStringIndex(S, q, unicodeMatching).
++    if (lv.z->isNull()) {
++      q = advanceStringIndex(S.get(), q, unicodeMatching);
++      continue;
++    }
++    // d.i. Let e be ℝ(? ToLength(? Get(splitter, "lastIndex"))).
++    auto lastIndexRes = JSObject::getNamed_RJS(
++        lv.splitter, runtime, Predefined::getSymbolID(Predefined::lastIndex));
++    if (LLVM_UNLIKELY(lastIndexRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.tmp = std::move(*lastIndexRes);
++    auto lengthRes = toLengthU64(runtime, lv.tmp);
++    if (LLVM_UNLIKELY(lengthRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    // ii. Set e to min(e, size).
++    uint32_t e = std::min<uint64_t>(*lengthRes, size);
++    // iii. If e = p, set q to AdvanceStringIndex(S, q, unicodeMatching).
++    if (e == p) {
++      q = advanceStringIndex(S.get(), q, unicodeMatching);
++      continue;
++    }
++    // iv.1. Let T be the substring of S from p to q.
++    auto strRes = StringPrimitive::slice(runtime, S, p, q - p);
++    if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.tmp = *strRes;
++    // 2-3. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(lengthA)),
++    // T), and set lengthA to lengthA + 1.
++    if (LLVM_UNLIKELY(push(lv.tmp) == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    // 4. If lengthA = lim, return A.
++    if (lengthA == lim) {
++      return lv.A.getHermesValue();
++    }
++    // 5. Set p to e.
++    p = e;
++    // 6. Let numberOfCaptures be ? LengthOfArrayLike(z).
++    auto zObj = Handle<JSObject>::vmcast(&lv.z);
++    auto capturesRes = getArrayLikeLength_RJS(zObj, runtime);
++    if (LLVM_UNLIKELY(capturesRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    // 7. Set numberOfCaptures to max(numberOfCaptures - 1, 0).
++    uint64_t numberOfCaptures = *capturesRes > 0 ? *capturesRes - 1 : 0;
++    // 8-9. Repeat, while i ≤ numberOfCaptures,
++    for (uint64_t i = 1; i <= numberOfCaptures; ++i) {
++      GCScopeMarkerRAII captureMarker{runtime};
++      // a. Let nextCapture be ? Get(z, ! ToString(𝔽(i))).
++      lv.tmp = HermesValue::encodeTrustedNumberValue(i);
++      auto captureRes = JSObject::getComputed_RJS(zObj, runtime, lv.tmp);
++      if (LLVM_UNLIKELY(captureRes == ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      lv.tmp = std::move(*captureRes);
++      // b-d. Append nextCapture to A.
++      if (LLVM_UNLIKELY(push(lv.tmp) == ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      // e. If lengthA = lim, return A.
++      if (lengthA == lim) {
++        return lv.A.getHermesValue();
++      }
++    }
++    // 10. Set q to p.
++    q = p;
++  }
++  // 20. Let T be the substring of S from p to size.
++  auto strRes = StringPrimitive::slice(runtime, S, p, size - p);
++  if (LLVM_UNLIKELY(strRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.tmp = *strRes;
++  // 21. Perform ! CreateDataPropertyOrThrow(A, ! ToString(𝔽(lengthA)), T).
++  if (LLVM_UNLIKELY(push(lv.tmp) == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  // 22. Return A.
++  return lv.A.getHermesValue();
++}
++
+ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
+     void *,
+     Runtime &runtime) {
+@@ -1490,7 +1721,8 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
+   struct : public Locals {
+     PinnedValue<StringPrimitive> S;
+     PinnedValue<StringPrimitive> flags;
+-    PinnedValue<JSRegExp> matcher;
++    PinnedValue<JSRegExp> copy;
++    PinnedValue<JSObject> matcher;
+     PinnedValue<> propValueHandle;
+     PinnedValue<> flagsPropHandle;
+   } lv;
+@@ -1513,7 +1745,12 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
+   lv.S = std::move(*strRes);
+ 
+   // 4. Let C be ? SpeciesConstructor(R, %RegExp%).
+-  // Since species constructors is not supported, C is always %RegExp%.
++  auto defaultConstructor =
++      Handle<Callable>::vmcast(&runtime.regExpConstructor);
++  auto ctorRes = speciesConstructor(R, runtime, defaultConstructor);
++  if (LLVM_UNLIKELY(ctorRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
+ 
+   // 5. Let flags be ? ToString(? Get(R, "flags")).
+   auto flagsPropRes = JSObject::getNamed_RJS(
+@@ -1529,13 +1766,22 @@ CallResult<HermesValue> regExpPrototypeSymbolMatchAll(
+   lv.flags = std::move(*flagsStrRes);
+ 
+   // 6. Let matcher be ? Construct(C, « R, flags »).
+-  // This is thus equivalent to RegExp(« R, flags »).
+-  // it is necessary to invoke the 21.2.3.1 RegExp, neither RegExpCreate
+-  // nor internal JSRegExp creation can shortcut without diverging the spec.
+-  auto newRegExpRes = regExpConstructorFastCopy(
+-      runtime, R, lv.flags, MutableHandle<JSRegExp>{lv.matcher});
+-  if (newRegExpRes == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
++  if ((*ctorRes).getHermesValue().getRaw() ==
++      defaultConstructor.getHermesValue().getRaw()) {
++    // With %RegExp%, this is RegExp(« R, flags »), which can copy R.
++    if (regExpConstructorFastCopy(
++            runtime, R, lv.flags, MutableHandle<JSRegExp>{lv.copy}) ==
++        ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.matcher = lv.copy.get();
++  } else {
++    auto matcherRes =
++        constructWithRegExpAndFlags(runtime, *ctorRes, R, lv.flags);
++    if (LLVM_UNLIKELY(matcherRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.matcher = vmcast<JSObject>(*matcherRes);
+   }
+ 
+   // 7. Let lastIndex be ? ToLength(? Get(R, "lastIndex")).
+@@ -2268,9 +2514,8 @@ CallResult<HermesValue> regExpPrototypeSymbolReplace(void *, Runtime &runtime) {
+ }
+ 
+ /// ES11.0 21.2.5.13
+-/// Note: this implementation does not fully observe ES6 spec behaviors because
+-/// of lack of support for species constructors.
+-// TODO(T35212035): make this ES6 compliant once we support species constructor.
++/// Note: with %RegExp% as the species constructor, this implementation searches
++/// instead of calling exec at each index.
+ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   GCScope gcScope{runtime};
+@@ -2298,8 +2543,16 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
+   }
+   lv.S = std::move(*strRes);
+ 
+-  // 5. Let flags be ? ToString(? Get(rx, "flags")).
++  // 4. Let C be ? SpeciesConstructor(rx, %RegExp%).
+   auto regexp = Handle<JSObject>::vmcast(args.getThisHandle());
++  auto defaultConstructor =
++      Handle<Callable>::vmcast(&runtime.regExpConstructor);
++  auto ctorRes = speciesConstructor(regexp, runtime, defaultConstructor);
++  if (LLVM_UNLIKELY(ctorRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++
++  // 5. Let flags be ? ToString(? Get(rx, "flags")).
+   CallResult<PseudoHandle<>> flagsRes = JSObject::getNamed_RJS(
+       regexp, runtime, Predefined::getSymbolID(Predefined::flags));
+   if (LLVM_UNLIKELY(flagsRes == ExecutionStatus::EXCEPTION)) {
+@@ -2313,6 +2566,12 @@ CallResult<HermesValue> regExpPrototypeSymbolSplit(void *, Runtime &runtime) {
+   }
+   lv.flags = std::move(flagsStrRes.getValue());
+ 
++  if ((*ctorRes).getHermesValue().getRaw() !=
++      defaultConstructor.getHermesValue().getRaw()) {
++    return regExpSplitWithSpecies(
++        runtime, regexp, lv.S, lv.flags, *ctorRes, args.getArgHandle(1));
++  }
++
+   // 8. If flags contains "y", let newFlags be flags.
+   // 9. Else, let newFlags be the string that is the concatenation of flags and
+   // "y".
+diff --git a/lib/VM/JSLib/Set.cpp b/lib/VM/JSLib/Set.cpp
+index 6e97c080..25a7944a 100644
+--- a/lib/VM/JSLib/Set.cpp
++++ b/lib/VM/JSLib/Set.cpp
+@@ -184,6 +184,8 @@ HermesValue createSetConstructor(Runtime &runtime) {
+       0,
+       lv.cons);
+ 
++  defineSpeciesGetter(runtime, lv.cons);
++
+   return lv.cons.getHermesValue();
+ }
+ 
+diff --git a/lib/VM/JSLib/SharedArrayBuffer.cpp b/lib/VM/JSLib/SharedArrayBuffer.cpp
+index ebbf7bc6..fe169e43 100644
+--- a/lib/VM/JSLib/SharedArrayBuffer.cpp
++++ b/lib/VM/JSLib/SharedArrayBuffer.cpp
+@@ -88,6 +88,8 @@ HermesValue createSharedArrayBufferConstructor(Runtime &runtime) {
+       runtime.getPredefinedStringHandle(Predefined::SharedArrayBuffer),
+       dpf);
+ 
++  defineSpeciesGetter(runtime, lv.cons);
++
+   return lv.cons.getHermesValue();
+ }
+ 
+@@ -274,24 +276,18 @@ CallResult<HermesValue> sharedArrayBufferPrototypeSlice(
+   JSArrayBuffer::size_type newLen = std::max(end - first, 0.0);
+   JSArrayBuffer::size_type start = first;
+ 
+-  // 14-15. Construct the new SharedArrayBuffer. Hermes does not implement
+-  // @@species, so this always uses %SharedArrayBuffer%.
+-  struct : public Locals {
+-    PinnedValue<JSArrayBuffer> result;
+-  } lv;
+-  LocalsRAII lraii(runtime, &lv);
+-  lv.result = JSArrayBuffer::create(
+-      runtime, Handle<JSObject>::vmcast(&runtime.sharedArrayBufferPrototype));
+-  if (JSArrayBuffer::createSharedDataBlock(runtime, lv.result, newLen) ==
+-      ExecutionStatus::EXCEPTION) {
++  // 14-20. Let new be ? Construct(SpeciesConstructor(O,
++  // %SharedArrayBuffer%), « newLen »), and validate it.
++  auto newRes = arrayBufferSpeciesCreate(runtime, self, newLen);
++  if (LLVM_UNLIKELY(newRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   // 21-24. Copy the bytes.
+   if (newLen != 0) {
+     std::memcpy(
+-        lv.result->getDataBlock(), self->getDataBlock() + start, newLen);
++        (*newRes)->getDataBlock(), self->getDataBlock() + start, newLen);
+   }
+-  return lv.result.getHermesValue();
++  return newRes->getHermesValue();
+ }
+ 
+ } // namespace vm
+diff --git a/lib/VM/JSLib/Symbol.cpp b/lib/VM/JSLib/Symbol.cpp
+index be79d935..3ea9ed83 100644
+--- a/lib/VM/JSLib/Symbol.cpp
++++ b/lib/VM/JSLib/Symbol.cpp
+@@ -62,89 +62,30 @@ void createSymbolConstructor(Runtime &runtime) {
+   dpf.setConfigurable = 0;
+   dpf.setValue = 1;
+ 
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolHasInstance);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::hasInstance),
+-      lv.symbolHandle,
+-      dpf);
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolIterator);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::iterator),
+-      lv.symbolHandle,
+-      dpf);
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolAsyncIterator);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::asyncIterator),
+-      lv.symbolHandle,
+-      dpf);
+-  lv.symbolHandle =
+-      Predefined::getSymbolID(Predefined::SymbolIsConcatSpreadable);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::isConcatSpreadable),
+-      lv.symbolHandle,
+-      dpf);
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolToPrimitive);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::toPrimitive),
+-      lv.symbolHandle,
+-      dpf);
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolToStringTag);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::toStringTag),
+-      lv.symbolHandle,
+-      dpf);
+-
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolMatch);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::match),
+-      lv.symbolHandle,
+-      dpf);
+-
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolMatchAll);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::matchAll),
+-      lv.symbolHandle,
+-      dpf);
+-
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolSearch);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::search),
+-      lv.symbolHandle,
+-      dpf);
+-
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolReplace);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::replace),
+-      lv.symbolHandle,
+-      dpf);
+-
+-  lv.symbolHandle = Predefined::getSymbolID(Predefined::SymbolSplit);
+-  defineProperty(
+-      runtime,
+-      lv.cons,
+-      Predefined::getSymbolID(Predefined::split),
+-      lv.symbolHandle,
+-      dpf);
++  // In V8's order: the symbols of ES2015 through ES2020 sorted by name, then
++  // the symbols of explicit resource management.
++  static const std::pair<Predefined::Str, Predefined::Sym> wellKnown[] = {
++      {Predefined::asyncIterator, Predefined::SymbolAsyncIterator},
++      {Predefined::hasInstance, Predefined::SymbolHasInstance},
++      {Predefined::isConcatSpreadable, Predefined::SymbolIsConcatSpreadable},
++      {Predefined::iterator, Predefined::SymbolIterator},
++      {Predefined::match, Predefined::SymbolMatch},
++      {Predefined::matchAll, Predefined::SymbolMatchAll},
++      {Predefined::replace, Predefined::SymbolReplace},
++      {Predefined::search, Predefined::SymbolSearch},
++      {Predefined::species, Predefined::SymbolSpecies},
++      {Predefined::split, Predefined::SymbolSplit},
++      {Predefined::toPrimitive, Predefined::SymbolToPrimitive},
++      {Predefined::toStringTag, Predefined::SymbolToStringTag},
++      {Predefined::unscopables, Predefined::SymbolUnscopables},
++      {Predefined::dispose, Predefined::SymbolDispose},
++      {Predefined::asyncDispose, Predefined::SymbolAsyncDispose},
++  };
++  for (const auto &[name, symbol] : wellKnown) {
++    lv.symbolHandle = Predefined::getSymbolID(symbol);
++    defineProperty(
++        runtime, lv.cons, Predefined::getSymbolID(name), lv.symbolHandle, dpf);
++  }
+ 
+   // Symbol.prototype.xxx methods.
+   void *ctx = nullptr;
+diff --git a/lib/VM/JSLib/TypedArray.cpp b/lib/VM/JSLib/TypedArray.cpp
+index 965f0351..b27a8f1c 100644
+--- a/lib/VM/JSLib/TypedArray.cpp
++++ b/lib/VM/JSLib/TypedArray.cpp
+@@ -178,7 +178,7 @@ ExecutionStatus typedArrayCreate(
+   // argumentList[0], throw a TypeError exception.
+   if (LLVM_UNLIKELY(result->getLength(runtime) < length)) {
+     return runtime.raiseTypeError(
+-        "TypedArray constructor created an array that was too small");
++        "Derived TypedArray constructor created an array which was too small");
+   }
+   return ExecutionStatus::RETURNED;
+ }
+@@ -481,23 +481,21 @@ HermesValue createTypedArrayConstructor(Runtime &runtime) {
+   return lv.cons.getHermesValue();
+ }
+ 
+-/// Implements the loop for map and filter. Template parameter \p MapOrFilter
+-/// should be true for map, and false for filter.
+-template <bool MapOrFilter>
+-CallResult<HermesValue> mapFilterLoop(
++/// Implements the loop of filter: appends the kept values to \p values.
++/// \return the number of values kept.
++CallResult<HermesValue> filterLoop(
+     Runtime &runtime,
+     Handle<JSTypedArrayBase> self,
+     Handle<Callable> callbackfn,
+     Handle<> thisArg,
+     Handle<JSArray> values,
+-    JSTypedArrayBase::size_type insert,
+     JSTypedArrayBase::size_type len) {
+   struct : public Locals {
+-    PinnedValue<> storage;
+     PinnedValue<> val;
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
+   GCScopeMarkerRAII marker{runtime};
++  JSTypedArrayBase::size_type insert = 0;
+   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+     lv.val =
+         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
+@@ -511,17 +509,9 @@ CallResult<HermesValue> mapFilterLoop(
+     if (callRes == ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+     }
+-    if (MapOrFilter) {
+-      // Map adds the result of the callback onto the array.
+-      lv.storage = std::move(*callRes);
++    if (toBoolean(callRes->get())) {
+       if (LLVM_UNLIKELY(
+-              JSArray::setElementAt(values, runtime, insert++, lv.storage) ==
+-              ExecutionStatus::EXCEPTION))
+-        return ExecutionStatus::EXCEPTION;
+-    } else if (toBoolean(callRes->get())) {
+-      lv.storage = lv.val.getHermesValue();
+-      if (LLVM_UNLIKELY(
+-              JSArray::setElementAt(values, runtime, insert++, lv.storage) ==
++              JSArray::setElementAt(values, runtime, insert++, lv.val) ==
+               ExecutionStatus::EXCEPTION))
+         return ExecutionStatus::EXCEPTION;
+     }
+@@ -1515,28 +1505,50 @@ CallResult<HermesValue> typedArrayPrototypeMapFilter(
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
+ 
++  if (map) {
++    // ES2024 23.2.3.22 5. Let A be ? TypedArraySpeciesCreate(O, « len »).
++    auto result = JSTypedArrayBase::allocateSpecies(runtime, self, len);
++    if (result == ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    auto A = *result;
++    GCScopeMarkerRAII marker{runtime};
++    // 6-7. For each k < len, set A[k] to the callback's result for O[k].
++    for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
++      lv.storage =
++          JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
++      auto callRes = Callable::executeCall3(
++          callbackfn,
++          runtime,
++          thisArg,
++          lv.storage.getHermesValue(),
++          HermesValue::encodeTrustedNumberValue(i),
++          self.getHermesValue());
++      if (callRes == ExecutionStatus::EXCEPTION) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      lv.storage = std::move(*callRes);
++      if (JSObject::setOwnIndexed(A, runtime, i, lv.storage) ==
++          ExecutionStatus::EXCEPTION) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      marker.flush();
++    }
++    return A.getHermesValue();
++  }
++
+   // Can't use a vector since this could store an unbounded number of handles.
+   auto arrRes = JSArray::create(runtime, len, 0);
+   if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   lv.values = std::move(*arrRes);
+-  JSTypedArrayBase::size_type insert = 0;
+-  CallResult<HermesValue> res{ExecutionStatus::EXCEPTION};
+-  if (map) {
+-    if ((res = mapFilterLoop<true>(
+-             runtime, self, callbackfn, thisArg, lv.values, insert, len)) ==
+-        ExecutionStatus::EXCEPTION) {
+-      return ExecutionStatus::EXCEPTION;
+-    }
+-  } else {
+-    if ((res = mapFilterLoop<false>(
+-             runtime, self, callbackfn, thisArg, lv.values, insert, len)) ==
+-        ExecutionStatus::EXCEPTION) {
+-      return ExecutionStatus::EXCEPTION;
+-    }
++  auto res = filterLoop(runtime, self, callbackfn, thisArg, lv.values, len);
++  if (res == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
+   }
+-  insert = res->getNumberAs<JSTypedArrayBase::size_type>();
++  JSTypedArrayBase::size_type insert =
++      res->getNumberAs<JSTypedArrayBase::size_type>();
+   // Now create a new TypedArray of the same kind and fill it with the values.
+   auto result = JSTypedArrayBase::allocateSpecies(runtime, self, insert);
+   if (result == ExecutionStatus::EXCEPTION) {
+@@ -1918,7 +1930,22 @@ CallResult<HermesValue> typedArrayPrototypeSlice(void *, Runtime &runtime) {
+     // c-d. Set endIndex to min(endIndex, TypedArrayLength(taRecord)), and
+     // countBytes to max(endIndex - startIndex, 0).
+     count = std::max(std::min(last, double(self->getLength(runtime))) - k, 0.0);
+-    if (count > 0 &&
++    JSArrayBuffer *srcBuffer = self->getBuffer(runtime);
++    if (count > 0 && A->getKind() == self->getKind() &&
++        A->getBuffer(runtime) == srcBuffer) {
++      // g. With a species constructor that returned a view of the same
++      // buffer, copy the bytes one at a time from the lowest, as the spec
++      // does, even where the ranges overlap.
++      uint8_t *block = srcBuffer->getDataBlock();
++      uint8_t *from = block + self->getByteOffset() +
++          static_cast<size_t>(k) * self->getByteWidth();
++      uint8_t *to = block + A->getByteOffset();
++      for (size_t i = 0, n = static_cast<size_t>(count) * self->getByteWidth();
++           i < n;
++           ++i)
++        to[i] = from[i];
++    } else if (
++        count > 0 &&
+         JSTypedArrayBase::setToCopyOfTypedArray(runtime, A, 0, self, k, count) ==
+             ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+@@ -2020,8 +2047,7 @@ CallResult<HermesValue> typedArrayPrototypeSubarray(void *, Runtime &runtime) {
+   // exemplar.[[ContentType]], throw a TypeError exception.
+   if (isBigIntTypedArray(created) != isBigIntTypedArray(*self)) {
+     return runtime.raiseTypeError(
+-        "TypedArray species constructor created an array of another content "
+-        "type");
++        "Cannot mix BigInt and other types, use explicit conversions");
+   }
+   return result;
+ }
+@@ -2483,6 +2509,8 @@ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
+       typedArrayOf,
+       0);
+ 
++  defineSpeciesGetter(runtime, lv.cons);
++
+   return lv.cons.getHermesValue();
+ }
+ 
+diff --git a/lib/VM/JSTypedArray.cpp b/lib/VM/JSTypedArray.cpp
+index 2aeb9593..67b02ef9 100644
+--- a/lib/VM/JSTypedArray.cpp
++++ b/lib/VM/JSTypedArray.cpp
+@@ -236,10 +236,11 @@ ExecutionStatus JSTypedArrayBase::setToCopyOfTypedArray(
+     return ExecutionStatus::RETURNED;
+   }
+   assert(
+-      dst->getBuffer(runtime)->getDataBlock() !=
+-          src->getBuffer(runtime)->getDataBlock() &&
+-      "Must call setToCopyOfTypedArray with two TypedArrays with different "
+-      "backing ArrayBuffers");
++      (dst->getKind() != src->getKind() ||
++       dst->getBuffer(runtime)->getDataBlock() !=
++           src->getBuffer(runtime)->getDataBlock()) &&
++      "Must call setToCopyOfTypedArray on TypedArrays of one type with "
++      "different backing ArrayBuffers");
+   if (dst->getKind() == src->getKind()) {
+     // Preserve byte-wise equality if they're the same type.
+     JSTypedArrayBase::setToCopyOfBytes(
+@@ -408,7 +409,7 @@ CallResult<Handle<JSTypedArrayBase>> JSTypedArray<T, C>::allocateSpecies(
+   auto result = Handle<JSTypedArrayBase>::vmcast(obj);
+   if (result->getLength(runtime) < length) {
+     return runtime.raiseTypeError(
+-        "TypedArray constructor created an array that was too small");
++        "Derived TypedArray constructor created an array which was too small");
+   }
+   // ES2024 23.2.4.1 TypedArraySpeciesCreate 4. If result.[[ContentType]] is
+   // not exemplar.[[ContentType]], throw a TypeError exception.
+@@ -418,8 +419,7 @@ CallResult<Handle<JSTypedArrayBase>> JSTypedArray<T, C>::allocateSpecies(
+   };
+   if (isBigIntKind(result->getKind()) != isBigIntKind(C)) {
+     return runtime.raiseTypeError(
+-        "TypedArray species constructor created an array of another content "
+-        "type");
++        "Cannot mix BigInt and other types, use explicit conversions");
+   }
+   return result;
+ }
+diff --git a/lib/VM/Operations.cpp b/lib/VM/Operations.cpp
+index 97f4d3e4..60790582 100644
+--- a/lib/VM/Operations.cpp
++++ b/lib/VM/Operations.cpp
+@@ -1840,11 +1840,27 @@ CallResult<Handle<Callable>> speciesConstructor(
+   }
+   if (!cons->isObject()) {
+     return runtime.raiseTypeError(
+-        "Constructor must be an object if it is not undefined");
++        "The .constructor property is not an object");
+   }
+-  // There is no @@species (no Symbols yet), so we'll assume that there was
+-  // no other constructor specified.
+-  return defaultConstructor;
++  // 4. Let S be ? Get(C, @@species).
++  auto speciesRes = JSObject::getNamed_RJS(
++      runtime.makeHandle<JSObject>(cons.getHermesValue()),
++      runtime,
++      Predefined::getSymbolID(Predefined::SymbolSpecies));
++  if (LLVM_UNLIKELY(speciesRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  // 5. If S is either undefined or null, return defaultConstructor.
++  PseudoHandle<> species = std::move(*speciesRes);
++  if (species->isUndefined() || species->isNull()) {
++    return defaultConstructor;
++  }
++  // 6. If IsConstructor(S) is true, return S.
++  if (isConstructor(runtime, species.getHermesValue())) {
++    return runtime.makeHandle<Callable>(species.getHermesValue());
++  }
++  // 7. Throw a TypeError exception.
++  return runtime.raiseTypeError("object.constructor[Symbol.species] is not a constructor");
+ }
+ 
+ bool isConstructor(Runtime &runtime, HermesValue value) {
+diff --git a/test/hermes/species.js b/test/hermes/species.js
+new file mode 100644
+index 00000000..d4b965cb
+--- /dev/null
++++ b/test/hermes/species.js
+@@ -0,0 +1,134 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// The well-known symbols, Symbol.species in the constructors that create
++// derived objects, and Array.prototype[Symbol.unscopables]. The expected
++// output is V8's.
++
++function attempt(run) {
++  try {
++    var result = run();
++    return Array.isArray(result) ? '[' + result.join() + ']' : String(result);
++  } catch (error) {
++    return error.name + ': ' + error.message;
++  }
++}
++
++print(Object.getOwnPropertyNames(Symbol).join());
++print(String(Symbol.species), String(Symbol.unscopables), String(Symbol.dispose), String(Symbol.asyncDispose));
++var holders = [Array, ArrayBuffer, SharedArrayBuffer, Map, Set, Promise, RegExp, Object.getPrototypeOf(Int8Array)];
++for (var C of holders) {
++  var desc = Object.getOwnPropertyDescriptor(C, Symbol.species);
++  print(desc.get.name, desc.get.length, String(desc.set), desc.enumerable, desc.configurable, C[Symbol.species] === C);
++}
++print(Object.getOwnPropertyDescriptor(Array, Symbol.species).get.call(5));
++var unscopables = Array.prototype[Symbol.unscopables];
++var unscopablesDesc = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.unscopables);
++print(String(Object.getPrototypeOf(unscopables)), Object.keys(unscopables).join());
++print(unscopablesDesc.writable, unscopablesDesc.enumerable, unscopablesDesc.configurable);
++
++function withSpecies(value, species) {
++  value.constructor = {[Symbol.species]: species};
++  return value;
++}
++function Recorder(n) {
++  this.n = n;
++}
++print(attempt(() => JSON.stringify(withSpecies([1, 2, 3], Recorder).map((x) => x * 2))));
++print(attempt(() => JSON.stringify(withSpecies([1, 2, 3], Recorder).concat([4]))));
++print(attempt(() => JSON.stringify(withSpecies([1, 2, 3], Recorder).slice(1))));
++print(attempt(() => JSON.stringify(withSpecies([1, 2, 3], Recorder).splice(1, 1))));
++print(attempt(() => JSON.stringify(withSpecies([1, 2, 3], Recorder).filter((x) => x > 1))));
++print(attempt(() => JSON.stringify(withSpecies([1, [2, 3]], Recorder).flat())));
++print(attempt(() => JSON.stringify(withSpecies([1, 2], Recorder).flatMap((x) => [x, x]))));
++print(attempt(() => withSpecies([1], 1).map((x) => x)));
++print(attempt(() => { var a = [1]; a.constructor = 1; return a.map((x) => x); }));
++print(attempt(() => Array.isArray(withSpecies([1], null).map((x) => x))));
++class MyArray extends Array {}
++print(MyArray.from([1, 2]).map((x) => x) instanceof MyArray, MyArray.from([1, 2]).filter(Boolean) instanceof MyArray);
++
++print(attempt(() => withSpecies(new ArrayBuffer(8), function () { return {}; }).slice(0, 4)));
++print(attempt(() => withSpecies(new ArrayBuffer(8), function () { return new ArrayBuffer(2); }).slice(0, 4)));
++print(attempt(() => withSpecies(new ArrayBuffer(8), function () { return new ArrayBuffer(6); }).slice(0, 4).byteLength));
++print(attempt(() => { var b = new ArrayBuffer(8); return withSpecies(b, function () { return b; }).slice(0, 4); }));
++print(attempt(() => withSpecies(new ArrayBuffer(8), 1).slice(0, 4)));
++print(attempt(() => { var b = new ArrayBuffer(8); b.constructor = 1; return b.slice(); }));
++print(attempt(() => withSpecies(new SharedArrayBuffer(8), function () { return new ArrayBuffer(4); }).slice(0, 4)));
++print(attempt(() => withSpecies(new SharedArrayBuffer(8), function () { return new SharedArrayBuffer(2); }).slice(0, 4)));
++
++class MyPromise extends Promise {}
++print(MyPromise.resolve(1).then() instanceof MyPromise, MyPromise.resolve(1).finally() instanceof MyPromise);
++
++class MyRegExp extends RegExp {}
++print('a,b'.split(new MyRegExp(',')).join('|'));
++var log = [];
++var splitter = withSpecies(/,/, function (source, flags) {
++  log.push(String(source) + ' ' + flags);
++  return new RegExp(source, flags);
++});
++print('a,b,c'.split(splitter, 2).join('|'), log.join());
++var matcher = withSpecies(/a/g, function (source, flags) {
++  log.push(String(source) + ' ' + flags);
++  return /b/g;
++});
++print([...'ab'.matchAll(matcher)].map((m) => m[0]).join(), log.join());
++print(attempt(() => [...'ab'.matchAll(withSpecies(/a/g, 1))]));
++
++class MyUint8Array extends Uint8Array {}
++print(new MyUint8Array(4).map((x) => x) instanceof MyUint8Array, new MyUint8Array(4).subarray(1) instanceof MyUint8Array, new MyUint8Array(4).slice(1) instanceof MyUint8Array, new MyUint8Array(4).filter(Boolean) instanceof MyUint8Array);
++print(attempt(() => withSpecies(new Uint8Array(4), function () { return new Uint8Array(1); }).slice()));
++print(attempt(() => withSpecies(new Uint8Array(4), function () { return new BigInt64Array(4); }).slice()));
++var shared = new Uint8Array([10, 20, 30, 40, 50, 60]);
++print(withSpecies(shared, function (n) { return new Uint8Array(shared.buffer, 1, n); }).slice(0, 3).join(), shared.join());
++var calls = 0;
++print(attempt(() => withSpecies(new Uint8Array(2), function () { throw new Error('species'); }).map(() => calls++)), calls);
++
++// CHECK: length,name,prototype,for,keyFor,asyncIterator,hasInstance,isConcatSpreadable,iterator,match,matchAll,replace,search,species,split,toPrimitive,toStringTag,unscopables,dispose,asyncDispose
++// CHECK-NEXT: Symbol(Symbol.species) Symbol(Symbol.unscopables) Symbol(Symbol.dispose) Symbol(Symbol.asyncDispose)
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: get [Symbol.species] 0 undefined false true true
++// CHECK-NEXT: 5
++// CHECK-NEXT: null at,copyWithin,entries,fill,find,findIndex,findLast,findLastIndex,flat,flatMap,includes,keys,toReversed,toSorted,toSpliced,values
++// CHECK-NEXT: false false true
++// CHECK-NEXT: {"0":2,"1":4,"2":6,"n":3}
++// CHECK-NEXT: {"0":1,"1":2,"2":3,"3":4,"n":0,"length":4}
++// CHECK-NEXT: {"0":2,"1":3,"n":2,"length":2}
++// CHECK-NEXT: {"0":2,"n":1,"length":1}
++// CHECK-NEXT: {"0":2,"1":3,"n":0}
++// CHECK-NEXT: {"0":1,"1":2,"2":3,"n":0}
++// CHECK-NEXT: {"0":1,"1":1,"2":2,"3":2,"n":0}
++// CHECK-NEXT: TypeError: object.constructor[Symbol.species] is not a constructor
++// CHECK-NEXT: TypeError: object.constructor[Symbol.species] is not a constructor
++// CHECK-NEXT: true
++// CHECK-NEXT: true true
++// CHECK-NEXT: TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<Object>
++// CHECK-NEXT: TypeError: Derived ArrayBuffer constructor created a buffer which was too small
++// CHECK-NEXT: 6
++// CHECK-NEXT: TypeError: ArrayBuffer subclass returned this from species constructor
++// CHECK-NEXT: TypeError: object.constructor[Symbol.species] is not a constructor
++// CHECK-NEXT: TypeError: The .constructor property is not an object
++// CHECK-NEXT: TypeError: Method SharedArrayBuffer.prototype.slice called on incompatible receiver #<ArrayBuffer>
++// CHECK-NEXT: TypeError: Derived SharedArrayBuffer constructor created a buffer which was too small
++// CHECK-NEXT: true true
++// CHECK-NEXT: a|b
++// CHECK-NEXT: a|b /,/ y
++// CHECK-NEXT: b /,/ y,/a/g g
++// CHECK-NEXT: TypeError: object.constructor[Symbol.species] is not a constructor
++// CHECK-NEXT: true true true true
++// CHECK-NEXT: TypeError: Derived TypedArray constructor created an array which was too small
++// CHECK-NEXT: TypeError: Cannot mix BigInt and other types, use explicit conversions
++// CHECK-NEXT: 10,10,10 10,10,10,10,50,60
++// CHECK-NEXT: Error: species 0
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 4bdfa49e..d5efb519 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -100,6 +100,53 @@
+     }
+   ],
+   "skip_list": [
++    {
++      "paths": [
++        "test262/test/built-ins/Array/prototype/toSorted/ignores-species.js",
++        "test262/test/built-ins/TypedArray/prototype/toReversed/ignores-species.js",
++        "test262/test/built-ins/TypedArray/prototype/toSorted/ignores-species.js",
++        "test262/test/built-ins/TypedArray/prototype/with/ignores-species.js"
++      ],
++      "comment": "Array.prototype.toSorted and TypedArray.prototype.toReversed, toSorted, and with are not implemented."
++    },
++    {
++      "paths": [
++        "test262/test/built-ins/Array/prototype/splice/property-traps-order-with-species.js"
++      ],
++      "comment": "A Proxy without a set trap passes the target, not the proxy, as the receiver of [[Set]]."
++    },
++    {
++      "paths": [
++        "test262/test/staging/sm/Array/species.js"
++      ],
++      "comment": "Uses direct eval."
++    },
++    {
++      "paths": [
++        "test262/test/staging/sm/Array/unscopables.js",
++        "test262/test/language/expressions/arrow-function/unscopables-with-in-nested-fn.js",
++        "test262/test/language/expressions/arrow-function/unscopables-with.js",
++        "test262/test/language/expressions/async-arrow-function/unscopables-with-in-nested-fn.js",
++        "test262/test/language/expressions/async-arrow-function/unscopables-with.js",
++        "test262/test/language/expressions/async-function/named-unscopables-with-in-nested-fn.js",
++        "test262/test/language/expressions/async-function/named-unscopables-with.js",
++        "test262/test/language/expressions/async-function/nameless-unscopables-with-in-nested-fn.js",
++        "test262/test/language/expressions/async-function/nameless-unscopables-with.js",
++        "test262/test/language/expressions/async-generator/named-unscopables-with-in-nested-fn.js",
++        "test262/test/language/expressions/async-generator/named-unscopables-with.js",
++        "test262/test/language/expressions/async-generator/unscopables-with-in-nested-fn.js",
++        "test262/test/language/expressions/async-generator/unscopables-with.js",
++        "test262/test/language/statements/async-function/unscopables-with-in-nested-fn.js",
++        "test262/test/language/statements/async-function/unscopables-with.js",
++        "test262/test/language/statements/async-generator/unscopables-with-in-nested-fn.js",
++        "test262/test/language/statements/async-generator/unscopables-with.js",
++        "test262/test/language/statements/with/get-mutable-binding-binding-deleted-in-get-unscopables-strict-mode.js",
++        "test262/test/language/statements/with/get-mutable-binding-binding-deleted-in-get-unscopables.js",
++        "test262/test/language/statements/with/set-mutable-binding-binding-deleted-in-get-unscopables-strict-mode.js",
++        "test262/test/language/statements/with/set-mutable-binding-binding-deleted-in-get-unscopables.js"
++      ],
++      "comment": "Uses the with statement."
++    },
+     {
+       "paths": [
+         "test262/test/built-ins/DataView/prototype/byteLength/resizable-array-buffer-auto.js",
+@@ -109,15 +156,6 @@
+       ],
+       "comment": "The DataView byteLength and byteOffset getters throw a TypeError for an out of bounds view, as V8 does, instead of returning 0."
+     },
+-    {
+-      "paths": [
+-        "test262/test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-grow.js",
+-        "test262/test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-shrink.js",
+-        "test262/test/built-ins/TypedArray/prototype/slice/resize-count-bytes-to-zero.js",
+-        "test262/test/built-ins/TypedArray/prototype/slice/speciesctor-resize.js"
+-      ],
+-      "comment": "These tests need Symbol.species on the TypedArray constructors."
+-    },
+     {
+       "paths": [
+         "test262/test/built-ins/TypedArray/prototype/with/BigInt/index-coercion-shrinks.js",
+@@ -474,7 +512,6 @@
+     "mjsunit/es6/array-copywithin.js",
+     "mjsunit/es6/math-expm1.js",
+     "mjsunit/es6/object-literals-property-shorthand.js",
+-    "mjsunit/es6/promise-species.js",
+     "mjsunit/es6/string-startwith.js",
+     "mjsunit/es6/tail-call-megatest-shard0.js",
+     "mjsunit/es6/tail-call-megatest-shard1.js",
+@@ -517,12 +554,9 @@
+     "mjsunit/compiler/optimize_min.js",
+     "mjsunit/es6/typedarray-from.js",
+     "mjsunit/es6/typedarray-reduce.js",
+-    "mjsunit/es6/typedarray-species.js",
+     "mjsunit/es6/typedarray-sort.js",
+-    "mjsunit/es6/array-species-neg-zero.js",
+     "mjsunit/es6/collections.js",
+     "mjsunit/es6/object-tostring.js",
+-    "mjsunit/es6/species.js",
+     "mjsunit/primitive-keyed-access.js",
+     "mjsunit/es7/array-includes.js",
+     "mjsunit/es6/generators-debug-liveedit.js",
+@@ -622,14 +656,6 @@
+     "mjsunit/array-sort.js",
+     "mjsunit/es6/array-concat.js",
+     "mjsunit/es6/array-prototype-values.js",
+-    "mjsunit/es6/array-species-constructor-accessor.js",
+-    "mjsunit/es6/array-species-constructor-delete.js",
+-    "mjsunit/es6/array-species-constructor.js",
+-    "mjsunit/es6/array-species-delete.js",
+-    "mjsunit/es6/array-species-modified.js",
+-    "mjsunit/es6/array-species-parent-constructor.js",
+-    "mjsunit/es6/array-species-proto.js",
+-    "mjsunit/es6/arraybuffer-species.js",
+     "mjsunit/es6/arrow-functions-lexical-arguments.js",
+     "mjsunit/es6/object-assign.js",
+     "mjsunit/es6/object-literals-method.js",
+@@ -665,8 +691,6 @@
+     "test262/test/language/expressions/tagged-template/template-object-template-map.js",
+     "mjsunit/es6/unicode-regexp-ignore-case-noi18n.js",
+     "test262/test/built-ins/RegExp/prototype/Symbol.search/lastindex-no-restore.js",
+-    "test262/test/built-ins/RegExp/prototype/Symbol.split/species-ctor-ctor-non-obj.js",
+-    "test262/test/built-ins/RegExp/prototype/Symbol.split/species-ctor-ctor-get-err.js",
+     "test262/test/built-ins/Array/prototype/toLocaleString/primitive_this_value_getter.js",
+     "test262/test/built-ins/Array/prototype/toLocaleString/primitive_this_value.js",
+     "mjsunit/function-bind.js",
+@@ -798,16 +822,10 @@
+     "test262/test/language/expressions/assignment/fn-name-lhs-cover.js",
+     "test262/test/harness/assert-throws-early-referenceerror.js",
+     "test262/test/harness/assert-throws-same-realm.js",
+-    "test262/test/built-ins/ArrayBuffer/prototype/slice/species-constructor-is-not-object.js",
+-    "test262/test/built-ins/SharedArrayBuffer/prototype/slice/species-constructor-is-not-object.js",
+-    "test262/test/built-ins/TypedArray/prototype/map/BigInt/speciesctor-get-ctor-abrupt.js",
+-    "test262/test/built-ins/TypedArray/prototype/map/speciesctor-get-ctor-abrupt.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/other-ctor-buffer-ctor-access-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/other-ctor-buffer-ctor-not-object-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/same-ctor-buffer-ctor-access-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/same-ctor-buffer-ctor-value-not-obj-throws.js",
+-    "test262/test/built-ins/RegExp/prototype/Symbol.matchAll/species-constructor-get-constructor-throws.js",
+-    "test262/test/built-ins/RegExp/prototype/Symbol.matchAll/species-constructor-is-not-object-throws.js",
+     "test262/test/built-ins/Array/prototype/flat/proxy-access-count.js",
+     "test262/test/built-ins/Array/prototype/flatMap/proxy-access-count.js",
+     "test262/test/built-ins/Date/year-zero.js",
+@@ -919,7 +937,6 @@
+     "test262/test/built-ins/Array/prototype/toSorted/length-casted-to-zero.js",
+     "test262/test/built-ins/Array/prototype/toSorted/zero-or-one-element.js",
+     "test262/test/built-ins/Array/prototype/toSorted/length-decreased-while-iterating.js",
+-    "test262/test/built-ins/Array/prototype/toSorted/ignores-species.js",
+     "test262/test/built-ins/Array/prototype/toSorted/frozen-this-value.js",
+     "test262/test/built-ins/Array/prototype/toSorted/holes-not-preserved.js",
+     "test262/test/built-ins/Array/prototype/toSorted/length-tolength.js",
+@@ -932,7 +949,6 @@
+     "test262/test/built-ins/TypedArray/prototype/with/index-negative.js",
+     "test262/test/built-ins/TypedArray/prototype/with/length-property-ignored.js",
+     "test262/test/built-ins/TypedArray/prototype/with/immutable.js",
+-    "test262/test/built-ins/TypedArray/prototype/with/ignores-species.js",
+     "test262/test/built-ins/TypedArray/prototype/with/index-smaller-than-minus-length.js",
+     "test262/test/built-ins/TypedArray/prototype/with/early-type-coercion.js",
+     "test262/test/built-ins/TypedArray/prototype/with/index-bigger-or-eq-than-length.js",
+@@ -945,13 +961,11 @@
+     "test262/test/built-ins/TypedArray/prototype/sort/sort-tonumber.js",
+     "test262/test/built-ins/TypedArray/prototype/toSorted/length-property-ignored.js",
+     "test262/test/built-ins/TypedArray/prototype/toSorted/immutable.js",
+-    "test262/test/built-ins/TypedArray/prototype/toSorted/ignores-species.js",
+     "test262/test/built-ins/TypedArray/prototype/toSorted/metadata/length.js",
+     "test262/test/built-ins/TypedArray/prototype/toSorted/metadata/name.js",
+     "test262/test/built-ins/TypedArray/prototype/toSorted/metadata/property-descriptor.js",
+     "test262/test/built-ins/TypedArray/prototype/toSorted/not-a-constructor.js",
+     "test262/test/built-ins/TypedArray/prototype/toReversed/length-property-ignored.js",
+-    "test262/test/built-ins/TypedArray/prototype/toReversed/ignores-species.js",
+     "test262/test/built-ins/TypedArray/prototype/toReversed/immutable.js",
+     "test262/test/built-ins/TypedArray/prototype/toReversed/metadata/length.js",
+     "test262/test/built-ins/TypedArray/prototype/toReversed/metadata/name.js",
+@@ -1029,7 +1043,6 @@
+     "mjsunit/global-undefined-strict.js",
+     "mjsunit/harmony/async-arrow-lexical-super.js",
+     "mjsunit/harmony/async-await-no-constructor.js",
+-    "mjsunit/harmony/async-await-species.js",
+     "mjsunit/harmony/async-debug-basic.js",
+     "mjsunit/harmony/async-debug-caught-exception.js",
+     "mjsunit/harmony/async-debug-step-abort-at-break.js",
+@@ -1442,7 +1455,6 @@
+     "mjsunit/compiler/promise-constructor.js",
+     "mjsunit/compiler/bigint-add-no-deopt-loop.js",
+     "mjsunit/compiler/bigint-multiply-truncate.js",
+-    "mjsunit/compiler/promise-species.js",
+     "mjsunit/compiler/regress-crbug-1507662.js",
+     "mjsunit/compiler/fast-api-calls-wasm.js",
+     "mjsunit/compiler/regress-1065737.js",
+@@ -1483,7 +1495,6 @@
+     "mjsunit/compiler/fast-api-deopt.js",
+     "mjsunit/compiler/regress-335310000.js",
+     "mjsunit/compiler/function-caller.js",
+-    "mjsunit/compiler/array-species.js",
+     "mjsunit/compiler/fast-api-sequences-x64.js",
+     "mjsunit/compiler/regress-crbug-1201057.js",
+     "mjsunit/compiler/promise-prototype-catch-subclass.js",
+@@ -1500,7 +1511,6 @@
+     "mjsunit/es6/regress/regress-crbug-837939.js",
+     "mjsunit/es6/collections-constructor-iterator-side-effect.js",
+     "mjsunit/es8/async-destructuring.js",
+-    "mjsunit/es8/async-await-species.js",
+     "mjsunit/es8/async-await-no-constructor.js",
+     "mjsunit/es8/async-function-try-finally.js",
+     "mjsunit/es8/async-arrow-lexical-super.js",
+@@ -1560,7 +1570,6 @@
+     "mjsunit/harmony/modules-skip-top-level-cycle-mixed-tla.js",
+     "mjsunit/harmony/import-from-compilation-errored.js",
+     "mjsunit/harmony/import-from-evaluation-errored.js",
+-    "mjsunit/harmony/array-findlast-unscopables.js",
+     "mjsunit/harmony/await-using-null.js",
+     "mjsunit/harmony/regress/regress-418103036.js",
+     "mjsunit/harmony/modules-async-error-due-to-import.js",
+@@ -1594,7 +1603,6 @@
+     "mjsunit/harmony/index-fields-nonextensible-global-proxy-no-lazy-feedback.js",
+     "mjsunit/ignition/string-concat-external-thin-string.js",
+     "mjsunit/harmony/typedarray-to-reversed.js",
+-    "mjsunit/harmony/array-flat-species.js",
+     "mjsunit/harmony/private-fields-nonextensible-global-proxy-no-lazy-feedback.js",
+     "mjsunit/harmony/typedarray-tostringtag.js",
+     "mjsunit/harmony/async-generators-return.js",
+@@ -1622,7 +1630,6 @@
+     "mjsunit/harmony/bigint/property-names.js",
+     "mjsunit/harmony/regress/regress-369652654.js",
+     "mjsunit/harmony/array-to-spliced.js",
+-    "mjsunit/harmony/array-flatMap-species.js",
+     "mjsunit/harmony/base64-from-hex-long-inputs.js",
+     "mjsunit/harmony/global.js",
+     "mjsunit/harmony/json-parse-with-source.js",
+@@ -2094,7 +2101,6 @@
+     "test262/test/staging/sm/lexical-environment/unscopables-proxy.js",
+     "test262/test/staging/sm/lexical-environment/unscopables-tdz.js",
+     "test262/test/staging/sm/lexical-environment/with-global-ignores-global-let-variables.js",
+-    "test262/test/staging/sm/Array/unscopables.js",
+     "test262/test/staging/sm/Array/values.js",
+     "test262/test/staging/sm/regress/regress-551763-0.js",
+     "test262/test/staging/sm/regress/regress-554955-1.js",
+@@ -2216,14 +2222,12 @@
+     "test262/test/staging/sm/Array/redefine-nonwritable-length-custom-conversion-call-counts.js",
+     "test262/test/staging/sm/Array/to-length.js",
+     "test262/test/staging/sm/Array/getter-name.js",
+-    "test262/test/staging/sm/Array/species.js",
+     "test262/test/staging/sm/Array/concat-proxy.js",
+     "test262/test/staging/sm/Array/change-array-by-copy-cross-compartment-create.js",
+     "test262/test/staging/sm/Array/change-array-by-copy-errors-from-correct-realm.js",
+     "test262/test/staging/sm/Array/from_primitive.js",
+     "test262/test/staging/sm/Array/shift-no-has-trap.js",
+     "test262/test/staging/sm/Array/set-with-indexed-property-on-prototype-chain.js",
+-    "test262/test/staging/sm/Array/splice-species-changes-length.js",
+     "test262/test/staging/sm/Array/isArray.js",
+     "test262/test/staging/sm/Array/redefine-nonwritable-length-custom-conversion-throw.js",
+     "test262/test/staging/sm/Array/toLocaleString.js",
+@@ -2262,7 +2266,6 @@
+     "test262/test/staging/sm/TypedArray/write-out-of-bounds-tonumber.js",
+     "test262/test/staging/sm/TypedArray/toString.js",
+     "test262/test/staging/sm/TypedArray/keys.js",
+-    "test262/test/staging/sm/TypedArray/filter-species.js",
+     "test262/test/staging/sm/TypedArray/with.js",
+     "test262/test/staging/sm/TypedArray/Tconstructor-fromTypedArray-byteLength.js",
+     "test262/test/staging/sm/TypedArray/getter-name.js",
+@@ -2272,9 +2275,7 @@
+     "test262/test/staging/sm/TypedArray/toLocaleString-detached.js",
+     "test262/test/staging/sm/TypedArray/values.js",
+     "test262/test/staging/sm/TypedArray/of.js",
+-    "test262/test/staging/sm/TypedArray/constructor-ArrayBuffer-species-wrap.js",
+     "test262/test/staging/sm/TypedArray/from_iterable.js",
+-    "test262/test/staging/sm/TypedArray/constructor-typedarray-species-other-global.js",
+     "test262/test/staging/sm/TypedArray/constructor-buffer-sequence.js",
+     "test262/test/staging/sm/TypedArray/prototype-constructor-identity.js",
+     "test262/test/staging/sm/TypedArray/from_typedarray_fastpath_detached.js",
+@@ -2286,7 +2287,6 @@
+     "test262/test/staging/sm/TypedArray/reduce-and-reduceRight.js",
+     "test262/test/staging/sm/TypedArray/has-property-op.js",
+     "test262/test/staging/sm/TypedArray/constructor-non-detached.js",
+-    "test262/test/staging/sm/TypedArray/map-species.js",
+     "test262/test/staging/sm/TypedArray/entries.js",
+     "test262/test/staging/sm/TypedArray/test-integrity-level.js",
+     "test262/test/staging/sm/TypedArray/slice-bitwise-same.js",
+@@ -2303,8 +2303,6 @@
+     "test262/test/staging/sm/TypedArray/slice-memcpy.js",
+     "test262/test/staging/sm/TypedArray/sort_byteoffset.js",
+     "test262/test/staging/sm/TypedArray/toLocaleString.js",
+-    "test262/test/staging/sm/TypedArray/slice-species.js",
+-    "test262/test/staging/sm/TypedArray/subarray-species.js",
+     "test262/test/staging/sm/TypedArray/from_realms.js",
+     "test262/test/staging/sm/TypedArray/set-wrapped.js",
+     "test262/test/staging/sm/TypedArray/slice-detached.js",
+@@ -2322,7 +2320,6 @@
+     "test262/test/staging/sm/async-functions/await-in-parameters-of-async-func.js",
+     "test262/test/staging/sm/Symbol/well-known.js",
+     "test262/test/staging/sm/Symbol/toStringTag.js",
+-    "test262/test/staging/sm/Symbol/species.js",
+     "test262/test/staging/sm/Symbol/realms.js",
+     "test262/test/staging/sm/Symbol/toPrimitive.js",
+     "test262/test/staging/sm/Function/builtin-no-prototype.js",
+@@ -2446,8 +2443,6 @@
+     "test262/test/staging/sm/class/superPropNoOverwriting.js",
+     "test262/test/staging/sm/ArrayBuffer/getter-name.js",
+     "test262/test/staging/sm/ArrayBuffer/CloneArrayBuffer.js",
+-    "test262/test/staging/sm/ArrayBuffer/slice-species.js",
+-    "test262/test/staging/sm/Promise/promise-species.js",
+     "test262/test/staging/sm/Promise/methods-non-enumerable.js",
+     "test262/test/staging/sm/Promise/bug-1289040.js",
+     "test262/test/staging/sm/Promise/for-of-iterator-uses-getv.js",
+@@ -2508,7 +2503,6 @@
+     "test262/test/built-ins/TypedArray/prototype/with/index-throw-completion.js",
+     "test262/test/built-ins/TypedArray/prototype/with/order-of-evaluation.js",
+     "test262/test/language/expressions/object/computed-property-name-topropertykey-before-value-evaluation.js",
+-    "test262/test/built-ins/TypedArray/prototype/slice/speciesctor-return-same-buffer-with-offset.js",
+     "test262/test/staging/sm/String/string-code-point-upper-lower-mapping.js",
+     "test262/test/staging/sm/class/classHeritage.js",
+     "test262/test/staging/sm/extensions/quote-string-for-nul-character.js",
+@@ -4189,8 +4183,6 @@
+   ],
+   "unsupported_features": [
+     "Promise.prototype.finally",
+-    "Symbol.species",
+-    "Symbol.unscopables",
+     "caller",
+     "decorators",
+     "dynamic-import",

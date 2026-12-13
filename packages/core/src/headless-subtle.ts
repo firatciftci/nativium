@@ -37,6 +37,34 @@ const native = binding as {
   ed25519Verify: (key: Buffer, message: Buffer, signature: Buffer) => boolean;
   x25519Public: (id: number) => Buffer | null;
   x25519Derive: (id: number, peer: Buffer) => Buffer | null;
+  mlKemPublic: (level: number, id: number) => Buffer | null;
+  mlKemEncapsulate: (level: number, key: Buffer) => Array<Buffer> | null;
+  mlKemDecapsulate: (
+    level: number,
+    id: number,
+    ciphertext: Buffer,
+  ) => Buffer | null;
+  mlDsaPublic: (level: number, id: number) => Buffer | null;
+  mlDsaSign: (
+    level: number,
+    id: number,
+    message: Buffer,
+    context: Buffer,
+  ) => Buffer | null;
+  mlDsaVerify: (
+    level: number,
+    key: Buffer,
+    message: Buffer,
+    context: Buffer,
+    signature: Buffer,
+  ) => boolean;
+  chacha20Poly1305: (
+    key: Buffer,
+    iv: Buffer,
+    aad: Buffer,
+    data: Buffer,
+    isEncrypt: boolean,
+  ) => Buffer | null;
 };
 
 const ids = new WeakMap<object, number>();
@@ -363,6 +391,51 @@ const OPS: Record<string, (args: Array<SubtleArgument>) => Array<Uint8Array>> =
     ],
     "x25519-derive": ([key, peer]) => [
       native.x25519Derive(idOf(key), bytes(peer)) ?? fail("OperationError"),
+    ],
+    "ml-kem-public": ([level, key]) => [
+      native.mlKemPublic(number(level), idOf(key)) ?? fail("OperationError"),
+    ],
+    "ml-kem-encapsulate": ([level, key]) =>
+      native.mlKemEncapsulate(number(level), bytes(key)) ??
+      fail("OperationError"),
+    "ml-kem-decapsulate": ([level, key, ciphertext]) => [
+      native.mlKemDecapsulate(number(level), idOf(key), bytes(ciphertext)) ??
+        fail("OperationError"),
+    ],
+    "ml-dsa-public": ([level, key]) => [
+      native.mlDsaPublic(number(level), idOf(key)) ?? fail("OperationError"),
+    ],
+    "ml-dsa-sign": ([level, key, data, context]) => [
+      native.mlDsaSign(number(level), idOf(key), bytes(data), bytes(context)) ??
+        fail("OperationError"),
+    ],
+    "ml-dsa-verify": ([level, key, data, context, signature]) =>
+      flag(
+        native.mlDsaVerify(
+          number(level),
+          bytes(key),
+          bytes(data),
+          bytes(context),
+          bytes(signature),
+        ),
+      ),
+    "chacha20-poly1305-encrypt": ([key, iv, ad, data]) => [
+      native.chacha20Poly1305(
+        bytes(key),
+        bytes(iv),
+        bytes(ad),
+        bytes(data),
+        true,
+      ) ?? fail("OperationError"),
+    ],
+    "chacha20-poly1305-decrypt": ([key, iv, ad, data]) => [
+      native.chacha20Poly1305(
+        bytes(key),
+        bytes(iv),
+        bytes(ad),
+        bytes(data),
+        false,
+      ) ?? fail("OperationError"),
     ],
   };
 

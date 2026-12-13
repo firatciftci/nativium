@@ -55,6 +55,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `frameworks/*` holds one counter app each for React, Vue, Solid, Lit, Preact, Svelte, and Angular. `pnpm fast` runs each one in development and in a release build on the headless host. Vitest's environment (its `import` condition, `VITEST`, and `NODE_ENV=test`) leaks into builds that run in its process, so the tests build and serve each app in a child process with a clean environment.
 - Prior art checked: Capacitor and Tauri ship a static build and run no metaframework server, which is why Next.js needs `output: "export"` there and SSR isn't supported. Expo Router renders on the device and sends API routes and relative `fetch` calls to a deployed `origin`, which is the model `@nativium/sveltekit` follows and the other metaframework integrations will follow too.
 
+### 2026-12-13: the modern Web Crypto algorithms
+
+- `crypto.subtle` has the algorithms that Chromium ships from the Modern Algorithms in WebCrypto draft: ML-KEM-768 and ML-KEM-1024 (with `encapsulateKey()`, `encapsulateBits()`, `decapsulateKey()`, and `decapsulateBits()`), ML-DSA-44, ML-DSA-65, and ML-DSA-87 (with an optional `context`), ChaCha20-Poly1305, `getPublicKey()`, and `SubtleCrypto.supports()`. Because Chromium doesn't ship ML-KEM-512, SLH-DSA, SHA-3, Argon2, or KMAC, we don't either.
+- The primitives come from RustCrypto's `ml-kem` and `ml-dsa` crates and from the `chacha20poly1305` crate we already used for sealing keys, on every host. The keys support the `raw-public`, `raw-seed`, `spki`, `pkcs8` (seed form only), and `jwk` (`AKP` and `C20P`) formats.
+- ML-DSA signatures are hedged, as in Chromium (each signature mixes in 32 fresh random bytes).
+- `getPublicKey()` has to work on keys that aren't extractable, so private RSA and EC keys keep their SubjectPublicKeyInfo next to the key handle. A structured clone carries it along.
+- `supports()` follows Chromium's answers, which check fewer parameters than the draft lists: the length argument only matters for `deriveBits` and `deriveKey` (ECDH accepts any length). `encapsulateKey` accepts any shared key algorithm that normalizes for `importKey`.
+- The headless differential against Chromium and the probes on sn-shared and sn-android match.
+
 ### 2026-12-13: Trusted Types
 
 - `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
@@ -73,6 +82,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The app passes the realm what it needs through a symbol-keyed property on the frame's global, which the script deletes before any page code runs: whether the app installed `Intl` polyfills, and the app's set of detached buffers, so that `detached` agrees across realms.
 - The script runs before `fixRealm()`, because core-js replaces `Function.prototype.toString`, and `fixRealm()` has to install the native-looking `toString` after it.
 - On sn-shared and sn-android, `Intl`, the locale methods, and the frame's built-ins match Chromium's frame results.
+
+### 2026-12-13: well-known symbols and resizable buffers in Hermes
+
+- Patch `0023` adds `Symbol.species`, `Symbol.unscopables`, `Symbol.dispose`, and `Symbol.asyncDispose` to Hermes. With them, `Symbol` now has Chromium's 15 well-known symbols, in V8's order. Before that, a library that reads every well-known symbol when it loads (seroval, which TanStack Start uses in development) threw on devices.
+- `Array`, `ArrayBuffer`, `SharedArrayBuffer`, `Map`, `Set`, `Promise`, `RegExp`, and `%TypedArray%` have a `get [Symbol.species]` accessor. The `Array` methods `concat`, `filter`, `flat`, `flatMap`, `map`, `slice`, and `splice`, the `slice` methods of both buffers, `RegExp`'s `split` and `matchAll`, and the typed array methods `map`, `filter`, `slice`, and `subarray` create their results with the species constructor and throw V8's messages. `Array.prototype[Symbol.unscopables]` has Chromium's names and descriptor.
+- `Symbol.dispose` and `Symbol.asyncDispose` come without `DisposableStack`, `AsyncDisposableStack`, `using`, or `Iterator.prototype[Symbol.dispose]`. A native module's `close` method is now also its `[Symbol.dispose]` on every host.
+- Patch `0022` adds resizable `ArrayBuffer`s and growable `SharedArrayBuffer`s, with `transfer`, `transferToFixedLength`, and `detached`. A view without a length tracks its buffer's length. When the view is out of bounds, it behaves like a detached one. The runtime's `transfer` polyfill is gone; `structuredClone` doesn't keep a buffer resizable yet.
+- test262's `Symbol.species`, `Symbol.unscopables`, `resizable-arraybuffer`, and `arraybuffer-transfer` features now run, with 242 failures (243 before). Tests that need the `with` statement, `toSorted`, or the typed array `toReversed`, `toSorted`, and `with` methods are skipped. The new lit test (`species.js`) expects V8's output.
+- On sn-shared and sn-android-2, a probe of 39 lines (the descriptors, species in each constructor, and the error messages) gives Chromium's output.
+- Prior art checked: ES2025's ArraySpeciesCreate, SpeciesConstructor, and TypedArraySpeciesCreate, V8's messages, and static_h, which still lacks `Symbol.species` (7c26c505 records it as a known issue).
 
 ### 2026-12-13: `window` in Chromium's prototype shape, and child frames
 
