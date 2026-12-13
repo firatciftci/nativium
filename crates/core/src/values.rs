@@ -431,6 +431,13 @@ fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail>
                 return Ok(from_power(value.0.min(high.0).max(low.0), value.1));
             }
             let lens = lengths(&terms)?;
+            if lens.iter().all(|len| len.expr == 0 && len.px == 0.0) {
+                return Ok(Term::Len(Len {
+                    px: 0.0,
+                    pct: lens[1].pct.min(lens[2].pct).max(lens[0].pct),
+                    expr: 0,
+                }));
+            }
             Ok(Term::Len(
                 Calc::Clamp(Box::new([
                     Calc::of(lens[0]),
@@ -1135,12 +1142,22 @@ fn convert(color: Color) -> ColorValue {
 }
 
 fn mix_part(input: &mut Parser) -> Result<(Color, Option<f32>), Fail> {
-    let mut percentage = input.try_parse(Parser::expect_percentage).ok();
+    let mut percentage = input.try_parse(mix_percentage).ok();
     let color = Color::parse(input).map_err(|_| fail())?;
     if percentage.is_none() {
-        percentage = input.try_parse(Parser::expect_percentage).ok();
+        percentage = input.try_parse(mix_percentage).ok();
     }
     Ok((color, percentage))
+}
+
+fn mix_percentage(input: &mut Parser) -> Result<f32, Fail> {
+    if let Ok(fraction) = input.try_parse(Parser::expect_percentage) {
+        return Ok(fraction);
+    }
+    match term(input, &crate::style::NO_UNITS)? {
+        Term::Len(len) if len.px == 0.0 && len.expr == 0 => Ok(len.pct / 100.0),
+        _ => Err(fail()),
+    }
 }
 
 fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
