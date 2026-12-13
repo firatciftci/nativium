@@ -133,6 +133,13 @@ function trustedSource(
   }
 }
 
+function functionSource(args: Array<unknown>): string {
+  const texts = args.map(
+    (arg) => trustedValueOf(arg, "TrustedScript") ?? String(arg),
+  );
+  return `(function anonymous(${texts.slice(0, -1).join(",")}\n) {\n${texts.at(-1) ?? ""}\n})`;
+}
+
 function generatedCode(
   global: object,
   source: string | undefined,
@@ -151,7 +158,9 @@ function generatedCode(
   const text = isTrusted ? source : trustedSource(source, isFunction);
   if (typeof text !== "string") return text;
   const refusal =
-    isTrusted && hasTrustedTypesEval(list) ? null : evalRefusal(list, text);
+    isTrusted && hasTrustedTypesEval(list)
+      ? null
+      : evalRefusal(list, isFunction ? functionSource(values) : text);
   if (refusal != null) return { error: refusal };
   return text === source ? undefined : text;
 }
