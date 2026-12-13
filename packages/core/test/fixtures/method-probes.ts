@@ -2798,7 +2798,6 @@ export const methodProbes: Record<string, () => unknown> = {
         range?.collapsed,
         name(range?.startContainer ?? null),
         range?.startOffset,
-        selection.direction,
       ]);
     };
     selection.removeAllRanges();

@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: the Selection API around text controls follows each platform's browser
+
+- On iOS, the Selection API follows Safari wherever its results come from Safari's selection and editing model. Android keeps Chrome's behavior. The Range and Selection algorithms (boundary points and mutations) stay one implementation. The `selectionAroundTextControls` platform probe runs 31 steps, covering Selection calls, focus changes, and text control selections. The results for `tools/oracle/platform/android.json` come from Chrome 145 on Android 17, and those for `tools/oracle/platform/ios.json` come from Safari 26 on iOS 26. The platform test checks both profiles against those results.
+- On iOS, blurring a text control or an editing host empties the document's selection and fires `selectionchange` at the document. When a script focuses an `input` whose selection no script or user has set, a forward caret goes to the end of its value. Until then, its `selectionDirection` reports the direction of the document's selection. `select` fires before `selectionchange`, and focusing a control or setting its value fires no `selectionchange` at the control. `collapse()`, `extend()`, and `collapseToStart()` keep the selection directional if it was. Of the rest, `setBaseAndExtent()` and `selectAllChildren()` make it directional, and `addRange()` and `removeAllRanges()` make it nondirectional. A directional caret reports `"forward"`.
+- On Android, Chrome fires `selectionchange` at a text control when focus or a new value changes the document's selection inside it. For a focused control, the document's selection reports the control's `"none"` direction as `"forward"`, except for a caret, which reports `"none"`.
+- On both platforms, the document's selection keeps a copy of a text control's selection when the control loses focus. So a later `setSelectionRange()` on the unfocused control leaves the document's selection alone. While a control has focus but the document's selection is somewhere else, its `selectionStart` and `selectionEnd` read 0.
+- Safari keeps an input's selection when a script focuses it again. The iOS host now restores the field's last selection on focus instead of reporting the caret that UIKit places there.
+
 ### 2026-12-13: runtime fixes in frame realms
 
 - Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints an inline handler's source text and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, its generator, async, and async generator function constructors inherit from that `Function`, and its `Error` stacks drop the frames of `call` and `apply`. `fixRealm()` in `classic-script.ts` installs them when the frame's realm is created.
