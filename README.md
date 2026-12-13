@@ -8,7 +8,7 @@
 
 </div>
 
-Nativium runs an app written with HTML elements, CSS, and TypeScript as a native iOS and Android app and on the web, from one codebase. Besides its integrations for Svelte and SvelteKit, it works without a framework too.
+Nativium runs an app written with HTML elements, CSS, and TypeScript as a native iOS and Android app and on the web, from one codebase.
 
 Nativium is in early development and not ready for use.
 
