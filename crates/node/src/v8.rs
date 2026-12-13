@@ -21,7 +21,9 @@ unsafe extern "C" {
     fn nativium_v8_is_detachable(buffer: napi_value) -> bool;
     fn nativium_v8_detach(buffer: napi_value) -> bool;
     fn nativium_v8_resizable_buffer_new(length: usize, max_length: usize) -> *mut RawResizable;
-    fn nativium_v8_resizable_buffer_value(buffer: *const RawResizable) -> napi_value;
+    fn nativium_v8_borrowed_array_buffer(data: *mut u8, length: usize) -> napi_value;
+    fn nativium_v8_capture_resize();
+    fn nativium_v8_resizable_buffer_value(buffer: *mut RawResizable) -> napi_value;
     fn nativium_v8_resizable_buffer_data(buffer: *const RawResizable) -> *mut u8;
     fn nativium_v8_resizable_buffer_length(buffer: *const RawResizable) -> usize;
     fn nativium_v8_resizable_buffer_resize(buffer: *mut RawResizable, length: usize) -> bool;
@@ -60,6 +62,20 @@ pub unsafe fn is_detachable(buffer: napi_value) -> bool {
 /// `buffer` must be a live value in a Node-API call on its JS thread.
 pub unsafe fn detach(buffer: napi_value) -> bool {
     unsafe { nativium_v8_detach(buffer) }
+}
+
+/// # Safety
+/// `data` must stay valid for `length` bytes while the buffer is attached, and
+/// the caller must be in a Node-API call on a JS thread.
+pub unsafe fn borrowed_array_buffer(data: *mut u8, length: usize) -> napi_value {
+    unsafe { nativium_v8_borrowed_array_buffer(data, length) }
+}
+
+/// # Safety
+/// The caller must be in a Node-API call on a JS thread, before app code
+/// can replace `ArrayBuffer.prototype.resize`.
+pub unsafe fn capture_resize() {
+    unsafe { nativium_v8_capture_resize() }
 }
 
 pub struct ResizableBuffer(NonNull<RawResizable>);

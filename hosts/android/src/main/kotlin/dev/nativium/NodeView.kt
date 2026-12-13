@@ -810,8 +810,22 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     view.layout(embeddedRect.left, embeddedRect.top, embeddedRect.right, embeddedRect.bottom)
   }
 
+  fun showSnapshot(snapshot: Bitmap?) {
+    bitmap = snapshot
+    invalidate()
+  }
+
   private fun updateImage() {
     val source = image
+    if (source != null && source.startsWith(SNAPSHOT_SCHEME)) {
+      imageJob?.dispose()
+      imageJob = null
+      if (imageKey != source) {
+        imageKey = source
+        root.transitions.show(source, this)
+      }
+      return
+    }
     if (source == null) {
       imageJob?.dispose()
       imageJob = null
@@ -1454,3 +1468,5 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     }
   }
 }
+
+internal const val SNAPSHOT_SCHEME = "nativium-snapshot:"

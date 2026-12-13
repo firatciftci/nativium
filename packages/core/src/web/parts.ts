@@ -5,6 +5,7 @@ import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
 import * as urlpattern from "./parts/urlpattern.ts";
+import * as wasm from "./parts/wasm.ts";
 import * as webgl from "./parts/webgl.ts";
 import * as webgpu from "./parts/webgpu.ts";
 import * as webrtc from "./parts/webrtc.ts";
@@ -16,6 +17,7 @@ const PARTS = {
   subtle,
   timing,
   urlpattern,
+  wasm,
   webgl,
   webgpu,
   webrtc,

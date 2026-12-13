@@ -1,3 +1,6 @@
+#[cfg(feature = "wasm")]
+mod wasm;
+
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;

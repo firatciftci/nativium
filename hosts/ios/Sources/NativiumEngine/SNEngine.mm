@@ -247,7 +247,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
-  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"}};
+  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -809,6 +810,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
   });
+  method(host, "snapshot", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    [engine->_delegate engineSnapshot:[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]];
+    return jsi::Value::undefined();
+  });
   method(host, "beginPrint", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
     [engine->_delegate engineBeginPrint];
     return jsi::Value::undefined();
@@ -983,6 +989,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
   nativium::installTracks(rt, host, _units);
   nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

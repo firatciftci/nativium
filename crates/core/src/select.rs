@@ -87,6 +87,8 @@ pub enum PseudoClass {
     TargetCurrent,
     TargetBefore,
     TargetAfter,
+    ActiveViewTransition,
+    ActiveViewTransitionType(Box<[Box<str>]>),
     Dir(bool),
     Lang(Box<str>),
     State(Name),
@@ -181,7 +183,6 @@ const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
     "target-text",
     "search-text",
     "details-content",
-    "view-transition",
 ];
 
 impl ToCss for PseudoClass {
@@ -232,6 +233,17 @@ impl ToCss for PseudoClass {
                 return dest.write_str(")");
             }
             Self::State(name) => return write!(dest, ":state({})", name.0),
+            Self::ActiveViewTransition => ":active-view-transition",
+            Self::ActiveViewTransitionType(types) => {
+                dest.write_str(":active-view-transition-type(")?;
+                for (index, name) in types.iter().enumerate() {
+                    if index > 0 {
+                        dest.write_str(", ")?;
+                    }
+                    cssparser::serialize_identifier(name, dest)?;
+                }
+                return dest.write_str(")");
+            }
             Self::HostContext(list) => {
                 dest.write_str(":-sn-host-context(")?;
                 list.to_css(dest)?;
@@ -271,7 +283,78 @@ pub enum PseudoElement {
     ScrollButton(ButtonArg),
     ScrollMarker,
     Column,
+    Transition(Part, u32),
     Unrendered(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Root,
+    Group,
+    ImagePair,
+    Old,
+    New,
+}
+
+impl Part {
+    pub const ALL: [Self; 5] = [
+        Self::Root,
+        Self::Group,
+        Self::ImagePair,
+        Self::Old,
+        Self::New,
+    ];
+
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Root => "::view-transition",
+            Self::Group => "::view-transition-group",
+            Self::ImagePair => "::view-transition-image-pair",
+            Self::Old => "::view-transition-old",
+            Self::New => "::view-transition-new",
+        }
+    }
+
+    pub fn of_tag(tag: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|part| part.tag() == tag)
+    }
+}
+
+pub const ANY_TRANSITION: u32 = u32::MAX;
+
+type TransitionArg = (Option<std::rc::Rc<str>>, Vec<std::rc::Rc<str>>);
+
+thread_local! {
+    static TRANSITION_ARGS: std::cell::RefCell<Vec<TransitionArg>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn transition_arg(index: u32) -> TransitionArg {
+    TRANSITION_ARGS.with_borrow(|args| args.get(index as usize).cloned().unwrap_or_default())
+}
+
+fn intern_transition_arg(arg: TransitionArg) -> u32 {
+    TRANSITION_ARGS.with_borrow_mut(|args| {
+        let index = args
+            .iter()
+            .position(|known| *known == arg)
+            .unwrap_or_else(|| {
+                args.push(arg);
+                args.len() - 1
+            });
+        u32::try_from(index).unwrap_or(u32::MAX)
+    })
+}
+
+pub fn transition_matches(arg: u32, name: &str, classes: &[String]) -> bool {
+    if arg == ANY_TRANSITION {
+        return true;
+    }
+    let (wanted, wanted_classes) = transition_arg(arg);
+    wanted.is_none_or(|wanted| &*wanted == name)
+        && wanted_classes
+            .iter()
+            .all(|class| classes.iter().any(|known| known == &**class))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -326,6 +409,7 @@ pub enum Generated {
     Marker,
     Column,
     ColumnMarker,
+    Transition(Part, u16),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,6 +461,24 @@ impl ToCss for PseudoElement {
             Self::ScrollButton(arg) => return write!(dest, "::scroll-button({})", arg.name()),
             Self::ScrollMarker => "::scroll-marker",
             Self::Column => "::column",
+            Self::Transition(part, arg) => {
+                dest.write_str(part.tag())?;
+                if *arg == ANY_TRANSITION {
+                    return Ok(());
+                }
+                let (name, classes) = transition_arg(*arg);
+                dest.write_str("(")?;
+                match &name {
+                    Some(name) => cssparser::serialize_identifier(name, dest)?,
+                    None if classes.is_empty() => dest.write_str("*")?,
+                    None => {}
+                }
+                for class in &classes {
+                    dest.write_str(".")?;
+                    cssparser::serialize_identifier(class, dest)?;
+                }
+                return dest.write_str(")");
+            }
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
@@ -389,6 +491,16 @@ impl selectors::parser::PseudoElement for PseudoElement {
 
     fn parses_as_element_backed(&self) -> bool {
         self.is_virtual()
+    }
+
+    fn specificity_count(&self) -> u32 {
+        match self {
+            Self::Transition(part, arg) if *part != Part::Root => {
+                let (name, classes) = transition_arg(*arg);
+                u32::from(name.is_some() || !classes.is_empty())
+            }
+            _ => 1,
+        }
     }
 }
 
@@ -417,13 +529,18 @@ impl PseudoElement {
     pub fn is_virtual(self) -> bool {
         matches!(
             self,
-            Self::ScrollMarkerGroup | Self::ScrollButton(_) | Self::ScrollMarker | Self::Column
+            Self::ScrollMarkerGroup
+                | Self::ScrollButton(_)
+                | Self::ScrollMarker
+                | Self::Column
+                | Self::Transition(..)
         )
     }
 
     pub fn family(self) -> Self {
         match self {
             Self::ScrollButton(_) => Self::ScrollButton(ButtonArg::All),
+            Self::Transition(part, _) => Self::Transition(part, ANY_TRANSITION),
             other => other,
         }
     }
@@ -541,6 +658,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "target-current" => PseudoClass::TargetCurrent,
             "target-before" => PseudoClass::TargetBefore,
             "target-after" => PseudoClass::TargetAfter,
+            "active-view-transition" => PseudoClass::ActiveViewTransition,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -561,6 +679,13 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         if name.eq_ignore_ascii_case("state") {
             let state = parser.expect_ident()?;
             return Ok(PseudoClass::State(Name(state.to_string())));
+        }
+        if name.eq_ignore_ascii_case("active-view-transition-type") {
+            let types = parser.parse_comma_separated(|input| {
+                let ident = input.expect_ident()?;
+                Ok::<_, ParseError<Self::Error>>(Box::<str>::from(&**ident))
+            })?;
+            return Ok(PseudoClass::ActiveViewTransitionType(types.into()));
         }
         if name.eq_ignore_ascii_case("-sn-host-context") {
             let list = SelectorList::parse(self, parser, ParseRelative::No)?;
@@ -599,6 +724,7 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "scroll-marker-group" => PseudoElement::ScrollMarkerGroup,
             "scroll-marker" => PseudoElement::ScrollMarker,
             "column" => PseudoElement::Column,
+            "view-transition" => PseudoElement::Transition(Part::Root, ANY_TRANSITION),
             other => {
                 if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
                     .iter()
@@ -624,6 +750,35 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         if name.eq_ignore_ascii_case("highlight") {
             let ident = arguments.expect_ident()?;
             return Ok(PseudoElement::Highlight(intern_highlight(ident)));
+        }
+        if let Some(part) = Part::ALL[1..]
+            .iter()
+            .copied()
+            .find(|part| part.tag()[2..].eq_ignore_ascii_case(name))
+        {
+            let star = arguments.try_parse(|input| input.expect_delim('*')).is_ok();
+            let name = if star {
+                None
+            } else {
+                arguments
+                    .try_parse(|input| input.expect_ident_cloned())
+                    .ok()
+                    .map(|ident| std::rc::Rc::<str>::from(&*ident))
+            };
+            let mut classes = Vec::new();
+            while arguments.try_parse(|input| input.expect_delim('.')).is_ok() {
+                let class = arguments.expect_ident()?;
+                classes.push(std::rc::Rc::<str>::from(&**class));
+            }
+            if !star && name.is_none() && classes.is_empty() {
+                return Err(ParseError::custom(
+                    SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+                ));
+            }
+            return Ok(PseudoElement::Transition(
+                part,
+                intern_transition_arg((name, classes)),
+            ));
         }
         if !name.eq_ignore_ascii_case("scroll-button") {
             return Err(ParseError::custom(
@@ -687,6 +842,7 @@ impl<'a> El<'a> {
             PseudoClass::TargetCurrent => state.has(State::TARGET_CURRENT),
             PseudoClass::TargetBefore => state.has(State::TARGET_BEFORE),
             PseudoClass::TargetAfter => state.has(State::TARGET_AFTER),
+            PseudoClass::ActiveViewTransition | PseudoClass::ActiveViewTransitionType(_) => false,
             PseudoClass::Disabled => is_button && state.has(State::DISABLED),
             PseudoClass::Enabled => is_button && !state.has(State::DISABLED),
             _ => false,
@@ -1019,6 +1175,20 @@ impl selectors::Element for El<'_> {
             PseudoClass::TargetCurrent => data.state.has(State::TARGET_CURRENT),
             PseudoClass::TargetBefore => data.state.has(State::TARGET_BEFORE),
             PseudoClass::TargetAfter => data.state.has(State::TARGET_AFTER),
+            PseudoClass::ActiveViewTransition => {
+                self.id == crate::tree::HTML && self.tree.transition.is_active
+            }
+            PseudoClass::ActiveViewTransitionType(types) => {
+                self.id == crate::tree::HTML
+                    && self.tree.transition.is_active
+                    && types.iter().any(|wanted| {
+                        self.tree
+                            .transition
+                            .types
+                            .iter()
+                            .any(|known| **known == **wanted)
+                    })
+            }
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::Lang(range) => self.language().is_some_and(|language| {
                 language.len() >= range.len()
@@ -1040,6 +1210,16 @@ impl selectors::Element for El<'_> {
             (Some(Generated::Group), PseudoElement::ScrollMarkerGroup)
             | (Some(Generated::Marker | Generated::ColumnMarker), PseudoElement::ScrollMarker)
             | (Some(Generated::Column), PseudoElement::Column) => true,
+            (Some(Generated::Transition(part, index)), PseudoElement::Transition(wanted, arg)) => {
+                part == *wanted
+                    && (part == Part::Root
+                        || self
+                            .tree
+                            .transition
+                            .names
+                            .get(usize::from(index))
+                            .is_some_and(|(name, classes)| transition_matches(*arg, name, classes)))
+            }
             (Some(Generated::Button(mask)), PseudoElement::ScrollButton(arg)) => {
                 mask & arg.bit() != 0
             }

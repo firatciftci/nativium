@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 16:48:19 -0500
+Subject: [PATCH] Throw V8's RangeError when the host refuses to resize its
+ buffer
+
+When the host of a resizable ArrayBuffer over its own memory refuses a new length (a WebAssembly memory takes only whole pages, and never shrinks), ArrayBuffer.prototype.resize now throws V8's RangeError, ArrayBuffer.prototype.resize: Invalid length parameter, the message it throws for a length past maxByteLength.
+---
+ lib/VM/JSArrayBuffer.cpp                       | 3 ++-
+ test/hermes/external-resizable-array-buffer.js | 4 ++--
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index ee182e9f..780ccc5c 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -513,7 +513,8 @@ ExecutionStatus JSArrayBuffer::resize(
+     auto block = std::static_pointer_cast<ExternalResizableDataBlock>(
+         getExternalDataContext(runtime, self));
+     if (!block->resize(newSize))
+-      return runtime.raiseRangeError("Array buffer allocation failed");
++      return runtime.raiseRangeError(
++          "ArrayBuffer.prototype.resize: Invalid length parameter");
+     return ExecutionStatus::RETURNED;
+   }
+   size_type oldSize = self->size_;
+diff --git a/test/hermes/external-resizable-array-buffer.js b/test/hermes/external-resizable-array-buffer.js
+index 267e4ada..71439a1c 100644
+--- a/test/hermes/external-resizable-array-buffer.js
++++ b/test/hermes/external-resizable-array-buffer.js
+@@ -40,8 +40,8 @@
+       print(e.name + ": " + e.message);
+     }
+   }
+-  // CHECK-NEXT: RangeError: Array buffer allocation failed
+-  // CHECK-NEXT: RangeError: {{.+}}
++  // CHECK-NEXT: RangeError: ArrayBuffer.prototype.resize: Invalid length parameter
++  // CHECK-NEXT: RangeError: ArrayBuffer.prototype.resize: Invalid length parameter
+   print(buffer.byteLength);
+   // CHECK-NEXT: 32
+ 

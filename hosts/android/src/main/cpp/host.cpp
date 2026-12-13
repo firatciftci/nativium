@@ -972,7 +972,7 @@ class BlockingFetch {
 std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
-  platform->units = {{"webgpu", "libnativium_gpu.so"}};
+  platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
   platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](nativium::LogLevel level, const std::string& message) {
@@ -1039,6 +1039,7 @@ struct Host {
   jmethodID overlay;
   jmethodID reader;
   jmethodID printPaper;
+  jmethodID snapshot;
   jmethodID printPages;
   jmethodID dateFormats;
   jmethodID intlData;
@@ -1076,6 +1077,7 @@ struct Host {
   std::unordered_map<uint32_t, Node> model;
   std::vector<uint32_t> roots;
   std::unordered_set<uint32_t> shown;
+  uint32_t transitionRoot = NONE;
   uint32_t focusedId = NONE;
   std::unordered_set<uint32_t> pinned;
   std::unordered_set<uint32_t> reorder;
@@ -1163,6 +1165,7 @@ struct Host {
     if (node->realized) removed.push_back(static_cast<int32_t>(id));
     if (node->requested) cancels.push_back(static_cast<int32_t>(id));
     if (focusedId == id) focusedId = NONE;
+    if (transitionRoot == id) transitionRoot = NONE;
     if (gone.count(node->data.parent) == 0) detachChild(node->data.parent, id);
     model.erase(id);
   }
@@ -1178,8 +1181,9 @@ struct Host {
       if (node.requested) cancels.push_back(static_cast<int32_t>(source.id));
       node.requested = false;
       node.image = std::move(image);
-      if (!node.image.empty()) images.push_back(source.id);
+      if (!node.image.empty() && node.image.rfind("nativium-snapshot:", 0) != 0) images.push_back(source.id);
     }
+    if (source.parent == NONE && copy(source.tag) == "::view-transition") transitionRoot = source.id;
     node.data = source;
     node.data.tag = node.data.text = node.data.font.family = node.data.font.features = node.data.image =
         node.data.placeholder_font.family = node.data.placeholder_font.features = SnStr{nullptr, 0};
@@ -1398,7 +1402,7 @@ struct Host {
       Node& root = model[id];
       if (id == 0) {
         visit(root, 0, 0, printing ? everywhere : enter, printing ? everywhere : keep);
-      } else if (shown.count(id) > 0) {
+      } else if (shown.count(id) > 0 || id == transitionRoot) {
         visit(root, 0, 0, everywhere, everywhere);
       } else if (root.realized) {
         unrealize(root, true);
@@ -1547,6 +1551,7 @@ struct Host {
       out[93] = node.text_orientation;
       put(i * SLOTS, item.text);
       put(i * SLOTS + 3, item.image);
+      if (node.id == transitionRoot) put(i * SLOTS + 2, "::view-transition");
       put(i * SLOTS + 4, item.features);
       if (node.control != 0) put(i * SLOTS + 5, item.placeholderFamily);
       if (item.text.empty() && node.control == 0) continue;
@@ -1998,6 +2003,14 @@ struct Host {
       for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
       return jsi::Value(rt, out);
     }));
+    bridge.setProperty(rt, "snapshot", hostFunction("snapshot", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+      JNIEnv* e = env();
+      jstring text = javaString(e, args[0].asString(rt).utf16(rt));
+      e->CallVoidMethod(owner, snapshot, text);
+      e->DeleteLocalRef(text);
+      check(rt, e);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "beginPrint", hostFunction("beginPrint", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
       auto paper = static_cast<jfloatArray>(e->CallObjectMethod(owner, printPaper));
@@ -2243,6 +2256,7 @@ struct Host {
     nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so", units);
     nativium::installTracks(rt, bridge, units);
     nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
+    nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);
@@ -2701,6 +2715,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
   host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
+  host->snapshot = env->GetMethodID(type, "snapshot", "(Ljava/lang/String;)V");
   host->printPages = env->GetMethodID(type, "printPages", "([F[I)V");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
   host->intlData = env->GetMethodID(type, "intlData",

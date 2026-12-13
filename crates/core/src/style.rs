@@ -716,6 +716,8 @@ pub struct ComputedStyle {
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
+    pub view_transition_name: Rc<str>,
+    pub view_transition_class: Rc<str>,
     pub contain: u8,
     pub contain_intrinsic: [container::Intrinsic; 2],
     pub content_visibility: u8,
@@ -1143,6 +1145,8 @@ impl ComputedStyle {
             decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
+            view_transition_name: Rc::from(""),
+            view_transition_class: Rc::from(""),
             contain: 0,
             contain_intrinsic: [container::Intrinsic::default(); 2],
             content_visibility: container::VISIBLE,
@@ -3010,6 +3014,12 @@ impl ComputedStyle {
             "text-decoration-inset" => self.text_decoration_inset = from.text_decoration_inset,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
+            "view-transition-name" => {
+                self.view_transition_name = from.view_transition_name.clone();
+            }
+            "view-transition-class" => {
+                self.view_transition_class = from.view_transition_class.clone();
+            }
             "contain" => self.contain = from.contain,
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
@@ -4046,6 +4056,33 @@ impl ComputedStyle {
                 };
                 true
             }
+            "view-transition-name" => {
+                if value.eq_ignore_ascii_case("none") {
+                    self.view_transition_name = Rc::from("");
+                    return true;
+                }
+                if !is_ident(value) {
+                    return false;
+                }
+                self.view_transition_name = Rc::from(value);
+                true
+            }
+            "view-transition-class" => {
+                if value.eq_ignore_ascii_case("none") {
+                    self.view_transition_class = Rc::from("");
+                    return true;
+                }
+                let names: Vec<&str> = value.split_whitespace().collect();
+                if names.is_empty()
+                    || !names
+                        .iter()
+                        .all(|name| is_ident(name) && !name.eq_ignore_ascii_case("none"))
+                {
+                    return false;
+                }
+                self.view_transition_class = Rc::from(names.join(" ").as_str());
+                true
+            }
             "container-name" => {
                 let names: Vec<&str> = value.split_whitespace().collect();
                 if value == "none" {
@@ -4297,6 +4334,10 @@ impl ComputedStyle {
                 _ => "normal",
             }
             .to_owned(),
+            "view-transition-name" if self.view_transition_name.is_empty() => "none".to_owned(),
+            "view-transition-name" => self.view_transition_name.to_string(),
+            "view-transition-class" if self.view_transition_class.is_empty() => "none".to_owned(),
+            "view-transition-class" => self.view_transition_class.to_string(),
             "container-name" => {
                 if self.container_name.is_empty() {
                     "none".to_owned()
@@ -6049,6 +6090,18 @@ impl Styler {
         self.measured.take();
     }
 
+    pub fn set_agent_sheet(&mut self, id: u32, css: Option<&str>) {
+        self.entries.retain(|entry| entry.id != id);
+        match css {
+            Some(css) => self.insert(id, css, Origin::Agent, None),
+            None => {
+                self.parsed.retain(|_, sheet| Rc::strong_count(sheet) > 1);
+                self.rank_entries();
+            }
+        }
+        self.measured.take();
+    }
+
     pub fn remove_sheet(&mut self, id: u32) {
         self.remove_entry(id);
         self.measured.take();
@@ -6908,6 +6961,30 @@ impl Styler {
         initial: &ComputedStyle,
         env: &Env,
     ) -> Option<ComputedStyle> {
+        self.compute_virtual_with(
+            lookup,
+            id,
+            pseudo,
+            virt,
+            parent,
+            initial,
+            env,
+            &HashMap::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_virtual_with(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        pseudo: PseudoElement,
+        virt: crate::select::Virtual,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+        overrides: &HashMap<String, String>,
+    ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), Some(virt), false, &mut matched);
         if matched.is_empty() {
@@ -6935,7 +7012,7 @@ impl Styler {
             parent,
             initial,
             env,
-            &HashMap::default(),
+            overrides,
         );
         Some(style)
     }

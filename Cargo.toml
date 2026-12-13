@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node"]
+members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node", "crates/wasm"]
 exclude = ["vendor/taffy"]
 
 [workspace.package]

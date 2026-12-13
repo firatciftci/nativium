@@ -7,7 +7,7 @@ let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/
   ? ["libEGL", "libGLESv2"]
   : []
 
-let units = ["NativiumGPU", "NativiumWebRTC"].filter {
+let optional = ["NativiumGPU", "NativiumWasm", "NativiumWebRTC"].filter {
   FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
 }
 
@@ -18,7 +18,7 @@ let package = Package(
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
-  ] + units.map { .library(name: $0, targets: [$0]) },
+  ] + optional.map { .library(name: $0, targets: [$0]) },
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
   ],
@@ -46,6 +46,6 @@ let package = Package(
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("CoreLocation")]
     ),
-  ] + (angle + units).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
+  ] + (angle + optional).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
   cxxLanguageStandard: .cxx20
 )

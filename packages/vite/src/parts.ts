@@ -18,6 +18,7 @@ const PART_NAMES = [
   "subtle",
   "timing",
   "urlpattern",
+  "wasm",
   "webgl",
   "webgpu",
   "webrtc",

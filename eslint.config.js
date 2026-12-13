@@ -264,6 +264,7 @@ export default antfu(
       "packages/core/test/fixtures/reflection-probes.ts",
       "packages/core/test/fixtures/url-probes.ts",
       "packages/core/test/fixtures/webrtc-probes.ts",
+      "packages/core/test/fixtures/wasm-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",

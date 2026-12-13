@@ -18,7 +18,7 @@ Transitions, keyframes, scroll-driven animations, and `element.animate()` all ru
 
 Because the core plays them, a running animation needs no JavaScript.
 
-`document.startViewTransition()` also runs on a phone, but only the change itself happens. Nativium doesn't animate view transitions yet.
+`document.startViewTransition()` animates as well. The core captures every element that has a `view-transition-name`, builds the `::view-transition` pseudo-elements over the page, and plays the default cross-fade and any animations that your CSS gives those pseudo-elements, with the same timing as in Chrome. If you start a transition on an element with `element.startViewTransition()`, the change applies without animating.
 
 ## Entering and leaving
 

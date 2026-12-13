@@ -93,6 +93,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal val overlays = Overlays(this)
+  internal val transitions = Transitions(context, this)
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -205,6 +206,11 @@ public class NativiumView @JvmOverloads public constructor(
     isFocusableInTouchMode = true
     defaultFocusHighlightEnabled = false
     addView(viewport)
+    addView(transitions.layer)
+    viewTreeObserver.addOnPreDrawListener {
+      transitions.refresh()
+      true
+    }
     addView(editor)
     addView(selection)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
@@ -445,6 +451,10 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun nodeView(id: Int): NodeView? = views[id]
 
+  internal val viewportView: View get() = viewport
+
+  internal fun snapshot(request: String) = transitions.request(request)
+
   private val nativeViews = HashMap<Int, View>()
 
   internal fun embed(id: Int) {
@@ -575,6 +585,7 @@ public class NativiumView @JvmOverloads public constructor(
           parentView != null -> parentView.container
           parentId != NodeView.NONE -> null
           id == 0 -> viewport.content
+          strings[record * NodeView.SLOTS + 2] == TRANSITION_ROOT -> transitions.layer
           else -> overlays.pane(id)
         } ?: continue
       val text = strings[record * NodeView.SLOTS]
@@ -1094,7 +1105,7 @@ public class NativiumView @JvmOverloads public constructor(
     val width = MeasureSpec.getSize(widthMeasureSpec)
     val height = MeasureSpec.getSize(heightMeasureSpec)
     setMeasuredDimension(width, height)
-    for (child in listOf(viewport, editor, selection)) {
+    for (child in listOf(viewport, transitions.layer, editor, selection)) {
       child.measure(
         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
@@ -1104,6 +1115,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
+    transitions.layer.layout(0, 0, r - l, b - t)
     selection.layout(0, 0, r - l, b - t)
     editor.layout(0, 0, r - l, b - t)
   }
