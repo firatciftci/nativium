@@ -83,6 +83,7 @@ function publish(): void {
       isModal: modals.has(element),
       isPopover: popovers.has(element),
       isFullscreen: fullscreens.has(element),
+      anchor: invokers.get(element) ?? null,
     })),
   );
 }

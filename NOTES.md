@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: CSS anchor positioning
+
+- `anchor-name`, `anchor-scope`, `position-anchor`, `position-area`, `position-try` (fallbacks, `@position-try` rules, flip tactics, and `position-try-order`), `position-visibility`, `anchor()`, `anchor-size()`, and `anchor-center` follow Blink's out-of-flow layout. The core resolves anchors in a hook of the vendored Taffy (`layout_oof_child`), which lays out each anchored box after its anchors, in tree order and top-layer order.
+- An anchor's rect is its border box relative to the containing block's padding box. A transformed anchor uses its bounding box, rounded out to 1/64 px, as Blink does. Position-area cells and `anchor-center` turn into insets on the containing block, so that Taffy's default overflow alignment applies as it does in Blink.
+- The chosen option sets the computed values of `position-area`, `position-anchor`, the insets, and the margins, the same values Chromium reports. Auto margins compute to zero when `position-area` or `anchor-center` applies.
+- Scrolling follows Blink's snapshot model. An anchored box moves with the scroll containers between its default anchor and its containing block, without a new layout. The core lays it out again only if the chosen option overflows or the box leaves the range where it fits. When the containing block scrolls, the fit check uses Blink's scrollable containing block, which reaches the content bounds in the directions that scroll.
+- A popover's invoker or `source` element is its implicit anchor, which the renderer passes along with the top-layer list. `position-visibility` hides a box when an overflow clip hides its default anchor, and with `no-overflow` it also hides a box when no option fits.
+- The `AnchorPositioning`, `AnchorFallbacks`, `AnchorPopover`, and `AnchorScroll` oracle fixtures compare rects, computed values, and hit tests with Chromium, including after scrolling. Device-paint probe 27 checks the painted result on both platforms.
+
 ### 2026-12-13: dynamic import() in Hermes
 
 - Hermes parsed `import()` but refused to compile it, so a release bundle that kept one failed in hermesc. Patch `0034` compiles it to a `dynamicImport` builtin. That builtin finds the source URL of the calling script (or its debug filename) and calls a builtin in the internal bytecode, which follows EvaluateImportCall. It converts the specifier to a string and checks the options and import attributes with V8's messages (`The second argument to import() must be an object`, `The 'with' option must be an object`, and `Import attribute value must be a string`). Then it calls the host's callback with the specifier, the attributes, the referrer, and the realm's global object. The promise that `import()` returns rejects on an error and otherwise resolves to the callback's result. Without a callback, `import()` rejects with Chromium's `Failed to fetch dynamically imported module` TypeError.
