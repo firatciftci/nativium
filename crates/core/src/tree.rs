@@ -465,6 +465,14 @@ pub struct Tree {
     shadows: u32,
     frames: Vec<NodeId>,
     namespaces: Vec<String>,
+    pub transition: Transition,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Transition {
+    pub is_active: bool,
+    pub types: Vec<String>,
+    pub names: Vec<(String, Vec<String>)>,
 }
 
 impl Default for Tree {
@@ -484,6 +492,7 @@ impl Tree {
             shadows: 0,
             frames: Vec::new(),
             namespaces: Vec::new(),
+            transition: Transition::default(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));

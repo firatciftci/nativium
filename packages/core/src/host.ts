@@ -211,6 +211,7 @@ export type Host = Backend & {
   permissions?: PermissionControls;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
+  snapshot?: (request: string) => void;
   text?: (request: string) => string;
   animationEvents?: () => void;
   frameEnd?: () => void;

@@ -494,11 +494,16 @@ export function getComputedStyle(
       ? "::before"
       : lowered.startsWith("::scroll-button(")
         ? lowered.replaceAll(" ", "")
-        : GENERATED_PSEUDOS.find(
-            (candidate) =>
-              lowered === candidate ||
-              (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-          );
+        : lowered.startsWith("::view-transition")
+          ? (pseudo ?? "")
+              .replaceAll(" ", "")
+              .replace(/^::[\w-]+/u, (head) => head.toLowerCase())
+          : GENERATED_PSEUDOS.find(
+              (candidate) =>
+                lowered === candidate ||
+                (LEGACY_PSEUDOS.has(candidate) &&
+                  lowered === candidate.slice(1)),
+            );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);

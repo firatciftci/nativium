@@ -54,6 +54,7 @@ NS_SWIFT_UI_ACTOR
 - (void)engineDidApply;
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
+- (void)engineSnapshot:(NSString *)request NS_SWIFT_NAME(engineSnapshot(_:));
 - (void)engineBeginPrint;
 - (void)engineEndPrint;
 - (NSString *)engineReader;

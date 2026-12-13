@@ -296,7 +296,9 @@ impl Core {
         let clips = node.id != BODY
             && node.id != HTML
             && (container::clips(style) || style.overflow_y != Overflow::Visible);
+        let captured = self.transition_hides(node.id);
         let grouped = clips
+            || captured
             || style.opacity < 1.0
             || !paint.filters.is_empty()
             || !paint.backdrop.is_empty()
@@ -306,6 +308,7 @@ impl Core {
             && !grouped
             && !matches!(style.display, Display::Inline | Display::None);
         let stacking = node.id == HTML
+            || captured
             || z.is_some()
             || self
                 .tree()
@@ -371,6 +374,9 @@ impl Core {
             return None;
         }
         let tree = self.tree();
+        if self.is_transition_root(node.node) {
+            return Some(i32::MAX);
+        }
         let is_backdrop = is_pseudo(node.node)
             && tree
                 .element(node.node)
@@ -380,7 +386,7 @@ impl Core {
         }
         let rank = self.top_layer_rank(tree.originating(node.node))?;
         let above = 2 * (self.top_layer_len() - 1 - rank) + usize::from(is_backdrop);
-        Some(i32::MAX - i32::try_from(above).unwrap_or(i32::MAX))
+        Some(i32::MAX - 1 - i32::try_from(above).unwrap_or(i32::MAX - 1))
     }
 
     pub fn paint_order(&self, node: &RenderNode) -> i32 {
@@ -877,7 +883,9 @@ impl Core {
         let mut host_offsets = Vec::with_capacity(length);
         for at in 0..length {
             let anchor = anchors[at];
-            host_parents.push(if proxies[at] > 0 {
+            host_parents.push(if self.is_transition_root(self.render[start + at].id) {
+                None
+            } else if proxies[at] > 0 {
                 clips[at]
             } else {
                 parents[at]
