@@ -250,6 +250,7 @@ export type Host = Backend & {
     before: (context: unknown, realm: object | null) => void,
     after: () => void,
   ) => boolean;
+  setIsHTMLDDA?: (object: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;

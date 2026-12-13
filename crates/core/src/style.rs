@@ -529,7 +529,7 @@ pub enum TextTransform {
 pub struct Placeholder {
     pub color: Rgba,
     pub font_size: f32,
-    pub font_weight: u16,
+    pub font_weight: f32,
     pub italic: bool,
     pub font_family: Rc<str>,
     pub letter_spacing: f32,
@@ -616,7 +616,7 @@ pub struct ComputedStyle {
     pub background_color: ColorValue,
     pub color: Rgba,
     pub font_size: f32,
-    pub font_weight: u16,
+    pub font_weight: f32,
     pub italic: bool,
     pub oblique: Option<Option<f32>>,
     pub font_family: Rc<str>,
@@ -1043,7 +1043,7 @@ impl ComputedStyle {
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
             color: Rgba::BLACK,
             font_size: env.medium(),
-            font_weight: 400,
+            font_weight: 400.0,
             italic: false,
             oblique: None,
             font_family: Rc::from(""),
@@ -2296,13 +2296,36 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
             );
             let caps = out.len() - 1;
+            let mut tokens: Vec<String> = Vec::with_capacity(parts.len());
+            for part in &parts {
+                match tokens.last_mut() {
+                    Some(last) if part.starts_with('/') || last.ends_with('/') => {
+                        last.push_str(part);
+                    }
+                    _ => tokens.push((*part).to_owned()),
+                }
+            }
             let mut index = 0;
-            while index < parts.len() {
-                let part = parts[index];
+            while index < tokens.len() {
+                let part = tokens[index].as_str();
                 match part {
-                    "italic" | "oblique" => out[0].1 = part.to_owned(),
+                    "italic" => out[0].1 = part.to_owned(),
+                    "oblique" => {
+                        out[0].1 = match tokens.get(index + 1) {
+                            Some(angle) if paint::angle(angle).is_some() => {
+                                index += 1;
+                                format!("oblique {angle}")
+                            }
+                            _ => part.to_owned(),
+                        };
+                    }
                     "bold" | "bolder" | "lighter" => out[1].1 = part.to_owned(),
-                    _ if part.parse::<u16>().is_ok() => out[1].1 = part.to_owned(),
+                    _ if part
+                        .parse::<f32>()
+                        .is_ok_and(|weight| (1.0..=1000.0).contains(&weight)) =>
+                    {
+                        out[1].1 = part.to_owned();
+                    }
                     _ if crate::font::STRETCHES.iter().any(|(name, _)| *name == part) => {
                         out[3].1 = part.to_owned();
                     }
@@ -2312,17 +2335,20 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 }
                 index += 1;
             }
-            if let Some(size) = parts.get(index) {
-                let (size, line) = size.split_once('/').unwrap_or((size, ""));
-                out.push(("font-size".to_owned(), size.to_owned()));
-                if !line.is_empty() {
-                    out[2].1 = line.to_owned();
-                }
-                let family = parts[index + 1..].join(" ");
-                if !family.is_empty() {
-                    out.push(("font-family".to_owned(), family));
-                }
+            let family = tokens.get(index + 1..).unwrap_or_default().join(" ");
+            let Some(size) = tokens.get(index).filter(|_| !family.is_empty()) else {
+                return Vec::new();
+            };
+            let (size, line) = match values::split_top_level(size, '/')[..] {
+                [size] => (size, None),
+                [size, line] if !line.is_empty() => (size, Some(line)),
+                _ => return Vec::new(),
+            };
+            out.push(("font-size".to_owned(), size.to_owned()));
+            if let Some(line) = line {
+                out[2].1 = line.to_owned();
             }
+            out.push(("font-family".to_owned(), family));
             out
         }
         _ => vec![(name.to_owned(), value.to_owned())],
@@ -3411,19 +3437,19 @@ impl ComputedStyle {
             }
             "font-weight" => {
                 let weight = match value {
-                    "normal" => Some(400),
-                    "bold" => Some(700),
+                    "normal" => Some(400.0),
+                    "bold" => Some(700.0),
                     "bolder" => Some(match parent.font_weight {
-                        0..350 => 400,
-                        350..550 => 700,
-                        _ => 900,
+                        weight if weight < 350.0 => 400.0,
+                        weight if weight < 550.0 => 700.0,
+                        _ => 900.0,
                     }),
                     "lighter" => Some(match parent.font_weight {
-                        0..550 => 100,
-                        550..750 => 400,
-                        _ => 700,
+                        weight if weight < 550.0 => 100.0,
+                        weight if weight < 750.0 => 400.0,
+                        _ => 700.0,
                     }),
-                    _ => values::number(value, units).map(|n| n.clamp(1.0, 1000.0) as u16),
+                    _ => values::number(value, units).map(|n| n.clamp(1.0, 1000.0)),
                 };
                 weight.map(|v| self.font_weight = v).is_some()
             }
@@ -6913,6 +6939,9 @@ impl Styler {
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "color-scheme") {
             apply(&mut style, "color-scheme", value, &units);
             style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
+        }
+        if is_root && style.dark {
+            style.color = values::system_color("canvastext", true).unwrap_or(style.color);
         }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "math-depth") {
             apply(&mut style, "math-depth", value, &units);

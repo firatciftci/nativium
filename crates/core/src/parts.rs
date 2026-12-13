@@ -776,7 +776,7 @@ fn frame_at(elapsed: f64) -> u32 {
     ((elapsed.max(0.0) / PROGRESS_FRAME).floor() as u64 % u64::from(PROGRESS_FRAMES)) as u32
 }
 
-pub fn size(widget: Widget, style: &ComputedStyle, node: &mut taffy::Style) {
+pub fn size(widget: Widget, node: &mut taffy::Style) {
     match widget {
         Widget::Range => {
             node.display = taffy::Display::Flex;
@@ -784,14 +784,6 @@ pub fn size(widget: Widget, style: &ComputedStyle, node: &mut taffy::Style) {
             node.justify_content = taffy::JustifyContent::CENTER;
             node.align_items = taffy::AlignItems::STRETCH;
             node.direction = taffy::Direction::Ltr;
-            if style.width.is_none() {
-                let edges = if style.box_sizing == taffy::BoxSizing::BorderBox {
-                    edges(style, 1) + edges(style, 3)
-                } else {
-                    0.0
-                };
-                node.size.width = taffy::Dimension::length(TRACK_LENGTH + edges);
-            }
         }
         Widget::Color => {
             node.display = taffy::Display::Flex;

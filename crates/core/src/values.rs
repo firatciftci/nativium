@@ -1119,32 +1119,40 @@ fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {
     })
 }
 
-fn system_color(name: &str, dark: bool) -> Option<Rgba> {
+pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
     let name = name.to_ascii_lowercase();
+    let name = match name.as_str() {
+        "activecaption" | "appworkspace" | "background" | "inactivecaption" | "infobackground"
+        | "menu" | "scrollbar" | "window" => "canvas",
+        "captiontext" | "infotext" | "menutext" | "windowtext" => "canvastext",
+        "buttonhighlight" | "buttonshadow" | "threedface" => "buttonface",
+        "activeborder" | "inactiveborder" | "threeddarkshadow" | "threedhighlight"
+        | "threedlightshadow" | "threedshadow" | "windowframe" => "buttonborder",
+        "inactivecaptiontext" => "graytext",
+        other => other,
+    };
     if dark {
-        let dark = match name.as_str() {
+        let dark = match name {
             "canvas" => Some(Rgba::rgb8(18, 18, 18)),
             "field" => Some(Rgba::rgb8(59, 59, 59)),
-            "canvastext" | "fieldtext" | "buttontext" | "highlighttext" | "selecteditemtext"
-            | "marktext" => Some(Rgba::rgb8(255, 255, 255)),
-            "buttonface" | "buttonborder" | "threedface" => Some(Rgba::rgb8(107, 107, 107)),
-            "graytext" => Some(Rgba::rgb8(128, 128, 128)),
+            "canvastext" | "fieldtext" | "buttontext" | "buttonborder" => {
+                Some(Rgba::rgb8(255, 255, 255))
+            }
+            "buttonface" => Some(Rgba::rgb8(107, 107, 107)),
             "linktext" => Some(Rgba::rgb8(158, 158, 255)),
             "visitedtext" => Some(Rgba::rgb8(208, 173, 240)),
-            "activetext" => Some(Rgba::rgb8(255, 158, 158)),
-            "accentcolor" => Some(Rgba::rgb8(153, 200, 255)),
-            "accentcolortext" => Some(Rgba::rgb8(0, 0, 0)),
+            "selecteditem" => Some(Rgba::rgb8(153, 200, 255)),
+            "selecteditemtext" => Some(Rgba::rgb8(59, 59, 59)),
             _ => None,
         };
         if dark.is_some() {
             return dark;
         }
     }
-    Some(match name.as_str() {
+    Some(match name {
         "canvas" | "field" => Rgba::rgb8(255, 255, 255),
-        "canvastext" | "fieldtext" | "buttontext" => Rgba::rgb8(0, 0, 0),
-        "buttonface" | "threedface" => Rgba::rgb8(239, 239, 239),
-        "buttonborder" => Rgba::rgb8(0, 0, 0),
+        "canvastext" | "fieldtext" | "buttontext" | "buttonborder" => Rgba::rgb8(0, 0, 0),
+        "buttonface" => Rgba::rgb8(239, 239, 239),
         "graytext" => Rgba::rgb8(128, 128, 128),
         "linktext" => Rgba::rgb8(0, 0, 238),
         "visitedtext" => Rgba::rgb8(85, 26, 139),
@@ -1153,12 +1161,14 @@ fn system_color(name: &str, dark: bool) -> Option<Rgba> {
             a: 0.6,
             ..Rgba::rgb8(128, 188, 254)
         },
-        "highlighttext" | "selecteditemtext" => Rgba::rgb8(0, 0, 0),
-        "selecteditem" => Rgba::rgb8(179, 215, 255),
+        "highlighttext" | "selecteditemtext" | "marktext" => Rgba::rgb8(0, 0, 0),
+        "selecteditem" => Rgba {
+            a: 0.4,
+            ..Rgba::rgb8(51, 181, 229)
+        },
         "accentcolor" => Rgba::rgb8(0, 117, 255),
         "accentcolortext" => Rgba::rgb8(255, 255, 255),
         "mark" => Rgba::rgb8(255, 255, 0),
-        "marktext" => Rgba::rgb8(0, 0, 0),
         _ => return None,
     })
 }

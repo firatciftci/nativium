@@ -119,15 +119,17 @@ it("gives each side of a frame's messages the other side's window as their sourc
       "setTimeout(() => parent.postMessage(['later'], '*'));",
       "});",
       "parent.postMessage('ready', '*');",
+      "(async () => { await null; await new Promise((resolve) => setTimeout(resolve)); parent.postMessage(['after await'], '*'); })();",
+      "Promise.resolve().then(() => parent.postMessage(['then'], '*'));",
       "</script>",
     ].join("");
     const received: Array<unknown> = [];
     const done = new Promise((resolve) => {
       addEventListener("message", function listen(event) {
         received.push([event.data, event.source === frame.contentWindow]);
-        if (received.length === 1)
+        if (event.data === "ready")
           frame.contentWindow?.postMessage("ping", "*");
-        else if (received.length === 3) {
+        else if (received.length === 5) {
           removeEventListener("message", listen);
           resolve(null);
         }
@@ -286,6 +288,42 @@ it("gives each frame document its own Selection", async () => {
       blank.contentDocument?.getSelection() === empty,
     ];
     blank.remove();
+    return result;
+  });
+});
+
+it("gives the frame realm's built-ins the runtime's fixes", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc =
+      '<!doctype html><button id=b onclick="return  1 +\n 2">b</button>';
+    await new Promise((resolve) => {
+      frame.addEventListener("load", resolve, { once: true });
+      document.body.append(frame);
+    });
+    const view = frame.contentWindow as (Window & typeof globalThis) | null;
+    const button = frame.contentDocument?.getElementById("b");
+    if (view == null || button == null) return "missing";
+    const toString: unknown = Reflect.get(view.Function.prototype, "toString");
+    const result: Array<unknown> = [
+      String(button.onclick),
+      view.eval("String(document.getElementById('b').onclick)"),
+      String(toString),
+      Object.getPrototypeOf(toString) === view.Function.prototype,
+      toString === Reflect.get(Function.prototype, "toString"),
+      String(view.Function),
+      view.Function.length,
+      view.eval(
+        "(() => { try { Function('a b'); return 'none'; } catch (error) { return error.constructor === SyntaxError; } })()",
+      ),
+      view.eval(
+        "Object.getPrototypeOf(Object.getPrototypeOf(function* () {}).constructor) === Function",
+      ),
+      view.eval(
+        "Function('return 1')() + Function.prototype.constructor.length",
+      ),
+    ];
+    frame.remove();
     return result;
   });
 });

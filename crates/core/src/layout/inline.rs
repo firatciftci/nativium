@@ -469,6 +469,17 @@ fn reorder(levels: &[u8]) -> Vec<usize> {
 }
 
 impl Inline {
+    pub(super) fn collapse_empty(&mut self, top: f32) {
+        if !self.lines.is_empty() {
+            return;
+        }
+        for fragment in &mut self.fragments {
+            fragment.y = top;
+            fragment.height = 0.0;
+        }
+        self.changed = true;
+    }
+
     pub(super) fn shift(&mut self, dy: f32) {
         for fragment in &mut self.fragments {
             fragment.y += dy;
@@ -1309,7 +1320,7 @@ fn source_of(
     out.into()
 }
 
-fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
+pub(super) fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
     match style.line_height {
         LineHeight::Number(number) => {
             let scale = crate::device::scale();

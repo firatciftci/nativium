@@ -1043,6 +1043,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.multicol.is_container() != b.multicol.is_container()
         || a.skipped != b.skipped
         || a.svg.writing_mode != b.svg.writing_mode
+        || a.order != b.order
 }
 
 pub struct Layout<'a> {
@@ -1320,7 +1321,10 @@ impl<'a> Layout<'a> {
             self.size_labeled(id, input, style, &mut node_style);
         }
         if let Some(widget) = element.and_then(crate::parts::Widget::of) {
-            crate::parts::size(widget, style, &mut node_style);
+            crate::parts::size(widget, &mut node_style);
+        }
+        if element.is_some_and(|element| self.fits_content(id, element, style)) {
+            node_style.size.width = Dimension::fit_content();
         }
         if element.is_some_and(crate::capability::is_capability) {
             node_style.display = TaffyDisplay::Flex;
@@ -1998,8 +2002,12 @@ impl<'a> Layout<'a> {
             return None;
         }
         node.children.iter().find_map(|&child| {
-            let position = self.state.boxes[child].style.position;
-            if matches!(position, TaffyPosition::Absolute | TaffyPosition::Fixed) {
+            let style = &self.state.boxes[child].style;
+            if matches!(
+                style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) || style.float != taffy::Float::None
+            {
                 return None;
             }
             let top = self.state.boxes[child].layout.location.y;
@@ -2030,7 +2038,13 @@ impl<'a> Layout<'a> {
         self.state.boxes[b].first = output.baselines.first;
     }
 
-    fn place_marker(&mut self, b: usize, marker: usize, outer: Size<f32>, basis: f32) -> f32 {
+    fn place_marker(
+        &mut self,
+        b: usize,
+        marker: usize,
+        outer: Size<f32>,
+        basis: f32,
+    ) -> (f32, f32) {
         let inputs = LayoutInput {
             known_dimensions: Size::NONE,
             known_dimensions_are_definite: Size {
@@ -2051,10 +2065,10 @@ impl<'a> Layout<'a> {
         let size = output.size;
         let marker_baseline = self.state.boxes[marker].first.unwrap_or(size.height);
         let Some(element) = self.state.boxes[marker].element else {
-            return 0.0;
+            return (0.0, 0.0);
         };
         let Some(style) = self.style(element) else {
-            return 0.0;
+            return (0.0, 0.0);
         };
         let start = match style.generated.symbol() {
             Some(symbol) => {
@@ -2075,9 +2089,41 @@ impl<'a> Layout<'a> {
         } else {
             border[3] + padding[3] + start
         };
-        let y = self
-            .first_baseline(b)
-            .map_or(content_top, |baseline| baseline - marker_baseline);
+        let bottom = border[2] + padding[2];
+        let first = self.first_baseline(b);
+        let (y, floor) = match first {
+            Some(baseline) => (baseline - marker_baseline, 0.0),
+            None if self.has_block_children(b) => (0.0, size.height),
+            None => {
+                let (above, below) = self.strut(b);
+                let top = above.max(marker_baseline);
+                let line = top + below.max(size.height - marker_baseline);
+                if let Some(inline) = self.state.boxes[b].inline.as_mut() {
+                    inline.shift(top);
+                }
+                (
+                    content_top + top - marker_baseline,
+                    content_top + line + bottom,
+                )
+            }
+        };
+        let shift = if first.is_some() {
+            content_top - y
+        } else {
+            0.0
+        };
+        let floor = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+            .and_then(|style| {
+                let max = style.max_height.filter(|max| max.pct == 0.0)?.px;
+                Some(if style.box_sizing == taffy::BoxSizing::BorderBox {
+                    max
+                } else {
+                    max + content_top + bottom
+                })
+            })
+            .map_or(floor, |max| floor.min(max));
         let node = &mut self.state.boxes[marker];
         node.layout.location = Point { x, y };
         node.layout.size = size;
@@ -2085,7 +2131,34 @@ impl<'a> Layout<'a> {
         if !hoisted.contains(&marker) {
             hoisted.push(marker);
         }
-        content_top - y
+        (shift, floor)
+    }
+
+    fn has_block_children(&self, b: usize) -> bool {
+        let node = &self.state.boxes[b];
+        node.content == Content::Flow
+            && node.children.iter().any(|&child| {
+                let style = &self.state.boxes[child].style;
+                !matches!(
+                    style.position,
+                    TaffyPosition::Absolute | TaffyPosition::Fixed
+                ) && style.float == taffy::Float::None
+            })
+    }
+
+    fn strut(&mut self, b: usize) -> (f32, f32) {
+        let Some(style) = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+        else {
+            return (0.0, 0.0);
+        };
+        let font = self.state.fonts.id(style, self.measurer);
+        let metrics = self.state.fonts.metrics(font);
+        let line_height = inline::line_height(style, metrics.line_height);
+        let above = metrics.ascent
+            + crate::device::floor((line_height - metrics.ascent - metrics.descent) / 2.0);
+        (above, line_height - above)
     }
 
     fn rendered(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
@@ -2617,6 +2690,70 @@ impl<'a> Layout<'a> {
         output
     }
 
+    fn fits_content(
+        &self,
+        id: NodeId,
+        element: &crate::tree::Element,
+        style: &ComputedStyle,
+    ) -> bool {
+        let is_control = !element.svg
+            && match element.tag.as_str() {
+                "button" | "select" => true,
+                "input" => Control::of(self.tree, id).is_none(),
+                _ => false,
+            };
+        if !is_control
+            || style.width.is_some()
+            || style.content_size[0].is_some()
+            || style.display.is_inline_level()
+            || is_out_of_flow(style)
+            || style.float != crate::style::Float::None
+        {
+            return false;
+        }
+        let mut parent = self.tree.node(id).parent;
+        while let Some(at) = parent {
+            match self.style(at).map(|style| style.display) {
+                Some(Display::Contents) => parent = self.tree.node(at).parent,
+                Some(display) => {
+                    return !matches!(
+                        display,
+                        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                    );
+                }
+                None => return true,
+            }
+        }
+        true
+    }
+
+    fn track_width(&self, b: usize, inputs: LayoutInput) -> LayoutInput {
+        if inputs.known_dimensions.width.is_some() {
+            return inputs;
+        }
+        let Some(id) = self.state.boxes[b].element else {
+            return inputs;
+        };
+        let is_range = self.tree.element(id).and_then(crate::parts::Widget::of)
+            == Some(crate::parts::Widget::Range);
+        let Some(style) = self
+            .style(id)
+            .filter(|style| is_range && style.width.is_none() && style.content_size[0].is_none())
+        else {
+            return inputs;
+        };
+        let (padding, border) = edges(style, inputs.parent_size.width.unwrap_or(0.0));
+        LayoutInput {
+            known_dimensions: Size {
+                width: Some(
+                    crate::parts::TRACK_LENGTH + padding[1] + padding[3] + border[1] + border[3],
+                ),
+                ..inputs.known_dimensions
+            },
+            ..inputs
+        }
+    }
+
     fn size_select(
         &mut self,
         id: NodeId,
@@ -2631,9 +2768,6 @@ impl<'a> Layout<'a> {
                 0.0
             }
         };
-        if style.width.is_none() && !style.display.is_inline_level() {
-            node.size.width = Dimension::fit_content();
-        }
         if menu {
             node.display = TaffyDisplay::Flex;
             if style.min_height.is_none() {
@@ -3004,6 +3138,7 @@ impl<'a> Layout<'a> {
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         self.resolve_child_limits(b, &inputs);
+        let inputs = self.track_width(b, inputs);
         let inputs = self.shrink_to_fit(b, inputs);
         let inputs = self.resolve_own_height_limits(b, inputs);
         self.algorithm_inner(b, inputs, block)
@@ -3181,9 +3316,12 @@ impl<'a> Layout<'a> {
             if let Some(marker) = marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
                 tree.state.boxes[b].first = output.baselines.first;
-                let shift = tree.place_marker(b, marker, output.size, basis);
-                if shift > 0.0 && tree.state.boxes[b].style.size.height.is_auto() {
-                    output.size.height += shift;
+                let (shift, floor) = tree.place_marker(b, marker, output.size, basis);
+                if tree.state.boxes[b].style.size.height.is_auto() {
+                    output.size.height = (output.size.height + shift.max(0.0)).max(floor);
+                }
+                if floor > 0.0 {
+                    output.margins_can_collapse_through = false;
                 }
             }
             if inputs.run_mode != RunMode::PerformLayout {
@@ -3213,10 +3351,28 @@ impl<'a> Layout<'a> {
             tree.state.boxes[b].first = output.baselines.first;
             if let Some(marker) = tree.state.boxes[b].marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
-                let shift = tree.place_marker(b, marker, output.size, basis);
+                let (shift, floor) = tree.place_marker(b, marker, output.size, basis);
                 if shift > 0.0 {
                     tree.shift_content(b, shift, &mut output);
                     tree.place_marker(b, marker, output.size, basis);
+                }
+                if floor > output.size.height && tree.state.boxes[b].style.size.height.is_auto() {
+                    output.size.height = floor;
+                }
+                if floor > 0.0 {
+                    output.margins_can_collapse_through = false;
+                }
+            } else if tree.state.boxes[b].inline.is_some() {
+                let top = tree.state.boxes[b]
+                    .element
+                    .and_then(|element| tree.style(element))
+                    .map_or(0.0, |style| {
+                        let (padding, border) =
+                            edges(style, inputs.parent_size.width.unwrap_or(0.0));
+                        padding[0] + border[0]
+                    });
+                if let Some(inline) = tree.state.boxes[b].inline.as_mut() {
+                    inline.collapse_empty(top);
                 }
             }
             tree.adopt(b);
