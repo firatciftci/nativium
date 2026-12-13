@@ -476,6 +476,7 @@ These properties are not supported:
 
 | Property            | Values                                     | Not supported |
 | ------------------- | ------------------------------------------ | ------------- |
+| `page`              | `<custom-ident>`, `auto`                   |               |
 | `page-break-after`  | `always`, `auto`, `avoid`, `left`, `right` |               |
 | `page-break-before` | `always`, `auto`, `avoid`, `left`, `right` |               |
 | `page-break-inside` | `auto`, `avoid`                            |               |
@@ -858,10 +859,9 @@ These properties are not supported:
 
 These are left out on purpose, because iOS and Android have no equivalent:
 
-| Feature                     | Why                                                                                                 | On iOS and Android                                                           |
-| --------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `page`                      | Applies only to print. It names a page type for paged media, which iOS and Android apps don't have. |                                                                              |
-| `window-drag`, `app-region` | Only installed desktop web apps can drag their window.                                              | The core parses it with no effect, as a Chromium tab does.                   |
-| `scrollbar-color`           | iOS scroll indicators take only a light or dark style.                                              | The color maps to the indicator style on iOS and tints the thumb on Android. |
+| Feature                     | Why                                                    | On iOS and Android                                                           |
+| --------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `window-drag`, `app-region` | Only installed desktop web apps can drag their window. | The core parses it with no effect, as a Chromium tab does.                   |
+| `scrollbar-color`           | iOS scroll indicators take only a light or dark style. | The color maps to the indicator style on iOS and tints the thumb on Android. |
 
 <!-- end generated -->

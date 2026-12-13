@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::css::{Declaration, PageRule, PageSelector};
 use crate::generated::{Content, Item};
 use crate::style::{ComputedStyle, TextAlign, VerticalAlign};
@@ -30,26 +32,31 @@ impl Paper {
     pub const DEFAULT_MARGIN: f32 = 10.0 * MM;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PageBox {
     pub size: [f32; 2],
     pub margins: [f32; 4],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Pages {
-    pub first: PageBox,
-    pub odd: PageBox,
-    pub even: PageBox,
+    pub named: Vec<(Option<Rc<str>>, [PageBox; 3])>,
 }
 
 impl Pages {
-    pub fn at(&self, index: usize) -> PageBox {
-        match index {
-            0 => self.first,
-            _ if index % 2 == 1 => self.odd,
-            _ => self.even,
-        }
+    pub fn at(&self, index: usize, name: Option<&str>) -> PageBox {
+        let slot = match index {
+            0 => 0,
+            _ if index % 2 == 1 => 1,
+            _ => 2,
+        };
+        let boxes = self
+            .named
+            .iter()
+            .find(|(known, _)| known.as_deref() == name)
+            .or_else(|| self.named.first())
+            .map_or([PageBox::default(); 3], |(_, boxes)| *boxes);
+        boxes[slot]
     }
 }
 
@@ -62,15 +69,19 @@ impl PageBox {
     }
 }
 
-pub struct Context {
+pub struct Context<'a> {
     pub index: usize,
     pub rtl: bool,
+    pub name: Option<&'a str>,
 }
 
-impl Context {
+impl Context<'_> {
     fn matches(&self, selector: &PageSelector) -> bool {
         let right = self.index.is_multiple_of(2) != self.rtl;
-        selector.name.is_none()
+        selector
+            .name
+            .as_deref()
+            .is_none_or(|name| Some(name) == self.name)
             && (!selector.first || self.index == 0)
             && (!selector.left || !right)
             && (!selector.right || right)

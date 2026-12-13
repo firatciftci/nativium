@@ -1,8 +1,4 @@
 {
-  "property:page": {
-    "class": "PRINT",
-    "reason": "Applies only to print. It names a page type for paged media, which iOS and Android apps don't have."
-  },
   "property:window-drag": {
     "class": "PLATFORM",
     "reason": "Only installed desktop web apps can drag their window.",

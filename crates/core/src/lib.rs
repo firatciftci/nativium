@@ -4770,7 +4770,7 @@ impl Core {
         }
     }
 
-    pub fn begin_print(&mut self, paper: page::Paper, scope: Option<NodeId>) -> page::Pages {
+    pub fn begin_print(&mut self, paper: page::Paper, scope: Option<NodeId>) {
         let scope = scope.filter(|&root| self.tree.is_frame_root(root));
         let screen = *self.screen.get_or_insert(self.env);
         let [width, height] = page::PageBox {
@@ -4791,20 +4791,37 @@ impl Core {
         let (em, rtl) = html
             .and_then(|html| self.style(html))
             .map_or((16.0, false), |style| (style.font_size, style.rtl));
-        let at = |index: usize| {
-            self.styler
-                .page_box(&env, &page::Context { index, rtl }, paper, em, scope)
-        };
-        let pages = page::Pages {
-            first: at(0),
-            odd: at(1),
-            even: at(2),
-        };
-        [env.width, env.height] = pages.first.content();
+        let mut names: Vec<Option<Rc<str>>> = vec![None];
+        for (rule, _) in self.styler.page_rules(&env, scope) {
+            for name in rule
+                .selectors
+                .iter()
+                .filter_map(|selector| selector.name.as_deref())
+            {
+                if !names.iter().any(|known| known.as_deref() == Some(name)) {
+                    names.push(Some(Rc::from(name)));
+                }
+            }
+        }
+        let named = names
+            .into_iter()
+            .map(|name| {
+                let boxes = [0, 1, 2].map(|index| {
+                    let context = page::Context {
+                        index,
+                        rtl,
+                        name: name.as_deref(),
+                    };
+                    self.styler.page_box(&env, &context, paper, em, scope)
+                });
+                (name, boxes)
+            })
+            .collect();
+        let pages = page::Pages { named };
+        [env.width, env.height] = pages.at(0, None).content();
         self.layout.pages = Some(pages);
         self.layout.page_scope = scope.and_then(|root| self.tree.host_of(root));
         self.restyle_for_print(scope, env);
-        pages
     }
 
     fn restyle_for_print(&mut self, scope: Option<NodeId>, env: Env) {
@@ -4854,13 +4871,13 @@ impl Core {
     }
 
     pub fn page_geometry(&self) -> Vec<[f32; 7]> {
-        let Some(pages) = self.layout.pages else {
+        let Some(pages) = &self.layout.pages else {
             return Vec::new();
         };
         let mut top = 0.0;
         (0..self.layout.page_count)
             .map(|index| {
-                let page = pages.at(index);
+                let page = pages.at(index, self.layout.page_name(index));
                 let [mt, mr, mb, ml] = page.margins;
                 let entry = [top, page.size[0], page.size[1], mt, mr, mb, ml];
                 top += page.size[1];
@@ -4897,6 +4914,7 @@ impl Core {
             let context = page::Context {
                 index,
                 rtl: root.rtl,
+                name: self.layout.page_name(index),
             };
             let boxes = self
                 .styler
@@ -4923,6 +4941,7 @@ impl Core {
             self.layout.page_scope = None;
             self.layout.page_box = None;
             self.layout.page_count = 0;
+            self.layout.page_names.clear();
             if let Some(host) = self
                 .print_scope
                 .take()

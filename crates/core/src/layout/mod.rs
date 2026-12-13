@@ -817,6 +817,7 @@ pub struct LayoutState {
     pub page_scope: Option<NodeId>,
     pub page_box: Option<usize>,
     pub page_count: usize,
+    pub page_names: Vec<Option<Rc<str>>>,
     paging: bool,
 }
 
@@ -892,6 +893,10 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn page_name(&self, index: usize) -> Option<&str> {
+        self.page_names.get(index).and_then(|name| name.as_deref())
+    }
+
     pub fn page_repeats(&self) -> Vec<NodeId> {
         let Some(root) = self.page_box.filter(|_| self.pages.is_some()) else {
             return Vec::new();
@@ -1747,8 +1752,8 @@ impl<'a> Layout<'a> {
             self.apply_quirks(root, known);
         }
         self.state.boxes[viewport].hoisted.clear();
-        let [width, height] = match self.state.pages {
-            Some(pages) if self.is_paged(viewport) => pages.first.content(),
+        let [width, height] = match &self.state.pages {
+            Some(pages) if self.is_paged(viewport) => pages.at(0, None).content(),
             _ => [known.width, known.height],
         };
         taffy::compute_root_layout(

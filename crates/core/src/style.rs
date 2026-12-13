@@ -1600,7 +1600,7 @@ pub(crate) fn logical(name: &str) -> Option<String> {
     )
 }
 
-fn is_ident(value: &str) -> bool {
+pub(crate) fn is_ident(value: &str) -> bool {
     Parser::new(value)
         .parse_entirely(|input| {
             input
@@ -6335,7 +6335,7 @@ impl Styler {
             .collect()
     }
 
-    fn page_rules<'a>(
+    pub fn page_rules<'a>(
         &'a self,
         env: &'a Env,
         scope: Option<NodeId>,

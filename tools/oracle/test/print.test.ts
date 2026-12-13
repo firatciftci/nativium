@@ -270,6 +270,16 @@ const SCENARIOS: Record<
     "<div>A</div><div>B</div><div>C</div>",
     { width: 384, height: 400, margin: 0 },
   ],
+  namedPages: [
+    '@page { margin: 20px } @page tall { size: 384px 600px; margin-top: 60px; @top-center { content: "TALL " counter(page) } } @page short { size: 384px 200px } @page short:first { margin-top: 5px } .t { page: tall } .s { page: short } div { height: 150px } section div { height: 40px }',
+    "<div>A</div><div class=t>B</div><section class=t><div>C</div></section><section><div class=s>D</div><div class=s>E</div><div>F</div></section><div class=s>G</div><div>H</div>",
+    { width: 384, height: 400, margin: 0 },
+  ],
+  namedFirst: [
+    '@page { margin: 20px } @page cover { margin-top: 100px; @bottom-center { content: "COVER" } } .c { page: cover; break-after: page } p { margin: 0 }',
+    "<p class=c>A</p><p>B</p><p style='page: cover'>C</p>",
+    { width: 384, height: 400, margin: 0 },
+  ],
   positioned: [
     "@page { margin: 15px } .abs { position: absolute; top: 500px; left: 30px } .fix { position: fixed; top: 10px; right: 10px }",
     "<div class=abs>ABS</div><div class=fix>FIX</div><div style='height: 900px'>A</div>",

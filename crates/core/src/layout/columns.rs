@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use taffy::style::{AvailableSpace, BoxSizing, Display as TaffyDisplay, Position as TaffyPosition};
 use taffy::{
     LayoutInput, LayoutOutput, MaybeResolve, OofCandidates, OofPositioningArea, Point,
@@ -226,6 +228,8 @@ impl Point_ {
 
 #[derive(Default)]
 struct Flow {
+    used: Option<Rc<str>>,
+    names: Vec<(f32, Option<Rc<str>>)>,
     points: Vec<Point_>,
     clones: Vec<(f32, f32, f32, f32)>,
     slices: Vec<(f32, f32, bool)>,
@@ -311,10 +315,10 @@ struct Fill {
 }
 
 fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
-    fill_pages(flow, &|_| height, strict)
+    fill_pages(flow, &|_, _| height, strict)
 }
 
-fn fill_pages(flow: &Flow, height: &dyn Fn(usize) -> f32, strict: bool) -> Fill {
+fn fill_pages(flow: &Flow, height: &dyn Fn(usize, f32) -> f32, strict: bool) -> Fill {
     let mut columns = Vec::new();
     let mut leads = Vec::new();
     let mut lanes: Vec<(usize, usize, f32)> = Vec::new();
@@ -329,7 +333,7 @@ fn fill_pages(flow: &Flow, height: &dyn Fn(usize) -> f32, strict: bool) -> Fill 
     };
     loop {
         leads.push(lead);
-        let room = height(leads.len() - 1) - lead;
+        let room = height(leads.len() - 1, start) - lead;
         let limit = start + room + EPSILON;
         let pending = flow
             .points
@@ -632,8 +636,15 @@ impl Layout<'_> {
             )
         };
         let pages = self.state.paging;
-        let mut previous: Option<(f32, Break)> = None;
+        let mut previous: Option<(f32, Break, Option<Rc<str>>)> = None;
         for row in rows {
+            let (start_page, end_page) = match (row.first(), row.last()) {
+                (Some(&first), Some(&last)) if pages => (
+                    self.edge_page(first, flow.used.clone(), false),
+                    self.edge_page(last, flow.used.clone(), true),
+                ),
+                _ => (None, None),
+            };
             let first = &self.state.boxes[row[0]].layout;
             let mut row_top = top + first.location.y;
             let mut margin = first.margin.top;
@@ -652,14 +663,19 @@ impl Layout<'_> {
                 after = stronger(after, child_after, pages);
             }
             match previous {
-                Some((end, previous_after)) => {
-                    let forced = previous_after.forces(pages) || before.forces(pages);
+                Some((end, previous_after, previous_page)) => {
+                    let renamed = previous_page != start_page;
+                    let forced = previous_after.forces(pages) || before.forces(pages) || renamed;
+                    let pos = if forced {
+                        end.max(row_top - margin)
+                    } else {
+                        row_top
+                    };
+                    if renamed {
+                        flow.names.push((pos, start_page));
+                    }
                     flow.points.push(Point_ {
-                        pos: if forced {
-                            end.max(row_top - margin)
-                        } else {
-                            row_top
-                        },
+                        pos,
                         end,
                         forced,
                         avoid: avoid || previous_after.avoids(pages) || before.avoids(pages),
@@ -687,7 +703,7 @@ impl Layout<'_> {
             } else {
                 self.gather_parallel(b, &row, top, avoid, flow);
             }
-            previous = Some((row_bottom, after));
+            previous = Some((row_bottom, after, end_page));
         }
     }
 
@@ -696,7 +712,10 @@ impl Layout<'_> {
             .iter()
             .map(|&child| {
                 let layout = self.state.boxes[child].layout;
-                let mut lane = Flow::default();
+                let mut lane = Flow {
+                    used: flow.used.clone(),
+                    ..Flow::default()
+                };
                 self.gather_child(child, top, avoid, &mut lane);
                 lane.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
                 flow.tallest = flow.tallest.max(lane.tallest);
@@ -831,6 +850,11 @@ impl Layout<'_> {
                     tail: 0.0,
                 });
             }
+        } else if self.state.paging {
+            let parent = flow.used.clone();
+            flow.used = self.page_name(child, parent.clone());
+            self.gather(child, child_top, avoid || inside, flow);
+            flow.used = parent;
         } else {
             self.gather(child, child_top, avoid || inside, flow);
         }
@@ -940,8 +964,45 @@ impl Layout<'_> {
         .oof_candidates
     }
 
+    fn page_name(&self, b: usize, inherited: Option<Rc<str>>) -> Option<Rc<str>> {
+        self.box_style(b)
+            .and_then(|style| style.multicol.page.clone())
+            .or(inherited)
+    }
+
+    fn edge_page(&self, b: usize, inherited: Option<Rc<str>>, last: bool) -> Option<Rc<str>> {
+        let used = self.page_name(b, inherited);
+        let node = &self.state.boxes[b];
+        if node.inline.is_some() || self.state.page_box != Some(b) && self.is_monolithic(b) {
+            return used;
+        }
+        let in_flow = |child: &&usize| {
+            let style = &self.state.boxes[**child].style;
+            !matches!(
+                style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) && style.float == taffy::Float::None
+        };
+        let child = if last {
+            node.children.iter().rfind(in_flow)
+        } else {
+            node.children.iter().find(in_flow)
+        };
+        match child {
+            Some(&child) => self.edge_page(child, used, last),
+            None => used,
+        }
+    }
+
     fn flow(&self, b: usize, members: &[usize], content_top: f32) -> Flow {
-        let mut flow = Flow::default();
+        let mut flow = Flow {
+            used: if self.state.paging {
+                self.page_name(b, None)
+            } else {
+                None
+            },
+            ..Flow::default()
+        };
         self.gather(b, -content_top, false, &mut flow);
         flow.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
         for point in &mut flow.points {
@@ -968,26 +1029,40 @@ impl Layout<'_> {
     }
 
     pub(super) fn compute_pages(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
-        let Some(pages) = self.state.pages else {
+        let Some(pages) = self.state.pages.clone() else {
             return taffy::compute_block_layout(self, taffy::NodeId::from(b), inputs, None);
         };
-        let [width, height] = pages.first.content();
         self.state.page_box = Some(b);
+        let first = self.edge_page(b, None, false);
+        let [width, height] = pages.at(0, first.as_deref()).content();
         self.state.fragmented = true;
         let children = self.state.boxes[b].children.clone();
         let found = self.lay_out_flow(b, children.clone(), width, &inputs);
         let mut columns = Columns::default();
-        let filled = loop {
+        let (filled, mut names) = loop {
             self.state.paging = true;
-            let flow = self.flow(b, &children, 0.0);
+            let mut flow = self.flow(b, &children, 0.0);
             self.state.paging = false;
-            let filled = fill_pages(&flow, &|index| pages.at(index).content()[1], false);
+            flow.names.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let name_at = |start: f32| {
+                flow.names
+                    .iter()
+                    .rfind(|(pos, _)| *pos <= start + EPSILON)
+                    .map_or_else(|| first.clone(), |(_, name)| name.clone())
+            };
+            let filled = fill_pages(
+                &flow,
+                &|index, start| pages.at(index, name_at(start).as_deref()).content()[1],
+                false,
+            );
             if self.unalign_broken_cells(&flow, &filled.columns) {
                 continue;
             }
             self.grow_tracks(&flow, &filled.columns);
+            let names: Vec<Option<Rc<str>>> =
+                filled.columns.iter().map(|span| name_at(span[0])).collect();
             columns.clones = flow.clones;
-            break filled;
+            break (filled, names);
         };
         columns.lanes = filled.lanes;
         let spans = if filled.columns.is_empty() {
@@ -996,8 +1071,11 @@ impl Layout<'_> {
             filled.columns
         };
         let mut top = 0.0;
+        if names.is_empty() {
+            names.push(first.clone());
+        }
         for (index, span) in spans.iter().enumerate() {
-            let page = pages.at(index);
+            let page = pages.at(index, names.get(index).and_then(|name| name.as_deref()));
             let [_, height] = page.content();
             columns.segments.push(Segment {
                 start: span[0],
@@ -1015,9 +1093,10 @@ impl Layout<'_> {
         columns.items.push((children.clone(), 0, count));
         self.state.boxes[b].children = children;
         self.state.page_count = count;
+        self.state.page_names = names;
         self.state.boxes[b].columns = Some(Box::new(columns));
         let mut output = LayoutOutput::from_outer_size(Size {
-            width: pages.first.size[0],
+            width: pages.at(0, first.as_deref()).size[0],
             height: top,
         });
         output.oof_candidates = found;
