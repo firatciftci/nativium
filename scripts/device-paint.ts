@@ -48,7 +48,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > .list { order: 0; margin: 0; list-style: disc outside; font: 16px/20px sans-serif; }
 .list li { background: rgb(40 40 40); margin-bottom: 2px; }
 .list li::marker { color: transparent; }
-.list .dark { color-scheme: dark; background: Canvas; border-top: 4px solid ButtonBorder; }
+.list .dark { color-scheme: dark; background: Canvas; border-top: 4px solid CanvasText; }
 </style>
 <div class="g">
 <div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
