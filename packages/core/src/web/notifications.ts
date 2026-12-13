@@ -29,13 +29,13 @@ function store(): HostStorage | null {
   return nativeHost()?.cache ?? null;
 }
 
-function encode(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let text = "";
   for (const byte of bytes) text += String.fromCodePoint(byte);
   return btoa(text);
 }
 
-function decode(text: string): Uint8Array<ArrayBuffer> {
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
   for (const [index, char] of [...binary].entries())
@@ -66,7 +66,7 @@ function persist(): void {
 
 function recordOf(stored: Stored): NotificationRecord {
   const { key: _key, data, ...rest } = stored;
-  return { ...rest, data: decode(data) };
+  return { ...rest, data: fromBase64(data) };
 }
 
 function fromState(value: string): NotificationPermission {
@@ -109,7 +109,7 @@ export async function showNotification(
   const key = record.tag === "" ? id : `${scope}#${record.tag}`;
   const all = records();
   for (const [other, stored] of all) if (stored.key === key) all.delete(other);
-  all.set(id, { ...record, id, scope, key, data: encode(record.data) });
+  all.set(id, { ...record, id, scope, key, data: toBase64(record.data) });
   persist();
   await Native.show({
     id,

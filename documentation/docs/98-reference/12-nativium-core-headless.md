@@ -71,6 +71,7 @@ export interface Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly notifications: HeadlessNotifications;
+  readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
@@ -587,6 +588,26 @@ export interface HeadlessNotifications {
   permission;
   click(id: string, action?: string): void;
   dismiss(id: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessPush
+
+`app.push` stands in for the push service in a headless test. When a page subscribes through `pushManager.subscribe()`, the subscription's endpoint starts with `headless:push`. `send(subscription, data)` encrypts `data` for that subscription the way a push server does (RFC 8291, `aes128gcm`), delivers it, and resolves once the service worker's `push` event has finished. Pass the result of `subscription.toJSON()`. If you leave out `data`, the worker's event has `data` set to `null`. `isRegistered` tells you whether the app holds a registration with the push service. Set `isAvailable` to `false` to make `subscribe()` fail the way it does on a device that has no push service linked.
+
+<!-- generated: headless-HeadlessPush -->
+
+```ts
+export interface HeadlessPush {
+  isAvailable;
+  isRegistered;
+  send(
+    subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+    data?: string | Uint8Array,
+  ): Promise<void>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```

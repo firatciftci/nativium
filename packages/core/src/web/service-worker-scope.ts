@@ -1,6 +1,7 @@
 import type { EventTarget } from "./events.ts";
 import type { MessagePort } from "./messaging.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
+import type { PushSubscription, SubscriptionRecord } from "./push-objects.ts";
 import type {
   RegistrationInfo,
   VersionInfo,
@@ -22,6 +23,7 @@ import {
   notificationOf,
   setNotificationBackend,
 } from "./notification-objects.ts";
+import { pushData, PushMessageData } from "./push-objects.ts";
 import { ServiceRealm } from "./service-worker-objects.ts";
 
 export type ClientInfo = {
@@ -408,6 +410,54 @@ function notificationEvents(): Record<
   };
 }
 
+type PushEventInit = EventInit & { data?: unknown };
+
+const pushSlots = slotted<{ data: PushMessageData | null }>();
+
+export class PushEvent extends ExtendableEvent {
+  constructor(type: string, init?: PushEventInit) {
+    if (arguments.length === 0) throw missingArguments("PushEvent", 1, 0);
+    super(type, init);
+    pushSlots.slots.set(this, { data: pushData(init?.data) });
+  }
+
+  get data(): PushMessageData | null {
+    return pushSlots.slot(this).data;
+  }
+}
+idl(PushEvent);
+
+type PushSubscriptionChangeEventInit = EventInit & {
+  newSubscription?: PushSubscription | null;
+  oldSubscription?: PushSubscription | null;
+};
+
+const changeSlots = slotted<{
+  newSubscription: PushSubscription | null;
+  oldSubscription: PushSubscription | null;
+}>();
+
+export class PushSubscriptionChangeEvent extends ExtendableEvent {
+  constructor(type: string, init?: PushSubscriptionChangeEventInit) {
+    if (arguments.length === 0)
+      throw missingArguments("PushSubscriptionChangeEvent", 1, 0);
+    super(type, init);
+    changeSlots.slots.set(this, {
+      newSubscription: init?.newSubscription ?? null,
+      oldSubscription: init?.oldSubscription ?? null,
+    });
+  }
+
+  get newSubscription(): PushSubscription | null {
+    return changeSlots.slot(this).newSubscription;
+  }
+
+  get oldSubscription(): PushSubscription | null {
+    return changeSlots.slot(this).oldSubscription;
+  }
+}
+idl(PushSubscriptionChangeEvent);
+
 const clientSlots = slotted<ClientInfo>();
 
 export class Client {
@@ -607,6 +657,16 @@ export function serviceScope({
       call("getNotifications", target, tag) as Promise<
         Array<NotificationRecord>
       >,
+    push: {
+      subscribe: async (target, options) =>
+        call("pushSubscribe", target, options) as Promise<SubscriptionRecord>,
+      getSubscription: async (target) =>
+        call("pushSubscription", target) as Promise<SubscriptionRecord | null>,
+      unsubscribe: async (target) =>
+        call("pushUnsubscribe", target) as Promise<boolean>,
+      permissionState: async () =>
+        call("pushPermission") as Promise<PermissionState>,
+    },
   });
   const registration = realm.registration(info);
   const serviceWorker = realm.worker(worker);
@@ -705,6 +765,7 @@ export function serviceEvents(): Record<
   return {
     install: () => new InstallEvent("install"),
     activate: () => new ExtendableEvent("activate"),
+    push: (init) => new PushEvent("push", { data: init.data ?? undefined }),
     ...notificationEvents(),
   };
 }
@@ -717,5 +778,8 @@ export const serviceScopeInterfaces = {
   FetchEvent,
   InstallEvent,
   NotificationEvent,
+  PushEvent,
+  PushMessageData,
+  PushSubscriptionChangeEvent,
   WindowClient,
 };

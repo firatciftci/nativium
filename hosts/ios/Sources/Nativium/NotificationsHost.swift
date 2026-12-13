@@ -61,7 +61,12 @@ final class NotificationResponses: NSObject, UNUserNotificationCenterDelegate, @
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    let isSilent = notification.request.content.userInfo[Self.silentKey] as? Bool == true
+    let info = notification.request.content.userInfo
+    if notification.request.trigger is UNPushNotificationTrigger, info["nativium"] != nil {
+      PushRegistration.shared.received(info) { _ in }
+      return completionHandler([])
+    }
+    let isSilent = info[Self.silentKey] as? Bool == true
     completionHandler(isSilent ? [.banner, .list] : [.banner, .list, .sound])
   }
 

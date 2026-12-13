@@ -1,4 +1,5 @@
 import type { NotificationRecord } from "./notification-objects.ts";
+import type { PushBackend } from "./push-objects.ts";
 import { transferList } from "./clone.ts";
 import {
   dispatch,
@@ -17,6 +18,12 @@ import {
   Notification,
   notificationOf,
 } from "./notification-objects.ts";
+import {
+  createPushManager,
+  PushManager,
+  PushSubscription,
+  PushSubscriptionOptions,
+} from "./push-objects.ts";
 
 export type WorkerState =
   | "parsed"
@@ -57,6 +64,7 @@ export type ServiceBackend = {
     scope: string,
     tag: string,
   ) => Promise<Array<NotificationRecord>>;
+  push: PushBackend;
 };
 
 const INTERNAL = Symbol("service-worker");
@@ -153,6 +161,7 @@ const registrations = slotted<{
   realm: ServiceRealm;
   info: RegistrationInfo;
   preload: NavigationPreloadManager;
+  push: PushManager;
 }>();
 
 export class ServiceWorkerRegistration extends EventTarget {
@@ -166,6 +175,11 @@ export class ServiceWorkerRegistration extends EventTarget {
       realm,
       info,
       preload: new NavigationPreloadManager(INTERNAL, realm, info.scope),
+      push: createPushManager(
+        info.scope,
+        realm.backend.push,
+        () => registrations.slot(this).info.active != null,
+      ),
     });
   }
 
@@ -186,6 +200,10 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   get navigationPreload(): NavigationPreloadManager {
     return registrations.slot(this).preload;
+  }
+
+  get pushManager(): PushManager {
+    return registrations.slot(this).push;
   }
 
   get scope(): string {
@@ -319,5 +337,8 @@ export function serviceObjects(): Record<string, unknown> {
     ServiceWorkerRegistration,
     NavigationPreloadManager,
     Notification,
+    PushManager,
+    PushSubscription,
+    PushSubscriptionOptions,
   };
 }

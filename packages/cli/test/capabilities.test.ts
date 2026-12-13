@@ -136,6 +136,16 @@ it("links the GPU unit for an app that uses navigator.gpu only in a worker", asy
   expect(app.linked.units.ios).toEqual(["NativiumGPU"]);
 }, 60_000);
 
+it("links push and its Android unit for an app that reads registration.pushManager", async () => {
+  const app = await build("push");
+  expect(app.linked.families).toEqual(["push"]);
+  expect(app.linked.units).toEqual({ ios: [], android: ["push"], modules: [] });
+  const { info, manifest, dependencies } = declarations(app);
+  expect(info).toContain('"UIBackgroundModes":["remote-notification"]');
+  expect(manifest).toContain("android.permission.POST_NOTIFICATIONS");
+  expect(dependencies).not.toContain("NativiumGL");
+}, 60_000);
+
 it("links the Android video decoders only for an app that uses media elements", async () => {
   const app = await build("media");
   expect(app.linked.families).toEqual(["media"]);
