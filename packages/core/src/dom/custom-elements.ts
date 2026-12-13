@@ -1,4 +1,3 @@
-import type { SNNode } from "#renderer";
 import type { ValidityFlag } from "#validity";
 import {
   associate,
@@ -12,13 +11,16 @@ import {
   isMainDocumentNode,
   reacting,
   revalidate,
+  setAriaElements,
   setCustomHooks,
   setCustomStates,
   setDefaultAria,
   setDefined,
   shadowIncluding,
   slots,
+  SNDocument,
   SNElement,
+  SNNode,
 } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl, slotted } from "#web/idl";
@@ -491,6 +493,22 @@ class CustomElementRegistry {
     return promise;
   }
 
+  initialize(root: unknown): void {
+    if (!(root instanceof SNNode) && !(root instanceof SNDocument))
+      throw new TypeError(
+        "Failed to execute 'initialize' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.",
+      );
+    if (
+      root instanceof SNDocument
+        ? root.documentElement !== html
+        : !isMainDocumentNode(root)
+    )
+      throw new DOMException(
+        "Failed to execute 'initialize' on 'CustomElementRegistry': The registry provided is a global registry from another document",
+        "NotSupportedError",
+      );
+  }
+
   upgrade(root: SNNode): void {
     if (!(root instanceof SNElement)) return;
     reacting(() => {
@@ -804,6 +822,104 @@ for (const property of ARIA_PROPERTIES) {
     },
   });
 }
+
+const ARIA_ELEMENT_LISTS: Record<string, string> = {
+  ariaActionsElements: "aria-actions",
+  ariaControlsElements: "aria-controls",
+  ariaDescribedByElements: "aria-describedby",
+  ariaDetailsElements: "aria-details",
+  ariaErrorMessageElements: "aria-errormessage",
+  ariaFlowToElements: "aria-flowto",
+  ariaLabelledByElements: "aria-labelledby",
+};
+
+const internalLists = new WeakMap<
+  ElementInternals,
+  Map<string, ReadonlyArray<SNElement>>
+>();
+
+function listsOf(
+  internals: ElementInternals,
+): Map<string, ReadonlyArray<SNElement>> {
+  let lists = internalLists.get(internals);
+  if (lists == null) {
+    lists = new Map();
+    internalLists.set(internals, lists);
+  }
+  return lists;
+}
+
+function settingError(member: string, message: string): TypeError {
+  return new TypeError(
+    `Failed to set the '${member}' property on 'ElementInternals': ${message}`,
+  );
+}
+
+function setDefaultElements(
+  internals: ElementInternals,
+  attribute: string,
+  targets: ReadonlyArray<SNElement> | null,
+): void {
+  const lists = listsOf(internals);
+  if (targets == null) lists.delete(attribute);
+  else lists.set(attribute, targets);
+  setAriaElements(internalsSlots.slot(internals).element, true, lists);
+}
+
+for (const [property, attribute] of Object.entries(ARIA_ELEMENT_LISTS))
+  Object.defineProperty(ElementInternals.prototype, property, {
+    configurable: true,
+    enumerable: true,
+    get(this: ElementInternals): ReadonlyArray<SNElement> | null {
+      return listsOf(this).get(attribute) ?? null;
+    },
+    set(this: ElementInternals, value: unknown) {
+      if (value == null) {
+        setDefaultElements(this, attribute, null);
+        return;
+      }
+      if (typeof value !== "object")
+        throw settingError(
+          property,
+          "The provided value cannot be converted to a sequence.",
+        );
+      if (typeof Reflect.get(value, Symbol.iterator) !== "function")
+        throw settingError(
+          property,
+          "The object must have a callable @@iterator property.",
+        );
+      const targets: Array<SNElement> = [];
+      for (const item of value as Iterable<unknown>) {
+        if (!(item instanceof SNElement))
+          throw settingError(property, "Failed to convert value to 'Element'.");
+        targets.push(item);
+      }
+      setDefaultElements(this, attribute, Object.freeze(targets));
+    },
+  });
+
+const activeDescendants = new WeakMap<ElementInternals, SNElement>();
+
+Object.defineProperty(
+  ElementInternals.prototype,
+  "ariaActiveDescendantElement",
+  {
+    configurable: true,
+    enumerable: true,
+    get(this: ElementInternals): SNElement | null {
+      return activeDescendants.get(this) ?? null;
+    },
+    set(this: ElementInternals, value: unknown) {
+      if (value == null) activeDescendants.delete(this);
+      else if (value instanceof SNElement) activeDescendants.set(this, value);
+      else
+        throw settingError(
+          "ariaActiveDescendantElement",
+          "Failed to convert value to 'Element'.",
+        );
+    },
+  },
+);
 
 const attached = new WeakSet<SNElement>();
 

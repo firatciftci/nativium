@@ -234,6 +234,7 @@ const OP = {
   createElementNS: 24,
   setIntrinsicSize: 25,
   attachFrame: 26,
+  setAriaElements: 27,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -905,6 +906,27 @@ export function setDefaultAria(
   bridge.emit(
     OP.setDefaultAria,
     slots(element).nodeId,
+    bridge.string(lines.join("\n")),
+  );
+}
+
+export function setAriaElements(
+  element: SNElement,
+  isDefault: boolean,
+  lists: Map<string, Iterable<SNElement>>,
+): void {
+  const lines: Array<string> = [];
+  for (const [name, targets] of lists) {
+    const ids: Array<number> = Array.from(
+      targets,
+      (target) => slots(target).nodeId,
+    );
+    lines.push(`${name}=${ids.join(" ")}`);
+  }
+  bridge.emit(
+    OP.setAriaElements,
+    slots(element).nodeId,
+    isDefault ? 1 : 0,
     bridge.string(lines.join("\n")),
   );
 }
