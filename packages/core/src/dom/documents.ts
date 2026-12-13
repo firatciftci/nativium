@@ -29,6 +29,7 @@ import { DOMException } from "#web/events";
 import type { Interface } from "./interfaces.ts";
 import { documentGlobals } from "./document-members.ts";
 import { elementGlobals } from "./element-members.ts";
+import { highlightGlobals } from "./highlight.ts";
 import {
   defineInterface,
   HTML_NAMESPACE,
@@ -468,6 +469,7 @@ export function methodGlobals(): Record<string, unknown> {
     ...viewTransitionGlobals,
     ...documentGlobals,
     ...rangeGlobals,
+    ...highlightGlobals,
     ...observableGlobals,
     ...elementGlobals,
     ...sanitizerGlobals,
