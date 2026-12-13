@@ -4,7 +4,11 @@ import { workerRuntime } from "@nativium/core/internal/build";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { documentSource } from "#document-markup";
-import { documentHeaders, isCrossOriginIsolated } from "#isolation";
+import {
+  documentHeaders,
+  isCrossOriginIsolated,
+  securityPolicies,
+} from "#isolation";
 import { lowerCss, scoped } from "#plugins";
 import { emitWorkers } from "#workers";
 
@@ -159,6 +163,30 @@ it("declares a document cross-origin isolated from the headers Chromium requires
     api: { nativium: { documentHeaders: () => isolating } },
   };
   expect(isIsolated(config("serve", {}, {}, [integration]))).toBe(true);
+});
+
+it("declares the document's Content Security Policy from the config and integrations", () => {
+  const integration: Plugin = {
+    name: "integration",
+    api: {
+      nativium: {
+        documentHeaders: () => ({
+          "Content-Security-Policy-Report-Only": "connect-src 'self'",
+        }),
+      },
+    },
+  };
+  const resolved = config(
+    "serve",
+    { "Content-Security-Policy": ["script-src 'self'", "img-src 'none'"] },
+    { "Content-Security-Policy": "default-src 'none'" },
+    [integration],
+  );
+  expect(securityPolicies(documentHeaders(resolved))).toEqual([
+    { text: "script-src 'self'", disposition: "enforce" },
+    { text: "img-src 'none'", disposition: "enforce" },
+    { text: "connect-src 'self'", disposition: "report" },
+  ]);
 });
 
 it("keeps a font shorthand before the font longhands that follow it when lowering", () => {

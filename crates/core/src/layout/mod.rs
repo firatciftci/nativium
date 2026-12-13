@@ -802,6 +802,58 @@ pub struct LayoutState {
     fragment_tables: HashMap<NodeId, TablePaint>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
     pub letters: HashMap<NodeId, u32>,
+    pub scroll: Hoist,
+}
+
+#[derive(Default, PartialEq)]
+pub struct Hoist {
+    pub before: HashMap<NodeId, NodeId>,
+    pub after: HashMap<NodeId, Vec<NodeId>>,
+    pub markers: HashMap<NodeId, Vec<NodeId>>,
+    pub parent: HashMap<NodeId, NodeId>,
+}
+
+impl Hoist {
+    pub fn is_empty(&self) -> bool {
+        self.parent.is_empty()
+    }
+
+    pub fn ax_children(&self, tree: &Tree, id: NodeId) -> Vec<NodeId> {
+        if self.is_empty() {
+            return tree.children(id).collect();
+        }
+        let mut out = Vec::new();
+        for child in tree.children(id) {
+            if is_hoisted(tree, child) {
+                continue;
+            }
+            out.extend(self.before.get(&child));
+            let after = self.after.get(&child).map_or(&[][..], Vec::as_slice);
+            let (buttons, group) = match after.last() {
+                Some(&last) if !is_button(tree, last) => (&after[..after.len() - 1], Some(last)),
+                _ => (after, None),
+            };
+            out.extend(buttons);
+            out.push(child);
+            out.extend(group);
+        }
+        out.extend(self.markers.get(&id).into_iter().flatten());
+        out
+    }
+}
+
+fn is_button(tree: &Tree, id: NodeId) -> bool {
+    tree.element(id)
+        .and_then(|element| Pseudo::of_tag(&element.tag))
+        .is_some_and(Pseudo::is_button)
+}
+
+pub fn is_hoisted(tree: &Tree, id: NodeId) -> bool {
+    is_pseudo(id)
+        && tree
+            .element(id)
+            .and_then(|element| Pseudo::of_tag(&element.tag))
+            .is_some_and(Pseudo::is_hoisted)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -913,12 +965,14 @@ impl LayoutState {
         let surfaces = std::mem::take(&mut self.surfaces);
         let remembered = std::mem::take(&mut self.remembered);
         let letters = std::mem::take(&mut self.letters);
+        let scroll = std::mem::take(&mut self.scroll);
         *self = Self {
             stats: self.stats,
             fonts,
             surfaces,
             remembered,
             letters,
+            scroll,
             restructured: true,
             ..Self::default()
         };
@@ -941,6 +995,32 @@ impl LayoutState {
                         .is_some_and(|element| element.tag == Pseudo::Backdrop.tag()))
     }
 
+    pub fn ordered_children(&self, tree: &Tree, id: NodeId) -> Vec<NodeId> {
+        if self.scroll.is_empty() {
+            return tree.children(id).collect();
+        }
+        let mut out = Vec::new();
+        for child in tree.children(id) {
+            if is_hoisted(tree, child) {
+                continue;
+            }
+            out.extend(self.scroll.before.get(&child));
+            out.push(child);
+            out.extend(self.scroll.after.get(&child).into_iter().flatten());
+        }
+        out.extend(self.scroll.markers.get(&id).into_iter().flatten());
+        out
+    }
+
+    pub fn layout_parent(&self, tree: &Tree, id: NodeId) -> Option<NodeId> {
+        if !self.scroll.is_empty()
+            && let Some(&parent) = self.scroll.parent.get(&id)
+        {
+            return Some(parent);
+        }
+        tree.get(id).and_then(|node| node.parent)
+    }
+
     pub fn invalidate(&mut self, tree: &Tree, id: NodeId) {
         if self.root.is_none() {
             return;
@@ -951,7 +1031,7 @@ impl LayoutState {
             if self.box_of(node).is_some() || self.surfaces.contains(&node) {
                 break;
             }
-            current = tree.get(node).and_then(|node| node.parent);
+            current = self.layout_parent(tree, node);
         }
         let Some(root) = current else { return };
         let mut bits = DIRTY;
@@ -966,7 +1046,7 @@ impl LayoutState {
             if self.surfaces.contains(&node) {
                 break;
             }
-            current = tree.get(node).and_then(|node| node.parent);
+            current = self.layout_parent(tree, node);
         }
     }
 
@@ -1002,6 +1082,12 @@ impl LayoutState {
         Some(&self.boxes[self.box_of(id)?].detailed)
     }
 
+    pub fn column_boxes(&self, id: NodeId) -> &[[f32; 4]] {
+        self.box_of(id)
+            .and_then(|b| self.boxes[b].columns.as_deref())
+            .map_or(&[], |columns| &columns.boxes)
+    }
+
     pub fn grown(&self, id: NodeId) -> &[[f32; 2]] {
         self.box_of(id).map_or(&[], |b| &self.boxes[b].grown)
     }
@@ -1026,6 +1112,10 @@ impl LayoutState {
 
     pub fn restructure(&mut self) {
         self.restructured = true;
+    }
+
+    pub fn is_restructured(&self) -> bool {
+        self.restructured
     }
 
     fn vacate(&mut self, index: usize) {
@@ -2223,7 +2313,7 @@ impl<'a> Layout<'a> {
         (above, line_height - above)
     }
 
-    fn rendered(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    fn rendered(&self, id: NodeId) -> Vec<NodeId> {
         let outside = self.outside_marker(id);
         let summary = self
             .tree
@@ -2239,26 +2329,36 @@ impl<'a> Layout<'a> {
         let menu = self.tree.element(id).is_some_and(|element| {
             element.is_menu_list() || crate::capability::is_capability(element)
         });
-        let lifted = if id == HTML {
-            self.state
-                .top_layer
-                .iter()
-                .flat_map(|&open| [self.tree.pseudo(open, Pseudo::Backdrop), Some(open)])
-                .flatten()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        self.tree
-            .children(id)
-            .filter(move |&child| {
-                Some(child) != outside
-                    && (!menu || is_pseudo(child))
-                    && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
-                    && !self.state.is_lifted(self.tree, child)
-                    && !self.tree.is_out_of_context(child)
-            })
-            .chain(lifted)
+        let scroll = &self.state.scroll;
+        let mut out = Vec::new();
+        for child in self.tree.children(id) {
+            if Some(child) == outside
+                || menu && !is_pseudo(child)
+                || summary.is_some_and(|summary| Some(child) != summary && !is_pseudo(child))
+                || self.state.is_lifted(self.tree, child)
+                || self.tree.is_out_of_context(child)
+                || is_hoisted(self.tree, child)
+            {
+                continue;
+            }
+            if scroll.is_empty() {
+                out.push(child);
+                continue;
+            }
+            out.extend(scroll.before.get(&child));
+            out.push(child);
+            out.extend(scroll.after.get(&child).into_iter().flatten());
+        }
+        if let Some(markers) = scroll.markers.get(&id) {
+            out.extend(markers);
+        }
+        if id == HTML {
+            for &open in &self.state.top_layer {
+                out.extend(self.tree.pseudo(open, Pseudo::Backdrop));
+                out.push(open);
+            }
+        }
+        out
     }
 
     fn flatten(&self, id: NodeId, out: &mut Vec<NodeId>) {
@@ -2385,7 +2485,7 @@ impl<'a> Layout<'a> {
             && !(style.multicol.is_container()
                 && matches!(style.display, Display::Block | Display::InlineBlock))
         {
-            let nodes: Vec<NodeId> = self.rendered(id).collect();
+            let nodes = self.rendered(id);
             return Some(self.build_inline(id, &nodes, children));
         }
         self.blocks(id, entries, children, false);
@@ -4129,7 +4229,7 @@ impl<'a> Layout<'a> {
                     if parent == top {
                         break None;
                     }
-                    current = self.tree.node(parent).parent;
+                    current = self.state.layout_parent(self.tree, parent);
                 }
             };
             let (ox, oy) = match parent {
@@ -4442,7 +4542,7 @@ impl<'a> Layout<'a> {
         if top == HTML && self.state.is_lifted(self.tree, node) {
             Some(HTML)
         } else {
-            self.tree.node(node).parent
+            self.state.layout_parent(self.tree, node)
         }
     }
 
@@ -4694,7 +4794,7 @@ impl<'a> Layout<'a> {
                 if parent == top {
                     break;
                 }
-                current = self.tree.node(parent).parent;
+                current = self.state.layout_parent(self.tree, parent);
             }
         }
         let mut order: NodeVec<u32> = NodeVec::new();
@@ -4705,7 +4805,7 @@ impl<'a> Layout<'a> {
             order[id] = next;
             next += 1;
             let start = stack.len();
-            stack.extend(self.tree.children(id));
+            stack.extend(self.state.ordered_children(self.tree, id));
             stack[start..].reverse();
         }
         let mut marks: Vec<(u8, Vec<[f32; 4]>)> = Vec::new();

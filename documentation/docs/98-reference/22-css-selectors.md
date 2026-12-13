@@ -18,21 +18,21 @@ These combinators are supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:state()`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:state()`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes are not supported:
 
-`:active-view-transition`, `:active-view-transition-type()`, `:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:target`, `:target-after`, `:target-before`, `:target-current`, `:visited`, `:volume-locked`
+`:active-view-transition`, `:active-view-transition-type()`, `:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`
 
 ## Pseudo-elements
 
 These pseudo-elements are supported:
 
-`::after`, `::backdrop`, `::before`, `::file-selector-button`, `::first-letter`, `::marker`, `::part()`, `::placeholder`, `::selection`, `::slotted()`, `:after`, `:before`, `:first-letter`
+`::after`, `::backdrop`, `::before`, `::column`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `:after`, `:before`, `:first-letter`
 
 These pseudo-elements are not supported:
 
-`::checkmark`, `::column`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::highlight()`, `::interest-button`, `::picker-icon`, `::picker()`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::search-text`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:first-line`
+`::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:first-line`
 
 ## Left out on purpose
 

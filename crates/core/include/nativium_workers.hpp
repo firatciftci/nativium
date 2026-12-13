@@ -869,6 +869,21 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     if (dda != nullptr && count >= 1 && args[0].isObject()) dda->setIsHTMLDDA(args[0].getObject(rt));
     return jsi::Value::undefined();
   }));
+  if (auto *indices = jsi::castInterface<facebook::hermes::IHermesGlobalIndices>(&rt)) {
+    host.setProperty(rt, "setGlobalIndexHandler", detail::hostFunction(rt, "setGlobalIndexHandler", 2, [indices](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 2 || !args[0].isObject() || !args[1].isObject() || !args[1].getObject(rt).isFunction(rt)) throw jsi::JSError(rt, "setGlobalIndexHandler needs a global object and a function");
+      indices->setGlobalIndexHandler(args[0].getObject(rt), args[1].getObject(rt).getFunction(rt));
+      return jsi::Value::undefined();
+    }));
+    host.setProperty(rt, "setGlobalIndex", detail::hostFunction(rt, "setGlobalIndex", 3, [indices](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 2 || !args[0].isObject() || !args[1].isNumber()) throw jsi::JSError(rt, "setGlobalIndex needs a global object and an index");
+      auto global = args[0].getObject(rt);
+      auto index = static_cast<uint32_t>(args[1].getNumber());
+      if (count >= 3) indices->setGlobalIndex(global, index, args[2]);
+      else indices->setGlobalIndex(global, index, jsi::Value::undefined());
+      return jsi::Value::undefined();
+    }));
+  }
   if (auto *memory = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt)) {
     memory->setAtomicsWake([runtime = runtime_] { sn_ports_wake(runtime); });
     host.setProperty(rt, "shareBuffer", detail::hostFunction(rt, "shareBuffer", 1, [memory](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {

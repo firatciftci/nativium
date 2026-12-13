@@ -190,6 +190,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 
+  fun allowsLoad(directive: String, url: String): Boolean = handle == 0L || nativeAllowsLoad(handle, directive, url)
+
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
 
   fun keyboard(inset: Float) { if (handle != 0L) nativeKeyboard(handle, inset) }
@@ -463,6 +465,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
+
+  private external fun nativeAllowsLoad(handle: Long, directive: String, url: String): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
 
   private external fun nativeKeyboard(handle: Long, inset: Float)

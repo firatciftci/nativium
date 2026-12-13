@@ -438,17 +438,19 @@ These properties are not supported:
 
 ## CSS Overflow
 
-| Property             | Values                                        | Not supported |
-| -------------------- | --------------------------------------------- | ------------- |
-| `-webkit-line-clamp` | `none`                                        |               |
-| `overflow`           | Shorthand for `overflow-x`, `overflow-y`      |               |
-| `overflow-x`         | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
-| `overflow-y`         | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
-| `text-overflow`      | `clip`, `ellipsis`                            | `<string>`    |
+| Property              | Values                                        | Not supported |
+| --------------------- | --------------------------------------------- | ------------- |
+| `-webkit-line-clamp`  | `none`                                        |               |
+| `overflow`            | Shorthand for `overflow-x`, `overflow-y`      |               |
+| `overflow-x`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `scroll-marker-group` | `after`, `before`, `none`                     |               |
+| `scroll-target-group` | `auto`, `none`                                |               |
+| `text-overflow`       | `clip`, `ellipsis`                            | `<string>`    |
 
 These properties are not supported:
 
-`overflow-block`, `overflow-clip-margin`, `overflow-inline`, `scroll-axis-lock`, `scroll-behavior`, `scroll-marker-group`, `scroll-target-group`, `scrollbar-gutter`
+`overflow-block`, `overflow-clip-margin`, `overflow-inline`, `scroll-axis-lock`, `scroll-behavior`, `scrollbar-gutter`
 
 ## CSS Overscroll Behavior
 

@@ -280,9 +280,11 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   const root = app.a11y();
   coreLines(root, 0, tree);
   const all = [...app.elements()];
-  const order = app
-    .focusOrder()
-    .map((element) => `${all.indexOf(element)} <${element.localName}>`);
+  const order: Array<string> = [];
+  for (const element of app.focusOrder()) {
+    const entry = `${all.indexOf(element)} <${element.localName}>`;
+    if (entry !== order.at(-1)) order.push(entry);
+  }
   await app.destroy();
   return { tree, order };
 }

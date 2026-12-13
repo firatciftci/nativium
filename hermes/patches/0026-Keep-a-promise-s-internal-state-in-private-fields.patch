@@ -1,0 +1,764 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 07:33:22 -0500
+Subject: [PATCH] Keep a promise's internal state in private fields
+
+Summary:
+The internal `Promise` kept its state in the own properties `_x`, `_y`,
+`_z`, and `_A`, plus `_E` and `_F` while rejection tracking is on. Page
+code could see and change them: `Object.keys(Promise.resolve())` was
+`["_x", "_y", "_z", "_A"]`, where V8 and the spec's internal slots give
+`[]`, and spreading or serializing a promise copied them.
+
+This makes them private fields of the `Promise` class, with one field for
+the rejection tracker's state where there were two, so a promise still
+fits in an object's direct property slots. The functions
+that read or write them (handle, handleResolved, resolve, reject,
+resolveCore, rejectCore, finale, valuePromise, and the rejection
+tracker's enable) are now defined in a static block of the class, where
+the private names are in scope, and assigned to the module variables
+the rest of the file already uses. IsPromise checks for the state field.
+
+The REPL printed a promise's state from `_y` and `_z`. A new JS builtin,
+`promiseState`, returns `[state, value]` for a promise, and the REPL
+passes it to evaluate-line.js.
+
+Test Plan:
+New lit test test/hermes/promise-internal-slots.js. repl/pretty-promise.js
+passes. test262 and check-hermes results are unchanged.
+---
+ include/hermes/FrontEndDefs/Builtins.def |   1 +
+ include/hermes/VM/PredefinedStrings.def  |   1 +
+ lib/InternalJavaScript/01-Promise.js     | 477 ++++++++++++-----------
+ test/hermes/promise-internal-slots.js    |  54 +++
+ tools/hermes/evaluate-line.js            |  31 +-
+ tools/hermes/repl.cpp                    |  12 +
+ 6 files changed, 326 insertions(+), 250 deletions(-)
+ create mode 100644 test/hermes/promise-internal-slots.js
+
+diff --git a/include/hermes/FrontEndDefs/Builtins.def b/include/hermes/FrontEndDefs/Builtins.def
+index f57e9169..303dbb5f 100644
+--- a/include/hermes/FrontEndDefs/Builtins.def
++++ b/include/hermes/FrontEndDefs/Builtins.def
+@@ -169,6 +169,7 @@ JS_BUILTIN(asyncGeneratorYield)
+ JS_BUILTIN(asyncGeneratorNext)
+ JS_BUILTIN(asyncGeneratorReturn)
+ JS_BUILTIN(asyncGeneratorThrow)
++JS_BUILTIN(promiseState)
+ 
+ #undef NORMAL_OBJECT
+ #undef NORMAL_METHOD
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index ed9d8855..6051816c 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -521,6 +521,7 @@ STR(enablePromiseRejectionTracker, "enablePromiseRejectionTracker")
+ STR(spawnAsync, "spawnAsync") /* NOLINT */
+ STR(makeAsyncIterator, "makeAsyncIterator") /* NOLINT */
+ STR(asyncGeneratorStart, "asyncGeneratorStart") /* NOLINT */
++STR(promiseState, "promiseState")
+ STR(asyncGeneratorYield, "asyncGeneratorYield") /* NOLINT */
+ STR(asyncGeneratorNext, "asyncGeneratorNext") /* NOLINT */
+ STR(asyncGeneratorReturn, "asyncGeneratorReturn") /* NOLINT */
+diff --git a/lib/InternalJavaScript/01-Promise.js b/lib/InternalJavaScript/01-Promise.js
+index 08bc9469..0eabdf3e 100644
+--- a/lib/InternalJavaScript/01-Promise.js
++++ b/lib/InternalJavaScript/01-Promise.js
+@@ -32,6 +32,14 @@
+   // only objects that the Promise constructor created have. Defined in the
+   // class body, where its private name is in scope.
+   var isPromise;
++  // The functions that read and write a promise's internal slots, which are
++  // private fields so that page code can't see them. Defined in the class
++  // body, where the private names are in scope.
++  var handle, handleResolved, resolve, reject, resolveCore, rejectCore;
++  var finale, valuePromise, enable;
++  // The state and result of a promise, as [state, value], or undefined for a
++  // value that isn't a promise. For tools such as the REPL.
++  var promiseState;
+ 
+   // States:
+   //
+@@ -87,26 +95,258 @@
+   //   writable, with NamedEvaluation-derived `.name`, and has no
+   //   [[Construct]] (so `new Promise.prototype.then()` throws).
+   class Promise {
+-    #promiseState;
++    #x = 0;
++    #y = 0;
++    #z = null;
++    #A = null;
++    #E;
+ 
+     static {
+       isPromise = function (value) {
+         return (
+           value !== null &&
+           (typeof value === 'object' || typeof value === 'function') &&
+-          #promiseState in value
++          #y in value
+         );
+       };
++
++      promiseState = function (value) {
++        return isPromise(value) ? [value.#y, value.#z] : undefined;
++      };
++
++      handle = function handle(self, deferred) {
++        if (onHandle) {
++          onHandle(self);
++        }
++        if (self.#y === 0) {
++          if (self.#x === 0) {
++            self.#x = 1;
++            self.#A = deferred;
++            return;
++          }
++          if (self.#x === 1) {
++            self.#x = 2;
++            self.#A = [self.#A, deferred];
++            return;
++          }
++          self.#A.push(deferred);
++          return;
++        }
++        handleResolved(self, deferred);
++      };
++
++      handleResolved = function handleResolved(self, deferred) {
++        var handler = self.#y === 1 ? deferred.onFulfilled : deferred.onRejected;
++        enqueueJob(function() {
++          var cb = handler;
++          var promise = deferred.promise;
++          if (promise === null) {
++            // Internal reaction: its result is discarded, so only a failure of
++            // the callback itself needs reporting.
++            if (cb !== null && tryCallOne(cb, self.#z) === IS_ERROR) {
++              rejectCore(deferred.errorPromise, LAST_ERROR);
++            }
++            return;
++          }
++          if (cb === null) {
++            if (self.#y === 1) {
++              resolve(promise, self.#z);
++            } else {
++              reject(promise, self.#z);
++            }
++            return;
++          }
++          var ret = tryCallOne(cb, self.#z);
++          if (ret === IS_ERROR) {
++            reject(promise, LAST_ERROR);
++          } else {
++            resolve(promise, ret);
++          }
++        }, handler, deferred.context);
++      };
++
++      resolve = function resolve(self, newValue) {
++        // Promise Resolution Procedure: https://github.com/promises-aplus/promises-spec#the-promise-resolution-procedure
++        if (newValue === self) {
++          return reject(
++            self,
++            new TypeError('A promise cannot be resolved with itself.')
++          );
++        }
++        if (
++          newValue &&
++          (typeof newValue === 'object' || typeof newValue === 'function')
++        ) {
++          var then = getThen(newValue);
++          if (then === IS_ERROR) {
++            return reject(self, LAST_ERROR);
++          }
++          if (typeof then === 'function') {
++            // Per spec §27.2.2.2 NewPromiseResolveThenableJob: the thenable's
++            // then runs in a later job, even for a native Promise.
++            enqueueJob(function () {
++              doResolve((res, rej) => reflectApply(then, newValue, [res, rej]), self);
++            }, then, captureJobContext());
++            return;
++          }
++        }
++        self.#y = 1;
++        self.#z = newValue;
++        finale(self);
++      };
++
++      reject = function reject(self, newValue) {
++        self.#y = 2;
++        self.#z = newValue;
++        if (onReject) {
++          onReject(self, newValue);
++        }
++        finale(self);
++      };
++
++      // The async-function driver settles its result Promise directly instead of
++      // through a pair of resolving functions, so these stand in for the
++      // [[AlreadyResolved]] guard that doResolve() would otherwise provide: a
++      // throw escaping resolve()/reject() (a rejection-tracking hook, say) must
++      // not let the caller's error path overwrite an already recorded state.
++      resolveCore = function resolveCore(self, value) {
++        if (self.#y !== 0) return;
++        resolve(self, value);
++      };
++
++      rejectCore = function rejectCore(self, value) {
++        if (self.#y !== 0) return;
++        reject(self, value);
++      };
++
++      finale = function finale(self) {
++        if (self.#x === 1) {
++          handle(self, self.#A);
++          self.#A = null;
++        }
++        if (self.#x === 2) {
++          for (var i = 0; i < self.#A.length; i++) {
++            handle(self, self.#A[i]);
++          }
++          self.#A = null;
++        }
++      };
++
++      valuePromise = function valuePromise(value) {
++        var p = new core(noop);
++        p.#y = 1;
++        p.#z = value;
++        return p;
++      };
++
++      enable = function enable(options) {
++        options = options || {};
++        if (enabled) disable();
++        enabled = true;
++        var host = options.hostPromiseRejectionTracker;
++        if (typeof host === 'function') {
++          onHandle = function (promise) {
++            if (promise.#y === 2 && promise.#E === true) {
++              promise.#E = false;
++              host(promise, 'handle', promise.#z);
++            }
++          };
++          onReject = function (promise, err) {
++            if (promise.#x === 0) {
++              promise.#E = true;
++              host(promise, 'reject', err);
++            }
++          };
++          return;
++        }
++        var id = 0;
++        var displayId = 0;
++        var rejections = {};
++        onHandle = function (promise) {
++          if (
++            promise.#y === 2 && // IS REJECTED
++            rejections[promise.#E]
++          ) {
++            if (rejections[promise.#E].logged) {
++              onHandled(promise.#E);
++            } else {
++              clearTimeout(rejections[promise.#E].timeout);
++            }
++            delete rejections[promise.#E];
++          }
++        };
++        onReject = function (promise, err) {
++          if (promise.#x === 0) { // not yet handled
++            promise.#E = id++;
++            rejections[promise.#E] = {
++              displayId: null,
++              error: err,
++              promise: promise,
++              timeout: setTimeout(
++                onUnhandled.bind(null, promise.#E),
++                // For reference errors and type errors, this almost always
++                // means the programmer made a mistake, so log them after just
++                // 100ms
++                // otherwise, wait 2 seconds to see if they get handled
++                matchWhitelist(err, DEFAULT_WHITELIST)
++                  ? 100
++                  : 2000
++              ),
++              logged: false
++            };
++          }
++        };
++        function onUnhandled(id) {
++          if (
++            options.allRejections ||
++            matchWhitelist(
++              rejections[id].error,
++              options.whitelist || DEFAULT_WHITELIST
++            )
++          ) {
++            rejections[id].displayId = displayId++;
++            if (options.onUnhandled) {
++              rejections[id].logged = true;
++              options.onUnhandled(
++                rejections[id].displayId,
++                rejections[id].error,
++                rejections[id].promise
++              );
++            } else {
++              rejections[id].logged = true;
++              logError(
++                rejections[id].displayId,
++                rejections[id].error
++              );
++            }
++          }
++        }
++        function onHandled(id) {
++          if (rejections[id].logged) {
++            if (options.onHandled) {
++              options.onHandled(
++                rejections[id].displayId,
++                rejections[id].error,
++                rejections[id].promise
++              );
++            } else if (!rejections[id].onUnhandled) {
++              console.warn(
++                'Promise Rejection Handled (id: ' + rejections[id].displayId + '):'
++              );
++              console.warn(
++                '  This means you can ignore any previous messages of the form "Possible Unhandled Promise Rejection" with id ' +
++                rejections[id].displayId + '.'
++              );
++            }
++          }
++        }
++      };
+     }
+ 
+     constructor(fn) {
+       if (typeof fn !== 'function') {
+         throw new TypeError('Promise constructor\'s argument is not a function');
+       }
+-      this._x = 0;
+-      this._y = 0;
+-      this._z = null;
+-      this._A = null;
+       if (fn === noop) return;
+       doResolve(fn, this);
+     }
+@@ -580,121 +820,6 @@
+     }
+     return { promise: promise, resolve: resolve, reject: reject };
+   }
+-  function handle(self, deferred) {
+-    if (onHandle) {
+-      onHandle(self);
+-    }
+-    if (self._y === 0) {
+-      if (self._x === 0) {
+-        self._x = 1;
+-        self._A = deferred;
+-        return;
+-      }
+-      if (self._x === 1) {
+-        self._x = 2;
+-        self._A = [self._A, deferred];
+-        return;
+-      }
+-      self._A.push(deferred);
+-      return;
+-    }
+-    handleResolved(self, deferred);
+-  }
+-
+-  function handleResolved(self, deferred) {
+-    var handler = self._y === 1 ? deferred.onFulfilled : deferred.onRejected;
+-    enqueueJob(function() {
+-      var cb = handler;
+-      var promise = deferred.promise;
+-      if (promise === null) {
+-        // Internal reaction: its result is discarded, so only a failure of
+-        // the callback itself needs reporting.
+-        if (cb !== null && tryCallOne(cb, self._z) === IS_ERROR) {
+-          rejectCore(deferred.errorPromise, LAST_ERROR);
+-        }
+-        return;
+-      }
+-      if (cb === null) {
+-        if (self._y === 1) {
+-          resolve(promise, self._z);
+-        } else {
+-          reject(promise, self._z);
+-        }
+-        return;
+-      }
+-      var ret = tryCallOne(cb, self._z);
+-      if (ret === IS_ERROR) {
+-        reject(promise, LAST_ERROR);
+-      } else {
+-        resolve(promise, ret);
+-      }
+-    }, handler, deferred.context);
+-  }
+-  function resolve(self, newValue) {
+-    // Promise Resolution Procedure: https://github.com/promises-aplus/promises-spec#the-promise-resolution-procedure
+-    if (newValue === self) {
+-      return reject(
+-        self,
+-        new TypeError('A promise cannot be resolved with itself.')
+-      );
+-    }
+-    if (
+-      newValue &&
+-      (typeof newValue === 'object' || typeof newValue === 'function')
+-    ) {
+-      var then = getThen(newValue);
+-      if (then === IS_ERROR) {
+-        return reject(self, LAST_ERROR);
+-      }
+-      if (typeof then === 'function') {
+-        // Per spec §27.2.2.2 NewPromiseResolveThenableJob: the thenable's
+-        // then runs in a later job, even for a native Promise.
+-        enqueueJob(function () {
+-          doResolve((res, rej) => reflectApply(then, newValue, [res, rej]), self);
+-        }, then, captureJobContext());
+-        return;
+-      }
+-    }
+-    self._y = 1;
+-    self._z = newValue;
+-    finale(self);
+-  }
+-
+-  function reject(self, newValue) {
+-    self._y = 2;
+-    self._z = newValue;
+-    if (onReject) {
+-      onReject(self, newValue);
+-    }
+-    finale(self);
+-  }
+-  // The async-function driver settles its result Promise directly instead of
+-  // through a pair of resolving functions, so these stand in for the
+-  // [[AlreadyResolved]] guard that doResolve() would otherwise provide: a
+-  // throw escaping resolve()/reject() (a rejection-tracking hook, say) must
+-  // not let the caller's error path overwrite an already recorded state.
+-  function resolveCore(self, value) {
+-    if (self._y !== 0) return;
+-    resolve(self, value);
+-  }
+-
+-  function rejectCore(self, value) {
+-    if (self._y !== 0) return;
+-    reject(self, value);
+-  }
+-
+-  function finale(self) {
+-    if (self._x === 1) {
+-      handle(self, self._A);
+-      self._A = null;
+-    }
+-    if (self._x === 2) {
+-      for (var i = 0; i < self._A.length; i++) {
+-        handle(self, self._A[i]);
+-      }
+-      self._A = null;
+-    }
+-  }
+ 
+   // Every reaction uses this one shape, so the property reads in
+   // handleResolved stay monomorphic for Hermes' single-entry inline cache.
+@@ -759,13 +884,6 @@
+   var ZERO = valuePromise(0);
+   var EMPTYSTRING = valuePromise('');
+ 
+-  function valuePromise(value) {
+-    var p = new core(noop);
+-    p._y = 1;
+-    p._z = value;
+-    return p;
+-  }
+-
+   function getAggregateError(errors){
+     if(typeof AggregateError === 'function'){
+       return new AggregateError(errors,'All promises were rejected');
+@@ -794,108 +912,6 @@
+   }
+ 
+   var enable_1 = enable;
+-  function enable(options) {
+-    options = options || {};
+-    if (enabled) disable();
+-    enabled = true;
+-    var host = options.hostPromiseRejectionTracker;
+-    if (typeof host === 'function') {
+-      onHandle = function (promise) {
+-        if (promise._y === 2 && promise._F === 1) {
+-          promise._F = 0;
+-          host(promise, 'handle', promise._z);
+-        }
+-      };
+-      onReject = function (promise, err) {
+-        if (promise._x === 0) {
+-          promise._F = 1;
+-          host(promise, 'reject', err);
+-        }
+-      };
+-      return;
+-    }
+-    var id = 0;
+-    var displayId = 0;
+-    var rejections = {};
+-    onHandle = function (promise) {
+-      if (
+-        promise._y === 2 && // IS REJECTED
+-        rejections[promise._E]
+-      ) {
+-        if (rejections[promise._E].logged) {
+-          onHandled(promise._E);
+-        } else {
+-          clearTimeout(rejections[promise._E].timeout);
+-        }
+-        delete rejections[promise._E];
+-      }
+-    };
+-    onReject = function (promise, err) {
+-      if (promise._x === 0) { // not yet handled
+-        promise._E = id++;
+-        rejections[promise._E] = {
+-          displayId: null,
+-          error: err,
+-          promise: promise,
+-          timeout: setTimeout(
+-            onUnhandled.bind(null, promise._E),
+-            // For reference errors and type errors, this almost always
+-            // means the programmer made a mistake, so log them after just
+-            // 100ms
+-            // otherwise, wait 2 seconds to see if they get handled
+-            matchWhitelist(err, DEFAULT_WHITELIST)
+-              ? 100
+-              : 2000
+-          ),
+-          logged: false
+-        };
+-      }
+-    };
+-    function onUnhandled(id) {
+-      if (
+-        options.allRejections ||
+-        matchWhitelist(
+-          rejections[id].error,
+-          options.whitelist || DEFAULT_WHITELIST
+-        )
+-      ) {
+-        rejections[id].displayId = displayId++;
+-        if (options.onUnhandled) {
+-          rejections[id].logged = true;
+-          options.onUnhandled(
+-            rejections[id].displayId,
+-            rejections[id].error,
+-            rejections[id].promise
+-          );
+-        } else {
+-          rejections[id].logged = true;
+-          logError(
+-            rejections[id].displayId,
+-            rejections[id].error
+-          );
+-        }
+-      }
+-    }
+-    function onHandled(id) {
+-      if (rejections[id].logged) {
+-        if (options.onHandled) {
+-          options.onHandled(
+-            rejections[id].displayId,
+-            rejections[id].error,
+-            rejections[id].promise
+-          );
+-        } else if (!rejections[id].onUnhandled) {
+-          console.warn(
+-            'Promise Rejection Handled (id: ' + rejections[id].displayId + '):'
+-          );
+-          console.warn(
+-            '  This means you can ignore any previous messages of the form "Possible Unhandled Promise Rejection" with id ' +
+-            rejections[id].displayId + '.'
+-          );
+-        }
+-      }
+-    }
+-  }
+ 
+   function logError(id, error) {
+     console.warn('Possible Unhandled Promise Rejection (id: ' + id + '):');
+@@ -974,6 +990,7 @@
+   };
+   internalBytecodeResult.resolvePromiseCore = resolveCore;
+   internalBytecodeResult.isPromise = isPromise;
++  internalBytecodeResult.promiseState = promiseState;
+   internalBytecodeResult.rejectPromiseCore = rejectCore;
+   // PromiseResolve(%Promise%, value) for a caller that has already ruled out
+   // the exact-Promise short-circuit of §27.2.1.6 step 1. Shares
+diff --git a/test/hermes/promise-internal-slots.js b/test/hermes/promise-internal-slots.js
+new file mode 100644
+index 00000000..7d42cbba
+--- /dev/null
++++ b/test/hermes/promise-internal-slots.js
+@@ -0,0 +1,54 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xhermes-internal-test-methods -Xmicrotask-queue %s | %FileCheck --match-full-lines %s
++
++// A promise's internal slots aren't properties that page code can see.
++
++function keys(value) {
++  return JSON.stringify(Reflect.ownKeys(value).map(String));
++}
++
++var pending = new Promise(function () {});
++var fulfilled = Promise.resolve(1);
++var rejected = Promise.reject(new Error('no'));
++rejected.catch(function () {});
++var awaited = (async function () {
++  await null;
++})();
++class Sub extends Promise {}
++var sub = Sub.resolve(2);
++pending.then(function () {});
++fulfilled.then(function () {});
++fulfilled.then(function () {});
++print(keys(pending), keys(fulfilled), keys(rejected), keys(awaited), keys(sub));
++print(JSON.stringify(Object.keys(Promise.resolve())));
++print(JSON.stringify(fulfilled), JSON.stringify({...fulfilled}));
++HermesInternal.enablePromiseRejectionTracker({allRejections: true});
++var tracked = Promise.reject(1);
++tracked.catch(function () {});
++print(keys(tracked));
++var value = Object.create(Promise.prototype);
++try {
++  Promise.prototype.then.call(value);
++} catch (error) {
++  print(error.name);
++}
++fulfilled.then(function (value) {
++  print('fulfilled', value);
++});
++sub.then(function (value) {
++  print('sub', value, sub instanceof Sub);
++});
++
++// CHECK: [] [] [] [] []
++// CHECK-NEXT: []
++// CHECK-NEXT: {} {}
++// CHECK-NEXT: []
++// CHECK-NEXT: TypeError
++// CHECK-NEXT: fulfilled 1
++// CHECK-NEXT: sub 2 true
+diff --git a/tools/hermes/evaluate-line.js b/tools/hermes/evaluate-line.js
+index 6f35f67b..333755a8 100644
+--- a/tools/hermes/evaluate-line.js
++++ b/tools/hermes/evaluate-line.js
+@@ -8,10 +8,10 @@
+ /// Line evaluator for the REPL.
+ /// Runs a line of JS input and pretty-prints the output.
+ /// This is included into C++ file as a string literal at compilation time.
+-C_STRING((function() {
++/// Evaluates to a function that takes the engine's promiseState builtin and
++/// returns the line evaluator.
++C_STRING((function(promiseState) {
+   var colors = {};
+-  // saved the global Promise in case REPL users later rebind it.
+-  var HermesPromise = globalThis.Promise;
+ 
+   function populateColors() {
+     colors.red = '\033[31m';
+@@ -63,23 +63,24 @@ C_STRING((function() {
+   function prettyPrintPromise(value, visited) {
+     var internalColor = colors.cyan;
+     var internals = "";
+-    switch(value['_y']) {
++    var state = promiseState(value);
++    switch(state[0]) {
+       case 0:
+         internals = "<pending>";
+         break;
+       case 1:
+         internals = "<fulfilled: " + colors.reset +
+-            prettyPrintRec(value['_z'], visited) +
++            prettyPrintRec(state[1], visited) +
+             internalColor + ">";
+         break;
+       case 2:
+         internals = "<rejected: " + colors.reset +
+-            prettyPrintRec(value['_z'], visited) +
++            prettyPrintRec(state[1], visited) +
+             internalColor + ">";
+         break;
+       case 3:
+         // the case of an "adopted" promise; print the adoptee promise instead.
+-        return prettyPrintPromise(value['_z'], visited);
++        return prettyPrintPromise(state[1], visited);
+       default:
+         break;
+     };
+@@ -87,13 +88,8 @@ C_STRING((function() {
+ 
+     var elements = [];
+     var propNames = Object.getOwnPropertyNames(value);
+-    var internalNames = ['_x', '_y', '_z', '_A'];
+     for (var i = 0; i < propNames.length; ++i) {
+-      var prop = propNames[i];
+-      // hide internal properties.
+-      if (!internalNames.includes(prop)) {
+-        elements.push(prettyPrintProp(value, prop, visited));
+-      }
++      elements.push(prettyPrintProp(value, propNames[i], visited));
+     }
+     var elementString =
+         elements.length === 0 ? "" : " { " + elements.join(', ') +  " }";
+@@ -228,12 +224,7 @@ C_STRING((function() {
+       return value.constructor.name + " [ " + elementStrings.join(", ") + " ]";
+     }
+ 
+-    function isPromise(val) {
+-      // HermesPromise is "undefined" if Hermes is not ran with `-Xes6-promise`.
+-      return HermesInternal.hasPromise() && value instanceof HermesPromise;
+-    }
+-
+-    if (isPromise(value)) {
++    if (promiseState(value) !== undefined) {
+       return prettyPrintPromise(value, visited);
+     }
+ 
+@@ -307,4 +298,4 @@ C_STRING((function() {
+   }
+ 
+   return evaluateLine;
+-})())
++}))
+diff --git a/tools/hermes/repl.cpp b/tools/hermes/repl.cpp
+index f1a1de0b..94e34290 100644
+--- a/tools/hermes/repl.cpp
++++ b/tools/hermes/repl.cpp
+@@ -369,6 +369,18 @@ int repl(const vm::RuntimeConfig &config) {
+         outs, runtime->makeHandle(runtime->getThrownValue()));
+     return 1;
+   }
++  auto makeEvaluateLine =
++      runtime->makeHandle<vm::Callable>(std::move(*callRes));
++  callRes = vm::Callable::executeCall1(
++      makeEvaluateLine,
++      *runtime,
++      global,
++      vm::HermesValue::encodeObjectValue(runtime->getBuiltinCallable(
++          BuiltinMethod::HermesBuiltin_promiseState)));
++  if (callRes == vm::ExecutionStatus::EXCEPTION) {
++    printError("Unable to get REPL util function: evaluateLine.\n", hasColors);
++    return 1;
++  }
+   auto evaluateLineFn =
+       runtime->makeHandle<vm::JSFunction>(std::move(*callRes));
+ 

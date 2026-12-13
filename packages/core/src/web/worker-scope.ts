@@ -1,7 +1,14 @@
+import type { PolicyList } from "./csp.ts";
 import type { ModuleRecord } from "./modules.ts";
-import { runClassicScript, setParserURL } from "./classic-script.ts";
 import "./common.ts";
+import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
+import {
+  declaredPolicies,
+  isAllowedURL,
+  policyState,
+  SecurityPolicyViolationEvent,
+} from "./csp.ts";
 import { define } from "./define.ts";
 import {
   dispatch,
@@ -154,7 +161,10 @@ function importScripts(...urls: Array<unknown>): void {
     }
   });
   for (const url of resolved)
-    if (!didRunScript(url, prefix))
+    if (
+      !isAllowedURL(policyState.current(), "script-src-elem", url) ||
+      !didRunScript(url, prefix)
+    )
       throw new DOMException(
         `${prefix}The script at '${url}' failed to load.`,
         "NetworkError",
@@ -198,6 +208,19 @@ Object.assign(globalThis, {
 for (const [name, value] of Object.entries(storageGlobals)) define(name, value);
 installCrossOriginIsolated(WorkerGlobalScope.prototype);
 setCrossOriginIsolated(settings.crossOriginIsolated);
+const workerPolicies: PolicyList = {
+  policies: declaredPolicies(settings.policies ?? []),
+  url: () =>
+    /^https?:/u.test(settings.url) ? settings.url : href.protocol.slice(0, -1),
+  self: () => (href.origin === "null" ? settings.url : href.origin),
+  referrer: () => "",
+  deliver: (event) => {
+    dispatch(scope, event);
+  },
+};
+policyState.current = () => workerPolicies;
+policyState.response = settings.responsePolicies ?? [];
+define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
 define("FileReaderSync", FileReaderSync);
 define("WorkerGlobalScope", WorkerGlobalScope);
 define("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);

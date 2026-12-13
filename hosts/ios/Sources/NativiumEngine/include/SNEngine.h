@@ -138,6 +138,7 @@ NS_SWIFT_UI_ACTOR
     NS_SWIFT_NAME(hardwareKey(_:key:down:modifiers:repeat:));
 - (void)focused:(int32_t)target;
 - (BOOL)back;
+- (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url NS_SWIFT_NAME(allowsLoad(_:url:));
 - (void)visibility:(BOOL)hidden;
 - (void)keyboard:(double)inset;
 @property(nonatomic, readonly) double frameLag;

@@ -32,7 +32,18 @@ pub struct Look {
     pub radius: f32,
 }
 
+fn is_scroll_button(tree: &Tree, id: NodeId) -> bool {
+    is_pseudo(id)
+        && tree
+            .element(id)
+            .and_then(|element| Pseudo::of_tag(&element.tag))
+            .is_some_and(Pseudo::is_button)
+}
+
 pub fn part(tree: &Tree, id: NodeId) -> Option<Part> {
+    if is_scroll_button(tree, id) {
+        return Some(Part::Button);
+    }
     if is_pseudo(id) {
         let host = tree.originating(id);
         let is_file = tree
@@ -148,9 +159,15 @@ impl Core {
         if !style.appearance || part != Part::Bare && is_styled(part, style) {
             return None;
         }
-        let host = self.tree.originating(id);
+        let own = is_scroll_button(&self.tree, id);
+        let host = if own { id } else { self.tree.originating(id) };
         let state = self.tree.element(host)?.state;
-        let phase = if self.tree.is_disabled(host) {
+        let is_disabled = if own {
+            state.has(State::DISABLED)
+        } else {
+            self.tree.is_disabled(host)
+        };
+        let phase = if is_disabled {
             Phase::Disabled
         } else if state.has(State::ACTIVE) {
             Phase::Pressed

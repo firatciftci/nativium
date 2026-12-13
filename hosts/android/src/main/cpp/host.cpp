@@ -351,6 +351,12 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   for (size_t i = 0; i < paint.gap_count; ++i) out.insert(out.end(), {static_cast<float>(paint.gaps[i]), paint.gap_sizes[i]});
   out.push_back(paint.stroke_width);
   encodeColor(out, paint.stroke_color);
+  out.push_back(static_cast<float>(paint.highlight_count));
+  for (size_t i = 0; i < paint.highlight_count; ++i) {
+    const SnTextSpan& span = paint.highlights[i];
+    out.insert(out.end(), {static_cast<float>(span.kind), span.x, span.width});
+    encodeColor(out, span.color);
+  }
   return out;
 }
 
@@ -2465,6 +2471,16 @@ struct Host {
     return result;
   }
 
+  bool allowsLoad(const std::string& directive, const std::string& url) {
+    bool result = true;
+    enter([&] {
+      jsi::Value value = callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime, directive),
+                                    jsi::String::createFromUtf8(*runtime, url));
+      if (value.isBool()) result = value.getBool();
+    });
+    return result;
+  }
+
   void keyboard(float inset) {
     enter([&] { callBridge("keyboard", static_cast<double>(inset)); });
   }
@@ -2778,6 +2794,17 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFocused(JNIEnv*, jobje
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
   return from(handle)->back();
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeAllowsLoad(JNIEnv* env, jobject, jlong handle,
+                                                                             jstring directive, jstring url) {
+  const char* directiveChars = env->GetStringUTFChars(directive, nullptr);
+  std::string directiveText = directiveChars;
+  env->ReleaseStringUTFChars(directive, directiveChars);
+  const char* urlChars = env->GetStringUTFChars(url, nullptr);
+  std::string urlText = urlChars;
+  env->ReleaseStringUTFChars(url, urlChars);
+  return from(handle)->allowsLoad(directiveText, urlText);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {

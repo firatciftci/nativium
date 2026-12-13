@@ -1531,6 +1531,14 @@ function nonceState(element: SNElement): {
   return state;
 }
 
+export function nonceOf(element: SNElement): string {
+  return nonceState(element).value;
+}
+
+export function setNonce(element: SNElement, value: string): void {
+  nonceState(element).value = value;
+}
+
 const SHARED: PropertyDescriptorMap = {
   nonce: {
     configurable: true,

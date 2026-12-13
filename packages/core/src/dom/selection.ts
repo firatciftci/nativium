@@ -2,6 +2,7 @@ import type { DOMRectList } from "#web/geometry";
 import { DOMException, Event } from "#web/events";
 import { DOMRect, rectList } from "#web/geometry";
 import { idl, illegal, slotted } from "#web/idl";
+import { trustedString } from "#web/trusted-types";
 import {
   boundsOf,
   NodeRange,
@@ -44,6 +45,8 @@ export function onRangeGeometry(
 ): void {
   geometry.rects = rects;
 }
+
+export const rangeHooks: { moved: () => void } = { moved: () => {} };
 
 export const selectionHooks: {
   text: (range: Range) => string;
@@ -347,6 +350,7 @@ function isIntersecting(slot: Slot, node: TreeNode): boolean {
 }
 
 function collapseSlot(slot: Slot, isToStart: boolean): void {
+  rangeHooks.moved();
   if (isToStart) {
     slot.endContainer = slot.startContainer;
     slot.endOffset = slot.startOffset;
@@ -500,6 +504,7 @@ function geometryParts(slot: Slot): Array<Array<number>> {
 
 function setStart(slot: Slot, node: TreeNode, offset: number): void {
   check("setStart", node, offset);
+  rangeHooks.moved();
   slot.startContainer = node;
   slot.startOffset = offset;
   if (
@@ -513,6 +518,7 @@ function setStart(slot: Slot, node: TreeNode, offset: number): void {
 
 function setEnd(slot: Slot, node: TreeNode, offset: number): void {
   check("setEnd", node, offset);
+  rangeHooks.moved();
   slot.endContainer = node;
   slot.endOffset = offset;
   if (
@@ -527,6 +533,7 @@ function setEnd(slot: Slot, node: TreeNode, offset: number): void {
 function selectNode(slot: Slot, node: TreeNode): void {
   const parent = requiredParent("selectNode", node);
   const index = indexOf(node);
+  rangeHooks.moved();
   slot.startContainer = parent;
   slot.startOffset = index;
   slot.endContainer = parent;
@@ -660,7 +667,13 @@ export class Range extends NodeRange<TreeNode> {
       );
     return selectionHooks.fragment(
       slotOf(this).startContainer,
-      String(args[0]),
+      trustedString(
+        "TrustedHTML",
+        args[0],
+        String(args[0]),
+        "Range createContextualFragment",
+        "Failed to execute 'createContextualFragment' on 'Range': ",
+      ),
     );
   }
 
@@ -756,6 +769,7 @@ export class Range extends NodeRange<TreeNode> {
   selectNodeContents(node: TreeNode): void {
     const slot = slotOf(this);
     check("selectNodeContents", node, 0);
+    rangeHooks.moved();
     slot.startContainer = node;
     slot.startOffset = 0;
     slot.endContainer = node;

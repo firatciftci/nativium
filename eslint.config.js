@@ -20,6 +20,7 @@ export default antfu(
       "packages/core/test/fixtures/subtle/**",
       "packages/cli/test/fixtures/vm/**",
       "packages/core/test/fixtures/navigation/**",
+      "packages/core/test/fixtures/csp/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",
       "packages/create/template/next/**",
