@@ -700,7 +700,7 @@ class Parser {
       const detail = args[0];
       if (detail == null)
         this.fail(value, `${owner}.${name} needs a detail type`);
-      const detailName = `${owner}${pascal(name)}Detail`;
+      const detailName = `${pascal(owner)}${pascal(name)}Detail`;
       return {
         kind: "event",
         name,

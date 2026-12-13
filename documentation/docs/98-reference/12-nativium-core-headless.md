@@ -73,6 +73,7 @@ export interface Headless {
   readonly notifications: HeadlessNotifications;
   readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
@@ -534,6 +535,35 @@ export interface HeadlessGeolocation {
   fail(message: string, isDenied?: boolean): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessAudioSession
+
+`app.audioSession` stands in for the system's audio session in a headless test. `types` lists, in order, each type that the app applied through `navigator.audioSession.type`. Use `interrupt()` to interrupt the session the way a phone call does. To end the interruption, use `resume()`.
+
+<!-- generated: headless-HeadlessAudioSession -->
+
+```ts
+export interface HeadlessAudioSession {
+  readonly types: Array<string>;
+  interrupt(): void;
+  resume(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAudioSessionState
+
+The state of the system's audio session that `app.audioSession` reports to the app: `inactive`, `active`, or `interrupted`.
+
+<!-- generated: headless-HeadlessAudioSessionState -->
+
+```ts
+export type HeadlessAudioSessionState = "inactive" | "active" | "interrupted";
 ```
 
 <!-- end generated -->

@@ -74,7 +74,10 @@ internal class DeviceHost : SnDeviceSpec() {
     val window = activity?.window ?: return
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     controller.show(WindowInsetsCompat.Type.systemBars())
-    if (!isActive) return
+    if (!isActive) {
+      (activity as? NativiumActivity)?.takeIf { it.isFullscreenApp }?.hideSystemBars()
+      return
+    }
     controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     controller.hide(if (hasNavigation) WindowInsetsCompat.Type.statusBars() else WindowInsetsCompat.Type.systemBars())
   }

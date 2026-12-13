@@ -11,6 +11,7 @@ export interface SystemHost {
   version(): SystemVersion;
   isOnline(): boolean;
   scale(): number;
+  wasDiscarded(): boolean;
   online: Event<boolean>;
   languages: Event<Array<string>>;
   scaled: Event<number>;

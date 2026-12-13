@@ -463,7 +463,7 @@ fn compute_oof_layout_for_area_with_origin(
 }
 
 /// The result of laying out a single out-of-flow box with [`layout_oof_box`].
-pub(crate) struct OofBoxLayout {
+pub struct OofBoxLayout {
     /// The box's final layout (its `location` is relative to the containing block's border box)
     pub layout: Layout,
     /// Out-of-flow candidates surfaced from within the box's subtree, with anchors relative to
@@ -490,7 +490,7 @@ pub(crate) struct OofBoxLayout {
 ///   allows the caller to inspect the layout cache for the box.
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn layout_oof_box<Tree: LayoutContainingBlock>(
+pub fn layout_oof_box<Tree: LayoutContainingBlock>(
     tree: &mut Tree,
     candidate: OofCandidate,
     area_size: Size<f32>,
@@ -835,9 +835,6 @@ pub(crate) fn perform_oof_layout(
         }
     }
 
-    #[cfg(not(feature = "grid"))]
-    let _ = node_id;
-
     let mut index = 0;
     while index < worklist.len() {
         let candidate = worklist[index];
@@ -851,16 +848,14 @@ pub(crate) fn perform_oof_layout(
             overflow,
             #[cfg(feature = "content_size")]
             contain,
-        } = layout_oof_box(
-            tree,
+        } = tree.layout_oof_child(
+            node_id,
             candidate,
             area_size,
             area_offset,
             direction,
             container_overflow,
-            #[cfg(feature = "grid")]
             Some(node_id),
-            |_, _| {},
         );
         let location = layout.location;
         let final_size = layout.size;

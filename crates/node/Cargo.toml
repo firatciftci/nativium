@@ -15,4 +15,5 @@ nativium-core = { path = "../core", features = ["codecs"] }
 zeroize = "1.9.1"
 
 [build-dependencies]
+cc = "1.14"
 napi-build = "2"

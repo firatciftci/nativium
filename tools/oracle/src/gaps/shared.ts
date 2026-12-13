@@ -11,7 +11,7 @@ import path from "node:path";
 
 export const AREAS = ["css", "html", "api"] as const;
 export type Area = (typeof AREAS)[number];
-type Exclusion = "PRINT" | "PREFIX" | "FLAG" | "PLATFORM";
+type Exclusion = "PRINT" | "PREFIX" | "FLAG" | "PLATFORM" | "BEYOND";
 type Status =
   | "supported"
   | "extra"
@@ -243,7 +243,7 @@ function classify(
 ): Status {
   if (core === true && isShipped) return "supported";
   if (bcd != null && bcd !== isShipped) return "disagree";
-  if (core === true) return "extra";
+  if (core === true) return scope[id]?.class === "BEYOND" ? "BEYOND" : "extra";
   if (!isShipped) return "unshipped";
   if (core == null) return "unprobed";
   return scope[id]?.class ?? "gap";

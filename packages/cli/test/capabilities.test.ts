@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import type { App } from "nativium/internal/build";
 import { androidProject, manifestOverlay } from "#android";
-import { iosProject, plist, privacyManifest } from "#ios";
+import { iosProject, plist, privacyManifest, requiredReasons } from "#ios";
 import { bundleApp } from "nativium/internal/build";
 
 const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
@@ -244,3 +244,22 @@ it("writes a spec's purpose strings under the keys its package names, letting th
   );
   expect(info).not.toContain("purposes");
 }, 60_000);
+
+it("declares a reason for each required-reason API a binary imports", () => {
+  expect(
+    requiredReasons(["_malloc", "_stat$INODE64", "_mach_absolute_time"]),
+  ).toEqual([
+    { type: "NSPrivacyAccessedAPICategoryFileTimestamp", reasons: ["C617.1"] },
+    { type: "NSPrivacyAccessedAPICategorySystemBootTime", reasons: ["35F9.1"] },
+  ]);
+  expect(requiredReasons(["_statfs", "_statistics"])).toEqual([
+    { type: "NSPrivacyAccessedAPICategoryDiskSpace", reasons: ["E174.1"] },
+  ]);
+  const host = plist(privacyManifest());
+  expect(host).toContain(
+    "<string>NSPrivacyAccessedAPICategoryDiskSpace</string>\n      <key>NSPrivacyAccessedAPITypeReasons</key>\n      <array>\n        <string>E174.1</string>",
+  );
+  expect(plist(privacyManifest({}, []))).toContain(
+    "<key>NSPrivacyAccessedAPITypes</key>\n  <array>\n  </array>",
+  );
+});

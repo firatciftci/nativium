@@ -284,7 +284,15 @@ function appBuild(
   return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
 }
 
-function manifest(shell: Shell): string {
+export function appManifest(shell: Shell): string {
+  const orientation =
+    shell.web?.orientation == null
+      ? ""
+      : `\n      android:screenOrientation="${shell.web.orientation}"`;
+  const shortcuts =
+    (shell.web?.shortcuts ?? []).length === 0
+      ? ""
+      : '\n      <meta-data\n        android:name="android.app.shortcuts"\n        android:resource="@xml/shortcuts" />';
   const metadata = [
     `    <meta-data\n      android:name="dev.nativium.origin"\n      android:value="${escapeXml(shell.origin ?? "")}" />`,
     ...(shell.driver
@@ -292,23 +300,57 @@ function manifest(shell: Shell): string {
           '    <meta-data\n      android:name="dev.nativium.driver"\n      android:value="true" />',
         ]
       : []),
+    ...(shell.updates == null
+      ? []
+      : [
+          `    <meta-data\n      android:name="dev.nativium.updates"\n      android:value="${escapeXml(JSON.stringify(shell.updates))}" />`,
+        ]),
   ].join("\n");
-  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n  <uses-permission android:name="android.permission.INTERNET" />\n\n  <application\n    android:icon="@mipmap/ic_launcher"\n    android:label="@string/app_name"\n    android:theme="@style/Theme.App"${shell.driver ? '\n    android:usesCleartextTraffic="true"' : ""}>\n${metadata}\n    <activity\n      android:name="dev.nativium.NativiumActivity"\n      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"\n      android:exported="true">\n      <intent-filter>\n        <action android:name="android.intent.action.MAIN" />\n        <category android:name="android.intent.category.LAUNCHER" />\n      </intent-filter>\n    </activity>\n  </application>\n</manifest>\n`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n  <uses-permission android:name="android.permission.INTERNET" />\n\n  <application\n    android:icon="@mipmap/ic_launcher"\n    android:label="@string/app_name"\n    android:theme="@style/Theme.App"${shell.driver ? '\n    android:usesCleartextTraffic="true"' : ""}>\n${metadata}\n    <activity\n      android:name="dev.nativium.NativiumActivity"\n      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"\n      android:launchMode="singleTask"${orientation}\n      android:exported="true">\n      <intent-filter>\n        <action android:name="android.intent.action.MAIN" />\n        <category android:name="android.intent.category.LAUNCHER" />\n      </intent-filter>${shortcuts}\n    </activity>\n  </application>\n</manifest>\n`;
 }
 
 function theme(items: string): string {
   return `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <style name="Theme.App" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">\n    <item name="android:windowLightStatusBar">true</item>\n    <item name="android:windowLightNavigationBar">true</item>\n${items}  </style>\n</resources>\n`;
 }
 
-function resources(shell: Shell): Record<string, string> {
+function resourceText(text: string): string {
+  return escapeXml(text).replaceAll("'", String.raw`\'`);
+}
+
+function shortcutsXml(shell: Shell): Record<string, string> {
+  const shortcuts = shell.web?.shortcuts ?? [];
+  if (shortcuts.length === 0) return {};
+  const items = shortcuts
+    .map(
+      (shortcut) =>
+        `  <shortcut\n    android:shortcutId="${shortcut.id}"\n    android:enabled="true"\n    android:shortcutShortLabel="@string/${shortcut.id}_short"\n    android:shortcutLongLabel="@string/${shortcut.id}_long">\n    <intent\n      android:action="android.intent.action.VIEW"\n      android:targetPackage="${escapeXml(shell.id)}"\n      android:targetClass="dev.nativium.NativiumActivity"\n      android:data="${escapeXml(shortcut.url)}" />\n  </shortcut>\n`,
+    )
+    .join("");
   return {
-    "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${escapeXml(shell.name).replaceAll("'", String.raw`\'`)}</string>\n</resources>\n`,
+    "xml/shortcuts.xml": `<?xml version="1.0" encoding="utf-8"?>\n<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">\n${items}</shortcuts>\n`,
+  };
+}
+
+export function resources(shell: Shell): Record<string, string> {
+  const labels = (shell.web?.shortcuts ?? [])
+    .map(
+      (shortcut) =>
+        `  <string name="${shortcut.id}_short">${resourceText(shortcut.label)}</string>\n  <string name="${shortcut.id}_long">${resourceText(shortcut.long)}</string>\n`,
+    )
+    .join("");
+  const primary =
+    shell.web?.theme == null
+      ? ""
+      : `    <item name="android:colorPrimary">${shell.web.theme}</item>\n`;
+  return {
+    ...shortcutsXml(shell),
+    "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${resourceText(shell.name)}</string>\n${labels}</resources>\n`,
     "values/colors.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="launch_background">${escapeXml(shell.splash.background)}</color>\n</resources>\n`,
     "values/themes.xml": theme(
-      '    <item name="android:windowBackground">@drawable/launch</item>\n',
+      `    <item name="android:windowBackground">@drawable/launch</item>\n${primary}`,
     ),
     "values-v31/themes.xml": theme(
-      '    <item name="android:windowBackground">@drawable/launch</item>\n    <item name="android:windowSplashScreenBackground">@color/launch_background</item>\n',
+      `    <item name="android:windowBackground">@drawable/launch</item>\n    <item name="android:windowSplashScreenBackground">@color/launch_background</item>\n${primary}`,
     ),
     "drawable/launch.xml": `<?xml version="1.0" encoding="utf-8"?>\n<layer-list xmlns:android="http://schemas.android.com/apk/res/android">\n  <item android:drawable="@color/launch_background" />\n  <item\n    android:width="80dp"\n    android:height="80dp"\n    android:gravity="center"\n    android:drawable="@drawable/launch_image" />\n</layer-list>\n`,
     "mipmap-anydpi/ic_launcher.xml": `<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n  <background android:drawable="@android:color/white" />\n  <foreground>\n    <inset\n      android:drawable="@drawable/ic_launcher_image"\n      android:inset="16.7%" />\n  </foreground>\n</adaptive-icon>\n`,
@@ -353,11 +395,14 @@ function generate(shell: Shell, android: Host, project: string): void {
   const main = path.join(project, "app", "src", "main");
   const res = path.join(main, "res");
   rmSync(res, { recursive: true, force: true });
-  write(path.join(main, "AndroidManifest.xml"), manifest(shell));
+  write(path.join(main, "AndroidManifest.xml"), appManifest(shell));
   const generated = Object.entries(resources(shell));
   for (const [file, text] of generated) write(path.join(res, file), text);
   mkdirSync(path.join(res, "drawable-nodpi"), { recursive: true });
-  cpSync(shell.icon, path.join(res, "drawable-nodpi", "ic_launcher_image.png"));
+  cpSync(
+    shell.web?.maskable ?? shell.icon,
+    path.join(res, "drawable-nodpi", "ic_launcher_image.png"),
+  );
   cpSync(
     shell.splash.image,
     path.join(res, "drawable-nodpi", "launch_image.png"),

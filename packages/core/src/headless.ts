@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessAudioSession } from "./headless-audio-session.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
@@ -443,6 +444,7 @@ class Headless {
   readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
 
@@ -583,6 +585,7 @@ class Headless {
     this.notifications = web.notifications;
     this.push = web.push;
     this.mediaSession = web.mediaSession;
+    this.audioSession = web.audioSession;
     this.contacts = web.contacts;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
@@ -1282,6 +1285,10 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type {
+  HeadlessAudioSession,
+  HeadlessAudioSessionState,
+} from "./headless-audio-session.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
