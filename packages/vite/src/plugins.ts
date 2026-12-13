@@ -41,6 +41,7 @@ import {
   securityPolicies,
 } from "./isolation.ts";
 import { mirrorLoopback } from "./loopback.ts";
+import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
@@ -774,7 +775,7 @@ function native(
                       ...browser?.rolldownOptions,
                       plugins: [
                         browser?.rolldownOptions?.plugins,
-                        {
+                        optimizerPlugin(import.meta.filename, {
                           name: "nativium:without-cssstyle",
                           resolveId: (id) =>
                             id === "cssstyle" ? ABSENT_CSSSTYLE : null,
@@ -782,15 +783,15 @@ function native(
                             id === ABSENT_CSSSTYLE
                               ? "module.exports = {};"
                               : null,
-                        },
+                        }),
                         originalMetaURL,
-                        {
+                        optimizerPlugin(import.meta.filename, {
                           name: "nativium:runtime-shims",
                           transform: (code, id) => {
                             const shimmed = shimRuntime(id, code);
                             return shimmed === code ? null : shimmed;
                           },
-                        },
+                        }),
                       ],
                     },
                   }

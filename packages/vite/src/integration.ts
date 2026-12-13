@@ -10,6 +10,7 @@ export type {
 } from "./integrations.ts";
 export { nativeApi, previewOrigin } from "./integrations.ts";
 export type { IntegrationApi } from "./isolation.ts";
+export { optimizerPlugin } from "./optimizer.ts";
 export {
   type AppOptions,
   lowerCss,

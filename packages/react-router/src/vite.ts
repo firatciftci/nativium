@@ -1,6 +1,11 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Plugin, ResolvedConfig } from "vite";
-import { previewOrigin, restrict, scoped } from "@nativium/vite/integration";
+import {
+  optimizerPlugin,
+  previewOrigin,
+  restrict,
+  scoped,
+} from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -178,13 +183,13 @@ function settings(): Plugin {
       const plugins = options.optimizeDeps.rolldownOptions.plugins;
       options.optimizeDeps.rolldownOptions.plugins = [
         ...(Array.isArray(plugins) ? plugins : [plugins]),
-        {
-          name: "nativium:react-router-imports",
+        optimizerPlugin(import.meta.filename, {
+          name: "nativium:react-router-runtime",
           transform(code, id) {
             if (!RUNTIME.test(id)) return null;
             return nativeRuntime(code);
           },
-        },
+        }),
       ];
     },
   };
