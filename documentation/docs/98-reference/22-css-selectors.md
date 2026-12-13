@@ -28,11 +28,11 @@ These pseudo-classes are not supported:
 
 These pseudo-elements are supported:
 
-`::after`, `::backdrop`, `::before`, `::file-selector-button`, `::first-letter`, `::marker`, `::part()`, `::placeholder`, `::selection`, `::slotted()`, `:after`, `:before`, `:first-letter`
+`::after`, `::backdrop`, `::before`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::selection`, `::slotted()`, `:after`, `:before`, `:first-letter`
 
 These pseudo-elements are not supported:
 
-`::checkmark`, `::column`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::highlight()`, `::interest-button`, `::picker-icon`, `::picker()`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::search-text`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:first-line`
+`::checkmark`, `::column`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::interest-button`, `::picker-icon`, `::picker()`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::search-text`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:first-line`
 
 ## Left out on purpose
 
