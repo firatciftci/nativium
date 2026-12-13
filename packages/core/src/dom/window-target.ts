@@ -1,9 +1,12 @@
+import type { Event } from "#web/events";
 import {
+  dispatch,
   EVENT_OWNER,
   EventTarget,
   handlerTarget,
   hasListeners,
   LISTENER_CHANGED,
+  trust,
 } from "#web/events";
 
 const watchers = new Map<string, (hasListeners: boolean) => void>();
@@ -20,6 +23,11 @@ class WindowTarget extends EventTarget {
 
 export const windowTarget = new WindowTarget();
 handlerTarget(globalThis, windowTarget);
+
+export function fireOnWindow(event: Event): void {
+  trust(event);
+  dispatch(windowTarget, event);
+}
 
 export function watchWindowListeners(
   type: string,

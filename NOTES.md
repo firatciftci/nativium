@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: the Navigation API
+
+- `navigation` and its interfaces (`Navigation`, `NavigateEvent`, `NavigationHistoryEntry`, `NavigationDestination`, `NavigationTransition`, `NavigationActivation`, `NavigationCurrentEntryChangeEvent`, and `NavigationPrecommitController`) work in the app's window. Every navigation fires `navigate` and `currententrychange` the way Chromium does: `pushState()`, `replaceState()`, fragment navigations, link clicks, form submissions, `location` changes, reloads, and traversals. Session history, `History`, and `Location` now live in `dom/navigation.ts`, next to the rest of the API.
+- The per-session history store keeps a key, an ID, and the navigation API state for each entry. As in Chromium, a cross-document `navigate()` or `reload()` drops the state passed to it, while `updateCurrentEntry()` state survives reloads and traversals. After a full-page navigation, `navigation.activation` reports push, replace, reload, or traverse, and `PerformanceNavigationTiming.type` also reports `reload` and `back_forward`.
+- Interception, precommit handlers, `redirect()`, focus reset, `scroll()`, aborts, and the order of `navigatesuccess`, `navigateerror`, `popstate`, `hashchange`, and the promise reactions follow Chromium, including its error messages. The engine reacts to promises through the `then` it captured at startup, so page code that patches `Promise.prototype.then` can't see or change the order.
+- The renderer hands link clicks and form submissions to `navigationHooks.navigate`, which fires `navigate` with `sourceElement`, `formData`, `downloadRequest`, and `userInitiated`. The system back gesture counts as a user-initiated traversal.
+- Frame windows still read the app's `navigation` instead of having their own.
+- A headless differential against Chromium covers same-document navigations, and a second one covers reloads, pushes, traversals, and replaces across documents. Probes on sn-shared and sn-android match Chromium.
+
 ### 2026-12-13: the modern Web Crypto algorithms
 
 - `crypto.subtle` has the algorithms that Chromium ships from the Modern Algorithms in WebCrypto draft: ML-KEM-768 and ML-KEM-1024 (with `encapsulateKey()`, `encapsulateBits()`, `decapsulateKey()`, and `decapsulateBits()`), ML-DSA-44, ML-DSA-65, and ML-DSA-87 (with an optional `context`), ChaCha20-Poly1305, `getPublicKey()`, and `SubtleCrypto.supports()`. Because Chromium doesn't ship ML-KEM-512, SLH-DSA, SHA-3, Argon2, or KMAC, we don't either.

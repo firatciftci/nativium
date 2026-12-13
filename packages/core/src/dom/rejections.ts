@@ -1,5 +1,5 @@
 import { PromiseRejectionEvent } from "#web/events";
-import { fireOnWindow } from "./window.ts";
+import { fireOnWindow } from "./window-target.ts";
 
 type Rejection = { promise: Promise<unknown>; reason: unknown };
 

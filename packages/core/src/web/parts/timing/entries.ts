@@ -7,7 +7,7 @@ import type {
 import { deserialize, serializeMessage } from "#web/clone";
 import { DOMException } from "#web/events";
 import { idl, illegal } from "#web/idl";
-import { clock, currentTime } from "#web/performance";
+import { clock, currentTime, navigationTiming } from "#web/performance";
 
 type Table<R> = Record<string, (record: R) => unknown>;
 type Metric = { name: string; duration: number; description: string };
@@ -528,7 +528,7 @@ accessors(PerformanceNavigationTiming, navigationOf, {
   domComplete: (record) => record.duration,
   loadEventStart: (record) => record.duration,
   loadEventEnd: (record) => record.duration,
-  type: () => "navigate",
+  type: () => navigationTiming.type,
   redirectCount: () => 0,
   confidence: (record) => {
     let confidence = confidences.get(record);
