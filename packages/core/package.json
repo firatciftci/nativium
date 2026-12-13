@@ -30,7 +30,7 @@
     "./internal/build": "./src/build.ts"
   },
   "peerDependencies": {
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "dependencies": {
     "@acemir/cssom": "0.10.1",
@@ -61,7 +61,7 @@
     "lit": "3.3.3",
     "localforage": "1.10.0",
     "svelte": "^5.60.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "workbox-strategies": "7.4.1",
     "ws": "^8.23.1"
   },

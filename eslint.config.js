@@ -27,6 +27,7 @@ export default antfu(
       "packages/create/template/nuxt/**",
       "packages/create/template/react-router/**",
       "packages/create/template/tanstack-start/**",
+      "packages/create/template/astro/**",
     ],
     stylistic: false,
     markdown: false,
@@ -139,7 +140,7 @@ export default antfu(
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
       "packages/core/test/cts.test.ts",
-      "packages/cli/test/release.ts",
+      "packages/cli/test/frameworks/release.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },
@@ -234,6 +235,7 @@ export default antfu(
   {
     files: [
       "packages/create/template/**",
+      "packages/cli/test/frameworks/*.ts",
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
     ],

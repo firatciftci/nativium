@@ -115,6 +115,10 @@ export function newDocument(contentType: string, url?: string): SNDocument {
   return created;
 }
 
+export function setDocumentURL(owner: SNDocument, url: string): void {
+  addresses.set(owner, url);
+}
+
 function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
   insertIntoDocument(owner, [node], null, "");
 }
@@ -303,6 +307,7 @@ const SECONDARY: Record<string, Override> = {
   },
   activeElement: { get: (owner) => htmlChild(rootOf(owner), ["body"]) },
   cookie: { get: () => "", set: () => {} },
+  referrer: { get: () => "" },
   title: {
     get: (owner) => {
       const found = titleOf(owner);

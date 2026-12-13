@@ -61,19 +61,47 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > .lines { order: 2; }
 .g > details.marks { order: 3; }
 .g > .lines ~ .cols { order: 4; }
-.g > .small { order: 5; width: 44px; height: 20px; }
+.g > .lines ~ .cols ~ .cols { order: 5; }
+.g > .scrolled { order: 1; width: 60px; padding: 2px; border: 0; background: none; font: 16px/20px sans-serif; }
+.carousel { display: flex; width: 60px; height: 24px; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
+.carousel > b { flex: none; width: 40px; height: 24px; margin: 0; }
+.carousel::scroll-marker-group { display: flex; gap: 2px; height: 13px; margin-top: 2px; }
+.carousel > b::scroll-marker { content: ""; width: 9px; height: 9px; border: 2px solid rgb(30 60 200); background: rgb(250 220 220); }
+.carousel > b::scroll-marker:target-current { background: rgb(40 40 40); }
+.carousel::scroll-button(left), .carousel::scroll-button(right) { content: ""; appearance: none; width: 18px; height: 12px; padding: 0; border: 2px solid rgb(30 200 60); background: rgb(40 40 40); }
+.carousel::scroll-button(*):disabled { background: rgb(220 220 220); }
+.g > .paged { order: 4; width: 60px; padding: 2px; border: 0; background: none; }
+.pages { width: 60px; height: 20px; columns: 2; column-gap: 4px; column-fill: auto; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
+.pages i { display: block; height: 20px; background: rgb(40 40 40); }
+.pages::scroll-marker-group { display: flex; gap: 2px; height: 11px; margin-top: 2px; }
+.pages::column::scroll-marker { content: ""; width: 7px; height: 7px; border: 2px solid rgb(30 60 200); background: rgb(250 220 220); }
+.pages::column::scroll-marker:target-current { background: rgb(40 40 40); }
+.g > .spilled { order: 4; width: 60px; padding: 2px; border: 0; background: none; }
+.spilled p { margin: 0; height: 4px; font-size: 0; line-height: 0; }
+.spilled i { display: inline-block; width: 28px; height: 30px; vertical-align: top; background: rgb(40 40 40); }
+.spilled .scroller { height: 26px; overflow: auto; scrollbar-width: none; background: rgb(250 220 220); font-size: 0; line-height: 0; }
+.spilled .scroller div { height: 60px; padding-left: 16px; }
+.spilled .scroller i { width: 30px; height: 12px; background: rgb(30 60 200); }
+.g > .small { order: 5; width: 30px; height: 20px; }
 .grad { padding: 0; border: 0; background: linear-gradient(rgb(200 30 30), rgb(30 30 200)); }
 .grad.across { background: linear-gradient(to right, rgb(200 30 30), rgb(30 200 60)); }
 .grad.boxed { padding: 3px; border: 3px solid rgb(30 60 200); height: 8px; }
 .grad.stops { background: linear-gradient(rgb(40 40 40) 0 30%, rgb(250 220 220) 30% 70%, rgb(30 60 200) 70%); }
 .small.change { padding: 3px; height: 8px; border-color: rgb(30 60 200) rgb(30 60 200) rgb(200 30 30); }
 .small.change b { height: 6px; margin: 0; }
+.vmarks { display: flex; gap: 4px; width: auto; height: 52px; padding: 4px; }
+.marks.vertical { writing-mode: vertical-rl; padding: 0; font: 14px/18px sans-serif; }
+.marks.vertical.lr { writing-mode: vertical-lr; font: 15px/20px sans-serif; }
+.marks.vertical.outside { list-style-position: outside; padding-top: 20px; }
+.lines.clone { width: 80px; font: 12px/15px sans-serif; }
+.lines.clone span { box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: 4px; padding: 1px 3px; }
+.g > .vmarks, .g > .clone { order: 4; }
 </style>
 <div class="g">
-<div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-<div class="probe thin"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-<div class="probe nudge"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-<div class="probe odd">${"<b></b>".repeat(18)}</div>
+<div class="probe">${"<b></b>".repeat(6)}</div>
+<div class="probe thin">${"<b></b>".repeat(6)}</div>
+<div class="probe nudge">${"<b></b>".repeat(6)}</div>
+<div class="probe odd">${"<b></b>".repeat(12)}</div>
 <div class="probe cols"><div class="frag">${"<b></b>".repeat(11)}</div></div>
 <div class="probe lines"><span>wide words wrap over several lines here</span></div>
 <div class="probe cols"><div class="frag flex">${"<b></b>".repeat(7)}</div></div>
@@ -83,6 +111,9 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <ul class="probe marks"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li><li></li></ul>
 <details class="probe marks"><summary><i></i></summary></details>
 <details class="probe marks" open><summary><i></i></summary></details>
+<div class="probe scrolled"><div class="carousel"><b></b><b></b><b></b></div></div>
+<div class="probe spilled"><p><i></i><i></i></p><div class="scroller"><div><i></i></div></div></div>
+<div class="probe paged"><div class="pages"><i></i><i></i><i></i><i></i></div></div>
 <div class="probe small grad"></div>
 <div class="probe small grad across"></div>
 <div class="probe small grad boxed"></div>
@@ -92,12 +123,14 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe small change" id="sn-border"><b></b></div>
 <div class="probe small change" id="sn-shadow"><b></b></div>
 <div class="probe small change" id="sn-revert"><b></b></div>
+<div class="probe vmarks">${["", " lr", " lr outside"].map((kind) => `<ul class="marks vertical${kind}"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li></ul>`).join("")}</div>
+<div class="probe lines clone"><span>wrap words here</span></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
   host.id = "sn-paint";
-  host.setAttribute("style", "position: absolute; left: 0; top: 72px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
+  host.setAttribute("style", "position: absolute; left: 0; top: max(24px, env(safe-area-inset-top)); right: 0; min-height: 800px; background: white; z-index: 2147483647");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
   const find = (id) => document.getElementById(id).style;
@@ -200,7 +233,8 @@ function compare(
   const [bx, by] = origin(b);
   const [marker, ...probes] = wanted;
   const [gotMarker, ...gotProbes] = got;
-  const device = (value: number): number => Math.round(value * dpr) - 2;
+  const device = (value: number): number =>
+    Math.round(Math.round(value * dpr * 64) / 64) - 2;
   const out: Array<string> = [];
   for (const [index, rect] of probes.entries()) {
     const other = gotProbes[index];
@@ -385,10 +419,18 @@ async function native(): Promise<Shot> {
     ],
     { cwd: lab, stdio: ["ignore", "ignore", "inherit"], detached: true },
   );
+  const ended: { code: number | null } = { code: null };
+  dev.on("exit", (code) => {
+    ended.code = code ?? 1;
+  });
   try {
     const deadline = Date.now() + 300_000;
     for (;;) {
       await delay(3000);
+      if (ended.code != null)
+        throw new Error(
+          `nativium dev exited with code ${ended.code} before serving`,
+        );
       try {
         drive(devPort, SETUP);
         break;
@@ -408,10 +450,6 @@ async function native(): Promise<Shot> {
   }
 }
 
-if (platform === "ios") {
-  quietly(["simctl", "boot", udid ?? ""]);
-  output("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
-}
 let expected: Shot;
 let actual: Shot;
 try {
@@ -446,6 +484,10 @@ try {
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  writeFileSync(
+    `${saved}-rects.json`,
+    JSON.stringify({ expected: expected.probes, actual: actual.probes }),
+  );
   process.stdout.write(
     `captures in ${saved}-expected.png and ${saved}-actual.png\n`,
   );

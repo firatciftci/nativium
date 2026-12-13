@@ -877,6 +877,9 @@ fn key_of(selector: &Selector<Impl>) -> Key {
     let mut tags = None;
     let mut attribute = None;
     let mut state = 0;
+    let is_virtual = selector
+        .pseudo_element()
+        .is_some_and(|pseudo| pseudo.is_virtual());
     for component in selector.iter() {
         match component {
             Component::Class(class) => return Key::Class(class.0.clone()),
@@ -892,7 +895,9 @@ fn key_of(selector: &Selector<Impl>) -> Key {
             Component::AttributeInNoNamespace { local_name, .. } if attribute.is_none() => {
                 attribute = Some(local_name.0.clone());
             }
-            Component::NonTSPseudoClass(class) if state == 0 => state = class.state(),
+            Component::NonTSPseudoClass(class) if state == 0 && !is_virtual => {
+                state = class.state();
+            }
             _ => {}
         }
     }

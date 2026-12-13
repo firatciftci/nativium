@@ -34,6 +34,9 @@ The mobile web platform, implemented natively: apps written with HTML elements, 
 | `packages/sveltekit`      | `@nativium/sveltekit`: the SvelteKit integration                    |
 | `packages/react-router`   | `@nativium/react-router`: the React Router integration              |
 | `packages/tanstack-start` | `@nativium/tanstack-start`: the TanStack Start integration          |
+| `packages/next`           | `@nativium/next`: the Next.js integration, through vinext           |
+| `packages/nuxt`           | `@nativium/nuxt`: the Nuxt integration                              |
+| `packages/astro`          | `@nativium/astro`: the Astro integration                            |
 | `packages/create`         | `create-nativium`: the project starter                              |
 | `packages/ui`             | `@nativium/ui`: Tier 2 components                                   |
 | `packages/cli`            | The `nativium` CLI: dev, drive, oracle, verify                      |

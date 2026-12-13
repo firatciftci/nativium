@@ -1,12 +1,13 @@
 import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { simctl } from "./simctl.ts";
 
-type Release = "dev" | "preview" | "vinext" | "nuxt";
+type Release = "dev" | "preview" | "vinext" | "nuxt" | "astro";
 type Origin = {
   args: Array<string>;
   ready: RegExp;
@@ -64,6 +65,7 @@ const APPS: Record<string, App> = {
     port: 5340,
     release: "preview",
   },
+  astro: { title: "Astro", routes: true, port: 5350, release: "astro" },
 };
 
 function run(command: string, args: Array<string>, cwd = root): string {
@@ -77,7 +79,7 @@ function run(command: string, args: Array<string>, cwd = root): string {
 
 function terminate(id: string): void {
   try {
-    run("xcrun", ["simctl", "terminate", udid ?? "", id]);
+    simctl(["terminate", udid ?? "", id]);
   } catch {}
 }
 
@@ -184,6 +186,12 @@ async function isWorking(
 ): Promise<boolean> {
   const steps: Array<() => Promise<boolean>> = [
     async () => isShowing(port, text("h1"), app.title),
+    async () =>
+      isShowing(
+        port,
+        'document.querySelectorAll("astro-island[ssr]").length',
+        "0",
+      ),
     async () => {
       drive(port, ["tap", ".count"]);
       return isShowing(port, text(".count"), "Count: 1");
@@ -234,11 +242,17 @@ async function devServer(
   port: number,
   args: Array<string> = [],
 ): Promise<ChildProcess> {
-  return start(
+  const child = await start(
     name,
     [CLI, "dev", ...args, "--port", String(port)],
     cwd,
-    /Local:/,
+    /Local:\s+http:\/\/[^\s:]+:\d+\//,
+  );
+  const output = readFileSync(path.join(logs, `${name}.log`), "utf8");
+  if (output.includes(`:${port}/`)) return child;
+  await stop({ processes: [child], drive: port });
+  throw new Error(
+    `${name} couldn't listen on port ${port}; another run in this worktree may hold it`,
   );
 }
 
@@ -259,6 +273,18 @@ function originOf(release: Release, port: number, cwd: string): Origin {
         at,
       ],
       ready: /running at/,
+      variables: {},
+    };
+  if (release === "astro")
+    return {
+      args: [
+        path.join(cwd, "node_modules/astro/bin/astro.mjs"),
+        "preview",
+        "--port",
+        at,
+        "--ignore-lock",
+      ],
+      ready: /localhost:\d+/,
       variables: {},
     };
   return {
@@ -300,9 +326,8 @@ function launchIos(cwd: string, port: number): () => void {
     "raw",
     path.join(bundle, "Info.plist"),
   ]).trim();
-  run("xcrun", ["simctl", "install", udid ?? "", bundle]);
-  run("xcrun", [
-    "simctl",
+  simctl(["install", udid ?? "", bundle]);
+  simctl([
     "launch",
     "--terminate-running-process",
     udid ?? "",
@@ -312,7 +337,7 @@ function launchIos(cwd: string, port: number): () => void {
   ]);
   return () => {
     terminate(id);
-    run("xcrun", ["simctl", "uninstall", udid ?? "", id]);
+    simctl(["uninstall", udid ?? "", id]);
   };
 }
 
@@ -456,8 +481,6 @@ if (unknown.length > 0)
   throw new Error(
     `${unknown.join(", ")} isn't in frameworks/; use ${Object.keys(APPS).join(", ")}`,
   );
-if (platform === "ios")
-  run("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
 if (process.env.DEVAPP === "1")
   run(process.execPath, [
     path.join(root, "scripts", `build-dev-${platform}.ts`),
@@ -474,6 +497,6 @@ try {
     failures += results.filter((result) => !result).length;
   }
 } finally {
-  if (platform === "ios") run("xcrun", ["simctl", "shutdown", udid ?? ""]);
+  if (platform === "ios") simctl(["shutdown", udid ?? ""]);
 }
 process.exitCode = failures > 0 ? 1 : 0;

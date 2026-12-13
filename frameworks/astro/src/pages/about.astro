@@ -1,0 +1,14 @@
+---
+const message = await Promise.resolve("From the server");
+---
+
+<html lang="en">
+  <head>
+    <title>About</title>
+  </head>
+  <body>
+    <h1>About</h1>
+    <p class="message">{message}</p>
+    <a class="home" href="/">Home</a>
+  </body>
+</html>

@@ -227,8 +227,28 @@ impl<'a> Names<'a> {
             hidden_ok: false,
         };
         let mut source = NameSource::None;
-        let text = self.alternative(&mut walk, id, mode, Some(role), &mut source);
-        (normalize(&text), source)
+        let text = normalize(&self.alternative(&mut walk, id, mode, Some(role), &mut source));
+        if text.is_empty()
+            && let Some(direction) = self.scroll_button_direction(id)
+        {
+            return (format!("Scroll {direction}"), NameSource::Value);
+        }
+        (text, source)
+    }
+
+    fn scroll_button_direction(&self, id: NodeId) -> Option<&'static str> {
+        if !is_pseudo(id) {
+            return None;
+        }
+        let pseudo = crate::tree::Pseudo::of_tag(&self.tree.element(id)?.tag)?;
+        if !pseudo.is_button() {
+            return None;
+        }
+        let style = self.core.style(self.tree.originating(id))?;
+        let mask = crate::pseudo::button_mask(pseudo, style);
+        let side =
+            (0..4).find(|&side| mask & crate::select::ButtonArg::ALL[1 + side].bit() != 0)?;
+        Some(["up", "right", "down", "left"][side])
     }
 
     pub fn content_text(&self, id: NodeId) -> String {

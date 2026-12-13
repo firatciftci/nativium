@@ -13,7 +13,7 @@ use accesskit::{
 
 use crate::Core;
 use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, State, Tree, is_pseudo};
+use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Pseudo, State, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
 pub const POPUP: NodeId = 0x8000_0000;
@@ -303,6 +303,9 @@ fn relevant(element: &Element) -> u8 {
 
 fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
     let tag = element.tag.as_str();
+    if is_pseudo(id) && tag.starts_with("::scroll-button(") {
+        return element.state.has(State::DISABLED);
+    }
     if !is_form_control(tag) || matches!(tag, "fieldset" | "optgroup") {
         return false;
     }
@@ -495,6 +498,7 @@ fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
         "button" | "select" | "textarea" | "iframe" => true,
         "input" => role::input_type(element) != "hidden",
         "summary" => is_first_summary(tree, id),
+        tag if is_pseudo(id) && (is_marker_tag(tag) || tag.starts_with("::scroll-button(")) => true,
         _ => element
             .attr("contenteditable")
             .is_some_and(|value| !value.eq_ignore_ascii_case("false")),
@@ -720,7 +724,7 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
 fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
     let tree = core.tree();
     let mut found = false;
-    for child in tree.children(id) {
+    for child in core.layout.scroll.ax_children(tree, id) {
         match &tree.node(child).kind {
             Kind::Text(text) => {
                 found |= space::has_layout(core, child) || is_pseudo(child) && !text.is_empty();
@@ -1467,9 +1471,20 @@ impl Accessibility {
         let internal = names.tree.element(id).is_some_and(|element| {
             !element.svg && matches!(element.tag.as_str(), "select" | "optgroup")
         });
+        if is_pseudo(id)
+            && names
+                .tree
+                .element(id)
+                .is_some_and(|element| is_marker_tag(&element.tag))
+        {
+            return out;
+        }
         let mut children: Vec<NodeId> = names
-            .tree
-            .children(id)
+            .core
+            .layout
+            .scroll
+            .ax_children(names.tree, id)
+            .into_iter()
             .filter(|&child| !internal || !is_pseudo(child))
             .filter(|&child| !names.tree.is_first_letter(child))
             .collect();
@@ -1651,6 +1666,23 @@ impl Accessibility {
             .then_some(Role::GenericContainer)
         } else if element.svg && tag != "svg" {
             svg_implicit(tree, id, element)
+        } else if is_pseudo(id) && (tag.starts_with("::scroll-marker") || is_marker_tag(tag)) {
+            let is_marker = is_marker_tag(tag);
+            let group = if is_marker {
+                core.layout.scroll.parent.get(&id).copied()
+            } else {
+                Some(id)
+            };
+            let tabs = group
+                .and_then(|group| core.style(tree.originating(group)))
+                .and_then(|style| style.scroll_marker_group)
+                .is_some_and(|mode| mode.tabs);
+            Some(match (is_marker, tabs) {
+                (true, true) => Role::Tab,
+                (true, false) => Role::Link,
+                (false, true) => Role::TabList,
+                (false, false) => Role::Navigation,
+            })
         } else {
             role::implicit(element, &scope)
         };
@@ -2110,6 +2142,9 @@ impl Accessibility {
             }
         } else if role::supports_selected(role) {
             match element.aria("aria-selected") {
+                None if is_pseudo(id) && role == Role::Tab => {
+                    node.set_selected(element.state.has(State::TARGET_CURRENT));
+                }
                 Some(value) => node.set_selected(value.trim().eq_ignore_ascii_case("true")),
                 None if matches!(role, Role::TreeItem | Role::ListBoxOption | Role::Tab) => {
                     node.set_selected(false);
@@ -2390,6 +2425,7 @@ impl Accessibility {
                 .style(id)
                 .is_some_and(|style| style.visible && !style.locked);
             if visible && !disabled && !blocked {
+                found.extend(core.carousel_stops(id).into_iter().map(|stop| (0, stop)));
                 let index = tabindex(element);
                 let tabbable = match index {
                     Some(index) => index >= 0,
@@ -2517,4 +2553,8 @@ fn links(tree: &Tree, id: NodeId) -> bool {
         stack.extend(tree.children(current));
     }
     false
+}
+
+fn is_marker_tag(tag: &str) -> bool {
+    tag == Pseudo::ScrollMarker.tag() || tag == Pseudo::ColumnMarker.tag()
 }

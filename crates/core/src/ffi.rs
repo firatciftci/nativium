@@ -1402,6 +1402,7 @@ struct Sent {
     print: u64,
     index: u32,
     place: u64,
+    size: [f32; 2],
 }
 
 fn place_of(placed: &Placement, ordinal: u32) -> u64 {
@@ -1578,6 +1579,7 @@ impl Frames {
                 print,
                 index: converted.index,
                 place,
+                size: [converted.width, converted.height],
             },
         );
     }
@@ -1620,6 +1622,7 @@ impl Frames {
                     print,
                     index: converted.index,
                     place: place_of(&placed, converted.index),
+                    size: [converted.width, converted.height],
                 },
             );
         }
@@ -2395,7 +2398,8 @@ pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
         ..
     } = unsafe { &mut *core };
     let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
-    paint_of(core, paint, id, shift)
+    let size = frames.seen.get(&id).map(|sent| sent.size);
+    paint_of(core, paint, id, shift, size)
 }
 
 #[derive(Default)]
@@ -2548,6 +2552,7 @@ pub(crate) fn paint_of(
     buffers: &mut PaintBuffers,
     id: u32,
     shift: [f32; 2],
+    snapped: Option<[f32; 2]>,
 ) -> SnPaint {
     let PaintBuffers {
         shadows,
@@ -2592,6 +2597,10 @@ pub(crate) fn paint_of(
     }) else {
         return empty;
     };
+    if let Some([width, height]) = snapped {
+        frame.width = width;
+        frame.height = height;
+    }
     let mut area = [0.0; 4];
     if let Some(table) = core.table_paint(id) {
         if let Some(grid) = table.area {
