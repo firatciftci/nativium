@@ -1,10 +1,10 @@
 <script lang="ts">
+  import "@nativium/ui/dialog";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
   import * as AlertDialog from "#ui/alert-dialog";
   import * as Combobox from "#ui/combobox";
   import * as ContextMenu from "#ui/context-menu";
-  import * as Dialog from "#ui/dialog";
   import * as Drawer from "#ui/drawer";
   import * as DropdownMenu from "#ui/dropdown-menu";
   import * as HoverCard from "#ui/hover-card";
@@ -78,25 +78,41 @@
     <h2 class="font-medium">Dialogs</h2>
     <p class="text-sm text-muted-foreground">Name: {name}</p>
     <div class="flex flex-wrap gap-2">
-      <Dialog.Root
-        bind:open={dialog}
-        onOpenChange={(open) => {
-          if (open) draft = name;
+      <Button
+        variant="outline"
+        class="dialog-trigger"
+        onclick={() => {
+          dialog = true;
+        }}>Edit profile</Button
+      >
+      <nv-dialog
+        id="edit-profile"
+        class="w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background p-6 text-foreground shadow-lg sm:max-w-lg"
+        aria-labelledby="edit-profile-title"
+        aria-describedby="edit-profile-description"
+        open={dialog}
+        onbeforetoggle={(event) => {
+          if (event.newState === "open") draft = name;
+        }}
+        ontoggle={(event) => {
+          dialog = event.newState === "open";
         }}
       >
-        <Dialog.Trigger>
-          {#snippet child({ props })}
-            <Button variant="outline" class="dialog-trigger" {...props}
-              >Edit profile</Button
+        <div class="grid gap-4">
+          <div class="flex flex-col gap-2 text-center sm:text-left">
+            <h2
+              id="edit-profile-title"
+              class="text-lg leading-none font-semibold"
             >
-          {/snippet}
-        </Dialog.Trigger>
-        <Dialog.Content>
-          <Dialog.Header>
-            <Dialog.Title>Edit profile</Dialog.Title>
-            <Dialog.Description>Change your name, then save.</Dialog.Description
+              Edit profile
+            </h2>
+            <p
+              id="edit-profile-description"
+              class="text-sm text-muted-foreground"
             >
-          </Dialog.Header>
+              Change your name, then save.
+            </p>
+          </div>
           <label class="flex flex-col gap-2 text-sm font-medium">
             Name
             <input
@@ -104,7 +120,7 @@
               bind:value={draft}
             />
           </label>
-          <Dialog.Footer>
+          <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <Button
               class="save"
               onclick={() => {
@@ -113,9 +129,9 @@
                 dialog = false;
               }}>Save</Button
             >
-          </Dialog.Footer>
-        </Dialog.Content>
-      </Dialog.Root>
+          </div>
+        </div>
+      </nv-dialog>
 
       <AlertDialog.Root bind:open={alert}>
         <AlertDialog.Trigger>
