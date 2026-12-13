@@ -35,6 +35,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A frame inside a core-rendered frame now opens while its parent's document is parsed, so an inline script after an `iframe` sees it in `frames`. The parent document's `load` waits for its child frames' `load`.
 - On sn-shared and sn-android, probes of the window's shape, a frame window's shape, nested frames with `parent.postMessage`, index properties, and strict assignments give Chromium's results, apart from the index and Proxy differences above.
 
+### 2026-12-13: `SharedArrayBuffer` and `Atomics`
+
+- An app is cross-origin isolated when its document is declared to be served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` or `credentialless`, the rule Chromium applies. The Vite plugin reads `server.headers` in development and `preview.headers` in a build, plus any headers an integration returns from `api.nativium.documentHeaders`. When the headers isolate the app, the plugin flips the declared flag in `web/isolation.ts` so that the main runtime, workers, and the headless host all follow it. SvelteKit sets its response headers in server code the plugin can't read, so its integration supplies none. The workers page says to declare them in the Vite config.
+- Without isolation, `SharedArrayBuffer` is deleted from the global (Node's own included on the headless host) and `crossOriginIsolated` is `false`, as in Chromium. `Atomics` stays.
+- Patch `0021` adds `SharedArrayBuffer` and `Atomics` to Hermes. A shared buffer's memory is a reference-counted block that buffers in several runtimes can share. Waiters live in a process-wide list. A runtime that can't block throws from `Atomics.wait`, and a settled `waitAsync` waiter calls the runtime's wake callback. JSI exposes this as `IHermesSharedMemory`. Because the console host implements test262's `$262.agent`, the `Atomics` and `SharedArrayBuffer` suites run: 530 more tests pass, with the same 243 failures as before.
+- The main runtime can't block. Its wake callback wakes the runtime's port queue (`Workers::deliver` resolves the waiters on the runtime's thread). Because `postMessage()` and `structuredClone()` pass a block by an id from a process-wide table, the receiver gets a new `SharedArrayBuffer` over the same memory. History state and IndexedDB refuse a shared buffer with Chromium's storage message. `BroadcastChannel` delivers `messageerror`. On the headless host, the main thread holds the table that each worker registers its buffers in over its own Node port. `Atomics.wait` on the main thread throws.
+- On sn-shared and sn-android-2, a probe of `Atomics` (a worker that waits and notifies), cloning, and the property descriptors gives Chromium's output in an isolated app and in one that isn't, apart from the message for converting a number to a BigInt.
+- Prior art checked: the HTML standard's cross-origin isolation and agent clusters, Chromium's `SharedArrayBuffer` gating, V8's futex wait list, and test262's agent harness.
+
 ### 2026-12-13: the Selection API around text controls follows each platform's browser
 
 - On iOS, the Selection API follows Safari wherever its results come from Safari's selection and editing model. Android keeps Chrome's behavior. The Range and Selection algorithms (boundary points and mutations) stay one implementation. The `selectionAroundTextControls` platform probe runs 31 steps, covering Selection calls, focus changes, and text control selections. The results for `tools/oracle/platform/android.json` come from Chrome 145 on Android 17, and those for `tools/oracle/platform/ios.json` come from Safari 26 on iOS 26. The platform test checks both profiles against those results.
@@ -1927,6 +1936,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
+- Because `window.origin` isn't an own accessor of `window` on iOS and Android, `Object.getOwnPropertyDescriptor(window, "origin")` is `undefined`, while Chromium returns a getter and a setter.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
 - In the dev server, Vite's module runner awaits each import before it starts the next, so with top-level `await` a sibling import runs after the async module finishes (slow start, slow end, sibling), while Chromium and release builds run it as soon as the async module suspends (slow start, sibling, slow end).

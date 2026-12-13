@@ -449,6 +449,7 @@ fn flow_style(style: &ComputedStyle) -> Style {
             height: lpa(style.max_height),
         },
         aspect_ratio: style.ratio().filter(|_| !has_definite_size(style)),
+        aspect_ratio_content_box: style.aspect_auto,
         margin: side(style.margin),
         padding: Rect {
             top: lp(style.padding[0]),
@@ -1403,6 +1404,7 @@ impl<'a> Layout<'a> {
             let ratio = intrinsic.and_then(|intrinsic| intrinsic.ratio);
             node_style.item_is_replaced = true;
             if (style.aspect_ratio.is_none() || style.aspect_auto) && !has_definite_size(style) {
+                node_style.aspect_ratio_content_box = true;
                 node_style.aspect_ratio = ratio.or_else(|| {
                     style
                         .ratio()

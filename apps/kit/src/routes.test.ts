@@ -5,12 +5,14 @@ import process from "node:process";
 import { createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appCopy } from "#test/copy.ts";
+import { holdWatchdog } from "#test/watchdog.ts";
 
 type Tree = { tag: string; text?: string; children?: Array<Tree> };
 type Location = { url: string };
 
 const root = appCopy("routes");
 const PORTS = [5884, 5885, 5886];
+const STARTUP = 180_000;
 const requests: Array<string> = [];
 const network = { isOffline: false };
 
@@ -130,9 +132,10 @@ async function touchSlowLink(type: string): Promise<void> {
 }
 
 beforeAll(async () => {
+  holdWatchdog(STARTUP);
   await device.start();
-  await shows("main h1", "Items", 150_000);
-}, 180_000);
+  await shows("main h1", "Items", STARTUP - 30_000);
+}, STARTUP);
 
 afterAll(async () => {
   device.close();

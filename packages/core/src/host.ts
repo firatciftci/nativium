@@ -226,6 +226,8 @@ export type Host = Backend & {
   portStart?: (port: number) => void;
   portClose?: (port: number) => void;
   portJoin?: (name: string) => number;
+  shareBuffer?: (buffer: object) => number;
+  sharedBuffer?: (id: number) => object | null;
   portMessage?: (
     port: number,
     json: string,

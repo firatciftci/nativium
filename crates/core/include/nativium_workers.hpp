@@ -33,8 +33,8 @@
 
 namespace nativium {
 
-inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
-  return facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
+inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false) {
+  auto runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
                                                  .withEnableTDZ(true)
@@ -43,6 +43,9 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
                                                  .withSettableGlobalPrototype(true)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());
+  auto *memory = facebook::jsi::castInterface<facebook::hermes::IHermesSharedMemory>(runtime.get());
+  if (memory != nullptr) memory->setAgentCanBlock(isWorker);
+  return runtime;
 }
 
 enum class LogLevel { Log, Info, Debug, Warn, Error };
@@ -445,7 +448,7 @@ class Worker {
   void run() {
     if (platform_->enterThread) platform_->enterThread();
     {
-      auto runtime = makeRuntime();
+      auto runtime = makeRuntime(true);
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();
@@ -787,6 +790,17 @@ inline void installCodec(facebook::jsi::Runtime &rt, facebook::jsi::Object &host
 
 namespace detail {
 
+struct SharedBlocks {
+  std::mutex mutex;
+  std::unordered_map<uint64_t, std::shared_ptr<void>> blocks;
+  uint64_t next = 0;
+};
+
+inline SharedBlocks &sharedBlocks() {
+  static SharedBlocks *blocks = new SharedBlocks();
+  return *blocks;
+}
+
 inline facebook::jsi::Value evaluateSource(facebook::jsi::Runtime &rt, const facebook::jsi::Value &code, const facebook::jsi::Value &url) {
   namespace jsi = facebook::jsi;
   auto source = std::make_shared<jsi::StringBuffer>(code.asString(rt).utf8(rt));
@@ -848,6 +862,32 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     if (dda != nullptr && count >= 1 && args[0].isObject()) dda->setIsHTMLDDA(args[0].getObject(rt));
     return jsi::Value::undefined();
   }));
+  if (auto *memory = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt)) {
+    memory->setAtomicsWake([runtime = runtime_] { sn_ports_wake(runtime); });
+    host.setProperty(rt, "shareBuffer", detail::hostFunction(rt, "shareBuffer", 1, [memory](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1 || !args[0].isObject()) return jsi::Value::null();
+      std::shared_ptr<void> block = memory->getSharedArrayBufferBlock(args[0].getObject(rt));
+      if (block == nullptr) return jsi::Value::null();
+      detail::SharedBlocks &shared = detail::sharedBlocks();
+      std::lock_guard<std::mutex> lock(shared.mutex);
+      uint64_t id = ++shared.next;
+      shared.blocks.emplace(id, std::move(block));
+      return jsi::Value(static_cast<double>(id));
+    }));
+    host.setProperty(rt, "sharedBuffer", detail::hostFunction(rt, "sharedBuffer", 1, [memory](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1 || !args[0].isNumber()) return jsi::Value::null();
+      std::shared_ptr<void> block;
+      {
+        detail::SharedBlocks &shared = detail::sharedBlocks();
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        auto found = shared.blocks.find(static_cast<uint64_t>(args[0].getNumber()));
+        if (found == shared.blocks.end()) return jsi::Value::null();
+        block = std::move(found->second);
+        shared.blocks.erase(found);
+      }
+      return jsi::Value(rt, memory->createSharedArrayBuffer(block));
+    }));
+  }
   host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
     jsi::ArrayBuffer commands = args[0].getObject(rt).getArrayBuffer(rt);
@@ -955,8 +995,10 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
 
 inline bool Workers::deliver(facebook::jsi::Runtime &rt) {
   namespace jsi = facebook::jsi;
+  auto *memory = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt);
+  bool resolved = memory != nullptr && memory->resolveAtomicsWaiters();
   SnDelivery delivery{};
-  if (!sn_ports_next(runtime_, &delivery)) return false;
+  if (!sn_ports_next(runtime_, &delivery)) return resolved;
   jsi::Value data = delivery.data.len == 0 ? jsi::Value::null() : detail::arrayBuffer(rt, delivery.data.ptr, delivery.data.len);
   jsi::Array ports(rt, delivery.count);
   for (size_t index = 0; index < delivery.count; ++index)

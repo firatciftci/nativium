@@ -12,6 +12,10 @@ import {
 } from "./events.ts";
 import { FileReaderSync } from "./file-reader.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
+import {
+  installCrossOriginIsolated,
+  setCrossOriginIsolated,
+} from "./isolation.ts";
 import { connectLocks, deliverLocks, lockManager } from "./locks.ts";
 import {
   deliver,
@@ -192,6 +196,8 @@ Object.assign(globalThis, {
   reportError,
 });
 for (const [name, value] of Object.entries(storageGlobals)) define(name, value);
+installCrossOriginIsolated(WorkerGlobalScope.prototype);
+setCrossOriginIsolated(settings.crossOriginIsolated);
 define("FileReaderSync", FileReaderSync);
 define("WorkerGlobalScope", WorkerGlobalScope);
 define("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);

@@ -1,8 +1,10 @@
 import type { Host } from "#host";
+import type { Sharing } from "./clone.ts";
 import {
   deserialize,
   serializeMessage,
   setPortHooks,
+  setSharedHooks,
   transferList,
 } from "./clone.ts";
 import {
@@ -17,6 +19,7 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { isCrossOriginIsolated } from "./isolation.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
 import Uploads from "./uploads.native.ts";
@@ -96,8 +99,15 @@ function envelope(
   prefix: string,
   transfer: Array<unknown> = [],
   source: object | null = null,
+  sharing?: Sharing,
 ): { json: string; data: ArrayBuffer | null; ports: Array<number> } {
-  const { bytes, ports } = serializeMessage(value, transfer, prefix, source);
+  const { bytes, ports } = serializeMessage(
+    value,
+    transfer,
+    prefix,
+    source,
+    sharing,
+  );
   return { json: String(kind), data: bytes.buffer, ports };
 }
 
@@ -108,8 +118,16 @@ export function post(
   prefix: string,
   transfer: Array<unknown> = [],
   source: object | null = null,
+  sharing?: Sharing,
 ): void {
-  const { json, data, ports } = envelope(kind, value, prefix, transfer, source);
+  const { json, data, ports } = envelope(
+    kind,
+    value,
+    prefix,
+    transfer,
+    source,
+    sharing,
+  );
   host().portPost?.(port, json, data, ports);
 }
 
@@ -249,6 +267,11 @@ setPortHooks({
   create: (id) => createPort(id),
 });
 
+setSharedHooks({
+  share: (buffer) => state.host?.shareBuffer?.(buffer) ?? null,
+  take: (id) => state.host?.sharedBuffer?.(id) ?? null,
+});
+
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();
 
 class MessageChannel {
@@ -299,7 +322,7 @@ export class BroadcastChannel extends EventTarget {
     const prefix = "Failed to execute 'postMessage' on 'BroadcastChannel': ";
     if (id == null)
       throw new DOMException(`${prefix}Channel is closed`, "InvalidStateError");
-    post(id, MESSAGE, message, prefix);
+    post(id, MESSAGE, message, prefix, [], null, "unshared");
   }
 
   close(): void {
@@ -546,6 +569,7 @@ export class Worker extends EventTarget {
         intl: native.intl === true,
         identity: currentIdentity(),
         platform: native.platform ?? "",
+        crossOriginIsolated: isCrossOriginIsolated(),
       }),
     );
   }

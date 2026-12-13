@@ -685,6 +685,7 @@ export type HeadlessOptions = {
   cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
+  crossOriginIsolated?: boolean;
 };
 ```
 
