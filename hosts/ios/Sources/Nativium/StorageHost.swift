@@ -1,7 +1,7 @@
 import Foundation
 
 final class StorageHost: SnStorageSpec {
-  private static var sessions: Dictionary<String, Dictionary<String, String>> = [:]
+  static var sessions: Dictionary<String, Dictionary<String, String>> = [:]
 
   func session(origin: String) -> [String: String] {
     Self.sessions[origin] ?? [:]

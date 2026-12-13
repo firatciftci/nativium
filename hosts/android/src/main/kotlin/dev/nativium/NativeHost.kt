@@ -85,6 +85,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
 
+  fun evaluate(source: ByteArray, url: String) = nativeEvaluate(handle, source, url)
+
   fun receive(text: String) = nativeReceive(handle, text)
 
   fun sync() { if (handle != 0L) nativeSync(handle) }

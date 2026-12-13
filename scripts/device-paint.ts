@@ -96,6 +96,10 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .lines.clone { width: 80px; font: 12px/15px sans-serif; }
 .lines.clone span { box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: 4px; padding: 1px 3px; }
 .g > .vmarks, .g > .clone { order: 4; }
+.g > .anch { order: 5; position: relative; width: 60px; height: 40px; padding: 0; border: 0; }
+.anch i { display: block; anchor-name: --probe; width: 16px; height: 10px; margin: 24px 0 0 20px; background: rgb(40 40 40); }
+.anch b { position: absolute; position-anchor: --probe; position-area: bottom; width: 12px; height: 12px; margin: 0; background: rgb(30 60 200); position-try-fallbacks: flip-block; }
+.anch s { position: absolute; position-anchor: --probe; left: anchor(right); top: anchor(top); width: 10px; height: 6px; background: rgb(30 200 60); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -125,6 +129,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe small change" id="sn-revert"><b></b></div>
 <div class="probe vmarks">${["", " lr", " lr outside"].map((kind) => `<ul class="marks vertical${kind}"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li></ul>`).join("")}</div>
 <div class="probe lines clone"><span>wrap words here</span></div>
+<div class="probe anch"><i></i><b></b><s></s></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";

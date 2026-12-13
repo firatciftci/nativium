@@ -893,6 +893,9 @@ importers:
       hermes-compiler:
         specifier: 260318099.0.9
         version: 260318099.0.9
+      lightningcss:
+        specifier: ^1.33.0
+        version: 1.33.0
       playwright-core:
         specifier: ^1.65.2
         version: 1.65.2

@@ -31,6 +31,39 @@ export type ModuleTransform =
 
 export type Parent = Node & Record<string, unknown>;
 
+function positionsOf(source: string): (offset: number) => [number, number] {
+  const starts = [0];
+  for (const match of source.matchAll(/\r\n?|[\n\u{2028}\u{2029}]/gu))
+    starts.push(match.index + match[0].length);
+  return (offset) => {
+    let low = 0;
+    let high = starts.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if ((starts[middle] ?? 0) <= offset) low = middle;
+      else high = middle - 1;
+    }
+    return [low, offset - (starts[low] ?? 0)];
+  };
+}
+
+function callsAtCallee(
+  source: string,
+  mappings: Array<Array<Array<number>>>,
+  calls: Array<[paren: number, callee: number]>,
+): Array<Array<Array<number>>> {
+  const positionOf = positionsOf(source);
+  const callees = new Map<string, [number, number]>();
+  for (const [paren, callee] of calls)
+    callees.set(positionOf(paren).join(":"), positionOf(callee));
+  for (const segments of mappings)
+    for (const segment of segments) {
+      const callee = callees.get(`${segment[2]}:${segment[3]}`);
+      if (callee != null) segment.splice(2, 2, ...callee);
+    }
+  return mappings;
+}
+
 const LABELED = new Set([
   "LabeledStatement",
   "BreakStatement",
@@ -396,6 +429,7 @@ export function transformModule(
         s.overwrite(node.start, node.start + 6, importName);
     },
   );
+  const calls: Array<[paren: number, callee: number]> = [];
   for (const [id, stack] of identifiers) {
     const binding = bindings.get(id.name);
     const parent = stack[0] as Parent;
@@ -409,14 +443,17 @@ export function transformModule(
       if (!inPattern.has(parent)) s.appendLeft(id.end, `:${binding}`);
     } else if (parent.type === "CallExpression" && parent.callee === id) {
       s.overwrite(id.start, id.end, `(0,${binding})`);
+      calls.push([source.indexOf("(", id.end), id.start]);
     } else s.overwrite(id.start, id.end, binding);
   }
   const isAsync = isTopLevelAwait(program);
   const header = `(${isAsync ? "async function" : "function*"}(__sn_import,__sn_export,$snmeta,${importName},__sn_start){"use strict";${prologue.join("")}${isAsync ? "await __sn_start;" : "yield;"}`;
   s.prepend(header).append("\n})");
+  const { mappings } = s.generateDecodedMap({ hires: "boundary" });
   return {
     code: s.toString(),
-    mappings: s.generateDecodedMap({ hires: "boundary" }).mappings,
+    mappings:
+      calls.length === 0 ? mappings : callsAtCallee(source, mappings, calls),
     imports,
     types,
     exports: [...exports],

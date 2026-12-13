@@ -4,6 +4,7 @@ import type { SNElement } from "#renderer";
 import type { ScreenOrientation } from "#web/device";
 import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
+import { installUpdates } from "#native/updates";
 import { profile } from "#profile";
 import {
   didBeginFrame,
@@ -32,6 +33,10 @@ import {
   SNText,
   SVGAnimatedString,
 } from "#renderer";
+import {
+  audioSessionInterfaces,
+  installAudioSession,
+} from "#web/audio-session";
 import {
   ClipboardEvent,
   ClipboardItem,
@@ -165,6 +170,7 @@ import {
   location,
   navigation,
   navigationGlobals,
+  persistPageState,
 } from "./navigation.ts";
 import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
@@ -923,10 +929,12 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installContacts()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
+    ...Object.getOwnPropertyDescriptors(installAudioSession()),
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
   installWebAssembly();
+  installUpdates();
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => {
@@ -1077,6 +1085,7 @@ export function installWindow(): void {
     ...contactsInterfaces(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
+    ...audioSessionInterfaces,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
@@ -1091,8 +1100,10 @@ export function installWindow(): void {
     sensorsVisibility(isHidden);
     gamepadVisibility(isHidden);
     geolocationVisibility(isHidden);
-    if (isHidden) releaseWakeLocks();
-    else permissionsChanged(null);
+    if (isHidden) {
+      releaseWakeLocks();
+      persistPageState();
+    } else permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
     visibilityChanged(isHidden ? "hidden" : "visible");
     const event = new Event("visibilitychange", { bubbles: true });

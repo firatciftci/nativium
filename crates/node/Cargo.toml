@@ -20,4 +20,5 @@ default = ["wasm"]
 wasm = ["dep:nativium-wasm"]
 
 [build-dependencies]
+cc = "1.14"
 napi-build = "2"

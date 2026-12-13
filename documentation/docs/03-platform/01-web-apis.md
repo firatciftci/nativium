@@ -18,6 +18,7 @@ On a phone, your code gets the `document`, `window`, and `navigator` it gets in 
 | Read the motion of the phone          | `Accelerometer`, `Gyroscope`, and `devicemotion`                 |
 | Encrypt and hash                      | `crypto.subtle`                                                  |
 | Keep the screen on                    | `navigator.wakeLock`                                             |
+| Mix your audio with other apps' audio | `navigator.audioSession`                                         |
 
 [Web API support](web-api-support) lists every interface and member that Chromium has and shows whether Nativium has each one.
 
@@ -26,6 +27,8 @@ On a phone, your code gets the `document`, `window`, and `navigator` it gets in 
 Elements have the attributes, properties, and methods you know, and lists such as `children` are live. Reading a size with `getBoundingClientRect()` or `getComputedStyle()` gives you an up-to-date answer, at about the same cost as in a browser.
 
 When the app moves to the background, `visibilitychange` fires, and `document.visibilityState` is `hidden`.
+
+If the system ends the app's process while it's in the background, the app comes back where the user left it, the way a discarded tab does in Chrome: the URL, the scroll position, the form fields, and `sessionStorage` stay as they were. On that launch, `document.wasDiscarded` is `true`.
 
 ## Links and windows
 
