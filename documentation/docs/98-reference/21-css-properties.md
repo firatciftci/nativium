@@ -651,14 +651,12 @@ These properties are not supported:
 
 ## CSS View Transitions
 
-| Property                | Values                   | Not supported |
-| ----------------------- | ------------------------ | ------------- |
-| `view-transition-class` | `<custom-ident>`, `none` |               |
-| `view-transition-name`  | `<custom-ident>`, `none` |               |
-
-These properties are not supported:
-
-`view-transition-group`, `view-transition-scope`
+| Property                | Values                                           | Not supported |
+| ----------------------- | ------------------------------------------------ | ------------- |
+| `view-transition-class` | `<custom-ident>`, `none`                         |               |
+| `view-transition-group` | `<custom-ident>`, `contain`, `nearest`, `normal` |               |
+| `view-transition-name`  | `<custom-ident>`, `none`                         |               |
+| `view-transition-scope` | `all`, `none`                                    |               |
 
 ## CSS Viewport
 

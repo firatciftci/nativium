@@ -68,7 +68,6 @@
     "selector:::search-text",
     "selector:::spelling-error",
     "selector:::target-text",
-    "selector:::view-transition-group-children()",
     "selector::autofill",
     "selector::buffering",
     "selector::current",

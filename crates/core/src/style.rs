@@ -718,6 +718,8 @@ pub struct ComputedStyle {
     pub container_name: Rc<str>,
     pub view_transition_name: Rc<str>,
     pub view_transition_class: Rc<str>,
+    pub view_transition_group: Rc<str>,
+    pub view_transition_scope: bool,
     pub contain: u8,
     pub contain_intrinsic: [container::Intrinsic; 2],
     pub content_visibility: u8,
@@ -1147,6 +1149,8 @@ impl ComputedStyle {
             container_name: Rc::from(""),
             view_transition_name: Rc::from(""),
             view_transition_class: Rc::from(""),
+            view_transition_group: Rc::from("normal"),
+            view_transition_scope: false,
             contain: 0,
             contain_intrinsic: [container::Intrinsic::default(); 2],
             content_visibility: container::VISIBLE,
@@ -3020,6 +3024,10 @@ impl ComputedStyle {
             "view-transition-class" => {
                 self.view_transition_class = from.view_transition_class.clone();
             }
+            "view-transition-group" => {
+                self.view_transition_group = from.view_transition_group.clone();
+            }
+            "view-transition-scope" => self.view_transition_scope = from.view_transition_scope,
             "contain" => self.contain = from.contain,
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
@@ -4067,6 +4075,27 @@ impl ComputedStyle {
                 self.view_transition_name = Rc::from(value);
                 true
             }
+            "view-transition-group" => {
+                if !is_ident(value) {
+                    return false;
+                }
+                let lower = value.to_ascii_lowercase();
+                self.view_transition_group =
+                    if matches!(lower.as_str(), "normal" | "contain" | "nearest") {
+                        Rc::from(lower.as_str())
+                    } else {
+                        Rc::from(value)
+                    };
+                true
+            }
+            "view-transition-scope" => {
+                self.view_transition_scope = match value.to_ascii_lowercase().as_str() {
+                    "none" => false,
+                    "all" => true,
+                    _ => return false,
+                };
+                true
+            }
             "view-transition-class" => {
                 if value.eq_ignore_ascii_case("none") {
                     self.view_transition_class = Rc::from("");
@@ -4338,6 +4367,9 @@ impl ComputedStyle {
             "view-transition-name" => self.view_transition_name.to_string(),
             "view-transition-class" if self.view_transition_class.is_empty() => "none".to_owned(),
             "view-transition-class" => self.view_transition_class.to_string(),
+            "view-transition-group" => self.view_transition_group.to_string(),
+            "view-transition-scope" if self.view_transition_scope => "all".to_owned(),
+            "view-transition-scope" => "none".to_owned(),
             "container-name" => {
                 if self.container_name.is_empty() {
                     "none".to_owned()
