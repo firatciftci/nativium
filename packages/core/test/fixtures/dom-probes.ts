@@ -2902,6 +2902,16 @@ export const probes: Record<string, () => unknown> = {
     document.body.append(dialog);
     for (const type of ["beforetoggle", "toggle", "close", "cancel"])
       dialog.addEventListener(type, record);
+    const closed = async (): Promise<void> =>
+      new Promise((resolve) => {
+        dialog.addEventListener(
+          "close",
+          () => {
+            setTimeout(resolve, 0);
+          },
+          { once: true },
+        );
+      });
     outside.focus();
     out.push(dialog.closedBy, dialog.returnValue, typeof dialog.requestClose);
     dialog.showModal();
@@ -2916,18 +2926,20 @@ export const probes: Record<string, () => unknown> = {
     );
     outside.focus();
     out.push(document.activeElement?.id);
+    const requested = closed();
     dialog.requestClose("rc");
     out.push(dialog.open, dialog.returnValue, document.activeElement?.id);
-    await tick();
+    await requested;
     dialog.show();
     out.push(
       document.activeElement?.id,
       dialog.matches(":modal"),
       error(() => dialog.showModal()),
     );
+    const shut = closed();
     dialog.close("v");
     out.push(dialog.returnValue);
-    await tick();
+    await shut;
     const cancelable = document.createElement("dialog");
     document.body.append(cancelable);
     cancelable.addEventListener("cancel", (event) => event.preventDefault());
