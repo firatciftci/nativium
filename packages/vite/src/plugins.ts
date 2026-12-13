@@ -5,6 +5,7 @@ import type { Logger, Plugin, ViteDevServer } from "vite";
 import {
   cached,
   CLIENT_PATH,
+  CSS_TARGET,
   modulePath,
   parseSpec,
   RELEASE_DRIVER,
@@ -828,6 +829,7 @@ function native(
             build: {
               outDir: "dist/native",
               target: TARGET,
+              cssTarget: CSS_TARGET,
               emptyOutDir: true,
               minify: true,
               sourcemap: true,
