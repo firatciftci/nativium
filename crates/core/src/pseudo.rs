@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
 use crate::select::PseudoElement;
-use crate::style::{ComputedStyle, Display, Profile, TextAlign, WhiteSpace};
+use crate::style::{ChangedVars, ComputedStyle, Display, Profile, TextAlign, WhiteSpace};
 use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, is_pseudo};
 use crate::values::Len;
 use crate::{Core, container};
@@ -41,6 +41,8 @@ fn marker_style(
         style.copy(name, &resolved);
     }
     style.vars = resolved.vars;
+    style.var_refs = resolved.var_refs;
+    style.explicit_inherit = resolved.explicit_inherit;
     let is_inside = list_item.generated.list_style_inside;
     Rc::make_mut(&mut style.generated).marker = Some(if is_inside {
         Marker::Inside
@@ -531,46 +533,71 @@ impl Core {
 
     pub(crate) fn generate(&mut self, id: NodeId, rem: f32, initial: &ComputedStyle) {
         for pseudo in Pseudo::ALL {
-            let wanted = self.pseudo_style(id, pseudo, rem, initial);
-            let existing = self.tree.pseudo(id, pseudo);
-            match (existing, wanted) {
-                (None, None) => {}
-                (Some(node), None) => {
-                    self.a11y.detach(&self.tree, node);
-                    self.layout.forget(self.subtree(node));
-                    self.tree.destroy(node);
-                    self.layout.restructure();
-                    self.pseudo_changed(id);
+            self.generate_one(id, pseudo, rem, initial);
+        }
+    }
+
+    pub(crate) fn inherit_generated(
+        &mut self,
+        id: NodeId,
+        change: &ChangedVars,
+        rem: f32,
+        initial: &ComputedStyle,
+    ) {
+        for pseudo in Pseudo::ALL {
+            if let Some(node) = self.tree.pseudo(id, pseudo)
+                && let Some(style) = self.styles[node].as_mut()
+                && let Some(inherited) = change.inherit(style)
+            {
+                if inherited.is_some() {
+                    self.changes.styles.push(node);
                 }
-                (existing, Some(mut style)) => {
-                    style.settle_flow();
-                    let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
-                    self.styles.ensure(&self.tree, None);
-                    self.restyle.ensure(&self.tree, 0);
-                    let initial = texts(&style, &mut Counters::default());
-                    if is_ordered(pseudo, &style) {
-                        self.ordered.insert(id);
-                        self.numbering = true;
+                continue;
+            }
+            self.generate_one(id, pseudo, rem, initial);
+        }
+    }
+
+    fn generate_one(&mut self, id: NodeId, pseudo: Pseudo, rem: f32, initial: &ComputedStyle) {
+        let wanted = self.pseudo_style(id, pseudo, rem, initial);
+        let existing = self.tree.pseudo(id, pseudo);
+        match (existing, wanted) {
+            (None, None) => {}
+            (Some(node), None) => {
+                self.a11y.detach(&self.tree, node);
+                self.layout.forget(self.subtree(node));
+                self.tree.destroy(node);
+                self.layout.restructure();
+                self.pseudo_changed(id);
+            }
+            (existing, Some(mut style)) => {
+                style.settle_flow();
+                let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
+                self.styles.ensure(&self.tree, None);
+                self.restyle.ensure(&self.tree, 0);
+                let initial = texts(&style, &mut Counters::default());
+                if is_ordered(pseudo, &style) {
+                    self.ordered.insert(id);
+                    self.numbering = true;
+                }
+                let is_changed = self.styles[node].as_ref() != Some(&style);
+                if is_changed {
+                    self.changes.styles.push(node);
+                    if self.styles[node]
+                        .as_ref()
+                        .is_none_or(|previous| crate::layout::affects_layout(previous, &style))
+                    {
+                        self.pseudo_changed(node);
                     }
-                    let is_changed = self.styles[node].as_ref() != Some(&style);
-                    if is_changed {
-                        self.changes.styles.push(node);
-                        if self.styles[node]
-                            .as_ref()
-                            .is_none_or(|previous| crate::layout::affects_layout(previous, &style))
-                        {
-                            self.pseudo_changed(node);
-                        }
-                        self.styles[node] = Some(style);
-                    }
-                    let count = self
-                        .tree
-                        .children(node)
-                        .filter(|&child| !self.tree.is_first_letter(child))
-                        .count();
-                    if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
-                        self.set_pseudo_texts(node, initial);
-                    }
+                    self.styles[node] = Some(style);
+                }
+                let count = self
+                    .tree
+                    .children(node)
+                    .filter(|&child| !self.tree.is_first_letter(child))
+                    .count();
+                if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
+                    self.set_pseudo_texts(node, initial);
                 }
             }
         }

@@ -1683,7 +1683,7 @@ struct Host {
     } else {
       scrolls[id] = {x, y};
     }
-    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick(core, now()) : 0;
+    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick_scrolled(core, now()) : 0;
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     sync(flags & TICK_CHANGED);
     wake();

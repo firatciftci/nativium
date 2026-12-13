@@ -108,14 +108,18 @@ pub fn text_paint(core: &Core, position: usize) -> Option<TextPaint> {
         .collect();
     let mark = text.emphasis.mark();
     let mark_size = (style.font_size * scale * 0.5).round() / scale;
-    let font = core.font_metrics(style);
-    let mut small = style.clone();
-    small.font_size = mark_size;
-    let small = core.font_metrics(&small);
-    let mark_y = if text.emphasis_under {
-        font.descent + small.ascent
+    let mark_y = if mark.is_some() {
+        let font = core.font_metrics(style);
+        let mut small = style.clone();
+        small.font_size = mark_size;
+        let small = core.font_metrics(&small);
+        if text.emphasis_under {
+            font.descent + small.ascent
+        } else {
+            -font.ascent - small.descent
+        }
     } else {
-        -font.ascent - small.descent
+        0.0
     };
     Some(TextPaint {
         lines,

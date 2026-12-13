@@ -508,6 +508,8 @@ SnStr sn_core_computed(SnCore *core, uint32_t id, SnStr property);
 
 uint32_t sn_core_tick(SnCore *core, double now);
 
+uint32_t sn_core_tick_scrolled(SnCore *core, double now);
+
 SnTracks sn_core_tracks(SnCore *core);
 
 void sn_core_task(SnCore *core, double start, double end, bool rendering);
