@@ -56,6 +56,12 @@ function arm(budget: number, at: string): void {
 
 arm(BETWEEN_TESTS, expect.getState().testPath ?? "a test file");
 
+Object.assign(globalThis, {
+  holdTestWatchdog: (timeout: number) => {
+    arm(timeout + GRACE, `${expect.getState().testPath ?? "a test file"} hook`);
+  },
+});
+
 beforeEach(({ task }) => {
   arm(task.timeout + GRACE, `${task.file.name} > ${task.fullTestName}`);
 });
