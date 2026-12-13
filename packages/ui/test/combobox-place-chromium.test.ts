@@ -5,7 +5,13 @@ import "@nativium/ui/combobox";
 
 async function scenario(
   isNearBottom: boolean,
-): Promise<Record<string, number>> {
+): Promise<{
+  input: number;
+  surface: number;
+  bottom: number;
+  option: number;
+  scroll: number;
+}> {
   document.body.innerHTML = `<div style="height: 1500px"></div><input id="country" style="display: block; height: 40px"><nv-combobox for="country" style="max-height: 200px"><option>Australia</option><option>Austria</option></nv-combobox><div style="height: 1500px"></div>`;
   const input = document.querySelector("input");
   const combobox = document.querySelector("nv-combobox");
