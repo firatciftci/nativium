@@ -313,7 +313,8 @@ static void wakePorts(void *context) {
   int _depth;
   int _taskDepth;
   bool _batching;
-  bool _appliedInBatch;
+  bool _applyPending;
+  bool _settling;
   double _viewport[2];
   PortsWake *_portsWake;
   uint32_t _ports;
@@ -353,6 +354,16 @@ static bool attempt(jsi::Runtime &rt, Body &&body, bool &ok) {
   }
 }
 
+static void settle(SNEngine *engine) {
+  if (engine->_settling) return;
+  engine->_settling = true;
+  while (engine->_applyPending) {
+    engine->_applyPending = false;
+    [engine->_delegate engineDidApply];
+  }
+  engine->_settling = false;
+}
+
 template <typename Body>
 static bool enter(SNEngine *engine, Body &&body) {
   jsi::Runtime &rt = *engine->_runtime;
@@ -361,11 +372,15 @@ static bool enter(SNEngine *engine, Body &&body) {
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
   engine->_depth++;
   attempt(rt, [&] { body(rt); }, ok);
-  engine->_depth--;
-  if (engine->_depth > 0) return ok;
+  if (engine->_depth > 1) {
+    engine->_depth--;
+    return ok;
+  }
   bool isDrained = false;
   while (!isDrained && attempt(rt, [&] { isDrained = rt.drainMicrotasks(); }, ok)) {
   }
+  engine->_depth--;
+  if (engine->_taskDepth == 0 && !engine->_batching) settle(engine);
   if (isTask && engine->_core != nullptr) {
     sn_core_task(engine->_core, start, CACurrentMediaTime() * 1000, !engine->_frames.empty());
     if (sn_core_animating(engine->_core)) [engine wake];
@@ -374,8 +389,8 @@ static bool enter(SNEngine *engine, Body &&body) {
 }
 
 static void applied(SNEngine *engine) {
-  if (engine->_batching) engine->_appliedInBatch = true;
-  else [engine->_delegate engineDidApply];
+  engine->_applyPending = true;
+  if (engine->_depth == 0 && engine->_taskDepth == 0 && !engine->_batching) settle(engine);
   if (sn_core_animating(engine->_core)) [engine wake];
 }
 
@@ -647,11 +662,16 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   auto function = [&rt](const char *name, unsigned params, jsi::HostFunctionType body) {
     return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
   };
+  static const std::unordered_set<std::string> rendered = {
+      "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeModule", "nativeObserve",
+      "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload"};
   auto method = [&](jsi::Object &target, const char *name, unsigned params,
                     std::function<jsi::Value(SNEngine *, jsi::Runtime &, const jsi::Value *, size_t)> body) {
-    target.setProperty(rt, name, nativium::detail::hostFunction(rt, name, params, [weak, body](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    bool renders = rendered.contains(name);
+    target.setProperty(rt, name, nativium::detail::hostFunction(rt, name, params, [weak, body, renders](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       SNEngine *engine = weak;
       if (engine == nil) return jsi::Value::undefined();
+      if (renders) settle(engine);
       return body(engine, rt, args, count);
     }));
   };
@@ -821,7 +841,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   SNEngine *__unsafe_unretained unretained = self;
   host.setProperty(rt, "nativeCall",
                    function("nativeCall", 1, [unretained](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
-                                                           size_t count) { return nativeCall(unretained, rt, args, count); }));
+                                                           size_t count) {
+                     settle(unretained);
+                     return nativeCall(unretained, rt, args, count);
+                   }));
   method(host, "nativeScratch", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     engine->_scratch = std::make_shared<Scratch>(static_cast<size_t>(args[0].asNumber()));
     return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));
@@ -1038,6 +1061,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
   }
   if (sn_core_animating(_core)) _link.paused = NO;
+  settle(self);
   [CATransaction commit];
 }
 
@@ -1283,7 +1307,6 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)images:(NSArray<NSNumber *> *)results {
   _batching = true;
-  _appliedInBatch = false;
   enter(self, [&](jsi::Runtime &rt) {
     for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
       double id = results[i].doubleValue;
@@ -1296,7 +1319,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
     }
   });
   _batching = false;
-  if (_appliedInBatch) [_delegate engineDidApply];
+  settle(self);
 }
 
 - (void)responded:(uint32_t)request

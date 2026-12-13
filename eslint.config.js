@@ -138,7 +138,7 @@ export default antfu(
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
       "packages/core/test/cts.test.ts",
-      "packages/cli/test/vm.test.ts",
+      "packages/cli/test/release.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },

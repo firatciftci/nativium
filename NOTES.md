@@ -13,6 +13,21 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The headless host now clears the app's timers when it stops. Nuxt's app manifest check had left an hour-long timer that kept the build process alive.
 - Each metaframework's release test, including `frameworks/sveltekit`, first launches the bundle with `app.origin` unreachable, then checks the first page's heading and list.
 
+### 2026-12-13: hosts apply changes once per JS entry
+
+- A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.
+- A flush inside JS now only marks the host as pending. Both hosts apply the changes once, when the outermost JS entry returns (an event, a task, a timer, or a `requestAnimationFrame` callback) and after the microtask checkpoint, the way a browser paints once per task. A display link or `Choreographer` frame applies them before it commits.
+- Host calls that need the native views to be current apply the pending changes first: screenshots, taps, drags, typing, focus, scrolling calls, native modules and controls, and the driver's layout and sweep reads.
+- On the forced-read benchmark (120 `container-type: size` cells, release builds), sn-intl went from 66.9 ms to 12.6 ms for the first sized read and from 48.9 ms to 6.9 ms for a sized resize. Headless Chromium takes about 1.0 ms. On sn-android (under load from other jobs on the same host), a sized resize went from 27.3 ms to 19.5 ms and the first unsized read from 28.5 ms to 12.2 ms. Chrome on the same emulator took 4.8 to 11.3 ms in those runs.
+- The proof app's routes, interactions, and typing on sn-intl and sn-android-2 give the same results as before. Scrolling its terms page on sn-intl is unchanged (p95 16.7 ms).
+
+### 2026-12-13: a code generation hook in Hermes
+
+- Patch `0025` adds the hook that Content Security Policy and Trusted Types need before a string becomes code, as V8's ModifyCodeGenerationFromStrings and HTML's HostEnsureCanCompileStrings do. A host callback runs before direct and indirect `eval`, `Function`, `AsyncFunction`, `GeneratorFunction`, and `AsyncGeneratorFunction` compile a string, in any realm. It gets the global of the current realm, the source text, and the original value. For `eval` the original value is its argument, so a TrustedScript object reaches the callback with `undefined` as its source. For the constructors it is an array of their arguments, and the source is the whole function text that Hermes assembles. The callback returns `undefined` to allow the source, a string to compile in its place, or `{ error }` to make Hermes throw an `EvalError` with that message (Chromium's CSP message when the web API track refuses).
+- JSI exposes the callback as `IHermesCodeGeneration` and the shared host as `setCodeGenerationCallback`, but the headless host doesn't have it yet.
+- The new lit test (`code-generation-callback.js`) covers each entry point, a replaced source, a TrustedScript-like object, refusals, a callback that throws or returns something else, and removing the callback. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases gives the same output on sn-shared and sn-android-2.
+- Prior art checked: V8's `ModifyCodeGenerationFromStringsCallback2` (which passes the original value and lets Chromium return a replacement string), HTML's HostEnsureCanCompileStrings and the Trusted Types spec's version of it, and ECMA-262's CreateDynamicFunction and PerformEval.
+
 ### 2026-12-13: Next.js on native through vinext
 
 - Next.js runs on vinext 1.4.8 with `@vitejs/plugin-rsc`. `@nativium/next` pairs with `vinext:config` and gives vinext's plugins the native environment named `client`, as TanStack Start does.
@@ -71,6 +86,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The driver matches selectors inside open shadow roots when nothing in the document matches, which is how a test reaches a Lit element's button.
 - `frameworks/*` holds one counter app each for React, Vue, Solid, Lit, Preact, Svelte, and Angular. `pnpm fast` runs each one in development and in a release build on the headless host. Vitest's environment (its `import` condition, `VITEST`, and `NODE_ENV=test`) leaks into builds that run in its process, so the tests build and serve each app in a child process with a clean environment.
 - Prior art checked: Capacitor and Tauri ship a static build and run no metaframework server, which is why Next.js needs `output: "export"` there and SSR isn't supported. Expo Router renders on the device and sends API routes and relative `fetch` calls to a deployed `origin`, which is the model `@nativium/sveltekit` follows and the other metaframework integrations will follow too.
+
+### 2026-12-13: style sharing between siblings, declarations expanded once, and rule keys
+
+- An element now takes the computed style of a sibling styled earlier in the same pass, when both have the same tag, namespace, classes, attributes, and element state. Neither may have an `id`, a `style` attribute, presentational hints, a shadow root, or a slot, and neither may be a form control, a media element, `bdi`, or an element with `dir="auto"`. Rules whose selectors look at siblings or children (`+`, `~`, `:first-child`, `:last-child`, `:only-child`, `:nth-*`, `*-of-type`, `:empty`, `:has()`, or `:focus-within`) run again on both elements, and the style is shared only when the results agree. Servo's `StyleSharingCache` works the same way, with its revalidation selectors.
+- Each declaration expands its shorthand only once, the first time an element uses it, unless its value contains `var()` or `env()`. Before this, every element parsed every matched declaration again.
+- Rules are now found through the class, tag, attribute, or element state that the subject of each selector requires, as the buckets of Blink's `RuleSet` do (`attr_rules_` and `focus_visible_pseudo_class_rules_`, for example). A list of plain tags in `:is()` or `:where()` counts as a tag. Before this, selectors such as `[hidden]` and `:focus-visible` ran against every element, which made up most of the matching work.
+- The matched properties cache used only the declarations and the parent as its key, so two `dir="auto"` siblings with different text could get the same direction. Its key now also holds the element's auto direction, and whether the element is a capability element or a date or time input.
+- With 120 `container-type: size` cells (1,201 nodes), the first style and layout went from 2.5 ms to 1.7 ms (1.5 ms without containers), against 1.0 ms in headless Chromium. About 40% of what remains is layout. The `StyleSharing` oracle fixture covers the cases that must not share.
+- Checked against prior art: Servo's `style/sharing` (`StyleSharingCache` and its revalidation), and Blink's `RuleSet` buckets and `MatchedPropertiesCache`.
 
 ### 2026-12-13: the Navigation API
 
