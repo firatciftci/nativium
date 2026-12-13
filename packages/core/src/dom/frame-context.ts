@@ -46,8 +46,9 @@ import {
   delayLoad,
   documentLoads,
   documentRealms,
-  incumbentGlobal,
+  incumbentWindow,
   schedulers,
+  setWindowProxy,
 } from "./realms.ts";
 import { clearSelection } from "./selection.ts";
 import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
@@ -250,19 +251,19 @@ export class FrameWindow extends EventTarget {
   }
 
   override [EVENT_OWNER](): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get window(): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get self(): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get frames(): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get parent(): unknown {
@@ -381,7 +382,7 @@ export class FrameWindow extends EventTarget {
     if (target != null && target !== "*" && target !== "/" && target !== origin)
       return;
     const data: unknown = structuredClone(message);
-    const source = incumbentGlobal();
+    const source = incumbentWindow();
     const { window } = this.#context;
     setTimeout(() => {
       if (window == null || this.#context.window !== window) return;
@@ -414,6 +415,7 @@ export class FrameContext {
   private generation = 0;
   private isInitial = true;
   private isComplete = false;
+  private proxy: object | null = null;
   isUnloading = false;
   readonly element: SNElement;
   readonly frame: FrameNavigable;
@@ -437,7 +439,28 @@ export class FrameContext {
       isInitial: () => this.isInitial,
       isLoaded: () => this.isComplete,
     });
-    this.window = new FrameWindow(this, () => this.generation);
+    this.window = this.openWindow();
+  }
+
+  private openWindow(): FrameWindow {
+    const window = new FrameWindow(this, () => this.generation);
+    const { global } = window;
+    const realms = realmHost();
+    if (
+      global === window ||
+      realms?.createWindowProxy == null ||
+      realms.setWindowProxyTarget == null
+    )
+      return window;
+    if (this.proxy == null) this.proxy = realms.createWindowProxy(global);
+    else realms.setWindowProxyTarget(this.proxy, global);
+    setWindowProxy(global, this.proxy);
+    Object.defineProperty(global, "globalThis", {
+      value: this.proxy,
+      writable: true,
+      configurable: true,
+    });
+    return window;
   }
 
   private fire(event: Event, isDocumentTarget: boolean): void {
@@ -497,7 +520,7 @@ export class FrameContext {
 
   private renew(): void {
     this.generation += 1;
-    this.window = new FrameWindow(this, () => this.generation);
+    this.window = this.openWindow();
   }
 
   private async markup(url: URL, source: string | null): Promise<string> {
@@ -572,6 +595,10 @@ export class FrameContext {
     });
   }
 
+  get view(): object | null {
+    return this.window == null ? null : (this.proxy ?? this.window.global);
+  }
+
   start(): void {
     const owner = ownerOf(this.element);
     if (owner !== document && Reflect.get(owner, "readyState") !== "complete")
@@ -638,9 +665,7 @@ function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
 frameMembers.defaultView = {
   get: (owner) => {
     const context = contexts.get(owner);
-    return context?.document === owner
-      ? (context.window?.global ?? null)
-      : null;
+    return context?.document === owner ? context.view : null;
   },
 };
 frameMembers.referrer = { get: (owner) => referrers.get(owner) ?? "" };

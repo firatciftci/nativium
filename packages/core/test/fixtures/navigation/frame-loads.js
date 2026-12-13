@@ -70,6 +70,11 @@
   await limit(next).catch((error) => log.push(["error", String(error)]));
   await wait(30);
   out.identity = [
+    frame.contentWindow === view,
+    typeof view.oldVar,
+    view.window === view,
+    view.self === view,
+    view.document.defaultView === view,
     view.navigation === first.navigation,
     view.location === first.location,
     view.history === first.history,
@@ -136,7 +141,12 @@
   await limit(next).catch((error) => log.push(["error", String(error)]));
   await wait(50);
   out.afterSrcdoc = describe(view);
-  out.srcdocScript = typeof frame.contentWindow.oldVar;
+  out.srcdocScript = [
+    typeof frame.contentWindow.oldVar,
+    typeof view.oldVar,
+    frame.contentWindow === view,
+    view.eval("globalThis === window"),
+  ];
   frame.remove();
   out.log = log;
   return JSON.stringify(out);
