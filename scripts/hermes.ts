@@ -138,7 +138,9 @@ function worktrees(): Array<string> {
     cwd: root,
     encoding: "utf8",
   });
-  return [...listing.matchAll(/^worktree (.+)$/gm)].map((match) => match[1]);
+  return [...listing.matchAll(/^worktree (.+)$/gm)].map(
+    ([, checkout = ""]) => checkout,
+  );
 }
 
 function keysInUse(): Set<string> {
@@ -194,7 +196,7 @@ function prepareSource(): void {
     ]);
   }
   run("git", ["checkout", "--quiet", "--force", "--detach", TAG], source);
-  const list = patches();
+  const list = patches(root);
   if (list.length > 0)
     execFileSync("git", ["am", "--quiet", "--keep-cr", ...list], {
       cwd: source,
