@@ -16,6 +16,7 @@ export interface NotificationRequest {
   requiresInteraction: boolean;
   buttons: Array<NotificationButton>;
   timestamp: number;
+  showAt: number;
 }
 
 export interface NotificationResponse {
@@ -28,6 +29,7 @@ export interface NotificationsHost {
   permission(): string;
   show(request: NotificationRequest): Promise<void>;
   displayed(): Promise<Array<string>>;
+  scheduled(): Promise<Array<string>>;
   close(keys: Array<string>): void;
   responded: Event<NotificationResponse>;
 }

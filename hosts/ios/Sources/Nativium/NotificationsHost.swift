@@ -61,7 +61,12 @@ final class NotificationResponses: NSObject, UNUserNotificationCenterDelegate, @
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    let isSilent = notification.request.content.userInfo[Self.silentKey] as? Bool == true
+    let info = notification.request.content.userInfo
+    if notification.request.trigger is UNPushNotificationTrigger, info["nativium"] != nil {
+      PushRegistration.shared.received(info) { _ in }
+      return completionHandler([])
+    }
+    let isSilent = info[Self.silentKey] as? Bool == true
     completionHandler(isSilent ? [.banner, .list] : [.banner, .list, .sound])
   }
 
@@ -133,11 +138,17 @@ final class NotificationsHost: SnNotificationsSpec {
     content.userInfo = [NotificationResponses.idKey: request.id, NotificationResponses.silentKey: request.isSilent]
     content.categoryIdentifier = NotificationResponses.shared.category(for: request.buttons)
     if request.requiresInteraction { content.interruptionLevel = .active }
-    try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: request.key, content: content, trigger: nil))
+    let delay = (request.showAt - Date().timeIntervalSince1970 * 1000) / 1000
+    let trigger = delay > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false) : nil
+    try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: request.key, content: content, trigger: trigger))
   }
 
   func displayed() async -> [String] {
     await UNUserNotificationCenter.current().deliveredNotifications().compactMap { $0.request.content.userInfo[NotificationResponses.idKey] as? String }
+  }
+
+  func scheduled() async -> [String] {
+    await UNUserNotificationCenter.current().pendingNotificationRequests().compactMap { $0.content.userInfo[NotificationResponses.idKey] as? String }
   }
 
   func close(keys: [String]) throws {

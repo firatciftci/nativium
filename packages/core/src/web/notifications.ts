@@ -29,13 +29,13 @@ function store(): HostStorage | null {
   return nativeHost()?.cache ?? null;
 }
 
-function encode(bytes: Uint8Array): string {
+export function toBase64(bytes: Uint8Array): string {
   let text = "";
   for (const byte of bytes) text += String.fromCodePoint(byte);
   return btoa(text);
 }
 
-function decode(text: string): Uint8Array<ArrayBuffer> {
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const binary = atob(text);
   const bytes = new Uint8Array(binary.length);
   for (const [index, char] of [...binary].entries())
@@ -66,7 +66,7 @@ function persist(): void {
 
 function recordOf(stored: Stored): NotificationRecord {
   const { key: _key, data, ...rest } = stored;
-  return { ...rest, data: decode(data) };
+  return { ...rest, data: fromBase64(data) };
 }
 
 function fromState(value: string): NotificationPermission {
@@ -109,7 +109,7 @@ export async function showNotification(
   const key = record.tag === "" ? id : `${scope}#${record.tag}`;
   const all = records();
   for (const [other, stored] of all) if (stored.key === key) all.delete(other);
-  all.set(id, { ...record, id, scope, key, data: encode(record.data) });
+  all.set(id, { ...record, id, scope, key, data: toBase64(record.data) });
   persist();
   await Native.show({
     id,
@@ -121,26 +121,32 @@ export async function showNotification(
     requiresInteraction: record.requireInteraction,
     buttons: record.actions.map(({ action, title }) => ({ action, title })),
     timestamp: record.timestamp,
+    showAt: record.showTrigger ?? 0,
   });
 }
 
 export async function listNotifications(
   scope: string,
   tag: string,
+  isTriggered: boolean,
 ): Promise<Array<NotificationRecord>> {
   if (!Native.supported) return [];
   const shown = new Set(await Native.displayed());
+  const scheduled = new Set(await Native.scheduled());
   const all = records();
   let isPruned = false;
   for (const id of all.keys())
-    if (!shown.has(id)) {
+    if (!shown.has(id) && !scheduled.has(id)) {
       all.delete(id);
       isPruned = true;
     }
   if (isPruned) persist();
   return [...all.values()]
     .filter(
-      (stored) => stored.scope === scope && (tag === "" || stored.tag === tag),
+      (stored) =>
+        stored.scope === scope &&
+        (tag === "" || stored.tag === tag) &&
+        (isTriggered || shown.has(stored.id)),
     )
     .map((stored) => recordOf(stored));
 }
