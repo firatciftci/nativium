@@ -3507,7 +3507,7 @@ impl ComputedStyle {
                 weight.map(|v| self.font_weight = v).is_some()
             }
             "font-style" => {
-                let words: Vec<&str> = value.split_whitespace().collect();
+                let words = paint::words(value);
                 (self.italic, self.oblique) = match words.as_slice() {
                     ["normal"] => (false, None),
                     ["italic"] => (true, None),
