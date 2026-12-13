@@ -159,7 +159,7 @@ SpeechSynthesisErrorEvent:2 SpeechSynthesisEvent:2
 SpeechSynthesisUtterance:0 StaticRange:1 StereoPannerNode:1 StorageEvent:1
 SubmitEvent:1 TaskController:0 TaskPriorityChangeEvent:2 Text:0
 TextDecoder:0 TextDecoderStream:0 TextEncoder:0 TextEncoderStream:0
-TextFormat:0 TextFormatUpdateEvent:1 TextUpdateEvent:1 TimelineTrigger:0
+TextFormat:0 TextFormatUpdateEvent:1 TextUpdateEvent:1 TimelineTrigger:0 TimestampTrigger:1
 ToggleEvent:1 Touch:1 TouchEvent:1 TrackEvent:1 TransformStream:0
 TransitionEvent:1 UIEvent:1 URL:1 URLPattern:0 URLSearchParams:0 VTTCue:3
 VideoColorSpace:0 VideoFrame:1 ViewTimeline:1

@@ -57,6 +57,7 @@ pub mod values;
 pub mod variant;
 pub mod vars;
 pub mod vector;
+mod view_transition;
 
 use std::rc::Rc;
 
@@ -490,6 +491,7 @@ pub struct Core {
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     scroll_markers: scroll_markers::ScrollMarkers,
+    transition: view_transition::Transition,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
@@ -585,6 +587,7 @@ impl Core {
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             scroll_markers: scroll_markers::ScrollMarkers::default(),
+            transition: view_transition::Transition::default(),
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
@@ -607,6 +610,10 @@ impl Core {
 
     fn animation_changed(&mut self, id: NodeId) {
         if self.tree.element(id).is_none() {
+            return;
+        }
+        if tree::is_pseudo(id) && self.transition_label(id).is_some() {
+            self.dirty = true;
             return;
         }
         let bits = if self.animation.has_base(id) {
@@ -697,6 +704,14 @@ impl Core {
         let is_batch = ops.len() != 1;
         let mut results = Vec::with_capacity(ops.len());
         for op in &ops {
+            if let Some(name) = op
+                .get("op")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| name.starts_with("transition"))
+            {
+                results.push(self.transition_request(name, op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("supports") {
                 let text = |key: &str| op.get(key).and_then(serde_json::Value::as_str);
                 results.push(serde_json::json!(match (text("name"), text("value")) {
@@ -979,6 +994,9 @@ impl Core {
         let input = element.labeled_input();
         if tag == tree::FIRST_LETTER {
             return self.letter_of(id);
+        }
+        if tag.starts_with("::view-transition") {
+            return (id == HTML).then(|| self.transition_pseudo(tag)).flatten();
         }
         if let Some(index) = tag
             .strip_prefix(tree::Pseudo::ColumnMarker.tag())
@@ -2437,6 +2455,7 @@ impl Core {
         let mut anchoring = None;
         for pass in 0..CONTAINER_PASSES {
             self.restyle(pass == 0 && self.styler.dependencies().containers);
+            self.sync_transition();
             self.sync_hoist();
             if self.layout.needs_layout() {
                 if anchoring.is_none() {

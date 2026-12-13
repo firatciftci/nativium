@@ -627,8 +627,8 @@ impl Size<Option<f32>> {
     pub fn maybe_apply_aspect_ratio(self, aspect_ratio: Option<f32>) -> Size<Option<f32>> {
         match aspect_ratio {
             Some(ratio) => match (self.width, self.height) {
-                (Some(width), None) => Size { width: Some(width), height: Some(width / ratio) },
-                (None, Some(height)) => Size { width: Some(height * ratio), height: Some(height) },
+                (Some(width), None) => Size { width: Some(width), height: Some(layout_floor(width / ratio)) },
+                (None, Some(height)) => Size { width: Some(layout_floor(height * ratio)), height: Some(height) },
                 _ => self,
             },
             None => self,
@@ -766,4 +766,8 @@ pub struct MinMax<Min, Max> {
     pub min: Min,
     /// The value representing the maximum
     pub max: Max,
+}
+
+fn layout_floor(value: f32) -> f32 {
+    (value * 64.0 + 1e-3).floor() / 64.0
 }

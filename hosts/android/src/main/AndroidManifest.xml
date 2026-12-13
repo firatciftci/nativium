@@ -5,6 +5,9 @@
     <receiver
       android:name="dev.nativium.NotificationDismissReceiver"
       android:exported="false" />
+    <receiver
+      android:name="dev.nativium.NotificationTriggerReceiver"
+      android:exported="false" />
     <provider
       android:name="dev.nativium.ClipboardProvider"
       android:authorities="${applicationId}.nativium.clipboard"

@@ -44,8 +44,9 @@ struct NotificationRequest: Sendable, Equatable {
   var requiresInteraction: Bool
   var buttons: [NotificationButton]
   var timestamp: Double
+  var showAt: Double
 
-  init(id: String, key: String, title: String, body: String, isSilent: Bool, isRenotify: Bool, requiresInteraction: Bool, buttons: [NotificationButton], timestamp: Double) {
+  init(id: String, key: String, title: String, body: String, isSilent: Bool, isRenotify: Bool, requiresInteraction: Bool, buttons: [NotificationButton], timestamp: Double, showAt: Double) {
     self.id = id
     self.key = key
     self.title = title
@@ -55,6 +56,7 @@ struct NotificationRequest: Sendable, Equatable {
     self.requiresInteraction = requiresInteraction
     self.buttons = buttons
     self.timestamp = timestamp
+    self.showAt = showAt
   }
 }
 
@@ -69,6 +71,7 @@ extension NotificationRequest: NativeRecord {
     self.requiresInteraction = try r.bool()
     self.buttons = try r.array { (r: inout NativeReader) throws in try NotificationButton(reading: &r) }
     self.timestamp = try r.f64()
+    self.showAt = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -81,6 +84,7 @@ extension NotificationRequest: NativeRecord {
     w.bool(self.requiresInteraction)
     try w.array(self.buttons) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
     w.f64(self.timestamp)
+    w.f64(self.showAt)
   }
 }
 
@@ -119,6 +123,7 @@ protocol SnNotificationsSpec: NativeModule {
   func permission() throws -> String
   @concurrent func show(request: NotificationRequest) async throws
   @concurrent func displayed() async throws -> [String]
+  @concurrent func scheduled() async throws -> [String]
   func close(keys: [String]) throws
   /// The current state of one of the spec's permissions.
   @concurrent func permissionState(name: NotificationsHostPermission) async throws -> NotificationsHostPermissionState
@@ -130,7 +135,7 @@ protocol SnNotificationsSpec: NativeModule {
 extension SnNotificationsSpec {
   static var nativeName: String { "sn.notifications" }
 
-  static var nativeHash: String { "a5560f61895ea074" }
+  static var nativeHash: String { "57f4a2732903b576" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -148,6 +153,14 @@ extension SnNotificationsSpec {
     .async { a in
       return {
         let value = try await self.displayed()
+        var w = self.nativeWriter()
+        try w.array(value) { (w: inout NativeWriter, x) throws in w.string(x) }
+        return .bytes(w.bytes)
+      }
+    },
+    .async { a in
+      return {
+        let value = try await self.scheduled()
         var w = self.nativeWriter()
         try w.array(value) { (w: inout NativeWriter, x) throws in w.string(x) }
         return .bytes(w.bytes)
@@ -185,6 +198,6 @@ extension SnNotificationsSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(4, w)
+    nativeEmit(5, w)
   }
 }

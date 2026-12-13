@@ -796,6 +796,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
   });
+  method(host, "snapshot", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    [engine->_delegate engineSnapshot:[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]];
+    return jsi::Value::undefined();
+  });
   method(host, "beginPrint", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
     [engine->_delegate engineBeginPrint];
     return jsi::Value::undefined();
