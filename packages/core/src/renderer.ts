@@ -7393,7 +7393,7 @@ function placeNode(
     slots(node).nodeId,
     slots(anchor)?.nodeId ?? NONE,
   );
-  markValidity();
+  markValidityAround(node, parent, previous);
   sheetTextChanged(previous);
   styleChanged(node);
   if (hooks != null && isConnectedAnywhere(node))
@@ -7524,7 +7524,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   detach(node);
   if (parent != null) optionsRemoved(parent, node);
   bridge.emit(OP.remove, slots(node).nodeId);
-  markValidity();
+  markValidityAround(node, parent);
   sheetTextChanged(parent);
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
@@ -8024,6 +8024,23 @@ const NEVER_MISSING = new Set([
 
 function markValidity(): void {
   if (validated.size > 0) validation.isStale = true;
+}
+
+function markValidityAround(
+  node: SNNode,
+  ...parents: Array<SNNode | null>
+): void {
+  if (validated.size === 0 || validation.isStale) return;
+  if (validated.size > 64) return markValidity();
+  for (const element of validated)
+    if (node.contains(element)) return markValidity();
+  for (const parent of parents)
+    for (let at = parent; at != null; at = slots(at).parent)
+      if (
+        at instanceof SNElement &&
+        (slots(at).tag === "select" || slots(at).tag === "fieldset")
+      )
+        return markValidity();
 }
 
 const PICKER_ATTRIBUTES = new Set(["type", "value"]);

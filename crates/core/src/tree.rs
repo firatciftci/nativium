@@ -545,7 +545,7 @@ impl Tree {
         let node = self.get(id)?;
         let is_kind = |child: NodeId| {
             self.element(child)
-                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                .is_some_and(|element| *element.tag == *pseudo.tag())
         };
         if pseudo.is_leading() {
             let second = node.first_child.and_then(|first| self.node(first).next);
@@ -572,7 +572,7 @@ impl Tree {
                 .take_while(|&child| self.is_trailing(child))
                 .filter(|&child| {
                     self.element(child)
-                        .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                        .is_some_and(|element| *element.tag == *pseudo.tag())
                 })
                 .collect();
         found.reverse();
