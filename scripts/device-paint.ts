@@ -82,7 +82,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .spilled .scroller { height: 26px; overflow: auto; scrollbar-width: none; background: rgb(250 220 220); font-size: 0; line-height: 0; }
 .spilled .scroller div { height: 60px; padding-left: 16px; }
 .spilled .scroller i { width: 30px; height: 12px; background: rgb(30 60 200); }
-.g > .small { order: 5; width: 44px; height: 20px; }
+.g > .small { order: 5; width: 30px; height: 20px; }
 .grad { padding: 0; border: 0; background: linear-gradient(rgb(200 30 30), rgb(30 30 200)); }
 .grad.across { background: linear-gradient(to right, rgb(200 30 30), rgb(30 200 60)); }
 .grad.boxed { padding: 3px; border: 3px solid rgb(30 60 200); height: 8px; }
@@ -121,7 +121,7 @@ const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
   host.id = "sn-paint";
-  host.setAttribute("style", "position: absolute; left: 0; top: 72px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
+  host.setAttribute("style", "position: absolute; left: 0; top: max(24px, env(safe-area-inset-top)); right: 0; min-height: 800px; background: white; z-index: 2147483647");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
   const find = (id) => document.getElementById(id).style;
