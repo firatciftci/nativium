@@ -502,6 +502,26 @@ fn container_size_benchmark() {
 }
 
 #[test]
+fn change_lists_stay_bounded_between_host_applies() {
+    let (mut core, _) = cells_page(true);
+    core.update();
+    let _ = core.take_changes();
+    for run in 0..40 {
+        core.set_env(Env {
+            width: 300.0 + run as f32,
+            height: 844.0,
+            ..Env::default()
+        });
+        core.update();
+    }
+    let rendered = core.rendered().len();
+    let changes = core.take_changes();
+    assert!(changes.layout);
+    assert!(changes.moved.len() + changes.inserted.len() <= rendered + 64);
+    assert!(changes.styles.len() <= 2 * rendered + 128);
+}
+
+#[test]
 fn size_containers_style_their_contents_once() {
     let (mut core, nodes) = cells_page(true);
     core.update();

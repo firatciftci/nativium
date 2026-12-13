@@ -153,6 +153,13 @@ pub struct Changes {
     pub attributes: Vec<NodeId>,
 }
 
+#[derive(Default)]
+struct Synced {
+    layout: bool,
+    moved: usize,
+    styles: usize,
+}
+
 #[derive(Debug)]
 pub enum OpError {
     Truncated(usize),
@@ -441,6 +448,7 @@ pub struct Core {
     timelines_moved: bool,
     pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     pins_stale: bool,
+    synced: Synced,
     measurer: Box<dyn TextMeasurer>,
     rlh: f32,
     scroll: rustc_hash::FxHashMap<NodeId, (f32, f32)>,
@@ -531,6 +539,7 @@ impl Core {
             timelines_moved: false,
             pins: rustc_hash::FxHashMap::default(),
             pins_stale: true,
+            synced: Synced::default(),
             measurer,
             rlh: 16.0,
             scroll: rustc_hash::FxHashMap::default(),
@@ -1933,6 +1942,7 @@ impl Core {
             self.styler.prepare(&self.env);
         }
         self.styler.begin_restyle();
+        self.animation.register(self.styler.registered());
         let initial = ComputedStyle::initial(&self.env);
         let mut main_rem = self.styles[HTML]
             .as_ref()
@@ -2068,7 +2078,6 @@ impl Core {
                                 overrides,
                             )
                         };
-                        self.animation.register(styler.registered());
                         let mut animated = self.animation.style(
                             id,
                             base,
@@ -2415,7 +2424,17 @@ impl Core {
                 let structural = laid.main.is_some() || !laid.surfaces.is_empty();
                 if structural {
                     self.changes.layout = true;
+                    self.synced.layout = false;
                     self.a11y.geometry = true;
+                    for list in [
+                        &mut self.changes.moved,
+                        &mut self.changes.touched,
+                        &mut self.changes.inserted,
+                        &mut self.changes.reparented,
+                    ] {
+                        list.clear();
+                    }
+                    self.synced.moved = 0;
                 } else {
                     if let Some(limit) = self.a11y.move_limit() {
                         let shifted: rustc_hash::FxHashSet<NodeId> =
@@ -2441,11 +2460,28 @@ impl Core {
                             }
                         }
                     }
-                    self.changes.moved.extend_from_slice(&laid.moved);
-                    self.changes.touched.extend_from_slice(&laid.touched);
-                    self.changes.inserted.extend_from_slice(&laid.inserted);
+                    if !self.changes.layout {
+                        self.changes.moved.extend_from_slice(&laid.moved);
+                        self.changes.touched.extend_from_slice(&laid.touched);
+                        self.changes.inserted.extend_from_slice(&laid.inserted);
+                        self.changes.reparented.extend_from_slice(&laid.reparented);
+                    }
                     self.changes.removed.extend_from_slice(&laid.removed);
-                    self.changes.reparented.extend_from_slice(&laid.reparented);
+                    if self.changes.moved.len() + self.changes.inserted.len()
+                        > self.render.len() + 64
+                    {
+                        self.changes.layout = true;
+                        self.synced.layout = false;
+                        for list in [
+                            &mut self.changes.moved,
+                            &mut self.changes.touched,
+                            &mut self.changes.inserted,
+                            &mut self.changes.reparented,
+                        ] {
+                            list.clear();
+                        }
+                        self.synced.moved = 0;
+                    }
                 }
                 self.merge(laid, &specs);
                 self.pins_stale = true;
@@ -2474,6 +2510,14 @@ impl Core {
         if resplit {
             self.resplit();
         }
+        if self.changes.layout && self.changes.styles.len() > self.render.len() + 64 {
+            self.changes.styles.clear();
+        }
+        self.synced = Synced {
+            layout: self.changes.layout,
+            moved: self.changes.moved.len(),
+            styles: self.changes.styles.len(),
+        };
         self.tree.recycle();
         self.hits.get_mut().clear();
         self.trees.get_mut().clear();
@@ -2481,6 +2525,14 @@ impl Core {
             self.trees.get_mut().insert((0, self.render.len()), tree);
         }
         self.dirty = false;
+    }
+
+    fn fresh_layout(&self) -> bool {
+        self.changes.layout && !self.synced.layout
+    }
+
+    fn fresh_styles(&self) -> &[NodeId] {
+        &self.changes.styles[self.synced.styles.min(self.changes.styles.len())..]
     }
 
     fn sync_pins(&mut self) {
@@ -2689,7 +2741,7 @@ impl Core {
             tree.element(id)
                 .is_some_and(|element| element.svg && element.tag == "svg")
         };
-        if self.changes.layout {
+        if self.fresh_layout() {
             let stale: Vec<NodeId> = self
                 .drawings
                 .keys()
@@ -2719,15 +2771,13 @@ impl Core {
             );
         } else {
             roots.extend(
-                self.changes
-                    .moved
+                self.changes.moved[self.synced.moved.min(self.changes.moved.len())..]
                     .iter()
                     .copied()
                     .filter(|&id| self.tree.get(id).is_some() && is_svg(&self.tree, id)),
             );
             roots.extend(
-                self.changes
-                    .styles
+                self.fresh_styles()
                     .iter()
                     .copied()
                     .filter(|&id| self.tree.get(id).is_some() && self.glyph(id).is_some()),
@@ -3050,7 +3100,7 @@ impl Core {
     }
 
     fn sync_clips(&mut self) {
-        if !self.changes.layout && self.changes.styles.is_empty() && !self.ids_changed {
+        if !self.fresh_layout() && self.fresh_styles().is_empty() && !self.ids_changed {
             return;
         }
         let mut seen = rustc_hash::FxHashSet::default();
@@ -3140,7 +3190,7 @@ impl Core {
     }
 
     fn sync_filters(&mut self) {
-        if !self.changes.layout && self.changes.styles.is_empty() && !self.ids_changed {
+        if !self.fresh_layout() && self.fresh_styles().is_empty() && !self.ids_changed {
             return;
         }
         let mut seen = rustc_hash::FxHashSet::default();
@@ -3313,7 +3363,7 @@ impl Core {
 
     fn sync_masks(&mut self) -> Option<Rc<stack::PaintTree>> {
         let images = std::mem::take(&mut self.images_changed);
-        if !self.changes.layout && self.changes.styles.is_empty() && !images && !self.ids_changed {
+        if !self.fresh_layout() && self.fresh_styles().is_empty() && !images && !self.ids_changed {
             return None;
         }
         let mut seen = rustc_hash::FxHashSet::default();
@@ -3967,6 +4017,7 @@ impl Core {
             self.timing.invalidate();
         }
         let mut changes = std::mem::take(&mut self.changes);
+        self.synced = Synced::default();
         let tree = &self.tree;
         changes.styles.retain(|&id| tree.get(id).is_some());
         changes.attributes.retain(|&id| tree.get(id).is_some());
