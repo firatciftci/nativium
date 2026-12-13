@@ -59,6 +59,11 @@ final class FormsHost: SnFormsSpec {
     control.select(range)
   }
 
+  func selection(of id: UInt32) -> NSRange? {
+    guard let kept = selections[id] else { return nil }
+    return NSRange(location: kept.start, length: kept.end - kept.start)
+  }
+
   func selectionChanged(_ control: any TextControl) {
     guard let range = control.selectedTextRange else { return }
     let start = control.offset(from: control.beginningOfDocument, to: range.start)

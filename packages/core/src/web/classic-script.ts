@@ -4,7 +4,7 @@ import type { HandlerTransform } from "./handler-transform.ts";
 import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
-import { looksNative } from "./idl.ts";
+import { installToString, looksNative } from "./idl.ts";
 import { installStackFrames } from "./stack.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
@@ -170,6 +170,7 @@ function runScript(source: string, url: string, global: object | null): void {
 }
 
 function rebuilt(
+  scope: object,
   args: Array<unknown>,
   target: unknown,
   error: SyntaxError,
@@ -179,8 +180,11 @@ function rebuilt(
   const body = texts.at(-1) ?? "";
   const message = loadScriptTools()?.functionFailure(parameters, body);
   if (message == null) throw error;
-  if (message !== "") throw new SyntaxError(message);
-  const made: unknown = evaluateIndirectly(
+  if (message !== "")
+    throw new (Reflect.get(scope, "SyntaxError") as SyntaxErrorConstructor)(
+      message,
+    );
+  const made: unknown = evaluator(scope === globalThis ? null : scope)(
     `(function anonymous(${parameters}\n) {\n${body}\n})`,
     "",
   );
@@ -189,8 +193,8 @@ function rebuilt(
   return made;
 }
 
-function installFunction(): void {
-  const Native = globalThis.Function;
+function installFunction(scope: object): void {
+  const Native = Reflect.get(scope, "Function") as FunctionConstructor;
   function Function(...args: Array<unknown>): unknown {
     const target: unknown = new.target;
     try {
@@ -198,8 +202,12 @@ function installFunction(): void {
         ? Reflect.construct(Native, args, target)
         : Reflect.apply(Native, undefined, args);
     } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      return rebuilt(args, target, error);
+      const Syntax = Reflect.get(
+        scope,
+        "SyntaxError",
+      ) as SyntaxErrorConstructor;
+      if (!(error instanceof Syntax)) throw error;
+      return rebuilt(scope, args, target, error);
     }
   }
   Object.defineProperties(Function, {
@@ -207,15 +215,15 @@ function installFunction(): void {
     name: { value: "Function" },
     prototype: { value: Native.prototype, writable: false },
   });
+  Object.setPrototypeOf(Function, Native.prototype);
   Object.defineProperty(Native.prototype, "constructor", { value: Function });
-  Object.defineProperty(globalThis, "Function", { value: Function });
-  for (const made of [
-    function* () {},
-    async function () {},
-    async function* () {},
-  ]) {
+  Object.defineProperty(scope, "Function", { value: Function });
+  const made = Reflect.apply(Reflect.get(scope, "eval") as Eval, scope, [
+    "[function* () {}, async function () {}, async function* () {}]",
+  ]) as Array<object>;
+  for (const kind of made) {
     const constructor: unknown = Reflect.get(
-      Object.getPrototypeOf(made) as object,
+      Object.getPrototypeOf(kind) as object,
       "constructor",
     );
     if (typeof constructor === "function" && constructor !== Function)
@@ -224,7 +232,42 @@ function installFunction(): void {
   looksNative(Function, "Function");
 }
 
-if (Reflect.get(globalThis, "HermesInternal") != null) {
-  installFunction();
-  installStackFrames(Error);
+type Eval = (source: string) => unknown;
+
+const LOCALE_METHODS: Array<[string, Array<string>]> = [
+  ["Date", ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]],
+  ["Number", ["toLocaleString"]],
+  ["String", ["localeCompare"]],
+];
+
+function prototypeOf(scope: object, name: string): object {
+  return Reflect.get(Reflect.get(scope, name) as object, "prototype") as object;
 }
+
+function shareLocales(scope: object): void {
+  const intl = Object.getOwnPropertyDescriptor(globalThis, "Intl");
+  if (intl != null) Object.defineProperty(scope, "Intl", intl);
+  for (const [name, keys] of LOCALE_METHODS)
+    for (const key of keys) {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        prototypeOf(globalThis, name),
+        key,
+      );
+      if (descriptor != null)
+        Object.defineProperty(prototypeOf(scope, name), key, descriptor);
+    }
+}
+
+function installRuntimeFixes(scope: object): void {
+  if (Reflect.get(globalThis, "HermesInternal") == null) return;
+  installFunction(scope);
+  installStackFrames(Reflect.get(scope, "Error") as ErrorConstructor);
+}
+
+export function fixRealm(scope: object): void {
+  installToString(scope);
+  installRuntimeFixes(scope);
+  if (Reflect.get(globalThis, "HermesInternal") != null) shareLocales(scope);
+}
+
+installRuntimeFixes(globalThis);

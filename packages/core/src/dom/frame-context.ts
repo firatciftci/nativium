@@ -16,7 +16,7 @@ import {
   setFrameWindow,
   setReadyState,
 } from "#renderer";
-import { realmHost } from "#web/classic-script";
+import { fixRealm, realmHost } from "#web/classic-script";
 import {
   dispatch,
   Event,
@@ -144,6 +144,7 @@ function readThrough(global: object, name: string): PropertyDescriptor {
 function realmWindow(frame: FrameWindow): object | null {
   const global = realmHost()?.create() ?? null;
   if (global == null) return null;
+  fixRealm(global);
   addRealm(global);
   const descriptors: PropertyDescriptorMap = {};
   for (const event of WINDOW_EVENTS.split(" "))
