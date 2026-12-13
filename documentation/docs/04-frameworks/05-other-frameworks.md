@@ -45,18 +45,13 @@ import App from "./App.vue";
 createApp(App).mount("#app");
 ```
 
-By default, the Vue plugin compiles components for the native app the way it does for server rendering. Set `consumer` to `"client"` so that it compiles them for the DOM:
-
 ```ts
 /// file: vite.config.ts
 import { nativium } from "@nativium/vite";
 import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
-export default defineConfig({
-  plugins: [vue(), nativium()],
-  environments: { native: { consumer: "client" } },
-});
+export default defineConfig({ plugins: [vue(), nativium()] });
 ```
 
 ## Solid
@@ -69,8 +64,6 @@ import { App } from "./App.tsx";
 render(() => <App />, document.querySelector("#app")!);
 ```
 
-Solid needs the same `consumer` setting as Vue:
-
 ```ts
 /// file: vite.config.ts
 import { nativium } from "@nativium/vite";
@@ -79,7 +72,6 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [solid(), nativium({ entry: "/src/main.tsx" })],
-  environments: { native: { consumer: "client" } },
 });
 ```
 
@@ -143,7 +135,32 @@ export default defineConfig({
 
 ## Angular
 
-Angular's Vite plugin doesn't work together with `nativium` yet.
+Use Analog's Vite plugin, [`@analogjs/vite-plugin-angular`](https://analogjs.org/docs/packages/vite-plugin-angular/overview). It compiles your components ahead of time from the files in `tsconfig.app.json`. Put the root component's element in `index.html`:
+
+```html
+<!--- file: index.html --->
+<body>
+  <my-app></my-app>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+```
+
+```ts
+/// file: src/main.ts
+import { bootstrapApplication } from "@angular/platform-browser";
+import { AppComponent } from "./app";
+
+bootstrapApplication(AppComponent);
+```
+
+```ts
+/// file: vite.config.ts
+import angular from "@analogjs/vite-plugin-angular";
+import { nativium } from "@nativium/vite";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [angular(), nativium()] });
+```
 
 ## Metaframeworks
 

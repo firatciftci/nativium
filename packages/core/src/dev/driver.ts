@@ -103,6 +103,8 @@ function* elements(root: SNParent): Generator<SNElement> {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* elements(child);
+    const shadow = child.shadowRoot;
+    if (shadow != null) yield* elements(shadow);
   }
 }
 
@@ -134,8 +136,12 @@ function find(selector: string): SNElement {
     throw new Error(`no element has the text ${text}`);
   }
   const element = document.querySelector(selector);
-  if (element == null) throw new Error(`no element matches ${selector}`);
-  return element;
+  if (element != null) return element;
+  for (const host of elements(html)) {
+    const found = host.shadowRoot?.querySelector(selector);
+    if (found != null) return found;
+  }
+  throw new Error(`no element matches ${selector}`);
 }
 
 function rectOf(element: SNElement): Rect {

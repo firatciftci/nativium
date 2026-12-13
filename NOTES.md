@@ -4,6 +4,19 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: every framework with its own plugin and nothing else
+
+- The native environment is a `client` consumer for every app. Before, it was a `server` consumer unless an integration said otherwise, and Vue and Solid compiled components for server rendering, which rendered nothing on a device. The change leaves Svelte, Preact, and SvelteKit as they were: Svelte forces client output itself, Preact has no plugin, and SvelteKit already sets `client`. The Vue and Solid docs lost their `consumer` setting.
+- In development, the native environment takes the app's `optimizeDeps` and adds its own plugins to them. Vite gives that setting only to the `client` environment, and Angular needs it there, because Analog links Angular's partially compiled packages through it. Without it, the app stopped with "PlatformLocation needs JIT compiler".
+- The browser's and the native environment's dependency optimizers can run at the same time while sharing the same plugin objects. Analog's optimizer plugin closes its Angular transformer in `buildEnd`, which failed the other build's pending transforms with "JavaScriptTransformer closed" and stopped the dev server on a device. `nativium()` now counts how many builds run each shared plugin and calls its `buildEnd` only when the last one ends. The framework tests fetch the browser entry while the native app starts. That is how it showed up on a cold cache.
+- Importing the engine's globals and document wraps the entry in a separate `enforce: "post"` plugin. Analog's transform of `main.ts` discarded that wrapping when it ran in the `pre` plugin. A hook with `order: "post"` runs after import analysis, which then can't resolve the virtual modules.
+- In development, the native entry imports the inline module scripts that plugins add to `index.html` through `transformIndexHtml`. React's Fast Refresh preamble arrives that way, and `@vitejs/plugin-react` throws without it once the environment is a `client` consumer.
+- A module that the dev server serves through middleware, with no file behind it, loads over HTTP. Analog serves Angular's component updates at `/src/@ng/component`. The dev client runs a dynamic import of a URL on the dev server's origin through Vite's module runner, instead of rejecting it.
+- `nativium:lower` strips TypeScript when the config sets `oxc: false`. Because Analog turns off Vite's own TypeScript transform, the engine's globals reached the lowering step as TypeScript.
+- The driver matches selectors inside open shadow roots when nothing in the document matches, which is how a test reaches a Lit element's button.
+- `frameworks/*` holds one counter app each for React, Vue, Solid, Lit, Preact, Svelte, and Angular. `pnpm fast` runs each one in development and in a release build on the headless host. Vitest's environment (its `import` condition, `VITEST`, and `NODE_ENV=test`) leaks into builds that run in its process, so the tests build and serve each app in a child process with a clean environment.
+- Prior art checked: Capacitor and Tauri ship a static build and run no metaframework server, which is why Next.js needs `output: "export"` there and SSR isn't supported. Expo Router renders on the device and sends API routes and relative `fetch` calls to a deployed `origin`, which is the model `@nativium/sveltekit` follows and the other metaframework integrations will follow too.
+
 ### 2026-12-12: a ladder app without Svelte
 
 - `apps/notes` is a Preact app with the same shape as the todo app. It has no integration package: `nativium({ entry: "/src/main.tsx" })` is its whole Vite config, and it runs in dev and in release on iOS, Android, the web, and the headless host with the same CLI commands.

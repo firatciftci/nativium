@@ -141,7 +141,6 @@ function settings(define: Record<string, string>): Plugin {
             builder: { buildApp: async () => {} },
             environments: {
               native: {
-                consumer: "client",
                 optimizeDeps: { exclude: ["@sveltejs/kit"] },
                 define,
                 build: { rolldownOptions: { input: ENTRY } },

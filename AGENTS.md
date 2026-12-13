@@ -39,6 +39,7 @@ The mobile web platform, implemented natively: apps written with HTML elements, 
 | `hosts/android`      | Gradle library: the Android host                                    |
 | `hermes`             | Our patches to Hermes, built by `scripts/hermes.ts` (`pnpm hermes`) |
 | `apps/*`             | The ladder apps                                                     |
+| `frameworks/*`       | One small app per framework, tested headless and on devices         |
 | `tools/oracle`       | The Chromium differential oracle                                    |
 
 ## The ladder

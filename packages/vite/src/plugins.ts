@@ -1,7 +1,7 @@
 import type { AppConfig } from "@nativium/core/internal/build";
 import type { SourceMap } from "magic-string";
 import type { ServerResponse } from "node:http";
-import type { Logger, Plugin } from "vite";
+import type { Logger, Plugin, ViteDevServer } from "vite";
 import {
   cached,
   CLIENT_PATH,
@@ -31,7 +31,7 @@ import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
-import { documentSource } from "./document-markup.ts";
+import { documentSource, headScripts } from "./document-markup.ts";
 import { Hub } from "./hub.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import { mirrorLoopback } from "./loopback.ts";
@@ -71,9 +71,13 @@ const DOM = modulePath("dom/index");
 const ELEMENT_BASE = modulePath("dom/html-element");
 const VITE_CLIENT = modulePath("dev/vite-client");
 const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
+const TYPESCRIPT = /\.[cm]?tsx?$/;
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const DOCUMENT_MODULE = "virtual:nativium/document";
+const PREAMBLE_MODULE = "virtual:nativium/preamble";
+const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
+const SERVED = "\0nativium-served:";
 const NO_IMPORT =
   "var __nativium_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
 const NATIVE_CONDITIONS = [
@@ -180,19 +184,56 @@ function webViewScripts(): Plugin {
 }
 
 function lowerSyntax(): Plugin {
+  let isStripped = false;
   return {
     name: "nativium:lower",
     apply: "serve",
     enforce: "post",
+    configResolved(config) {
+      isStripped = config.oxc === false;
+    },
     async transform(code, id) {
-      const result = await transformWithOxc(
-        code,
-        `${id.split("?", 1)[0] ?? id}.js`,
-        { target: TARGET, lang: "js", sourcemap: true },
-      );
+      const file = id.split("?", 1)[0] ?? id;
+      const result = await transformWithOxc(code, `${file}.js`, {
+        target: TARGET,
+        lang:
+          isStripped && TYPESCRIPT.test(file)
+            ? file.endsWith("x")
+              ? "tsx"
+              : "ts"
+            : "js",
+        sourcemap: true,
+      });
       return result.map == null
         ? { code: result.code }
         : { code: result.code, map: result.map };
+    },
+  };
+}
+
+function servedModules(): Plugin {
+  let server: ViteDevServer | null = null;
+  return {
+    name: "nativium:served",
+    apply: "serve",
+    enforce: "post",
+    configureServer(dev) {
+      server = dev;
+    },
+    resolveId(id) {
+      if (server == null || !id.startsWith("/") || id.startsWith("//"))
+        return null;
+      const file = path.join(server.config.root, id.split("?", 1)[0] ?? id);
+      return existsSync(file) ? null : `${SERVED}${id}`;
+    },
+    async load(id) {
+      if (!id.startsWith(SERVED)) return null;
+      const url = id.slice(SERVED.length);
+      const base = server?.resolvedUrls?.local[0];
+      const response = base == null ? null : await fetch(new URL(url, base));
+      if (response?.ok !== true)
+        throw new Error(`the dev server does not serve ${url}`);
+      return response.text();
     },
   };
 }
@@ -264,35 +305,68 @@ export function shimRuntime(file: string, code: string): string {
   return out;
 }
 
-function nativeSource(source: Source): Plugin {
+function nativeSource(source: Source): Array<Plugin> {
   let entryFile = "";
   let page = "";
   let isBuild = false;
   let isTest = false;
   let hasDriver = false;
-  return {
-    name: "nativium:native-source",
-    enforce: "pre",
-    configResolved(config) {
-      entryFile = normalizePath(path.join(config.root, source.entry));
-      page = path.join(config.root, "index.html");
-      isBuild = config.command === "build";
-      isTest = config.mode === "test";
-      hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
+  let server: ViteDevServer | null = null;
+  const preamble: Array<string> = [];
+  return [
+    {
+      name: "nativium:native-source",
+      enforce: "pre",
+      configureServer(dev) {
+        server = dev;
+      },
+      configResolved(config) {
+        entryFile = normalizePath(path.join(config.root, source.entry));
+        page = path.join(config.root, "index.html");
+        isBuild = config.command === "build";
+        isTest = config.mode === "test";
+        hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
+      },
+      resolveId: (id) =>
+        id === DOCUMENT_MODULE || id.startsWith(PREAMBLE_MODULE)
+          ? `\0${id}`
+          : null,
+      async load(id) {
+        if (id.startsWith(`\0${PREAMBLE_PART}`))
+          return preamble[Number(id.slice(PREAMBLE_PART.length + 1))];
+        if (id === `\0${PREAMBLE_MODULE}`) {
+          if (server == null || !existsSync(page)) return "";
+          this.addWatchFile(page);
+          preamble.splice(
+            0,
+            preamble.length,
+            ...headScripts(
+              await server.transformIndexHtml("/", readFileSync(page, "utf8")),
+            ),
+          );
+          return imports(
+            preamble.map((_, index) => `${PREAMBLE_PART}${index}`),
+          );
+        }
+        if (id !== `\0${DOCUMENT_MODULE}`) return null;
+        if (!existsSync(page)) return "";
+        this.addWatchFile(page);
+        return documentSource(readFileSync(page, "utf8"), RENDERER);
+      },
+      transform(code, id) {
+        const shimmed = shimRuntime(id.split("?", 1)[0] ?? id, code);
+        return shimmed === code ? null : { code: shimmed, map: null };
+      },
     },
-    resolveId: (id) => (id === DOCUMENT_MODULE ? `\0${DOCUMENT_MODULE}` : null),
-    load(id) {
-      if (id !== `\0${DOCUMENT_MODULE}`) return null;
-      if (!existsSync(page)) return "";
-      this.addWatchFile(page);
-      return documentSource(readFileSync(page, "utf8"), RENDERER);
-    },
-    transform(code, id) {
-      const file = id.split("?", 1)[0] ?? id;
-      const shimmed = shimRuntime(file, code);
-      if (shimmed !== code) return { code: shimmed, map: null };
-      if (isTest) return null;
-      if (file === entryFile || id === `\0${source.entry}`) {
+    {
+      name: "nativium:native-entry",
+      enforce: "post",
+      transform(code, id) {
+        if (
+          isTest ||
+          (id.split("?", 1)[0] !== entryFile && id !== `\0${source.entry}`)
+        )
+          return null;
         const modules = [
           ELEMENT_BASE,
           ...(isBuild ? [GLOBALS] : []),
@@ -300,15 +374,15 @@ function nativeSource(source: Source): Plugin {
           INTL_MODULE,
           DOM,
           DOCUMENT_MODULE,
+          ...(isBuild ? [] : [PREAMBLE_MODULE]),
         ];
         return wrapped(code, id, {
           before: imports(modules),
           after: `\nimport { settle as __nativium_settle } from ${JSON.stringify(DOM)};\n__nativium_settle();\n`,
         });
-      }
-      return null;
+      },
     },
-  };
+  ];
 }
 
 function nativeSpecs(): Plugin {
@@ -449,6 +523,49 @@ async function serveDevClient(
 
 const ABSENT_CSSSTYLE = "\0nativium:absent-cssstyle";
 
+type BuildHook =
+  | ((this: unknown, ...args: Array<unknown>) => unknown)
+  | { handler: (this: unknown, ...args: Array<unknown>) => unknown };
+type BuildHooks = { buildStart?: BuildHook; buildEnd?: BuildHook };
+
+const sharedBuilds = new WeakSet<object>();
+
+function callHook(
+  hook: BuildHook,
+  self: unknown,
+  args: Array<unknown>,
+): unknown {
+  return typeof hook === "function"
+    ? hook.apply(self, args)
+    : hook.handler.apply(self, args);
+}
+
+function shareBuilds(option: unknown): void {
+  if (Array.isArray(option)) {
+    for (const item of option) shareBuilds(item);
+    return;
+  }
+  if (
+    option == null ||
+    typeof option !== "object" ||
+    sharedBuilds.has(option) ||
+    !("buildEnd" in option)
+  )
+    return;
+  sharedBuilds.add(option);
+  const plugin = option as BuildHooks;
+  const { buildStart: start, buildEnd: end } = plugin;
+  let running = 0;
+  plugin.buildStart = function buildStart(...args) {
+    running += 1;
+    return start == null ? undefined : callHook(start, this, args);
+  };
+  plugin.buildEnd = function buildEnd(...args) {
+    running -= 1;
+    return end == null || running > 0 ? undefined : callHook(end, this, args);
+  };
+}
+
 function native(
   source: Source,
   api: NativeApi,
@@ -488,8 +605,9 @@ function native(
       const framework = userConfig.environments?.[NATIVE];
       const input = framework?.build?.rolldownOptions?.input;
       if (typeof input === "string") source.entry = input;
-      const consumer = framework?.consumer ?? "server";
       const isBuildsWeb = userConfig.builder?.buildApp == null;
+      const browser = userConfig.optimizeDeps;
+      shareBuilds(browser?.rolldownOptions?.plugins);
       return {
         server: {
           fs: {
@@ -514,16 +632,13 @@ function native(
         environments: {
           ...(isBuildsWeb && { client: { build: { outDir: "dist/web" } } }),
           [NATIVE]: {
-            consumer,
-            resolve: {
-              conditions: NATIVE_CONDITIONS,
-              ...(consumer === "server" && { noExternal: true }),
-            },
+            consumer: "client",
+            resolve: { conditions: NATIVE_CONDITIONS },
             optimizeDeps:
               env.command === "serve"
                 ? {
-                    exclude: ["@nativium/core"],
-                    noDiscovery: false,
+                    ...browser,
+                    exclude: [...(browser?.exclude ?? []), "@nativium/core"],
                     entries: [
                       normalizePath(
                         path.join(
@@ -537,7 +652,9 @@ function native(
                       DOM,
                     ],
                     rolldownOptions: {
+                      ...browser?.rolldownOptions,
                       plugins: [
+                        browser?.rolldownOptions?.plugins,
                         {
                           name: "nativium:without-cssstyle",
                           resolveId: (id) =>
@@ -657,10 +774,11 @@ export function nativium({
         intlPolyfills(intl, TARGET),
         lazyParts(TARGET),
         nativeModules(),
-        nativeSource(source),
+        ...nativeSource(source),
         ...workerPlugins(workers),
         inlineCss(),
         lowerSyntax(),
+        servedModules(),
         topLevelAwait(),
         capabilities.plugin,
       ],

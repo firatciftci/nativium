@@ -18,6 +18,7 @@ export default antfu(
       "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
       "packages/svelte/test/fixtures/golden/**",
+      "frameworks/**",
     ],
     stylistic: false,
     markdown: false,
