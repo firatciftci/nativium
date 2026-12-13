@@ -446,7 +446,10 @@ export function didRequestClose(): boolean {
   return dialogs.hooks?.didRequestClose() ?? false;
 }
 
-export const frameHooks = { inserted: (): void => {} };
+export const frameHooks = {
+  inserted: (): void => {},
+  removed: (_node: SNNode): void => {},
+};
 
 const scriptTexts = new WeakMap<SNElement, string>();
 
@@ -4579,8 +4582,14 @@ export class SNDocument extends EventTarget {
     states.set(this, new DocumentSlots());
     Object.defineProperty(this, "location", {
       enumerable: true,
-      get: (): unknown =>
-        this === roots().document ? Reflect.get(globalThis, "location") : null,
+      get: (): unknown => {
+        if (this === roots().document)
+          return Reflect.get(globalThis, "location");
+        const view: unknown = Reflect.get(this, "defaultView");
+        return typeof view === "object" && view != null
+          ? Reflect.get(view, "location")
+          : null;
+      },
       set: (value: unknown) => {
         Reflect.set(globalThis, "location", value);
       },
@@ -6183,13 +6192,14 @@ function resnap(isScheduled: boolean): void {
 export function scrollToFragment(
   target: SNElement | null,
   isTop: boolean,
+  scroller: SNElement | null = html,
 ): void {
   askCore({ op: "snapTarget", target: slots(target)?.nodeId ?? null });
   frames.lag = frames.isInside ? 0 : 1;
   if (target != null) {
     target.scrollIntoView();
     askCore({ op: "scrollPinTarget", target: slots(target).nodeId });
-  } else if (isTop) html.scrollTo(0, 0);
+  } else if (isTop) scroller?.scrollTo(0, 0);
   frames.lag = 0;
 }
 
@@ -7517,6 +7527,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   sheetTextChanged(parent);
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
+  frameHooks.removed(node);
   dialogs.hooks?.removed();
 }
 
