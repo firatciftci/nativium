@@ -20,3 +20,13 @@ testSourceOnVm(
     expect(frames.slice(0, 2)).toEqual(["inner", "outer"]);
   },
 );
+
+testSourceOnVm(
+  "compiles import() and hands it to the host",
+  [
+    "HermesInternal.setDynamicImportCallback((specifier, attributes) =>",
+    "  Promise.resolve({ default: specifier + ' ' + JSON.stringify(attributes) }));",
+    "import('./chunk.js', { with: { type: 'json' } }).then((m) => print(m.default));",
+  ].join("\n"),
+  (lines) => expect(lines).toContain('./chunk.js {"type":"json"}'),
+);

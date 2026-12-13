@@ -884,6 +884,12 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
       return jsi::Value::undefined();
     }));
   }
+  if (auto *imports = jsi::castInterface<facebook::hermes::IHermesDynamicImport>(&rt)) {
+    host.setProperty(rt, "setDynamicImportCallback", detail::hostFunction(rt, "setDynamicImportCallback", 1, [imports](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      imports->setDynamicImportCallback(count >= 1 ? jsi::Value(rt, args[0]) : jsi::Value::undefined());
+      return jsi::Value::undefined();
+    }));
+  }
   if (auto *windows = jsi::castInterface<facebook::hermes::IHermesWindowProxy>(&rt)) {
     host.setProperty(rt, "createWindowProxy", detail::hostFunction(rt, "createWindowProxy", 1, [windows](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1 || !args[0].isObject()) throw jsi::JSError(rt, "createWindowProxy needs a global object");
