@@ -245,9 +245,14 @@ export type Host = Backend & {
   load?: (url: string, global?: object) => boolean;
   scriptBase?: string;
   read?: (url: string) => string | null;
-  evaluate?: (source: string, url: string) => unknown;
+  evaluate?: (source: string, url: string, map?: string) => unknown;
   createRealm?: () => object | null;
-  evaluateInRealm?: (global: object, source: string, url: string) => unknown;
+  evaluateInRealm?: (
+    global: object,
+    source: string,
+    url: string,
+    map?: string,
+  ) => unknown;
   setPromiseJobCallbacks?: (
     capture: () => unknown,
     before: (context: unknown, realm: object | null) => void,

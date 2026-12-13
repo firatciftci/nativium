@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: module error columns on Hermes
+
+- On a device, the module loader hands Hermes the transform's source map along with each module. The host's `evaluate` and `evaluateInRealm` take the map as an extra argument and pass it to `evaluateJavaScriptWithSourceMap`. When Hermes compiles the module, it translates the positions in its debug info through the map, so that `error.stack` shows the module's own lines and columns. The map holds magic-string's boundary mappings, which give every token its own segment. Hermes looks up a position by the start of its segment. Because every position a stack reports starts a token, the lookup lands on the right column. The loader registers no mappings for these modules, because their stack positions are already the original ones.
+- The transform turns the callee of a call to an imported function into `(0,binding)`. Hermes reports such a call at its opening parenthesis, so the transform maps that parenthesis to the start of the callee, which is where V8 reports a call.
+- The headless host runs modules on V8, which can't take a source map for a script. Its `error.stack` still shows the rewritten columns, while its `error` events map them back.
+- On sn-shared and sn-android-2, a probe of an inline module that calls an imported function and of one that throws on line 3 gives Chromium's lines and columns in `error.stack` and in the `error` event.
+
 ### 2026-12-13: Chromium's syntax errors for eval and every function constructor
 
 - Patch `0035` adds `IHermesSyntaxErrors::setSyntaxErrorCallback`, which the shared host has as `setSyntaxErrorCallback`. When code passed to `eval` or to one of the four dynamic function constructors fails to compile, Hermes calls it with the kind of code (`eval`, `function`, `function*`, `async function`, or `async function*`), the source, Hermes's message, whether the eval code is strict, and the parameters and body of a dynamic function. A string it returns becomes the message of the SyntaxError, which Hermes raises again at the same place, so that the stack starts with the new message.

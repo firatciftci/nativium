@@ -22,7 +22,12 @@ export type ScriptTools = {
 
 export type Realms = {
   create: () => object | null;
-  evaluate: (global: object, source: string, url: string) => unknown;
+  evaluate: (
+    global: object,
+    source: string,
+    url: string,
+    map?: string,
+  ) => unknown;
   createWindowProxy?: (global: object) => object;
   setWindowProxyTarget?: (proxy: object, global: object) => void;
 };
@@ -73,11 +78,11 @@ function evaluateIndirectly(source: string, url: string): unknown {
 
 export function evaluator(
   global: object | null = null,
-): (source: string, url: string) => unknown {
+): (source: string, url: string, map?: string) => unknown {
   if (global != null) {
     const realms = realmHost();
     if (realms != null)
-      return (source, url) => realms.evaluate(global, source, url);
+      return (source, url, map) => realms.evaluate(global, source, url, map);
   }
   return nativeHost()?.evaluate ?? scriptHost.evaluate ?? evaluateIndirectly;
 }
