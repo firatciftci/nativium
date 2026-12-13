@@ -64,20 +64,6 @@ function call(
   );
 }
 
-function retried(name: string, probe: () => Promise<unknown>): unknown {
-  let tries = 1;
-  while (tries < 3) {
-    try {
-      return call(probe);
-    } catch (error) {
-      if (!String(error).includes("ICE failed")) throw error;
-      process.stdout.write(`${name}: ICE failed on try ${tries}\n`);
-      tries += 1;
-    }
-  }
-  return call(probe);
-}
-
 async function server(): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
@@ -211,7 +197,7 @@ try {
       ["validation", validation],
       ["transceivers", transceivers],
     ] as Array<[string, () => Promise<unknown>]>) {
-      const ours = retried(name, probe);
+      const ours = call(probe);
       const theirs = await reference.page.evaluate(probe);
       const isSame = JSON.stringify(ours) === JSON.stringify(theirs);
       if (!isSame)
