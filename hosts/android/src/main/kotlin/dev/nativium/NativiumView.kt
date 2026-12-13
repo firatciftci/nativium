@@ -1061,6 +1061,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (hidden == (visibility != VISIBLE)) return
     hidden = !hidden
     host.visibility(hidden)
+    if (hidden) Restoration.save(context)
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {

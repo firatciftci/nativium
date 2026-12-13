@@ -364,7 +364,12 @@ export function link(
   {
     config = {},
     capabilities = null,
-  }: { config?: AppConfig; capabilities?: Capabilities | null } = {},
+    extra = [],
+  }: {
+    config?: AppConfig;
+    capabilities?: Capabilities | null;
+    extra?: Array<Source>;
+  } = {},
 ): Linked {
   const manifest = read(path.join(root, "package.json"));
   const directories = new Set([
@@ -380,6 +385,7 @@ export function link(
     .filter((linked) => linked != null);
   const sources: Array<Source> = [
     { origin: "vite.config.ts", directory: root, config: config.native ?? {} },
+    ...extra,
     ...packages.map((item) => item.source),
   ];
   const files = packages.flatMap((item) => [

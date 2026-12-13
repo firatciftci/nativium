@@ -226,5 +226,13 @@
   "interface:CSSMarginRule": {
     "class": "PRINT",
     "reason": "Applies only to print. iOS and Android apps have no print or paged media."
+  },
+  "interface:AudioSession": {
+    "class": "BEYOND",
+    "reason": "Safari ships the Audio Session API and Chrome does not; Nativium implements it on iOS and Android (see NOTES.md)."
+  },
+  "member:Navigator.audioSession": {
+    "class": "BEYOND",
+    "reason": "Safari ships the Audio Session API and Chrome does not; Nativium implements it on iOS and Android (see NOTES.md)."
   }
 }

@@ -16,6 +16,7 @@ import {
   watchAttributes,
   watchElements,
 } from "#renderer";
+import { audioSessionMediaChanged } from "#web/audio-session";
 import { addImageSource } from "#web/canvas";
 import { isAllowedURL } from "#web/csp";
 import { DOMException, Event, userActivation } from "#web/events";
@@ -256,7 +257,9 @@ function fire(target: SNElement, type: string): void {
     // No default
   }
   target.dispatchEvent(new Event(type));
-  if (SESSION_EVENTS.has(type)) mediaPlaybackChanged(target, type);
+  if (!SESSION_EVENTS.has(type)) return;
+  mediaPlaybackChanged(target, type);
+  audioSessionMediaChanged(target);
 }
 
 function resolved(url: string): string {

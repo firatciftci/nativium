@@ -24,10 +24,12 @@ import { fileURLToPath } from "node:url";
 import { createBuilder, loadConfigFromFile } from "vite";
 import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
+import type { WebApp } from "./manifest.ts";
 import { buildAndroid } from "./android.ts";
 import { DEV_APP, host, installHermes, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
+import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
 import { devStamp } from "./stamp.ts";
 
@@ -45,6 +47,7 @@ export type Shell = {
   driver: boolean;
   linked: Linked;
   hooks: AppConfig["hooks"];
+  web: WebApp | null;
 };
 export type App = Shell & { bundle: string };
 
@@ -222,6 +225,7 @@ export async function devShell(
     driver: false,
     linked,
     hooks: config.hooks,
+    web: null,
   };
 }
 
@@ -279,7 +283,23 @@ export async function bundleApp(
   const capabilities = JSON.parse(
     readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
-  const linked = link(root, { config: api.config, capabilities });
+  const origin = (options.origin ?? "https://localhost").replace(/\/+$/, "");
+  const manifestFile = findManifest(root);
+  const web = manifestFile == null ? null : webApp(manifestFile, origin);
+  const linked = link(root, {
+    config: api.config,
+    capabilities,
+    extra:
+      web == null
+        ? []
+        : [
+            {
+              origin: path.relative(root, web.file),
+              directory: root,
+              config: web.native,
+            },
+          ],
+  });
   prepend(
     bundle,
     `globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(linked.families)};`,
@@ -293,16 +313,20 @@ export async function bundleApp(
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string; version?: string };
-  const name = options.name ?? manifest.name ?? path.basename(root);
+  const name =
+    options.name ?? web?.label ?? manifest.name ?? path.basename(root);
   const product = slug(name) === "" ? "App" : slug(name);
   const version = manifest.version ?? "1.0.0";
-  const icon = options.icon == null ? ICON : path.resolve(root, options.icon);
+  const icon =
+    options.icon == null
+      ? (web?.icon ?? ICON)
+      : path.resolve(root, options.icon);
   return {
     root,
     name,
     product,
     id: options.id ?? `com.example.${idSegment(product)}`,
-    origin: (options.origin ?? "https://localhost").replace(/\/+$/, ""),
+    origin,
     version,
     build: buildNumber(version),
     bundle,
@@ -310,16 +334,17 @@ export async function bundleApp(
     splash: {
       image:
         options.splash?.image == null
-          ? options.icon == null
+          ? icon === ICON
             ? SPLASH
             : icon
           : path.resolve(root, options.splash.image),
-      background: options.splash?.background ?? "#ffffff",
+      background: options.splash?.background ?? web?.background ?? "#ffffff",
     },
     stamp: null,
     driver: hasDriver,
     linked,
     hooks: api.config.hooks,
+    web,
   };
 }
 

@@ -494,6 +494,7 @@ internal class NativeModules(
         "sn.sensors" to ::SensorsHost,
         "sn.geolocation" to ::GeolocationHost,
         "sn.mediasession" to ::MediaSessionHost,
+        "sn.audiosession" to ::AudioSessionHost,
         "sn.forms" to ::FormsHost,
         "sn.editor" to ::EditorHost,
         "sn.frame" to ::SnFrameViewModule,

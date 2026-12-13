@@ -147,21 +147,60 @@ export function plist(value: Record<string, PlistValue>): string {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n${plistValue(value, "")}</plist>\n`;
 }
 
-const HOST_PRIVACY: Array<{ type: string; reasons: Array<string> }> = [
+type AccessedApi = { type: string; reasons: Array<string> };
+
+const HOST_PRIVACY: Array<AccessedApi> = [
   { type: "NSPrivacyAccessedAPICategoryUserDefaults", reasons: ["CA92.1"] },
   {
     type: "NSPrivacyAccessedAPICategoryFileTimestamp",
     reasons: ["C617.1", "3B52.1"],
   },
   { type: "NSPrivacyAccessedAPICategorySystemBootTime", reasons: ["35F9.1"] },
+  { type: "NSPrivacyAccessedAPICategoryDiskSpace", reasons: ["E174.1"] },
 ];
+
+const REQUIRED_REASON_SYMBOLS: Array<AccessedApi & { symbols: RegExp }> = [
+  {
+    type: "NSPrivacyAccessedAPICategoryFileTimestamp",
+    reasons: ["C617.1"],
+    symbols:
+      /^_(?:stat|fstat|fstatat|lstat|getattrlist|getattrlistbulk|fgetattrlist|getattrlistat)(?:\$INODE64)?$/,
+  },
+  {
+    type: "NSPrivacyAccessedAPICategorySystemBootTime",
+    reasons: ["35F9.1"],
+    symbols: /^_mach_absolute_time$/,
+  },
+  {
+    type: "NSPrivacyAccessedAPICategoryDiskSpace",
+    reasons: ["E174.1"],
+    symbols: /^_(?:statfs|fstatfs|statvfs|fstatvfs|getfsstat)(?:\$INODE64)?$/,
+  },
+];
+
+const RESTORATION_ACTIVITY = "dev.nativium.restoration";
+
+function activityTypes(info: Record<string, PlistValue> = {}): Array<string> {
+  const declared = info.NSUserActivityTypes;
+  const types = Array.isArray(declared)
+    ? declared.filter((type) => typeof type === "string")
+    : [];
+  return [...new Set([RESTORATION_ACTIVITY, ...types])];
+}
+
+export function requiredReasons(imported: Array<string>): Array<AccessedApi> {
+  return REQUIRED_REASON_SYMBOLS.filter(({ symbols }) =>
+    imported.some((symbol) => symbols.test(symbol)),
+  ).map(({ type, reasons }) => ({ type, reasons }));
+}
 
 export function privacyManifest(
   privacy: PrivacyConfig = {},
+  base: Array<AccessedApi> = HOST_PRIVACY,
 ): Record<string, PlistValue> {
   const reasons = new Map<string, Set<string>>();
   for (const { type, reasons: listed } of [
-    ...HOST_PRIVACY,
+    ...base,
     ...(privacy.accessedApiTypes ?? []),
   ])
     for (const reason of listed)
@@ -411,6 +450,7 @@ export function iosProject(
               ],
             }),
             ...native.info,
+            NSUserActivityTypes: activityTypes(native.info),
             ...(shell.origin != null && { nativiumOrigin: shell.origin }),
             ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),
             ...(shell.driver && { nativiumDriver: true }),

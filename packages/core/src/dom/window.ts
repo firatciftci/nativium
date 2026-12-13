@@ -33,6 +33,10 @@ import {
   SVGAnimatedString,
 } from "#renderer";
 import {
+  audioSessionInterfaces,
+  installAudioSession,
+} from "#web/audio-session";
+import {
   ClipboardEvent,
   ClipboardItem,
   DataTransfer,
@@ -160,6 +164,7 @@ import {
   location,
   navigation,
   navigationGlobals,
+  persistPageState,
 } from "./navigation.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
@@ -914,6 +919,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
+    ...Object.getOwnPropertyDescriptors(installAudioSession()),
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
@@ -1065,6 +1071,7 @@ export function installWindow(): void {
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
     ...mediaSessionInterfaces,
+    ...audioSessionInterfaces,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
@@ -1079,8 +1086,10 @@ export function installWindow(): void {
     sensorsVisibility(isHidden);
     gamepadVisibility(isHidden);
     geolocationVisibility(isHidden);
-    if (isHidden) releaseWakeLocks();
-    else permissionsChanged(null);
+    if (isHidden) {
+      releaseWakeLocks();
+      persistPageState();
+    } else permissionsChanged(null);
     slots(document).visibilityState = isHidden ? "hidden" : "visible";
     visibilityChanged(isHidden ? "hidden" : "visible");
     const event = new Event("visibilitychange", { bubbles: true });
