@@ -18,6 +18,22 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The workspace Vite moves to `^8.4.2`, which Astro 7.5.1 needs.
 - `frameworks/astro` (React islands on `@astrojs/node`) runs in development and in a release build on the headless host in `pnpm fast`. The app's release origin is Astro's preview server. In the device script, `astro preview` needs `--ignore-lock`, because Astro moves it to the background when it detects an agent.
 
+### 2026-12-13: vertical-lr lines and vertical symbol markers
+
+- Because the line-over side is the right in `vertical-lr`, lines are flipped as Blink's `IsFlippedLinesWritingMode` says. The inline layout still places every line with its over side at the logical top (as in `vertical-rl`), and then mirrors each fragment and atomic inline inside its line box. Relative offsets keep their direction. Half-leading still rounds down on the over side, so a line with odd leading now puts the extra pixel on the left, as Chromium does.
+- A block's first and last baselines in `vertical-lr` count from the left edge of the line. An inline-block whose baseline comes from its content measures that baseline from its over side when it sits in a flipped line. An empty inline-block sits to the right of the baseline, because a synthesized baseline stays at the under edge.
+- Symbol markers (disc, circle, and square) take their size along the inline axis, and inside markers put their margins on the logical sides. The painted symbol follows Blink's `RelativeSymbolMarkerRect`. Because the rect converts through the line writing mode, which is `vertical-rl` for both vertical modes, the symbol sits at the text's right edge, 1px down from its top.
+- Hit testing converts line boxes to physical coordinates before it compares them with the point.
+- Prior art checked: Blink's `list_marker.cc` and `text_fragment_painter.cc`, plus Chromium's layout of the `VerticalLrLines` and `MarkerPaint` oracle fixtures.
+
+### 2026-12-13: ::column snap areas
+
+- A `::column` rule with `scroll-snap-align` makes snap areas even when no `::column::scroll-marker` rule exists. Because each column gets its own snap target, moving between columns fires `scrollsnapchanging` and `scrollsnapchange` with null targets, as in Chromium. The core gives each column a stable synthetic id that maps to no element.
+
+### 2026-12-13: layout units truncate with a slack that scales with the value
+
+- Lengths truncate to layout units the way Blink's `LayoutUnit` does, with a small slack that absorbs f32 rounding error. The slack is four f32 ulps of the value in layout units, and never less than 0.002 units, instead of a flat 0.02 units. With the flat 0.02, `calc(exp(2) * 10px)` rounded up to 73.890625px, where Chromium truncates it to 73.875px. Hit testing and `unit_span` keep the flat slack.
+
 ### 2026-12-13: scroll markers, scroll buttons, and marker groups
 
 - `::scroll-marker`, `::scroll-button()`, `::scroll-marker-group`, and `scroll-target-group` follow Chromium 159. The core lays out each group and its buttons next to the scroll container and picks the current marker with Blink's algorithm. It handles pointer, Tab, Enter, Space, and arrow keys in both the links and the tabs modes.
