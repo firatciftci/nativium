@@ -63,6 +63,12 @@ function run(command: string, args: Array<string>, cwd = root): string {
   });
 }
 
+function terminate(id: string): void {
+  try {
+    run("xcrun", ["simctl", "terminate", udid ?? "", id]);
+  } catch {}
+}
+
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
 }
@@ -127,8 +133,21 @@ function drive(port: number, args: Array<string>): string {
   }
 }
 
+const FIND = `((selector) => {
+  const search = (root) => {
+    const found = root.querySelector(selector);
+    if (found != null) return found;
+    for (const element of root.querySelectorAll("*")) {
+      const inner = element.shadowRoot == null ? null : search(element.shadowRoot);
+      if (inner != null) return inner;
+    }
+    return null;
+  };
+  return search(document);
+})`;
+
 function text(selector: string): string {
-  return `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`;
+  return String.raw`${FIND}(${JSON.stringify(selector)})?.textContent.replaceAll(/\s+/g, " ").trim() ?? null`;
 }
 
 async function isShowing(
@@ -165,7 +184,8 @@ async function isWorking(
             return isShowing(port, text(".count"), "Count: 2");
           },
         ]),
-    async () => isShowing(port, 'document.querySelectorAll("li").length', "2"),
+    async () =>
+      isShowing(port, `${FIND}("ul").querySelectorAll("li").length`, "2"),
     async () => {
       drive(port, ["type", ".name", "Ada"]);
       return isShowing(port, text(".echo"), "Hello, Ada");
@@ -266,7 +286,7 @@ function launchIos(cwd: string, port: number): () => void {
     `http://localhost:${port}/`,
   ]);
   return () => {
-    run("xcrun", ["simctl", "terminate", udid ?? "", id]);
+    terminate(id);
     run("xcrun", ["simctl", "uninstall", udid ?? "", id]);
   };
 }
@@ -345,8 +365,7 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   } finally {
     await stop(dev);
   }
-  if (platform === "ios")
-    run("xcrun", ["simctl", "terminate", udid ?? "", "dev.nativium.devapp"]);
+  if (platform === "ios") terminate("dev.nativium.devapp");
   else
     run(adb, [
       "-s",
