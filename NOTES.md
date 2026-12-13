@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Notification Triggers
+
+- `showTrigger` with `TimestampTrigger` follows Chromium with experimental web platform features turned on, because Chrome ships Notification Triggers only behind that flag. `TimestampTrigger` converts its argument as an `unsigned long long` (so `NaN` becomes 0 and -3 wraps to 2^64), a `showTrigger` that isn't a `TimestampTrigger` fails with Chrome's conversion error, and a trigger more than 367 days ahead fails with "Notification trigger timestamp too far ahead in the future." `getNotifications()` leaves out notifications that are still waiting unless `includeTriggered` is true. A waiting notification can be canceled with `close()` or replaced by a new notification with the same tag.
+- The host schedules the notification itself, so it shows even when the app isn't running. iOS adds the request with a `UNTimeIntervalNotificationTrigger`. Android stores the request in shared preferences and sets an inexact `AlarmManager.setAndAllowWhileIdle` alarm. When the alarm fires, `NotificationTriggerReceiver` posts the notification. Because both hosts report waiting notifications through `scheduled()`, the page keeps their records until they show or are canceled.
+- Not done yet: Android alarms don't survive a reboot, while Chrome reschedules its triggers at startup.
+- Proof: a differential test against Chromium covers the constructor, conversion and range errors, `includeTriggered`, tag replacement, `close()` on a waiting notification, and `TimestampTrigger` in the service worker. A headless test checks that a notification waits in `app.notifications.scheduled` until its time and then shows. On sn-shared and sn-android, a notification scheduled 6 seconds ahead showed while the app was in the background. A notification closed before its time never showed.
+
 ### 2026-12-13: push
 
 - On both platforms, the Push API matches Chrome on Android. `registration.pushManager` has `subscribe()`, `getSubscription()`, and `permissionState()`. `PushManager.supportedContentEncodings` is `["aes128gcm", "aesgcm"]`, and a subscription needs `userVisibleOnly: true` and an `applicationServerKey`. The errors for a missing key, a key that isn't a 65-byte P-256 point, a key that isn't base64url, a different key for an existing subscription, and a denied permission carry Chrome's names and messages. Subscribing from a page asks for the notification permission when it is still `default`, as Chrome does. A service worker gets `push` events with `PushMessageData` (`arrayBuffer()`, `blob()`, `bytes()`, `json()`, and `text()`). `PushSubscriptionChangeEvent` exists but never fires.

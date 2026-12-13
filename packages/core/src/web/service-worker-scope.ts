@@ -653,8 +653,8 @@ export function serviceScope({
     showNotification: async (target, record) => {
       await call("showNotification", target, record);
     },
-    getNotifications: async (target, tag) =>
-      call("getNotifications", target, tag) as Promise<
+    getNotifications: async (target, tag, isTriggered) =>
+      call("getNotifications", target, tag, isTriggered) as Promise<
         Array<NotificationRecord>
       >,
     push: {

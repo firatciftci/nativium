@@ -467,8 +467,8 @@ const CALLS: Record<
     clientsOf(version, isUncontrolledIncluded === true, String(type)),
   showNotification: async (_version, scope, record) =>
     showNotification(String(scope), record as NotificationRecord),
-  getNotifications: async (_version, scope, tag) =>
-    listNotifications(String(scope), String(tag)),
+  getNotifications: async (_version, scope, tag, isTriggered) =>
+    listNotifications(String(scope), String(tag), isTriggered === true),
   closeNotification: (_version, id) => {
     closeNotification(String(id));
   },
@@ -786,7 +786,8 @@ function realm(): ServiceRealm {
       return preload(registration, change);
     },
     showNotification: async (scope, record) => showNotification(scope, record),
-    getNotifications: async (scope, tag) => listNotifications(scope, tag),
+    getNotifications: async (scope, tag, isTriggered) =>
+      listNotifications(scope, tag, isTriggered),
     push: {
       subscribe: async (scope, options) => subscribePush(scope, options, true),
       getSubscription: pushSubscription,

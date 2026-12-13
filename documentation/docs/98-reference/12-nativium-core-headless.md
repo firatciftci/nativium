@@ -571,6 +571,7 @@ export type HeadlessNotification = {
   requiresInteraction: boolean;
   buttons: Array<{ action: string; title: string }>;
   timestamp: number;
+  showAt: number;
 };
 ```
 
@@ -578,15 +579,17 @@ export type HeadlessNotification = {
 
 ### HeadlessNotifications
 
-`app.notifications` stands in for the system's notification center in a headless test. `shown` lists the notifications on screen, oldest first. When `click(id, action)` taps a notification, or one of its buttons (if `action` names it), the app's service worker gets a `notificationclick` event. When `dismiss(id)` swipes it away, the worker gets a `notificationclose` event. Showing a notification takes the `notifications` permission, which a test grants through `app.permissions`.
+`app.notifications` stands in for the system's notification center in a headless test. `shown` lists the notifications on screen, oldest first, and `scheduled` lists the ones still waiting for their `showTrigger` time. `trigger()` moves every scheduled notification whose time has come into `shown`, so that a test can call it once that time has passed. When `click(id, action)` taps a notification, or one of its buttons (if `action` names it), the app's service worker gets a `notificationclick` event. When `dismiss(id)` swipes it away, the worker gets a `notificationclose` event. Showing a notification takes the `notifications` permission, which a test grants through `app.permissions`.
 
 <!-- generated: headless-HeadlessNotifications -->
 
 ```ts
 export interface HeadlessNotifications {
   readonly shown: Array<HeadlessNotification>;
+  readonly scheduled: Array<HeadlessNotification>;
   permission;
   click(id: string, action?: string): void;
+  trigger(now?: number): void;
   dismiss(id: string): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }

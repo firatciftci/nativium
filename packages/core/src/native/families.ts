@@ -75,7 +75,7 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "notifications",
-    globals: ["Notification"],
+    globals: ["Notification", "TimestampTrigger"],
     elements: [],
     purposes: [],
     native: {

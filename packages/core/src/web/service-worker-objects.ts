@@ -17,6 +17,7 @@ import {
   noActiveWorker,
   Notification,
   notificationOf,
+  TimestampTrigger,
 } from "./notification-objects.ts";
 import {
   createPushManager,
@@ -63,6 +64,7 @@ export type ServiceBackend = {
   getNotifications: (
     scope: string,
     tag: string,
+    isTriggered: boolean,
   ) => Promise<Array<NotificationRecord>>;
   push: PushBackend;
 };
@@ -247,11 +249,13 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   async getNotifications(filter: unknown = {}): Promise<Array<Notification>> {
     const { realm, info } = registrations.slot(this);
-    const tag: unknown =
-      filter == null ? undefined : Reflect.get(new Object(filter), "tag");
+    const source = filter == null ? {} : new Object(filter);
+    const isTriggered = Boolean(Reflect.get(source, "includeTriggered"));
+    const tag: unknown = Reflect.get(source, "tag");
     const records = await realm.backend.getNotifications(
       info.scope,
       tag === undefined ? "" : String(tag),
+      isTriggered,
     );
     return records.map((record) => notificationOf(record));
   }
@@ -340,5 +344,6 @@ export function serviceObjects(): Record<string, unknown> {
     PushManager,
     PushSubscription,
     PushSubscriptionOptions,
+    TimestampTrigger,
   };
 }

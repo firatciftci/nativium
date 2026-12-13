@@ -121,26 +121,32 @@ export async function showNotification(
     requiresInteraction: record.requireInteraction,
     buttons: record.actions.map(({ action, title }) => ({ action, title })),
     timestamp: record.timestamp,
+    showAt: record.showTrigger ?? 0,
   });
 }
 
 export async function listNotifications(
   scope: string,
   tag: string,
+  isTriggered: boolean,
 ): Promise<Array<NotificationRecord>> {
   if (!Native.supported) return [];
   const shown = new Set(await Native.displayed());
+  const scheduled = new Set(await Native.scheduled());
   const all = records();
   let isPruned = false;
   for (const id of all.keys())
-    if (!shown.has(id)) {
+    if (!shown.has(id) && !scheduled.has(id)) {
       all.delete(id);
       isPruned = true;
     }
   if (isPruned) persist();
   return [...all.values()]
     .filter(
-      (stored) => stored.scope === scope && (tag === "" || stored.tag === tag),
+      (stored) =>
+        stored.scope === scope &&
+        (tag === "" || stored.tag === tag) &&
+        (isTriggered || shown.has(stored.id)),
     )
     .map((stored) => recordOf(stored));
 }

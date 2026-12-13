@@ -8,6 +8,7 @@ export type HeadlessNotification = {
   requiresInteraction: boolean;
   buttons: Array<{ action: string; title: string }>;
   timestamp: number;
+  showAt: number;
 };
 
 type Emit = (event: string, detail: unknown) => void;
@@ -16,6 +17,7 @@ export class HeadlessNotifications {
   private readonly emit: Emit;
 
   readonly shown: Array<HeadlessNotification> = [];
+  readonly scheduled: Array<HeadlessNotification> = [];
 
   permission = "default";
 
@@ -23,8 +25,22 @@ export class HeadlessNotifications {
     this.emit = emit;
   }
 
+  private remove(list: Array<HeadlessNotification>, key: string): void {
+    const index = list.findIndex((item) => item.key === key);
+    if (index !== -1) list.splice(index, 1);
+  }
+
   click(id: string, action = ""): void {
     this.emit("responded", { id, action, isClosed: false });
+  }
+
+  trigger(now = Date.now()): void {
+    const due = this.scheduled.filter((item) => item.showAt <= now);
+    for (const request of due) {
+      this.remove(this.scheduled, request.key);
+      this.remove(this.shown, request.key);
+      this.shown.push(request);
+    }
   }
 
   dismiss(id: string): void {
@@ -37,15 +53,17 @@ export class HeadlessNotifications {
     return {
       permission: () => this.permission,
       show: async (request: HeadlessNotification) => {
-        const index = this.shown.findIndex((item) => item.key === request.key);
-        if (index !== -1) this.shown.splice(index, 1);
-        this.shown.push(request);
+        this.remove(this.scheduled, request.key);
+        this.remove(this.shown, request.key);
+        if (request.showAt > Date.now()) this.scheduled.push(request);
+        else this.shown.push(request);
       },
       displayed: async () => this.shown.map((request) => request.id),
+      scheduled: async () => this.scheduled.map((request) => request.id),
       close: (keys: Array<string>) => {
         for (const key of keys) {
-          const index = this.shown.findIndex((item) => item.key === key);
-          if (index !== -1) this.shown.splice(index, 1);
+          this.remove(this.shown, key);
+          this.remove(this.scheduled, key);
         }
       },
     };
