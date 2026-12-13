@@ -6,7 +6,7 @@ use taffy::{
     RunMode, Size, SizingMode,
 };
 
-use super::{EdgePaint, Layout, Part, TablePaint};
+use super::{EdgePaint, EdgeShape, Layout, Part, TablePaint};
 use taffy::style::BoxSizing;
 
 use crate::style::{BorderStyle, ComputedStyle, Display, VerticalAlign};
@@ -779,35 +779,30 @@ impl Edges {
             if rtl {
                 x = table_width - x - w;
             }
-            let (x0, x1, y0, y1) = (x.round(), (x + w).round(), y.round(), (y + h).round());
-            if x1 <= x0 || y1 <= y0 {
+            if w <= 0.0 || h <= 0.0 {
                 continue;
             }
-            side_paints(&mut out, [x0, y0, x1, y1], inline, edge);
+            out.push(EdgePaint {
+                rect: [x, y, x + w, y + h],
+                inline,
+                style: edge.style,
+                color: edge.color,
+            });
         }
         out
     }
 }
 
-pub(super) fn rule_paints(
-    out: &mut Vec<EdgePaint>,
-    rect: [f32; 4],
+pub(super) fn side_paints(
+    out: &mut Vec<EdgeShape>,
+    [x0, y0, x1, y1]: [f32; 4],
+    inline: bool,
     style: BorderStyle,
     color: Rgba,
 ) {
-    let edge = Edge {
-        style,
-        width: rect[2] - rect[0],
-        color,
-        ..EMPTY_EDGE
-    };
-    side_paints(out, rect, false, &edge);
-}
-
-fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: bool, edge: &Edge) {
-    let fill = |out: &mut Vec<EdgePaint>, a0: f32, a1: f32, color: Rgba| {
+    let fill = |out: &mut Vec<EdgeShape>, a0: f32, a1: f32, color: Rgba| {
         if a1 > a0 {
-            out.push(EdgePaint {
+            out.push(EdgeShape {
                 kind: 0,
                 rect: if inline {
                     [x0, a0, x1 - x0, a1 - a0]
@@ -822,8 +817,7 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
     };
     let (a0, a1) = if inline { (y0, y1) } else { (x0, x1) };
     let thickness = a1 - a0;
-    let color = edge.color;
-    match collapsed(edge.style) {
+    match collapsed(style) {
         BorderStyle::Double if crate::device::pixels(thickness) >= 3.0 => {
             let scale = crate::device::scale();
             let third = ((thickness * scale + 1.0) / 3.0).floor() / scale;
@@ -853,7 +847,7 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
                 return;
             };
             for rect in line.dots {
-                out.push(EdgePaint {
+                out.push(EdgeShape {
                     kind: 0,
                     rect,
                     width: 0.0,
@@ -861,7 +855,7 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
                     color,
                 });
             }
-            out.push(EdgePaint {
+            out.push(EdgeShape {
                 kind: if dash.round { 2 } else { 1 },
                 rect: [line.from[0], line.from[1], line.to[0], line.to[1]],
                 width: line.width,
@@ -874,17 +868,8 @@ fn side_paints(out: &mut Vec<EdgePaint>, [x0, y0, x1, y1]: [f32; 4], inline: boo
 }
 
 fn bounds(paint: &EdgePaint) -> [f32; 4] {
-    if paint.kind == 0 {
-        return paint.rect;
-    }
     let [x0, y0, x1, y1] = paint.rect;
-    let reach = paint.width / 2.0;
-    [
-        x0.min(x1) - reach,
-        y0.min(y1) - reach,
-        (x1 - x0).abs() + 2.0 * reach,
-        (y1 - y0).abs() + 2.0 * reach,
-    ]
+    [x0, y0, x1 - x0, y1 - y0]
 }
 
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -892,13 +877,9 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 fn moved(paint: &EdgePaint, dx: f32, dy: f32) -> EdgePaint {
-    let [a, b, c, d] = paint.rect;
+    let [x0, y0, x1, y1] = paint.rect;
     EdgePaint {
-        rect: if paint.kind == 0 {
-            [a - dx, b - dy, c, d]
-        } else {
-            [a - dx, b - dy, c - dx, d - dy]
-        },
+        rect: [x0 - dx, y0 - dy, x1 - dx, y1 - dy],
         ..*paint
     }
 }

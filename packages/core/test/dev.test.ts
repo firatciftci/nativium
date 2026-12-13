@@ -137,6 +137,12 @@ it("drives the app over the hub", async () => {
   await drive("tap", ["text=+"]);
   await drive("tap", ["text=+"]);
   expect(await text(".count")).toBe("2");
+  await expect(drive("tap", ["Counter"])).rejects.toThrow(
+    "no element matches Counter, but an element has that exact text: select it with text=Counter",
+  );
+  await expect(drive("tap", ["Nothing"])).rejects.toThrow(
+    /^no element matches Nothing$/,
+  );
   expect(await drive("styles", ["h1", "font-size"])).toEqual({
     "font-size": "20px",
   });

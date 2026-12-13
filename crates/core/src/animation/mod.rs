@@ -1510,7 +1510,7 @@ impl Engine {
             let overrides: HashMap<String, String> = out
                 .vars
                 .iter()
-                .filter(|(name, value)| stored.style.vars.get(*name) != Some(*value))
+                .filter(|(name, value)| stored.style.vars.get(name) != Some(*value))
                 .map(|(name, value)| (name.clone(), value.clone()))
                 .collect();
             if !overrides.is_empty() {

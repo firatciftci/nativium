@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: the Navigation API
+
+- `navigation` and its interfaces (`Navigation`, `NavigateEvent`, `NavigationHistoryEntry`, `NavigationDestination`, `NavigationTransition`, `NavigationActivation`, `NavigationCurrentEntryChangeEvent`, and `NavigationPrecommitController`) work in the app's window. Every navigation fires `navigate` and `currententrychange` the way Chromium does: `pushState()`, `replaceState()`, fragment navigations, link clicks, form submissions, `location` changes, reloads, and traversals. Session history, `History`, and `Location` now live in `dom/navigation.ts`, next to the rest of the API.
+- The per-session history store keeps a key, an ID, and the navigation API state for each entry. As in Chromium, a cross-document `navigate()` or `reload()` drops the state passed to it, while `updateCurrentEntry()` state survives reloads and traversals. After a full-page navigation, `navigation.activation` reports push, replace, reload, or traverse, and `PerformanceNavigationTiming.type` also reports `reload` and `back_forward`.
+- Interception, precommit handlers, `redirect()`, focus reset, `scroll()`, aborts, and the order of `navigatesuccess`, `navigateerror`, `popstate`, `hashchange`, and the promise reactions follow Chromium, including its error messages. The engine reacts to promises through the `then` it captured at startup, so page code that patches `Promise.prototype.then` can't see or change the order.
+- The renderer hands link clicks and form submissions to `navigationHooks.navigate`, which fires `navigate` with `sourceElement` (the link, or the form's submitter if it has one), `formData`, `downloadRequest`, and `userInitiated`. The system back gesture counts as a user-initiated traversal.
+- A SvelteKit form action without `use:enhance` runs in the same document instead of loading the new document that Chromium's POST would load. After its `navigate` event, the history entries that Kit adds while the action runs commit without events. `navigation.activation` reports a push, as it would in Chromium's new document. A kit test compares links, `goto`, back, forward, and form actions with and without `use:enhance` against Chromium.
+- Frame windows still read the app's `navigation` instead of having their own.
+- A headless differential against Chromium covers same-document navigations, and a second one covers reloads, pushes, traversals, and replaces across documents. Probes on sn-shared and sn-android match Chromium.
+
 ### 2026-12-13: the modern Web Crypto algorithms
 
 - `crypto.subtle` has the algorithms that Chromium ships from the Modern Algorithms in WebCrypto draft: ML-KEM-768 and ML-KEM-1024 (with `encapsulateKey()`, `encapsulateBits()`, `decapsulateKey()`, and `decapsulateBits()`), ML-DSA-44, ML-DSA-65, and ML-DSA-87 (with an optional `context`), ChaCha20-Poly1305, `getPublicKey()`, and `SubtleCrypto.supports()`. Because Chromium doesn't ship ML-KEM-512, SLH-DSA, SHA-3, Argon2, or KMAC, we don't either.
@@ -50,6 +60,22 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - test262's `Symbol.species`, `Symbol.unscopables`, `resizable-arraybuffer`, and `arraybuffer-transfer` features now run, with 242 failures (243 before). Tests that need the `with` statement, `toSorted`, or the typed array `toReversed`, `toSorted`, and `with` methods are skipped. The new lit test (`species.js`) expects V8's output.
 - On sn-shared and sn-android-2, a probe of 39 lines (the descriptors, species in each constructor, and the error messages) gives Chromium's output.
 - Prior art checked: ES2025's ArraySpeciesCreate, SpeciesConstructor, and TypedArraySpeciesCreate, V8's messages, and static_h, which still lacks `Symbol.species` (7c26c505 records it as a known issue).
+
+### 2026-12-13: container queries style their contents once
+
+- `update` used to style and lay out the whole page. Once the container sizes were known, it restyled every container's subtree and laid out again. With 120 `container-type: size` cells using cq units (about 1,200 nodes, natively in release), the first style and layout took 4.7 ms, compared with 2.3 ms for the same page without containers. Blink styles a container's contents during layout, once the container's size is known.
+- On the first pass of `update`, the restyle walk now skips the contents of a `size` container that has no recorded size yet. Size containment means the container's size doesn't depend on its contents, so the pass gives the right size. Because `sync_containers` then restyles the skipped subtrees, including those of containers that didn't render, `getComputedStyle` still works inside a hidden container. Unstyled elements lay out like `display: none`.
+- cq units no longer count as viewport units. A resize that only affects cq units restyles the elements outside `size` containers. `sync_containers` restyles the inside of each container whose size changed. Before this, any cq unit in a sheet made every resize restyle the whole page.
+- The benchmark is `container_size_benchmark` in `crates/core/tests/restyle.rs`, where the first style and layout now takes 2.7 ms (2.9 ms without containers) and a resize takes 3.3 ms (2.7 ms without).
+- Prior art checked: Blink's `StyleEngine::UpdateStyleAndLayoutTreeForContainer`, which recalculates a container's subtree style from layout.
+
+### 2026-12-13: device-pixel table edges and symbol markers
+
+- `TablePaint` now keeps each collapsed edge and column rule unsnapped, as a rect with its style and color. `sn_core_paint` and the reference painter first shift the edges, holes, and clips by the node's subpixel offset, then snap them to device pixels, and only then split each edge into fill rects or a dashed line. Chromium does the same with `ToPixelSnappedRect` on each edge. Before this, the core rounded edges to whole points in table coordinates, so at 2.625x and 3x an edge drew a partial device pixel inside the cells.
+- In a multi-column container, each fragment of a box with table paint (a table, a cell, or a fieldset) gets its own copy, with the edges moved into the fragment and clipped to its height. Later columns now draw their own rows, with no edge spilling past a fragment. `sn_core_paint` also handles a fragment's synthetic id, which used to get no paint at all.
+- Disc, circle, and square markers are drawn as shapes instead of font glyphs, as Blink's `ListMarker::PaintSymbol` does. The marker text is transparent, and the marker is either a filled ellipse, an ellipse outlined one device pixel wide, or a filled square. The rect comes from Blink's `RelativeSymbolMarkerRect` and is snapped to device pixels. On iOS, the font glyphs had drawn the square as a tall bar and the circle as a clipped glyph. Vertical writing modes still use the horizontal rect.
+- An inside marker that ends its block drops its trailing space from its accessible name, the way Chromium does. A marker followed by content keeps it.
+- Prior art checked: Chromium's `table_painters.cc`, `list_marker.cc` (`RelativeSymbolMarkerRect`, `WidthOfSymbol`), and `text_fragment_painter.cc` (`PaintSymbol`).
 
 ### 2026-12-13: `window` in Chromium's prototype shape, and child frames
 

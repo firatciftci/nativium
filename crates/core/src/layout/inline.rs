@@ -1655,6 +1655,9 @@ impl Layout<'_> {
     fn text_width(&mut self, inline: &Inline, item: u32, start: u32, end: u32) -> f32 {
         let item = inline.items[item as usize];
         let style = self.style(item.style_of).expect("styled");
+        if let Some(width) = symbol_advance(style) {
+            return width * (end - start) as f32 / (item.end - item.start).max(1) as f32;
+        }
         let slice = &inline.text[start as usize..end as usize];
         let mut width = self
             .state
@@ -4457,10 +4460,7 @@ impl Layout<'_> {
                                     gaps,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
-                                            && style
-                                                .generated
-                                                .symbol()
-                                                .is_some_and(crate::generated::is_disclosure))
+                                            && style.generated.symbol().is_some())
                                     {
                                         0.0
                                     } else {
@@ -5147,4 +5147,12 @@ impl Atomic {
     pub(super) fn margins(&self) -> [f32; 4] {
         self.margin
     }
+}
+
+fn symbol_advance(style: &ComputedStyle) -> Option<f32> {
+    if style.display != Display::Inline || style.generated.marker.is_none() {
+        return None;
+    }
+    style.generated.symbol()?;
+    style.width.map(|width| width.resolve(0.0))
 }

@@ -17,6 +17,15 @@
     </tbody>
   </table>
 </div>
+<div class="m" data-pixels>
+  <table class="collapsed">
+    <tbody>
+      {#each { length: 4 } as _, index (index)}<tr
+          ><td class={{ wide: index === 1 }}></td><td></td></tr
+        >{/each}
+    </tbody>
+  </table>
+</div>
 
 <style>
   .m {
@@ -67,5 +76,20 @@
   .spaced td {
     height: 30px;
     background: rgb(200 60 60);
+  }
+
+  .collapsed {
+    border-collapse: collapse;
+    border: 3px solid rgb(30 60 200);
+  }
+
+  .collapsed td {
+    height: 30px;
+    border: 1px solid rgb(30 200 60);
+    background: rgb(200 60 60);
+  }
+
+  .collapsed .wide {
+    border: 5px solid rgb(40 40 40);
   }
 </style>
