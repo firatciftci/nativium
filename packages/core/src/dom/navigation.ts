@@ -40,6 +40,7 @@ import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
 import { policiesOf } from "./csp.ts";
+import { wasDiscarded } from "./discarded.ts";
 import { setDocumentURL } from "./documents.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
 import { incumbentGlobal } from "./realms.ts";
@@ -359,29 +360,34 @@ class SessionHistory {
       }
       joint.step = saved.step ?? this.index;
       const previous = this.entries[this.index];
-      if (previous?.url.href === url.href) {
-        const activation = saved.activation ?? {
-          type: "reload",
-          from: savedEntry(previous),
-        };
-        const from = activation.from;
-        this.activation = {
-          type: activation.type,
-          from:
-            from == null
-              ? null
-              : (this.entries.find((entry) => entry.id === from.id) ??
-                restoredEntry(from)),
-        };
-        previous.document = this.document;
-        if (activation.type === "traverse")
-          restoreFormState(previous.formState);
-        this.save();
+      const isRestored = previous?.url.origin === url.origin && wasDiscarded();
+      if (isRestored || previous?.url.href === url.href) {
+        this.resume(saved, previous, isRestored);
         return;
       }
       this.activation = { type: "push", from: previous ?? null };
     }
     this.put(this.fresh(url), this.entries.length === 0);
+  }
+
+  resume(saved: Saved, previous: Entry, isRestored: boolean): void {
+    const activation = saved.activation ?? {
+      type: "reload",
+      from: savedEntry(previous),
+    };
+    const from = activation.from;
+    this.activation = {
+      type: activation.type,
+      from:
+        from == null
+          ? null
+          : (this.entries.find((entry) => entry.id === from.id) ??
+            restoredEntry(from)),
+    };
+    previous.document = this.document;
+    if (isRestored || activation.type === "traverse")
+      restoreFormState(previous.formState);
+    this.save();
   }
 
   save(): void {
@@ -1839,6 +1845,7 @@ function leave(
     return;
   }
   if (!isUnloadFired) beforeUnload(owner);
+  owner.current.scroll = scrollOf(owner);
   owner.current.formState = saveFormState();
   owner.pending = { type, from: savedEntry(owner.current) };
   commit();
@@ -2481,9 +2488,41 @@ function navigableOf(source: SNElement): SessionHistory {
   return frameSessions.get(ownerOf(source)) ?? session;
 }
 
+const RESTORE_ATTEMPTS = 60;
+
+function restoreScroll(
+  target: [number, number],
+  attempts: number,
+  last: [number, number] | null = null,
+): void {
+  setTimeout(() => {
+    const root = rootOf(session);
+    const now: [number, number] | null =
+      root == null ? null : [root.scrollLeft, root.scrollTop];
+    const isMovedElsewhere =
+      last != null && (now?.[0] !== last[0] || now[1] !== last[1]);
+    if (isMovedElsewhere || attempts <= 0) return;
+    root?.scrollTo(target[0], target[1]);
+    const reached: [number, number] | null =
+      root == null ? null : [root.scrollLeft, root.scrollTop];
+    if (reached?.[0] !== target[0] || reached[1] !== target[1])
+      restoreScroll(target, attempts - 1, reached);
+  }, 1000 / 60);
+}
+
+export function persistPageState(): void {
+  session.current.scroll = scrollOf(session);
+  session.current.formState = saveFormState();
+  session.save();
+}
+
 export function installNavigation(): void {
+  wasDiscarded();
   session.load(initialURL());
   const { type } = session.activation;
+  const { scroll, scrollRestoration } = session.current;
+  if (type === "reload" && scroll != null && scrollRestoration === "auto")
+    restoreScroll(scroll, RESTORE_ATTEMPTS);
   navigationTiming.type =
     type === "traverse"
       ? "back_forward"

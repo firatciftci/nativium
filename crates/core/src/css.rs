@@ -57,6 +57,7 @@ pub struct Sheet {
     pub feature_values: Vec<FeatureValues>,
     pub palette_values: Vec<(String, Vec<String>, std::rc::Rc<crate::palette::Values>)>,
     pub pages: Vec<PageRule>,
+    pub position_tries: Vec<(String, Vec<Declaration>)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -380,6 +381,7 @@ enum Prelude {
     FontFace,
     FontFeatureValues(Vec<String>),
     FontPaletteValues(String),
+    PositionTry(String),
     Keyframes(String),
     Namespace(Option<String>, String),
     Page(Vec<PageSelector>),
@@ -690,6 +692,13 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 }
                 Prelude::FontPaletteValues(name)
             }
+            "position-try" => {
+                let name = input.expect_ident()?.to_string();
+                if !name.starts_with("--") {
+                    return Err(ParseError::custom(()));
+                }
+                Prelude::PositionTry(name)
+            }
             "starting-style" => Prelude::StartingStyle,
             "page" => Prelude::Page(if input.is_exhausted() {
                 Vec::new()
@@ -831,6 +840,10 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                     .unwrap_or_default();
                 let values = std::rc::Rc::new(crate::palette::values(&declarations));
                 self.sheet.palette_values.push((name, families, values));
+            }
+            Prelude::PositionTry(name) => {
+                let declarations = parse_declarations(input);
+                self.sheet.position_tries.push((name, declarations));
             }
             Prelude::FontFeatureValues(families) => {
                 let values = feature_values(families, input);

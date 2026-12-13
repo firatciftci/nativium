@@ -70,7 +70,9 @@ export interface Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
@@ -536,6 +538,35 @@ export interface HeadlessGeolocation {
 
 <!-- end generated -->
 
+### HeadlessAudioSession
+
+`app.audioSession` stands in for the system's audio session in a headless test. `types` lists, in order, each type that the app applied through `navigator.audioSession.type`. Use `interrupt()` to interrupt the session the way a phone call does. To end the interruption, use `resume()`.
+
+<!-- generated: headless-HeadlessAudioSession -->
+
+```ts
+export interface HeadlessAudioSession {
+  readonly types: Array<string>;
+  interrupt(): void;
+  resume(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAudioSessionState
+
+The state of the system's audio session that `app.audioSession` reports to the app: `inactive`, `active`, or `interrupted`.
+
+<!-- generated: headless-HeadlessAudioSessionState -->
+
+```ts
+export type HeadlessAudioSessionState = "inactive" | "active" | "interrupted";
+```
+
+<!-- end generated -->
+
 ### HeadlessMediaSession
 
 `app.mediaSession` stands in for the system's media controls (the lock screen and the notification shade) in a headless test. `states` lists each update the app sends while audible media plays, in order. `act(command)` presses a control the way a user would, so `act({ action: "nexttrack", seekTime: 0, seekOffset: 0 })` runs the app's `nexttrack` handler from `navigator.mediaSession.setActionHandler()`.
@@ -546,6 +577,46 @@ export interface HeadlessGeolocation {
 export interface HeadlessMediaSession {
   readonly states: Array<HeadlessMediaSessionState>;
   act(command: HeadlessMediaSessionCommand): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessNotification
+
+One notification that the app showed through `registration.showNotification()`, as the system received it. `id` names the notification for `click()` and `dismiss()`. `key` is the tag that replaces an earlier notification, and `buttons` holds the actions the system shows (at most `Notification.maxActions` of them).
+
+<!-- generated: headless-HeadlessNotification -->
+
+```ts
+export type HeadlessNotification = {
+  id: string;
+  key: string;
+  title: string;
+  body: string;
+  isSilent: boolean;
+  isRenotify: boolean;
+  requiresInteraction: boolean;
+  buttons: Array<{ action: string; title: string }>;
+  timestamp: number;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessNotifications
+
+`app.notifications` stands in for the system's notification center in a headless test. `shown` lists the notifications on screen, oldest first. When `click(id, action)` taps a notification, or one of its buttons (if `action` names it), the app's service worker gets a `notificationclick` event. When `dismiss(id)` swipes it away, the worker gets a `notificationclose` event. Showing a notification takes the `notifications` permission, which a test grants through `app.permissions`.
+
+<!-- generated: headless-HeadlessNotifications -->
+
+```ts
+export interface HeadlessNotifications {
+  readonly shown: Array<HeadlessNotification>;
+  permission;
+  click(id: string, action?: string): void;
+  dismiss(id: string): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```

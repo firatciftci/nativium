@@ -77,7 +77,7 @@ function sha256(buffer) {
 
 const ARITY = [
   0, 2, 2, 1, 1, 3, 1, 2, 3, 2, 2, 2, 1, 1, 3, 1, 1, 2, 3, 2, 2, 2, 2, 1, 3, 4,
-  2,
+  2, 3,
 ];
 const nodes = new Map();
 

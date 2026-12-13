@@ -114,7 +114,7 @@ export default defineConfig({
   );
 });
 
-it("rejects a template it doesn't know, and Bits UI without Svelte", () => {
+it("rejects a template it doesn't know, and --ui without Svelte", () => {
   expect(() =>
     scaffold("a", { template: "react", tailwind: false, ui: false }),
   ).toThrow("isn't a template");

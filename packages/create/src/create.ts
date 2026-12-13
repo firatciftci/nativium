@@ -37,7 +37,7 @@ export const FLAGS: Record<
   tailwind: { summary: "Adds Tailwind CSS." },
   ui: {
     summary:
-      "Adds `@nativium/ui`, which draws Bits UI components with native controls.",
+      "Adds `@nativium/ui`, whose custom elements (dialogs, sheets, menus, and more) use native controls on iOS and Android.",
   },
 };
 
@@ -205,10 +205,7 @@ function packageJson(
   { template, tailwind, ui }: Options,
 ): string {
   const framework = FRAMEWORKS[template];
-  const runtime = [
-    ...framework.runtime,
-    ...(ui ? ["@nativium/ui", "bits-ui"] : []),
-  ];
+  const runtime = [...framework.runtime, ...(ui ? ["@nativium/ui"] : [])];
   const build = OWN_BUILD[template];
   const tools = [
     "nativium",

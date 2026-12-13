@@ -22,5 +22,7 @@ export type {
   WebModule,
   WebValue,
 } from "./native/types.ts";
+export { BundleUpdates, updates } from "./native/updates.ts";
+export type { BundleVersion } from "./native/updates.ts";
 export { defineView } from "./native/view.ts";
 export { permissionDetails, requestPermission } from "./web/permissions.ts";

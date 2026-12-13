@@ -43,6 +43,22 @@ it("edits the profile in a native dialog and returns focus to the trigger", asyn
   expect(app.focused()).toBe(trigger);
 });
 
+it("confirms in a native alert that a tap outside can't dismiss", async () => {
+  const app = open();
+  app.tap(byClass(app, "alert-trigger"));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  app.settle();
+  expect(app.surfaces().map((surface) => surface.name)).toContain("alert");
+  expect(app.dismiss("outside")).toBe(false);
+  app.tap(byClass(app, "confirm"));
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  app.settle();
+  expect(text(app, byClass(app, "status"))).toBe(
+    "Last action: Deleted account",
+  );
+  expect(app.surfaces().map((surface) => surface.name)).not.toContain("alert");
+});
+
 it("opens the filters sheet without detents so it hugs its content", () => {
   const app = open();
   app.tap(byClass(app, "drawer-trigger"));

@@ -86,6 +86,6 @@ In a test that loads data, replace `fetch`, which is Node's own, with `vi.stubGl
 ## Before you start
 
 - Call `destroy()` at the end of each test, because only one app can run at a time.
-- If a library reads `window` while it loads, as Bits UI does, call `installWindow()` from `@nativium/core/headless` in a [setup file](https://vitest.dev/config/setupfiles).
+- If a library reads `window` while it loads, call `installWindow()` from `@nativium/core/headless` in a [setup file](https://vitest.dev/config/setupfiles).
 
 [`@nativium/core/headless`](nativium-core-headless) lists everything that `app` can do.

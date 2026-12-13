@@ -10,7 +10,6 @@ import {
   warnUnsupported,
 } from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -57,10 +56,6 @@ const LISTENED = `${DELEGATED}
 const CONFIG = "vite-plugin-svelte:config";
 const COMPILE = "vite-plugin-svelte:compile";
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
-const UI_ALIASES = new Map([
-  ["bits-ui", "@nativium/ui/internal/bits"],
-  ["vaul-svelte", "@nativium/ui/internal/vaul"],
-]);
 
 function inlineStyles(plugin: Plugin): void {
   const hook = plugin.transform;
@@ -165,42 +160,6 @@ function views(): Plugin {
   };
 }
 
-function uiAliases(): Plugin {
-  let uiRoot: string | null = null;
-  let manifest = "";
-  return {
-    name: "nativium:ui",
-    enforce: "pre",
-    configResolved(config) {
-      manifest = path.join(config.root, "package.json");
-      try {
-        uiRoot = normalizePath(
-          path.join(
-            path.dirname(
-              createRequire(manifest).resolve("@nativium/ui/package.json"),
-            ),
-            "src",
-          ),
-        );
-      } catch {
-        uiRoot = null;
-      }
-    },
-    async resolveId(id, importer, options) {
-      const target = UI_ALIASES.get(id);
-      if (
-        target == null ||
-        uiRoot == null ||
-        importer == null ||
-        importer.includes("/node_modules/") ||
-        importer.startsWith(uiRoot)
-      )
-        return null;
-      return this.resolve(target, manifest, { ...options, skipSelf: true });
-    },
-  };
-}
-
 async function optimizeDeps(
   config: UserConfig,
 ): Promise<{ include: Array<string>; exclude: Array<string> }> {
@@ -285,7 +244,7 @@ export function svelteIntegration(): Integration {
       settings(),
       views(),
       testOutput(() => api),
-      ...scoped([uiAliases(), runtime()], NATIVE),
+      ...scoped([runtime()], NATIVE),
     ],
     pair(group) {
       for (const plugin of group) {

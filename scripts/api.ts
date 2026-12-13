@@ -64,11 +64,6 @@ export const ENTRIES: Array<Entry> = [
   },
 ];
 
-export const UI_BUILDS = [
-  "packages/ui/src/native/index.ts",
-  "packages/ui/src/web/index.ts",
-];
-
 const PRINTER = ts.createPrinter({ removeComments: true });
 const printNode = PRINTER.printNode.bind(PRINTER) as (
   hint: ts.EmitHint,
@@ -299,6 +294,14 @@ function shape(node: ts.Node, name: string, isTypeOnly: boolean): ts.Node {
     );
   if (ts.isClassDeclaration(node))
     return isTypeOnly ? interfaceShape(node, name) : classShape(node, name);
+  if (ts.isVariableDeclaration(node) && node.type != null)
+    return ts.factory.createVariableStatement(
+      EXPORT,
+      ts.factory.createVariableDeclarationList(
+        [ts.factory.createVariableDeclaration(name, undefined, node.type)],
+        ts.NodeFlags.Const,
+      ),
+    );
   throw new Error(`${name} is exported as an unsupported kind of declaration`);
 }
 
@@ -487,20 +490,14 @@ export function exportsOf(file: string): Array<Export> {
   return out.toSorted((a, b) => a.name.localeCompare(b.name));
 }
 
-export function exportedNames(file: string): Array<string> {
-  const text = readFileSync(path.join(root, file), "utf8");
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2024);
-  const names: Array<string> = [];
-  for (const statement of source.statements) {
-    if (
-      ts.isExportDeclaration(statement) &&
-      statement.exportClause != null &&
-      ts.isNamedExports(statement.exportClause)
-    )
-      for (const element of statement.exportClause.elements)
-        names.push(element.name.text);
-  }
-  return names.toSorted((a, b) => a.localeCompare(b));
+export function elementTags(): Array<string> {
+  const text = readFileSync(
+    path.join(root, "packages/ui/src/types.ts"),
+    "utf8",
+  );
+  return [...text.matchAll(/^ {2}"(nv-[a-z-]+)": /gm)]
+    .map((match) => match[1] ?? "")
+    .toSorted((a, b) => a.localeCompare(b));
 }
 
 async function formatted(markdown: string): Promise<string> {
@@ -527,7 +524,9 @@ export async function apiSections(): Promise<Record<string, string>> {
         base == null || inherited.get(name) !== signature,
     );
     const values = exports
-      .filter(({ signature }) => /^export (?:function|class) /.test(signature))
+      .filter(({ signature }) =>
+        /^export (?:function|class|const) /.test(signature),
+      )
       .map(({ name }) => name);
     sections[entry.key] = await formatted(
       `\`\`\`ts\nimport { ${values.join(", ")} } from "${entry.specifier}";\n\`\`\`\n`,
@@ -537,8 +536,8 @@ export async function apiSections(): Promise<Record<string, string>> {
         `\`\`\`ts\n${signature}\n\`\`\`\n`,
       );
   }
-  sections["ui-components"] = exportedNames(UI_BUILDS[0] ?? "")
-    .map((name) => `- \`${name}\``)
+  sections["ui-components"] = elementTags()
+    .map((name) => `- \`<${name}>\``)
     .join("\n");
   return sections;
 }

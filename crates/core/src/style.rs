@@ -13,6 +13,7 @@ use taffy::style::{
     AlignContent, AlignItems, BoxSizing, FlexDirection, FlexWrap, JustifyContent, Overflow,
 };
 
+use crate::anchored;
 use crate::computed;
 use crate::container::{self, Lookup};
 use crate::css::{self, Declaration, Key, Registration, Rule, Sheet};
@@ -734,6 +735,7 @@ pub struct ComputedStyle {
     pub user_modify: u8,
     pub snap: Rc<Snap>,
     pub multicol: Rc<Multicol>,
+    pub anchoring: Rc<anchored::Anchoring>,
     pub vars: Rc<Vars>,
     pub explicit_inherit: bool,
     pub var_refs: VarRefs,
@@ -1159,6 +1161,7 @@ impl ComputedStyle {
             user_select: 0,
             user_modify: 0,
             snap: Rc::new(Snap::default()),
+            anchoring: Rc::default(),
             multicol: Rc::new(Multicol::default()),
             vars: Rc::new(Vars::default()),
             inert: Rc::new(Vec::new()),
@@ -2260,6 +2263,11 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 ("column-rule-color".to_owned(), color.to_owned()),
             ]
         }
+        "position-try" if keyword => vec![
+            ("position-try-order".to_owned(), value.to_owned()),
+            ("position-try-fallbacks".to_owned(), value.to_owned()),
+        ],
+        "position-try" => anchored::expand_try(value).unwrap_or_default(),
         "columns" => multicol::expand(value, keyword),
         "outline" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
@@ -2484,6 +2492,7 @@ pub enum Spelling {
     LegacyLeft,
     LegacyRight,
     LegacyCenter,
+    AnchorCenter,
 }
 
 impl Spelling {
@@ -2497,6 +2506,7 @@ impl Spelling {
             Self::LegacyLeft => "legacy left",
             Self::LegacyRight => "legacy right",
             Self::LegacyCenter => "legacy center",
+            Self::AnchorCenter => "anchor-center",
         })
     }
 
@@ -2719,6 +2729,10 @@ fn item_alignment(value: &str, justify: bool) -> Option<(Option<AlignItems>, Spe
         "flex-start" => AlignItems::FLEX_START,
         "flex-end" => AlignItems::FLEX_END,
         "center" => AlignItems::CENTER,
+        "anchor-center" => {
+            spelling = Spelling::AnchorCenter;
+            AlignItems::CENTER
+        }
         "baseline" | "first baseline" => AlignItems::BASELINE,
         "last baseline" => {
             spelling = Spelling::LastBaseline;
@@ -3007,6 +3021,9 @@ impl ComputedStyle {
             _ if snap::is_longhand(name) => {
                 snap::copy(Rc::make_mut(&mut self.snap), name, &from.snap)
             }
+            _ if anchored::is_longhand(name) => {
+                anchored::copy(Rc::make_mut(&mut self.anchoring), name, &from.anchoring);
+            }
             _ if multicol::is_longhand(name) => {
                 multicol::copy(Rc::make_mut(&mut self.multicol), name, &from.multicol);
             }
@@ -3036,11 +3053,11 @@ impl ComputedStyle {
 
     pub(crate) fn set(&mut self, name: &str, value: &str, parent: &Self, units: &Units) -> bool {
         let len = |v: &str| values::length(v, units);
-        let auto_or_len = |v: &str| {
+        let anchored = |v: &str, allowed: u8| {
             if v == "auto" {
                 Some(None)
             } else {
-                len(v).map(Some)
+                values::length_with(v, units, allowed).map(Some)
             }
         };
         if grid::is_longhand(name) {
@@ -3095,7 +3112,9 @@ impl ComputedStyle {
         if let Some(rest) = name.strip_prefix("margin-")
             && let Some(i) = side_index(rest)
         {
-            return auto_or_len(value).map(|v| self.margin[i] = v).is_some();
+            return anchored(value, values::ALLOW_ANCHOR_SIZE)
+                .map(|v| self.margin[i] = v)
+                .is_some();
         }
         if let Some(rest) = name.strip_prefix("padding-")
             && let Some(i) = side_index(rest)
@@ -3103,7 +3122,12 @@ impl ComputedStyle {
             return len(value).map(|v| self.padding[i] = v).is_some();
         }
         if let Some(i) = side_index(name) {
-            return auto_or_len(value).map(|v| self.inset[i] = v).is_some();
+            return anchored(value, values::ALLOW_ANCHOR | values::ALLOW_ANCHOR_SIZE)
+                .map(|v| self.inset[i] = v)
+                .is_some();
+        }
+        if anchored::is_longhand(name) {
+            return anchored::set(Rc::make_mut(&mut self.anchoring), name, value);
         }
         if let Some(i) = corner_index(name) {
             let parts = values::split_top_level(value, ' ');
@@ -3207,7 +3231,7 @@ impl ComputedStyle {
                 let parsed = match value {
                     "auto" => Some(None),
                     _ if content.is_some() => Some(None),
-                    _ => len(value).map(Some),
+                    _ => values::length_with(value, units, values::ALLOW_ANCHOR_SIZE).map(Some),
                 };
                 let Some(parsed) = parsed else { return false };
                 self.set_content_size(name, content);
@@ -3224,7 +3248,7 @@ impl ComputedStyle {
                 let parsed = match value {
                     "none" => Some(None),
                     _ if content.is_some() => Some(None),
-                    _ => len(value).map(Some),
+                    _ => values::length_with(value, units, values::ALLOW_ANCHOR_SIZE).map(Some),
                 };
                 let Some(parsed) = parsed else { return false };
                 self.set_content_size(name, content);
@@ -3308,6 +3332,9 @@ impl ComputedStyle {
                 let Some((alignment, spelling)) = item_alignment(value, justify) else {
                     return false;
                 };
+                if spelling == Spelling::AnchorCenter && name.ends_with("-items") {
+                    return false;
+                }
                 match name {
                     "align-items" if alignment.is_some() || value == "normal" => {
                         self.align_items = alignment.unwrap_or(AlignItems::NORMAL);
@@ -4301,6 +4328,7 @@ impl ComputedStyle {
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
             _ if snap::is_longhand(name) => snap::css_value(&self.snap, name)?,
+            _ if anchored::is_longhand(name) => anchored::css_value(&self.anchoring, name)?,
             _ if multicol::is_longhand(name) => {
                 multicol::css_value(&self.multicol, name, self.color)?
             }
@@ -5326,7 +5354,76 @@ pub struct Styler {
     font_generation: u32,
     feature_values: variant::FeatureValues,
     palettes: crate::palette::Rules,
+    position_tries: PositionTries,
     scope_envs: HashMap<NodeId, Env>,
+}
+
+type PositionTries = HashMap<(Option<NodeId>, String), Rc<Vec<(String, String)>>>;
+
+const TRY_PROPERTIES: [&str; 32] = [
+    "top",
+    "right",
+    "bottom",
+    "left",
+    "margin-top",
+    "margin-right",
+    "margin-bottom",
+    "margin-left",
+    "width",
+    "height",
+    "min-width",
+    "min-height",
+    "max-width",
+    "max-height",
+    "align-self",
+    "justify-self",
+    "position-anchor",
+    "position-area",
+    "inset-block-start",
+    "inset-block-end",
+    "inset-inline-start",
+    "inset-inline-end",
+    "margin-block-start",
+    "margin-block-end",
+    "margin-inline-start",
+    "margin-inline-end",
+    "inline-size",
+    "block-size",
+    "min-inline-size",
+    "min-block-size",
+    "max-inline-size",
+    "max-block-size",
+];
+
+impl Styler {
+    fn position_try(
+        &self,
+        tree: &crate::tree::Tree,
+        id: NodeId,
+        name: &str,
+    ) -> Option<&Rc<Vec<(String, String)>>> {
+        let mut scope = tree.scope_of(id);
+        loop {
+            if let Some(found) = self.position_tries.get(&(scope, name.to_string())) {
+                return Some(found);
+            }
+            scope = tree.host_of(scope?).and_then(|host| tree.scope_of(host));
+        }
+    }
+}
+
+fn register_position_tries(into: &mut PositionTries, sheet: &Sheet, scope: Option<NodeId>) {
+    for (name, declarations) in &sheet.position_tries {
+        let kept = declarations
+            .iter()
+            .filter(|declaration| !declaration.important)
+            .map(|declaration| {
+                let name = alias(&declaration.name).unwrap_or(&declaration.name);
+                (name.to_string(), declaration.value.clone())
+            })
+            .collect();
+        into.insert((scope, name.clone()), Rc::new(kept));
+    }
 }
 
 fn register_feature_values(
@@ -5877,6 +5974,7 @@ impl Styler {
             registered: HashMap::default(),
             feature_values: variant::FeatureValues::default(),
             palettes: crate::palette::Rules::default(),
+            position_tries: HashMap::default(),
             scope_envs: HashMap::default(),
             active: Vec::new(),
             by_class: HashMap::default(),
@@ -5919,6 +6017,7 @@ impl Styler {
         if scope.is_none() {
             register_feature_values(&mut self.feature_values, &mut self.palettes, &sheet);
         }
+        register_position_tries(&mut self.position_tries, &sheet, scope);
         let ranks = sheet
             .rules
             .iter()
@@ -5979,10 +6078,12 @@ impl Styler {
         self.registered.clear();
         self.feature_values.clear();
         self.palettes.clear();
+        self.position_tries.clear();
         for entry in &mut self.entries {
             if entry.scope.is_none() {
                 register_feature_values(&mut self.feature_values, &mut self.palettes, &entry.sheet);
             }
+            register_position_tries(&mut self.position_tries, &entry.sheet, entry.scope);
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
             }
@@ -7416,6 +7517,44 @@ impl Styler {
             }
         }
         style.rtl = rtl;
+        if style
+            .anchoring
+            .fallbacks
+            .iter()
+            .any(|fallback| matches!(fallback, anchored::Fallback::Rule(Some(_), _)))
+        {
+            let tries = style
+                .anchoring
+                .fallbacks
+                .iter()
+                .map(|fallback| {
+                    let anchored::Fallback::Rule(Some(name), _) = fallback else {
+                        return None;
+                    };
+                    let declarations = self.position_try(lookup.tree, id, name)?;
+                    let mut tried = style.clone();
+                    for (name, value) in declarations.iter() {
+                        let Some(value) = substitute(value, &style.vars, 0) else {
+                            continue;
+                        };
+                        let relative = is_flow_relative(name);
+                        for (longhand, value) in expand(name, &value) {
+                            if !TRY_PROPERTIES.contains(&longhand.as_str()) {
+                                continue;
+                            }
+                            let longhand = if relative {
+                                orient(&longhand, mode, rtl)
+                            } else {
+                                longhand
+                            };
+                            apply(&mut tried, &longhand, &value, &units);
+                        }
+                    }
+                    Some(Rc::new(anchored::Placement::of(&tried)))
+                })
+                .collect();
+            Rc::make_mut(&mut style.anchoring).tries = tries;
+        }
         let family_features = style.variant.family_directives(
             &style.font_family,
             &self.feature_values,

@@ -10,14 +10,14 @@ Hermes parsed import() but refused to compile it. IRGen now compiles an ImportEx
  include/hermes/BCGen/HBC/BytecodeVersion.h    |   2 +-
  include/hermes/FrontEndDefs/Builtins.def      |   2 +
  include/hermes/VM/PredefinedStrings.def       |   2 +
- include/hermes/VM/Runtime.h                   |  12 +++
+ include/hermes/VM/Runtime.h                   |  12 ++
  .../hermes/VM/RuntimeHermesValueFields.def    |   1 +
  lib/IRGen/ESTreeIRGen-expr.cpp                |   8 ++
- lib/InternalJavaScript/22-DynamicImport.js    |  67 ++++++++++++
- lib/VM/JSLib/HermesBuiltin.cpp                |  48 +++++++++
+ lib/InternalJavaScript/22-DynamicImport.js    |  74 ++++++++++++
+ lib/VM/JSLib/HermesBuiltin.cpp                |  48 ++++++++
  lib/VM/JSLib/HermesInternal.cpp               |  14 +++
- test/hermes/dynamic-import.js                 | 101 ++++++++++++++++++
- 12 files changed, 289 insertions(+), 1 deletion(-)
+ test/hermes/dynamic-import.js                 | 105 ++++++++++++++++++
+ 12 files changed, 300 insertions(+), 1 deletion(-)
  create mode 100644 lib/InternalJavaScript/22-DynamicImport.js
  create mode 100644 test/hermes/dynamic-import.js
 
@@ -206,10 +206,10 @@ index 3ec790cc..4c9a89d2 100644
    return Builder.getLiteralUndefined();
 diff --git a/lib/InternalJavaScript/22-DynamicImport.js b/lib/InternalJavaScript/22-DynamicImport.js
 new file mode 100644
-index 00000000..a785e410
+index 00000000..0aa0560d
 --- /dev/null
 +++ b/lib/InternalJavaScript/22-DynamicImport.js
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,74 @@
 +/**
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -231,14 +231,21 @@ index 00000000..a785e410
 +  var resolvePromiseCore = internalBytecodeResult.resolvePromiseCore;
 +  var rejectPromiseCore = internalBytecodeResult.rejectPromiseCore;
 +
++  function isObject(value) {
++    return (
++      (typeof value === 'object' && value !== null) ||
++      typeof value === 'function'
++    );
++  }
++
 +  function importAttributes(options) {
 +    var attributes = $create(null);
 +    if (options === undefined) return attributes;
-+    if (typeof options !== 'object' && typeof options !== 'function')
++    if (!isObject(options))
 +      throw new $TypeError('The second argument to import() must be an object');
 +    var attributesObj = options.with;
 +    if (attributesObj === undefined) return attributes;
-+    if (typeof attributesObj !== 'object' && typeof attributesObj !== 'function')
++    if (!isObject(attributesObj))
 +      throw new $TypeError("The 'with' option must be an object");
 +    var keys = $keys(attributesObj);
 +    for (var i = 0; i < keys.length; i++) {
@@ -391,10 +398,10 @@ index 1ca5d615..e5ad8a97 100644
    }
 diff --git a/test/hermes/dynamic-import.js b/test/hermes/dynamic-import.js
 new file mode 100644
-index 00000000..ed9aa126
+index 00000000..f71b2312
 --- /dev/null
 +++ b/test/hermes/dynamic-import.js
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,105 @@
 +/**
 + * Copyright (c) Meta Platforms, Inc. and affiliates.
 + *
@@ -443,7 +450,9 @@ index 00000000..ed9aa126
 +    return Promise.resolve({default: specifier});
 +  });
 +  await t('badOptions', () => import(DATA, 1));
++  await t('nullOptions', () => import(DATA, null));
 +  await t('badWith', () => import(DATA, {with: 1}));
++  await t('nullWith', () => import(DATA, {with: null}));
 +  await t('badValue', () => import(DATA, {with: {type: 1}}));
 +  await t('symbol', () => import(Symbol('s')));
 +  await t('toStringThrows', () =>
@@ -482,7 +491,9 @@ index 00000000..ed9aa126
 +
 +// CHECK: noHook: TypeError: Failed to fetch dynamically imported module: data:text/javascript,export default 1
 +// CHECK-NEXT: badOptions: TypeError: The second argument to import() must be an object
++// CHECK-NEXT: nullOptions: TypeError: The second argument to import() must be an object
 +// CHECK-NEXT: badWith: TypeError: The 'with' option must be an object
++// CHECK-NEXT: nullWith: TypeError: The 'with' option must be an object
 +// CHECK-NEXT: badValue: TypeError: Import attribute value must be a string
 +// CHECK-NEXT: symbol: TypeError: Cannot convert Symbol to string
 +// CHECK-NEXT: toStringThrows: RangeError: ts

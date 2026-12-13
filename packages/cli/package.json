@@ -35,6 +35,7 @@
     "create-nativium": "workspace:*",
     "cross-spawn": "8.0.0",
     "hermes-compiler": "260318099.0.9",
+    "lightningcss": "^1.33.0",
     "playwright-core": "^1.65.2"
   },
   "peerDependencies": {

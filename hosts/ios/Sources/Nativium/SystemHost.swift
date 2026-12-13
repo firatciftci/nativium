@@ -19,6 +19,10 @@ final class SystemHost: SnSystemSpec {
     monitor().currentPath.status == .satisfied
   }
 
+  func wasDiscarded() -> Bool {
+    Restoration.takeDiscarded()
+  }
+
   func scale() -> Double {
     nativeView?.displayScale ?? 1
   }
