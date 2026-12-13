@@ -1,18 +1,19 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
-  bundleApp,
   devServer,
+  releaseBundle,
   rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
 } from "./harness.ts";
+import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
   new URL("../../../../frameworks/react-router", import.meta.url),
@@ -45,8 +46,7 @@ it("runs React Router in a release build, with its first route in the bundle and
   const { child, output, started } = devServer(root, []);
   let host: HeadlessHost | null = null;
   try {
-    const bundle = await bundleApp(root, out);
-    expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
+    const { bundle } = await releaseBundle(root, out);
     await rendersWithoutOrigin(bundle, "React Router");
     const created = new HeadlessHost(await started, {
       script: path.join(bundle, "main.js"),
@@ -66,3 +66,5 @@ it("runs React Router in a release build, with its first route in the bundle and
     rmSync(out, { recursive: true, force: true });
   }
 }, 300_000);
+
+testOnVm("frameworks/react-router");

@@ -1,19 +1,20 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
-  bundleApp,
   devServer,
+  releaseBundle,
   rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
   new URL("../../../../frameworks/nuxt", import.meta.url),
@@ -43,15 +44,14 @@ it("runs Nuxt in development, with server routes on the dev server", async () =>
 
 it("runs Nuxt in a release build, with its first route in the bundle and server routes on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-nuxt-"));
-  const bundle = await bundleApp(root, out);
+  const { app, bundle } = await releaseBundle(root, out);
   await rendersWithoutOrigin(bundle, "Nuxt");
-  const { child, output, started } = webServer(root, [], {
-    script: path.join(root, ".output/server/index.mjs"),
+  const { child, output, started } = webServer(app, [], {
+    script: path.join(app, ".output/server/index.mjs"),
     variables: { PORT: "0", HOST: "127.0.0.1" },
   });
   let host: HeadlessHost | null = null;
   try {
-    expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
     const created = new HeadlessHost(await started, {
       script: path.join(bundle, "main.js"),
     });
@@ -68,6 +68,7 @@ it("runs Nuxt in a release build, with its first route in the bundle and server 
     host?.close();
     await stop(child);
     rmSync(out, { recursive: true, force: true });
-    rmSync(path.join(root, ".output"), { recursive: true, force: true });
   }
 }, 300_000);
+
+testOnVm("frameworks/nuxt");
