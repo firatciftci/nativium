@@ -1,0 +1,265 @@
+import { looksNative } from "#web/idl";
+import type { Callable } from "./convert.ts";
+import type { WasmFactory, WasmHost } from "./host.ts";
+import { incompatible, isObject, toBigInt, toNumber } from "./convert.ts";
+import { EPOCH_SLOT, FIRST_SLOT, STATUS, STATUS_SLOT } from "./host.ts";
+
+export type FuncType = { params: Array<string>; results: Array<string> };
+
+type ErrorType = new (message: string) => Error;
+
+function heapOf(type: string): string {
+  return type.replace(/^ref (?:null )?/, "");
+}
+
+export class Runtime {
+  #top = FIRST_SLOT;
+  #epoch = 0;
+  #nextExtern = 1;
+  #nextImport = 1;
+  #pending: unknown;
+  readonly #runtimeError: ErrorType;
+  readonly #externs = new Map<number, unknown>();
+  readonly #imports = new Map<number, { target: Callable; type: FuncType }>();
+  readonly #functions = new Map<number, Callable>();
+  readonly #handles = new WeakMap<object, number>();
+  readonly #f64: Float64Array;
+  readonly #f32: Float32Array;
+  readonly #i32: Int32Array;
+  readonly #u32: Uint32Array;
+  readonly #i64: BigInt64Array;
+  readonly host: WasmHost;
+  onGrow: () => void = () => {};
+
+  constructor(factory: WasmFactory, runtimeError: ErrorType) {
+    this.#runtimeError = runtimeError;
+    this.host = factory.create((index, base) => this.#dispatch(index, base));
+    const scratch = this.host.scratch();
+    this.#f64 = new Float64Array(scratch);
+    this.#f32 = new Float32Array(scratch);
+    this.#i32 = new Int32Array(scratch);
+    this.#u32 = new Uint32Array(scratch);
+    this.#i64 = new BigInt64Array(scratch);
+  }
+
+  #externId(value: unknown): number {
+    if (value === null) return 0;
+    const id = this.#nextExtern;
+    this.#nextExtern += 1;
+    this.#externs.set(id, value);
+    return id;
+  }
+
+  #writeRef(slot: number, type: string, value: unknown): void {
+    const heap = heapOf(type);
+    this.#u32[slot * 2 + 1] = 0;
+    if (value === null && !type.startsWith("ref null ")) throw incompatible();
+    if (heap === "extern") {
+      this.#u32[slot * 2] = this.#externId(value);
+      return;
+    }
+    if (value === null) {
+      this.#u32[slot * 2] = 0;
+      return;
+    }
+    const handle =
+      heap === "func" || heap === "concrete-func"
+        ? this.functionHandle(value)
+        : undefined;
+    if (handle == null) throw incompatible();
+    this.#u32[slot * 2] = handle;
+  }
+
+  #readRef(slot: number, type: string): unknown {
+    const id = this.#u32[slot * 2] ?? 0;
+    if (id === 0) return null;
+    const heap = heapOf(type);
+    if (heap === "extern") return this.#externs.get(id);
+    if (heap === "func" || heap === "concrete-func")
+      return this.exportedFunction(id);
+    return null;
+  }
+
+  #dispatch(index: number, base: number): number {
+    const entry = this.#imports.get(index);
+    if (entry == null) return STATUS.thrown;
+    const { params, results } = entry.type;
+    const saved = this.#top;
+    this.#top = base + Math.max(params.length, results.length);
+    try {
+      this.drain();
+      const args = params.map((param, offset) =>
+        this.read(base + offset, param),
+      );
+      const result = Reflect.apply(entry.target, undefined, args);
+      this.#writeResults(base, results, result);
+      return STATUS.ok;
+    } catch (error) {
+      this.#pending = error;
+      return STATUS.thrown;
+    } finally {
+      this.#top = saved;
+    }
+  }
+
+  #writeResults(base: number, results: Array<string>, value: unknown): void {
+    if (results.length === 0) return;
+    if (results.length === 1) {
+      this.write(base, results[0] ?? "", value);
+      return;
+    }
+    const values = [...(value as Iterable<unknown>)];
+    if (values.length !== results.length)
+      throw new TypeError("multi-return length mismatch");
+    for (const [offset, type] of results.entries())
+      this.write(base + offset, type, values[offset]);
+  }
+
+  json<T>(isFound: boolean): T {
+    if (!isFound) throw new TypeError("invalid handle");
+    return JSON.parse(this.host.text()) as T;
+  }
+
+  reserve(width: number): number {
+    const base = this.#top;
+    this.#top = base + width;
+    return base;
+  }
+
+  restore(base: number): void {
+    this.#top = base;
+  }
+
+  status(): number {
+    return this.#u32[STATUS_SLOT * 2] ?? STATUS.error;
+  }
+
+  setPair(slot: number, kind: number, value: number): void {
+    this.#f64[slot] = 0;
+    this.#u32[slot * 2] = kind;
+    this.#f64[slot + 1] = 0;
+    this.#u32[(slot + 1) * 2] = value;
+  }
+
+  drain(): void {
+    for (const id of this.host.released()) this.#externs.delete(id);
+    const epoch = this.#u32[EPOCH_SLOT * 2] ?? 0;
+    if (epoch === this.#epoch) {
+      return;
+    }
+
+    this.#epoch = epoch;
+    this.onGrow();
+  }
+
+  write(slot: number, type: string, value: unknown): void {
+    switch (type) {
+      case "i32": {
+        this.#i32[slot * 2] = toNumber(value);
+        return;
+      }
+      case "i64": {
+        this.#i64[slot] = toBigInt(value);
+        return;
+      }
+      case "f32": {
+        this.#f32[slot * 2] = toNumber(value);
+        return;
+      }
+      case "f64": {
+        this.#f64[slot] = toNumber(value);
+        return;
+      }
+      case "v128": {
+        throw incompatible();
+      }
+      default: {
+        this.#writeRef(slot, type, value);
+      }
+    }
+  }
+
+  read(slot: number, type: string): unknown {
+    switch (type) {
+      case "i32": {
+        return this.#i32[slot * 2];
+      }
+      case "i64": {
+        return this.#i64[slot];
+      }
+      case "f32": {
+        return this.#f32[slot * 2];
+      }
+      case "f64": {
+        return this.#f64[slot];
+      }
+      case "v128": {
+        throw incompatible();
+      }
+      default: {
+        return this.#readRef(slot, type);
+      }
+    }
+  }
+
+  fail(status: number): never {
+    if (status === STATUS.thrown) {
+      const error = this.#pending;
+      this.#pending = undefined;
+      throw error;
+    }
+    if (status === STATUS.stack)
+      throw new RangeError("Maximum call stack size exceeded");
+    const text = this.host.text();
+    if (status === STATUS.type) throw new TypeError(text);
+    throw new this.#runtimeError(text);
+  }
+
+  call(handle: number, type: FuncType, args: Array<unknown>): unknown {
+    const { params, results } = type;
+    const base = this.reserve(Math.max(params.length, results.length));
+    try {
+      for (const [index, param] of params.entries())
+        this.write(base + index, param, args[index]);
+      const status = this.host.invoke(handle, base);
+      this.drain();
+      if (status !== STATUS.ok) this.fail(status);
+      if (results.length === 1) return this.read(base, results[0] ?? "");
+      if (results.length === 0) return undefined;
+      return results.map((result, index) => this.read(base + index, result));
+    } finally {
+      this.restore(base);
+    }
+  }
+
+  functionHandle(value: unknown): number | undefined {
+    return isObject(value) ? this.#handles.get(value) : undefined;
+  }
+
+  exportedFunction(handle: number, name?: string): Callable {
+    const known = this.#functions.get(handle);
+    if (known != null) return known;
+    const type = this.json<FuncType>(this.host.funcType(handle));
+    const label = name ?? String(handle);
+    const call = (args: Array<unknown>): unknown =>
+      this.call(handle, type, args);
+    const method = {
+      [label](...args: Array<unknown>): unknown {
+        return call(args);
+      },
+    }[label];
+    if (method == null) throw new TypeError("invalid function");
+    Object.defineProperty(method, "length", { value: type.params.length });
+    looksNative(method, label);
+    this.#handles.set(method, handle);
+    this.#functions.set(handle, method);
+    return method;
+  }
+
+  importFunction(target: Callable, type: FuncType): number {
+    const id = this.#nextImport;
+    this.#nextImport += 1;
+    this.#imports.set(id, { target, type });
+    return id;
+  }
+}

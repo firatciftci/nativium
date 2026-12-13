@@ -20,4 +20,5 @@ dependencyResolutionManagement {
 rootProject.name = "nativium"
 include(":gl")
 include(":gpu")
+include(":wasm")
 include(":decoders")

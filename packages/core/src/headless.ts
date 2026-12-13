@@ -49,6 +49,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
@@ -558,6 +559,7 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      wasm: headlessWasm,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),

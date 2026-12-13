@@ -1,0 +1,43 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct SnWasmContext SnWasmContext;
+typedef uint32_t (*SnWasmImport)(void *user, uint32_t import, uint32_t base);
+
+SnWasmContext *sn_wasm_new(SnWasmImport callback, void *user);
+void sn_wasm_free(SnWasmContext *context);
+uint64_t *sn_wasm_scratch(SnWasmContext *context, size_t *length);
+const uint8_t *sn_wasm_text(SnWasmContext *context, size_t *length);
+bool sn_wasm_validate(SnWasmContext *context, const uint8_t *data, size_t len);
+uint32_t sn_wasm_compile(SnWasmContext *context, const uint8_t *data, size_t len);
+bool sn_wasm_describe(SnWasmContext *context, uint32_t module);
+bool sn_wasm_instantiate(SnWasmContext *context, uint32_t module, uint32_t base);
+bool sn_wasm_func_type(SnWasmContext *context, uint32_t func);
+uint32_t sn_wasm_invoke(SnWasmContext *context, uint32_t func, uint32_t base);
+void sn_wasm_release(SnWasmContext *context, uint32_t handle);
+size_t sn_wasm_released(SnWasmContext *context, uint32_t *out, size_t capacity);
+uint32_t sn_wasm_memory_new(SnWasmContext *context, double initial, double maximum, bool index64);
+uint8_t *sn_wasm_memory_data(SnWasmContext *context, uint32_t memory, size_t *length);
+double sn_wasm_memory_grow(SnWasmContext *context, uint32_t memory, double delta);
+bool sn_wasm_memory_type(SnWasmContext *context, uint32_t memory);
+uint32_t sn_wasm_global_new(SnWasmContext *context, const uint8_t *ty, size_t ty_len, bool mutable_, uint32_t base);
+bool sn_wasm_global_type(SnWasmContext *context, uint32_t global);
+uint32_t sn_wasm_global_get(SnWasmContext *context, uint32_t global, uint32_t base);
+uint32_t sn_wasm_global_set(SnWasmContext *context, uint32_t global, uint32_t base);
+uint32_t sn_wasm_table_new(SnWasmContext *context, const uint8_t *element, size_t element_len, double initial,
+                           double maximum, bool index64, uint32_t base);
+bool sn_wasm_table_type(SnWasmContext *context, uint32_t table);
+double sn_wasm_table_size(SnWasmContext *context, uint32_t table);
+uint32_t sn_wasm_table_get(SnWasmContext *context, uint32_t table, double index, uint32_t base);
+uint32_t sn_wasm_table_set(SnWasmContext *context, uint32_t table, double index, uint32_t base);
+double sn_wasm_table_grow(SnWasmContext *context, uint32_t table, double delta, uint32_t base);
+
+#ifdef __cplusplus
+}
+#endif

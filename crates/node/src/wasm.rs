@@ -1,0 +1,245 @@
+use napi::bindgen_prelude::{Result, Uint8Array, Uint32Array, Unknown};
+use napi::{Env, JsValue, sys};
+use napi_derive::napi;
+use nativium_wasm::{Context, STATUS_THROWN};
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::ptr;
+
+struct User {
+    env: Cell<sys::napi_env>,
+    callback: sys::napi_ref,
+}
+
+unsafe extern "C" fn call_import(user: *mut c_void, import: u32, base: u32) -> u32 {
+    let user = unsafe { &*(user as *const User) };
+    let env = user.env.get();
+    unsafe {
+        let mut callback = ptr::null_mut();
+        let mut receiver = ptr::null_mut();
+        let mut args = [ptr::null_mut(); 2];
+        let mut result = ptr::null_mut();
+        let mut status = STATUS_THROWN;
+        if sys::napi_get_reference_value(env, user.callback, &mut callback) != sys::Status::napi_ok
+            || sys::napi_get_undefined(env, &mut receiver) != sys::Status::napi_ok
+            || sys::napi_create_uint32(env, import, &mut args[0]) != sys::Status::napi_ok
+            || sys::napi_create_uint32(env, base, &mut args[1]) != sys::Status::napi_ok
+            || sys::napi_call_function(env, receiver, callback, 2, args.as_ptr(), &mut result)
+                != sys::Status::napi_ok
+            || sys::napi_get_value_uint32(env, result, &mut status) != sys::Status::napi_ok
+        {
+            return STATUS_THROWN;
+        }
+        status
+    }
+}
+
+unsafe extern "C" fn keep(_env: sys::napi_env, _data: *mut c_void, _hint: *mut c_void) {}
+
+fn external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
+    let raw = env.raw();
+    let mut value = ptr::null_mut();
+    let status = if data.is_null() || len == 0 {
+        unsafe { sys::napi_create_arraybuffer(raw, 0, ptr::null_mut(), &mut value) }
+    } else {
+        unsafe {
+            sys::napi_create_external_arraybuffer(
+                raw,
+                data.cast(),
+                len,
+                Some(keep),
+                ptr::null_mut(),
+                &mut value,
+            )
+        }
+    };
+    if status != sys::Status::napi_ok {
+        return Err(napi::Error::from_reason("couldn't create an ArrayBuffer"));
+    }
+    Ok(unsafe { Unknown::from_raw_unchecked(raw, value) })
+}
+
+#[napi]
+pub struct WasmContext {
+    context: *mut Context,
+    user: Box<User>,
+}
+
+impl Drop for WasmContext {
+    fn drop(&mut self) {
+        unsafe { nativium_wasm::sn_wasm_free(self.context) };
+    }
+}
+
+impl WasmContext {
+    #[allow(clippy::mut_from_ref)]
+    fn inner(&self, env: &Env) -> &mut Context {
+        self.user.env.set(env.raw());
+        unsafe { &mut *self.context }
+    }
+}
+
+#[napi]
+impl WasmContext {
+    #[napi(constructor)]
+    pub fn new(env: Env, callback: Unknown) -> Result<Self> {
+        let mut reference = ptr::null_mut();
+        let status =
+            unsafe { sys::napi_create_reference(env.raw(), callback.raw(), 1, &mut reference) };
+        if status != sys::Status::napi_ok {
+            return Err(napi::Error::from_reason(
+                "couldn't keep the import callback",
+            ));
+        }
+        let mut user = Box::new(User {
+            env: Cell::new(env.raw()),
+            callback: reference,
+        });
+        let pointer = (&mut *user as *mut User).cast::<c_void>();
+        let context = unsafe { nativium_wasm::sn_wasm_new(Some(call_import), pointer) };
+        Ok(WasmContext { context, user })
+    }
+
+    #[napi]
+    pub fn scratch(&self, env: Env) -> Result<Unknown<'static>> {
+        let scratch = self.inner(&env).scratch();
+        let len = std::mem::size_of_val(scratch);
+        external(&env, scratch.as_mut_ptr().cast(), len)
+    }
+
+    #[napi]
+    pub fn text(&self, env: Env) -> String {
+        self.inner(&env).text().to_string()
+    }
+
+    #[napi]
+    pub fn validate(&self, env: Env, bytes: Uint8Array) -> bool {
+        self.inner(&env).validate(&bytes)
+    }
+
+    #[napi]
+    pub fn compile(&self, env: Env, bytes: Uint8Array) -> u32 {
+        self.inner(&env).compile(&bytes)
+    }
+
+    #[napi]
+    pub fn describe(&self, env: Env, module: u32) -> bool {
+        self.inner(&env).describe(module)
+    }
+
+    #[napi]
+    pub fn instantiate(&self, env: Env, module: u32, base: u32) -> bool {
+        self.inner(&env).instantiate(module, base)
+    }
+
+    #[napi]
+    pub fn func_type(&self, env: Env, func: u32) -> bool {
+        self.inner(&env).func_type(func)
+    }
+
+    #[napi]
+    pub fn invoke(&self, env: Env, func: u32, base: u32) -> u32 {
+        self.inner(&env).invoke(func, base)
+    }
+
+    #[napi]
+    pub fn release(&self, env: Env, handle: u32) {
+        self.inner(&env).release(handle);
+    }
+
+    #[napi]
+    pub fn released(&self, env: Env) -> Uint32Array {
+        Uint32Array::new(self.inner(&env).released())
+    }
+
+    #[napi]
+    pub fn memory_new(&self, env: Env, initial: f64, maximum: f64, index64: bool) -> u32 {
+        let maximum = if maximum < 0.0 {
+            None
+        } else {
+            Some(maximum as u64)
+        };
+        self.inner(&env)
+            .memory_new(initial as u64, maximum, index64)
+    }
+
+    #[napi]
+    pub fn memory_buffer(&self, env: Env, memory: u32) -> Result<Unknown<'static>> {
+        let (data, len) = self.inner(&env).memory_data(memory);
+        external(&env, data, len)
+    }
+
+    #[napi]
+    pub fn memory_grow(&self, env: Env, memory: u32, delta: f64) -> f64 {
+        self.inner(&env).memory_grow(memory, delta as u64) as f64
+    }
+
+    #[napi]
+    pub fn memory_type(&self, env: Env, memory: u32) -> bool {
+        self.inner(&env).memory_type(memory)
+    }
+
+    #[napi]
+    pub fn global_new(&self, env: Env, ty: String, mutable: bool, base: u32) -> u32 {
+        self.inner(&env).global_new(&ty, mutable, base)
+    }
+
+    #[napi]
+    pub fn global_type(&self, env: Env, global: u32) -> bool {
+        self.inner(&env).global_type(global)
+    }
+
+    #[napi]
+    pub fn global_get(&self, env: Env, global: u32, base: u32) -> u32 {
+        self.inner(&env).global_get(global, base)
+    }
+
+    #[napi]
+    pub fn global_set(&self, env: Env, global: u32, base: u32) -> u32 {
+        self.inner(&env).global_set(global, base)
+    }
+
+    #[napi]
+    pub fn table_new(
+        &self,
+        env: Env,
+        element: String,
+        initial: f64,
+        maximum: f64,
+        index64: bool,
+        base: u32,
+    ) -> u32 {
+        let maximum = if maximum < 0.0 {
+            None
+        } else {
+            Some(maximum as u64)
+        };
+        self.inner(&env)
+            .table_new(&element, initial as u64, maximum, index64, base)
+    }
+
+    #[napi]
+    pub fn table_type(&self, env: Env, table: u32) -> bool {
+        self.inner(&env).table_type(table)
+    }
+
+    #[napi]
+    pub fn table_size(&self, env: Env, table: u32) -> f64 {
+        self.inner(&env).table_size(table) as f64
+    }
+
+    #[napi]
+    pub fn table_get(&self, env: Env, table: u32, index: f64, base: u32) -> u32 {
+        self.inner(&env).table_get(table, index as u64, base)
+    }
+
+    #[napi]
+    pub fn table_set(&self, env: Env, table: u32, index: f64, base: u32) -> u32 {
+        self.inner(&env).table_set(table, index as u64, base)
+    }
+
+    #[napi]
+    pub fn table_grow(&self, env: Env, table: u32, delta: f64, base: u32) -> f64 {
+        self.inner(&env).table_grow(table, delta as u64, base) as f64
+    }
+}

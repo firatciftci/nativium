@@ -971,7 +971,7 @@ class BlockingFetch {
 std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
-  platform->units = {{"webgpu", "libnativium_gpu.so"}};
+  platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
   platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](nativium::LogLevel level, const std::string& message) {
@@ -2238,6 +2238,7 @@ struct Host {
     workers->install(rt, bridge);
     nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so");
     nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so");
+    nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so");
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);

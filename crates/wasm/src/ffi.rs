@@ -1,0 +1,289 @@
+use crate::{Context, ImportCallback, SLOTS};
+use std::ffi::c_void;
+
+unsafe fn context<'a>(context: *mut Context) -> &'a mut Context {
+    unsafe { &mut *context }
+}
+
+unsafe fn bytes<'a>(data: *const u8, len: usize) -> &'a [u8] {
+    if data.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(data, len) }
+    }
+}
+
+unsafe fn text<'a>(data: *const u8, len: usize) -> &'a str {
+    std::str::from_utf8(unsafe { bytes(data, len) }).unwrap_or("")
+}
+
+fn maximum(value: f64) -> Option<u64> {
+    if value < 0.0 {
+        None
+    } else {
+        Some(value as u64)
+    }
+}
+
+/// # Safety
+/// `user` is passed back to `callback` unchanged.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_new(
+    callback: Option<ImportCallback>,
+    user: *mut c_void,
+) -> *mut Context {
+    Box::into_raw(Context::new(callback, user))
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new` and isn't used afterward.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_free(context: *mut Context) {
+    if !context.is_null() {
+        drop(unsafe { Box::from_raw(context) });
+    }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_scratch(context: *mut Context, length: *mut usize) -> *mut u64 {
+    unsafe { *length = SLOTS };
+    unsafe { self::context(context) }.scratch().as_mut_ptr()
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`; the text stays valid until the next call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_text(context: *mut Context, length: *mut usize) -> *const u8 {
+    let text = unsafe { self::context(context) }.text();
+    unsafe { *length = text.len() };
+    text.as_ptr()
+}
+
+/// # Safety
+/// `data` points to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_validate(
+    context: *mut Context,
+    data: *const u8,
+    len: usize,
+) -> bool {
+    unsafe { self::context(context).validate(bytes(data, len)) }
+}
+
+/// # Safety
+/// `data` points to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_compile(
+    context: *mut Context,
+    data: *const u8,
+    len: usize,
+) -> u32 {
+    unsafe { self::context(context).compile(bytes(data, len)) }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_describe(context: *mut Context, module: u32) -> bool {
+    unsafe { self::context(context) }.describe(module)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_instantiate(
+    context: *mut Context,
+    module: u32,
+    base: u32,
+) -> bool {
+    unsafe { self::context(context) }.instantiate(module, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_func_type(context: *mut Context, func: u32) -> bool {
+    unsafe { self::context(context) }.func_type(func)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_invoke(context: *mut Context, func: u32, base: u32) -> u32 {
+    unsafe { self::context(context) }.invoke(func, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_release(context: *mut Context, handle: u32) {
+    unsafe { self::context(context) }.release(handle);
+}
+
+/// # Safety
+/// `out` has room for `capacity` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_released(
+    context: *mut Context,
+    out: *mut u32,
+    capacity: usize,
+) -> usize {
+    let released = unsafe { self::context(context) }.released();
+    let count = released.len().min(capacity);
+    for (index, id) in released.iter().take(count).enumerate() {
+        unsafe { *out.add(index) = *id };
+    }
+    count
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_new(
+    context: *mut Context,
+    initial: f64,
+    maximum: f64,
+    index64: bool,
+) -> u32 {
+    unsafe { self::context(context) }.memory_new(initial as u64, self::maximum(maximum), index64)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_data(
+    context: *mut Context,
+    memory: u32,
+    length: *mut usize,
+) -> *mut u8 {
+    let (data, size) = unsafe { self::context(context) }.memory_data(memory);
+    unsafe { *length = size };
+    data
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_grow(
+    context: *mut Context,
+    memory: u32,
+    delta: f64,
+) -> f64 {
+    unsafe { self::context(context) }.memory_grow(memory, delta as u64) as f64
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_type(context: *mut Context, memory: u32) -> bool {
+    unsafe { self::context(context) }.memory_type(memory)
+}
+
+/// # Safety
+/// `ty` points to `ty_len` bytes of UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_global_new(
+    context: *mut Context,
+    ty: *const u8,
+    ty_len: usize,
+    mutable: bool,
+    base: u32,
+) -> u32 {
+    unsafe { self::context(context).global_new(text(ty, ty_len), mutable, base) }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_global_type(context: *mut Context, global: u32) -> bool {
+    unsafe { self::context(context) }.global_type(global)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_global_get(context: *mut Context, global: u32, base: u32) -> u32 {
+    unsafe { self::context(context) }.global_get(global, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_global_set(context: *mut Context, global: u32, base: u32) -> u32 {
+    unsafe { self::context(context) }.global_set(global, base)
+}
+
+/// # Safety
+/// `element` points to `element_len` bytes of UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_table_new(
+    context: *mut Context,
+    element: *const u8,
+    element_len: usize,
+    initial: f64,
+    maximum: f64,
+    index64: bool,
+    base: u32,
+) -> u32 {
+    unsafe {
+        self::context(context).table_new(
+            text(element, element_len),
+            initial as u64,
+            self::maximum(maximum),
+            index64,
+            base,
+        )
+    }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_table_type(context: *mut Context, table: u32) -> bool {
+    unsafe { self::context(context) }.table_type(table)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_table_size(context: *mut Context, table: u32) -> f64 {
+    unsafe { self::context(context) }.table_size(table) as f64
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_table_get(
+    context: *mut Context,
+    table: u32,
+    index: f64,
+    base: u32,
+) -> u32 {
+    unsafe { self::context(context) }.table_get(table, index as u64, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_table_set(
+    context: *mut Context,
+    table: u32,
+    index: f64,
+    base: u32,
+) -> u32 {
+    unsafe { self::context(context) }.table_set(table, index as u64, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_table_grow(
+    context: *mut Context,
+    table: u32,
+    delta: f64,
+    base: u32,
+) -> f64 {
+    unsafe { self::context(context) }.table_grow(table, delta as u64, base) as f64
+}

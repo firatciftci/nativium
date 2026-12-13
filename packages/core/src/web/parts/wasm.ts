@@ -1,0 +1,811 @@
+import { looksNative } from "#web/idl";
+import type { Callable } from "./wasm/convert.ts";
+import type { WasmFactory } from "./wasm/host.ts";
+import type { FuncType } from "./wasm/runtime.ts";
+import { copyBytes, customSections, headerError } from "./wasm/binary.ts";
+import {
+  defaultValue,
+  enforceRange,
+  isObject,
+  tableTypeName,
+  toIndex,
+  valueTypeName,
+} from "./wasm/convert.ts";
+import { detach, IMPORT_JS, STATUS } from "./wasm/host.ts";
+import { Runtime } from "./wasm/runtime.ts";
+
+export type { WasmFactory, WasmHost } from "./wasm/host.ts";
+
+type Limits = { minimum: number; maximum?: number; address: "i32" | "i64" };
+type GlobalType = { value: string; mutable: boolean };
+type ExternType =
+  | { kind: "function"; type: FuncType }
+  | { kind: "memory"; type: Limits & { shared: boolean } }
+  | { kind: "table"; type: Limits & { element: string } }
+  | { kind: "global"; type: GlobalType }
+  | { kind: "tag"; type: FuncType };
+type ImportEntry = ExternType & { module: string; name: string };
+type ExportEntry = ExternType & { name: string; index?: number };
+type Description = { imports: Array<ImportEntry>; exports: Array<ExportEntry> };
+type Compiled = { handle: number; bytes: Uint8Array; description: Description };
+type ErrorType = new (message: string) => Error;
+type Raw = new (...args: Array<unknown>) => object;
+type Exports = Record<string, unknown>;
+
+const MAX_PAGES = 65_536;
+const MAX_TABLE = 10_000_000;
+const MAIN_THREAD_LIMIT = 8 * 1024 * 1024;
+const CREATE = Symbol("create");
+
+function named<T>(name: string, value: T): T {
+  Object.defineProperty(value, "name", { value: name });
+  return value;
+}
+
+function defineError(name: string): ErrorType {
+  const holder: { type?: unknown } = {};
+  const type = named(
+    name,
+    function (this: void, message?: unknown, options?: unknown): Error {
+      const target: unknown = new.target;
+      return Reflect.construct(
+        Error,
+        options === undefined ? [message] : [message, options],
+        (target ?? holder.type) as Raw,
+      ) as Error;
+    },
+  );
+  holder.type = type;
+  Object.setPrototypeOf(type, Error);
+  const prototype = Object.create(Error.prototype) as object;
+  Object.defineProperties(prototype, {
+    constructor: { value: type, writable: true, configurable: true },
+    name: { value: name, writable: true, configurable: true },
+    message: { value: "", writable: true, configurable: true },
+  });
+  Object.defineProperties(type, {
+    prototype: { value: prototype, writable: false },
+    length: { value: 1 },
+  });
+  looksNative(type, name);
+  const result: unknown = type;
+  return result as ErrorType;
+}
+
+function exposeMembers(prototype: object): void {
+  for (const key of Object.getOwnPropertyNames(prototype)) {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+    if (key === "constructor" || descriptor == null) continue;
+    const members: Array<[string, unknown]> = [
+      ["", Reflect.get(descriptor, "value")],
+      ["get ", Reflect.get(descriptor, "get")],
+      ["set ", Reflect.get(descriptor, "set")],
+    ];
+    for (const [part, value] of members)
+      if (typeof value === "function") looksNative(value, `${part}${key}`);
+    Object.defineProperty(prototype, key, { ...descriptor, enumerable: true });
+  }
+}
+
+function expose(raw: Raw, name: string): Raw {
+  const label = `WebAssembly.${name}`;
+  const holder: { type?: unknown } = {};
+  const type = named(
+    name,
+    function (this: void, ...args: Array<unknown>): object {
+      const target: unknown = new.target;
+      if (target === undefined)
+        throw new TypeError(`${label}(): ${label} must be invoked with 'new'`);
+      return Reflect.construct(
+        raw,
+        args,
+        (target === holder.type ? raw : target) as Raw,
+      );
+    },
+  );
+  holder.type = type;
+  const prototype = raw.prototype as object;
+  Object.defineProperties(type, {
+    prototype: { value: prototype, writable: false },
+    length: { value: 1 },
+  });
+  Object.defineProperty(prototype, "constructor", {
+    value: type,
+    writable: true,
+    configurable: true,
+  });
+  exposeMembers(prototype);
+  Object.defineProperty(prototype, Symbol.toStringTag, {
+    value: label,
+    configurable: true,
+  });
+  looksNative(type, name);
+  const result: unknown = type;
+  return result as Raw;
+}
+
+function defineMethods(
+  target: object,
+  methods: Record<string, Callable>,
+): void {
+  for (const [name, method] of Object.entries(methods)) {
+    looksNative(method, name);
+    Object.defineProperty(target, name, {
+      value: method,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+}
+
+function bufferArgument(source: unknown, context: string): Uint8Array {
+  const bytes = copyBytes(source);
+  if (bytes == null)
+    throw new TypeError(`${context}: Argument 0 must be a buffer source`);
+  return bytes;
+}
+
+async function later<T>(run: () => T): Promise<T> {
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  return run();
+}
+
+function limits(
+  descriptor: object,
+  context: string,
+  upper: number,
+): { initial: number; maximum: number; isIndex64: boolean } {
+  const isIndex64 = Reflect.get(descriptor, "address") === "i64";
+  const initial: unknown =
+    Reflect.get(descriptor, "initial") ?? Reflect.get(descriptor, "minimum");
+  if (initial === undefined)
+    throw new TypeError(`${context}: Property 'initial' is required`);
+  const minimum = enforceRange(initial, context, "initial", upper);
+  const maximumValue: unknown = Reflect.get(descriptor, "maximum");
+  if (maximumValue === undefined)
+    return { initial: minimum, maximum: -1, isIndex64 };
+  const maximum = enforceRange(maximumValue, context, "maximum", upper);
+  if (maximum < minimum)
+    throw new RangeError(
+      `${context}: Property 'maximum': value ${maximum} is below the lower bound ${minimum}`,
+    );
+  return { initial: minimum, maximum, isIndex64 };
+}
+
+function receiverError(context: string, name: string): TypeError {
+  return new TypeError(`${context}: Receiver is not a WebAssembly.${name}`);
+}
+
+export function createWebAssembly(
+  factory: WasmFactory,
+  isWindow: boolean,
+): object {
+  const CompileError = defineError("CompileError");
+  const LinkError = defineError("LinkError");
+  const RuntimeError = defineError("RuntimeError");
+  const runtime = new Runtime(factory, RuntimeError);
+  const { host } = runtime;
+  const { internal } = factory;
+  const forward = (name: string): Callable | null =>
+    internal?.isCaller() === true
+      ? (Reflect.get(internal.namespace, name) as Callable)
+      : null;
+
+  const compile = (bytes: Uint8Array, context: string): Compiled => {
+    const header = headerError(bytes);
+    if (header != null) throw new CompileError(`${context}: ${header}`);
+    const handle = host.compile(bytes);
+    if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
+    const description = runtime.json<Description>(host.describe(handle));
+    return { handle, bytes, description };
+  };
+
+  const scratch = <T>(run: (base: number) => T): T => {
+    const base = runtime.reserve(1);
+    try {
+      return run(base);
+    } finally {
+      runtime.restore(base);
+    }
+  };
+
+  const check = (status: number): void => {
+    if (status !== STATUS.ok) runtime.fail(status);
+  };
+
+  class RawModule {
+    static compiled(value: unknown, context: string): Compiled {
+      if (!isObject(value) || !(#compiled in value))
+        throw new TypeError(
+          `${context}: Argument 0 must be a WebAssembly.Module`,
+        );
+      return value.#compiled;
+    }
+
+    static is(value: unknown): boolean {
+      return isObject(value) && #compiled in value;
+    }
+
+    readonly #compiled!: Compiled;
+
+    constructor(...args: Array<unknown>) {
+      if (args[0] === CREATE) {
+        this.#compiled = args[1] as Compiled;
+        return;
+      }
+      const native = forward("Module");
+      if (native != null) return Reflect.construct(native, args) as RawModule;
+      const context = "WebAssembly.Module()";
+      const bytes = bufferArgument(args[0], context);
+      if (isWindow && bytes.length > MAIN_THREAD_LIMIT)
+        throw new RangeError(
+          `${context}: Buffer size is over the main thread limit of 8 MB, use WebAssembly.compile instead`,
+        );
+      this.#compiled = compile(bytes, context);
+    }
+  }
+
+  class RawMemory {
+    static readonly #known = new Map<number, RawMemory>();
+
+    static handle(value: unknown): number | undefined {
+      return isObject(value) && #handle in value ? value.#handle : undefined;
+    }
+
+    static of(handle: number): RawMemory {
+      return RawMemory.#known.get(handle) ?? new RawMemory(CREATE, handle);
+    }
+
+    static refresh(): void {
+      for (const memory of RawMemory.#known.values()) {
+        const buffer = memory.#buffer;
+        if (
+          buffer == null ||
+          host.memoryBuffer(memory.#handle).byteLength === buffer.byteLength
+        ) {
+          continue;
+        }
+
+        detach(buffer);
+        memory.#buffer = null;
+      }
+    }
+
+    static #check(value: unknown, context: string): RawMemory {
+      if (!isObject(value) || !(#handle in value))
+        throw receiverError(context, "Memory");
+      return value;
+    }
+
+    static #create(descriptor: unknown): number {
+      const context = "WebAssembly.Memory()";
+      if (!isObject(descriptor))
+        throw new TypeError(
+          `${context}: Argument 0 must be a memory descriptor`,
+        );
+      const { initial, maximum, isIndex64 } = limits(
+        descriptor,
+        context,
+        MAX_PAGES,
+      );
+      const handle = host.memoryNew(initial, maximum, isIndex64);
+      if (handle === 0)
+        throw new RangeError(`${context}: could not allocate memory`);
+      return handle;
+    }
+
+    readonly #handle: number;
+    #buffer: ArrayBuffer | null = null;
+
+    constructor(...args: Array<unknown>) {
+      this.#handle =
+        args[0] === CREATE ? Number(args[1]) : RawMemory.#create(args[0]);
+      RawMemory.#known.set(this.#handle, this);
+    }
+
+    get buffer(): ArrayBuffer {
+      const memory = RawMemory.#check(this, "WebAssembly.Memory.buffer");
+      runtime.drain();
+      if (memory.#buffer == null || memory.#buffer.detached)
+        memory.#buffer = host.memoryBuffer(memory.#handle);
+      return memory.#buffer;
+    }
+
+    grow(delta: unknown): number {
+      const context = "WebAssembly.Memory.grow()";
+      const memory = RawMemory.#check(this, context);
+      const old = host.memoryGrow(memory.#handle, toIndex(delta, context));
+      runtime.drain();
+      if (old < 0)
+        throw new RangeError(`${context}: Maximum memory size exceeded`);
+      if (memory.#buffer != null) detach(memory.#buffer);
+      memory.#buffer = null;
+      return old;
+    }
+  }
+  runtime.onGrow = () => {
+    RawMemory.refresh();
+  };
+
+  class RawGlobal {
+    static readonly #known = new Map<number, RawGlobal>();
+
+    static handle(value: unknown): number | undefined {
+      return isObject(value) && #handle in value ? value.#handle : undefined;
+    }
+
+    static of(handle: number): RawGlobal {
+      return RawGlobal.#known.get(handle) ?? new RawGlobal(CREATE, handle);
+    }
+
+    static #check(value: unknown, context: string): number {
+      if (!isObject(value) || !(#handle in value))
+        throw receiverError(context, "Global");
+      return value.#handle;
+    }
+
+    static #read(value: unknown, context: string): unknown {
+      const handle = RawGlobal.#check(value, context);
+      const type = runtime.json<GlobalType>(host.globalType(handle)).value;
+      return scratch((base) => {
+        check(host.globalGet(handle, base));
+        return runtime.read(base, type);
+      });
+    }
+
+    static #create(args: Array<unknown>): number {
+      const context = "WebAssembly.Global()";
+      const [descriptor, value] = args;
+      if (!isObject(descriptor))
+        throw new TypeError(
+          `${context}: Argument 0 must be a global descriptor`,
+        );
+      const isMutable = Boolean(Reflect.get(descriptor, "mutable"));
+      const type = valueTypeName(Reflect.get(descriptor, "value"));
+      if (type == null)
+        throw new TypeError(
+          `${context}: Descriptor property 'value' must be a WebAssembly type`,
+        );
+      if (type === "v128")
+        throw new TypeError(
+          `${context}: A global of type 'v128' cannot be created in JavaScript`,
+        );
+      return scratch((base) => {
+        runtime.write(
+          base,
+          type,
+          value === undefined ? defaultValue(type) : value,
+        );
+        const handle = host.globalNew(type, isMutable, base);
+        if (handle === 0) throw new TypeError(`${context}: ${host.text()}`);
+        return handle;
+      });
+    }
+
+    readonly #handle: number;
+
+    constructor(...args: Array<unknown>) {
+      this.#handle =
+        args[0] === CREATE ? Number(args[1]) : RawGlobal.#create(args);
+      RawGlobal.#known.set(this.#handle, this);
+    }
+
+    get value(): unknown {
+      return RawGlobal.#read(this, "get WebAssembly.Global.value");
+    }
+
+    set value(value: unknown) {
+      const context = "set WebAssembly.Global.value";
+      const handle = RawGlobal.#check(this, context);
+      const type = runtime.json<GlobalType>(host.globalType(handle));
+      if (!type.mutable)
+        throw new TypeError(
+          `${context}): Can't set the value of an immutable global.`,
+        );
+      scratch((base) => {
+        runtime.write(base, type.value, value);
+        check(host.globalSet(handle, base));
+      });
+    }
+
+    valueOf(): unknown {
+      return RawGlobal.#read(this, "WebAssembly.Global.valueOf()");
+    }
+  }
+
+  class RawTable {
+    static readonly #known = new Map<number, RawTable>();
+
+    static handle(value: unknown): number | undefined {
+      return isObject(value) && #handle in value ? value.#handle : undefined;
+    }
+
+    static of(handle: number): RawTable {
+      return RawTable.#known.get(handle) ?? new RawTable(CREATE, handle);
+    }
+
+    static #check(value: unknown, context: string): number {
+      if (!isObject(value) || !(#handle in value))
+        throw receiverError(context, "Table");
+      return value.#handle;
+    }
+
+    static #element(table: number): string {
+      return runtime.json<{ element: string }>(host.tableType(table)).element;
+    }
+
+    static #create(args: Array<unknown>): number {
+      const context = "WebAssembly.Table()";
+      const [descriptor] = args;
+      if (!isObject(descriptor))
+        throw new TypeError(
+          `${context}: Argument 0 must be a table descriptor`,
+        );
+      const element = valueTypeName(Reflect.get(descriptor, "element"));
+      if (element?.startsWith("ref") !== true)
+        throw new TypeError(
+          `${context}: Descriptor property 'element' must be a WebAssembly reference type`,
+        );
+      const { initial, maximum, isIndex64 } = limits(
+        descriptor,
+        context,
+        MAX_TABLE,
+      );
+      const value = args.length < 2 ? defaultValue(element) : args[1];
+      return scratch((base) => {
+        runtime.write(base, element, value);
+        const handle = host.tableNew(
+          element,
+          initial,
+          maximum,
+          isIndex64,
+          base,
+        );
+        if (handle === 0) throw new RangeError(`${context}: ${host.text()}`);
+        return handle;
+      });
+    }
+
+    static #address(table: number, index: unknown, context: string): number {
+      const position = toIndex(index, context);
+      const size = host.tableSize(table);
+      if (position < size) return position;
+      const element = tableTypeName(RawTable.#element(table));
+      throw new RangeError(
+        `${context}: invalid address ${position} in ${element} table of size ${size}`,
+      );
+    }
+
+    readonly #handle: number;
+
+    constructor(...args: Array<unknown>) {
+      this.#handle =
+        args[0] === CREATE ? Number(args[1]) : RawTable.#create(args);
+      RawTable.#known.set(this.#handle, this);
+    }
+
+    get length(): number {
+      return host.tableSize(RawTable.#check(this, "WebAssembly.Table.length"));
+    }
+
+    grow(delta: unknown, ...rest: Array<unknown>): number {
+      const context = "WebAssembly.Table.grow()";
+      const handle = RawTable.#check(this, context);
+      const count = toIndex(delta, context);
+      const element = RawTable.#element(handle);
+      const value = rest.length === 0 ? defaultValue(element) : rest[0];
+      return scratch((base) => {
+        runtime.write(base, element, value);
+        const old = host.tableGrow(handle, count, base);
+        if (old < 0)
+          throw new RangeError(`${context}: failed to grow table by ${count}`);
+        return old;
+      });
+    }
+
+    get(index: unknown): unknown {
+      const context = "WebAssembly.Table.get()";
+      const handle = RawTable.#check(this, context);
+      const position = RawTable.#address(handle, index, context);
+      return scratch((base) => {
+        check(host.tableGet(handle, position, base));
+        return runtime.read(base, RawTable.#element(handle));
+      });
+    }
+
+    set(index: unknown, ...rest: Array<unknown>): void {
+      const context = "WebAssembly.Table.set()";
+      const handle = RawTable.#check(this, context);
+      const position = RawTable.#address(handle, index, context);
+      const element = RawTable.#element(handle);
+      const value = rest.length === 0 ? defaultValue(element) : rest[0];
+      scratch((base) => {
+        try {
+          runtime.write(base, element, value);
+        } catch {
+          throw new TypeError(
+            `${context}: Argument 1 is invalid for table: function-typed object must be null (if nullable) or a Wasm function object`,
+          );
+        }
+        check(host.tableSet(handle, position, base));
+      });
+    }
+  }
+
+  const importGlobal = (entry: ImportEntry, value: unknown): number => {
+    const handle = RawGlobal.handle(value);
+    if (handle != null) return handle;
+    const { value: type, mutable: isMutable } = entry.type as GlobalType;
+    const isValid =
+      type === "i64"
+        ? typeof value === "bigint"
+        : typeof value === "number" || type.startsWith("ref");
+    if (isMutable || !isValid || type === "v128") return 0;
+    try {
+      return scratch((base) => {
+        runtime.write(base, type, value);
+        return host.globalNew(type, false, base);
+      });
+    } catch {
+      return 0;
+    }
+  };
+
+  const importers: Record<
+    ExternType["kind"],
+    (entry: ImportEntry, value: unknown) => [number, number] | string
+  > = {
+    function: (entry, value) => {
+      if (typeof value !== "function")
+        return "function import requires a callable";
+      const handle = runtime.functionHandle(value);
+      if (handle == null)
+        return [
+          IMPORT_JS,
+          runtime.importFunction(value as Callable, entry.type as FuncType),
+        ];
+      const actual = host.funcType(handle) ? host.text() : "";
+      return actual === JSON.stringify(entry.type)
+        ? [0, handle]
+        : "imported function does not match the expected type";
+    },
+    memory: (_entry, value) => {
+      const handle = RawMemory.handle(value);
+      return handle == null
+        ? "memory import must be a WebAssembly.Memory object"
+        : [0, handle];
+    },
+    table: (_entry, value) => {
+      const handle = RawTable.handle(value);
+      return handle == null
+        ? "table import requires a WebAssembly.Table"
+        : [0, handle];
+    },
+    global: (entry, value) => {
+      const handle = importGlobal(entry, value);
+      if (handle !== 0) return [0, handle];
+      return (entry.type as GlobalType).mutable
+        ? "imported mutable global must be a WebAssembly.Global object"
+        : "global import must be a number, valid Wasm reference, or WebAssembly.Global object";
+    },
+    tag: () => "tag import requires a WebAssembly.Tag",
+  };
+
+  const exporters: Record<
+    ExternType["kind"],
+    (handle: number, entry: ExportEntry) => unknown
+  > = {
+    function: (handle, entry) =>
+      runtime.exportedFunction(handle, String(entry.index ?? handle)),
+    memory: (handle) => RawMemory.of(handle),
+    table: (handle) => RawTable.of(handle),
+    global: (handle) => RawGlobal.of(handle),
+    tag: () => {},
+  };
+
+  const link = (
+    compiled: Compiled,
+    importObject: unknown,
+    context: string,
+  ): Array<[number, number]> => {
+    const { imports } = compiled.description;
+    if (importObject !== undefined && !isObject(importObject))
+      throw new TypeError(`${context}: Argument 1 must be an object`);
+    if (importObject === undefined && imports.length > 0)
+      throw new TypeError(
+        `${context}: Imports argument must be present and must be an object`,
+      );
+    return imports.map((entry, index) => {
+      const namespace: unknown = Reflect.get(importObject!, entry.module);
+      if (!isObject(namespace))
+        throw new TypeError(
+          `${context}: Import #${index} "${entry.module}": module is not an object or function`,
+        );
+      const linked = importers[entry.kind](
+        entry,
+        Reflect.get(namespace, entry.name),
+      );
+      if (typeof linked === "string")
+        throw new LinkError(
+          `${context}: Import #${index} "${entry.module}" "${entry.name}": ${linked}`,
+        );
+      return linked;
+    });
+  };
+
+  const instantiate = (
+    compiled: Compiled,
+    importObject: unknown,
+    context: string,
+  ): Exports => {
+    const pairs = link(compiled, importObject, context);
+    const base = runtime.reserve(pairs.length * 2);
+    try {
+      for (const [index, [kind, value]] of pairs.entries())
+        runtime.setPair(base + index * 2, kind, value);
+      const isInstantiated = host.instantiate(compiled.handle, base);
+      runtime.drain();
+      if (!isInstantiated && runtime.status() === STATUS.error)
+        throw new LinkError(`${context}: ${host.text()}`);
+      if (!isInstantiated) runtime.fail(runtime.status());
+    } finally {
+      runtime.restore(base);
+    }
+    const text = host.text();
+    const handles = text === "" ? [] : text.split(",").map(Number);
+    const imported = compiled.description.imports.flatMap((entry, index) =>
+      entry.kind === "function" ? [pairs[index]] : [],
+    );
+    const exports = Object.create(null) as Exports;
+    for (const [index, entry] of compiled.description.exports.entries()) {
+      const reexported =
+        entry.kind === "function" ? imported[entry.index ?? -1] : undefined;
+      const [kind, original] = reexported ?? [IMPORT_JS, 0];
+      const handle = kind === IMPORT_JS ? (handles[index] ?? 0) : original;
+      exports[entry.name] = exporters[entry.kind](handle, entry);
+    }
+    return Object.freeze(exports);
+  };
+
+  class RawInstance {
+    readonly #exports!: Exports;
+
+    constructor(...args: Array<unknown>) {
+      if (args[0] === CREATE) {
+        this.#exports = args[1] as Exports;
+        return;
+      }
+      const native = forward("Instance");
+      if (native != null) return Reflect.construct(native, args) as RawInstance;
+      const context = "WebAssembly.Instance()";
+      this.#exports = instantiate(
+        RawModule.compiled(args[0], context),
+        args[1],
+        context,
+      );
+    }
+
+    get exports(): Exports {
+      if (!isObject(this) || !(#exports in this))
+        throw new TypeError(
+          "WebAssembly.Instance.exports(): Receiver is not a WebAssembly.Instance",
+        );
+      return this.#exports;
+    }
+  }
+
+  const Module = expose(RawModule, "Module");
+  const Instance = expose(RawInstance, "Instance");
+
+  defineMethods(Module, {
+    imports(module: unknown): unknown {
+      const { imports } = RawModule.compiled(
+        module,
+        "WebAssembly.Module.imports()",
+      ).description;
+      return imports.map(({ module: name, name: field, kind }) => ({
+        module: name,
+        name: field,
+        kind,
+      }));
+    },
+    exports(module: unknown): unknown {
+      const { exports } = RawModule.compiled(
+        module,
+        "WebAssembly.Module.exports()",
+      ).description;
+      return exports.map(({ name, kind }) => ({ name, kind }));
+    },
+    customSections(module: unknown, sectionName: unknown): unknown {
+      const context = "WebAssembly.Module.customSections()";
+      const { bytes } = RawModule.compiled(module, context);
+      if (sectionName === undefined)
+        throw new TypeError(`${context}: Argument 1 is required`);
+      return customSections(bytes, String(sectionName));
+    },
+  });
+
+  const instantiateModule = async (
+    source: object,
+    importObject: unknown,
+    context: string,
+  ): Promise<object> => {
+    const compiled = RawModule.compiled(source, context);
+    const exports = await later(() =>
+      instantiate(compiled, importObject, context),
+    );
+    return new RawInstance(CREATE, exports);
+  };
+
+  const instantiateBytes = async (
+    source: unknown,
+    importObject: unknown,
+    context: string,
+  ): Promise<object> => {
+    const bytes = copyBytes(source);
+    if (bytes == null)
+      throw new TypeError(
+        `${context}: Argument 0 must be a buffer source or a WebAssembly.Module object`,
+      );
+    if (importObject !== undefined && !isObject(importObject))
+      throw new TypeError(`${context}: Argument 1 must be an object`);
+    const compiled = await later(() => compile(bytes, context));
+    const module = new RawModule(CREATE, compiled);
+    const exports = await later(() =>
+      instantiate(compiled, importObject, context),
+    );
+    return { module, instance: new RawInstance(CREATE, exports) };
+  };
+
+  const namespace = {};
+  defineMethods(namespace, {
+    async compile(source: unknown): Promise<unknown> {
+      const native = forward("compile");
+      if (native != null) return native(source);
+      const context = "WebAssembly.compile()";
+      const bytes = bufferArgument(source, context);
+      const compiled = await later(() => compile(bytes, context));
+      return new RawModule(CREATE, compiled);
+    },
+    validate(source: unknown): boolean {
+      const bytes = bufferArgument(source, "WebAssembly.validate()");
+      return headerError(bytes) == null && host.validate(bytes);
+    },
+    async instantiate(
+      source: unknown,
+      ...rest: Array<unknown>
+    ): Promise<unknown> {
+      const [importObject] = rest;
+      const native = forward("instantiate");
+      if (native != null) return native(source, importObject);
+      const context = "WebAssembly.instantiate()";
+      return RawModule.is(source)
+        ? instantiateModule(source as object, importObject, context)
+        : instantiateBytes(source, importObject, context);
+    },
+  });
+  const members = {
+    Module,
+    Instance,
+    Memory: expose(RawMemory, "Memory"),
+    Table: expose(RawTable, "Table"),
+    Global: expose(RawGlobal, "Global"),
+    CompileError,
+    LinkError,
+    RuntimeError,
+  };
+  for (const [name, value] of Object.entries(members))
+    Object.defineProperty(namespace, name, {
+      value,
+      writable: true,
+      configurable: true,
+    });
+  Object.defineProperty(namespace, Symbol.toStringTag, {
+    value: "WebAssembly",
+    configurable: true,
+  });
+  return namespace;
+}

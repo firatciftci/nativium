@@ -13,6 +13,11 @@ napi = "3"
 napi-derive = "3"
 nativium-core = { path = "../core", features = ["codecs"] }
 zeroize = "1.9.1"
+nativium-wasm = { path = "../wasm", optional = true }
+
+[features]
+default = ["wasm"]
+wasm = ["dep:nativium-wasm"]
 
 [build-dependencies]
 napi-build = "2"

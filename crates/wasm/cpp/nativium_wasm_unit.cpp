@@ -1,0 +1,211 @@
+#include <jsi/jsi.h>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "nativium_wasm_abi.h"
+
+namespace {
+
+namespace jsi = facebook::jsi;
+
+constexpr uint32_t STATUS_THROWN = 1;
+
+class Borrowed final : public jsi::MutableBuffer {
+ public:
+  Borrowed(uint8_t *data, size_t size) : data_(data), size_(size) {}
+  size_t size() const override { return size_; }
+  uint8_t *data() override { return data_; }
+
+ private:
+  uint8_t *data_;
+  size_t size_;
+};
+
+struct Context {
+  SnWasmContext *wasm = nullptr;
+  jsi::Runtime *runtime = nullptr;
+  std::optional<jsi::Function> callback;
+
+  ~Context() { sn_wasm_free(wasm); }
+};
+
+uint32_t callImport(void *user, uint32_t import, uint32_t base) {
+  auto *context = static_cast<Context *>(user);
+  jsi::Runtime &rt = *context->runtime;
+  try {
+    jsi::Value status = context->callback->call(rt, static_cast<double>(import), static_cast<double>(base));
+    return status.isNumber() ? static_cast<uint32_t>(status.getNumber()) : STATUS_THROWN;
+  } catch (const jsi::JSIException &) {
+    return STATUS_THROWN;
+  }
+}
+
+using Body = std::function<jsi::Value(jsi::Runtime &rt, const jsi::Value *args, size_t count)>;
+
+void define(jsi::Runtime &rt, jsi::Object &target, const char *name, unsigned int length, Body body) {
+  target.setProperty(
+      rt, name,
+      jsi::Function::createFromHostFunction(
+          rt, jsi::PropNameID::forAscii(rt, name), length,
+          [body = std::move(body)](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+            return body(rt, args, count);
+          }));
+}
+
+double real(const jsi::Value *args, size_t count, size_t index) {
+  if (index >= count || !args[index].isNumber()) return 0;
+  return args[index].getNumber();
+}
+
+uint32_t whole(const jsi::Value *args, size_t count, size_t index) {
+  return static_cast<uint32_t>(real(args, count, index));
+}
+
+bool flag(const jsi::Value *args, size_t count, size_t index) {
+  return index < count && args[index].isBool() && args[index].getBool();
+}
+
+std::string utf8(jsi::Runtime &rt, const jsi::Value *args, size_t count, size_t index) {
+  if (index >= count || !args[index].isString()) return {};
+  return args[index].getString(rt).utf8(rt);
+}
+
+std::pair<const uint8_t *, size_t> view(jsi::Runtime &rt, const jsi::Value *args, size_t count, size_t index) {
+  if (index >= count || !args[index].isObject()) return {nullptr, 0};
+  jsi::Object object = args[index].getObject(rt);
+  jsi::Value buffer = object.getProperty(rt, "buffer");
+  if (!buffer.isObject() || !buffer.getObject(rt).isArrayBuffer(rt)) return {nullptr, 0};
+  jsi::ArrayBuffer bytes = buffer.getObject(rt).getArrayBuffer(rt);
+  auto offset = static_cast<size_t>(object.getProperty(rt, "byteOffset").getNumber());
+  auto length = static_cast<size_t>(object.getProperty(rt, "byteLength").getNumber());
+  return {bytes.data(rt) + offset, length};
+}
+
+jsi::Value external(jsi::Runtime &rt, uint8_t *data, size_t size) {
+  if (data == nullptr || size == 0) return jsi::ArrayBuffer(rt, std::make_shared<Borrowed>(nullptr, 0));
+  return jsi::ArrayBuffer(rt, std::make_shared<Borrowed>(data, size));
+}
+
+jsi::Value text(jsi::Runtime &rt, SnWasmContext *wasm) {
+  size_t length = 0;
+  const uint8_t *data = sn_wasm_text(wasm, &length);
+  return jsi::String::createFromUtf8(rt, data, length);
+}
+
+jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
+  auto context = std::make_shared<Context>();
+  context->runtime = &rt;
+  context->callback = std::move(callback);
+  context->wasm = sn_wasm_new(callImport, context.get());
+  jsi::Object host(rt);
+  define(rt, host, "scratch", 0, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *, size_t) -> jsi::Value {
+    size_t slots = 0;
+    uint64_t *data = sn_wasm_scratch(wasm, &slots);
+    return external(rt, reinterpret_cast<uint8_t *>(data), slots * sizeof(uint64_t));
+  });
+  define(rt, host, "text", 0, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *, size_t) { return text(rt, wasm); });
+  define(rt, host, "validate", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    auto [data, size] = view(rt, args, count, 0);
+    return jsi::Value(sn_wasm_validate(wasm, data, size));
+  });
+  define(rt, host, "compile", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    auto [data, size] = view(rt, args, count, 0);
+    return jsi::Value(static_cast<double>(sn_wasm_compile(wasm, data, size)));
+  });
+  define(rt, host, "describe", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_describe(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "instantiate", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_instantiate(wasm, whole(args, count, 0), whole(args, count, 1)));
+  });
+  define(rt, host, "funcType", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_func_type(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "invoke", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_invoke(wasm, whole(args, count, 0), whole(args, count, 1))));
+  });
+  define(rt, host, "release", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    sn_wasm_release(wasm, whole(args, count, 0));
+    return jsi::Value::undefined();
+  });
+  define(rt, host, "released", 0, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *, size_t) {
+    std::vector<uint32_t> ids(256);
+    size_t found = sn_wasm_released(wasm, ids.data(), ids.size());
+    jsi::Array list(rt, found);
+    for (size_t index = 0; index < found; index++) list.setValueAtIndex(rt, index, static_cast<double>(ids[index]));
+    return list;
+  });
+  define(rt, host, "memoryNew", 3, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(
+        sn_wasm_memory_new(wasm, real(args, count, 0), real(args, count, 1), flag(args, count, 2))));
+  });
+  define(rt, host, "memoryBuffer", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    size_t length = 0;
+    uint8_t *data = sn_wasm_memory_data(wasm, whole(args, count, 0), &length);
+    return external(rt, data, length);
+  });
+  define(rt, host, "memoryGrow", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_memory_grow(wasm, whole(args, count, 0), real(args, count, 1)));
+  });
+  define(rt, host, "memoryType", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_memory_type(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "globalNew", 3, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    std::string type = utf8(rt, args, count, 0);
+    return jsi::Value(static_cast<double>(sn_wasm_global_new(wasm, reinterpret_cast<const uint8_t *>(type.data()),
+                                                             type.size(), flag(args, count, 1),
+                                                             whole(args, count, 2))));
+  });
+  define(rt, host, "globalType", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_global_type(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "globalGet", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_global_get(wasm, whole(args, count, 0), whole(args, count, 1))));
+  });
+  define(rt, host, "globalSet", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_global_set(wasm, whole(args, count, 0), whole(args, count, 1))));
+  });
+  define(rt, host, "tableNew", 5, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    std::string element = utf8(rt, args, count, 0);
+    return jsi::Value(static_cast<double>(
+        sn_wasm_table_new(wasm, reinterpret_cast<const uint8_t *>(element.data()), element.size(),
+                          real(args, count, 1), real(args, count, 2), flag(args, count, 3), whole(args, count, 4))));
+  });
+  define(rt, host, "tableType", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_table_type(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "tableSize", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_table_size(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "tableGet", 3, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(
+        sn_wasm_table_get(wasm, whole(args, count, 0), real(args, count, 1), whole(args, count, 2))));
+  });
+  define(rt, host, "tableSet", 3, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(
+        sn_wasm_table_set(wasm, whole(args, count, 0), real(args, count, 1), whole(args, count, 2))));
+  });
+  define(rt, host, "tableGrow", 3, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_table_grow(wasm, whole(args, count, 0), real(args, count, 1), whole(args, count, 2)));
+  });
+  return host;
+}
+
+}
+
+extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *runtime, void *result) {
+  auto &rt = *static_cast<jsi::Runtime *>(runtime);
+  jsi::Object factory(rt);
+  define(rt, factory, "create", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+    if (count < 1 || !args[0].isObject() || !args[0].getObject(rt).isFunction(rt))
+      throw jsi::JSError(rt, "expected an import callback");
+    return create(rt, args[0].getObject(rt).getFunction(rt));
+  });
+  *static_cast<jsi::Value *>(result) = std::move(factory);
+}

@@ -1,0 +1,11 @@
+[package]
+name = "nativium-wasm"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "pulley", "gc", "gc-drc", "std", "threads"] }

@@ -16,6 +16,7 @@ import { headlessWebGPU } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { webNatives } from "./headless-web-natives.ts";
 import { blobSource, HeadlessWorkers, shareId } from "./headless-workers.ts";
 import { transformHandler } from "./web/handler-transform.ts";
@@ -76,6 +77,7 @@ const host: Host = {
   platform: "headless",
   canvas: canvasRun,
   webgpu: headlessWebGPU,
+  wasm: headlessWasm,
   requestSync,
   natives: webNatives(),
   scriptTools: {

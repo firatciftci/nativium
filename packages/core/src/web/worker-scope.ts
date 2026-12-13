@@ -65,6 +65,7 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "./user-agent.ts";
+import { installWebAssembly } from "./wasm-global.ts";
 import { native, settings } from "./worker-host.ts";
 import {
   receiveStorage,
@@ -347,6 +348,7 @@ for (const [key, value] of workerNavigatorFields) {
     configurable: true,
   });
 }
+installWebAssembly();
 const loadGPU = native.webgpu;
 if (loadGPU != null) {
   const get = function (this: object): unknown {
