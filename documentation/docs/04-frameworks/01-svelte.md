@@ -8,12 +8,12 @@ A Svelte app already runs on iOS and Android as it is, with its stores, transiti
 pnpm create nativium my-app
 ```
 
-In an app you already have, use `svelte` from `@nativium/svelte/vite` instead of Svelte's own plugin. It takes the same options:
+If you already have an app, add `@nativium/svelte` to your dependencies. Then put `nativium` after Svelte's own plugin; it finds the integration in your `package.json`:
 
 ```ts
 /// file: vite.config.ts
-import { svelte } from "@nativium/svelte/vite";
 import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
 export default defineConfig({ plugins: [svelte(), nativium()] });

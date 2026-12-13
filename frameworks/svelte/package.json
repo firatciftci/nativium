@@ -1,0 +1,19 @@
+{
+  "name": "framework-svelte",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "@nativium/svelte": "workspace:*",
+    "svelte": "^5.60.2"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "nativium": "workspace:*"
+  }
+}

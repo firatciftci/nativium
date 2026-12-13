@@ -12,7 +12,7 @@ import { nativium } from "@nativium/vite";
 
 ## nativium
 
-Returns the Vite plugins that build your app for iOS and Android next to the web build. Put it after the plugin of your framework (such as [`svelte`](nativium-svelte#svelte) or [`sveltekit`](nativium-sveltekit#sveltekit)) and after any other plugins in `vite.config.ts`.
+Returns the Vite plugins that build your app for iOS and Android next to the web build. Put it after your framework's plugin and after any other plugins in `vite.config.ts`. It finds the Nativium integration packages listed in your `package.json` (such as [`@nativium/svelte`](nativium-svelte) and [`@nativium/sveltekit`](nativium-sveltekit)) and pairs each one with its framework's own Vite plugin.
 
 - `entry` is the module the native build starts from (`/src/main.ts` by default)
 - `intl` sets up the [`Intl` polyfills](internationalization)
@@ -27,7 +27,7 @@ export function nativium(
     intl?: IntlOptions;
     app?: AppOptions;
   },
-): Array<Plugin>;
+): Promise<Array<Plugin>>;
 ```
 
 <!-- end generated -->
