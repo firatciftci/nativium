@@ -3934,12 +3934,7 @@ impl Core {
         } && !matches!(
             style.display,
             style::Display::None | style::Display::Contents
-        ) && (style.display != style::Display::Inline
-            || self.control(id).is_some()
-            || matches!(
-                self.tag(id),
-                Some("img" | "button" | "select" | "svg" | "iframe")
-            ))
+        ) && (style.display != style::Display::Inline || self.is_atomic_inline(id))
             && let Some(node) = self.render_node(id)
             && let Some(frame) = self.unfragmented(id)
         {
@@ -3971,12 +3966,7 @@ impl Core {
             "transform" | "transform-origin" | "perspective-origin"
         ) && let Some(frame) = self.unfragmented(id)
         {
-            let atomic = style.display != style::Display::Inline
-                || self.control(id).is_some()
-                || matches!(
-                    self.tag(id),
-                    Some("img" | "button" | "select" | "svg" | "iframe")
-                );
+            let atomic = style.display != style::Display::Inline || self.is_atomic_inline(id);
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),
@@ -4034,6 +4024,14 @@ impl Core {
             return Some(paint::perspective_origin_css(&style.paint, size));
         }
         style.css_value(name)
+    }
+
+    fn is_atomic_inline(&self, id: NodeId) -> bool {
+        self.control(id).is_some()
+            || matches!(
+                self.tag(id),
+                Some("img" | "button" | "select" | "svg" | "iframe" | "canvas" | "video")
+            )
     }
 
     fn svg_layout_size(&self, id: NodeId) -> Option<[f32; 2]> {
