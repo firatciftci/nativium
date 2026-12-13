@@ -238,9 +238,12 @@ export async function bundleApp(
         {
           name: "nativium:out-dir",
           enforce: "post",
-          config: () => ({
+          config: (config) => ({
             environments: {
-              client: { build: { outDir: path.join(outDir, "web") } },
+              ...(config.build?.outDir == null &&
+                config.environments?.client?.build?.outDir == null && {
+                  client: { build: { outDir: path.join(outDir, "web") } },
+                }),
               native: { build: { outDir: path.join(outDir, "native") } },
             },
           }),
