@@ -751,9 +751,17 @@ export function isAllowedEval(
   list: PolicyList | null,
   source: string,
 ): boolean {
-  if (list == null || list.policies.length === 0) return true;
+  return evalRefusal(list, source) == null;
+}
+
+export function evalRefusal(
+  list: PolicyList | null,
+  source: string,
+): string | null {
+  if (list == null || list.policies.length === 0) return null;
   const location = sourceLocation();
-  return isEachAllowed(
+  let refusal: string | null = null;
+  const isAllowed = isEachAllowed(
     list,
     "script-src",
     (directive) => hasKeyword(directive, "'unsafe-eval'"),
@@ -768,9 +776,12 @@ export function isAllowedEval(
         target: null,
         location,
       };
+      if (policy.disposition === "enforce")
+        refusal ??= `Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: ${directive.text}".\n`;
       report(violation, consoleMessage("eval", violation, ""));
     },
   );
+  return isAllowed ? null : refusal;
 }
 
 export function trustedTypeRequirements(

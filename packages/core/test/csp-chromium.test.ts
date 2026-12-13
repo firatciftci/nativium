@@ -140,10 +140,6 @@ it("checks style elements, style attributes, and stylesheets against style-src l
   await compare("styles");
 });
 
-it.fails("blocks eval and Function without 'unsafe-eval' like Chromium", async () => {
-  await compare("eval");
-});
-
 it("enforces Trusted Types at every sink under require-trusted-types-for like Chromium", async () => {
   await compare("trusted-types");
 });

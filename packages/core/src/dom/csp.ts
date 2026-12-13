@@ -1,5 +1,6 @@
 import type { SNDocument } from "#renderer";
 import type { DeclaredPolicy, PolicyList } from "#web/csp";
+import { nativeHost } from "#connection";
 import {
   document,
   frameHostOf,
@@ -10,12 +11,15 @@ import {
 } from "#renderer";
 import {
   declaredPolicies,
+  evalRefusal,
+  hasTrustedTypesEval,
   isAllowedInline,
   isAllowedURL,
   parsePolicies,
   policyState,
 } from "#web/csp";
 import { dispatch } from "#web/events";
+import { trustedString, trustedValueOf } from "#web/trusted-types";
 import { incumbentGlobal } from "./realms.ts";
 import { nonceOf, setNonce } from "./svg-dom.ts";
 
@@ -112,7 +116,48 @@ export function canLoad(directive: string, url: string): boolean {
   return isAllowedURL(policiesOf(document), directive, url, { location: null });
 }
 
+function trustedSource(
+  source: string,
+  isFunction: boolean,
+): string | { error: string } {
+  try {
+    return trustedString(
+      "TrustedScript",
+      source,
+      source,
+      isFunction ? "Function" : "eval",
+      "",
+    );
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function generatedCode(
+  global: object,
+  source: string | undefined,
+  original: unknown,
+): string | { error: string } | undefined {
+  if (source === undefined) return undefined;
+  const owner: unknown = Reflect.get(global, "document");
+  const list = policiesOf(
+    owner instanceof Object ? (owner as SNDocument) : document,
+  );
+  const isFunction = Array.isArray(original);
+  const values: Array<unknown> = isFunction ? original : [original];
+  const isTrusted =
+    values.length > 0 &&
+    values.every((value) => trustedValueOf(value, "TrustedScript") != null);
+  const text = isTrusted ? source : trustedSource(source, isFunction);
+  if (typeof text !== "string") return text;
+  const refusal =
+    isTrusted && hasTrustedTypesEval(list) ? null : evalRefusal(list, text);
+  if (refusal != null) return { error: refusal };
+  return text === source ? undefined : text;
+}
+
 export function installPolicies(): void {
+  nativeHost()?.setCodeGenerationCallback?.(generatedCode);
   policyState.current = currentPolicies;
   policyState.response = RESPONSE_POLICIES;
   policyHooks.inserted = () => {
