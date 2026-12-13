@@ -46,6 +46,7 @@ type State = {
   kind: "script" | "css-animation" | "css-transition";
   name: string;
   target: number | null;
+  pseudo?: string;
   playState: AnimationPlayState;
   pending: boolean;
   currentTime: Wire;
@@ -609,6 +610,7 @@ class AnimationEffect {
 
 type EffectSlot = {
   element: SNElement | null;
+  pseudo: string | null;
   frames: Array<WireFrame>;
   timing: Partial<Record<string, unknown>>;
   composite: CompositeOperation;
@@ -650,6 +652,7 @@ class KeyframeEffect extends AnimationEffect {
     const { context } = creating;
     const slot: EffectSlot = {
       element: target,
+      pseudo: null,
       frames: framesOf(keyframes, context),
       timing: timingOf(options),
       composite: "replace",
@@ -677,8 +680,7 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   get pseudoElement(): string | null {
-    effects.slot(this);
-    return null;
+    return effects.slot(this).pseudo;
   }
 
   get composite(): CompositeOperation {
@@ -1202,7 +1204,9 @@ function adopt(state: State): SNAnimation {
   const existing = wrapperOf(state.id);
   if (existing != null) return existing;
   const target = state.target == null ? null : elementById(state.target);
-  const animation = wrap(new KeyframeEffect(target ?? null, null), state);
+  const effect = new KeyframeEffect(target ?? null, null);
+  effects.slot(effect).pseudo = state.pseudo ?? null;
+  const animation = wrap(effect, state);
   bind(animation, state.id);
   refresh(animations.slot(animation), state);
   if (state.playState === "finished")
