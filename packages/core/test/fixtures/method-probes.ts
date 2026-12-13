@@ -2658,4 +2658,114 @@ export const methodProbes: Record<string, () => unknown> = {
       thrown: legacyErrors.length,
     };
   },
+  characterDataConstructors() {
+    const describe = (node: CharacterData): unknown => [
+      Object.prototype.toString.call(node),
+      node.nodeType,
+      node.data,
+      node.ownerDocument === document,
+      node.parentNode,
+    ];
+    const results: Array<unknown> = [];
+    for (const type of [Text, Comment]) {
+      for (const args of [
+        [],
+        [undefined],
+        [null],
+        ["x"],
+        [5],
+        [{ toString: () => "y" }],
+      ])
+        results.push(describe(Reflect.construct(type, args) as CharacterData));
+      results.push(type.length, type.name);
+      try {
+        Reflect.apply(type, null, []);
+      } catch (error) {
+        results.push(String(error));
+      }
+    }
+    class Sub extends Text {}
+    const sub = new Sub("sub");
+    results.push(
+      sub instanceof Sub,
+      sub instanceof Text,
+      sub.data,
+      Object.getPrototypeOf(sub) === Sub.prototype,
+    );
+    const text = new Text("joined");
+    const parent = document.createElement("div");
+    parent.append(text, new Comment("note"));
+    results.push(parent.getHTML(), text.splitText(2).data, parent.getHTML());
+    document.body.append(parent);
+    results.push(parent.textContent, parent.getBoundingClientRect().width > 0);
+    parent.remove();
+    return results;
+  },
+  lengthLimits() {
+    const outcome = (change: () => void): string => {
+      try {
+        change();
+        return "ok";
+      } catch (error) {
+        return error instanceof DOMException
+          ? `${error.name}: ${error.message}`
+          : String(error);
+      }
+    };
+    const results: Array<unknown> = [];
+    for (const tag of ["input", "textarea"])
+      for (const name of ["maxLength", "minLength"]) {
+        for (const value of [
+          -1,
+          -0,
+          0,
+          5,
+          "7",
+          "-3",
+          2_147_483_648,
+          -2_147_483_649,
+          NaN,
+          1.9,
+          null,
+        ]) {
+          const element = document.createElement(tag);
+          element.setAttribute(name.toLowerCase(), "4");
+          results.push([
+            tag,
+            name,
+            String(value),
+            outcome(() => Reflect.set(element, name, value)),
+            Reflect.get(element, name),
+            element.getAttribute(name.toLowerCase()),
+          ]);
+        }
+        for (const attribute of [
+          "+4",
+          " 4",
+          "4x",
+          "-4",
+          "",
+          "2147483648",
+          "0",
+          "\t9",
+        ]) {
+          const element = document.createElement(tag);
+          element.setAttribute(name.toLowerCase(), attribute);
+          results.push([tag, name, attribute, Reflect.get(element, name)]);
+        }
+      }
+    const input = document.createElement("input");
+    input.maxLength = 3;
+    results.push(
+      outcome(() => (input.minLength = 5)),
+      input.minLength,
+    );
+    input.removeAttribute("maxlength");
+    input.minLength = 5;
+    results.push(
+      outcome(() => (input.maxLength = 2)),
+      input.maxLength,
+    );
+    return results;
+  },
 };
