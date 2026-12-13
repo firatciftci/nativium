@@ -321,6 +321,11 @@ export class HeadlessHost {
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query, scope) => core.mediaMatches(query, scope),
+      print: () => {
+        const margin = 96 / 2.54;
+        core.beginPrint(816, 1056, [margin, margin, margin, margin]);
+        core.endPrint();
+      },
       drag: (x, y, toX, toY, duration) => {
         const id = core.hitTest(x, y);
         if (id == null) return;

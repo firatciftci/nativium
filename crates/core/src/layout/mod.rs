@@ -804,6 +804,9 @@ pub struct LayoutState {
     pub remembered: HashMap<NodeId, [f32; 2]>,
     pub letters: HashMap<NodeId, u32>,
     pub scroll: Hoist,
+    pub pages: Option<crate::page::Pages>,
+    pub page_count: usize,
+    paging: bool,
 }
 
 #[derive(Default, PartialEq)]
@@ -878,6 +881,19 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn page_repeats(&self) -> Vec<NodeId> {
+        let Some(root) = self.root.filter(|_| self.pages.is_some()) else {
+            return Vec::new();
+        };
+        self.boxes[root]
+            .hoisted
+            .iter()
+            .map(|&b| &self.boxes[b])
+            .filter(|node| node.style.position == TaffyPosition::Fixed)
+            .filter_map(|node| node.element)
+            .collect()
+    }
+
     pub fn cut(&self, id: NodeId) -> u8 {
         if self.cuts.is_empty() {
             return 0;
@@ -3355,6 +3371,9 @@ impl<'a> Layout<'a> {
             Content::Flow if let Some(legend) = self.rendered_legend(b) => {
                 self.compute_fieldset(b, legend, inputs)
             }
+            Content::Flow if self.state.pages.is_some() && self.state.root == Some(b) => {
+                self.compute_pages(b, inputs)
+            }
             Content::Flow if self.is_multicol(b) => self.compute_multicol(b, inputs),
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
@@ -4729,8 +4748,9 @@ impl<'a> Layout<'a> {
                 }
             }
             let hoisted_from = stack.len();
+            let paged = self.state.pages.is_some() && self.state.root == Some(b);
             for &child in node.hoisted.iter().rev() {
-                let placed = if node.columns.is_some() {
+                let placed = if node.columns.is_some() && !paged {
                     frag.map(|frag| frag.with_pin(pin))
                 } else {
                     inner(child)

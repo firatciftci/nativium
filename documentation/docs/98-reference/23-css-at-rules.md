@@ -12,7 +12,7 @@ The core skips any at-rule it doesn't apply, along with everything inside it, so
 
 The core applies these at-rules:
 
-`@-webkit-keyframes`, `@container`, `@font-face`, `@font-feature-values`, `@font-palette-values`, `@keyframes`, `@layer`, `@media`, `@namespace`, `@property`, `@starting-style`, `@supports`
+`@-webkit-keyframes`, `@container`, `@font-face`, `@font-feature-values`, `@font-palette-values`, `@keyframes`, `@layer`, `@media`, `@namespace`, `@page`, `@property`, `@starting-style`, `@supports`
 
 The core skips these at-rules and every rule inside them:
 
@@ -33,13 +33,5 @@ Container queries support these features:
 Container queries don't support these features:
 
 `scrollable`, `scrolled`, `snapped`, `stuck`
-
-## Left out on purpose
-
-These are left out on purpose, because iOS and Android have no equivalent:
-
-| Feature | Why                                                                       | On iOS and Android |
-| ------- | ------------------------------------------------------------------------- | ------------------ |
-| `@page` | Applies only to print. iOS and Android apps have no print or paged media. |                    |
 
 <!-- end generated -->

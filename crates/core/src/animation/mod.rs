@@ -190,6 +190,7 @@ pub struct Engine {
     bases: HashMap<NodeId, Base>,
     touched: Vec<NodeId>,
     pub reduced: bool,
+    pub quiet: bool,
     registry: HashMap<String, String>,
 }
 
@@ -1486,7 +1487,9 @@ impl Engine {
         };
         let mut after = stored.style.clone();
         self.apply(id, &mut after, &stored, parent, false, now);
-        self.update_transitions(id, before.as_ref(), &after, parent_hidden);
+        if !self.quiet {
+            self.update_transitions(id, before.as_ref(), &after, parent_hidden);
+        }
         let mut out = after;
         self.apply(id, &mut out, &stored, parent, true, now);
         if parent_hidden || out.display == Display::None {

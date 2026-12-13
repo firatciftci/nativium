@@ -161,6 +161,7 @@ import {
   navigation,
   navigationGlobals,
 } from "./navigation.ts";
+import { printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
@@ -989,6 +990,7 @@ export function installWindow(): void {
   );
   define("reportError", reportError);
   define("postMessage", postMessage);
+  define("print", print);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -1092,4 +1094,8 @@ export function installWindow(): void {
       }),
     );
   };
+}
+
+function print(): void {
+  printDocument(document);
 }
