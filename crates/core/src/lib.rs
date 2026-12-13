@@ -33,6 +33,7 @@ pub mod ports;
 mod pseudo;
 pub mod reference;
 pub mod resizer;
+mod scroll_markers;
 pub mod select;
 mod selection;
 pub mod shape;
@@ -103,7 +104,7 @@ pub struct Surface {
 }
 
 const CONTAINER_PASSES: usize = 4;
-const RESTYLE_SELF: u8 = 1;
+pub(crate) const RESTYLE_SELF: u8 = 1;
 const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
 const RESTYLE_ANIMATION: u8 = 8;
@@ -472,6 +473,7 @@ pub struct Core {
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
+    scroll_markers: scroll_markers::ScrollMarkers,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
@@ -560,6 +562,7 @@ impl Core {
             exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
+            scroll_markers: scroll_markers::ScrollMarkers::default(),
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
@@ -742,6 +745,58 @@ impl Core {
                 results.push(serde_json::json!(found));
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("scrollPseudo") {
+                let number = |key: &str| {
+                    op.get(key)
+                        .and_then(serde_json::Value::as_f64)
+                        .unwrap_or(f64::NAN) as f32
+                };
+                let node = op
+                    .get("node")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|node| NodeId::try_from(node).ok());
+                results.push(match node {
+                    Some(node) => self.describe_scroll_pseudo(node),
+                    None => self.scroll_pseudo_at(number("x"), number("y")),
+                });
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("scrollFocus") {
+                let node = op
+                    .get("node")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|node| NodeId::try_from(node).ok());
+                let bits = op
+                    .get("bits")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|bits| u32::try_from(bits).ok())
+                    .unwrap_or(0);
+                self.focus_scroll_pseudo(node, bits);
+                results.push(serde_json::Value::Null);
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("scrollPinTarget") {
+                if let Some(target) = op
+                    .get("target")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|target| NodeId::try_from(target).ok())
+                {
+                    self.pin_target(target);
+                }
+                results.push(serde_json::Value::Null);
+                continue;
+            }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("scrollPin") {
+                if let Some(node) = op
+                    .get("node")
+                    .and_then(serde_json::Value::as_u64)
+                    .and_then(|node| NodeId::try_from(node).ok())
+                {
+                    self.pin_marker(node);
+                }
+                results.push(serde_json::Value::Null);
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("skipped") {
                 let skipped = op
                     .get("id")
@@ -894,7 +949,10 @@ impl Core {
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
-            _ => tree::Pseudo::of_tag(tag)?,
+            _ => match tree::Pseudo::of_tag(tag) {
+                Some(pseudo) => pseudo,
+                None => scroll_markers::button_of_tag(self.style(id)?, tag)?,
+            },
         };
         self.tree.pseudo(id, pseudo)
     }
@@ -1447,8 +1505,8 @@ impl Core {
                 }
                 op::SET_STATE => {
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        element.state =
-                            State((element.state.0 & State::ACTIVE) | (args[1] & !State::ACTIVE));
+                        let owned = State::ACTIVE | scroll_markers::TARGETS;
+                        element.state = State((element.state.0 & owned) | (args[1] & !owned));
                         self.focused.retain(|&id| id != args[0]);
                         if element.state.has(State::FOCUS) {
                             self.focused.push(args[0]);
@@ -2165,6 +2223,9 @@ impl Core {
                 } else {
                     self.snap_containers.remove(&id);
                 }
+                if style.scroll_target_group {
+                    self.scroll_markers.target_groups.insert(id);
+                }
                 if let Some(previous) = &self.styles[id]
                     && previous.vars == style.vars
                 {
@@ -2259,6 +2320,7 @@ impl Core {
         let mut anchoring = None;
         for pass in 0..CONTAINER_PASSES {
             self.restyle(pass == 0 && self.styler.dependencies().containers);
+            self.sync_hoist();
             if self.layout.needs_layout() {
                 if anchoring.is_none() {
                     anchoring = Some(self.note_anchors());
@@ -2357,7 +2419,8 @@ impl Core {
             let containers = self.sync_containers();
             let frames = self.sync_frames();
             let relevance = self.sync_relevance();
-            if !self.sync_timelines() && !containers && !frames && !relevance {
+            let states = self.sync_scroll_states();
+            if !self.sync_timelines() && !containers && !frames && !relevance && !states {
                 break;
             }
         }
@@ -4430,9 +4493,14 @@ impl Core {
             self.hits.get_mut().clear();
             self.timing.invalidate();
             self.anchors.remove(&id);
+            self.scroll_markers.pinned.clear();
         }
         let moves = changed
-            && (self.animation.has_timelines() || !self.pins.is_empty() || !self.autos.is_empty());
+            && (self.animation.has_timelines()
+                || !self.pins.is_empty()
+                || !self.autos.is_empty()
+                || self.scroll_markers.hoisted > 0
+                || !self.scroll_markers.target_groups.is_empty());
         if moves {
             self.dirty = true;
         }
@@ -6291,12 +6359,16 @@ impl Core {
 
     pub fn absolute_frame(&mut self, id: NodeId) -> Option<Frame> {
         self.update();
+        self.frame_now(id)
+    }
+
+    pub(crate) fn frame_now(&self, id: NodeId) -> Option<Frame> {
         let fragments = self.fragments(id);
         let Some(first) = fragments.first() else {
             let shape = self.svg_child_frame(id)?;
             let root = self.tree.svg_root(id)?;
             let origin = self.layout_frame(root)?;
-            let page = self.absolute_frame(root)?;
+            let page = self.frame_now(root)?;
             return Some(Frame {
                 x: page.x + shape.x - origin.x,
                 y: page.y + shape.y - origin.y,

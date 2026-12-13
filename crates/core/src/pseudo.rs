@@ -2,9 +2,9 @@ use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
-use crate::select::PseudoElement;
+use crate::select::{ButtonArg, Generated, PseudoElement, Virtual};
 use crate::style::{ChangedVars, ComputedStyle, Display, Profile, TextAlign, WhiteSpace};
-use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, is_pseudo};
+use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, State, is_pseudo};
 use crate::values::Len;
 use crate::{Core, container};
 
@@ -82,6 +82,21 @@ fn labeled(mut style: ComputedStyle, text: &str) -> ComputedStyle {
     Rc::make_mut(&mut style.generated).content =
         Content::Items(vec![Item::Text(Rc::from(text))], None);
     style
+}
+
+pub(crate) fn button_mask(pseudo: Pseudo, style: &ComputedStyle) -> u16 {
+    let logical = match pseudo {
+        Pseudo::ScrollButtonBlockStart => (ButtonArg::BlockStart, 0),
+        Pseudo::ScrollButtonInlineEnd => (ButtonArg::InlineEnd, 1),
+        Pseudo::ScrollButtonBlockEnd => (ButtonArg::BlockEnd, 2),
+        _ => (ButtonArg::InlineStart, 3),
+    };
+    let (arg, mut side) = logical;
+    if style.rtl && side % 2 == 1 {
+        side = 4 - side;
+    }
+    let physical = crate::layout::writing::Mode::of(style).side(side);
+    ButtonArg::All.bit() | arg.bit() | ButtonArg::ALL[1 + physical].bit()
 }
 
 fn wants_box(style: &ComputedStyle) -> bool {
@@ -302,6 +317,9 @@ impl Core {
         {
             return None;
         }
+        if pseudo.is_hoisted() {
+            return self.scroll_pseudo_style(id, pseudo, rem, initial);
+        }
         let element = self.tree.element(id)?;
         if let Some(widget) = crate::parts::Widget::of(element) {
             return self.widget_pseudo(id, widget, pseudo, initial);
@@ -350,7 +368,7 @@ impl Core {
             return None;
         }
         let is_listed = is_marker && style.generated.list_style_type != ListStyle::None;
-        if !is_listed && !self.styler.may_generate(&self.tree, id, pseudo) {
+        if !is_listed && !self.styler.may_generate(&self.tree, id, pseudo, None) {
             return None;
         }
         let lookup = container::Lookup {
@@ -386,6 +404,62 @@ impl Core {
             Content::Items(..) => true,
         };
         shown.then_some(marker)
+    }
+
+    fn scroll_pseudo_style(
+        &self,
+        id: NodeId,
+        pseudo: Pseudo,
+        rem: f32,
+        initial: &ComputedStyle,
+    ) -> Option<ComputedStyle> {
+        let style = self.styles[id].as_ref()?;
+        let element = self.tree.element(id)?;
+        if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
+            return None;
+        }
+        let kind = match pseudo {
+            Pseudo::ScrollMarkerGroup => Generated::Group,
+            Pseudo::ScrollMarker => Generated::Marker,
+            _ => Generated::Button(button_mask(pseudo, style)),
+        };
+        let state = self
+            .tree
+            .pseudo(id, pseudo)
+            .and_then(|node| self.tree.element(node))
+            .map_or_else(State::default, |element| element.state);
+        let virt = Virtual { kind, state };
+        let is_group = pseudo == Pseudo::ScrollMarkerGroup;
+        if is_group {
+            if style.scroll_marker_group.is_none() || !self.is_scroll_container(id) {
+                return None;
+            }
+        } else if !self.styler.may_generate(&self.tree, id, pseudo, Some(virt)) {
+            return None;
+        }
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            rlh: self.rlh,
+            viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let mut resolved = self.styler.compute_virtual(
+            &lookup,
+            id,
+            PseudoElement::of(pseudo),
+            virt,
+            style,
+            initial,
+            &self.env,
+        )?;
+        if is_group {
+            return (resolved.display != Display::None).then_some(resolved);
+        }
+        resolve_attributes(&mut resolved, element);
+        wants_box(&resolved).then_some(resolved)
     }
 
     fn backdrop_style(
@@ -461,7 +535,7 @@ impl Core {
                 initial,
                 crate::capability::label(element, &style.language),
             )),
-            Pseudo::Marker | Pseudo::Backdrop => None,
+            _ => None,
         }
     }
 
@@ -526,12 +600,11 @@ impl Core {
                 }
                 Some(value)
             }
-            (LabeledInput::File, Pseudo::Marker)
-            | (_, Pseudo::Marker | Pseudo::After | Pseudo::Backdrop) => None,
             (_, Pseudo::Before) => Some(labeled(
                 ComputedStyle::inheriting(style, initial),
                 element.button_label(),
             )),
+            _ => None,
         }
     }
 
@@ -568,6 +641,9 @@ impl Core {
         match (existing, wanted) {
             (None, None) => {}
             (Some(node), None) => {
+                if pseudo.is_hoisted() {
+                    self.hoisted_changed(false);
+                }
                 self.a11y.detach(&self.tree, node);
                 self.layout.forget(self.subtree(node));
                 self.tree.destroy(node);
@@ -579,7 +655,13 @@ impl Core {
                 let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
                 self.styles.ensure(&self.tree, None);
                 self.restyle.ensure(&self.tree, 0);
-                let initial = texts(&style, &mut Counters::default());
+                let initial = if pseudo == Pseudo::ScrollMarkerGroup
+                    || pseudo.is_button() && !matches!(style.generated.content, Content::Items(..))
+                {
+                    Vec::new()
+                } else {
+                    texts(&style, &mut Counters::default())
+                };
                 if is_ordered(pseudo, &style) {
                     self.ordered.insert(id);
                     self.numbering = true;
@@ -628,11 +710,14 @@ impl Core {
                 Some(marker) => self.tree.node(marker).next,
                 None => self.tree.node(id).first_child,
             },
-            Pseudo::After => None,
             Pseudo::Backdrop => self.tree.node(id).first_child,
+            _ => None,
         };
         self.tree.insert_flat(id, node, anchor);
         self.layout.restructure();
+        if pseudo.is_hoisted() {
+            self.hoisted_changed(true);
+        }
         self.pseudo_changed(node);
         self.pseudo_changed(id);
         node

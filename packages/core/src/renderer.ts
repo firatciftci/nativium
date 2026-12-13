@@ -1885,7 +1885,14 @@ const focus: {
   isEdited: boolean;
   isPointer: boolean;
   isRemoving: boolean;
-} = { element: null, isEdited: false, isPointer: false, isRemoving: false };
+  pseudo: number | null;
+} = {
+  element: null,
+  isEdited: false,
+  isPointer: false,
+  isRemoving: false,
+  pseudo: null,
+};
 
 const BODY_ID = 1;
 
@@ -3101,40 +3108,7 @@ export class SNElement extends SNNode {
       typeof options === "boolean"
         ? { block: options ? "start" : "end" }
         : options;
-    const margin = SIDES.map((side) =>
-      lengthOf(computedOf(this, `scroll-margin-${side}`), 0),
-    );
-    for (const [scroller, port] of scrollports(this)) {
-      const box = this.getBoundingClientRect();
-      const target = rectFrom(
-        box.left - (margin[3] ?? 0),
-        box.top - (margin[0] ?? 0),
-        box.right + (margin[1] ?? 0),
-        box.bottom + (margin[2] ?? 0),
-      );
-      const padding = SIDES.map((side, index) =>
-        lengthOf(
-          computedOf(scroller, `scroll-padding-${side}`),
-          index % 2 === 0 ? port.height : port.width,
-        ),
-      );
-      const dx = alignment(
-        target.left,
-        target.right,
-        port.left + (padding[3] ?? 0),
-        port.right - (padding[1] ?? 0),
-        inline,
-      );
-      const dy = alignment(
-        target.top,
-        target.bottom,
-        port.top + (padding[0] ?? 0),
-        port.bottom - (padding[2] ?? 0),
-        block,
-      );
-      if (dx !== 0 || dy !== 0)
-        scroller.scrollTo(scroller.scrollLeft + dx, scroller.scrollTop + dy);
-    }
+    revealIn(this, block, inline, null);
   }
 
   focus({ preventScroll = false }: { preventScroll?: boolean } = {}): void {
@@ -6019,8 +5993,10 @@ export function scrollToFragment(
 ): void {
   askCore({ op: "snapTarget", target: slots(target)?.nodeId ?? null });
   frames.lag = frames.isInside ? 0 : 1;
-  if (target != null) target.scrollIntoView();
-  else if (isTop) html.scrollTo(0, 0);
+  if (target != null) {
+    target.scrollIntoView();
+    askCore({ op: "scrollPinTarget", target: slots(target).nodeId });
+  } else if (isTop) html.scrollTo(0, 0);
   frames.lag = 0;
 }
 
@@ -6074,6 +6050,185 @@ export function scrollports(
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
   out.push([html, rectFrom(0, 0, width, height)]);
   return out;
+}
+
+function revealIn(
+  element: SNElement,
+  block: ScrollAlignment,
+  inline: ScrollAlignment,
+  limit: SNElement | null,
+): void {
+  const margin = SIDES.map((side) =>
+    lengthOf(computedOf(element, `scroll-margin-${side}`), 0),
+  );
+  for (const [scroller, port] of scrollports(element)) {
+    const box = element.getBoundingClientRect();
+    const target = rectFrom(
+      box.left - (margin[3] ?? 0),
+      box.top - (margin[0] ?? 0),
+      box.right + (margin[1] ?? 0),
+      box.bottom + (margin[2] ?? 0),
+    );
+    const padding = SIDES.map((side, index) =>
+      lengthOf(
+        computedOf(scroller, `scroll-padding-${side}`),
+        index % 2 === 0 ? port.height : port.width,
+      ),
+    );
+    const dx = alignment(
+      target.left,
+      target.right,
+      port.left + (padding[3] ?? 0),
+      port.right - (padding[1] ?? 0),
+      inline,
+    );
+    const dy = alignment(
+      target.top,
+      target.bottom,
+      port.top + (padding[0] ?? 0),
+      port.bottom - (padding[2] ?? 0),
+      block,
+    );
+    if (dx !== 0 || dy !== 0)
+      scroller.scrollTo(scroller.scrollLeft + dx, scroller.scrollTop + dy);
+    if (scroller === limit) return;
+  }
+}
+
+type ScrollPseudoHit =
+  | {
+      kind: "button";
+      owner: number;
+      node: number;
+      side: number | null;
+      disabled: boolean;
+    }
+  | {
+      kind: "marker";
+      owner: number;
+      node: number;
+      scroller: number;
+      tabs: boolean;
+      markers: Array<number>;
+      selected: number | null;
+    };
+
+const PAGE_FRACTION = 0.875;
+const SIDE_STEPS: Array<[number, number]> = [
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+];
+
+function scrollPseudoAt(point: Point): ScrollPseudoHit | null {
+  return askCore({
+    op: "scrollPseudo",
+    x: point.x,
+    y: point.y,
+  }) as ScrollPseudoHit | null;
+}
+
+function scrollPseudoOf(node: number): ScrollPseudoHit | null {
+  return askCore({ op: "scrollPseudo", node }) as ScrollPseudoHit | null;
+}
+
+function scrollPseudoHolder(hit: ScrollPseudoHit): SNElement | null {
+  return elementById(hit.kind === "marker" ? hit.scroller : hit.owner) ?? null;
+}
+
+function setPseudoFocus(node: number | null): void {
+  focus.pseudo = node;
+  askCore({ op: "scrollFocus", node, bits: node == null ? 0 : focusBits() });
+}
+
+function focusScrollPseudo(
+  holder: SNElement,
+  node: number,
+  isKeyboard: boolean,
+): void {
+  if (focus.element !== holder) focusElement(holder, false, isKeyboard, true);
+  if (focus.element !== holder) return;
+  if (isKeyboard) focus.isPointer = false;
+  setFocusState(holder, 0);
+  setPseudoFocus(node);
+}
+
+const ARROW_SIDES: Record<string, number> = {
+  ArrowUp: 0,
+  ArrowRight: 1,
+  ArrowDown: 2,
+  ArrowLeft: 3,
+};
+
+function isForwardSide(holder: SNElement, side: number): boolean {
+  const mode = computedOf(holder, "writing-mode");
+  const isRtl = computedOf(holder, "direction") === "rtl";
+  if (mode === "horizontal-tb") {
+    if (side === 0 || side === 2) return side === 2;
+    return (side === 1) !== isRtl;
+  }
+  if (side === 1 || side === 3)
+    return (side === 1) === (mode === "vertical-lr" || mode === "sideways-lr");
+  return (side === 2) !== (isRtl !== (mode === "sideways-lr"));
+}
+
+function didScrollPseudoKey(key: string): boolean {
+  const hit = focus.pseudo == null ? null : scrollPseudoOf(focus.pseudo);
+  if (hit == null) return false;
+  if (key === "Enter" || key === " ") {
+    activateScrollPseudo(hit, true);
+    return true;
+  }
+  const side = ARROW_SIDES[key];
+  if (side == null || hit.kind !== "marker") return false;
+  const holder = scrollPseudoHolder(hit);
+  const { markers, selected } = hit;
+  const at = selected == null ? -1 : markers.indexOf(selected);
+  if (holder == null || at === -1) return true;
+  const step = isForwardSide(holder, side) ? 1 : markers.length - 1;
+  const next = markers[(at + step) % markers.length];
+  const target = next == null ? null : scrollPseudoOf(next);
+  if (target != null) activateScrollPseudo(target, true);
+  return true;
+}
+
+function snapAlignment(value: string | undefined): ScrollAlignment {
+  return value === "center" || value === "end" ? value : "start";
+}
+
+function activateScrollPseudo(hit: ScrollPseudoHit, isKeyboard: boolean): void {
+  const owner = elementById(hit.owner);
+  const holder = scrollPseudoHolder(hit);
+  if (owner == null || holder == null) return;
+  if (hit.kind === "button") {
+    if (hit.disabled || hit.side == null) return;
+    const [dx = 0, dy = 0] = SIDE_STEPS[hit.side] ?? [];
+    const [width = 0, height = 0] = clientSize(owner);
+    const step = (length: number): number =>
+      Math.max(Math.trunc(length * PAGE_FRACTION), 1);
+    const { x, y } = slots(owner).scrollPosition;
+    scrollWith(
+      owner,
+      { x: x + dx * step(width), y: y + dy * step(height) },
+      { kind: "page", dx, dy },
+    );
+    focusScrollPseudo(holder, hit.node, isKeyboard);
+    return;
+  }
+  const [block, inline = block] = computedOf(owner, "scroll-snap-align").split(
+    " ",
+    2,
+  );
+  revealIn(
+    owner,
+    snapAlignment(block),
+    snapAlignment(inline),
+    elementById(hit.scroller) ?? null,
+  );
+  askCore({ op: "scrollPin", node: hit.node });
+  if (hit.tabs) focusScrollPseudo(holder, hit.node, isKeyboard);
+  else focusElement(null, false);
 }
 
 function alignment(
@@ -8505,6 +8660,22 @@ export function elementInScope(
   return null;
 }
 
+function focusBits(): number {
+  return FOCUS | (focus.isPointer ? 0 : FOCUS_VISIBLE);
+}
+
+function didLeavePseudoFocus(
+  next: SNElement | null,
+  isKeyboard: boolean,
+): boolean {
+  if (focus.pseudo == null) return false;
+  setPseudoFocus(null);
+  if (next == null || next !== focus.element) return false;
+  if (isKeyboard) focus.isPointer = false;
+  setFocusState(next, focusBits());
+  return true;
+}
+
 function focusElement(
   next: SNElement | null,
   isFromHost: boolean,
@@ -8512,7 +8683,7 @@ function focusElement(
   isForced = false,
 ): void {
   if (next != null && !isForced && !canKeepFocus(next)) return;
-  if (next === focus.element) return;
+  if (didLeavePseudoFocus(next, isKeyboard) || next === focus.element) return;
   navigationHooks.focusChanged?.();
   const previous = focus.element;
   const host = nativeHost();
@@ -9073,7 +9244,15 @@ export function activate(
   }
   if (!isMouseSuppressed)
     fire(target, "mouseup", { ...at, bubbles: true, cancelable: true });
-  return click(target, true, { ...at, pointerId: 1, pointerType: "touch" });
+  const scrollPseudo = point == null ? null : scrollPseudoAt(point);
+  const event = click(target, true, {
+    ...at,
+    pointerId: 1,
+    pointerType: "touch",
+  });
+  if (scrollPseudo != null && event?.defaultPrevented === false)
+    activateScrollPseudo(scrollPseudo, false);
+  return event;
 }
 
 function clickFocusTarget(target: SNElement): SNElement | null {
@@ -10164,24 +10343,51 @@ function isTabStop(element: SNElement): boolean {
   return !IOS_UNTABBABLE.has(keyRole(element) ?? "") && !isRange(element);
 }
 
+const PSEUDO_BIT = 0x40_00_00_00;
+
+type TabStop = { element: SNElement; pseudo: number | null };
+
+function tabStopOf(id: number): TabStop | null {
+  if ((id & PSEUDO_BIT) !== 0) {
+    const hit = profile() === "ios" ? null : scrollPseudoOf(id);
+    const holder = hit == null ? null : scrollPseudoHolder(hit);
+    return holder == null ? null : { element: holder, pseudo: id };
+  }
+  const element = bridge.element(id);
+  return element != null && isTabStop(element)
+    ? { element, pseudo: null }
+    : null;
+}
+
 function didMoveTabFocus(isBackward: boolean): boolean {
-  const order: Array<SNElement> = [];
+  const order: Array<TabStop> = [];
   const ids = nativeHost()?.focusOrder?.() ?? [];
   for (const id of ids) {
-    const element = bridge.element(id);
-    if (element != null && isTabStop(element)) order.push(element);
+    const stop = tabStopOf(id);
+    if (stop != null) order.push(stop);
   }
   if (order.length === 0) return false;
-  const index = focus.element == null ? -1 : order.indexOf(focus.element);
-  const next =
+  const index =
+    focus.element == null
+      ? -1
+      : order.findIndex(
+          (stop) =>
+            stop.element === focus.element && stop.pseudo === focus.pseudo,
+        );
+  const stop =
     index === -1
       ? order.at(isBackward ? -1 : 0)
       : order[index + (isBackward ? -1 : 1)];
-  if (next == null) {
+  if (stop == null) {
     focusElement(null, false);
     return true;
   }
-  focusElement(next, false, true);
+  if (stop.pseudo != null) {
+    focusScrollPseudo(stop.element, stop.pseudo, true);
+    return true;
+  }
+  const next = stop.element;
+  focusElement(next, false, true, true);
   if (slots(next).tag === "input" && isTextControl(next))
     selectControl(next, 0, next.value.length, "none");
   scrollToFocus(next);
@@ -10576,6 +10782,13 @@ function didKeyDefault(target: SNElement, init: KeyInit): boolean {
     didRequestClose();
     return true;
   }
+  if (
+    focus.pseudo != null &&
+    target === focus.element &&
+    (state & SHORTCUT_BITS) === 0 &&
+    didScrollPseudoKey(key)
+  )
+    return true;
   if (isTextControl(target)) return didControlKey(target, init);
   if (isContentEditable(target)) return didEditingHostKey(init);
   if ((state & SHORTCUT_BITS) !== 0) return false;

@@ -127,6 +127,46 @@ async function quadsOf(nodeId: number): Promise<Array<Array<number>>> {
   }
 }
 
+const BUTTON_MARK = "--oracle-scroll-button";
+
+async function buttonKind(nodeId: number): Promise<string | undefined> {
+  const { computedStyle } = (await cdp.send("CSS.getComputedStyleForNode", {
+    nodeId,
+  })) as { computedStyle: Array<{ name: string; value: string }> };
+  const mark = computedStyle.find((entry) => entry.name === BUTTON_MARK);
+  return mark == null ? undefined : `scroll-button(${mark.value.trim()})`;
+}
+
+function hasButtons(element: DomNode): boolean {
+  return (element.pseudoElements ?? []).some(
+    (node) => node.pseudoType === "scroll-button",
+  );
+}
+
+async function buttonsOf(
+  pseudos: Array<DomNode>,
+): Promise<Map<string, DomNode>> {
+  const buttons = new Map<string, DomNode>();
+  for (const node of pseudos) {
+    if (node.pseudoType !== "scroll-button") continue;
+    const kind = await buttonKind(node.nodeId);
+    if (kind != null) buttons.set(kind, node);
+  }
+  return buttons;
+}
+
+async function markButtons(): Promise<void> {
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  await page.evaluate(
+    `{ const style = document.createElement("style"); style.id = "oracle-scroll-buttons"; style.textContent = ${JSON.stringify(
+      ["block-start", "inline-start", "inline-end", "block-end"]
+        .map((kind) => `*::scroll-button(${kind}) { ${BUTTON_MARK}: ${kind}; }`)
+        .join("\n"),
+    )}; document.head.append(style); }`,
+  );
+}
+
 async function chromiumPseudos(): Promise<Array<Pseudo>> {
   const { root } = (await cdp.send("DOM.getDocument", {
     depth: -1,
@@ -136,10 +176,15 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
   const elements: Array<DomNode> = [];
   if (body != null) elementsUnder(body, elements);
   const out: Array<Pseudo> = [];
+  const isMarked = elements.some((element) => hasButtons(element));
+  if (isMarked) await markButtons();
   for (const [index, element] of elements.entries()) {
     const pseudos = element.pseudoElements ?? [];
+    const buttons = await buttonsOf(pseudos);
     for (const kind of PSEUDOS) {
-      const pseudo = pseudos.find((node) => node.pseudoType === kind);
+      const pseudo = kind.startsWith("scroll-button(")
+        ? buttons.get(kind)
+        : pseudos.find((node) => node.pseudoType === kind);
       if (pseudo == null) continue;
       const rect = bounds(await quadsOf(pseudo.nodeId));
       if (rect == null) continue;
@@ -149,6 +194,9 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
       out.push({ where: `#${index} ::${kind}`, rect, styles });
     }
   }
+  await page.evaluate(
+    `document.getElementById("oracle-scroll-buttons")?.remove()`,
+  );
   return out;
 }
 

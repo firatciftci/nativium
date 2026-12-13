@@ -61,6 +61,14 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > .lines { order: 2; }
 .g > details.marks { order: 3; }
 .g > .lines ~ .cols { order: 4; }
+.g > .scrolled { order: -1; padding: 2px; border: 0; background: none; }
+.carousel { display: flex; width: 100px; height: 24px; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
+.carousel > b { flex: none; width: 70px; height: 24px; margin: 0; }
+.carousel::scroll-marker-group { display: flex; gap: 3px; height: 13px; margin-top: 2px; }
+.carousel > b::scroll-marker { content: ""; width: 9px; height: 9px; border: 2px solid rgb(30 60 200); background: rgb(250 220 220); }
+.carousel > b::scroll-marker:target-current { background: rgb(40 40 40); }
+.carousel::scroll-button(left), .carousel::scroll-button(right) { content: ""; appearance: none; width: 18px; height: 12px; padding: 0; border: 2px solid rgb(30 200 60); background: rgb(40 40 40); }
+.carousel::scroll-button(*):disabled { background: rgb(220 220 220); }
 </style>
 <div class="g">
 <div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
@@ -76,6 +84,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <ul class="probe marks"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li><li></li></ul>
 <details class="probe marks"><summary><i></i></summary></details>
 <details class="probe marks" open><summary><i></i></summary></details>
+<div class="probe scrolled"><div class="carousel"><b></b><b></b><b></b></div></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";

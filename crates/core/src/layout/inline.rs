@@ -2785,6 +2785,7 @@ impl Layout<'_> {
     ) -> Arranged {
         let root = inline.boxes[0].element;
         let style = self.style(root).expect("styled");
+        let vertical = super::writing::Mode::of(style).vertical();
         if let Some(cached) = inline.arranged
             && width >= cached.need - EPSILON
             && width < cached.limit - EPSILON
@@ -2969,10 +2970,15 @@ impl Layout<'_> {
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
             if emit && placed.content && !hidden {
+                let [left, right] = if vertical {
+                    [placed.left, placed.right]
+                } else {
+                    [placed.left.min(0.0), placed.right.max(width)]
+                };
                 inline.lines.push([
-                    origin.0 + placed.left,
+                    origin.0 + left,
                     origin.1 + line_top,
-                    placed.right - placed.left,
+                    right - left,
                     placed.height,
                 ]);
             }
