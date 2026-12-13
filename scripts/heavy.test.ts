@@ -67,7 +67,7 @@ it("names a holder that has kept its budget for over 30 minutes while it waits",
   mkdirSync(holders, { recursive: true });
   const holder = spawn("sleep", ["60"], { stdio: "ignore" });
   const file = path.join(holders, String(holder.pid));
-  writeFileSync(`${file}.protocol`, "3");
+  writeFileSync(`${file}.protocol`, "4");
   writeFileSync(file, "1000");
   const since = new Date(Date.now() - 31 * 60_000);
   utimesSync(file, since, since);
@@ -104,12 +104,58 @@ it("names a holder that has kept its budget for over 30 minutes while it waits",
   }
 }, 30_000);
 
-it("admits jobs in arrival order, so a small job waits behind a large one", async () => {
+it("waits beside a holder whose heavy.ts has no arrival queue and names it", async () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
   const holders = path.join(home, ".cache", "nativium", "heavy");
   mkdirSync(holders, { recursive: true });
   const holder = spawn("sleep", ["60"], { stdio: "ignore" });
   writeFileSync(path.join(holders, `${holder.pid}.protocol`), "3");
+  writeFileSync(path.join(holders, String(holder.pid)), "1000");
+  const waiter = spawn(
+    process.execPath,
+    ["scripts/heavy.ts", "--mem=500", "echo", "ran"],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        HOME: home,
+        SN_HEAVY_LOCK: undefined,
+        SN_HEAVY_MEMORY: "1000",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  try {
+    let text = "";
+    waiter.stderr.on("data", (chunk: Buffer) => {
+      text += chunk.toString("utf8");
+    });
+    let ran = "";
+    waiter.stdout.on("data", (chunk: Buffer) => {
+      ran += chunk.toString("utf8");
+    });
+    const exited = new Promise<number | null>((resolve) => {
+      waiter.on("exit", resolve);
+    });
+    await delay(3000);
+    expect(text).toContain(`heavy: pid ${holder.pid}`);
+    expect(text).toContain("runs a heavy.ts without the arrival queue");
+    expect(ran).toBe("");
+    holder.kill("SIGKILL");
+    expect(await exited).toBe(0);
+    expect(ran.trim()).toBe("ran");
+  } finally {
+    waiter.kill("SIGKILL");
+    holder.kill("SIGKILL");
+  }
+}, 30_000);
+
+it("admits jobs in arrival order, so a small job waits behind a large one", async () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const holders = path.join(home, ".cache", "nativium", "heavy");
+  mkdirSync(holders, { recursive: true });
+  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+  writeFileSync(path.join(holders, `${holder.pid}.protocol`), "4");
   writeFileSync(path.join(holders, String(holder.pid)), "1000");
   const order: Array<string> = [];
   const job = (budget: number, name: string) => {

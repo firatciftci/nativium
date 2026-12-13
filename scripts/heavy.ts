@@ -35,7 +35,8 @@ if (
   );
 }
 
-const PROTOCOL = 3;
+const PROTOCOL = 4;
+const QUEUELESS = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const MINIMUM_LEVEL = 40;
 const STALE_MINUTES = 30;
@@ -169,7 +170,9 @@ function didAdmit(budget: number, ticket: string): boolean {
   try {
     if (!isFirst(ticket)) return false;
     const live = liveHolders();
-    const foreign = live.filter(({ protocol }) => protocol !== PROTOCOL);
+    const foreign = live.filter(
+      ({ protocol }) => protocol !== PROTOCOL && protocol !== QUEUELESS,
+    );
     if (foreign.length > 0) throw foreignError(foreign);
     let held = 0;
     for (const holder of live) held += holder.budget;
@@ -181,6 +184,16 @@ function didAdmit(budget: number, ticket: string): boolean {
     return true;
   } finally {
     rmSync(admission, { recursive: true, force: true });
+  }
+}
+
+function reportQueueless(reported: Set<number>): void {
+  for (const { pid, protocol } of liveHolders()) {
+    if (protocol !== QUEUELESS || reported.has(pid)) continue;
+    reported.add(pid);
+    console.warn(
+      `heavy: pid ${pid}${where(pid)} runs a heavy.ts without the arrival queue, so it takes budget ahead of waiting jobs; merge main into that worktree`,
+    );
   }
 }
 
@@ -207,6 +220,7 @@ async function acquire(budget: number): Promise<string> {
   owned.push(path.join(queue, ticket));
   let isWaiting = false;
   const reported = new Set<number>();
+  const queueless = new Set<number>();
   while (!didAdmit(budget, ticket)) {
     if (!isWaiting) {
       console.warn(
@@ -215,6 +229,7 @@ async function acquire(budget: number): Promise<string> {
       isWaiting = true;
     }
     reportStale(reported);
+    reportQueueless(queueless);
     await delay(2000);
   }
   return path.join(holders, String(process.pid));
