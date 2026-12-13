@@ -1,0 +1,99 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import process from "node:process";
+
+export const WPT_COMMIT = "c154e12b61df783fb65da501f1b414c4a35db3bb";
+export const WPT_ROOT =
+  process.env.SN_WPT ?? path.join(os.homedir(), ".cache/nativium/wpt-src/wpt");
+const STATUSES = ["PASS", "FAIL", "TIMEOUT", "NOTRUN", "PRECONDITION_FAILED"];
+const SKIPPED = new Set(["esm-integration", "idlharness.any.js"]);
+const TIMEOUT = 30_000;
+
+export type WptResult = {
+  status: number | "timeout";
+  tests: Array<[string, number]>;
+};
+
+export function hasWpt(): boolean {
+  return (
+    process.env.SN_WPT != null && existsSync(path.join(WPT_ROOT, "wasm/jsapi"))
+  );
+}
+
+export function wptDifferences(
+  actual: WptResult,
+  expected: WptResult,
+): Array<string> {
+  if (actual.status !== expected.status)
+    return [`harness: ${actual.status}, Chromium ${expected.status}`];
+  const theirs = new Map(expected.tests);
+  const ours = new Map(actual.tests);
+  const differences: Array<string> = [];
+  const names = new Set([...theirs.keys(), ...ours.keys()]);
+  for (const name of names) {
+    const mine = ours.get(name);
+    const chromium = theirs.get(name);
+    if (mine !== chromium)
+      differences.push(
+        `${name}: ${STATUSES[mine ?? -1] ?? "missing"}, Chromium ${STATUSES[chromium ?? -1] ?? "missing"}`,
+      );
+  }
+  return differences;
+}
+
+export function wptCases(): Array<string> {
+  const base = path.join(WPT_ROOT, "wasm/jsapi");
+  const names: Array<string> = [];
+  const walk = (directory: string): void => {
+    const entries = readdirSync(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      if (SKIPPED.has(entry.name)) continue;
+      const full = path.join(directory, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".any.js"))
+        names.push(path.relative(base, full));
+    }
+  };
+  walk(base);
+  return names.toSorted((first, second) => first.localeCompare(second));
+}
+
+export function wptBundle(name: string): string {
+  const file = path.join(WPT_ROOT, "wasm/jsapi", name);
+  const source = readFileSync(file, "utf8");
+  const scripts: Array<string> = [];
+  const metas = source.matchAll(/^\/\/ META: script=(.+)$/gm);
+  for (const [, script = ""] of metas) {
+    const target = script.trim();
+    scripts.push(
+      readFileSync(
+        target.startsWith("/")
+          ? path.join(WPT_ROOT, target)
+          : path.resolve(path.dirname(file), target),
+        "utf8",
+      ),
+    );
+  }
+  const harness = readFileSync(
+    path.join(WPT_ROOT, "resources/testharness.js"),
+    "utf8",
+  );
+  return `(async () => {
+${harness}
+setup({ explicit_done: true, output: false, explicit_timeout: true });
+const finished = new Promise((resolve) => {
+  add_completion_callback((tests, status) => {
+    resolve({ status: status.status, tests: tests.map((test) => [test.name, test.status]) });
+  });
+});
+${scripts.join("\n")}
+${source}
+done();
+if (typeof window !== "undefined") window.dispatchEvent(new Event("load"));
+return Promise.race([
+  finished,
+  new Promise((resolve) => setTimeout(() => resolve({ status: "timeout", tests: [] }), ${TIMEOUT})),
+]);
+})()`;
+}

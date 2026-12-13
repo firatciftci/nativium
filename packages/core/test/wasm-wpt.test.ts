@@ -1,0 +1,38 @@
+import { render } from "@nativium/svelte/headless";
+import vm from "node:vm";
+import { chromium } from "playwright-core";
+import { afterAll, expect, inject, it } from "vitest";
+import type { WptResult } from "./wasm-wpt.ts";
+import Counter from "./fixtures/Counter.svelte";
+import { hasWpt, wptBundle, wptCases, wptDifferences } from "./wasm-wpt.ts";
+
+const cases = hasWpt() ? wptCases() : [];
+const browser = await chromium.connect(inject("chromium"));
+const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+await page.route("http://localhost/", async (route) =>
+  route.fulfill({
+    body: "<!doctype html><html><body></body></html>",
+    contentType: "text/html",
+  }),
+);
+await page.goto("http://localhost/");
+
+afterAll(async () => {
+  await browser.close();
+});
+
+it.skipIf(cases.length === 0).for(cases)(
+  "wPT wasm/jsapi/%s matches Chromium",
+  { timeout: 120_000 },
+  async (name) => {
+    const bundle = wptBundle(name);
+    const expected = await page.evaluate<WptResult>(bundle);
+    const app = render(Counter);
+    try {
+      const actual = (await vm.runInThisContext(bundle)) as WptResult;
+      expect(wptDifferences(actual, expected)).toEqual([]);
+    } finally {
+      await app.destroy();
+    }
+  },
+);
