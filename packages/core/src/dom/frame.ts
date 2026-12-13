@@ -1,5 +1,6 @@
 import type { SNDocument, SNElement, SNNode } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
+import { nativeHost } from "#connection";
 import { mountView } from "#native/view";
 import {
   descendants,
@@ -496,25 +497,63 @@ function detaching(node: SNNode): void {
   for (const owner of owners) syncIndices(owner);
 }
 
+function indexFailure(
+  operation: "defineProperty" | "set" | "deleteProperty",
+  index: number,
+): TypeError {
+  if (operation === "deleteProperty")
+    return new TypeError(
+      `Failed to delete an indexed property [${index}] from 'Window': Index property deleter is not supported.`,
+    );
+  return new TypeError(
+    `Failed to set an indexed property [${index}] on 'Window': ${operation === "set" ? "Indexed" : "Index"} property setter is not supported.`,
+  );
+}
+
+function ownIndices(global: object): void {
+  const native = nativeHost();
+  if (native?.setGlobalIndexHandler == null || indexed.has(global)) return;
+  native.setGlobalIndexHandler(global, (operation, index, shouldThrow) => {
+    if (operation === "deleteProperty" && index >= (indexed.get(global) ?? 0))
+      return true;
+    if (shouldThrow) throw indexFailure(operation, index);
+    return operation !== "deleteProperty";
+  });
+}
+
+function putIndex(global: object, index: number, value: unknown): void {
+  const native = nativeHost();
+  if (native?.setGlobalIndex != null) {
+    native.setGlobalIndex(global, index, value);
+    return;
+  }
+  if (value === undefined) {
+    Reflect.deleteProperty(global, String(index));
+    return;
+  }
+  Object.defineProperty(global, String(index), {
+    value,
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
 function syncIndices(owner: SNDocument): void {
   const global: unknown =
     owner === document ? globalThis : Reflect.get(owner, "defaultView");
   if (typeof global !== "object" || global == null) return;
+  ownIndices(global);
   const order = childFrames(owner);
-  for (const [index, element] of order.entries())
-    Object.defineProperty(global, String(index), {
-      value: frameOf(element).contentWindow,
-      writable: false,
-      enumerable: true,
-      configurable: true,
-    });
   const previous = indexed.get(global) ?? 0;
+  indexed.set(global, order.length);
+  for (const [index, element] of order.entries())
+    putIndex(global, index, frameOf(element).contentWindow);
   const stale = Array.from(
     { length: Math.max(previous - order.length, 0) },
     (_, offset) => order.length + offset,
   );
-  for (const index of stale) Reflect.deleteProperty(global, String(index));
-  indexed.set(global, order.length);
+  for (const index of stale) putIndex(global, index, undefined);
 }
 
 function syncAllIndices(): void {
