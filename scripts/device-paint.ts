@@ -224,7 +224,8 @@ function compare(
   const [bx, by] = origin(b);
   const [marker, ...probes] = wanted;
   const [gotMarker, ...gotProbes] = got;
-  const device = (value: number): number => Math.round(value * dpr) - 2;
+  const device = (value: number): number =>
+    Math.round(Math.round(value * dpr * 64) / 64) - 2;
   const out: Array<string> = [];
   for (const [index, rect] of probes.entries()) {
     const other = gotProbes[index];
@@ -478,6 +479,10 @@ try {
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  writeFileSync(
+    `${saved}-rects.json`,
+    JSON.stringify({ expected: expected.probes, actual: actual.probes }),
+  );
   process.stdout.write(
     `captures in ${saved}-expected.png and ${saved}-actual.png\n`,
   );

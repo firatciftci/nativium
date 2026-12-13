@@ -729,6 +729,88 @@ pub fn angle_math(value: &str) -> Option<f32> {
     })
 }
 
+const MATH_FUNCTIONS: [&str; 21] = [
+    "calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
+    "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+];
+
+fn folded_term(text: &str) -> Option<String> {
+    Some(
+        match whole(text, |input| term(input, &crate::style::NO_UNITS))? {
+            Term::Num(value) if value.is_finite() => format!("{value}"),
+            Term::Angle(degrees) if degrees.is_finite() => format!("{degrees}deg"),
+            Term::Len(len) if len.expr == 0 && len.px == 0.0 && len.pct.is_finite() => {
+                format!("{}%", len.pct)
+            }
+            Term::Len(len) if len.expr == 0 && len.pct == 0.0 && len.px.is_finite() => {
+                format!("{}px", len.px)
+            }
+            _ => return None,
+        },
+    )
+}
+
+pub fn fold_math(value: &str) -> std::borrow::Cow<'_, str> {
+    if !value.contains('(') {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    let bytes = value.as_bytes();
+    let is_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+    let mut out = String::new();
+    let mut last = 0;
+    let mut index = 0;
+    let mut quote = None;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match quote {
+            Some(open) if byte == open => quote = None,
+            Some(_) => {}
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None if byte == b'(' => {
+                let mut start = index;
+                while start > 0 && is_name(bytes[start - 1]) {
+                    start -= 1;
+                }
+                let name = value[start..index].to_ascii_lowercase();
+                if MATH_FUNCTIONS.contains(&name.as_str()) {
+                    let mut depth = 0;
+                    let mut end = None;
+                    for (offset, &inner) in bytes[index..].iter().enumerate() {
+                        match inner {
+                            b'(' => depth += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = Some(index + offset);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let Some(end) = end else {
+                        break;
+                    };
+                    if let Some(folded) = folded_term(&value[start..=end]) {
+                        out.push_str(&value[last..start]);
+                        out.push_str(&folded);
+                        last = end + 1;
+                    }
+                    index = end + 1;
+                    continue;
+                }
+            }
+            None => {}
+        }
+        index += 1;
+    }
+    if last == 0 {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    out.push_str(&value[last..]);
+    std::borrow::Cow::Owned(out)
+}
+
 pub fn number(value: &str, units: &Units) -> Option<f32> {
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(number),
@@ -1265,7 +1347,8 @@ pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
 }
 
 pub fn color(value: &str, current: Rgba, dark: bool) -> Option<ColorValue> {
-    let value = value.trim();
+    let folded = fold_math(value.trim());
+    let value = folded.as_ref();
     if let Some(rgba) = system_color(value, dark) {
         return Some(ColorValue::Rgba(rgba));
     }
