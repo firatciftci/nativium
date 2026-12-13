@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: private promise state in Hermes
+
+- Hermes's `Promise` kept its state in the own properties `_x`, `_y`, `_z`, and `_A`, and the rejection tracker added `_E` and `_F`. Page code could see them, so `Object.keys(Promise.resolve())` returned four keys where Chromium returns none, and spreading a promise copied them. Patch `0026` makes them private fields of the class. The rejection tracker's two fields became one, which means a promise still fits in the five direct property slots of a Hermes object. A promise-heavy benchmark (awaits, a long `then` chain, and `Promise.all`) runs about 3% slower than before.
+- Where the REPL used to print a promise's state from `_y` and `_z`, it now gets that state from a new internal builtin, `promiseState`.
+- The new lit test (`promise-internal-slots.js`) checks the own keys of pending, fulfilled, rejected, awaited, subclass, and tracked promises. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
+
 ### 2026-12-13: hosts apply changes once per JS entry
 
 - A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.
@@ -131,7 +137,6 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A private field of the `Promise` class now marks the objects its constructor creates, subclass instances included. `Promise.resolve`, `Promise.prototype.then`, `await`, and `for await` (over a sync iterator) and `yield` (in an async generator) check it.
 - `Promise.try` returns a promise of the same constructor unchanged, as Chromium does. `Promise.resolve` returns a new promise for every primitive and keeps `-0`.
 - Because the rejection tracker's callbacks are no longer static fields of `Promise`, `Object.keys(Promise)` is empty. test262 no longer skips `staging/sm/Promise/methods-non-enumerable.js` and has 240 failures (242 before). The new lit test (`promise-is-promise.js`) expects V8's output. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
-- A promise still has four enumerable own properties (`_x`, `_y`, `_z`, and `_A`) that Chromium's promises don't have. IsPromise still returns false for a promise from another realm.
 
 ### 2026-12-13: well-known symbols and resizable buffers in Hermes
 
