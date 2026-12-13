@@ -60,7 +60,7 @@ type Item<Element> = {
     label: string;
     variant: "destructive";
   };
-  events: { change: Event };
+  events: { change: Event; select: Event };
 };
 
 export type Elements = {

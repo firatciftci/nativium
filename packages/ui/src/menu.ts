@@ -122,10 +122,12 @@ export class NvMenu extends Base {
   #choose(item: HTMLElement): boolean {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true });
     if (!item.dispatchEvent(event)) return item.hasAttribute("keepopen");
-    return this.#apply(item);
+    return this.#select(item);
   }
 
-  #apply(item: HTMLElement): boolean {
+  #select(item: HTMLElement): boolean {
+    const event = new Event("select", { bubbles: true, cancelable: true });
+    if (!item.dispatchEvent(event)) return true;
     if (item.localName === "nv-menuitemcheckbox") {
       item.toggleAttribute("checked");
       item.dispatchEvent(new Event("change", { bubbles: true }));
@@ -159,7 +161,7 @@ export class NvMenu extends Base {
         ?.show();
       return;
     }
-    if (event.defaultPrevented || this.#native != null || this.#apply(item))
+    if (event.defaultPrevented || this.#native != null || this.#select(item))
       return;
     this.close();
     for (

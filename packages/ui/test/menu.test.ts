@@ -39,6 +39,10 @@ function open(): Headless {
       if (target.localName.startsWith("nv-menuitem"))
         log.push(`click:${target.textContent.trim().split(" ", 1).join("")}`);
     });
+    root?.addEventListener("select", (event) => {
+      const target = event.target as Element;
+      if (target.classList.contains("profile")) event.preventDefault();
+    });
     root?.addEventListener("change", (event) => {
       log.push(`change:${(event.target as Element).textContent.trim()}`);
     });
@@ -79,12 +83,15 @@ it("builds a native menu from its items and runs the one the user picks", () => 
       ],
     },
   ]);
+  app.select("Profile");
+  expect(app.surfaces()).toHaveLength(1);
   app.select("Bold");
   expect(JSON.stringify(app.surfaces()[0]?.items)).toContain(
     '"title":"Bold","checked":true',
   );
   app.select("Large");
   expect(log).toEqual([
+    "click:Profile",
     "click:Bold",
     "change:Bold",
     "click:Large",
