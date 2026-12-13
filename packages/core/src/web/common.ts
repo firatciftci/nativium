@@ -31,6 +31,14 @@ import {
   TextEncoderStream,
 } from "./streams.ts";
 import { installTransfer } from "./transfer.ts";
+import {
+  TrustedHTML,
+  TrustedScript,
+  TrustedScriptURL,
+  TrustedTypePolicy,
+  TrustedTypePolicyFactory,
+  trustedTypes,
+} from "./trusted-types.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
 import {
@@ -84,6 +92,12 @@ defineFrom("streams", [
 define("scheduler", installScheduler(native != null));
 define("Lock", Lock);
 define("LockManager", LockManager);
+define("TrustedHTML", TrustedHTML);
+define("TrustedScript", TrustedScript);
+define("TrustedScriptURL", TrustedScriptURL);
+define("TrustedTypePolicy", TrustedTypePolicy);
+define("TrustedTypePolicyFactory", TrustedTypePolicyFactory);
+define("trustedTypes", trustedTypes);
 define("Scheduler", Scheduler);
 define("TaskController", TaskController);
 define("TaskSignal", TaskSignal);
