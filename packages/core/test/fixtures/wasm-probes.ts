@@ -179,6 +179,18 @@ export const SCENARIOS: Record<string, Entry> = {
           (section) => [...new Uint8Array(section)],
         ),
         missing: WebAssembly.Module.customSections(module, "none").length,
+        replacement: ["a\u{FFFD}b", "a\u{DC01}b", "a\u{1F600}b"].map(
+          (name) =>
+            WebAssembly.Module.customSections(
+              new WebAssembly.Module(
+                new Uint8Array([
+                  0, 97, 115, 109, 1, 0, 0, 0, 0, 8, 5, 97, 239, 191, 189, 98,
+                  1, 2,
+                ]),
+              ),
+              name,
+            ).length,
+        ),
         kinds: WebAssembly.Module.imports(module),
       };
     },
@@ -643,7 +655,33 @@ export const SCENARIOS: Record<string, Entry> = {
       const { instance } = await WebAssembly.instantiateStreaming(
         Promise.resolve(respond(bytes)),
       );
+      const payload = 2 + 256 * 1024;
+      const large = new Uint8Array(bytes.length + 4 + payload);
+      large.set(bytes);
+      large.set(
+        [
+          0,
+          (payload & 127) | 128,
+          ((payload >>> 7) & 127) | 128,
+          payload >>> 14,
+          1,
+          120,
+        ],
+        bytes.length,
+      );
+      const [largeModule, largeResult, truncated] = await Promise.all([
+        WebAssembly.compile(large),
+        WebAssembly.instantiate(large),
+        settle(async () => WebAssembly.compile(large.subarray(0, -1))),
+      ]);
       return {
+        large: [
+          WebAssembly.Module.customSections(largeModule, "x")[0]?.byteLength,
+          (
+            largeResult.instance.exports.add as (a: number, b: number) => number
+          )(4, 5),
+          (truncated as Array<unknown>)[0],
+        ],
         sum: (instance.exports.add as (a: number, b: number) => number)(2, 3),
         lengths: [
           WebAssembly.compileStreaming.length,

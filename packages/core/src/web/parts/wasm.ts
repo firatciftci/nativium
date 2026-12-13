@@ -2,7 +2,7 @@ import { registerHostType } from "#web/host-types";
 import { looksNative } from "#web/idl";
 import { isCrossOriginIsolated } from "#web/isolation";
 import type { Callable } from "./wasm/convert.ts";
-import type { WasmFactory, WasmHost } from "./wasm/host.ts";
+import type { WasmFactory } from "./wasm/host.ts";
 import type { FuncType } from "./wasm/runtime.ts";
 import { copyBytes, headerError } from "./wasm/binary.ts";
 import {
@@ -42,6 +42,7 @@ type Exports = Record<string, unknown>;
 const MAX_PAGES = 65_536;
 const MAX_TABLE = 10_000_000;
 const MAIN_THREAD_LIMIT = 8 * 1024 * 1024;
+const OFF_THREAD = 128 * 1024;
 const UNLIMITED_FLAG =
   "use the flag `--enable-features=WebAssemblyUnlimitedSyncCompilation`.";
 const STREAMING = "Failed to execute 'compile' on 'WebAssembly': ";
@@ -189,19 +190,16 @@ function receiverError(context: string, name: string): TypeError {
 }
 
 const growing = new WeakSet<object>();
+const owners = new WeakMap<object, (length: number) => boolean>();
 
 function growThrough(
-  host: WasmHost,
-  owners: WeakMap<object, number>,
   buffer: object,
+  resize: ((length: number) => boolean) | null,
 ): void {
+  if (resize == null) return;
+  owners.set(buffer, resize);
   const prototype: unknown = Object.getPrototypeOf(buffer);
-  if (
-    host.memoryResize == null ||
-    !isObject(prototype) ||
-    growing.has(prototype)
-  )
-    return;
+  if (!isObject(prototype) || growing.has(prototype)) return;
   growing.add(prototype);
   const isShared =
     Object.prototype.toString.call(buffer) === "[object SharedArrayBuffer]";
@@ -211,12 +209,12 @@ function growThrough(
   const original: unknown = Reflect.get(prototype, name);
   const method = {
     [name](this: object, length: unknown): void {
-      const handle = owners.get(this);
-      if (handle === undefined) {
+      const resize = owners.get(this);
+      if (resize == null) {
         Reflect.apply(original as Callable, this, [length]);
         return;
       }
-      if (host.memoryResize?.(handle, Number(length)) !== true)
+      if (!resize(Number(length)))
         throw new RangeError(`${label}: Invalid length parameter`);
     },
   }[name];
@@ -234,7 +232,6 @@ export function createWebAssembly(
   const RuntimeError = defineError("RuntimeError");
   const runtime = new Runtime(factory, RuntimeError);
   const { host } = runtime;
-  const owners = new WeakMap<object, number>();
   const { internal } = factory;
   const forward = (name: string): Callable | null =>
     internal?.isCaller() === true
@@ -248,6 +245,27 @@ export function createWebAssembly(
     if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
     const description = runtime.json<Description>(host.describe(handle));
     return { handle, description };
+  };
+
+  const compileLater = async (
+    bytes: Uint8Array,
+    context: string,
+  ): Promise<Compiled> => {
+    if (bytes.length < OFF_THREAD || headerError(bytes) != null)
+      return later(() => compile(bytes, context));
+    const job = host.compileStart(bytes);
+    for (;;) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      const handle = host.compilePoll(job);
+      if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
+      if (handle > 0)
+        return {
+          handle,
+          description: runtime.json<Description>(host.describe(handle)),
+        };
+    }
   };
 
   const scratch = <T>(run: (base: number) => T): T => {
@@ -435,8 +453,13 @@ export function createWebAssembly(
         throw new RangeError(`${context}: could not allocate memory`);
       if (memory.#isShared) Object.freeze(resizable);
       else if (memory.#buffer != null) detach(host, memory.#buffer);
-      owners.set(resizable, memory.#handle);
-      growThrough(host, owners, resizable);
+      const handle = memory.#handle;
+      growThrough(
+        resizable,
+        host.memoryResize == null
+          ? null
+          : (length) => host.memoryResize?.(handle, length) === true,
+      );
       memory.#buffer = resizable;
       memory.#isResizable = true;
       return resizable;
@@ -764,8 +787,8 @@ export function createWebAssembly(
     compiled: Compiled,
     importObject: unknown,
     context: string,
+    pairs = link(compiled, importObject, context),
   ): Exports => {
-    const pairs = link(compiled, importObject, context);
     const base = runtime.reserve(pairs.length * 2);
     try {
       for (const [index, [kind, value]] of pairs.entries())
@@ -849,7 +872,9 @@ export function createWebAssembly(
       const { handle } = RawModule.compiled(module, context);
       if (sectionName === undefined)
         throw new TypeError(`${context}: Argument 1 is required`);
-      host.customSections(handle, String(sectionName));
+      const name = String(sectionName);
+      if (/[\uD800-\uDFFF]/u.test(name)) return [];
+      host.customSections(handle, name);
       const text = host.text();
       if (text === "") return [];
       return text.split(",").map((hex) => {
@@ -870,8 +895,9 @@ export function createWebAssembly(
     context: string,
   ): Promise<object> => {
     const compiled = RawModule.compiled(source, context);
+    const pairs = link(compiled, importObject, context);
     const exports = await later(() =>
-      instantiate(compiled, importObject, context),
+      instantiate(compiled, importObject, context, pairs),
     );
     return new RawInstance(CREATE, exports);
   };
@@ -888,7 +914,7 @@ export function createWebAssembly(
       );
     if (importObject !== undefined && !isObject(importObject))
       throw new TypeError(`${context}: Argument 1 must be an object`);
-    const compiled = await later(() => compile(bytes, context));
+    const compiled = await compileLater(bytes, context);
     const module = new RawModule(CREATE, compiled);
     const exports = await later(() =>
       instantiate(compiled, importObject, context),
@@ -950,7 +976,7 @@ export function createWebAssembly(
       if (native != null) return native(source);
       const context = "WebAssembly.compile()";
       const bytes = bufferArgument(source, context);
-      const compiled = await later(() => compile(bytes, context));
+      const compiled = await compileLater(bytes, context);
       return new RawModule(CREATE, compiled);
     },
     validate(source: unknown): boolean {

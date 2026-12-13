@@ -33,6 +33,7 @@
     "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation",
     "schema": "node scripts/schema.ts",
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
+    "wasm:wpt": "pnpm run build:node && node scripts/wasm-wpt.ts",
     "capture-platform": "node scripts/capture-platform.ts",
     "device-paint": "node scripts/device-paint.ts",
     "device-text": "node scripts/device-text.ts",

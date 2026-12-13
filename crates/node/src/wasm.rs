@@ -199,6 +199,16 @@ impl WasmContext {
     }
 
     #[napi]
+    pub fn compile_start(&self, env: Env, bytes: Uint8Array) -> f64 {
+        self.inner(&env).compile_start(&bytes) as f64
+    }
+
+    #[napi]
+    pub fn compile_poll(&self, env: Env, job: f64) -> f64 {
+        self.inner(&env).compile_poll(job as u64) as f64
+    }
+
+    #[napi]
     pub fn describe(&self, env: Env, module: u32) -> bool {
         self.inner(&env).describe(module)
     }

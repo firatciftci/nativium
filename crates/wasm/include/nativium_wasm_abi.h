@@ -16,6 +16,8 @@ uint64_t *sn_wasm_scratch(SnWasmContext *context, size_t *length);
 const uint8_t *sn_wasm_text(SnWasmContext *context, size_t *length);
 bool sn_wasm_validate(SnWasmContext *context, const uint8_t *data, size_t len);
 uint32_t sn_wasm_compile(SnWasmContext *context, const uint8_t *data, size_t len);
+double sn_wasm_compile_start(SnWasmContext *context, const uint8_t *data, size_t len);
+double sn_wasm_compile_poll(SnWasmContext *context, double job);
 bool sn_wasm_describe(SnWasmContext *context, uint32_t module);
 bool sn_wasm_instantiate(SnWasmContext *context, uint32_t module, uint32_t base);
 bool sn_wasm_func_type(SnWasmContext *context, uint32_t func);
