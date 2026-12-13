@@ -29,7 +29,7 @@ type Receiver = (
 ) => void;
 type Proxied = { worker: Worker; local: number };
 type WorkerOptions = { type?: string; name?: string; credentials?: string };
-type StorageHandler = {
+type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
   drop: (worker: Worker) => void;
 };
@@ -40,6 +40,7 @@ export const FAILED = 2;
 export const NETWORK = 3;
 export const STORAGE = 4;
 const DISENTANGLED = 5;
+export const LOCKS = 6;
 
 const TOKEN = Symbol("MessagePort");
 const PROXY_BASE = 0x40_00_00_00;
@@ -55,13 +56,15 @@ const state: {
   host: Host | null;
   runtime: string | null;
   relayed: Host | null;
-  storage: StorageHandler | null;
+  storage: RelayHandler | null;
+  locks: RelayHandler | null;
   nextProxy: number;
 } = {
   host: null,
   runtime: null,
   relayed: null,
   storage: null,
+  locks: null,
   nextProxy: PROXY_BASE,
 };
 
@@ -70,8 +73,12 @@ const collected = new FinalizationRegistry<number>((id) => {
   state.host?.portClose?.(id);
 });
 
-export function serveStorage(handler: StorageHandler): void {
+export function serveStorage(handler: RelayHandler): void {
   state.storage = handler;
+}
+
+export function serveLocks(handler: RelayHandler): void {
+  state.locks = handler;
 }
 
 function host(): Host {
@@ -462,6 +469,8 @@ function receiveFromWorker(
     forward(worker, opened.data as Array<unknown>);
   } else if (kind === STORAGE && Array.isArray(opened?.data)) {
     state.storage?.receive(worker, opened.data as Array<unknown>);
+  } else if (kind === LOCKS && Array.isArray(opened?.data)) {
+    state.locks?.receive(worker, opened.data as Array<unknown>);
   } else if (kind === FAILED) {
     dispatch(worker, new Event("error", { cancelable: true }));
   } else if (kind === ERROR) {
@@ -481,6 +490,11 @@ function receiveFromWorker(
 export function workerStorage(worker: Worker, message: Array<unknown>): void {
   const { port } = workers.slot(worker);
   if (port != null) post(port, STORAGE, message, "");
+}
+
+export function workerLocks(worker: Worker, message: Array<unknown>): void {
+  const { port } = workers.slot(worker);
+  if (port != null) post(port, LOCKS, message, "");
 }
 
 function workerNetwork(worker: Worker, event: Array<unknown>): void {
@@ -551,6 +565,7 @@ export class Worker extends EventTarget {
     const native = host();
     native.workerTerminate?.(slot.id);
     state.storage?.drop(this);
+    state.locks?.drop(this);
     receivers.delete(slot.port);
     native.portClose?.(slot.port);
     slot.port = null;

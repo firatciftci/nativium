@@ -12,11 +12,13 @@ import {
 } from "./events.ts";
 import { FileReaderSync } from "./file-reader.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
+import { connectLocks, deliverLocks, lockManager } from "./locks.ts";
 import {
   deliver,
   ERROR,
   FAILED,
   listen,
+  LOCKS,
   logError,
   MESSAGE,
   NETWORK,
@@ -230,6 +232,7 @@ const workerNavigatorFields = Object.entries({
   languages,
   onLine: true,
   hardwareConcurrency: native.hardwareConcurrency ?? 1,
+  locks: lockManager,
   ...(identity?.hints != null && {
     userAgentData: navigatorUAData(identity.hints),
   }),
@@ -309,8 +312,17 @@ setRuntimeURL(settings.runtime);
 if (URL.canParse("script-parser.js", settings.runtime))
   setParserURL(new URL("script-parser.js", settings.runtime).href);
 native.uncaught = reportError;
+connectLocks((message) => {
+  post(settings.port, LOCKS, message, "");
+});
 listen(settings.port, (kind, data, ports) => {
   if (state.isClosing) return;
+  if (kind === LOCKS) {
+    const opened = open(data, ports);
+    if (Array.isArray(opened?.data))
+      deliverLocks(opened.data as Array<unknown>);
+    return;
+  }
   if (kind === NETWORK || kind === STORAGE) {
     const opened = open(data, ports);
     if (!Array.isArray(opened?.data)) return;

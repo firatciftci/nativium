@@ -20,6 +20,7 @@ import { createFetch, Headers, Request, Response } from "./fetch.ts";
 import { FileReader } from "./file-reader.ts";
 import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
+import { Lock, LockManager } from "./locks.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
 import { installPerformance } from "./performance.ts";
 import { installScheduler, Scheduler } from "./scheduling.ts";
@@ -81,6 +82,8 @@ defineFrom("streams", [
   "CountQueuingStrategy",
 ]);
 define("scheduler", installScheduler(native != null));
+define("Lock", Lock);
+define("LockManager", LockManager);
 define("Scheduler", Scheduler);
 define("TaskController", TaskController);
 define("TaskSignal", TaskSignal);

@@ -112,6 +112,7 @@ import {
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
+import { lockManager } from "#web/locks";
 import {
   installMediaSession,
   mediaSessionInterfaces,
@@ -1258,6 +1259,7 @@ export function installWindow(): void {
     cookieEnabled: true,
     maxTouchPoints: 5,
     hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+    locks: lockManager,
     webdriver: false,
     userActivation,
     ...installSharing(() => location.href),

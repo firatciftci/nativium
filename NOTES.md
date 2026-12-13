@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Web Locks
+
+- `navigator.locks`, `Lock`, and `LockManager` work in windows, frames, and workers, with the app's main thread holding the lock table for every runtime. Workers send their requests to that thread over the worker's port with a new `LOCKS` message kind, and a nested worker's messages go through its parent. Each runtime has a client ID from `crypto.randomUUID()`, which `query()` reports. When a worker terminates, its locks and requests are dropped.
+- Because grants run the callback in a microtask, `request()` never calls it synchronously, as in Chromium. Request validation, its error messages, `steal`, `ifAvailable`, `signal`, shared locks, and `query()` follow Chromium. A headless differential and probes on sn-shared and sn-android confirm that, including a lock held by the window and requested from a worker.
+
 ### 2026-12-13: each frame realm loads its own runtime script
 
 - On Hermes, every core-rendered frame realm now loads `/__nativium/realm-runtime.js`, which the Vite plugin serves in development and emits, compiled to bytecode, in release builds. The script installs the frame's own `Intl` polyfills, the locale methods, and `ArrayBuffer.prototype.transfer`, along with the core-js modules the app's realm uses: `Array.fromAsync`, `Array.prototype.toSorted`, and the `TypedArray` `toReversed`, `toSorted`, and `with` methods. A frame's `Intl` is no longer the app's object, as in Chromium, and the frame's built-ins match the app's. The Known differences sentence about shared `Intl` is gone.
