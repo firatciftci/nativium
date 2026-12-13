@@ -446,6 +446,8 @@ pub struct Core {
     font_due: Option<f64>,
     dirty: bool,
     timelines_moved: bool,
+    pins_scrolled: bool,
+    pub(crate) trees_built: std::cell::Cell<u32>,
     pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     pins_stale: bool,
     synced: Synced,
@@ -537,6 +539,8 @@ impl Core {
             font_due: None,
             dirty: true,
             timelines_moved: false,
+            pins_scrolled: false,
+            trees_built: std::cell::Cell::default(),
             pins: rustc_hash::FxHashMap::default(),
             pins_stale: true,
             synced: Synced::default(),
@@ -2357,8 +2361,12 @@ impl Core {
             self.update_font_gates();
         }
         if !self.dirty {
+            if std::mem::take(&mut self.pins_scrolled) {
+                self.sync_pins();
+            }
             return;
         }
+        self.pins_scrolled = false;
         self.sync_timelines();
         let mut anchoring = None;
         for pass in 0..CONTAINER_PASSES {
@@ -2512,10 +2520,7 @@ impl Core {
         self.sync_filters();
         let painted = self.sync_masks();
         self.ids_changed = false;
-        let resplit = !self.split || std::mem::take(&mut self.restructure);
-        if resplit {
-            self.resplit();
-        }
+        let rebuilt = (!self.split || std::mem::take(&mut self.restructure)) && self.resplit();
         if self.changes.layout && self.changes.styles.len() > self.render.len() + 64 {
             self.changes.styles.clear();
         }
@@ -2527,7 +2532,7 @@ impl Core {
         self.tree.recycle();
         self.hits.get_mut().clear();
         self.trees.get_mut().clear();
-        if let Some(tree) = painted.filter(|_| !resplit) {
+        if let Some(tree) = painted.filter(|_| !rebuilt) {
             self.trees.get_mut().insert((0, self.render.len()), tree);
         }
         self.dirty = false;
@@ -2942,7 +2947,8 @@ impl Core {
         members
     }
 
-    fn resplit(&mut self) {
+    fn resplit(&mut self) -> bool {
+        let was_split = self.split;
         let previous = self.unsplit();
         if self
             .drawings
@@ -2952,7 +2958,7 @@ impl Core {
             if !previous.is_empty() {
                 self.changes.layout = true;
             }
-            return;
+            return was_split;
         }
         let mut members = rustc_hash::FxHashMap::default();
         let main = self.split_nodes(&self.render[..self.main_len], &mut members);
@@ -2970,6 +2976,7 @@ impl Core {
         self.members = members;
         self.split = true;
         self.rebuild_render(main);
+        true
     }
 
     fn split_nodes(
@@ -4597,15 +4604,15 @@ impl Core {
             self.anchors.remove(&id);
             self.scroll_markers.pinned.clear();
         }
-        let moves = changed
+        let restyles = changed
             && (self.animation.has_timelines()
-                || !self.pins.is_empty()
                 || !self.autos.is_empty()
                 || self.scroll_markers.hoisted > 0
                 || !self.scroll_markers.target_groups.is_empty());
-        if moves {
-            self.dirty = true;
-        }
+        let pins = changed && !self.pins.is_empty();
+        self.dirty |= restyles;
+        self.pins_scrolled |= pins;
+        let moves = restyles || pins;
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
         } else {
@@ -6802,6 +6809,7 @@ impl Core {
     pub fn take_stats(&mut self) -> layout::Stats {
         let mut stats = self.layout.take_stats();
         stats.accessible += std::mem::take(&mut self.a11y.placed);
+        stats.painted += self.trees_built.take();
         stats
     }
 

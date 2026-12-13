@@ -686,6 +686,7 @@ pub struct Stats {
     pub placed: u32,
     pub full: u32,
     pub accessible: u32,
+    pub painted: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
