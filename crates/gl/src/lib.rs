@@ -107,8 +107,22 @@ struct Context {
     buffers: Buffers,
     surface: *mut c_void,
     window: *mut c_void,
+    #[cfg(target_os = "ios")]
+    ring: nativium_layer::Ring<Pbuffer>,
     syncs: HashMap<u32, *const c_void>,
     next_sync: u32,
+}
+
+#[cfg(target_os = "ios")]
+struct Pbuffer(*mut c_void);
+
+#[cfg(target_os = "ios")]
+impl Drop for Pbuffer {
+    fn drop(&mut self) {
+        if let Some(shared) = shared() {
+            unsafe { shared.egl.destroy_surface(self.0) };
+        }
+    }
 }
 
 thread_local! {
@@ -232,6 +246,8 @@ pub fn create(version: u32, flags: u32, width: i32, height: i32) -> u32 {
         buffers: Buffers::default(),
         surface: core::ptr::null_mut(),
         window: core::ptr::null_mut(),
+        #[cfg(target_os = "ios")]
+        ring: nativium_layer::Ring::default(),
         syncs: HashMap::new(),
         next_sync: 0,
     };
@@ -790,12 +806,13 @@ fn buffers_of(id: u32) -> Option<(u32, u32, i32, i32, u32, u32)> {
     })
 }
 
-fn blit(api: &Api, version: u32, width: i32, height: i32, mask: u32) {
+fn blit(api: &Api, version: u32, width: i32, height: i32, mask: u32, is_flipped: bool) {
+    let (bottom, top) = if is_flipped { (height, 0) } else { (0, height) };
     unsafe {
         if version >= 2 {
-            (api.blit_framebuffer)(0, 0, width, height, 0, 0, width, height, mask, NEAREST);
+            (api.blit_framebuffer)(0, 0, width, height, 0, bottom, width, top, mask, NEAREST);
         } else {
-            (api.blit_framebuffer_angle)(0, 0, width, height, 0, 0, width, height, mask, NEAREST);
+            (api.blit_framebuffer_angle)(0, 0, width, height, 0, bottom, width, top, mask, NEAREST);
         }
     }
 }
@@ -811,7 +828,7 @@ pub fn resolve(id: u32) -> u32 {
                 (api.bind_framebuffer)(READ_FRAMEBUFFER, multisample);
                 (api.bind_framebuffer)(DRAW_FRAMEBUFFER, framebuffer);
             }
-            blit(api, version, width, height, COLOR_BUFFER_BIT);
+            blit(api, version, width, height, COLOR_BUFFER_BIT, false);
             restore(api, version, &saved);
         });
     }
@@ -965,23 +982,26 @@ pub fn get_buffer_sub_data(id: u32, target: u32, offset: isize, out: &mut [u8]) 
 }
 
 unsafe fn detach(shared: &Shared, id: u32, context: &mut Context) {
-    if context.surface.is_null() {
-        return;
+    #[cfg(target_os = "ios")]
+    {
+        context.ring = nativium_layer::Ring::default();
     }
-    unsafe {
-        if CURRENT.get() == id {
-            shared
-                .egl
-                .make_current(core::ptr::null_mut(), context.handle);
+    if !context.surface.is_null() {
+        unsafe {
+            if CURRENT.get() == id {
+                shared
+                    .egl
+                    .make_current(core::ptr::null_mut(), context.handle);
+            }
+            shared.egl.destroy_surface(context.surface);
         }
-        shared.egl.destroy_surface(context.surface);
     }
     context.surface = core::ptr::null_mut();
     context.window = core::ptr::null_mut();
 }
 
 /// # Safety
-/// `window` must be null or a native window the platform EGL accepts, and stay
+/// `window` must be null or a `CALayer` (iOS) or native window (Android), and stay
 /// alive until it is replaced or removed for `canvas`.
 pub unsafe fn set_window(canvas: u32, window: *mut c_void) {
     let old = WINDOWS.with_borrow_mut(|windows| {
@@ -1017,15 +1037,16 @@ fn attach(shared: &Shared, id: u32, window: *mut c_void) -> bool {
         let Some(context) = contexts.get_mut(&id) else {
             return false;
         };
-        if context.window == window && !context.surface.is_null() {
+        if context.window == window && (cfg!(target_os = "ios") || !context.surface.is_null()) {
             return true;
         }
-        unsafe {
-            detach(shared, id, context);
-            context.surface = shared.egl.create_window_surface(window);
-        }
-        if context.surface.is_null() {
-            return false;
+        unsafe { detach(shared, id, context) };
+        #[cfg(not(target_os = "ios"))]
+        {
+            context.surface = unsafe { shared.egl.create_window_surface(window) };
+            if context.surface.is_null() {
+                return false;
+            }
         }
         context.window = window;
         true
@@ -1042,28 +1063,56 @@ pub fn present(id: u32, canvas: u32) -> bool {
         return false;
     };
     let resolved = resolve(id);
-    let presented = CONTEXTS.with_borrow(|contexts| {
-        let Some(context) = contexts.get(&id) else {
+    let presented = CONTEXTS.with_borrow_mut(|contexts| {
+        let Some(context) = contexts.get_mut(&id) else {
             return false;
         };
         if !make_current(id, context, shared) {
             return false;
         }
+        let handle = context.handle;
+        #[cfg(target_os = "ios")]
+        let Some(slot) = context.ring.next(width as u32, height as u32, |surface| {
+            let pbuffer = unsafe {
+                shared
+                    .egl
+                    .create_iosurface_pbuffer(surface.as_ptr(), width as u32, height as u32)
+            };
+            (!pbuffer.is_null()).then_some(Pbuffer(pbuffer))
+        }) else {
+            return false;
+        };
+        #[cfg(target_os = "ios")]
+        let target = slot.value.0;
+        #[cfg(not(target_os = "ios"))]
+        let target = context.surface;
         unsafe {
-            if !shared.egl.make_current(context.surface, context.handle) {
+            if !shared.egl.make_current(target, handle) {
                 return false;
             }
             let api = &shared.api;
             let saved = save(api, version);
             (api.bind_framebuffer)(READ_FRAMEBUFFER, resolved);
             (api.bind_framebuffer)(DRAW_FRAMEBUFFER, 0);
-            blit(api, version, width, height, COLOR_BUFFER_BIT);
+            blit(
+                api,
+                version,
+                width,
+                height,
+                COLOR_BUFFER_BIT,
+                cfg!(target_os = "ios"),
+            );
             restore(api, version, &saved);
-            let swapped = shared.egl.swap(context.surface);
-            shared
-                .egl
-                .make_current(core::ptr::null_mut(), context.handle);
-            swapped
+            #[cfg(target_os = "ios")]
+            let shown = {
+                shared.egl.wait_until_scheduled();
+                nativium_layer::show(window, &slot.surface);
+                true
+            };
+            #[cfg(not(target_os = "ios"))]
+            let shown = shared.egl.swap(target);
+            shared.egl.make_current(core::ptr::null_mut(), handle);
+            shown
         }
     });
     if presented && flags & PRESERVE == 0 {
