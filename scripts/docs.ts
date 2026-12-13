@@ -147,6 +147,7 @@ function excluded(area: Area, prefix: RegExp | string = ""): Array<string> {
   const rows = new Map<string, Array<string>>();
   const scope = Object.entries(readScope(area));
   for (const [id, entry] of scope) {
+    if (entry.class === "BEYOND") continue;
     if (typeof prefix === "string" ? !id.startsWith(prefix) : !prefix.test(id))
       continue;
     const key = `${cell(entry.reason)} | ${cell(entry.fallback ?? "")}`;

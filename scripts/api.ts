@@ -294,6 +294,14 @@ function shape(node: ts.Node, name: string, isTypeOnly: boolean): ts.Node {
     );
   if (ts.isClassDeclaration(node))
     return isTypeOnly ? interfaceShape(node, name) : classShape(node, name);
+  if (ts.isVariableDeclaration(node) && node.type != null)
+    return ts.factory.createVariableStatement(
+      EXPORT,
+      ts.factory.createVariableDeclarationList(
+        [ts.factory.createVariableDeclaration(name, undefined, node.type)],
+        ts.NodeFlags.Const,
+      ),
+    );
   throw new Error(`${name} is exported as an unsupported kind of declaration`);
 }
 
@@ -516,7 +524,9 @@ export async function apiSections(): Promise<Record<string, string>> {
         base == null || inherited.get(name) !== signature,
     );
     const values = exports
-      .filter(({ signature }) => /^export (?:function|class) /.test(signature))
+      .filter(({ signature }) =>
+        /^export (?:function|class|const) /.test(signature),
+      )
       .map(({ name }) => name);
     sections[entry.key] = await formatted(
       `\`\`\`ts\nimport { ${values.join(", ")} } from "${entry.specifier}";\n\`\`\`\n`,

@@ -8,13 +8,32 @@ These declare [native modules](native-modules) and [native views](native-views) 
 
 ```ts
 import {
+  BundleUpdates,
   defineModule,
   defineView,
   NativeObject,
   openPermissionSettings,
   permissionDetails,
   requestPermission,
+  updates,
 } from "@nativium/core/native";
+```
+
+<!-- end generated -->
+
+## BundleUpdates
+
+The class of `updates`: when `update()` downloads a new version, it fires `updatefound`.
+
+<!-- generated: native-BundleUpdates -->
+
+```ts
+export class BundleUpdates extends EventTarget {
+  get supported(): boolean;
+  get active(): BundleVersion | null;
+  get waiting(): BundleVersion | null;
+  update(): Promise<BundleVersion | null>;
+}
 ```
 
 <!-- end generated -->
@@ -107,6 +126,18 @@ export function requestPermission(
 
 <!-- end generated -->
 
+## updates
+
+Checks for over-the-air updates and tells you which version of the app's bundle runs now and which one waits for the next launch. On the web, `supported` is `false`. There, `update()` resolves with `null` (see [over-the-air updates](building-for-release#over-the-air-updates) for details).
+
+<!-- generated: native-updates -->
+
+```ts
+export const updates: BundleUpdates;
+```
+
+<!-- end generated -->
+
 ## Types
 
 ### Bindable
@@ -119,6 +150,18 @@ Marks a view prop whose value the native side can change. The new value arrives 
 export type Bindable<Value, EventName extends string = "change"> = Value & {
   readonly [BINDABLE]: EventName;
 };
+```
+
+<!-- end generated -->
+
+### BundleVersion
+
+A version of the app's bundle: its `id` (a SHA-256 hash of its files) and the time it was `created`.
+
+<!-- generated: native-BundleVersion -->
+
+```ts
+export type BundleVersion = { readonly id: string; readonly created: string };
 ```
 
 <!-- end generated -->

@@ -697,6 +697,7 @@ private let measure: SnMeasure = { context, text, font in
   @objc private func didEnterBackground() {
     flushStorage()
     engine?.visibility(true)
+    Restoration.save()
   }
 
   @objc private func willEnterForeground() {
@@ -1184,6 +1185,10 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineSend(_ text: String) {
     onSend?(text)
+  }
+
+  public func navigate(to url: URL) {
+    engineReload(url.absoluteString)
   }
 
   public func engineReload(_ url: String?) {

@@ -5,6 +5,7 @@ import dev.nativium.specs.StoreEstimate
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.json.JSONObject
 
 internal class StorageHost : SnStorageSpec() {
   override fun session(origin: String): Map<String, String> = sessions[origin]?.toMap() ?: emptyMap()
@@ -46,7 +47,17 @@ internal class StorageHost : SnStorageSpec() {
   private fun error(failure: DataStore.Failure): DOMException =
     if (failure.isQuota) DOMException.quotaExceeded(failure.message ?: "") else DOMException.unknown(failure.message ?: "")
 
-  private companion object {
-    val sessions = HashMap<String, HashMap<String, String>>()
+  companion object {
+    private val sessions = HashMap<String, HashMap<String, String>>()
+
+    fun snapshot(): JSONObject = JSONObject(sessions.mapValues { (_, items) -> JSONObject(items.toMap()) })
+
+    fun restore(saved: JSONObject) {
+      sessions.clear()
+      for (origin in saved.keys()) {
+        val items = saved.getJSONObject(origin)
+        sessions[origin] = items.keys().asSequence().associateWithTo(HashMap()) { items.getString(it) }
+      }
+    }
   }
 }

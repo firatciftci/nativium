@@ -30,9 +30,72 @@ public final class NativiumSceneDelegate: UIResponder, UIWindowSceneDelegate {
   ) {
     guard let scene = scene as? UIWindowScene else { return }
     let window = UIWindow(windowScene: scene)
-    window.rootViewController = NativiumViewController()
+    let launch =
+      options.urlContexts.first?.url ?? options.userActivities.lazy.compactMap(\.webpageURL).first
+      ?? options.shortcutItem.flatMap { URL(string: $0.type) }
+    Restoration.begin(
+      isRestoring: launch == nil && session.stateRestorationActivity?.activityType == Restoration.activityType)
+    window.rootViewController = NativiumViewController(launch: launch)
     window.makeKeyAndVisible()
     self.window = window
+  }
+
+  public func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
+    NSUserActivity(activityType: Restoration.activityType)
+  }
+
+  private var controller: NativiumViewController? {
+    window?.rootViewController as? NativiumViewController
+  }
+
+  public func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+    if let url = contexts.first?.url { controller?.open(url) }
+  }
+
+  public func scene(_ scene: UIScene, continue activity: NSUserActivity) {
+    if let url = activity.webpageURL { controller?.open(url) }
+  }
+
+  public func windowScene(
+    _ scene: UIWindowScene, performActionFor item: UIApplicationShortcutItem,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    let url = URL(string: item.type)
+    if let url { controller?.open(url) }
+    completionHandler(url != nil)
+  }
+}
+
+struct WebAppLaunch {
+  let origin: URL
+  let start: URL
+  let display: String
+  let handlers: [(scheme: String, template: String)]
+
+  init(bundle: Bundle, origin: URL) {
+    self.origin = origin
+    let start = (bundle.object(forInfoDictionaryKey: "nativiumStartURL") as? String).flatMap(URL.init(string:))
+    self.start =
+      start.flatMap { $0.host == origin.host && $0.scheme == origin.scheme ? $0 : nil }
+      ?? URL(string: "/", relativeTo: origin)!.absoluteURL
+    display = bundle.object(forInfoDictionaryKey: "nativiumDisplay") as? String ?? "standalone"
+    handlers = (bundle.object(forInfoDictionaryKey: "nativiumProtocolHandlers") as? [[String: String]] ?? [])
+      .compactMap { entry in
+        guard let scheme = entry["protocol"], let template = entry["url"] else { return nil }
+        return (scheme, template)
+      }
+  }
+
+  private static let component = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~!'()*"))
+
+  func target(for url: URL) -> URL? {
+    if url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port { return url }
+    guard let scheme = url.scheme?.lowercased(),
+      let handler = handlers.first(where: { $0.scheme == scheme }),
+      let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: Self.component)
+    else { return nil }
+    return URL(string: handler.template.replacingOccurrences(of: "%s", with: encoded), relativeTo: origin)?
+      .absoluteURL
   }
 }
 
@@ -42,16 +105,33 @@ public final class NativiumViewController: NativiumHostController {
   private let server: URL?
   private var script: Data?
   private var hub: HubSession?
+  private let web: WebAppLaunch
+  private let launch: URL?
 
-  public init(bundle: Bundle = .main) {
-    files = bundle.bundleURL.appending(path: "app")
+  public init(bundle: Bundle = .main, launch: URL? = nil) {
+    files = BundleUpdates.launch(embedded: bundle.bundleURL.appending(path: "app"))
     origin =
       (bundle.object(forInfoDictionaryKey: "nativiumOrigin") as? String).flatMap(URL.init(string:))
       ?? URL(string: "https://localhost")!
     server =
       bundle.object(forInfoDictionaryKey: "nativiumDriver") as? Bool == true
       ? UserDefaults.standard.string(forKey: "nativiumServer").flatMap(URL.init(string:)) : nil
+    web = WebAppLaunch(bundle: bundle, origin: origin)
+    self.launch = launch.flatMap(web.target(for:))
     super.init(nibName: nil, bundle: nil)
+  }
+
+  override public var prefersStatusBarHidden: Bool {
+    web.display == "fullscreen" || super.prefersStatusBarHidden
+  }
+
+  override public var prefersHomeIndicatorAutoHidden: Bool {
+    web.display == "fullscreen" || super.prefersHomeIndicatorAutoHidden
+  }
+
+  func open(_ url: URL) {
+    guard let target = web.target(for: url) else { return }
+    (view as? NativiumView)?.navigate(to: target)
   }
 
   @available(*, unavailable)
@@ -62,7 +142,7 @@ public final class NativiumViewController: NativiumHostController {
   override public func loadView() {
     let base = URL(string: "/", relativeTo: origin)!.absoluteURL
     let view = NativiumView(
-      origin: origin.absoluteString, baseURL: base, url: base, files: files)
+      origin: origin.absoluteString, baseURL: base, url: launch ?? web.start, files: files)
     self.view = view
     if let server {
       let file = files.appending(path: "main.hbc")

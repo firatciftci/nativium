@@ -183,8 +183,8 @@ settings:
 
 overrides:
   '@awesome.me/webawesome>@lit/react': '-'
-  fflate@<0.7.5: ^0.7.5
   css-what@<8.1.0: ^8.1.0
+  fflate@<0.7.5: ^0.7.5
   katex: ^0.18.2
   minimatch@>=7 <11.0.8: ^11.0.12
   tar@<8.0.2: ^8.1.7
@@ -893,6 +893,9 @@ importers:
       hermes-compiler:
         specifier: 260318099.0.9
         version: 260318099.0.9
+      lightningcss:
+        specifier: ^1.33.0
+        version: 1.33.0
       playwright-core:
         specifier: ^1.65.2
         version: 1.65.2
