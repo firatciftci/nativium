@@ -35,7 +35,8 @@
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
     "capture-platform": "node scripts/capture-platform.ts",
     "device-paint": "node scripts/device-paint.ts",
-    "device-text": "node scripts/device-text.ts"
+    "device-text": "node scripts/device-text.ts",
+    "frameworks-device": "node scripts/frameworks-device.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

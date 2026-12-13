@@ -11,7 +11,7 @@ import type * as NuxtKit from "nuxt/kit";
 import type { Nuxt } from "nuxt/schema";
 import type { Plugin, PluginOption, UserConfig } from "vite";
 import { HUB_PATH } from "@nativium/core/internal/dev";
-import { NATIVE, nativeApi } from "@nativium/vite/integration";
+import { NATIVE, nativeApi, nativeAsClient } from "@nativium/vite/integration";
 import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -50,26 +50,14 @@ function flatten(option: PluginOption): Array<Plugin> {
     : [option];
 }
 
-function asClient<T extends object>(environment: T): T {
-  return new Proxy(environment, {
-    get: (target, key) =>
-      key === "name" ? CLIENT : (Reflect.get(target, key) as unknown),
-  });
-}
-
 function share(plugin: Plugin): void {
-  const applies = plugin.applyToEnvironment;
   if (plugin.name.startsWith("nativium:")) return;
+  const applies = plugin.applyToEnvironment;
   if (WEB_ONLY.has(plugin.name))
     plugin.applyToEnvironment = (environment): Applies =>
       environment.name !== NATIVE &&
       (applies?.call(plugin, environment) ?? true);
-  else if (applies != null)
-    plugin.applyToEnvironment = (environment): Applies =>
-      applies.call(
-        plugin,
-        environment.name === NATIVE ? asClient(environment) : environment,
-      );
+  else nativeAsClient(plugin);
 }
 
 function sharing(): Plugin {
@@ -121,7 +109,7 @@ function capture(captured: { value: Captured | null }): Plugin {
 function captured(value: Captured | null): Captured {
   if (value == null)
     throw new Error(
-      "Nuxt didn't start Vite with the Nativium module; add @nativium/nuxt to modules in nuxt.config.ts",
+      "@nativium/nuxt isn't in the modules of nuxt.config.ts, so Nuxt started Vite without Nativium; add it there",
     );
   return value;
 }
