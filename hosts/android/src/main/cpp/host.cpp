@@ -1070,6 +1070,7 @@ struct Host {
   bool syncing = false;
   bool again = false;
   bool pending = false;
+  bool deferred = false;
   std::vector<int32_t> frame;
   std::vector<const Node*> emitted;
   std::vector<int32_t> removed;
@@ -1407,6 +1408,20 @@ struct Host {
 
   void sync(bool changes) {
     pending = pending || changes;
+    if (depth > 0 || taskDepth > 0) {
+      deferred = true;
+      return;
+    }
+    flush();
+  }
+
+  void settle() {
+    if (!deferred) return;
+    deferred = false;
+    flush();
+  }
+
+  void flush() {
     if (syncing) {
       again = true;
       return;
@@ -1604,6 +1619,7 @@ struct Host {
     while (!isDrained && attempt([&] { isDrained = runtime->drainMicrotasks(); })) {
     }
     --depth;
+    if (taskDepth == 0) settle();
     if (isTask && core != nullptr) {
       sn_core_task(core, start, now(), !frames.empty());
       wake();
@@ -1785,11 +1801,21 @@ struct Host {
   void install() {
     jsi::Runtime& rt = *runtime;
     jsi::Object global = rt.global();
-    auto function = [&rt](const char* name, unsigned params, jsi::HostFunctionType body) {
-      return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
+    static const std::unordered_set<std::string> rendered = {
+        "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeCall", "nativeModule",
+        "nativeObserve", "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload"};
+    auto settled = [this](const char* name, jsi::HostFunctionType body) -> jsi::HostFunctionType {
+      if (!rendered.contains(name)) return body;
+      return [this, body = std::move(body)](jsi::Runtime& rt, const jsi::Value& self, const jsi::Value* args, size_t count) {
+        settle();
+        return body(rt, self, args, count);
+      };
     };
-    auto hostFunction = [&rt](const char* name, unsigned params, jsi::HostFunctionType body) {
-      return nativium::detail::hostFunction(rt, name, params, std::move(body));
+    auto function = [&rt, &settled](const char* name, unsigned params, jsi::HostFunctionType body) {
+      return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, settled(name, std::move(body)));
+    };
+    auto hostFunction = [&rt, &settled](const char* name, unsigned params, jsi::HostFunctionType body) {
+      return nativium::detail::hostFunction(rt, name, params, settled(name, std::move(body)));
     };
 
     jsi::Object bridge(rt);
@@ -2252,6 +2278,7 @@ struct Host {
     animateFrame(nanos);
     --taskDepth;
     if (sn_core_frame(core, started, now()) & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    settle();
     wake();
   }
 

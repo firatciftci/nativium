@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: hosts apply changes once per JS entry
+
+- A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.
+- A flush inside JS now only marks the host as pending. Both hosts apply the changes once, when the outermost JS entry returns (an event, a task, a timer, or a `requestAnimationFrame` callback) and after the microtask checkpoint, the way a browser paints once per task. A display link or `Choreographer` frame applies them before it commits.
+- Host calls that need the native views to be current apply the pending changes first: screenshots, taps, drags, typing, focus, scrolling calls, native modules and controls, and the driver's layout and sweep reads.
+- On the forced-read benchmark (120 `container-type: size` cells, release builds), sn-intl went from 66.9 ms to 12.6 ms for the first sized read and from 48.9 ms to 6.9 ms for a sized resize. Headless Chromium takes about 1.0 ms. On sn-android (under load from other jobs on the same host), a sized resize went from 27.3 ms to 19.5 ms and the first unsized read from 28.5 ms to 12.2 ms. Chrome on the same emulator took 4.8 to 11.3 ms in those runs.
+- The proof app's routes, interactions, and typing on sn-intl and sn-android-2 give the same results as before. Scrolling its terms page on sn-intl is unchanged (p95 16.7 ms).
+
 ### 2026-12-13: the Navigation API
 
 - `navigation` and its interfaces (`Navigation`, `NavigateEvent`, `NavigationHistoryEntry`, `NavigationDestination`, `NavigationTransition`, `NavigationActivation`, `NavigationCurrentEntryChangeEvent`, and `NavigationPrecommitController`) work in the app's window. Every navigation fires `navigate` and `currententrychange` the way Chromium does: `pushState()`, `replaceState()`, fragment navigations, link clicks, form submissions, `location` changes, reloads, and traversals. Session history, `History`, and `Location` now live in `dom/navigation.ts`, next to the rest of the API.
