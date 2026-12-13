@@ -9,6 +9,7 @@ export { transformSpec } from "./native/generate-js.ts";
 export {
   buildScript,
   cached,
+  CSS_TARGET,
   realmRuntime,
   TARGET,
   workerRuntime,

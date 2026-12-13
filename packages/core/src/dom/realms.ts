@@ -40,7 +40,10 @@ export function incumbentGlobal(): object {
   return incumbent.get() ?? globalThis;
 }
 
-export function schedulers(global: object): PropertyDescriptorMap {
+export function schedulers(
+  global: object,
+  generation: () => number,
+): PropertyDescriptorMap {
   const descriptors: PropertyDescriptorMap = {};
   for (const name of SCHEDULERS) {
     const schedule: unknown = Reflect.get(globalThis, name);
@@ -50,18 +53,25 @@ export function schedulers(global: object): PropertyDescriptorMap {
       enumerable: true,
       writable: true,
       value: {
-        [name]: (callback: unknown, ...rest: Array<unknown>): unknown =>
-          Reflect.apply(schedule, globalThis, [
+        [name]: (callback: unknown, ...rest: Array<unknown>): unknown => {
+          const scheduled = generation();
+          const id: unknown = Reflect.apply(schedule, globalThis, [
             typeof callback === "function"
-              ? (...args: Array<unknown>): unknown =>
-                  callbackRealms.run(
-                    callback,
-                    (): unknown =>
-                      Reflect.apply(callback, global, args) as unknown,
-                  )
+              ? (...args: Array<unknown>): unknown => {
+                  if (generation() === scheduled)
+                    return callbackRealms.run(
+                      callback,
+                      (): unknown =>
+                        Reflect.apply(callback, global, args) as unknown,
+                    );
+                  if (name === "setInterval") clearInterval(id as number);
+                  return undefined;
+                }
               : callback,
             ...rest,
-          ]),
+          ]);
+          return id;
+        },
       }[name],
     };
   }

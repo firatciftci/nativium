@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { expect, inject, it } from "vitest";
-import { releaseCopy } from "./release.ts";
+import { releaseCopy } from "./frameworks/release.ts";
 
 const counter = fileURLToPath(
   new URL("../../../apps/counter", import.meta.url),

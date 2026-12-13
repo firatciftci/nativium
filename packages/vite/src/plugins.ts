@@ -5,6 +5,7 @@ import type { Logger, Plugin, ViteDevServer } from "vite";
 import {
   cached,
   CLIENT_PATH,
+  CSS_TARGET,
   modulePath,
   parseSpec,
   RELEASE_DRIVER,
@@ -33,7 +34,7 @@ import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
 import { documentSource, headScripts } from "./document-markup.ts";
 import { Hub } from "./hub.ts";
-import { integrate } from "./integrations.ts";
+import { integrate, own } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import {
   documentHeaders,
@@ -828,6 +829,7 @@ function native(
             build: {
               outDir: "dist/native",
               target: TARGET,
+              cssTarget: CSS_TARGET,
               emptyOutDir: true,
               minify: true,
               sourcemap: true,
@@ -904,7 +906,7 @@ export async function nativium({
     workers: new Set(),
     serve: (file) => file,
   };
-  return [
+  return own([
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
@@ -924,5 +926,5 @@ export async function nativium({
       NATIVE,
     ),
     native(source, { app, config }, workers, capabilities.detected),
-  ];
+  ]);
 }

@@ -6,16 +6,17 @@ import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import { templateOf } from "#template";
 
-async function paired(): Promise<Array<Plugin>> {
+async function paired(isOneArray = false): Promise<Array<Plugin>> {
   const kit = (await sveltekit()) as Array<Plugin>;
-  const plugins = [...kit, ...(await nativium())];
+  const own = await nativium();
+  const plugins = [...kit, ...own];
   const hook = plugins.find(
     (plugin) => plugin.name === "nativium:integrations",
   )?.config;
   if (hook == null || typeof hook === "function")
     throw new TypeError("no pairing hook");
   await Reflect.apply(hook.handler, {}, [
-    { plugins: [kit] },
+    { plugins: isOneArray ? [plugins] : [kit, own] },
     { command: "build", mode: "production" },
   ]);
   return plugins;
@@ -36,6 +37,25 @@ it("keeps the Kit entry rewrites out of the web client environment", async () =>
       } as Parameters<NonNullable<Plugin["applyToEnvironment"]>>[0]);
     expect(await applies("client")).toBe(false);
     expect(await applies("native")).toBe(true);
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+it("keeps the Kit entry in the native environment when sveltekit() and nativium() share one array", async () => {
+  const cwd = process.cwd();
+  process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
+  try {
+    const plugins = await paired(true);
+    const entry = plugins.find(
+      (plugin) => plugin.name === "nativium:kit-entry",
+    );
+    expect(
+      await entry?.applyToEnvironment?.({
+        name: "native",
+        config: { mode: "development" },
+      } as Parameters<NonNullable<Plugin["applyToEnvironment"]>>[0]),
+    ).toBe(true);
   } finally {
     process.chdir(cwd);
   }

@@ -273,7 +273,6 @@ it("gives each frame document its own Selection", async () => {
     const next = frame.contentWindow?.getSelection();
     result.replaced = [
       next === own,
-      frame.contentWindow === view,
       next?.rangeCount,
       next === frame.contentDocument?.getSelection(),
     ];

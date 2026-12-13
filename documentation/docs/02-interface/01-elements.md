@@ -16,7 +16,7 @@ You build the interface with HTML elements, the only ones you need to learn. The
 | `<img>`                                    | image view                                       | image view                              |
 | `<video>` and `<audio>`                    | AVPlayer                                         | ExoPlayer                               |
 | `<canvas>`                                 | drawn by the core, or Metal for WebGL and WebGPU | drawn by the core, or GLES and Vulkan   |
-| `<iframe>` with a URL                      | `WKWebView`                                      | `WebView`                               |
+| `<iframe>` with a URL on another origin    | `WKWebView`                                      | `WebView`                               |
 | an element that scrolls                    | `UIScrollView`                                   | a native scroll view                    |
 
 You never touch those views. Your code works with the elements through a DOM that behaves as it does in a browser.

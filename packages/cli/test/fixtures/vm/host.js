@@ -294,7 +294,9 @@ globalThis.__nativium = {
   apply,
   request(id, method, url, headers) {
     const { pathname, search } = new URL(url);
-    const file = files[pathname + search] ?? files[pathname];
+    const key = files[pathname + search] == null ? pathname : pathname + search;
+    const file = files[key];
+    if (file != null) print(`vm used ${key}`);
     print(
       `fetch ${method} ${pathname}${search} ${file == null ? 404 : 200} ${JSON.stringify(headers)}`,
     );
@@ -323,8 +325,10 @@ globalThis.__nativium = {
     );
   },
   load(url) {
-    const file = files[new URL(url).pathname];
+    const { pathname } = new URL(url);
+    const file = files[pathname];
     if (file == null) return false;
+    print(`vm used ${pathname}`);
     (0, eval)(file.body);
     return true;
   },

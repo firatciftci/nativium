@@ -505,7 +505,6 @@ An `<iframe>`, as `natives.frame(element)` returns it. Because nothing loads in 
 ```ts
 export type HeadlessFrame = {
   readonly url: string;
-  readonly isLocal: boolean;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }>;
   readonly navigations: Array<string>;

@@ -1,19 +1,20 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
-  bundleApp,
   devServer,
+  releaseBundle,
   rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
   new URL("../../../../frameworks/tanstack-start", import.meta.url),
@@ -43,16 +44,11 @@ it("runs TanStack Start in development, with server functions on the dev server"
 
 it("runs TanStack Start in a release build, with its first route in the bundle and server functions on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-tanstack-start-"));
-  const bundle = await bundleApp(root, out);
+  const { app, bundle } = await releaseBundle(root, out);
   await rendersWithoutOrigin(bundle, "TanStack Start");
-  const { child, output, started } = webServer(root, [
-    "preview",
-    "--port",
-    "0",
-  ]);
+  const { child, output, started } = webServer(app, ["preview", "--port", "0"]);
   let host: HeadlessHost | null = null;
   try {
-    expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
     const created = new HeadlessHost(await started, {
       script: path.join(bundle, "main.js"),
     });
@@ -69,6 +65,7 @@ it("runs TanStack Start in a release build, with its first route in the bundle a
     host?.close();
     await stop(child);
     rmSync(out, { recursive: true, force: true });
-    rmSync(path.join(root, "dist"), { recursive: true, force: true });
   }
 }, 300_000);
+
+testOnVm("frameworks/tanstack-start");

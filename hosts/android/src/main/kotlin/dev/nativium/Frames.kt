@@ -18,7 +18,6 @@ import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -28,7 +27,6 @@ import dev.nativium.specs.SnFrameChanges
 import dev.nativium.specs.SnFrameEvents
 import dev.nativium.specs.SnFrameProps
 import dev.nativium.specs.SnFrameViewSpec
-import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONTokener
@@ -39,7 +37,6 @@ private val FRAMED_SCHEMES = setOf("http", "https", "about", "data", "blob", "ja
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor", "JavascriptInterface")
 internal class SnFrameView(context: Context, private val events: SnFrameEvents) : WebView(context), SnFrameViewSpec {
   private val main = Handler(Looper.getMainLooper())
-  private val files = events.instance.nativeView?.appFiles
   var label = ""
 
   init {
@@ -76,15 +73,6 @@ internal class SnFrameView(context: Context, private val events: SnFrameEvents) 
       if (url.scheme?.lowercase() in FRAMED_SCHEMES) return false
       events.open(FrameLink(url.toString()))
       return true
-    }
-
-    override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-      val method = request.method
-      if (method != "GET" && method != "HEAD") return null
-      val asset = files?.asset(request.url.toString()) ?: return null
-      val type = files.type(asset)
-      val body = if (method == "HEAD") ByteArrayInputStream(ByteArray(0)) else context.assets.open(asset)
-      return WebResourceResponse(type, null, 200, "OK", mapOf("Content-Type" to type), body)
     }
 
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean = true
