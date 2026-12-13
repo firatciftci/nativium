@@ -1771,7 +1771,9 @@ impl Accessibility {
                             matches!(
                                 style.display,
                                 Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-                            ) || style.display == Display::Inline && space::is_replaced(tag)
+                            ) || style.display == Display::Inline
+                                && space::is_replaced(tag)
+                                && tag != "canvas"
                         })
                     || !matches!(tag, "span" | "label")
                         && ((scroller || scroll_container(style) && !space::is_replaced(tag))
