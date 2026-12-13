@@ -17,7 +17,7 @@ function section(id: number, body: Array<number>): Array<number> {
   return [id, ...leb(body.length), ...body];
 }
 
-function manyFunctions(count: number): Uint8Array {
+function manyFunctions(count: number): Uint8Array<ArrayBuffer> {
   const body = [0, 32, 0, 65, 1, 106, 65, 3, 108, 65, 7, 115, 11];
   const types: Array<number> = [...leb(count)];
   const code: Array<number> = [...leb(count)];
