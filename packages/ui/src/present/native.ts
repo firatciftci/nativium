@@ -12,7 +12,8 @@ function propsOf(overlay: Overlay): Record<string, unknown> {
 
 function open(overlay: Overlay): Presented {
   const { surface } = overlay;
-  surface.dataset.nativiumSurface = overlay.name === "alert" ? "fit" : "fill";
+  surface.dataset.nativiumSurface =
+    overlay.name === "alert" || overlay.name === "popover" ? "fit" : "fill";
   let isRequested = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let isDone = false;

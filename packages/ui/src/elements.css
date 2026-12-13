@@ -1,5 +1,10 @@
-nv-dialog:not(:defined),
-nv-alert-dialog:not(:defined),
-nv-sheet:not(:defined) {
+:is(
+  nv-dialog,
+  nv-alert-dialog,
+  nv-sheet,
+  nv-popover,
+  nv-tooltip,
+  nv-link-preview
+):not(:defined) {
   display: none;
 }

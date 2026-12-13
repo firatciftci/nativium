@@ -1,5 +1,5 @@
 export type Overlay = {
-  readonly name: "dialog" | "alert" | "sheet";
+  readonly name: "dialog" | "alert" | "sheet" | "popover";
   readonly surface: HTMLElement;
   props: () => Record<string, unknown>;
   request: (reason: string) => boolean;

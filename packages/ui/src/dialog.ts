@@ -1,23 +1,6 @@
 import { present } from "#present";
 import type { Overlay, Presented } from "./present/overlay.ts";
-import { adopt, Base, define, upgrade } from "./element.ts";
-
-const BOX = [
-  "background",
-  "border",
-  "border-radius",
-  "box-shadow",
-  "box-sizing",
-  "padding",
-  "width",
-  "min-width",
-  "max-width",
-  "height",
-  "min-height",
-  "max-height",
-  "overflow",
-  "opacity",
-];
+import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
 
 const STYLE = `
 :host {
@@ -60,16 +43,6 @@ const hasClosedBy =
   "closedBy" in dialogs.HTMLDialogElement.prototype;
 
 export type ClosedBy = (typeof CLOSED_BY)[number];
-
-function forward(event: Event): Event {
-  if (event instanceof ToggleEvent)
-    return new ToggleEvent(event.type, {
-      oldState: event.oldState,
-      newState: event.newState,
-      cancelable: event.cancelable,
-    });
-  return new Event(event.type, { cancelable: event.cancelable });
-}
 
 function isOutside(dialog: HTMLDialogElement, event: MouseEvent): boolean {
   if (event.target !== dialog) return false;

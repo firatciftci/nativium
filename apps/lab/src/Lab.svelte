@@ -1,16 +1,16 @@
 <script lang="ts">
   import "@nativium/ui/alert-dialog";
   import "@nativium/ui/dialog";
+  import "@nativium/ui/link-preview";
+  import "@nativium/ui/popover";
   import "@nativium/ui/sheet";
+  import "@nativium/ui/tooltip";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
   import * as Combobox from "#ui/combobox";
   import * as ContextMenu from "#ui/context-menu";
   import * as DropdownMenu from "#ui/dropdown-menu";
-  import * as HoverCard from "#ui/hover-card";
-  import * as Popover from "#ui/popover";
   import * as Select from "#ui/select";
-  import * as Tooltip from "#ui/tooltip";
   import Busy from "./Busy.svelte";
   import Editing from "./Editing.svelte";
   import Frames from "./Frames.svelte";
@@ -375,15 +375,16 @@
       </p>
     {/if}
     <div class="flex flex-wrap gap-2">
-      <Popover.Root>
-        <Popover.Trigger>
-          {#snippet child({ props })}
-            <Button variant="outline" class="popover-trigger" {...props}
-              >Details</Button
-            >
-          {/snippet}
-        </Popover.Trigger>
-        <Popover.Content class="popover flex flex-col gap-2">
+      <Button variant="outline" id="storage-trigger" class="popover-trigger"
+        >Details</Button
+      >
+      <nv-popover
+        id="storage"
+        for="storage-trigger"
+        distance="4"
+        class="popover w-72 rounded-md border border-border bg-popover p-4 text-foreground shadow-md"
+      >
+        <div class="flex flex-col gap-2">
           <p class="font-medium">Storage</p>
           <p class="text-sm text-muted-foreground">
             You are using 2.4 GB of 15 GB.
@@ -394,42 +395,43 @@
             onclick={() => (expanded = !expanded)}
             >{expanded ? "Hide breakdown" : "Show breakdown"}</Button
           >
-          <Popover.Close>
-            {#snippet child({ props })}
-              <Button variant="outline" class="popover-close" {...props}
-                >Done</Button
-              >
-            {/snippet}
-          </Popover.Close>
-        </Popover.Content>
-      </Popover.Root>
+          <Button
+            variant="outline"
+            class="popover-close"
+            commandfor="storage"
+            command="--close">Done</Button
+          >
+        </div>
+      </nv-popover>
 
-      <Tooltip.Provider>
-        <Tooltip.Root>
-          <Tooltip.Trigger>
-            {#snippet child({ props })}
-              <Button variant="outline" class="tooltip-trigger" {...props}
-                >Autosave</Button
-              >
-            {/snippet}
-          </Tooltip.Trigger>
-          <Tooltip.Content>Changes save automatically</Tooltip.Content>
-        </Tooltip.Root>
-      </Tooltip.Provider>
+      <Button variant="outline" id="autosave" class="tooltip-trigger"
+        >Autosave</Button
+      >
+      <nv-tooltip
+        for="autosave"
+        distance="4"
+        class="rounded-md border-0 bg-primary px-3 py-1.5 text-xs text-primary-foreground"
+        >Changes save automatically</nv-tooltip
+      >
 
-      <HoverCard.Root>
-        <HoverCard.Trigger
-          href="https://svelte.dev"
-          class="hover-trigger inline-flex h-10 items-center text-sm font-medium underline"
-          >@sveltejs</HoverCard.Trigger
-        >
-        <HoverCard.Content class="flex flex-col gap-1">
+      <a
+        href="https://svelte.dev"
+        id="svelte-link"
+        class="hover-trigger inline-flex h-10 items-center text-sm font-medium underline"
+        >@sveltejs</a
+      >
+      <nv-link-preview
+        for="svelte-link"
+        distance="4"
+        class="w-64 rounded-md border border-border bg-popover p-4 text-foreground shadow-md"
+      >
+        <div class="flex flex-col gap-1">
           <p class="font-medium">Svelte</p>
           <p class="text-sm text-muted-foreground">
             Web development for the rest of us.
           </p>
-        </HoverCard.Content>
-      </HoverCard.Root>
+        </div>
+      </nv-link-preview>
     </div>
   </section>
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">

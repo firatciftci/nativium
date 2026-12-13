@@ -19,6 +19,9 @@
     },
     "./dialog": "./src/dialog.ts",
     "./sheet": "./src/sheet.ts",
+    "./popover": "./src/popover.ts",
+    "./tooltip": "./src/tooltip.ts",
+    "./link-preview": "./src/link-preview.ts",
     "./alert-dialog": "./src/alert-dialog.ts",
     "./elements.css": "./src/elements.css",
     "./svelte": {

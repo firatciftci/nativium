@@ -5,6 +5,33 @@ const globals: {
 
 export const Base = globals.HTMLElement ?? (class {} as typeof HTMLElement);
 
+export const BOX = [
+  "background",
+  "border",
+  "border-radius",
+  "box-shadow",
+  "box-sizing",
+  "padding",
+  "width",
+  "min-width",
+  "max-width",
+  "height",
+  "min-height",
+  "max-height",
+  "overflow",
+  "opacity",
+];
+
+export function forward(event: Event): Event {
+  if (event instanceof ToggleEvent)
+    return new ToggleEvent(event.type, {
+      oldState: event.oldState,
+      newState: event.newState,
+      cancelable: event.cancelable,
+    });
+  return new Event(event.type, { cancelable: event.cancelable });
+}
+
 const sheets = new Map<string, CSSStyleSheet>();
 
 export function adopt(root: ShadowRoot, css: string): void {
