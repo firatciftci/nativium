@@ -11,6 +11,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
@@ -99,6 +100,62 @@ it("names a holder that has kept its budget for over 30 minutes while it waits",
     expect(report).toContain("has held 1000 MB for 31 min: sleep 60");
   } finally {
     waiter.kill("SIGKILL");
+    holder.kill("SIGKILL");
+  }
+}, 30_000);
+
+it("admits jobs in arrival order, so a small job waits behind a large one", async () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const holders = path.join(home, ".cache", "nativium", "heavy");
+  mkdirSync(holders, { recursive: true });
+  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+  writeFileSync(path.join(holders, `${holder.pid}.protocol`), "3");
+  writeFileSync(path.join(holders, String(holder.pid)), "1000");
+  const order: Array<string> = [];
+  const job = (budget: number, name: string) => {
+    const child = spawn(
+      process.execPath,
+      ["scripts/heavy.ts", `--mem=${budget}`, "echo", name],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          HOME: home,
+          SN_HEAVY_LOCK: undefined,
+          SN_HEAVY_MEMORY: "2000",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    const done = new Promise<void>((resolve) => {
+      child.stdout.on("data", (chunk: Buffer) => {
+        order.push(chunk.toString("utf8").trim());
+      });
+      child.on("exit", () => resolve());
+    });
+    const waiting = new Promise<void>((resolve) => {
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (chunk.toString("utf8").includes("heavy: waiting")) resolve();
+      });
+    });
+    return { child, done, waiting };
+  };
+  const large = job(2000, "large");
+  try {
+    await large.waiting;
+    const small = job(500, "small");
+    try {
+      await Promise.race([small.waiting, small.done]);
+      await delay(3000);
+      expect(order).toEqual([]);
+      holder.kill("SIGKILL");
+      await Promise.all([large.done, small.done]);
+      expect(order).toEqual(["large", "small"]);
+    } finally {
+      small.child.kill("SIGKILL");
+    }
+  } finally {
+    large.child.kill("SIGKILL");
     holder.kill("SIGKILL");
   }
 }, 30_000);

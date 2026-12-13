@@ -43,10 +43,16 @@ const cache = path.join(os.homedir(), ".cache", "nativium");
 const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
+const queue = path.join(holders, "queue");
 const remote = readRemote();
 const capacity = Number(
   process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
 );
+
+const owned: Array<string> = [];
+process.on("exit", () => {
+  for (const file of owned) rmSync(file, { force: true });
+});
 
 function isAlive(pid: number): boolean {
   try {
@@ -147,9 +153,20 @@ function didLock(): boolean {
   }
 }
 
-function didAdmit(budget: number): boolean {
+function isFirst(ticket: string): boolean {
+  const tickets = readdirSync(queue).toSorted((a, b) => a.localeCompare(b));
+  for (const name of tickets) {
+    if (name === ticket) return true;
+    if (isAlive(Number(name.split("-", 2)[1]))) return false;
+    rmSync(path.join(queue, name), { force: true });
+  }
+  return true;
+}
+
+function didAdmit(budget: number, ticket: string): boolean {
   if (memoryLevel() < MINIMUM_LEVEL || !didLock()) return false;
   try {
+    if (!isFirst(ticket)) return false;
     const live = liveHolders();
     const foreign = live.filter(({ protocol }) => protocol !== PROTOCOL);
     if (foreign.length > 0) throw foreignError(foreign);
@@ -159,6 +176,7 @@ function didAdmit(budget: number): boolean {
     const file = path.join(holders, String(process.pid));
     writeFileSync(`${file}.protocol`, String(PROTOCOL));
     writeFileSync(file, String(budget));
+    rmSync(path.join(queue, ticket), { force: true });
     return true;
   } finally {
     rmSync(admission, { recursive: true, force: true });
@@ -182,10 +200,13 @@ function reportStale(reported: Set<number>): void {
 }
 
 async function acquire(budget: number): Promise<string> {
-  mkdirSync(holders, { recursive: true });
+  mkdirSync(queue, { recursive: true });
+  const ticket = `${String(Date.now()).padStart(15, "0")}-${process.pid}`;
+  writeFileSync(path.join(queue, ticket), "");
+  owned.push(path.join(queue, ticket));
   let isWaiting = false;
   const reported = new Set<number>();
-  while (!didAdmit(budget)) {
+  while (!didAdmit(budget, ticket)) {
     if (!isWaiting) {
       console.warn(
         `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
@@ -388,11 +409,6 @@ async function stopStaleAppsOnBoot(
     await delay(500);
   }
 }
-
-const owned: Array<string> = [];
-process.on("exit", () => {
-  for (const file of owned) rmSync(file, { force: true });
-});
 
 function defaultBudget(device: Device | undefined): number {
   if (device == null) return 3000;
