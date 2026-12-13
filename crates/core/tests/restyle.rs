@@ -208,6 +208,95 @@ fn invalidation_follows_attribute_and_id_selectors() {
 }
 
 #[test]
+fn an_ancestor_attribute_restyles_only_the_descendants_its_selectors_can_match() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let sheet = page.string(
+        ".hide:is(:where(.group)[data-collapsed] *) { display: none } \
+         .row:is(:where(.group)[data-collapsed] *) > :not(:last-child) { opacity: 0 } \
+         [data-collapsed] .tint { color: red }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, sheet]);
+    let group = page.element(BODY, "nav", "group");
+    let hidden = page.element(group, "p", "hide");
+    let plain = page.element(group, "div", "");
+    for _ in 0..3 {
+        page.element(plain, "span", "");
+    }
+    let row = page.element(group, "div", "row");
+    let first = page.element(row, "span", "");
+    page.element(row, "span", "");
+    let last = page.element(row, "span", "");
+    let tint = page.element(group, "div", "tint");
+    let inner = page.element(tint, "b", "");
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    set_attribute(&mut core, group, "data-collapsed", "");
+    assert_eq!(restyled(&mut core), 7);
+    assert_eq!(core.css_value(hidden, "display").as_deref(), Some("none"));
+    assert_eq!(core.css_value(first, "opacity").as_deref(), Some("0"));
+    assert_eq!(core.css_value(last, "opacity").as_deref(), Some("1"));
+    assert_eq!(
+        core.css_value(inner, "color").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+}
+
+#[test]
+fn pointer_events_and_visibility_reach_descendants_without_a_cascade() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let sheet = page.string(
+        ".off { pointer-events: none; visibility: hidden } .keep { pointer-events: auto } \
+         .slow { transition: visibility 1s } .follow { pointer-events: inherit }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, sheet]);
+    let parent = page.element(BODY, "div", "");
+    let mut leaves = Vec::new();
+    for _ in 0..4 {
+        let row = page.element(parent, "div", "");
+        for _ in 0..3 {
+            leaves.push(page.element(row, "span", ""));
+        }
+    }
+    let keep = page.element(parent, "div", "keep");
+    let kept = page.element(keep, "span", "");
+    let slow = page.element(parent, "div", "slow");
+    let follow = page.element(parent, "span", "follow");
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    let value = |core: &mut Core, id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
+    set_class(&mut core, parent, "off");
+    assert_eq!(restyled(&mut core), 2);
+    for &leaf in &leaves {
+        assert_eq!(value(&mut core, leaf, "pointer-events"), "none");
+        assert_eq!(value(&mut core, leaf, "visibility"), "hidden");
+    }
+    assert_eq!(value(&mut core, keep, "pointer-events"), "auto");
+    assert_eq!(value(&mut core, kept, "pointer-events"), "auto");
+    assert_eq!(value(&mut core, kept, "visibility"), "hidden");
+    assert_eq!(value(&mut core, slow, "pointer-events"), "none");
+    assert_eq!(value(&mut core, follow, "pointer-events"), "none");
+    set_class(&mut core, parent, "");
+    assert_eq!(restyled(&mut core), 2);
+    assert_eq!(value(&mut core, leaves[11], "pointer-events"), "auto");
+    assert_eq!(value(&mut core, leaves[11], "visibility"), "visible");
+    assert_eq!(value(&mut core, kept, "visibility"), "visible");
+}
+
+#[test]
 fn children_that_inherit_a_reset_property_follow_their_parent() {
     let (mut core, [_, target, child, grandchild, ..]) =
         family(".pad { padding-left: 9px } p { padding-left: inherit }");

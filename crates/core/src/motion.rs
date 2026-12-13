@@ -44,6 +44,15 @@ const EASINGS: [&str; 5] = ["ease", "linear", "ease-in", "ease-out", "ease-in-ou
 #[derive(Debug, Clone, PartialEq)]
 pub struct Motion(pub [Vec<String>; 22]);
 
+impl Motion {
+    pub fn is_still(&self) -> bool {
+        let none = |name: &str, idle: &str| {
+            index(name).is_none_or(|at| self.0[at].iter().all(|value| value == idle))
+        };
+        none("transition-duration", "0s") && none("animation-name", "none")
+    }
+}
+
 impl Default for Motion {
     fn default() -> Self {
         Self(INITIAL.map(|value| vec![value.to_owned()]))
