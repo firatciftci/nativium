@@ -5556,6 +5556,14 @@
         "forward",
         ""
       ]
-    ]
+    ],
+    "printEvents": {
+      "returnsFirst": true,
+      "beforeprint": [true, false, false],
+      "afterprint": [true, false, false],
+      "microtaskBeforeChange": true,
+      "changes": [true, false],
+      "afterprintAfterChange": true
+    }
   }
 }

@@ -503,11 +503,13 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
-      print: () => {
+      beginPrint: () => {
         const { width, height, margins } = printing.paper;
-        const page = this.core.beginPrint(width, height, margins);
+        this.core.beginPrint(width, height, margins);
+      },
+      endPrint: () => {
         try {
-          printing.inspect?.(page, this.core.pageRepeats());
+          printing.inspect?.(this.core.pageGeometry(), this.core.pageRepeats());
         } finally {
           this.core.endPrint();
         }
