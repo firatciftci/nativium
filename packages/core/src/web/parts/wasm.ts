@@ -786,8 +786,8 @@ export function createWebAssembly(
     compiled: Compiled,
     importObject: unknown,
     context: string,
+    pairs = link(compiled, importObject, context),
   ): Exports => {
-    const pairs = link(compiled, importObject, context);
     const base = runtime.reserve(pairs.length * 2);
     try {
       for (const [index, [kind, value]] of pairs.entries())
@@ -892,8 +892,9 @@ export function createWebAssembly(
     context: string,
   ): Promise<object> => {
     const compiled = RawModule.compiled(source, context);
+    const pairs = link(compiled, importObject, context);
     const exports = await later(() =>
-      instantiate(compiled, importObject, context),
+      instantiate(compiled, importObject, context, pairs),
     );
     return new RawInstance(CREATE, exports);
   };

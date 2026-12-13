@@ -38,10 +38,24 @@ export function toNumber(value: unknown): number {
   return Number(value);
 }
 
+function primitiveOf(value: object): unknown {
+  const exotic: unknown = Reflect.get(value, Symbol.toPrimitive);
+  const methods =
+    exotic == null
+      ? [Reflect.get(value, "valueOf"), Reflect.get(value, "toString")]
+      : [exotic];
+  for (const method of methods) {
+    if (typeof method !== "function") continue;
+    const result: unknown = Reflect.apply(method as Callable, value, [
+      "number",
+    ]);
+    if (!isObject(result)) return result;
+  }
+  throw new TypeError("Cannot convert object to primitive value");
+}
+
 export function toBigInt(value: unknown): bigint {
-  const primitive: unknown = isObject(value)
-    ? (value as { valueOf: () => unknown }).valueOf()
-    : value;
+  const primitive = isObject(value) ? primitiveOf(value) : value;
   if (typeof primitive === "number")
     throw new TypeError(`Cannot convert ${primitive} to a BigInt`);
   if (primitive == null)
@@ -67,6 +81,10 @@ export function enforceRange(
     throw new TypeError(
       `${context}: Property '${property}' must be non-negative`,
     );
+  if (integer > 0xff_ff_ff_ff)
+    throw new TypeError(
+      `${context}: Property '${property}' must be in the unsigned long range`,
+    );
   if (integer > upper)
     throw new RangeError(
       `${context}: Property '${property}': value ${integer} is above the upper bound ${upper}`,
@@ -84,7 +102,10 @@ export function toIndex(value: unknown, context: string): number {
 }
 
 export function valueTypeName(text: unknown): string | null {
-  return typeof text === "string" ? (VALUE_TYPES.get(text) ?? null) : null;
+  if (text === undefined) return null;
+  if (typeof text === "symbol")
+    throw new TypeError("Cannot convert a Symbol value to a string");
+  return VALUE_TYPES.get(String(text)) ?? null;
 }
 
 export function tableTypeName(type: string): string {

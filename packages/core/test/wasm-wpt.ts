@@ -12,7 +12,7 @@ const TIMEOUT = 30_000;
 
 export type WptResult = {
   status: number | "timeout";
-  tests: Array<[string, number]>;
+  tests: Array<[string, number, string | null]>;
 };
 
 export function hasWpt(): boolean {
@@ -27,8 +27,13 @@ export function wptDifferences(
 ): Array<string> {
   if (actual.status !== expected.status)
     return [`harness: ${actual.status}, Chromium ${expected.status}`];
-  const theirs = new Map(expected.tests);
-  const ours = new Map(actual.tests);
+  const theirs = new Map(
+    expected.tests.map(([name, status]) => [name, status]),
+  );
+  const ours = new Map(actual.tests.map(([name, status]) => [name, status]));
+  const messages = new Map(
+    actual.tests.map(([name, , message]) => [name, message]),
+  );
   const differences: Array<string> = [];
   const names = new Set([...theirs.keys(), ...ours.keys()]);
   for (const name of names) {
@@ -36,7 +41,7 @@ export function wptDifferences(
     const chromium = theirs.get(name);
     if (mine !== chromium)
       differences.push(
-        `${name}: ${STATUSES[mine ?? -1] ?? "missing"}, Chromium ${STATUSES[chromium ?? -1] ?? "missing"}`,
+        `${name}: ${STATUSES[mine ?? -1] ?? "missing"}, Chromium ${STATUSES[chromium ?? -1] ?? "missing"} (${messages.get(name) ?? ""})`,
       );
   }
   return differences;
@@ -84,7 +89,7 @@ ${harness}
 setup({ explicit_done: true, output: false, explicit_timeout: true });
 const finished = new Promise((resolve) => {
   add_completion_callback((tests, status) => {
-    resolve({ status: status.status, tests: tests.map((test) => [test.name, test.status]) });
+    resolve({ status: status.status, tests: tests.map((test) => [test.name, test.status, test.message]) });
   });
 });
 ${scripts.join("\n")}
