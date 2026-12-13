@@ -238,8 +238,31 @@ pub enum PseudoElement {
     PermissionIcon,
     Backdrop,
     Selection,
+    Highlight(u32),
     FirstLetter,
     Unrendered(&'static str),
+}
+
+thread_local! {
+    static HIGHLIGHT_NAMES: std::cell::RefCell<Vec<std::rc::Rc<str>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn highlight_name(index: u32) -> std::rc::Rc<str> {
+    HIGHLIGHT_NAMES.with_borrow(|names| names.get(index as usize).cloned().unwrap_or_default())
+}
+
+pub fn intern_highlight(name: &str) -> u32 {
+    HIGHLIGHT_NAMES.with_borrow_mut(|names| {
+        let index = names
+            .iter()
+            .position(|known| &**known == name)
+            .unwrap_or_else(|| {
+                names.push(name.into());
+                names.len() - 1
+            });
+        u32::try_from(index).unwrap_or(u32::MAX)
+    })
 }
 
 impl ToCss for PseudoElement {
@@ -253,6 +276,11 @@ impl ToCss for PseudoElement {
             Self::PermissionIcon => "::permission-icon",
             Self::Backdrop => "::backdrop",
             Self::Selection => "::selection",
+            Self::Highlight(index) => {
+                dest.write_str("::highlight(")?;
+                cssparser::serialize_identifier(&highlight_name(*index), dest)?;
+                return dest.write_str(")");
+            }
             Self::FirstLetter => "::first-letter",
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
@@ -417,6 +445,20 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
                 "rtl" => return Ok(PseudoClass::Dir(true)),
                 _ => {}
             }
+        }
+        Err(ParseError::custom(
+            SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+        ))
+    }
+
+    fn parse_functional_pseudo_element(
+        &self,
+        name: &str,
+        arguments: &mut Parser<'i>,
+    ) -> Result<PseudoElement, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("highlight") {
+            let ident = arguments.expect_ident()?;
+            return Ok(PseudoElement::Highlight(intern_highlight(ident)));
         }
         Err(ParseError::custom(
             SelectorParseErrorKind::UnsupportedPseudoClassOrElement,

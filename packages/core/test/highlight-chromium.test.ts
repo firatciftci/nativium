@@ -163,3 +163,38 @@ it("finds highlights at a point like Chromium", async () => {
     return out;
   });
 });
+
+it("computes ::highlight() styles like Chromium", async () => {
+  await compare(() => {
+    const style = document.createElement("style");
+    style.textContent = [
+      "::highlight(mark) { color: rgb(1, 2, 3); background-color: rgb(4, 5, 6) }",
+      "p::highlight(only) { background-color: rgb(7, 8, 9) }",
+      ".x::highlight(mark) { color: rgb(10, 11, 12) }",
+    ].join("\n");
+    document.head.append(style);
+    const paragraph = document.createElement("p");
+    paragraph.style.color = "rgb(20, 30, 40)";
+    const span = document.createElement("span");
+    span.className = "x";
+    paragraph.append(span);
+    document.body.append(paragraph);
+    const read = (element: Element, name: string): Array<string> => {
+      const computed = getComputedStyle(element, `::highlight(${name})`);
+      return [computed.color, computed.backgroundColor];
+    };
+    const out = {
+      mark: read(paragraph, "mark"),
+      spanMark: read(span, "mark"),
+      only: read(paragraph, "only"),
+      spanOnly: read(span, "only"),
+      none: read(paragraph, "none"),
+      rules: [...(style.sheet?.cssRules ?? [])].map(
+        (rule) => (rule as CSSStyleRule).selectorText,
+      ),
+    };
+    style.remove();
+    paragraph.remove();
+    return out;
+  });
+});

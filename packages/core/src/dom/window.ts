@@ -472,7 +472,8 @@ export function getComputedStyle(
   pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
   const lowered = pseudo?.toLowerCase() ?? "";
-  const isSelection = lowered === "::selection";
+  const highlight = /^::highlight\((.+)\)$/iu.exec(pseudo ?? "")?.[1]?.trim();
+  const isSelection = lowered === "::selection" || highlight != null;
   const tag =
     lowered === "::permission-icon" && slots(element).tag === "geolocation"
       ? "::before"
@@ -486,7 +487,11 @@ export function getComputedStyle(
     const slot = HIGHLIGHTED.indexOf(name);
     if (isSelection && slot !== -1) {
       const result = nativeHost()?.text?.(
-        JSON.stringify({ op: "highlight", node: slots(element).nodeId }),
+        JSON.stringify({
+          op: "highlight",
+          node: slots(element).nodeId,
+          name: highlight,
+        }),
       );
       const colors =
         result == null ? null : (JSON.parse(result) as Array<string> | null);
