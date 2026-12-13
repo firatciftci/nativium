@@ -968,6 +968,10 @@ fn dynamic(color: &Color) -> Option<DynamicColor> {
 
 impl Rgba {
     pub fn extended(self) -> [f32; 3] {
+        let inside = [self.r, self.g, self.b].map(|channel| channel > 0.0 && channel < 1.0);
+        if self.modern.is_none() || inside == [true; 3] {
+            return [self.r, self.g, self.b];
+        }
         let [r, g, b, _] = dynamic_of(self).convert(ColorSpaceTag::Srgb).components;
         [r, g, b]
     }

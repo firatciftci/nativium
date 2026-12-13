@@ -28,6 +28,7 @@ use crate::tree::{NodeId, Pseudo};
 use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 use crate::variant::{self, Variant};
+use crate::vars::Vars;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Env {
@@ -693,7 +694,7 @@ pub struct ComputedStyle {
     pub user_modify: u8,
     pub snap: Rc<Snap>,
     pub multicol: Rc<Multicol>,
-    pub vars: Rc<HashMap<String, String>>,
+    pub vars: Rc<Vars>,
     pub explicit_inherit: bool,
     pub var_refs: VarRefs,
     pub inert: Rc<Vec<(&'static str, String)>>,
@@ -751,8 +752,8 @@ pub struct ChangedVars {
     shares: bool,
     names: Rc<[String]>,
     refs: VarRefs,
-    before: Rc<HashMap<String, String>>,
-    after: Rc<HashMap<String, String>>,
+    before: Rc<Vars>,
+    after: Rc<Vars>,
 }
 
 impl VarsChange {
@@ -776,17 +777,7 @@ impl VarsChange {
         if Rc::ptr_eq(&previous.vars, &style.vars) {
             return Self::Unchanged;
         }
-        let mut names = Vec::new();
-        for (name, value) in previous.vars.iter() {
-            if style.vars.get(name) != Some(value) {
-                names.push(name.clone());
-            }
-        }
-        for name in style.vars.keys() {
-            if !previous.vars.contains_key(name) {
-                names.push(name.clone());
-            }
-        }
+        let names = previous.vars.changed(&style.vars);
         let mut refs = VarRefs::default();
         let mut inheriting = Vec::new();
         let mut shares = true;
@@ -843,11 +834,15 @@ impl ChangedVars {
                     None => vars.remove(name),
                 };
             }
+            if self
+                .names
+                .iter()
+                .all(|name| vars.get(name) == style.vars.get(name))
+            {
+                return Some(None);
+            }
             Rc::new(vars)
         };
-        if vars == style.vars {
-            return Some(None);
-        }
         let before = std::mem::replace(&mut style.vars, vars);
         Some(Some(Rc::new(Self {
             resets: false,
@@ -1122,7 +1117,7 @@ impl ComputedStyle {
             user_modify: 0,
             snap: Rc::new(Snap::default()),
             multicol: Rc::new(Multicol::default()),
-            vars: Rc::new(HashMap::default()),
+            vars: Rc::new(Vars::default()),
             inert: Rc::new(Vec::new()),
             flow: Flow(None),
         }
@@ -4444,11 +4439,7 @@ fn in_range(name: &str, value: &str) -> bool {
         })
 }
 
-pub(crate) fn substitute(
-    value: &str,
-    vars: &HashMap<String, String>,
-    depth: u32,
-) -> Option<String> {
+pub(crate) fn substitute(value: &str, vars: &Vars, depth: u32) -> Option<String> {
     if !value.contains("var(") {
         return Some(value.to_owned());
     }
@@ -4927,7 +4918,7 @@ pub fn uses_viewport(value: &str) -> bool {
         }
         let unit = value[start..index].to_ascii_lowercase();
         let unit = unit.trim_start_matches(['s', 'l', 'd']);
-        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") || unit.starts_with("cq") {
+        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") {
             return true;
         }
     }
@@ -5974,9 +5965,9 @@ impl Styler {
             }
             if entry.sheet.keyframes.iter().any(|keyframes| {
                 keyframes.frames.iter().any(|(_, declarations)| {
-                    declarations
-                        .iter()
-                        .any(|declaration| uses_viewport(&declaration.value))
+                    declarations.iter().any(|declaration| {
+                        uses_viewport(&declaration.value) || uses_query_units(&declaration.value)
+                    })
                 })
             }) {
                 return true;
@@ -6624,7 +6615,7 @@ impl Styler {
         matched: &[Matched],
         parent: &ComputedStyle,
         animated: &HashMap<String, String>,
-    ) -> Rc<HashMap<String, String>> {
+    ) -> Rc<Vars> {
         let mut overrides: Vec<(&str, Option<String>)> = Vec::new();
         for (name, registration) in &self.registered {
             let current = parent.vars.get(name);
@@ -6655,29 +6646,29 @@ impl Styler {
         }
         let is_unchanged = overrides.iter().all(|(name, value)| {
             value.as_ref().is_none_or(|value| !value.contains("var("))
-                && parent.vars.get(*name) == value.as_ref()
+                && parent.vars.get(name) == value.as_ref()
         });
         if is_unchanged {
             return parent.vars.clone();
         }
         let mut raw = (*parent.vars).clone();
         for (name, value) in &overrides {
-            match value {
-                Some(value) => raw.insert((*name).to_owned(), value.clone()),
-                None => raw.remove(*name),
-            };
+            raw.set((*name).to_owned(), value.clone());
         }
         let substituted: Vec<(&str, Option<String>)> = overrides
             .iter()
             .filter(|(_, value)| value.as_ref().is_some_and(|value| value.contains("var(")))
-            .map(|(name, _)| (*name, substitute(&raw[*name], &raw, 0)))
+            .map(|(name, _)| {
+                (
+                    *name,
+                    raw.get(name).and_then(|value| substitute(value, &raw, 0)),
+                )
+            })
             .collect();
         for (name, value) in substituted {
-            match value {
-                Some(value) => raw.insert(name.to_owned(), value),
-                None => raw.remove(name),
-            };
+            raw.set(name.to_owned(), value);
         }
+        raw.settle();
         Rc::new(raw)
     }
 

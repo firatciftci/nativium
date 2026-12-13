@@ -44,11 +44,23 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .flex b { height: 20px; margin: 0; }
 .cols table { width: 80px; border-collapse: separate; border-spacing: 2.66667px; background: rgb(220 220 220); }
 .cols td { height: 25px; padding: 0; background: rgb(200 60 60); }
+.cols .collapsed { border-collapse: collapse; border: 3px solid rgb(30 60 200); margin-left: 0.4px; }
+.cols.short { height: 44px; }
+.collapsed td { height: 14px; border: 1px solid rgb(30 200 60); }
+.collapsed .wide { border: 4px solid rgb(40 40 40); }
 .g > :nth-child(n+5) { order: 1; }
 .g > .list { order: 0; margin: 0; list-style: disc outside; font: 16px/20px sans-serif; }
 .list li { background: rgb(40 40 40); margin-bottom: 2px; }
 .list li::marker { color: transparent; }
 .list .dark { color-scheme: dark; background: Canvas; border-top: 4px solid CanvasText; }
+.marks { font: 16px/20px sans-serif; margin: 0; list-style: disc inside; color: rgb(30 60 200); }
+.marks .circle { list-style-type: circle; }
+.marks .square { list-style-type: square; }
+.marks i { display: inline-block; width: 12px; height: 10px; background: rgb(40 40 40); }
+.g > ul.marks { order: 0; }
+.g > .lines { order: 2; }
+.g > details.marks { order: 3; }
+.g > .lines ~ .cols { order: 4; }
 </style>
 <div class="g">
 <div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
@@ -59,13 +71,17 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe lines"><span>wide words wrap over several lines here</span></div>
 <div class="probe cols"><div class="frag flex">${"<b></b>".repeat(7)}</div></div>
 <div class="probe cols"><table>${"<tr><td></td><td></td></tr>".repeat(5)}</table></div>
+<div class="probe cols short"><table class="collapsed">${"<tr><td></td><td></td></tr>".repeat(2)}<tr><td class="wide"></td><td></td></tr>${"<tr><td></td><td></td></tr>".repeat(2)}</table></div>
 <ul class="probe list"><li></li><li><div></div></li><li class="dark"></li><li><span></span></li><li><div style="height: 6px"></div></li></ul>
+<ul class="probe marks"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li><li></li></ul>
+<details class="probe marks"><summary><i></i></summary></details>
+<details class="probe marks" open><summary><i></i></summary></details>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
   host.id = "sn-paint";
-  host.setAttribute("style", "position: absolute; left: 0; top: 100px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
+  host.setAttribute("style", "position: absolute; left: 0; top: 72px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
 })()`;
