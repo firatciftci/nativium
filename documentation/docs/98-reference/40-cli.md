@@ -73,7 +73,7 @@ nativium create <directory>
 
 Options:
 
-- `--template <svelte|sveltekit|preact|react-router|tanstack-start>`: Picks the framework of the app (default: `svelte`).
+- `--template <svelte|sveltekit|preact|react-router|tanstack-start|nuxt>`: Picks the framework of the app (default: `svelte`).
 - `--tailwind`: Adds Tailwind CSS.
 - `--ui`: Adds `@nativium/ui`, which draws Bits UI components with native controls.
 

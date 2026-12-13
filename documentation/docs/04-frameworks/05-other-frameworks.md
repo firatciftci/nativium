@@ -164,7 +164,7 @@ export default defineConfig({ plugins: [angular(), nativium()] });
 
 ## Metaframeworks
 
-Nativium supports [SvelteKit](sveltekit-on-native), [React Router](react-router), and [TanStack Start](tanstack-start) today, but Next.js, Nuxt, and Astro don't work yet.
+Nativium supports [SvelteKit](sveltekit-on-native), [React Router](react-router), [TanStack Start](tanstack-start), and [Nuxt](nuxt) today, but Next.js and Astro don't work yet.
 
 ## Without a framework
 

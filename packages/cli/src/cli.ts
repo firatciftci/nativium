@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 import type { Rect } from "@nativium/core/internal/a11y";
+import type { AppConfig } from "@nativium/core/internal/build";
+import type { DevServer } from "@nativium/vite/integration";
 import {
   Controller,
   HeadlessHost,
   isOp,
   OPS,
 } from "@nativium/core/internal/dev";
+import { nativeApi } from "@nativium/vite/integration";
+import { findRunner } from "@nativium/vite/internal/integrations";
 import { create } from "create-nativium";
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -156,9 +160,13 @@ async function androidStamp(serial: string, id: string): Promise<string> {
   return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
 }
 
-async function launchIos(url: string, device: NativeDevice): Promise<void> {
+async function launchIos(
+  url: string,
+  device: NativeDevice,
+  config: AppConfig,
+): Promise<void> {
   if (!device.running) await run("xcrun", ["simctl", "boot", device.id]);
-  const shell = await devShell(process.cwd(), "ios");
+  const shell = await devShell(process.cwd(), "ios", config);
   await ensureDevApp(
     "ios",
     shell,
@@ -177,10 +185,14 @@ async function launchIos(url: string, device: NativeDevice): Promise<void> {
   ]);
 }
 
-async function launchAndroid(url: string, device: NativeDevice): Promise<void> {
+async function launchAndroid(
+  url: string,
+  device: NativeDevice,
+  config: AppConfig,
+): Promise<void> {
   const { port } = new URL(url);
   const serial = device.id;
-  const shell = await devShell(process.cwd(), "android");
+  const shell = await devShell(process.cwd(), "android", config);
   await ensureDevApp(
     "android",
     shell,
@@ -216,6 +228,29 @@ function platformsOf(names: Array<string>): Set<Platform> {
   return platforms;
 }
 
+async function serveVite(
+  root: string,
+  port: string | undefined,
+): Promise<DevServer> {
+  const server = await createServer({
+    root,
+    mode: "development",
+    ...(port != null && { server: { port: Number(port) } }),
+  });
+  await server.listen();
+  server.printUrls();
+  const origin = server.resolvedUrls?.local[0];
+  if (origin == null) {
+    await server.close();
+    throw new Error("the dev server has no local address");
+  }
+  return {
+    origin,
+    api: nativeApi(server.config.plugins) ?? { app: {}, config: {} },
+    close: async () => server.close(),
+  };
+}
+
 async function dev(
   names: Array<string>,
   on: Array<string>,
@@ -232,18 +267,15 @@ async function dev(
         )
       : [];
   const root = process.cwd();
-  const server = await createServer({
-    root,
-    mode: "development",
-    ...(port != null && { server: { port: Number(port) } }),
-  });
-  await server.listen();
-  server.printUrls();
-  const url = server.resolvedUrls?.local[0];
-  if (url == null) {
-    await server.close();
-    throw new Error("the dev server has no local address");
-  }
+  const runner = await findRunner(root);
+  const server =
+    runner == null
+      ? await serveVite(root, port)
+      : await runner.dev(root, {
+          port: port == null ? undefined : Number(port),
+        });
+  if (runner != null) print(`  ➜  Local:   ${server.origin}`);
+  const url = server.origin;
   const headless = platforms.has("headless") ? new HeadlessHost(url) : null;
   const web = platforms.has("web") ? new WebDevice(url) : null;
   let forget: (() => void) | null = null;
@@ -259,8 +291,8 @@ async function dev(
     await web?.start();
     for (const device of devices)
       await (device.platform === "ios"
-        ? launchIos(url, device)
-        : launchAndroid(url, device));
+        ? launchIos(url, device, server.api.config)
+        : launchAndroid(url, device, server.api.config));
   } catch (error) {
     await close();
     throw error;

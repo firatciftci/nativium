@@ -15,6 +15,7 @@ export const TEMPLATES = [
   "preact",
   "react-router",
   "tanstack-start",
+  "nuxt",
 ] as const;
 
 export const OPTIONS = {
@@ -146,6 +147,13 @@ const FRAMEWORKS: Record<Template, Framework> = {
     },
     plugins: ["tanstackStart()", "react()"],
   },
+  nuxt: {
+    runtime: ["nuxt", "vue"],
+    tools: ["@nativium/nuxt", "vue-tsc"],
+    check: "nuxt typecheck",
+    imports: {},
+    plugins: [],
+  },
 };
 
 function packageJson(
@@ -157,12 +165,12 @@ function packageJson(
     ...framework.runtime,
     ...(ui ? ["@nativium/ui", "bits-ui"] : []),
   ];
+  const isNuxt = template === "nuxt";
   const tools = [
     "nativium",
-    "@nativium/vite",
+    ...(isNuxt ? [] : ["@nativium/vite", "vite"]),
     "@types/node",
     "typescript",
-    "vite",
     ...framework.tools,
     ...(tailwind ? ["tailwindcss", "@tailwindcss/vite"] : []),
   ];
@@ -176,7 +184,7 @@ function packageJson(
         dev: "nativium dev",
         "dev:ios": "nativium dev ios",
         "dev:android": "nativium dev android",
-        build: "vite build",
+        build: isNuxt ? "nuxt build" : "vite build",
         "build:ios": "nativium build ios",
         "build:android": "nativium build android",
         check: framework.check,
@@ -189,6 +197,13 @@ function packageJson(
   )}\n`;
 }
 
+function identity(name: string): { title: string; id: string } {
+  return {
+    title: `name: ${JSON.stringify(name)}`,
+    id: `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`,
+  };
+}
+
 function viteConfig(name: string, { template, tailwind }: Options): string {
   const framework = FRAMEWORKS[template];
   const imports: Record<string, string> = {
@@ -197,8 +212,7 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     ...(tailwind && { "@tailwindcss/vite": "tailwindcss" }),
     vite: "{ defineConfig }",
   };
-  const title = `name: ${JSON.stringify(name)}`;
-  const id = `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`;
+  const { title, id } = identity(name);
   const withOrigin = `{
       app: {
         ${title},
@@ -215,6 +229,7 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     }`,
     "react-router": withOrigin,
     "tanstack-start": withOrigin,
+    nuxt: withOrigin,
   };
   const plugins = [
     ...(tailwind ? ["tailwindcss()"] : []),
@@ -225,6 +240,27 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([from, names]) => `import ${names} from "${from}";\n`);
   return `${lines.join("")}\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
+}
+
+function nuxtConfig(name: string, { tailwind }: Options): string {
+  const { title, id } = identity(name);
+  return [
+    ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";\n\n'] : []),
+    "export default defineNuxtConfig({\n",
+    '  modules: ["@nativium/nuxt"],\n',
+    ...(tailwind
+      ? ['  css: ["~/app.css"],\n', "  vite: { plugins: [tailwindcss()] },\n"]
+      : []),
+    "  nativium: {\n",
+    "    app: {\n",
+    `      ${title},\n`,
+    `      ${id},\n`,
+    '      origin: "https://example.com",\n',
+    "    },\n",
+    "  },\n",
+    '  compatibilityDate: "2026-12-01",\n',
+    "});\n",
+  ].join("");
 }
 
 function json(value: unknown): string {
@@ -267,21 +303,43 @@ function withCss(file: string, css: string | null): string {
   return `${source.slice(0, end)}import "${css}";\n${source.slice(end)}`;
 }
 
+function sharedFiles(name: string, options: Options): Record<string, File> {
+  const { template, tailwind } = options;
+  const hasAppFolder = template === "react-router" || template === "nuxt";
+  return {
+    ".gitignore":
+      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nuxt/\n.output/\n.nativium/\n",
+    "package.json": packageJson(name, options),
+    "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
+    ...(template === "nuxt"
+      ? { "nuxt.config.ts": nuxtConfig(name, options) }
+      : { "vite.config.ts": viteConfig(name, options) }),
+    ...(tailwind && {
+      [hasAppFolder ? "app/app.css" : "src/app.css"]: { from: "app.css" },
+    }),
+  };
+}
+
 function files(name: string, options: Options): Record<string, File> {
   const { template, tailwind, ui } = options;
   const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
-  const shared = {
-    ".gitignore":
-      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nativium/\n",
-    "package.json": packageJson(name, options),
-    "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
-    "vite.config.ts": viteConfig(name, options),
-    ...(tailwind && {
-      [template === "react-router" ? "app/app.css" : "src/app.css"]: {
-        from: "app.css",
-      },
-    }),
-  };
+  const shared = sharedFiles(name, options);
+  if (template === "nuxt")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        files: [],
+        references: [
+          { path: "./.nuxt/tsconfig.app.json" },
+          { path: "./.nuxt/tsconfig.server.json" },
+          { path: "./.nuxt/tsconfig.shared.json" },
+          { path: "./.nuxt/tsconfig.node.json" },
+        ],
+      }),
+      "app/app.vue": { from: "nuxt/app.vue" },
+      "app/pages/index.vue": { from: "nuxt/index.vue" },
+      "server/api/greeting.ts": { from: "nuxt/greeting.ts" },
+    };
   if (template === "sveltekit")
     return {
       ...shared,

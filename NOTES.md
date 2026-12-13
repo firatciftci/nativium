@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Nuxt on native, and integrations that start Vite
+
+- An `Integration` can have a `runner` with `dev` and `build`. `nativium dev` and `nativium build` call it instead of starting Vite from `vite.config.ts`, for frameworks whose apps have none. It returns the dev origin, the build's root and native `outDir`, and the Nativium plugin's `api`, which carries the app config the CLI used to read from the Vite config. `@nativium/vite` names no framework.
+- Nuxt 4.7 uses Vite's Environment API only with `experimental.viteEnvironmentApi`, which defaults to on from `compatibilityVersion: 5`. Without it, Nuxt runs the client and the server as two Vite servers. It builds only the client in `vite.build`, so a native environment never builds. `@nativium/nuxt` turns the option on.
+- Because Nuxt's `addVitePlugin` scopes plugins to the `client` and server environments, it can't reach a native one. The module adds `nativium()` in the `vite:extend` hook instead. The native entry is a module that writes `window.__NUXT__.config` and the `#__nuxt` root, then imports Nuxt's client entry.
+- As with TanStack Start, Nuxt's plugins see the native environment named `client`. The client manifest, dev server, and stable entry plugins, along with `ssr-styles` and a few others, stay on the web. `ssr-styles` marks component styles free of side effects because SSR inlines them into the page, which would drop them from the native bundle.
+- In development, the runner owns the HTTP server that Vite's WebSocket server and the Nativium hub attach to. Every other request goes to Nuxt's own listener. Under Vite's `base` (`/_nuxt/`), the native dev environment strips the base from module URLs before it fetches them.
+- Because Nuxt's auto-import transform rewrote `setInterval` in `@nativium/core` when the package is a workspace link outside `node_modules`, the module excludes the core's folder.
+- Style requests with a query, such as Vue's `?vue&type=style&lang.css`, now become native style sheets like plain `.css` imports, instead of the `document.createElement("style")` that Vite injects in an IIFE build.
+- `frameworks/nuxt` runs in development and in a release build on the headless host in `pnpm fast`, with Nuxt's production server (`.output/server/index.mjs`) as the release origin.
+
 ### 2026-12-13: TanStack Start on native
 
 - `@nativium/tanstack-start` pairs with `tanstackStart()` through its `tanstack-start-core:config` plugin. Start's plugins pick their work by environment name: the server function compiler, the code splitter, and the route tree plugin each run only in the environment named `client`. In the native environment, the integration hands each of those plugins an environment that reports the name `client`, so that the native build gets the client's transforms, which turn server functions into fetch calls and remove server-only route options. It also copies the client environment's `optimizeDeps.exclude`, which keeps Start's packages out of the dependency optimizer, because they import Start's virtual entry modules.

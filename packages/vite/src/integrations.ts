@@ -4,7 +4,24 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import type { NativeApi } from "./plugins.ts";
 
+export type DevServer = {
+  origin: string;
+  api: NativeApi;
+  close: () => Promise<void>;
+};
+export type Build = { root: string; outDir: string; api: NativeApi };
+export type Runner = {
+  dev: (
+    root: string,
+    options: { port: number | undefined },
+  ) => Promise<DevServer>;
+  build: (
+    root: string,
+    options: { outDir: string | undefined },
+  ) => Promise<Build>;
+};
 export type Integration = {
   name: string;
   framework: string;
@@ -12,6 +29,7 @@ export type Integration = {
   pairs: string;
   plugins: Array<Plugin>;
   pair: (group: Array<Plugin>) => void | Promise<void>;
+  runner?: Runner;
 };
 
 type Manifest = {
@@ -54,6 +72,16 @@ export async function findIntegrations(
         found.set(integration.name, integration);
   }
   return [...found.values()];
+}
+
+export async function findRunner(root: string): Promise<Runner | null> {
+  const integrations = await findIntegrations(path.resolve(root));
+  return integrations.find(({ runner }) => runner != null)?.runner ?? null;
+}
+
+export function nativeApi(plugins: ReadonlyArray<Plugin>): NativeApi | null {
+  const plugin = plugins.find(({ name }) => name === "nativium:native");
+  return (plugin?.api as NativeApi | undefined) ?? null;
 }
 
 async function flatten(option: PluginOption): Promise<Array<Plugin>> {

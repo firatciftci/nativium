@@ -120,11 +120,15 @@ export function devServer(
 export function webServer(
   root: string,
   args: Array<string>,
+  {
+    script = VITE,
+    variables = {},
+  }: { script?: string; variables?: Record<string, string> } = {},
 ): { child: ChildProcess; output: Array<string>; started: Promise<string> } {
   const output: Array<string> = [];
-  const child = spawn(process.execPath, [VITE, ...args], {
+  const child = spawn(process.execPath, [script, ...args], {
     cwd: root,
-    env: ENV,
+    env: { ...ENV, ...variables },
     stdio: ["ignore", "pipe", "pipe"],
   });
   for (const stream of [child.stdout, child.stderr])
@@ -134,7 +138,9 @@ export function webServer(
   const started = vi.waitFor(
     () => {
       expect(child.exitCode, output.join("")).toBeNull();
-      const url = /Local:\s+(http:\/\/\S+)/.exec(output.join(""))?.[1];
+      const url = /(?:Local:|Listening on)\s+(http:\/\/\S+)/.exec(
+        output.join(""),
+      )?.[1];
       expect(url).toBeDefined();
       return url ?? "";
     },

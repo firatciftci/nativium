@@ -78,6 +78,26 @@ const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
 const TYPESCRIPT = /\.[cm]?tsx?$/;
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
+const CSS_MODIFIERS = new Set(["inline", "raw", "url", "direct"]);
+
+function inlineRequest(id: string): string | null {
+  const [file = id, query] = id.split("?", 2);
+  if (query == null) return CSS_FILE.test(file) ? `${file}?inline` : null;
+  const params = query.split("&");
+  const lang = params.at(-1) ?? "";
+  if (!CSS_FILE.test(lang) || params.some((param) => CSS_MODIFIERS.has(param)))
+    return null;
+  return `${file}?${[...params.slice(0, -1), "inline", lang].join("&")}`;
+}
+
+function isInlineCss(id: string): boolean {
+  const [file = id, query = ""] = id.split("?", 2);
+  const params = query.split("&");
+  return (
+    params.includes("inline") &&
+    (CSS_FILE.test(file) || CSS_FILE.test(params.at(-1) ?? ""))
+  );
+}
 const DOCUMENT_MODULE = "virtual:nativium/document";
 const PREAMBLE_MODULE = "virtual:nativium/preamble";
 const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
@@ -245,6 +265,33 @@ function lowerSyntax(): Plugin {
   };
 }
 
+class NativeDevEnvironment extends DevEnvironment {
+  override async fetchModule(
+    ...[id, ...rest]: Parameters<DevEnvironment["fetchModule"]>
+  ): ReturnType<DevEnvironment["fetchModule"]> {
+    const { base } = this.config;
+    const url =
+      base !== "/" && id.startsWith(base) ? `/${id.slice(base.length)}` : id;
+    return super.fetchModule(url, ...rest);
+  }
+}
+
+function httpServerOf(
+  server: ViteDevServer,
+): ViteDevServer["httpServer"] | null {
+  const { ws } = server.config.server;
+  return server.httpServer ?? (ws === false ? null : (ws?.server ?? null));
+}
+
+function serverOrigin(server: ViteDevServer): string | null {
+  const local = server.resolvedUrls?.local[0];
+  if (local != null) return local;
+  const address = httpServerOf(server)?.address();
+  return typeof address === "object" && address != null
+    ? `http://localhost:${address.port}/`
+    : null;
+}
+
 function servedModules(): Plugin {
   let server: ViteDevServer | null = null;
   return {
@@ -263,8 +310,9 @@ function servedModules(): Plugin {
     async load(id) {
       if (!id.startsWith(SERVED)) return null;
       const url = id.slice(SERVED.length);
-      const base = server?.resolvedUrls?.local[0];
-      const response = base == null ? null : await fetch(new URL(url, base));
+      const origin = server == null ? null : serverOrigin(server);
+      const response =
+        origin == null ? null : await fetch(new URL(url, origin));
       if (response?.ok !== true)
         throw new Error(`the dev server does not serve ${url}`);
       return response.text();
@@ -469,8 +517,7 @@ function nativeModules(): Plugin {
     async resolveId(id, importer, options) {
       if (
         importer == null ||
-        !CSS_FILE.test(id) ||
-        id.includes("?") ||
+        inlineRequest(id) == null ||
         importer.includes("?")
       )
         return null;
@@ -478,8 +525,9 @@ function nativeModules(): Plugin {
         ...options,
         skipSelf: true,
       });
-      if (resolved == null) return null;
-      return `\0nativium-css:${resolved.id}.js`;
+      const request = resolved == null ? null : inlineRequest(resolved.id);
+      if (request == null) return null;
+      return `\0nativium-css:${encodeURIComponent(request)}.js`;
     },
     load(id) {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
@@ -497,9 +545,11 @@ function nativeModules(): Plugin {
         ].join("\n");
       }
       if (!id.startsWith("\0nativium-css:")) return null;
-      const file = id.slice("\0nativium-css:".length, -".js".length);
+      const request = decodeURIComponent(
+        id.slice("\0nativium-css:".length, -".js".length),
+      );
       return [
-        `import css from ${JSON.stringify(`${file}?inline`)};`,
+        `import css from ${JSON.stringify(request)};`,
         "if (import.meta.hot) import.meta.hot.accept();",
         sheetSource("css"),
       ].join("\n");
@@ -512,9 +562,8 @@ function inlineCss(): Plugin {
     name: "nativium:inline-css",
     enforce: "post",
     transform(code, id) {
-      const [file = id, query = ""] = id.split("?", 2);
-      if (!CSS_FILE.test(file) || !query.split("&").includes("inline"))
-        return null;
+      if (!isInlineCss(id)) return null;
+      const [file = id] = id.split("?", 1);
       const match = INLINE_CSS.exec(code);
       if (match?.[1] == null) return null;
       const source = JSON.parse(match[1]) as string;
@@ -738,7 +787,7 @@ function native(
             dev: {
               moduleRunnerTransform: true,
               createEnvironment: (name, config) =>
-                new DevEnvironment(name, config, {
+                new NativeDevEnvironment(name, config, {
                   hot: true,
                   transport: hub.channel,
                 }),
@@ -794,7 +843,8 @@ function native(
         server,
         searchForWorkspaceRoot(server.config.root),
       );
-      if (server.httpServer != null) hub.attach(server.httpServer);
+      const http = httpServerOf(server);
+      if (http != null) hub.attach(http);
       mirrorLoopback(server);
       server.middlewares.use(CLIENT_PATH, (_, response, next) => {
         void serveDevClient(response, next);

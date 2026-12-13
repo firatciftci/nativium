@@ -13,3 +13,5 @@ build/
 packages/core/test/fixtures/.dev-*/
 apps/kit/.test/
 .build-lock/
+.nuxt/
+.output/

@@ -186,3 +186,46 @@ it("writes a TanStack Start app with its routes in src/routes", () => {
     readFileSync(path.join(app, "src/routes/__root.tsx"), "utf8"),
   ).toContain('} from "@tanstack/react-router";\nimport "../app.css";\n');
 });
+
+it("writes a Nuxt app with the module in nuxt.config.ts and no Vite config", () => {
+  const app = scaffold("nuxt-app", {
+    template: "nuxt",
+    tailwind: true,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "nuxt.config.ts"), "utf8")).toBe(
+    `import tailwindcss from "@tailwindcss/vite";
+
+export default defineNuxtConfig({
+  modules: ["@nativium/nuxt"],
+  css: ["~/app.css"],
+  vite: { plugins: [tailwindcss()] },
+  nativium: {
+    app: {
+      name: "nuxt-app",
+      id: "com.example.nuxtapp",
+      origin: "https://example.com",
+    },
+  },
+  compatibilityDate: "2026-12-01",
+});
+`,
+  );
+  expect(readdirSync(app)).not.toContain("vite.config.ts");
+  for (const file of [
+    "app/app.vue",
+    "app/pages/index.vue",
+    "app/app.css",
+    "server/api/greeting.ts",
+  ])
+    expect(readFileSync(path.join(app, file), "utf8")).not.toBe("");
+  const manifest = JSON.parse(
+    readFileSync(path.join(app, "package.json"), "utf8"),
+  ) as {
+    scripts: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+  expect(manifest.scripts.build).toBe("nuxt build");
+  expect(manifest.devDependencies["@nativium/nuxt"]).toBeDefined();
+  expect(manifest.devDependencies.vite).toBeUndefined();
+});
