@@ -1,4 +1,7 @@
+import type { NvAlertDialog } from "./alert-dialog.ts";
 import type { NvDialog } from "./dialog.ts";
+
+type ClosedBy = "any" | "closerequest" | "none";
 
 type DialogEvents = {
   beforetoggle: ToggleEvent;
@@ -10,11 +13,12 @@ type DialogEvents = {
 export type Elements = {
   "nv-dialog": {
     element: NvDialog;
-    properties: {
-      open: boolean;
-      closedby: "any" | "closerequest" | "none";
-      returnValue: string;
-    };
+    properties: { open: boolean; closedby: ClosedBy; returnValue: string };
+    events: DialogEvents;
+  };
+  "nv-alert-dialog": {
+    element: NvAlertDialog;
+    properties: { open: boolean; closedby: ClosedBy; returnValue: string };
     events: DialogEvents;
   };
 };

@@ -8,10 +8,10 @@ type Attributes<Tag extends keyof Elements> = Omit<
   Properties<Tag> &
   Handlers<Tag>;
 
+type Tags = { [Tag in keyof Elements]: Attributes<Tag> };
+
 declare module "preact" {
   namespace JSX {
-    interface IntrinsicElements {
-      "nv-dialog": Attributes<"nv-dialog">;
-    }
+    interface IntrinsicElements extends Tags {}
   }
 }

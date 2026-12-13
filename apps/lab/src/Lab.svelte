@@ -1,8 +1,8 @@
 <script lang="ts">
+  import "@nativium/ui/alert-dialog";
   import "@nativium/ui/dialog";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
-  import * as AlertDialog from "#ui/alert-dialog";
   import * as Combobox from "#ui/combobox";
   import * as ContextMenu from "#ui/context-menu";
   import * as Drawer from "#ui/drawer";
@@ -21,7 +21,6 @@
   let name = $state("Ada Lovelace");
   let draft = $state("Ada Lovelace");
   let dialog = $state(false);
-  let alert = $state(false);
   let drawer = $state(false);
   let snap = $state<number | string | null>("148px");
   let bold = $state(false);
@@ -133,33 +132,47 @@
         </div>
       </nv-dialog>
 
-      <AlertDialog.Root bind:open={alert}>
-        <AlertDialog.Trigger>
-          {#snippet child({ props })}
-            <Button variant="destructive" class="alert-trigger" {...props}
-              >Delete account</Button
+      <Button
+        variant="destructive"
+        class="alert-trigger"
+        commandfor="delete-account"
+        command="--show">Delete account</Button
+      >
+      <nv-alert-dialog
+        id="delete-account"
+        class="w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background p-6 text-foreground shadow-lg sm:max-w-lg"
+        aria-labelledby="delete-account-title"
+        aria-describedby="delete-account-description"
+        onclose={(event) => {
+          if (event.currentTarget.returnValue === "delete")
+            last = "Deleted account";
+        }}
+      >
+        <form method="dialog" class="grid gap-4">
+          <div class="flex flex-col gap-2 text-center sm:text-left">
+            <h2
+              id="delete-account-title"
+              class="text-lg leading-none font-semibold"
             >
-          {/snippet}
-        </AlertDialog.Trigger>
-        <AlertDialog.Content>
-          <AlertDialog.Header>
-            <AlertDialog.Title>Delete your account?</AlertDialog.Title>
-            <AlertDialog.Description
-              >This removes your profile and all of its data.</AlertDialog.Description
+              Delete your account?
+            </h2>
+            <p
+              id="delete-account-description"
+              class="text-sm text-muted-foreground"
             >
-          </AlertDialog.Header>
-          <AlertDialog.Footer>
-            <AlertDialog.Cancel class="cancel">Cancel</AlertDialog.Cancel>
-            <AlertDialog.Action
-              class="confirm"
-              onclick={() => {
-                last = "Deleted account";
-                alert = false;
-              }}>Delete</AlertDialog.Action
+              This removes your profile and all of its data.
+            </p>
+          </div>
+          <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+            <Button variant="outline" class="cancel" value="cancel"
+              >Cancel</Button
             >
-          </AlertDialog.Footer>
-        </AlertDialog.Content>
-      </AlertDialog.Root>
+            <Button variant="destructive" class="confirm" value="delete"
+              >Delete</Button
+            >
+          </div>
+        </form>
+      </nv-alert-dialog>
     </div>
   </section>
 

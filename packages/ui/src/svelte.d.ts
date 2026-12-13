@@ -8,8 +8,8 @@ type Attributes<Tag extends keyof Elements> = Omit<
   Properties<Tag> &
   Handlers<Tag>;
 
+type Tags = { [Tag in keyof Elements]: Attributes<Tag> };
+
 declare module "svelte/elements" {
-  interface SvelteHTMLElements {
-    "nv-dialog": Attributes<"nv-dialog">;
-  }
+  interface SvelteHTMLElements extends Tags {}
 }

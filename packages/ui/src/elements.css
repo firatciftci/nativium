@@ -1,3 +1,4 @@
-nv-dialog:not(:defined) {
+nv-dialog:not(:defined),
+nv-alert-dialog:not(:defined) {
   display: none;
 }
