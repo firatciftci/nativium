@@ -18,6 +18,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextPaint
 import android.util.Base64
 import android.util.Log
 import android.view.Choreographer
@@ -268,11 +269,41 @@ public class NativiumView @JvmOverloads public constructor(
     return body
   }
 
-  internal fun printPages(geometry: FloatArray, repeats: IntArray) {
+  internal fun printPages(
+    geometry: FloatArray,
+    repeats: IntArray,
+    root: FloatArray,
+    title: String,
+    margins: FloatArray,
+    texts: Array<String>,
+  ) {
     val repeated = ArrayList<View>()
     for (id in repeats) views[id]?.let(repeated::add)
-    val pdf = printPdf(viewport.content, density, geometry, repeated)
-    post { showPrintDialog(context, "Document", pdf) }
+    val target = if (root.size == 3) views[root[0].toInt()] ?: return else viewport.content
+    fillPrintImages(target)
+    val origin = if (root.size == 3) root[1] to root[2] else 0f to 0f
+    val placed = margins.toList().chunked(12).mapIndexed { index, values ->
+      val paint = TextPaint(
+        typesetter.paint(
+          texts[index * 3 + 1],
+          values[3],
+          values[4].toInt(),
+          values[5] != 0f,
+          values[6],
+          values[7].toInt(),
+          texts[index * 3 + 2],
+        ),
+      )
+      paint.color = Color.argb(values[11], values[8], values[9], values[10])
+      PrintMargin(values[0].toInt(), texts[index * 3], values[1], values[2], paint)
+    }
+    val pdf = printPdf(target, density, geometry, repeated, origin, placed)
+    post { showPrintDialog(context, title, pdf) }
+  }
+
+  private fun fillPrintImages(view: View) {
+    (view as? NodeView)?.fillPrintImage()
+    if (view is ViewGroup) for (index in 0 until view.childCount) fillPrintImages(view.getChildAt(index))
   }
 
   internal fun screenshot(done: (String) -> Unit) {

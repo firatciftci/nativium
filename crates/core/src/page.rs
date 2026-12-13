@@ -1,4 +1,7 @@
 use crate::css::{Declaration, PageRule, PageSelector};
+use crate::generated::{Content, Item};
+use crate::style::{ComputedStyle, TextAlign, VerticalAlign};
+use crate::text::TextMeasurer;
 use crate::values::{self, Units};
 
 const MM: f32 = 96.0 / 25.4;
@@ -69,7 +72,6 @@ impl Context {
         let right = self.index.is_multiple_of(2) != self.rtl;
         selector.name.is_none()
             && (!selector.first || self.index == 0)
-            && !selector.blank
             && (!selector.left || !right)
             && (!selector.right || right)
     }
@@ -177,6 +179,230 @@ fn expand(declaration: &Declaration) -> Vec<(&'static str, String)> {
 }
 
 type Rank = (bool, u32, u32, usize);
+
+pub type Cascaded<'a> = Vec<(u32, u32, usize, &'a Declaration)>;
+
+pub fn margin_declarations<'a>(
+    rules: impl Iterator<Item = (&'a PageRule, u32)>,
+    context: &Context,
+) -> (Cascaded<'a>, Vec<(&'static str, Cascaded<'a>)>) {
+    let mut page = Vec::new();
+    let mut boxes: Vec<(&'static str, Cascaded<'a>)> = Vec::new();
+    for (sequence, (rule, origin)) in rules.enumerate() {
+        let specificity = if rule.selectors.is_empty() {
+            Some(0)
+        } else {
+            rule.selectors
+                .iter()
+                .filter(|selector| context.matches(selector))
+                .map(PageSelector::specificity)
+                .max()
+        };
+        let Some(specificity) = specificity else {
+            continue;
+        };
+        for declaration in &rule.declarations {
+            page.push((origin, specificity, sequence, declaration));
+        }
+        for (name, declarations) in &rule.margins {
+            let index = match boxes.iter().position(|(known, _)| known == name) {
+                Some(index) => index,
+                None => {
+                    boxes.push((name, Vec::new()));
+                    boxes.len() - 1
+                }
+            };
+            for declaration in declarations {
+                boxes[index]
+                    .1
+                    .push((origin, specificity, sequence, declaration));
+            }
+        }
+    }
+    (page, boxes)
+}
+
+pub fn margin_defaults(name: &str) -> [&'static str; 2] {
+    let align = match name {
+        "top-left-corner" | "bottom-left-corner" | "top-right" | "bottom-right" => "right",
+        "top-right-corner" | "bottom-right-corner" | "top-left" | "bottom-left" => "left",
+        _ => "center",
+    };
+    let vertical = match name {
+        "left-top" | "right-top" => "top",
+        "left-bottom" | "right-bottom" => "bottom",
+        _ => "middle",
+    };
+    [align, vertical]
+}
+
+#[derive(Debug, Clone)]
+pub struct Margin {
+    pub page: usize,
+    pub text: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub baseline: f32,
+    pub style: ComputedStyle,
+}
+
+fn content_text(style: &ComputedStyle, page: usize, total: usize) -> Option<String> {
+    let Content::Items(items, _) = &style.generated.content else {
+        return None;
+    };
+    let counter = |name: &str| match name {
+        "page" => page as i32 + 1,
+        "pages" => total as i32,
+        _ => 0,
+    };
+    let mut text = String::new();
+    for item in items {
+        match item {
+            Item::Text(part) => text.push_str(part),
+            Item::Counter(name, kind) | Item::Counters(name, _, kind) => {
+                text.push_str(&crate::generated::format(counter(name), kind));
+            }
+            _ => {}
+        }
+    }
+    Some(text)
+}
+
+fn distribute(available: f32, sizes: [f32; 2]) -> [f32; 2] {
+    let sum = sizes[0] + sizes[1];
+    if sum <= 0.0 {
+        return [available / 2.0; 2];
+    }
+    [available * sizes[0] / sum, available * sizes[1] / sum]
+}
+
+fn spans(start: f32, available: f32, sizes: [Option<f32>; 3]) -> [[f32; 2]; 3] {
+    let [a, b, c] = sizes;
+    match b {
+        Some(b) => {
+            let side = 2.0 * a.unwrap_or(0.0).max(c.unwrap_or(0.0));
+            let [middle, sides] = distribute(available, [b, side]);
+            let half = sides / 2.0;
+            [
+                [start, half],
+                [start + half, middle],
+                [start + available - half, half],
+            ]
+        }
+        None => {
+            let [first, last] = distribute(available, [a.unwrap_or(0.0), c.unwrap_or(0.0)]);
+            [
+                [start, first],
+                [start, 0.0],
+                [start + available - last, last],
+            ]
+        }
+    }
+}
+
+pub fn place_margins(
+    boxes: Vec<(&'static str, ComputedStyle)>,
+    page: usize,
+    total: usize,
+    size: [f32; 2],
+    margins: [f32; 4],
+    measurer: &dyn TextMeasurer,
+) -> Vec<Margin> {
+    let [width, height] = size;
+    let [mt, mr, mb, ml] = margins;
+    let mut placed: Vec<(&'static str, String, ComputedStyle, f32, f32, f32, f32)> = Vec::new();
+    for (name, style) in boxes {
+        let Some(text) = content_text(&style, page, total) else {
+            continue;
+        };
+        let measured = measurer.measure(&text, &style);
+        let line = style.used_line_height(measured.line_height);
+        let baseline = (line - measured.ascent - measured.descent) / 2.0 + measured.ascent;
+        let empty = text.is_empty();
+        placed.push((
+            name,
+            text,
+            style,
+            if empty { 0.0 } else { measured.width },
+            line,
+            if empty { 0.0 } else { line },
+            baseline,
+        ));
+    }
+    let size_of = |name: &str, vertical: bool| {
+        placed
+            .iter()
+            .find(|entry| entry.0 == name)
+            .map(|entry| if vertical { entry.5 } else { entry.3 })
+    };
+    let row = |prefix: &str, vertical: bool| {
+        let names = if vertical {
+            ["top", "middle", "bottom"]
+        } else {
+            ["left", "center", "right"]
+        };
+        let sizes = names.map(|part| size_of(&format!("{prefix}-{part}"), vertical));
+        if vertical {
+            spans(mt, height - mt - mb, sizes)
+        } else {
+            spans(ml, width - ml - mr, sizes)
+        }
+    };
+    let top = row("top", false);
+    let bottom = row("bottom", false);
+    let left = row("left", true);
+    let right = row("right", true);
+    let mut out = Vec::new();
+    for (name, text, style, text_width, line, _, baseline) in placed {
+        let rect = match name {
+            "top-left-corner" => [0.0, 0.0, ml, mt],
+            "top-right-corner" => [width - mr, 0.0, mr, mt],
+            "bottom-left-corner" => [0.0, height - mb, ml, mb],
+            "bottom-right-corner" => [width - mr, height - mb, mr, mb],
+            "top-left" => [top[0][0], 0.0, top[0][1], mt],
+            "top-center" => [top[1][0], 0.0, top[1][1], mt],
+            "top-right" => [top[2][0], 0.0, top[2][1], mt],
+            "bottom-left" => [bottom[0][0], height - mb, bottom[0][1], mb],
+            "bottom-center" => [bottom[1][0], height - mb, bottom[1][1], mb],
+            "bottom-right" => [bottom[2][0], height - mb, bottom[2][1], mb],
+            "left-top" => [0.0, left[0][0], ml, left[0][1]],
+            "left-middle" => [0.0, left[1][0], ml, left[1][1]],
+            "left-bottom" => [0.0, left[2][0], ml, left[2][1]],
+            "right-top" => [width - mr, right[0][0], mr, right[0][1]],
+            "right-middle" => [width - mr, right[1][0], mr, right[1][1]],
+            _ => [width - mr, right[2][0], mr, right[2][1]],
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let [bx, by, bw, bh] = rect;
+        let x = match style.text_align {
+            TextAlign::Right | TextAlign::WebkitRight => bx + bw - text_width,
+            TextAlign::End if !style.rtl => bx + bw - text_width,
+            TextAlign::Start if style.rtl => bx + bw - text_width,
+            TextAlign::Center | TextAlign::WebkitCenter => bx + (bw - text_width) / 2.0,
+            _ => bx,
+        };
+        let y = match style.vertical_align {
+            VerticalAlign::Middle => by + (bh - line) / 2.0,
+            VerticalAlign::Bottom => by + bh - line,
+            _ => by,
+        };
+        out.push(Margin {
+            page,
+            text,
+            x,
+            y,
+            width: text_width,
+            height: line,
+            baseline: y + baseline,
+            style,
+        });
+    }
+    out
+}
 
 pub fn resolve<'a>(
     rules: impl Iterator<Item = (&'a PageRule, u32)>,

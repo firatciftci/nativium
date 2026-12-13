@@ -187,8 +187,8 @@ overscroll-behavior-block overscroll-behavior-inline overscroll-behavior-x=2h
 overscroll-behavior-y=2h pad> padding:s padding-block:s padding-block-end:LP+
 padding-block-start:LP+ padding-bottom:LP+ padding-inline:s
 padding-inline-end:LP+ padding-inline-start:LP+ padding-left:LP+
-padding-right:LP+ padding-top:LP+ page=8 page-break-after>break-after
-page-break-before>break-before page-break-inside>break-inside
+padding-right:LP+ padding-top:LP+ page=8 page-break-after:s
+page-break-before:s page-break-inside:s
 page-orientation paint-order=2i perspective:L+=2 perspective-origin:O
 place-content:s place-items:s place-self:s pointer-events=2j position=2k
 position-anchor=1i position-area=2 position-try:s position-try-fallbacks=2

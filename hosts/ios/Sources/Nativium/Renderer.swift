@@ -30,6 +30,13 @@ final class Renderer {
   let compositor = Compositor()
   var timing = (core: 0.0, host: 0.0)
   private(set) var entries: Dictionary<UInt32, Entry> = [:]
+
+  func showImages() {
+    for entry in entries.values where !entry.node.image.isEmpty {
+      guard let view = entry.view else { continue }
+      images.show(entry.node.id, in: view, rect: entry.node.imageRect, scale: scale)
+    }
+  }
   private var pieced: Set<UInt32> = []
   private unowned let owner: NativiumView
   private let text: TextEngine

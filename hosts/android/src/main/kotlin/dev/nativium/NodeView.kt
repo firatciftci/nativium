@@ -810,6 +810,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     view.layout(embeddedRect.left, embeddedRect.top, embeddedRect.right, embeddedRect.bottom)
   }
 
+  internal fun fillPrintImage() {
+    val source = image ?: return
+    if (bitmap != null) return
+    val width = (imageRect[2] * root.density).roundToInt()
+    val height = (imageRect[3] * root.density).roundToInt()
+    if (width <= 0 || height <= 0) return
+    bitmap = root.images.cachedBitmap(root.images.resolve(source), width, height)
+  }
+
   private fun updateImage() {
     val source = image
     if (source == null) {

@@ -972,6 +972,7 @@ impl Layout<'_> {
             return taffy::compute_block_layout(self, taffy::NodeId::from(b), inputs, None);
         };
         let [width, height] = pages.first.content();
+        self.state.page_box = Some(b);
         self.state.fragmented = true;
         let children = self.state.boxes[b].children.clone();
         let found = self.lay_out_flow(b, children.clone(), width, &inputs);

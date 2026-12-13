@@ -3,34 +3,6 @@
     "class": "PRINT",
     "reason": "Applies only to print. It names a page type for paged media, which iOS and Android apps don't have."
   },
-  "property:page-break-after": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
-  "property:page-break-before": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
-  "property:page-break-inside": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
-  "property:print-color-adjust": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
-  "selector::first": {
-    "class": "PRINT",
-    "reason": "Applies only to print, where it selects pages inside `@page`."
-  },
-  "selector::left": {
-    "class": "PRINT",
-    "reason": "Applies only to print, where it selects pages inside `@page`."
-  },
-  "selector::right": {
-    "class": "PRINT",
-    "reason": "Applies only to print, where it selects pages inside `@page`."
-  },
   "property:window-drag": {
     "class": "PLATFORM",
     "reason": "Only installed desktop web apps can drag their window.",

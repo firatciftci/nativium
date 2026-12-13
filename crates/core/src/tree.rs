@@ -930,18 +930,25 @@ impl Tree {
     }
 
     pub fn document_mode(&self, root: NodeId) -> crate::style::Mode {
-        let state = self
-            .element_children(root)
+        mode_of_state(
+            self.document_element(root)
+                .and_then(|html| self.element(html))
+                .map(|element| element.state),
+        )
+    }
+
+    pub fn document_element(&self, root: NodeId) -> Option<NodeId> {
+        self.element_children(root)
             .chain(
                 self.node(root)
                     .host
                     .into_iter()
                     .flat_map(|host| self.element_children(host)),
             )
-            .filter_map(|child| self.element(child))
-            .map(|element| element.state)
-            .find(|state| state.has(State::DOCUMENT_ROOT));
-        mode_of_state(state)
+            .find(|&child| {
+                self.element(child)
+                    .is_some_and(|element| element.state.has(State::DOCUMENT_ROOT))
+            })
     }
 
     pub fn mode_of(&self, id: NodeId) -> crate::style::Mode {
