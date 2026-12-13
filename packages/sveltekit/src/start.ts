@@ -185,11 +185,9 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
     template.target?.attributes ?? { style: "display: contents" },
   );
   document.body.append(target);
-  handleFormPosts((form) => {
-    if (form.action.origin !== location.origin) return false;
-    void submit(form, kit);
-    return true;
-  });
+  handleFormPosts((form) =>
+    form.action.origin === location.origin ? { done: submit(form, kit) } : null,
+  );
   await kit.start(await kit.app(), target);
   dropPrefetches();
   started();
