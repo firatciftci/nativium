@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Tier 2 as custom elements
+
+- `@nativium/ui` is becoming a set of custom elements that any framework can use, starting with `nv-dialog`. Each element wraps the closest web primitive in its shadow root, so that focus, dismissal, and event order come from the browser on the web and from the engine (which matches Chromium) on a device.
+- `nv-dialog` wraps a real `<dialog>`. Its `open` property, `show()`, `close()`, `requestClose()`, `closedby`, `returnValue`, `<form method="dialog">`, and its `beforetoggle`, `toggle`, `cancel`, and `close` events behave as they do on `<dialog>`. A button opens or closes it with `commandfor` and one of the `--show`, `--close`, `--request-close`, and `--toggle` commands.
+- The element's own classes style the dialog box. The host has `display: contents`, and the inner `<dialog>` inherits the host's background, border, radius, shadow, padding, sizes, overflow, and opacity. The `--nv-backdrop` property sets the dim behind it.
+- On iOS and Android, the `nativium` export condition adds a presenter that hands the inner dialog to the host's existing `dialog` overlay as a surface. The hosts didn't change. Because swipes, taps outside, and the back gesture call `requestClose()`, a canceled `cancel` event keeps the dialog open. `closedby` sets which of them can close it.
+- Svelte 5.60 can't `bind:` to a property of a custom element (`bind:open` only works on `<details>`, and `bind:value` only on form controls), so a Svelte app passes the value and listens for the event. `@nativium/ui/svelte` and `@nativium/ui/preact` add the elements to the element types of Svelte and Preact.
+- Prior art checked: Ionic's [`@ionic/core`](https://ionicframework.com/docs/api/modal) 9 (inline overlays with `is-open` and `trigger`, sheet breakpoints, Stencil output targets for framework wrappers, and hidden inputs for forms), [Lit](https://lit.dev), [Shoelace and Web Awesome 3](https://webawesome.com) (`for` on popovers and tooltips, the Popover API, and ElementInternals), [Material Web](https://github.com/material-components/material-web), the [Open UI menu elements](https://open-ui.org/components/menu.explainer), [invoker commands](https://developer.chrome.com/blog/command-and-commandfor), React Native's [host components](https://reactnative.dev/docs/fabric-native-components-introduction), [Expo UI](https://docs.expo.dev/versions/latest/sdk/ui/), and NativeScript's [`registerElement`](https://docs.nativescript.org). Where the platform has no primitive, [Zag.js](https://zagjs.com) (MIT, framework-free, with a vanilla adapter) replaces Bits UI and vaul on the web for the later elements.
+
 ### 2026-12-13: import.meta in the native build
 
 - The native build is an IIFE, and Rolldown replaces any `import.meta` left in an IIFE with `{}` and logs `EMPTY_IMPORT_META`. Vite's preload helper reads `import.meta.url` and `import.meta.resolve`, and so do plugin-rsc and Nuxt's generated modules, so those reads got `undefined` in release builds.

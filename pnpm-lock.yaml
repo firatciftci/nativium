@@ -183,8 +183,8 @@ settings:
 
 overrides:
   '@awesome.me/webawesome>@lit/react': '-'
-  katex: ^0.18.2
   fflate@<0.7.5: ^0.7.5
+  katex: ^0.18.2
   minimatch@>=7 <11.0.8: ^11.0.12
   tar@<8.0.2: ^8.1.7
 
@@ -1313,6 +1313,9 @@ importers:
       '@nativium/vite':
         specifier: workspace:*
         version: link:../vite
+      preact:
+        specifier: ^11.3.0
+        version: 11.3.0
     linkDirectory: false
     publishDirectory: dist
 
