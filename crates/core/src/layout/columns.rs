@@ -1244,7 +1244,12 @@ impl Layout<'_> {
                 snap(x) + width,
                 snap(a.top + a.height),
             ];
-            super::table::rule_paints(out, rect, multicol.rule_style, color);
+            out.push(EdgePaint {
+                rect,
+                inline: false,
+                style: multicol.rule_style,
+                color,
+            });
         }
     }
 }

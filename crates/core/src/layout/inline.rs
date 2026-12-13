@@ -4460,10 +4460,7 @@ impl Layout<'_> {
                                     gaps,
                                     opacity: if style.font_blocked
                                         || (style.generated.marker.is_some()
-                                            && style
-                                                .generated
-                                                .symbol()
-                                                .is_some_and(crate::generated::is_disclosure))
+                                            && style.generated.symbol().is_some())
                                     {
                                         0.0
                                     } else {

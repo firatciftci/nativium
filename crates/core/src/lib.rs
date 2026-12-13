@@ -398,6 +398,8 @@ fn run_commands(
         .collect()
 }
 
+type DeviceFrames = rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])>;
+
 pub struct Core {
     tree: Tree,
     styler: Styler,
@@ -2582,8 +2584,11 @@ impl Core {
         }
         roots.sort_unstable();
         roots.dedup();
+        let mut device_frames = None;
         for id in roots {
-            let glyph = self.glyph(id);
+            let glyph = self
+                .glyph(id)
+                .map(|(glyph, color)| (self.place_glyph(id, glyph, &mut device_frames), color));
             let (Some(node), Some(style)) = (self.render_node(id), self.style(id)) else {
                 continue;
             };
@@ -3268,7 +3273,7 @@ impl Core {
         }
     }
 
-    fn device_frames(&self) -> rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])> {
+    fn device_frames(&self) -> DeviceFrames {
         let tree = self.paint_tree(0..self.render.len());
         self.render
             .iter()
@@ -3391,21 +3396,40 @@ impl Core {
         let element = self.tree.element(id)?;
         match element.tag.as_str() {
             "::marker" => {
-                let symbol = style
-                    .generated
-                    .symbol()
-                    .filter(|symbol| generated::is_disclosure(symbol))?;
-                let side = generated::symbol_size(symbol, style.font_size, 0.0);
+                let symbol = style.generated.symbol()?;
+                let node = self.render_node(id)?;
                 let text = self
                     .tree
                     .children(id)
                     .flat_map(|child| self.fragments(child))
                     .find_map(|fragment| match fragment.paint {
-                        layout::Paint::Text { baseline, .. } => Some(fragment.frame.y + baseline),
+                        layout::Paint::Text { baseline, .. } if fragment.parent == Some(id) => {
+                            Some([fragment.frame.x, fragment.frame.y + baseline])
+                        }
+                        layout::Paint::Text { baseline, .. } => Some([
+                            fragment.frame.x - node.frame.x,
+                            fragment.frame.y + baseline - node.frame.y,
+                        ]),
                         _ => None,
                     });
-                let node = self.render_node(id)?;
-                let baseline = text.map_or(node.frame.height, |baseline| baseline - node.frame.y);
+                if !generated::is_disclosure(symbol) {
+                    let kind = match symbol {
+                        "circle" => glyph::Symbol::Circle,
+                        "square" => glyph::Symbol::Square,
+                        _ => glyph::Symbol::Disc,
+                    };
+                    let [x, baseline] = text?;
+                    return Some((
+                        glyph::Glyph::Symbol {
+                            kind,
+                            rect: [x, baseline, 0.0, 0.0],
+                            stroke: 0.0,
+                        },
+                        style.color,
+                    ));
+                }
+                let side = generated::symbol_size(symbol, style.font_size, 0.0);
+                let baseline = text.map_or(node.frame.height, |[_, baseline]| baseline);
                 Some((
                     glyph::Glyph::Disclosure {
                         is_open: symbol == "disclosure-open",
@@ -3417,6 +3441,50 @@ impl Core {
                 ))
             }
             _ => None,
+        }
+    }
+
+    fn place_glyph(
+        &mut self,
+        id: NodeId,
+        glyph: glyph::Glyph,
+        frames: &mut Option<DeviceFrames>,
+    ) -> glyph::Glyph {
+        let glyph::Glyph::Symbol {
+            kind,
+            rect: [x, baseline, ..],
+            ..
+        } = glyph
+        else {
+            return glyph;
+        };
+        let (Some(style), Some(node)) = (self.style(id).cloned(), self.render_node(id)) else {
+            return glyph;
+        };
+        let inset = [
+            style.border(3) + node.padding[3],
+            style.border(0) + node.padding[0],
+        ];
+        let ascent = self.layout.ascent(&style, self.measurer.as_ref());
+        let scale = self.env.scale;
+        let rounded = (ascent * scale).round();
+        let third = (rounded * 2.0 / 3.0).floor();
+        let side = ((third + 1.0) / 2.0).floor() / scale;
+        let drop = (3.0 * (rounded - third) / 2.0).floor() / scale;
+        let [dx, dy] = frames
+            .get_or_insert_with(|| self.device_frames())
+            .get(&id)
+            .map_or([0.0; 2], |frame| frame.0);
+        let snap = crate::device::snap;
+        glyph::Glyph::Symbol {
+            kind,
+            rect: [
+                snap(dx + x) + 1.0 / scale - inset[0],
+                snap(dy + baseline - rounded / scale) + drop - inset[1],
+                side,
+                side,
+            ],
+            stroke: 1.0 / scale,
         }
     }
 

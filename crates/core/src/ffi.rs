@@ -911,10 +911,11 @@ fn node_of(
         (effects_key, filter_key).hash(&mut hasher);
         effects_key = hasher.finish();
     }
-    if is_box && let Some(table) = core.table_paint(node.node) {
+    if is_box && let Some(table) = core.table_paint(node.id) {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         effects_key.hash(&mut hasher);
         format!("{table:?}").hash(&mut hasher);
+        placed.subpixel.map(f32::to_bits).hash(&mut hasher);
         effects |= SN_EFFECT_TABLE;
         effects_key = hasher.finish();
     }
@@ -1490,6 +1491,10 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
     out
 }
 
+fn keeps_subpixel(node: &SnNode) -> bool {
+    node.clip != 0 || node.effects & SN_EFFECT_TABLE != 0
+}
+
 pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
     let tree = core.paint_tree(0..core.rendered().len());
     let ordinals = tree.ordinals();
@@ -1577,7 +1582,7 @@ impl Frames {
             let placed = placements[position];
             let mut converted = node_of(core, node, style, position, &placed);
             converted.index = ordinals[position];
-            if converted.clip != 0 {
+            if keeps_subpixel(&converted) {
                 self.subpixels.insert(converted.id, placed.subpixel);
             }
             let pieces = tree.pieces(position);
@@ -1681,10 +1686,10 @@ impl Frames {
             };
             let placed = placements[position];
             let mut converted = node_of(core, node, style, position, &placed);
-            if converted.clip == 0 {
-                self.subpixels.remove(&converted.id);
-            } else {
+            if keeps_subpixel(&converted) {
                 self.subpixels.insert(converted.id, placed.subpixel);
+            } else {
+                self.subpixels.remove(&converted.id);
             }
             let place = places[position];
             converted.index = ordinals[position];
@@ -2361,8 +2366,14 @@ pub unsafe extern "C" fn sn_core_svg_filter(
 /// listed topmost first; rects are relative to the node's border box.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
-    let SnCore { core, paint, .. } = unsafe { &mut *core };
-    paint_of(core, paint, id)
+    let SnCore {
+        core,
+        paint,
+        frames,
+        ..
+    } = unsafe { &mut *core };
+    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
+    paint_of(core, paint, id, shift)
 }
 
 #[derive(Default)]
@@ -2467,21 +2478,59 @@ pub(crate) struct PaintBuffers {
     stops: Vec<SnStop>,
     filters: Vec<SnFilter>,
     edges: Vec<SnEdge>,
+    shapes: Vec<crate::layout::EdgeShape>,
+    holes: Vec<[f32; 4]>,
+    clips: Vec<[f32; 4]>,
 }
 
-pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> SnPaint {
+pub(crate) fn table_shapes(
+    table: &crate::layout::TablePaint,
+    shift: [f32; 2],
+    shapes: &mut Vec<crate::layout::EdgeShape>,
+    holes: &mut Vec<[f32; 4]>,
+    clips: &mut Vec<[f32; 4]>,
+) {
+    for edge in &table.edges {
+        edge.shapes(shift, shapes);
+    }
+    holes.extend(
+        table
+            .holes
+            .iter()
+            .map(|&hole| crate::layout::snap_rect(hole, shift)),
+    );
+    clips.extend(
+        table
+            .clips
+            .iter()
+            .map(|&clip| crate::layout::snap_rect(clip, shift)),
+    );
+}
+
+pub(crate) fn paint_of(
+    core: &mut Core,
+    buffers: &mut PaintBuffers,
+    id: u32,
+    shift: [f32; 2],
+) -> SnPaint {
     let PaintBuffers {
         shadows,
         layers,
         stops,
         filters,
         edges,
+        shapes,
+        holes,
+        clips,
     } = buffers;
     shadows.clear();
     layers.clear();
     stops.clear();
     filters.clear();
     edges.clear();
+    shapes.clear();
+    holes.clear();
+    clips.clear();
     let empty = SnPaint {
         shadows: shadows.as_ptr(),
         shadow_count: 0,
@@ -2500,39 +2549,36 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
         clip_count: 0,
     };
     let Some(mut frame) = core.frame(id).or_else(|| {
-        core.member(id)
-            .and(core.render_node(id))
+        (id & crate::layout::SYNTHETIC != 0 || core.member(id).is_some())
+            .then(|| core.render_node(id))
+            .flatten()
             .map(|node| node.frame)
     }) else {
         return empty;
     };
     let mut area = [0.0; 4];
-    let (clips, clip_count) = core.table_paint(id).map_or((std::ptr::null(), 0), |table| {
-        (table.clips.as_ptr(), table.clips.len())
-    });
-    let (holes, hole_count) = match core.table_paint(id) {
-        Some(table) => {
-            if let Some(grid) = table.area {
-                area = grid;
-                frame.width = grid[2];
-                frame.height = grid[3];
-            }
-            edges.extend(table.edges.iter().map(|edge| SnEdge {
-                kind: edge.kind,
-                rect: edge.rect,
-                width: edge.width,
-                intervals: edge.intervals,
-                color: edge.color.into(),
-            }));
-            (table.holes.as_ptr(), table.holes.len())
+    if let Some(table) = core.table_paint(id) {
+        if let Some(grid) = table.area {
+            area = grid;
+            frame.width = grid[2];
+            frame.height = grid[3];
         }
-        None => (std::ptr::null(), 0),
-    };
+        table_shapes(table, shift, shapes, holes, clips);
+        edges.extend(shapes.iter().map(|edge| SnEdge {
+            kind: edge.kind,
+            rect: edge.rect,
+            width: edge.width,
+            intervals: edge.intervals,
+            color: edge.color.into(),
+        }));
+    }
+    let (holes, hole_count) = (holes.as_ptr(), holes.len());
+    let (clips, clip_count) = (clips.as_ptr(), clips.len());
     let Some(node) = core.render_node(id) else {
         return empty;
     };
     let padding = node.padding;
-    let Some(style) = core.style(id) else {
+    let Some(style) = core.style(node.style_of) else {
         return empty;
     };
     let current = style.color;

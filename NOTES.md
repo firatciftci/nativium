@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: device-pixel table edges and symbol markers
+
+- `TablePaint` now keeps each collapsed edge and column rule unsnapped, as a rect with its style and color. `sn_core_paint` and the reference painter first shift the edges, holes, and clips by the node's subpixel offset, then snap them to device pixels, and only then split each edge into fill rects or a dashed line. Chromium does the same with `ToPixelSnappedRect` on each edge. Before this, the core rounded edges to whole points in table coordinates, so at 2.625x and 3x an edge drew a partial device pixel inside the cells.
+- In a multi-column container, each fragment of a box with table paint (a table, a cell, or a fieldset) gets its own copy, with the edges moved into the fragment and clipped to its height. Later columns now draw their own rows, with no edge spilling past a fragment. `sn_core_paint` also handles a fragment's synthetic id, which used to get no paint at all.
+- Disc, circle, and square markers are drawn as shapes instead of font glyphs, as Blink's `ListMarker::PaintSymbol` does. The marker text is transparent, and the marker is either a filled ellipse, an ellipse outlined one device pixel wide, or a filled square. The rect comes from Blink's `RelativeSymbolMarkerRect` and is snapped to device pixels. On iOS, the font glyphs had drawn the square as a tall bar and the circle as a clipped glyph. Vertical writing modes still use the horizontal rect.
+- An inside marker that ends its block drops its trailing space from its accessible name, the way Chromium does. A marker followed by content keeps it.
+- Prior art checked: Chromium's `table_painters.cc`, `list_marker.cc` (`RelativeSymbolMarkerRect`, `WidthOfSymbol`), and `text_fragment_painter.cc` (`PaintSymbol`).
+
 ### 2026-12-13: `window` in Chromium's prototype shape, and child frames
 
 - Every Hermes runtime now turns on `SettableGlobalPrototype` (patch `0016`). `installWindow()` builds Chromium's chain: `window`, then `Window.prototype`, then the named properties object (`WindowProperties`), then `EventTarget.prototype`. `window` prints `[object Window]`, `window instanceof EventTarget` is `true`, and `Window` has Chromium's constants and constructor errors. The headless host sets the same chain on Node's global and removes Node's own `"global"` tag.
