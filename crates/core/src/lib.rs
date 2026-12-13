@@ -2465,6 +2465,12 @@ impl Core {
                         self.changes.touched.extend_from_slice(&laid.touched);
                         self.changes.inserted.extend_from_slice(&laid.inserted);
                         self.changes.reparented.extend_from_slice(&laid.reparented);
+                    } else if !laid.moved.is_empty()
+                        || !laid.touched.is_empty()
+                        || !laid.inserted.is_empty()
+                        || !laid.reparented.is_empty()
+                    {
+                        self.synced.layout = false;
                     }
                     self.changes.removed.extend_from_slice(&laid.removed);
                     if self.changes.moved.len() + self.changes.inserted.len()
