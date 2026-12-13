@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { WEBRTC_REVISION } from "./build.ts";
 
 const root = path.resolve(import.meta.dirname, "..", "..");
@@ -121,4 +122,26 @@ export function buildHeadless(): string {
     { cwd: root, stdio: "inherit" },
   );
   return output;
+}
+
+export function refreshHeadless(): void {
+  if (
+    process.platform !== "darwin" ||
+    process.arch !== "arm64" ||
+    !hasWebRTC("darwin-arm64")
+  )
+    return;
+  const output = path.join(
+    webrtcCache("darwin-arm64"),
+    "libnativium_webrtc.dylib",
+  );
+  const inputs = [
+    ...ENGINE_SOURCES,
+    path.join(crate, "cpp", "engine.h"),
+    path.join(crate, "include", "nativium_webrtc_abi.h"),
+    path.join(root, "crates", "core", "include", "nativium.h"),
+  ];
+  const built = existsSync(output) ? statSync(output).mtimeMs : 0;
+  if (inputs.every((input) => statSync(input).mtimeMs < built)) return;
+  buildHeadless();
 }
