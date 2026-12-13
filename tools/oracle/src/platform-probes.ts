@@ -1159,4 +1159,66 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       worker.terminate();
       return { window, worker: inWorker };
     },
+    async printEvents() {
+      const log: Array<Array<unknown>> = [];
+      const query = matchMedia("print");
+      let isPrinting = false;
+      let isDone = false;
+      const finish = { resolve: (): void => {} };
+      const settled = new Promise<void>((resolve) => {
+        finish.resolve = resolve;
+      });
+      const check = (): void => {
+        if (isDone) return;
+        const after = log.findLastIndex(([type]) => type === "beforeprint");
+        const rest = log.slice(after);
+        if (!(
+          rest.some(([type]) => type === "afterprint") &&
+          rest.some(([type, value]) => type === "change" && value === false)
+        )) {
+          return;
+        }
+
+        isDone = true;
+        setTimeout(finish.resolve, 50);
+      };
+      query.addEventListener("change", () => {
+        if (query.matches) isPrinting = true;
+        log.push(["change", query.matches]);
+        if (isPrinting) check();
+      });
+      for (const type of ["beforeprint", "afterprint"])
+        addEventListener(type, (event) => {
+          log.push([type, event.isTrusted, event.cancelable, query.matches]);
+          queueMicrotask(() => {
+            log.push([`${type} microtask`]);
+          });
+          if (isPrinting) check();
+        });
+      print();
+      log.push(["returned"]);
+      await Promise.race([
+        settled,
+        new Promise((resolve) => {
+          setTimeout(resolve, 5000);
+        }),
+      ]);
+      const last = log.findLastIndex(([type]) => type === "beforeprint");
+      const pass = log.slice(last);
+      const at = (type: string, value?: unknown): number =>
+        pass.findIndex(
+          (entry) =>
+            entry[0] === type && (value === undefined || entry[1] === value),
+        );
+      return {
+        returnsFirst: log.findIndex(([type]) => type === "returned") < last,
+        beforeprint: pass[0]?.slice(1),
+        afterprint: pass[at("afterprint")]?.slice(1),
+        microtaskBeforeChange: at("beforeprint microtask") < at("change", true),
+        changes: pass
+          .filter(([type]) => type === "change")
+          .map(([, value]) => value),
+        afterprintAfterChange: at("afterprint") > at("change", true),
+      };
+    },
   };

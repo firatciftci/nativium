@@ -161,7 +161,7 @@ import {
   navigation,
   navigationGlobals,
 } from "./navigation.ts";
-import { printDocument } from "./print.ts";
+import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
@@ -447,6 +447,8 @@ class ResizeObserver {
 idl(ResizeObserver);
 
 const rendering = { isQueued: false };
+
+onPrintMedia(refreshMedia);
 
 onLayout(() => {
   if (rendering.isQueued) return;

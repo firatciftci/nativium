@@ -127,7 +127,11 @@ async function nativeWords(
   };
   try {
     flush();
+    const printed = new Promise((resolve) => {
+      addEventListener("afterprint", resolve, { once: true });
+    });
     print();
+    await printed;
   } finally {
     printing.inspect = null;
     style.remove();
@@ -226,10 +230,6 @@ async function events(): Promise<Array<string>> {
   });
   const outer = frame.contentWindow;
   const inner = outer?.frames[0];
-  const query = matchMedia("print");
-  query.addEventListener("change", () => {
-    log.push("change");
-  });
   for (const [name, target] of [
     ["top", globalThis],
     ["outer", outer],
@@ -238,7 +238,7 @@ async function events(): Promise<Array<string>> {
     for (const type of ["beforeprint", "afterprint"]) {
       target?.addEventListener(type, (event) => {
         log.push(
-          `${name} ${type} ${event.constructor.name} ${event.isTrusted} ${event.bubbles} ${event.cancelable} ${query.matches}`,
+          `${name} ${type} ${event.constructor.name} ${event.isTrusted} ${event.bubbles} ${event.cancelable}`,
         );
         queueMicrotask(() => {
           log.push(`${name} ${type} microtask`);
@@ -248,21 +248,39 @@ async function events(): Promise<Array<string>> {
         log.push(`${name} on${type}`);
       });
     }
+  const printed = async (target: EventTarget | null): Promise<unknown> =>
+    new Promise((resolve) => {
+      target?.addEventListener("afterprint", resolve, { once: true });
+    });
   log.push(`print ${print.name} ${print.length}`);
+  const top = printed(globalThis);
   print();
   log.push("returned");
+  await top;
+  const framed = printed(outer);
   outer?.print();
-  log.push("frame returned");
+  log.push("returned");
+  await framed;
   await Promise.resolve();
   frame.remove();
   return log;
 }
 
-it("fires beforeprint and afterprint as Chromium does", async () => {
+function withoutReturns(log: Array<string>): Array<string> {
+  return log.filter(
+    (line) => line !== "returned" && !line.endsWith(" microtask"),
+  );
+}
+
+it("fires beforeprint and afterprint in each window as Chromium does", async () => {
   const expected = await tab.evaluate(events);
   const app = render(Empty);
   try {
-    expect(await events()).toEqual(expected);
+    const log = await events();
+    expect(withoutReturns(log)).toEqual(withoutReturns(expected));
+    expect(log.indexOf("returned")).toBeLessThan(
+      log.indexOf("top beforeprint Event true false false"),
+    );
   } finally {
     await app.destroy();
   }
