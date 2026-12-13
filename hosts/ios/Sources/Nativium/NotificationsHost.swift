@@ -58,13 +58,18 @@ final class NotificationResponses: NSObject, UNUserNotificationCenterDelegate, @
   }
 
   func userNotificationCenter(
-    _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
     let isSilent = notification.request.content.userInfo[Self.silentKey] as? Bool == true
-    return isSilent ? [.banner, .list] : [.banner, .list, .sound]
+    completionHandler(isSilent ? [.banner, .list] : [.banner, .list, .sound])
   }
 
-  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    defer { completionHandler() }
     guard let id = response.notification.request.content.userInfo[Self.idKey] as? String else { return }
     let action = response.actionIdentifier
     let isClosed = action == UNNotificationDismissActionIdentifier
