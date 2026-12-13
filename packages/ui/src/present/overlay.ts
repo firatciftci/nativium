@@ -17,7 +17,8 @@ export type Present = (overlay: Overlay) => Presented | null;
 
 export type MenuHost = {
   readonly anchor: HTMLElement;
-  readonly mode: "dropdown" | "context";
+  readonly mode: "dropdown" | "context" | "select";
+  readonly isChecked?: (item: HTMLElement) => boolean;
   readonly root: HTMLElement;
   select: (item: HTMLElement) => boolean;
   opened: () => void;

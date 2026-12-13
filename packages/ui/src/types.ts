@@ -9,6 +9,7 @@ import type {
   NvSubmenu,
 } from "./menu.ts";
 import type { NvPopover } from "./popover.ts";
+import type { NvSelect } from "./select.ts";
 import type { NvSheet } from "./sheet.ts";
 import type { NvTooltip } from "./tooltip.ts";
 
@@ -64,6 +65,25 @@ type Item<Element> = {
 };
 
 export type Elements = {
+  "nv-select": {
+    element: NvSelect;
+    properties: {
+      open: boolean;
+      for: string;
+      name: string;
+      value: string;
+      values: Array<string>;
+      multiple: boolean;
+      required: boolean;
+      disabled: boolean;
+    };
+    events: {
+      beforetoggle: ToggleEvent;
+      toggle: ToggleEvent;
+      input: Event;
+      change: Event;
+    };
+  };
   "nv-menu": {
     element: NvMenu;
     properties: { open: boolean; for: string; context: boolean };

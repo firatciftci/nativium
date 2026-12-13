@@ -9,6 +9,7 @@ const KINDS: Record<string, "item" | "checkbox" | "radio"> = {
 };
 
 const keys = new WeakMap<Element, string>();
+const checkers = new WeakMap<Element, (item: HTMLElement) => boolean>();
 const counter = { next: 0 };
 
 function keyOf(element: Element): string {
@@ -64,6 +65,18 @@ function item(element: Element): MenuEntry {
 
 type Section = { title?: string; children: Array<MenuEntry> };
 
+function option(element: HTMLElement): MenuEntry {
+  const owner = element.closest("nv-select");
+  const isChecked = owner == null ? undefined : checkers.get(owner);
+  return {
+    kind: owner?.hasAttribute("multiple") === true ? "checkbox" : "radio",
+    id: keyOf(element),
+    title: element.getAttribute("label") ?? textOf(element).title,
+    ...(element.hasAttribute("disabled") && { disabled: true }),
+    checked: isChecked?.(element) ?? false,
+  };
+}
+
 function submenu(element: Element): MenuEntry | null {
   const trigger = element.querySelector(":scope > nv-menuitem");
   if (trigger == null) return null;
@@ -81,39 +94,47 @@ function submenu(element: Element): MenuEntry | null {
 
 function group(element: Element): Section {
   const legend = element.querySelector(":scope > legend");
+  const title =
+    element.getAttribute("label") ??
+    (legend == null ? null : textOf(legend).title);
   return {
-    ...(legend != null && { title: textOf(legend).title }),
+    ...(title != null && { title }),
     children: entries(element).flatMap((entry) =>
       entry.kind === "section" ? entry.children : [entry],
     ),
   };
 }
 
+function place(element: Element, sections: Array<Section>): void {
+  const current = sections.at(-1)?.children;
+  switch (element.localName) {
+    case "hr": {
+      sections.push({ children: [] });
+      break;
+    }
+    case "fieldset":
+    case "optgroup": {
+      sections.push(group(element), { children: [] });
+      break;
+    }
+    case "option": {
+      if (element instanceof HTMLElement) current?.push(option(element));
+      break;
+    }
+    case "nv-submenu": {
+      const entry = submenu(element);
+      if (entry != null) current?.push(entry);
+      break;
+    }
+    default: {
+      if (Object.hasOwn(KINDS, element.localName)) current?.push(item(element));
+    }
+  }
+}
+
 export function entries(root: Element): Array<MenuEntry> {
   const sections: Array<Section> = [{ children: [] }];
-  for (const element of root.children) {
-    const name = element.localName;
-    const current = sections.at(-1)?.children;
-    if (Object.hasOwn(KINDS, name)) current?.push(item(element));
-    else
-      switch (name) {
-        case "hr": {
-          sections.push({ children: [] });
-          break;
-        }
-        case "fieldset": {
-          sections.push(group(element), { children: [] });
-          break;
-        }
-        case "nv-submenu": {
-          const entry = submenu(element);
-          if (entry != null) current?.push(entry);
-
-          break;
-        }
-        // No default
-      }
-  }
+  for (const element of root.children) place(element, sections);
   const filled = sections.filter((section) => section.children.length > 0);
   const [only] = filled;
   if (filled.length === 1 && only?.title == null) return only?.children ?? [];
@@ -122,7 +143,7 @@ export function entries(root: Element): Array<MenuEntry> {
 
 function find(root: Element, key: string): HTMLElement | null {
   for (const element of root.querySelectorAll<HTMLElement>(
-    "nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio",
+    "nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio, option",
   ))
     if (keys.get(element) === key) return element;
   return null;
@@ -130,6 +151,7 @@ function find(root: Element, key: string): HTMLElement | null {
 
 export const attachMenu: AttachMenu = (host: MenuHost) => {
   let isShown = false;
+  if (host.isChecked != null) checkers.set(host.root, host.isChecked);
   const view = new NativeView(
     "menu",
     { anchor: nodeIdOf(host.anchor), mode: host.mode, open: false },

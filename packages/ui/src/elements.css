@@ -4,7 +4,9 @@
   nv-sheet,
   nv-popover,
   nv-tooltip,
-  nv-link-preview
+  nv-link-preview,
+  nv-menu,
+  nv-select
 ):not(:defined) {
   display: none;
 }

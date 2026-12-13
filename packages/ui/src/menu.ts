@@ -29,18 +29,18 @@ const STYLE = `
 const ITEMS = "nv-menuitem, nv-menuitemcheckbox, nv-menuitemradio";
 const LONG_PRESS = 500;
 
-function itemsOf(menu: HTMLElement): Array<HTMLElement> {
-  return [...menu.querySelectorAll<HTMLElement>(ITEMS)].filter(
-    (item) => item.closest("nv-menu") === menu,
-  );
-}
+const OWNERS = "nv-menu, nv-select";
 
 function isEnabled(item: HTMLElement): boolean {
   return !item.hasAttribute("disabled");
 }
 
 export class NvMenu extends Base {
-  static readonly observedAttributes = ["open", "for", "context"];
+  static readonly observedAttributes: Array<string> = [
+    "open",
+    "for",
+    "context",
+  ];
 
   readonly #surface: HTMLElement;
   #anchor: HTMLElement | null = null;
@@ -57,7 +57,7 @@ export class NvMenu extends Base {
     adopt(root, STYLE);
     this.#surface = document.createElement("div");
     this.#surface.part.add("menu");
-    this.#surface.setAttribute("role", "menu");
+    this.#surface.setAttribute("role", this.popup());
     this.#surface.append(document.createElement("slot"));
     root.append(this.#surface);
     for (const type of ["beforetoggle", "toggle"])
@@ -114,9 +114,7 @@ export class NvMenu extends Base {
       return;
     }
     this.#anchor?.setAttribute("aria-expanded", "true");
-    itemsOf(this)
-      .find((item) => isEnabled(item))
-      ?.focus();
+    this.initial(this.items().filter((item) => isEnabled(item)))?.focus();
   }
 
   #choose(item: HTMLElement): boolean {
@@ -128,28 +126,15 @@ export class NvMenu extends Base {
   #select(item: HTMLElement): boolean {
     const event = new Event("select", { bubbles: true, cancelable: true });
     if (!item.dispatchEvent(event)) return true;
-    if (item.localName === "nv-menuitemcheckbox") {
-      item.toggleAttribute("checked");
-      item.dispatchEvent(new Event("change", { bubbles: true }));
-    } else if (item.localName === "nv-menuitemradio") {
-      const scope = item.closest("fieldset, nv-menu");
-      const radios = scope?.querySelectorAll("nv-menuitemradio") ?? [];
-      for (const other of radios)
-        if (other !== item) other.removeAttribute("checked");
-      if (!item.hasAttribute("checked")) {
-        item.setAttribute("checked", "");
-        item.dispatchEvent(new Event("change", { bubbles: true }));
-      }
-    }
-    return item.hasAttribute("keepopen");
+    return this.perform(item);
   }
 
   #activate(event: MouseEvent): void {
     const item =
       event.target instanceof Element
-        ? event.target.closest<HTMLElement>(ITEMS)
+        ? event.target.closest<HTMLElement>(this.itemSelector())
         : null;
-    if (item == null || item.closest("nv-menu") !== this) return;
+    if (item == null || item.closest(OWNERS) !== this) return;
     if (!isEnabled(item)) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -174,7 +159,7 @@ export class NvMenu extends Base {
   }
 
   #key(event: KeyboardEvent): void {
-    const items = itemsOf(this).filter((item) => isEnabled(item));
+    const items = this.items().filter((item) => isEnabled(item));
     const active = document.activeElement;
     const current = active instanceof HTMLElement ? items.indexOf(active) : -1;
     let target: HTMLElement | undefined;
@@ -224,8 +209,8 @@ export class NvMenu extends Base {
   #hover(event: PointerEvent): void {
     if (event.pointerType !== "mouse" || !(event.target instanceof Element))
       return;
-    const item = event.target.closest<HTMLElement>(ITEMS);
-    if (item == null || item.closest("nv-menu") !== this) return;
+    const item = event.target.closest<HTMLElement>(this.itemSelector());
+    if (item == null || item.closest(OWNERS) !== this) return;
     item.focus();
     for (const submenu of this.querySelectorAll<
       HTMLElementTagNameMap["nv-menu"]
@@ -255,12 +240,14 @@ export class NvMenu extends Base {
       anchor.setAttribute("aria-haspopup", "menu");
       return;
     }
-    const isContext = this.hasAttribute("context");
-    if (!isContext) anchor.setAttribute("aria-haspopup", "menu");
+    const mode = this.mode();
+    const isContext = mode === "context";
+    if (!isContext) anchor.setAttribute("aria-haspopup", this.popup());
     this.#native = attachMenu({
       anchor,
-      mode: isContext ? "context" : "dropdown",
+      mode,
       root: this,
+      isChecked: (item) => this.checked(item),
       select: (item) => this.#choose(item),
       opened: () => {
         this.#reflect(true);
@@ -314,6 +301,49 @@ export class NvMenu extends Base {
   #cancel(): void {
     if (this.#timer != null) clearTimeout(this.#timer);
     this.#timer = null;
+  }
+
+  protected items(): Array<HTMLElement> {
+    return [...this.querySelectorAll<HTMLElement>(this.itemSelector())].filter(
+      (item) => item.closest(OWNERS) === this,
+    );
+  }
+
+  protected itemSelector(): string {
+    return ITEMS;
+  }
+
+  protected popup(): "menu" | "listbox" {
+    return "menu";
+  }
+
+  protected mode(): "dropdown" | "context" | "select" {
+    return this.hasAttribute("context") ? "context" : "dropdown";
+  }
+
+  protected checked(item: HTMLElement): boolean {
+    return item.hasAttribute("checked");
+  }
+
+  protected initial(items: Array<HTMLElement>): HTMLElement | undefined {
+    return items.at(0);
+  }
+
+  protected perform(item: HTMLElement): boolean {
+    if (item.localName === "nv-menuitemcheckbox") {
+      item.toggleAttribute("checked");
+      item.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (item.localName === "nv-menuitemradio") {
+      const scope = item.closest("fieldset, nv-menu");
+      const radios = scope?.querySelectorAll("nv-menuitemradio") ?? [];
+      for (const other of radios)
+        if (other !== item) other.removeAttribute("checked");
+      if (!item.hasAttribute("checked")) {
+        item.setAttribute("checked", "");
+        item.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    }
+    return item.hasAttribute("keepopen");
   }
 
   connectedCallback(): void {
