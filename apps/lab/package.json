@@ -25,6 +25,7 @@
   },
   "devDependencies": {
     "@nativium/vite": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "4.3.5",
     "nativium": "workspace:*",
     "tailwindcss": "4.3.5"

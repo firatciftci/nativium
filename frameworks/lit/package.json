@@ -1,0 +1,17 @@
+{
+  "name": "framework-lit",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "lit": "^3.3.3"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*",
+    "nativium": "workspace:*"
+  }
+}

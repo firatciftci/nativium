@@ -1,3 +1,4 @@
+import type { Integration } from "@nativium/vite/integration";
 import type { Options } from "@sveltejs/vite-plugin-svelte";
 import type { Plugin, UserConfig } from "vite";
 import {
@@ -8,7 +9,6 @@ import {
   sheetSource,
   warnUnsupported,
 } from "@nativium/vite/integration";
-import { svelte as sveltePlugin } from "@sveltejs/vite-plugin-svelte";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -19,7 +19,13 @@ import { crawlFrameworkPkgs } from "vitefu";
 import { unsupported } from "./unsupported.ts";
 import { viewComponent } from "./view-component.ts";
 
-type Handler = (this: unknown, ...args: Array<unknown>) => unknown;
+type Handler = (
+  this: { environment?: { name: string; config: { mode: string } } },
+  ...args: Array<unknown>
+) => unknown;
+type SvelteApi = {
+  options?: { dynamicCompileOptions?: Options["dynamicCompileOptions"] };
+};
 type Compiled = {
   code: string;
   meta?: { svelte?: { css?: { code?: string } | null } };
@@ -48,6 +54,8 @@ const DELEGATED = "(element[event_symbol] ??= {})[event_name] = handler;";
 const LISTENED = `${DELEGATED}
 	if (event_name === "contextmenu")
 		element[handler == null ? "removeEventListener" : "addEventListener"](event_name, __nativium_listened);`;
+const CONFIG = "vite-plugin-svelte:config";
+const COMPILE = "vite-plugin-svelte:compile";
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
 const UI_ALIASES = new Map([
   ["bits-ui", "@nativium/ui/internal/bits"],
@@ -56,22 +64,20 @@ const UI_ALIASES = new Map([
 
 function inlineStyles(plugin: Plugin): void {
   const hook = plugin.transform;
-  if (
-    hook == null ||
-    typeof hook === "function" ||
-    plugin.name !== "vite-plugin-svelte:compile"
-  )
+  if (hook == null || typeof hook === "function" || plugin.name !== COMPILE)
     return;
   const original = hook.handler as Handler;
-  const handler: Handler = async function handler(
-    this: unknown,
-    ...args: Array<unknown>
-  ) {
+  const handler: Handler = async function handler(...args) {
     const result = (await original.apply(this, args)) as
       | Compiled
       | null
       | undefined;
-    if (result == null) return result;
+    const environment = this.environment;
+    if (
+      result == null ||
+      (environment?.name !== NATIVE && environment?.config.mode !== "test")
+    )
+      return result;
     const css = lowerCss(result.meta?.svelte?.css?.code ?? "", String(args[1]));
     return {
       ...result,
@@ -223,19 +229,18 @@ async function optimizeDeps(
   };
 }
 
-function settings(serve: { isActive: boolean }): Plugin {
+function settings(): Plugin {
   return {
     name: "nativium:svelte",
     configResolved({ plugins }) {
       const names = plugins.map((plugin) => plugin.name);
       const engine = names.indexOf("nativium:worker-url");
-      if (engine !== -1 && engine < names.indexOf("vite-plugin-svelte:compile"))
+      if (engine !== -1 && engine < names.indexOf(COMPILE))
         throw new Error(
-          "nativium() must come after svelte() or sveltekit() in the plugins of your Vite config",
+          "nativium() must come after the Svelte plugin in the plugins of your Vite config",
         );
     },
     async config(config, env) {
-      serve.isActive = env.command === "serve" && env.mode !== "test";
       if (env.mode === "test") {
         const conditions = ["svelte-custom-renderer", "svelte"];
         return { resolve: { conditions }, ssr: { resolve: { conditions } } };
@@ -244,7 +249,9 @@ function settings(serve: { isActive: boolean }): Plugin {
         environments: {
           [NATIVE]: {
             resolve: { conditions: ["svelte"] },
-            ...(serve.isActive && { optimizeDeps: await optimizeDeps(config) }),
+            ...(env.command === "serve" && {
+              optimizeDeps: await optimizeDeps(config),
+            }),
           },
         },
       };
@@ -252,35 +259,40 @@ function settings(serve: { isActive: boolean }): Plugin {
   };
 }
 
-export function nativeSvelte({
-  ui = true,
-  ...options
-}: Partial<Options> & { ui?: boolean } = {}): Array<Plugin> {
-  const serve = { isActive: false };
-  const compiler = sveltePlugin({
-    ...options,
-    dynamicCompileOptions: ({ code }) => ({
-      generate: "client",
-      hmr: serve.isActive,
-      ...(/<svelte:options\s[^>]*\bcustomElement\b/.test(code) && {
-        customElement: true,
-      }),
-    }),
-  });
-  for (const plugin of compiler) inlineStyles(plugin);
-  return [
-    settings(serve),
-    views(),
-    ...scoped([...(ui ? [uiAliases()] : []), runtime(), ...compiler], NATIVE),
-  ];
+function testOutput(api: () => SvelteApi | null): Plugin {
+  return {
+    name: "nativium:svelte-test-output",
+    configResolved(config) {
+      const options = api()?.options;
+      if (options == null || config.mode !== "test") return;
+      const own = options.dynamicCompileOptions;
+      options.dynamicCompileOptions = async (data) => ({
+        ...(await own?.(data)),
+        generate: "client",
+      });
+    },
+  };
 }
 
-export function svelte({
-  ui,
-  ...options
-}: Partial<Options> & { ui?: boolean } = {}): Array<Plugin> {
-  return [
-    ...scoped(sveltePlugin(options), "client"),
-    ...nativeSvelte({ ...options, ...(ui != null && { ui }) }),
-  ];
+export function svelteIntegration(): Integration {
+  let api: SvelteApi | null = null;
+  return {
+    name: "@nativium/svelte",
+    framework: "Svelte",
+    plugin: 'svelte() from "@sveltejs/vite-plugin-svelte"',
+    pairs: CONFIG,
+    plugins: [
+      settings(),
+      views(),
+      testOutput(() => api),
+      ...scoped([uiAliases(), runtime()], NATIVE),
+    ],
+    pair(group) {
+      for (const plugin of group) {
+        inlineStyles(plugin);
+        if (plugin.name === CONFIG)
+          api = (plugin as { api?: SvelteApi }).api ?? null;
+      }
+    },
+  };
 }

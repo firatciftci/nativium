@@ -1,0 +1,37 @@
+{
+  "name": "@nativium/next",
+  "type": "module",
+  "version": "0.0.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
+    "directory": "packages/next"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./vite": "./src/vite.ts"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vinext": "^1.4.8",
+    "vite": "^8.4.1"
+  },
+  "dependencies": {
+    "@nativium/vite": "workspace:*"
+  },
+  "files": [
+    "src"
+  ],
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": false
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  }
+}

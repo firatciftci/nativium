@@ -51,6 +51,16 @@ function servedURL(file: string, root: string): string {
     : `${/^[a-z][\w+.-]*:\/\/[^/?#]*/iu.exec(base)?.[0] ?? ""}${encodeURI(served)}`;
 }
 
+class Evaluator extends ESModulesEvaluator {
+  override async runExternalModule(file: string): Promise<unknown> {
+    const origin =
+      native.baseURL == null ? null : new URL(native.baseURL).origin;
+    if (origin == null || !file.startsWith(`${origin}/`) || vite.runner == null)
+      return super.runExternalModule(file);
+    return vite.runner.import(file.slice(origin.length));
+  }
+}
+
 async function boot(
   entry: string,
   root: string,
@@ -81,7 +91,7 @@ async function boot(
         },
       }),
     },
-    new ESModulesEvaluator(),
+    new Evaluator(),
   );
   vite.runner = runner;
   state.hotContext = (url) => {

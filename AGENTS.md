@@ -24,22 +24,25 @@ The mobile web platform, implemented natively: apps written with HTML elements, 
 
 ## Layout
 
-| Path                 | What                                                                |
-| -------------------- | ------------------------------------------------------------------- |
-| `crates/core`        | The Rust core: tree, CSS, cascade, layout                           |
-| `crates/node`        | Node binding of the core, used by the headless host and the oracle  |
-| `packages/core`      | `@nativium/core`: DOM, web APIs, native modules, dev client         |
-| `packages/vite`      | `@nativium/vite`: the Vite plugin                                   |
-| `packages/svelte`    | `@nativium/svelte`: the Svelte integration                          |
-| `packages/sveltekit` | `@nativium/sveltekit`: the SvelteKit integration                    |
-| `packages/create`    | `create-nativium`: the project starter                              |
-| `packages/ui`        | `@nativium/ui`: Tier 2 components                                   |
-| `packages/cli`       | The `nativium` CLI: dev, drive, oracle, verify                      |
-| `hosts/ios`          | Swift package: the iOS host                                         |
-| `hosts/android`      | Gradle library: the Android host                                    |
-| `hermes`             | Our patches to Hermes, built by `scripts/hermes.ts` (`pnpm hermes`) |
-| `apps/*`             | The ladder apps                                                     |
-| `tools/oracle`       | The Chromium differential oracle                                    |
+| Path                      | What                                                                |
+| ------------------------- | ------------------------------------------------------------------- |
+| `crates/core`             | The Rust core: tree, CSS, cascade, layout                           |
+| `crates/node`             | Node binding of the core, used by the headless host and the oracle  |
+| `packages/core`           | `@nativium/core`: DOM, web APIs, native modules, dev client         |
+| `packages/vite`           | `@nativium/vite`: the Vite plugin                                   |
+| `packages/svelte`         | `@nativium/svelte`: the Svelte integration                          |
+| `packages/sveltekit`      | `@nativium/sveltekit`: the SvelteKit integration                    |
+| `packages/react-router`   | `@nativium/react-router`: the React Router integration              |
+| `packages/tanstack-start` | `@nativium/tanstack-start`: the TanStack Start integration          |
+| `packages/create`         | `create-nativium`: the project starter                              |
+| `packages/ui`             | `@nativium/ui`: Tier 2 components                                   |
+| `packages/cli`            | The `nativium` CLI: dev, drive, oracle, verify                      |
+| `hosts/ios`               | Swift package: the iOS host                                         |
+| `hosts/android`           | Gradle library: the Android host                                    |
+| `hermes`                  | Our patches to Hermes, built by `scripts/hermes.ts` (`pnpm hermes`) |
+| `apps/*`                  | The ladder apps                                                     |
+| `frameworks/*`            | One small app per framework, tested headless and on devices         |
+| `tools/oracle`            | The Chromium differential oracle                                    |
 
 ## The ladder
 
