@@ -2330,14 +2330,18 @@ impl Core {
         self.sync_drawings();
         self.sync_clips();
         self.sync_filters();
-        self.sync_masks();
+        let painted = self.sync_masks();
         self.ids_changed = false;
-        if !self.split || std::mem::take(&mut self.restructure) {
+        let resplit = !self.split || std::mem::take(&mut self.restructure);
+        if resplit {
             self.resplit();
         }
         self.tree.recycle();
         self.hits.get_mut().clear();
         self.trees.get_mut().clear();
+        if let Some(tree) = painted.filter(|_| !resplit) {
+            self.trees.get_mut().insert((0, self.render.len()), tree);
+        }
         self.dirty = false;
     }
 
@@ -3160,10 +3164,10 @@ impl Core {
         decoded
     }
 
-    fn sync_masks(&mut self) {
+    fn sync_masks(&mut self) -> Option<Rc<stack::PaintTree>> {
         let images = std::mem::take(&mut self.images_changed);
         if !self.changes.layout && self.changes.styles.is_empty() && !images && !self.ids_changed {
-            return;
+            return None;
         }
         let mut seen = rustc_hash::FxHashSet::default();
         let mut device_frames = None;
@@ -3189,7 +3193,11 @@ impl Core {
             let current = style.color;
             let size = [node.frame.width, node.frame.height];
             let areas = [0, 1, 2].map(|reference| self.reference_box(node, style, reference));
-            let frames = device_frames.get_or_insert_with(|| self.device_frames());
+            let (_, frames) = device_frames.get_or_insert_with(|| {
+                let tree = Rc::new(self.paint_tree(0..self.render.len()));
+                let frames = self.device_frames(&tree);
+                (tree, frames)
+            });
             let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
             let bounds = [-dx, -dy, snapped[0], snapped[1]];
             let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
@@ -3271,13 +3279,16 @@ impl Core {
                 self.changes.styles.push(id);
             }
         }
+        device_frames.map(|(tree, _)| tree)
     }
 
-    fn device_frames(&self) -> rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])> {
-        let tree = self.paint_tree(0..self.render.len());
+    fn device_frames(
+        &self,
+        tree: &stack::PaintTree,
+    ) -> rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])> {
         self.render
             .iter()
-            .zip(ffi::placements(self, &tree))
+            .zip(ffi::placements(self, tree))
             .map(|(node, placed)| {
                 (
                     node.id,
