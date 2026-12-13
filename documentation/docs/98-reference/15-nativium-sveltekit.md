@@ -37,7 +37,7 @@ SvelteKit's `kit` config, plus the `preprocess` and `compilerOptions` that Svelt
 ```ts
 export type KitOptions = Record<string, unknown> & {
   appDir?: string;
-  files?: { src?: string; appTemplate?: string };
+  files?: { src?: string; appTemplate?: string; routes?: string };
   paths?: { base?: string; assets?: string };
   version?: { name?: string; pollInterval?: number };
   outDir?: string;

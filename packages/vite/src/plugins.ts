@@ -85,18 +85,30 @@ const NATIVE_CONDITIONS = [
   "default",
 ];
 
+const FONT_SHORTHAND =
+  /(?<![\w-])(font\s*:[^;{}!]*)(!\s*important\s*)?(?=[;}])/gi;
+const FONT_ORDER = " var(--nativium-font-order,)";
+const FONT_ORDER_PRINTED = / var\(--nativium-font-order,\s*\)/g;
+
 export function lowerCss(code: string, filename: string): string {
+  const marked = code.replaceAll(
+    FONT_SHORTHAND,
+    (_, declaration: string, important = "") =>
+      `${declaration}${FONT_ORDER}${important}`,
+  );
   const print = (include: number): string =>
     new TextDecoder().decode(
       transform({
         filename,
-        code: new TextEncoder().encode(code),
+        code: new TextEncoder().encode(marked),
         include,
         minify: false,
       }).code,
     );
   const lowered = print(Features.Nesting | Features.MediaQueries);
-  return lowered === print(0) ? code : lowered;
+  return lowered === print(0)
+    ? code
+    : lowered.replaceAll(FONT_ORDER_PRINTED, "");
 }
 
 export function sheetSource(css: string): string {

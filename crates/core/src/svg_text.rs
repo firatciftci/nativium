@@ -844,7 +844,7 @@ pub fn layout(
                 paint: None,
                 family: style.font_family.to_string(),
                 size: style.font_size,
-                weight: style.font_weight,
+                weight: style.font_weight.round() as u16,
                 italic: style.italic,
                 letter_spacing: style.letter_spacing,
                 features: style.font_settings.to_string(),
