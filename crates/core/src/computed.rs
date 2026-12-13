@@ -482,6 +482,9 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "-webkit-column-break-before"
                 | "-webkit-column-break-after"
                 | "-webkit-column-break-inside"
+                | "page-break-before"
+                | "page-break-after"
+                | "page-break-inside"
                 | "text-emphasis"
                 | "-webkit-text-stroke"
                 | "text-box"
@@ -690,6 +693,17 @@ pub fn shorthand(
             let longhand = name.strip_prefix("-webkit-column-")?;
             Some(crate::multicol::legacy_value(&get(longhand)?).to_owned())
         }
+        "page-break-before" | "page-break-after" | "page-break-inside" => Some(
+            match get(name.strip_prefix("page-")?)?.as_str() {
+                "page" => "always",
+                "left" => "left",
+                "right" => "right",
+                "avoid" | "avoid-page" => "avoid",
+                "auto" => "auto",
+                _ => "",
+            }
+            .to_owned(),
+        ),
         "grid-row" | "grid-column" => {
             let names = [format!("{name}-start"), format!("{name}-end")];
             Some(grid_lines(&read(&[&names[0], &names[1]])?))

@@ -806,12 +806,16 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineSnapshot:[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]];
     return jsi::Value::undefined();
   });
-  method(host, "beginPrint", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
-    [engine->_delegate engineBeginPrint];
+  method(host, "beginPrint", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineBeginPrintScope:static_cast<uint32_t>(args[0].asNumber()) title:string(rt, args[1])];
     return jsi::Value::undefined();
   });
   method(host, "endPrint", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
     [engine->_delegate engineEndPrint];
+    return jsi::Value::undefined();
+  });
+  method(host, "loadLazyImages", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineLoadLazyImages];
     return jsi::Value::undefined();
   });
   method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {

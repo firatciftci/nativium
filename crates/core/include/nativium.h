@@ -465,6 +465,29 @@ typedef struct {
   float ratio;
 } SnImageSize;
 
+typedef struct {
+  uint32_t node;
+  float x;
+  float y;
+} SnPrintRoot;
+
+typedef struct {
+  uint32_t page;
+  float x;
+  float y;
+  float width;
+  float height;
+  float baseline;
+  SnStr text;
+  SnFont font;
+  SnColor color;
+} SnPageMargin;
+
+typedef struct {
+  const SnPageMargin *ptr;
+  size_t len;
+} SnPageMargins;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -730,13 +753,21 @@ SnStr sn_codec_error(const SnCodec *codec);
 
 void sn_codec_free(SnCodec *codec);
 
-void sn_core_begin_print(SnCore *core, float width, float height, const float *margins);
+void sn_core_begin_print(SnCore *core,
+                         float width,
+                         float height,
+                         const float *margins,
+                         uint32_t scope);
+
+SnPrintRoot sn_core_print_root(SnCore *core);
 
 SnChanges sn_core_print_changes(SnCore *core);
 
 SnFloats sn_core_page_geometry(SnCore *core);
 
 SnIds sn_core_page_repeats(SnCore *core);
+
+SnPageMargins sn_core_page_margins(SnCore *core);
 
 void sn_core_end_print(SnCore *core);
 

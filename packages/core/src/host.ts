@@ -157,8 +157,9 @@ export type Host = Backend & {
   query?: (scope: number, selector: string) => Array<number> | null;
   matches?: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches?: (query: string, scope: number) => boolean;
-  beginPrint?: (scope: number) => void;
+  beginPrint?: (scope: number, title: string) => void;
   endPrint?: () => void;
+  loadLazyImages?: () => void;
   screenshot?: () => string | Promise<string>;
   sweep?: (
     target: number,
