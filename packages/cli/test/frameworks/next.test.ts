@@ -6,9 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import {
-  buildWeb,
   bundleApp,
   devServer,
+  rendersWithoutOrigin,
   stop,
   tap,
   text,
@@ -52,10 +52,10 @@ it("runs Next.js through vinext in development, with Server Components on the de
   }
 }, 300_000);
 
-it("runs Next.js through vinext in a release build, with Server Components on the app's origin", async () => {
+it("runs Next.js through vinext in a release build, with its first route in the bundle and Server Components on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-next-"));
-  await buildWeb(root);
   const bundle = await bundleApp(root, out);
+  await rendersWithoutOrigin(bundle, "Next.js");
   const { child, output, started } = webServer(root, ["start", "--port", "0"], {
     script: path.join(root, "node_modules/vinext/dist/cli.js"),
   });

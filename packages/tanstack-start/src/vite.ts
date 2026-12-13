@@ -3,6 +3,7 @@ import type { Plugin, UserConfig } from "vite";
 import {
   NATIVE,
   nativeAsClient,
+  previewOrigin,
   restrict,
   scoped,
 } from "@nativium/vite/integration";
@@ -91,6 +92,7 @@ export function integration(): Array<Integration> {
       plugin: 'tanstackStart() from "@tanstack/react-start/plugin/vite"',
       pairs: "tanstack-start-core:config",
       plugins: [settings(), excludes(), ...scoped([entryPlugin()], NATIVE)],
+      prerender: previewOrigin,
       pair(group) {
         restrict(
           group.filter((plugin) => WEB_ONLY.has(plugin.name)),

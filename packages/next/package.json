@@ -22,6 +22,7 @@
     "vite": "^8.4.1"
   },
   "dependencies": {
+    "@nativium/core": "workspace:*",
     "@nativium/vite": "workspace:*"
   },
   "files": [

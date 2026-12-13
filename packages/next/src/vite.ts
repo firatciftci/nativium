@@ -3,6 +3,7 @@ import type { Plugin, UserConfig } from "vite";
 import {
   NATIVE,
   nativeAsClient,
+  previewOrigin,
   restrict,
   scoped,
 } from "@nativium/vite/integration";
@@ -11,6 +12,7 @@ const CLIENT = "client";
 const ENTRY = "virtual:nativium/next-entry";
 const SETUP = "virtual:nativium/next-setup";
 const REFRESH = "virtual:nativium/next-refresh";
+const DATA = "virtual:nativium/next-data";
 const BROWSER_ENTRY = "virtual:vinext-app-browser-entry";
 const WEB_ONLY = new Set([
   "rsc:virtual:vite-rsc/assets-manifest",
@@ -26,7 +28,7 @@ function entryPlugin(): Plugin {
       isBuild = config.command === "build";
     },
     resolveId(id) {
-      return [ENTRY, SETUP, REFRESH].includes(id) ? `\0${id}` : null;
+      return [ENTRY, SETUP, REFRESH, DATA].includes(id) ? `\0${id}` : null;
     },
     load(id) {
       if (id === `\0${SETUP}`)
@@ -39,9 +41,17 @@ function entryPlugin(): Plugin {
           "window.$RefreshSig$ = () => (type) => type;",
           "window.__vite_plugin_react_preamble_installed__ = true;",
         ].join("\n");
+      if (id === `\0${DATA}`)
+        return [
+          'import { serverData } from "@nativium/core/integration";',
+          'import { appRouterInstance } from "vinext/shims/app-router-navigation";',
+          "serverData({ refresh: () => appRouterInstance.refresh() });",
+        ].join("\n");
       if (id !== `\0${ENTRY}`) return null;
       return [
-        ...(isBuild ? [] : ['import "/@vite/client";', `import "${REFRESH}";`]),
+        ...(isBuild
+          ? [`import "${DATA}";`]
+          : ['import "/@vite/client";', `import "${REFRESH}";`]),
         `import "${SETUP}";`,
         `import "${BROWSER_ENTRY}";`,
       ].join("\n");
@@ -86,6 +96,7 @@ export function integration(): Array<Integration> {
       plugin: 'vinext() from "vinext"',
       pairs: "vinext:config",
       plugins: [settings(), excludes(), ...scoped([entryPlugin()], NATIVE)],
+      prerender: previewOrigin,
       pair(group) {
         restrict(
           group.filter((plugin) => WEB_ONLY.has(plugin.name)),

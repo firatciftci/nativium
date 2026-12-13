@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
+import { preview } from "vite";
 import type { NativeApi } from "./plugins.ts";
 
 export type DevServer = {
@@ -22,6 +23,7 @@ export type Runner = {
     options: { outDir: string | undefined },
   ) => Promise<Build>;
 };
+export type Origin = { url: string; close: () => Promise<void> };
 export type Integration = {
   name: string;
   framework: string;
@@ -30,6 +32,7 @@ export type Integration = {
   plugins: Array<Plugin>;
   pair: (group: Array<Plugin>) => void | Promise<void>;
   runner?: Runner;
+  prerender?: (build: Build) => Promise<Origin>;
 };
 
 type Manifest = {
@@ -72,6 +75,22 @@ export async function findIntegrations(
         found.set(integration.name, integration);
   }
   return [...found.values()];
+}
+
+export async function previewOrigin({ root }: Build): Promise<Origin> {
+  const server = await preview({
+    root,
+    mode: "production",
+    logLevel: "silent",
+    preview: { port: 0, host: "127.0.0.1", strictPort: false, open: false },
+  });
+  const address = server.httpServer.address();
+  if (address == null || typeof address === "string")
+    throw new Error("the preview server has no port");
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    close: async () => server.close(),
+  };
 }
 
 export async function findRunner(root: string): Promise<Runner | null> {

@@ -58,6 +58,12 @@ const APPS: Record<string, App> = {
     release: "preview",
   },
   nuxt: { title: "Nuxt", routes: true, port: 5320, release: "nuxt" },
+  sveltekit: {
+    title: "SvelteKit",
+    routes: true,
+    port: 5340,
+    release: "preview",
+  },
 };
 
 function run(command: string, args: Array<string>, cwd = root): string {
@@ -348,6 +354,37 @@ function launchAndroid(cwd: string, ports: Array<number>): () => void {
   };
 }
 
+async function isWorkingOffline(
+  name: string,
+  app: App,
+  cwd: string,
+): Promise<boolean> {
+  const port = app.port + 1;
+  const driver: Server = {
+    processes: [await devServer(`${name}-offline`, cwd, port)],
+    drive: port,
+  };
+  try {
+    const close =
+      platform === "ios" ? launchIos(cwd, port) : launchAndroid(cwd, [port]);
+    try {
+      const hasPassed =
+        (await isShowing(port, text("h1"), app.title)) &&
+        (await isShowing(
+          port,
+          `${FIND}("ul").querySelectorAll("li").length`,
+          "2",
+        ));
+      say(`${name} release without its origin ${hasPassed ? "ok" : "FAILED"}`);
+      return hasPassed;
+    } finally {
+      close();
+    }
+  } finally {
+    await stop(driver);
+  }
+}
+
 async function runApp(name: string, app: App): Promise<Array<boolean>> {
   const cwd = path.join(root, "frameworks", name);
   say(`== ${name}`);
@@ -395,6 +432,7 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
       "force-stop",
       "dev.nativium.devapp",
     ]);
+  if (app.routes) results.push(await isWorkingOffline(name, app, cwd));
   const release = await releaseServer(name, app, cwd);
   try {
     const close =
