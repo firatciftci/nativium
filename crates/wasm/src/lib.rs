@@ -1,0 +1,1006 @@
+mod describe;
+mod engine;
+mod ffi;
+#[cfg(unix)]
+pub mod linear;
+mod messages;
+
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
+use wasmtime::{
+    AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
+    ExternType, Func, FuncType, Global, GlobalType, HeapTopType, Instance, Memory, MemoryType,
+    Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
+    SharedMemory, Store, StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap,
+    Val, ValType,
+};
+
+pub use ffi::*;
+
+pub const STATUS_OK: u32 = 0;
+pub const STATUS_THROWN: u32 = 1;
+pub const STATUS_TRAP: u32 = 2;
+pub const STATUS_ERROR: u32 = 3;
+pub const STATUS_STACK: u32 = 4;
+pub const STATUS_TYPE: u32 = 5;
+pub const STATUS_EXCEPTION: u32 = 6;
+pub const STATUS_JS: u32 = 7;
+
+pub const SLOTS: usize = 8192;
+pub const EPOCH_SLOT: usize = 0;
+pub const STATUS_SLOT: usize = 1;
+pub const FIRST_SLOT: u32 = 2;
+
+pub const IMPORT_JS: u64 = 1;
+
+pub type ImportCallback = unsafe extern "C" fn(user: *mut c_void, import: u32, base: u32) -> u32;
+
+#[derive(Debug)]
+struct Thrown;
+
+impl std::fmt::Display for Thrown {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("thrown")
+    }
+}
+
+impl std::error::Error for Thrown {}
+
+struct ExternId {
+    id: u32,
+    released: Arc<Mutex<Vec<u32>>>,
+}
+
+impl Drop for ExternId {
+    fn drop(&mut self) {
+        if let Ok(mut released) = self.released.lock() {
+            released.push(self.id);
+        }
+    }
+}
+
+enum Object {
+    Module(Module, Arc<[u8]>),
+    Func(Func),
+    Memory(Memory),
+    SharedMemory(SharedMemory),
+    Table(Table),
+    Global(Global),
+    Tag(Tag),
+    Exception(OwnedRooted<ExnRef>, u32),
+}
+
+impl Object {
+    fn key(&self) -> Option<String> {
+        match self {
+            Object::Memory(memory) => Some(format!("{memory:?}")),
+            Object::SharedMemory(memory) => Some(format!("shared {:p}", memory.data().as_ptr())),
+            Object::Table(table) => Some(format!("{table:?}")),
+            Object::Global(global) => Some(format!("{global:?}")),
+            Object::Tag(tag) => Some(format!("{tag:?}")),
+            Object::Exception(_, raw) => Some(format!("exception {raw}")),
+            Object::Module(..) | Object::Func(_) => None,
+        }
+    }
+}
+
+enum Shared {
+    Module(Module, Arc<[u8]>),
+    Memory(SharedMemory),
+}
+
+static REGISTRY: LazyLock<Mutex<HashMap<u64, Shared>>> = LazyLock::new(Default::default);
+static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+struct State {
+    scratch: *mut u64,
+    top: u32,
+    callback: Option<ImportCallback>,
+    user: *mut c_void,
+    released: Arc<Mutex<Vec<u32>>>,
+    objects: Vec<Option<Object>>,
+    free: Vec<u32>,
+    funcs: HashMap<usize, u32>,
+    externs: HashMap<String, u32>,
+    active: *mut *mut c_void,
+    js_tag: Option<Tag>,
+}
+
+unsafe impl Send for State {}
+
+impl ResourceLimiter for State {
+    fn memory_growing(
+        &mut self,
+        _current: usize,
+        _desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        unsafe { *self.scratch.add(EPOCH_SLOT) = (*self.scratch.add(EPOCH_SLOT)).wrapping_add(1) };
+        Ok(true)
+    }
+
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        _desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        Ok(true)
+    }
+}
+
+impl State {
+    fn add(&mut self, object: Object) -> u32 {
+        if let Some(handle) = self.free.pop() {
+            self.objects[handle as usize] = Some(object);
+            return handle;
+        }
+        self.objects.push(Some(object));
+        (self.objects.len() - 1) as u32
+    }
+
+    fn shared(&mut self, object: Object) -> u32 {
+        let Some(key) = object.key() else {
+            return self.add(object);
+        };
+        if let Some(handle) = self.externs.get(&key) {
+            return *handle;
+        }
+        let handle = self.add(object);
+        self.externs.insert(key, handle);
+        handle
+    }
+
+    fn object(&self, handle: u32) -> Option<&Object> {
+        self.objects.get(handle as usize).and_then(Option::as_ref)
+    }
+
+    fn slot(&self, index: u32) -> u64 {
+        unsafe { *self.scratch.add(index as usize) }
+    }
+
+    fn set_slot(&self, index: u32, bits: u64) {
+        unsafe { *self.scratch.add(index as usize) = bits };
+    }
+}
+
+fn func_handle(mut store: impl AsContextMut<Data = State>, func: Func) -> u32 {
+    let key = func.to_raw(&mut store) as usize;
+    let mut context = store.as_context_mut();
+    let state = context.data_mut();
+    if let Some(handle) = state.funcs.get(&key) {
+        return *handle;
+    }
+    let handle = state.add(Object::Func(func));
+    state.funcs.insert(key, handle);
+    handle
+}
+
+fn write_val(mut store: impl AsContextMut<Data = State>, val: &Val) -> wasmtime::Result<u64> {
+    Ok(match val {
+        Val::I32(value) => u64::from(*value as u32),
+        Val::I64(value) => *value as u64,
+        Val::F32(bits) => u64::from(*bits),
+        Val::F64(bits) => *bits,
+        Val::ExternRef(Some(reference)) => extern_id(&mut store, reference)?,
+        Val::FuncRef(Some(func)) => u64::from(func_handle(&mut store, *func)),
+        _ => 0,
+    })
+}
+
+fn extern_id(
+    store: impl AsContextMut<Data = State>,
+    reference: &Rooted<ExternRef>,
+) -> wasmtime::Result<u64> {
+    let data = reference.data(&store)?;
+    Ok(data
+        .and_then(|data| data.downcast_ref::<ExternId>())
+        .map_or(0, |id| u64::from(id.id)))
+}
+
+fn read_ref(
+    mut store: impl AsContextMut<Data = State>,
+    ty: &RefType,
+    bits: u64,
+) -> wasmtime::Result<Ref> {
+    let id = bits as u32;
+    Ok(match ty.heap_type().top() {
+        HeapTopType::Extern if id == 0 => Ref::Extern(None),
+        HeapTopType::Extern => {
+            let released = store.as_context().data().released.clone();
+            Ref::Extern(Some(ExternRef::new(&mut store, ExternId { id, released })?))
+        }
+        HeapTopType::Func if id == 0 => Ref::Func(None),
+        HeapTopType::Func => match store.as_context().data().object(id) {
+            Some(Object::Func(func)) => Ref::Func(Some(*func)),
+            _ => return Err(Error::msg("not a function")),
+        },
+        _ => Ref::Any(None),
+    })
+}
+
+fn read_val(
+    store: impl AsContextMut<Data = State>,
+    ty: &ValType,
+    bits: u64,
+) -> wasmtime::Result<Val> {
+    Ok(match ty {
+        ValType::I32 => Val::I32(bits as u32 as i32),
+        ValType::I64 => Val::I64(bits as i64),
+        ValType::F32 => Val::F32(bits as u32),
+        ValType::F64 => Val::F64(bits),
+        ValType::V128 => Val::V128(0u128.into()),
+        ValType::Ref(reference) => read_ref(store, reference, bits)?.into(),
+    })
+}
+
+fn current(store: &mut Store<State>, active: *mut c_void) -> StoreContextMut<'_, State> {
+    if active.is_null() {
+        store.as_context_mut()
+    } else {
+        unsafe { (*active.cast::<Caller<'_, State>>()).as_context_mut() }
+    }
+}
+
+macro_rules! store {
+    ($self:ident) => {
+        current(&mut $self.store, $self.active)
+    };
+}
+
+pub struct Context {
+    store: Store<State>,
+    scratch: Box<[u64]>,
+    text: String,
+    active: *mut c_void,
+}
+
+impl Context {
+    pub fn new(callback: Option<ImportCallback>, user: *mut c_void) -> Box<Context> {
+        let mut scratch = vec![0u64; SLOTS].into_boxed_slice();
+        let state = State {
+            scratch: scratch.as_mut_ptr(),
+            top: FIRST_SLOT,
+            callback,
+            user,
+            released: Arc::new(Mutex::new(Vec::new())),
+            objects: vec![None],
+            free: Vec::new(),
+            funcs: HashMap::new(),
+            externs: HashMap::new(),
+            active: std::ptr::null_mut(),
+            js_tag: None,
+        };
+        let mut store = Store::new(engine::engine(), state);
+        store.limiter(|state| state);
+        let mut context = Box::new(Context {
+            store,
+            scratch,
+            text: String::new(),
+            active: std::ptr::null_mut(),
+        });
+        let active: *mut *mut c_void = &mut context.active;
+        context.store.data_mut().active = active;
+        context
+    }
+
+    pub fn scratch(&mut self) -> &mut [u64] {
+        &mut self.scratch
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    fn object(&mut self, handle: u32) -> Option<Object> {
+        store!(self)
+            .data()
+            .object(handle)
+            .map(|object| match object {
+                Object::Module(module, bytes) => Object::Module(module.clone(), bytes.clone()),
+                Object::Func(func) => Object::Func(*func),
+                Object::Memory(memory) => Object::Memory(*memory),
+                Object::SharedMemory(memory) => Object::SharedMemory(memory.clone()),
+                Object::Table(table) => Object::Table(*table),
+                Object::Global(global) => Object::Global(*global),
+                Object::Tag(tag) => Object::Tag(*tag),
+                Object::Exception(exception, raw) => Object::Exception(exception.clone(), *raw),
+            })
+    }
+
+    fn add(&mut self, object: Object) -> u32 {
+        store!(self).data_mut().add(object)
+    }
+
+    pub fn release(&mut self, handle: u32) {
+        let mut store = store!(self);
+        let state = store.data_mut();
+        let key = match state.object(handle) {
+            None | Some(Object::Func(_)) => return,
+            Some(object) => object.key(),
+        };
+        if let Some(key) = key {
+            state.externs.remove(&key);
+        }
+        state.objects[handle as usize] = None;
+        state.free.push(handle);
+    }
+
+    pub fn released(&mut self) -> Vec<u32> {
+        store!(self)
+            .data()
+            .released
+            .lock()
+            .map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default()
+    }
+
+    fn fail(&mut self, status: u32, message: String) -> u32 {
+        self.text = message;
+        self.scratch[STATUS_SLOT] = u64::from(status);
+        0
+    }
+
+    pub fn validate(&mut self, bytes: &[u8]) -> bool {
+        engine::validate(bytes).is_ok()
+    }
+
+    pub fn compile(&mut self, bytes: &[u8]) -> u32 {
+        match engine::compile(bytes) {
+            Ok(module) => self.add(Object::Module(module, Arc::from(bytes))),
+            Err(error) => self.fail(STATUS_ERROR, messages::compile_error(&error, bytes)),
+        }
+    }
+
+    pub fn describe(&mut self, handle: u32) -> bool {
+        let Some(Object::Module(module, bytes)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::module(&module, &bytes);
+        true
+    }
+
+    pub fn custom_sections(&mut self, handle: u32, name: &str) -> bool {
+        let Some(Object::Module(_, bytes)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::custom_sections(&bytes, name);
+        true
+    }
+
+    pub fn instantiate(&mut self, handle: u32, base: u32) -> bool {
+        let Some(Object::Module(module, _)) = self.object(handle) else {
+            return self.fail(STATUS_ERROR, "not a module".into()) != 0;
+        };
+        let mut imports = Vec::new();
+        for (index, import) in module.imports().enumerate() {
+            let kind = self.scratch[base as usize + index * 2];
+            let value = self.scratch[base as usize + index * 2 + 1] as u32;
+            let external = match (kind, import.ty()) {
+                (IMPORT_JS, ExternType::Func(ty)) => {
+                    Extern::Func(host_func(store!(self), ty, value))
+                }
+                _ => match self.object(value) {
+                    Some(Object::Func(func)) => Extern::Func(func),
+                    Some(Object::Memory(memory)) => Extern::Memory(memory),
+                    Some(Object::SharedMemory(memory)) => Extern::SharedMemory(memory),
+                    Some(Object::Table(table)) => Extern::Table(table),
+                    Some(Object::Global(global)) => Extern::Global(global),
+                    Some(Object::Tag(tag)) => Extern::Tag(tag),
+                    _ => {
+                        return self.fail(STATUS_ERROR, format!("import #{index} has no value"))
+                            != 0;
+                    }
+                },
+            };
+            imports.push(external);
+        }
+        let mut store = store!(self);
+        let previous = store.data().top;
+        store.data_mut().top = base + imports.len() as u32 * 2;
+        let instance = Instance::new(&mut store, &module, &imports);
+        store.data_mut().top = previous;
+        let instance = match instance {
+            Ok(instance) => instance,
+            Err(error) => {
+                let status = self.status(error, base);
+                self.scratch[STATUS_SLOT] = u64::from(status);
+                return false;
+            }
+        };
+        let exports: Vec<Extern> = instance
+            .exports(&mut store)
+            .map(|export| export.into_extern())
+            .collect();
+        let mut handles = Vec::with_capacity(exports.len());
+        for external in exports {
+            handles.push(match external {
+                Extern::Func(func) => func_handle(&mut store, func),
+                Extern::Memory(memory) => store.data_mut().shared(Object::Memory(memory)),
+                Extern::SharedMemory(memory) => {
+                    store.data_mut().shared(Object::SharedMemory(memory))
+                }
+                Extern::Table(table) => store.data_mut().shared(Object::Table(table)),
+                Extern::Global(global) => store.data_mut().shared(Object::Global(global)),
+                Extern::Tag(tag) => store.data_mut().shared(Object::Tag(tag)),
+            });
+        }
+        self.text = handles
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        true
+    }
+
+    pub fn func_type(&mut self, handle: u32) -> bool {
+        let Some(Object::Func(func)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::func_type(&func.ty(store!(self)));
+        true
+    }
+
+    pub fn invoke(&mut self, handle: u32, base: u32) -> u32 {
+        let Some(Object::Func(func)) = self.object(handle) else {
+            self.text = "not a function".into();
+            return STATUS_ERROR;
+        };
+        let outcome = {
+            let mut store = RootScope::new(store!(self));
+            let ty = func.ty(&store);
+            let width = ty.params().len().max(ty.results().len()) as u32;
+            if (base + width) as usize >= SLOTS {
+                self.text = "Maximum call stack size exceeded".into();
+                return STATUS_STACK;
+            }
+            let mut params = Vec::with_capacity(ty.params().len());
+            for (index, param) in ty.params().enumerate() {
+                match read_val(&mut store, &param, self.scratch[base as usize + index]) {
+                    Ok(val) => params.push(val),
+                    Err(error) => {
+                        self.text = error.to_string();
+                        return STATUS_TYPE;
+                    }
+                }
+            }
+            let mut results = vec![Val::I32(0); ty.results().len()];
+            let previous = store.as_context().data().top;
+            store.as_context_mut().data_mut().top = base + width;
+            let outcome = func.call(&mut store, &params, &mut results);
+            store.as_context_mut().data_mut().top = previous;
+            outcome.map(|()| {
+                for (index, result) in results.iter().enumerate() {
+                    match write_val(&mut store, result) {
+                        Ok(bits) => self.scratch[base as usize + index] = bits,
+                        Err(error) => {
+                            self.text = error.to_string();
+                            return STATUS_ERROR;
+                        }
+                    }
+                }
+                STATUS_OK
+            })
+        };
+        outcome.unwrap_or_else(|error| self.status(error, base))
+    }
+
+    fn status(&mut self, error: Error, base: u32) -> u32 {
+        if error.downcast_ref::<Thrown>().is_some() {
+            return STATUS_THROWN;
+        }
+        if error.is::<ThrownException>() {
+            let (status, value) = self.take_exception();
+            self.scratch[base as usize] = value;
+            return status;
+        }
+        if let Some(trap) = error.downcast_ref::<Trap>() {
+            if *trap == Trap::StackOverflow {
+                self.text = "Maximum call stack size exceeded".into();
+                return STATUS_STACK;
+            }
+            self.text = messages::trap(*trap).into();
+            return STATUS_TRAP;
+        }
+        self.text = messages::link_error(&error);
+        STATUS_ERROR
+    }
+
+    pub fn memory_new(
+        &mut self,
+        initial: u64,
+        maximum: Option<u64>,
+        index64: bool,
+        shared: bool,
+    ) -> u32 {
+        if shared {
+            let created = match maximum {
+                Some(maximum) => MemoryType::builder()
+                    .shared(true)
+                    .memory64(index64)
+                    .min(initial)
+                    .max(Some(maximum))
+                    .build(),
+                None => return self.fail(STATUS_TYPE, "maximum".into()),
+            };
+            return match created.and_then(|ty| SharedMemory::new(engine::engine(), ty)) {
+                Ok(memory) => store!(self).data_mut().shared(Object::SharedMemory(memory)),
+                Err(error) => self.fail(STATUS_ERROR, error.to_string()),
+            };
+        }
+        let ty = if index64 {
+            MemoryType::new64(initial, maximum)
+        } else {
+            MemoryType::new(initial as u32, maximum.map(|max| max as u32))
+        };
+        let ty = match ty {
+            Ok(ty) => ty,
+            Err(error) => return self.fail(STATUS_ERROR, error.to_string()),
+        };
+        match Memory::new(store!(self), ty) {
+            Ok(memory) => store!(self).data_mut().shared(Object::Memory(memory)),
+            Err(error) => self.fail(STATUS_ERROR, error.to_string()),
+        }
+    }
+
+    pub fn memory_data(&mut self, handle: u32) -> (*mut u8, usize) {
+        match self.object(handle) {
+            Some(Object::Memory(memory)) => {
+                let store = store!(self);
+                (memory.data_ptr(&store), memory.data_size(&store))
+            }
+            Some(Object::SharedMemory(memory)) => {
+                (memory.data().as_ptr() as *mut u8, memory.data_size())
+            }
+            _ => (std::ptr::null_mut(), 0),
+        }
+    }
+
+    #[cfg(unix)]
+    pub fn memory_region(&mut self, handle: u32) -> Option<Arc<linear::Region>> {
+        match self.object(handle) {
+            Some(Object::Memory(memory)) => linear::region(memory.data_ptr(store!(self))),
+            _ => None,
+        }
+    }
+
+    pub fn memory_resize(&mut self, handle: u32, length: u64) -> bool {
+        let (_, current) = self.memory_data(handle);
+        let current = current as u64;
+        let page = 1 << 16;
+        if !length.is_multiple_of(page) || length < current {
+            return false;
+        }
+        length == current || self.memory_grow(handle, (length - current) / page) >= 0
+    }
+
+    pub fn memory_owner(&mut self, handle: u32) -> Option<SharedMemory> {
+        match self.object(handle) {
+            Some(Object::SharedMemory(memory)) => Some(memory),
+            _ => None,
+        }
+    }
+
+    pub fn share(&mut self, handle: u32) -> u64 {
+        let object = match self.object(handle) {
+            Some(Object::Module(module, bytes)) => Shared::Module(module, bytes),
+            Some(Object::SharedMemory(memory)) => Shared::Memory(memory),
+            _ => return 0,
+        };
+        let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        if let Ok(mut registry) = REGISTRY.lock() {
+            registry.insert(token, object);
+            return token;
+        }
+        0
+    }
+
+    pub fn adopt(&mut self, token: u64) -> u32 {
+        let object = REGISTRY
+            .lock()
+            .ok()
+            .and_then(|mut registry| registry.remove(&token));
+        match object {
+            Some(Shared::Module(module, bytes)) => self.add(Object::Module(module, bytes)),
+            Some(Shared::Memory(memory)) => {
+                let object = Object::SharedMemory(memory);
+                let mut store = store!(self);
+                let state = store.data_mut();
+                match object.key() {
+                    Some(key) if state.externs.contains_key(&key) => state.add(object),
+                    _ => state.shared(object),
+                }
+            }
+            None => 0,
+        }
+    }
+
+    pub fn memory_grow(&mut self, handle: u32, delta: u64) -> i64 {
+        match self.object(handle) {
+            Some(Object::Memory(memory)) => memory
+                .grow(store!(self), delta)
+                .map_or(-1, |old| old as i64),
+            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
+            _ => -1,
+        }
+    }
+
+    pub fn memory_type(&mut self, handle: u32) -> bool {
+        let ty = match self.object(handle) {
+            Some(Object::Memory(memory)) => memory.ty(store!(self)),
+            Some(Object::SharedMemory(memory)) => memory.ty(),
+            _ => return false,
+        };
+        self.text = describe::memory_type(&ty);
+        true
+    }
+
+    pub fn global_new(&mut self, ty: &str, mutable: bool, base: u32) -> u32 {
+        let Some(value_type) = describe::parse_val_type(ty) else {
+            return self.fail(STATUS_TYPE, "type".into());
+        };
+        let mutability = if mutable {
+            Mutability::Var
+        } else {
+            Mutability::Const
+        };
+        let mut store = store!(self);
+        let created =
+            read_val(&mut store, &value_type, self.scratch[base as usize]).and_then(|value| {
+                Global::new(&mut store, GlobalType::new(value_type, mutability), value)
+            });
+        match created {
+            Ok(global) => store.data_mut().shared(Object::Global(global)),
+            Err(error) => self.fail(STATUS_TYPE, error.to_string()),
+        }
+    }
+
+    pub fn global_type(&mut self, handle: u32) -> bool {
+        let Some(Object::Global(global)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::global_type(&global.ty(store!(self)));
+        true
+    }
+
+    fn write_slot(&mut self, base: u32, value: &Val) -> u32 {
+        match write_val(store!(self), value) {
+            Ok(bits) => {
+                self.scratch[base as usize] = bits;
+                STATUS_OK
+            }
+            Err(error) => {
+                self.text = error.to_string();
+                STATUS_ERROR
+            }
+        }
+    }
+
+    pub fn global_get(&mut self, handle: u32, base: u32) -> u32 {
+        let Some(Object::Global(global)) = self.object(handle) else {
+            return STATUS_ERROR;
+        };
+        let value = global.get(store!(self));
+        self.write_slot(base, &value)
+    }
+
+    pub fn global_set(&mut self, handle: u32, base: u32) -> u32 {
+        let Some(Object::Global(global)) = self.object(handle) else {
+            return STATUS_ERROR;
+        };
+        let mut store = store!(self);
+        let ty = global.ty(&store);
+        let outcome = read_val(&mut store, ty.content(), self.scratch[base as usize])
+            .and_then(|value| global.set(&mut store, value));
+        match outcome {
+            Ok(()) => STATUS_OK,
+            Err(error) => {
+                self.text = error.to_string();
+                STATUS_TYPE
+            }
+        }
+    }
+
+    pub fn table_new(
+        &mut self,
+        element: &str,
+        initial: u64,
+        maximum: Option<u64>,
+        index64: bool,
+        base: u32,
+    ) -> u32 {
+        let Some(ValType::Ref(element)) = describe::parse_val_type(element) else {
+            return self.fail(STATUS_TYPE, "type".into());
+        };
+        let mut store = store!(self);
+        let init = match read_ref(&mut store, &element, self.scratch[base as usize]) {
+            Ok(init) => init,
+            Err(error) => return self.fail(STATUS_TYPE, error.to_string()),
+        };
+        let ty = if index64 {
+            TableType::new64(element, initial, maximum)
+        } else {
+            TableType::new(element, initial as u32, maximum.map(|max| max as u32))
+        };
+        let created = ty.and_then(|ty| Table::new(&mut store, ty, init));
+        match created {
+            Ok(table) => store.data_mut().shared(Object::Table(table)),
+            Err(error) => self.fail(STATUS_ERROR, error.to_string()),
+        }
+    }
+
+    fn table(&mut self, handle: u32) -> Option<Table> {
+        match self.object(handle) {
+            Some(Object::Table(table)) => Some(table),
+            _ => None,
+        }
+    }
+
+    pub fn table_type(&mut self, handle: u32) -> bool {
+        let Some(table) = self.table(handle) else {
+            return false;
+        };
+        self.text = describe::table_type(&table.ty(store!(self)));
+        true
+    }
+
+    pub fn table_size(&mut self, handle: u32) -> u64 {
+        match self.table(handle) {
+            Some(table) => table.size(store!(self)),
+            None => 0,
+        }
+    }
+
+    pub fn table_get(&mut self, handle: u32, index: u64, base: u32) -> u32 {
+        let Some(table) = self.table(handle) else {
+            return STATUS_ERROR;
+        };
+        let Some(reference) = table.get(store!(self), index) else {
+            return STATUS_TRAP;
+        };
+        self.write_slot(base, &reference.into())
+    }
+
+    pub fn table_set(&mut self, handle: u32, index: u64, base: u32) -> u32 {
+        let Some(table) = self.table(handle) else {
+            return STATUS_ERROR;
+        };
+        let mut store = store!(self);
+        let ty = table.ty(&store);
+        if index >= table.size(&store) {
+            return STATUS_TRAP;
+        }
+        let outcome = read_ref(&mut store, ty.element(), self.scratch[base as usize])
+            .and_then(|reference| table.set(&mut store, index, reference));
+        match outcome {
+            Ok(()) => STATUS_OK,
+            Err(error) => {
+                self.text = error.to_string();
+                STATUS_TYPE
+            }
+        }
+    }
+
+    pub fn table_grow(&mut self, handle: u32, delta: u64, base: u32) -> i64 {
+        let Some(table) = self.table(handle) else {
+            return -1;
+        };
+        let mut store = store!(self);
+        let ty = table.ty(&store);
+        let Ok(init) = read_ref(&mut store, ty.element(), self.scratch[base as usize]) else {
+            return -1;
+        };
+        table
+            .grow(&mut store, delta, init)
+            .map_or(-1, |old| old as i64)
+    }
+}
+
+impl Context {
+    fn take_exception(&mut self) -> (u32, u64) {
+        let mut store = RootScope::new(store!(self));
+        let Some(exception) = store.as_context_mut().take_pending_exception() else {
+            return (STATUS_THROWN, 0);
+        };
+        let tag = exception.tag(&mut store).ok();
+        let js_tag = store.as_context().data().js_tag;
+        if let (Some(tag), Some(js_tag)) = (tag, js_tag)
+            && Tag::eq(&tag, &js_tag, &store)
+        {
+            let id = match exception.field(&mut store, 0) {
+                Ok(Val::ExternRef(Some(reference))) => {
+                    extern_id(&mut store, &reference).unwrap_or(0)
+                }
+                _ => 0,
+            };
+            return (STATUS_JS, id);
+        }
+        (
+            STATUS_EXCEPTION,
+            u64::from(exception_handle(&mut store, &exception)),
+        )
+    }
+
+    pub fn js_tag(&mut self) -> u32 {
+        let mut store = store!(self);
+        let tag = match store.data().js_tag {
+            Some(tag) => tag,
+            None => {
+                let Ok(tag) = js_tag(&mut store) else {
+                    return 0;
+                };
+                tag
+            }
+        };
+        store.data_mut().shared(Object::Tag(tag))
+    }
+
+    pub fn tag_new(&mut self, params: &str) -> u32 {
+        let mut types = Vec::new();
+        for name in params.split(',').filter(|name| !name.is_empty()) {
+            let Some(ty) = describe::parse_val_type(name) else {
+                return self.fail(STATUS_TYPE, "type".into());
+            };
+            types.push(ty);
+        }
+        let mut store = store!(self);
+        let ty = TagType::new(FuncType::new(store.engine(), types, []));
+        match Tag::new(&mut store, &ty) {
+            Ok(tag) => store.data_mut().shared(Object::Tag(tag)),
+            Err(error) => self.fail(STATUS_ERROR, error.to_string()),
+        }
+    }
+
+    pub fn tag_type(&mut self, handle: u32) -> bool {
+        let Some(Object::Tag(tag)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::func_type(tag.ty(store!(self)).ty());
+        true
+    }
+
+    pub fn exception_new(&mut self, handle: u32, base: u32) -> u32 {
+        let Some(Object::Tag(tag)) = self.object(handle) else {
+            return self.fail(STATUS_ERROR, "not a tag".into());
+        };
+        let created = {
+            let mut store = RootScope::new(store!(self));
+            new_exception(&mut store, &tag, &self.scratch[base as usize..])
+                .map(|exception| exception_handle(&mut store, &exception))
+        };
+        created.unwrap_or_else(|error| self.fail(STATUS_TYPE, error.to_string()))
+    }
+
+    pub fn exception_tag(&mut self, handle: u32) -> u32 {
+        let Some(Object::Exception(exception, _)) = self.object(handle) else {
+            return 0;
+        };
+        let mut store = RootScope::new(store!(self));
+        let rooted = exception.to_rooted(&mut store);
+        match rooted.tag(&mut store) {
+            Ok(tag) => store.as_context_mut().data_mut().shared(Object::Tag(tag)),
+            Err(_) => 0,
+        }
+    }
+
+    pub fn exception_get(&mut self, handle: u32, index: u32, base: u32) -> u32 {
+        let Some(Object::Exception(exception, _)) = self.object(handle) else {
+            return STATUS_ERROR;
+        };
+        let value = {
+            let mut store = RootScope::new(store!(self));
+            let rooted = exception.to_rooted(&mut store);
+            rooted
+                .field(&mut store, index as usize)
+                .and_then(|value| write_val(&mut store, &value))
+        };
+        match value {
+            Ok(bits) => {
+                self.scratch[base as usize] = bits;
+                STATUS_OK
+            }
+            Err(error) => {
+                self.text = error.to_string();
+                STATUS_ERROR
+            }
+        }
+    }
+}
+
+fn js_tag(mut store: impl AsContextMut<Data = State>) -> wasmtime::Result<Tag> {
+    let ty = TagType::new(FuncType::new(
+        store.as_context().engine(),
+        [ValType::EXTERNREF],
+        [],
+    ));
+    let tag = Tag::new(&mut store, &ty)?;
+    store.as_context_mut().data_mut().js_tag = Some(tag);
+    Ok(tag)
+}
+
+fn new_exception(
+    mut store: impl AsContextMut<Data = State>,
+    tag: &Tag,
+    slots: &[u64],
+) -> wasmtime::Result<Rooted<ExnRef>> {
+    let ty = tag.ty(&store);
+    let mut fields = Vec::new();
+    for (index, param) in ty.ty().params().enumerate() {
+        let bits = slots.get(index).copied().unwrap_or(0);
+        fields.push(read_val(&mut store, &param, bits)?);
+    }
+    let allocator = ExnRefPre::new(&mut store, ExnType::from_tag_type(&ty)?);
+    ExnRef::new(&mut store, &allocator, tag, &fields)
+}
+
+fn exception_handle(mut store: impl AsContextMut<Data = State>, exception: &Rooted<ExnRef>) -> u32 {
+    let Ok(raw) = exception.to_raw(&mut store) else {
+        return 0;
+    };
+    let key = format!("exception {raw}");
+    if let Some(handle) = store.as_context().data().externs.get(&key) {
+        return *handle;
+    }
+    let Ok(owned) = exception.to_owned_rooted(&mut store) else {
+        return 0;
+    };
+    store
+        .as_context_mut()
+        .data_mut()
+        .shared(Object::Exception(owned, raw))
+}
+
+fn throw_value(caller: &mut Caller<'_, State>, status: u32, bits: u64) -> wasmtime::Result<()> {
+    let exception = match status {
+        STATUS_EXCEPTION => match caller.data().object(bits as u32) {
+            Some(Object::Exception(exception, _)) => exception.clone().to_rooted(&mut *caller),
+            _ => return Err(Error::new(Thrown)),
+        },
+        STATUS_JS => {
+            let tag = match caller.data().js_tag {
+                Some(tag) => tag,
+                None => js_tag(&mut *caller)?,
+            };
+            new_exception(&mut *caller, &tag, &[bits])?
+        }
+        _ => return Err(Error::new(Thrown)),
+    };
+    caller.as_context_mut().throw(exception)
+}
+
+fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) -> Func {
+    let results_types: Vec<ValType> = ty.results().collect();
+    Func::new(store, ty, move |mut caller, params, results| {
+        let base = caller.data().top;
+        let width = params.len().max(results.len()) as u32;
+        if (base + width) as usize >= SLOTS {
+            return Err(Error::new(Trap::StackOverflow));
+        }
+        for (index, param) in params.iter().enumerate() {
+            let bits = write_val(&mut caller, param)?;
+            caller.data().set_slot(base + index as u32, bits);
+        }
+        let state = caller.data_mut();
+        state.top = base + width;
+        let (callback, user, active) = (state.callback, state.user, state.active);
+        let previous = unsafe { *active };
+        unsafe { *active = (&raw mut caller).cast() };
+        let status = match callback {
+            Some(callback) => unsafe { callback(user, import, base) },
+            None => STATUS_THROWN,
+        };
+        unsafe { *active = previous };
+        caller.data_mut().top = base;
+        if status != STATUS_OK {
+            let bits = caller.data().slot(base);
+            return throw_value(&mut caller, status, bits);
+        }
+        for (index, ty) in results_types.iter().enumerate() {
+            let bits = caller.data().slot(base + index as u32);
+            results[index] = read_val(&mut caller, ty, bits)?;
+        }
+        Ok(())
+    })
+}

@@ -139,6 +139,7 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
+import { installWebAssembly } from "#web/wasm-global";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -937,6 +938,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {

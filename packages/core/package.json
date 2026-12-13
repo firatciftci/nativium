@@ -62,6 +62,7 @@
     "localforage": "1.10.0",
     "svelte": "^5.60.2",
     "vite": "^8.4.2",
+    "wabt": "1.0.39",
     "workbox-strategies": "7.4.1",
     "ws": "^8.23.1"
   },

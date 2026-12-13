@@ -246,7 +246,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
-  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"}};
+  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -972,6 +973,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _workers->install(rt, host);
   nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
   nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm");
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
