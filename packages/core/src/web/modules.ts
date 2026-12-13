@@ -4,6 +4,7 @@ import { evaluator, loadScriptTools, syntaxError } from "./classic-script.ts";
 import { internalFetch } from "./csp.ts";
 import { registerSource } from "./events.ts";
 import { IMPORT_FUNCTION } from "./runtime-path.ts";
+import { sourceMap } from "./source-map.ts";
 
 type Body = (
   load: (index: number) => object,
@@ -222,7 +223,11 @@ function createRecord(
       result.line,
       result.column,
     );
-  registerSource(evaluatedAs, url, result.mappings);
+  const isMapsSources = nativeHost()?.evaluate != null;
+  registerSource(evaluatedAs, url, isMapsSources ? [] : result.mappings);
+  const encoded = isMapsSources
+    ? sourceMap(evaluatedAs, result.mappings)
+    : undefined;
   return {
     url,
     imports: result.imports,
@@ -234,7 +239,7 @@ function createRecord(
     deps: [],
     bindings: new Map(),
     namespace: null,
-    body: evaluator(map.global)(result.code, evaluatedAs) as Body,
+    body: evaluator(map.global)(result.code, evaluatedAs, encoded) as Body,
     run: null,
     status: "new",
     evaluation: null,
