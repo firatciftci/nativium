@@ -1,0 +1,186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 07:46:04 -0500
+Subject: [PATCH] Share the internal bytecode's private names across realms
+
+Summary:
+Each realm runs the internal bytecode, so each realm's `Promise` class
+created its own private names, and a promise from another realm failed
+the brand check: `Promise.prototype.then.call(otherRealmPromise)` threw
+"called on non-Promise", where V8 (and the spec, whose IsPromise looks
+only for the [[PromiseState]] slot) accepts it.
+
+The private names that internal bytecode creates now come from a
+runtime-wide table keyed by their description, so every realm's
+`Promise` (and `AsyncFromSyncIterator`) uses the same names for the same
+internal slots. Private names in user code are unchanged.
+
+Test Plan:
+New lit test test/hermes/promise-cross-realm.js, which matches V8's
+output with a node:vm context. test262 and check-hermes results are
+unchanged.
+---
+ include/hermes/VM/Runtime.h                   |  6 +++
+ .../hermes/VM/RuntimeHermesValueFields.def    |  1 +
+ lib/VM/Interpreter-slowpaths.cpp              |  3 +-
+ lib/VM/Runtime.cpp                            | 30 +++++++++++
+ lib/VM/StaticH.cpp                            |  3 +-
+ test/hermes/promise-cross-realm.js            | 51 +++++++++++++++++++
+ 6 files changed, 90 insertions(+), 4 deletions(-)
+ create mode 100644 test/hermes/promise-cross-realm.js
+
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index d7992d3d..3fed35f0 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -506,6 +506,12 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Whether a code generation callback is set.
+   bool hasCodeGenerationCallback() const;
+ 
++  /// Create the private name with description \p desc. The internal bytecode
++  /// of every realm shares its private names, so the internal slots that they
++  /// implement (such as a promise's state) work across realms, as the spec's
++  /// internal slots do.
++  CallResult<SymbolID> createPrivateName(Handle<StringPrimitive> desc);
++
+   /// The object through which the internal Promise reads the capture
+   /// callback, or undefined outside the internal bytecode's setup.
+   CallResult<HermesValue> getPromiseJobHooks();
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index 9675b47a..9e23f85d 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -139,6 +139,7 @@ RUNTIME_SHARED_HV_FIELD(promiseJobBefore_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobAfter_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobHooks_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(codeGenerationCallback_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(internalPrivateNames_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(atomicsWaitAsyncResolvers_, HermesValue)
+ 
+ // The value storage of the current realm and of the first realm, which are
+diff --git a/lib/VM/Interpreter-slowpaths.cpp b/lib/VM/Interpreter-slowpaths.cpp
+index 369ad830..a67c1009 100644
+--- a/lib/VM/Interpreter-slowpaths.cpp
++++ b/lib/VM/Interpreter-slowpaths.cpp
+@@ -140,8 +140,7 @@ ExecutionStatus Interpreter::caseCreatePrivateName(
+   } lv;
+   LocalsRAII lraii{runtime, &lv};
+   lv.desc = descStr;
+-  auto symbolRes =
+-      runtime.getIdentifierTable().createNotUniquedSymbol(runtime, lv.desc);
++  auto symbolRes = runtime.createPrivateName(lv.desc);
+   if (LLVM_UNLIKELY(symbolRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   O1REG(CreatePrivateName) = HermesValue::encodeSymbolValue(*symbolRes);
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 2ceb6abc..6ba48f8e 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -2433,6 +2433,36 @@ void Runtime::setCodeGenerationCallback(Handle<> callback) {
+   codeGenerationCallback_ = callback.getHermesValue();
+ }
+ 
++CallResult<SymbolID> Runtime::createPrivateName(
++    Handle<StringPrimitive> desc) {
++  if (!isRunningInternalJavaScript_)
++    return getIdentifierTable().createNotUniquedSymbol(*this, desc);
++  GCScopeMarkerRAII marker{*this};
++  if (!vmisa<JSObject>(*internalPrivateNames_))
++    internalPrivateNames_ = JSObject::create(*this).getHermesValue();
++  auto names = Handle<JSObject>::vmcast(&internalPrivateNames_);
++  auto key = valueToSymbolID(*this, desc);
++  if (LLVM_UNLIKELY(key == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  auto found = JSObject::getNamed_RJS(names, *this, **key);
++  if (LLVM_UNLIKELY(found == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if ((*found)->isSymbol())
++    return (*found)->getSymbol();
++  auto created = getIdentifierTable().createNotUniquedSymbol(*this, desc);
++  if (LLVM_UNLIKELY(created == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (LLVM_UNLIKELY(
++          JSObject::putNamed_RJS(
++              names,
++              *this,
++              **key,
++              makeHandle(HermesValue::encodeSymbolValue(*created))) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return *created;
++}
++
+ bool Runtime::hasCodeGenerationCallback() const {
+   return vmisa<Callable>(*codeGenerationCallback_);
+ }
+diff --git a/lib/VM/StaticH.cpp b/lib/VM/StaticH.cpp
+index 41ad5386..b5cf5ed6 100644
+--- a/lib/VM/StaticH.cpp
++++ b/lib/VM/StaticH.cpp
+@@ -1648,8 +1648,7 @@ extern "C" SHLegacyValue _sh_ljs_create_private_name(
+     auto *descStr = runtime.getIdentifierTable().getStringPrim(
+         runtime, SymbolID::unsafeCreate(descStrID));
+     lv.desc = descStr;
+-    auto res =
+-        runtime.getIdentifierTable().createNotUniquedSymbol(runtime, lv.desc);
++    auto res = runtime.createPrivateName(lv.desc);
+     if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
+       return ExecutionStatus::EXCEPTION;
+     }
+diff --git a/test/hermes/promise-cross-realm.js b/test/hermes/promise-cross-realm.js
+new file mode 100644
+index 00000000..eee9d23e
+--- /dev/null
++++ b/test/hermes/promise-cross-realm.js
+@@ -0,0 +1,51 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -test262 -Xmicrotask-queue %s | %FileCheck --match-full-lines %s
++
++// A promise from another realm is a promise: Promise.prototype methods work on
++// it, as they do in V8, while a user class's private names stay its own.
++
++var other = $262.createRealm().global;
++var OtherPromise = other.Promise;
++var foreign = OtherPromise.resolve(1);
++var log = [];
++var then = Promise.prototype.then.call(foreign, function (value) {
++  log.push('then ' + value);
++});
++print(then instanceof OtherPromise, then instanceof Promise);
++print(Promise.resolve(foreign) === foreign, OtherPromise.resolve(foreign) === foreign);
++print(JSON.stringify(Object.keys(foreign)));
++class Probe {
++  #y;
++  static has(value) {
++    return #y in value;
++  }
++}
++print(Probe.has(foreign), Probe.has(Promise.resolve()));
++var rejected = OtherPromise.reject(new other.Error('no'));
++Promise.prototype.catch.call(rejected, function (error) {
++  log.push('catch ' + error.message);
++});
++Promise.prototype.finally.call(foreign, function () {
++  log.push('finally');
++});
++(async function () {
++  log.push('await ' + (await foreign));
++})();
++Promise.all([foreign, Promise.resolve(2)]).then(function (values) {
++  log.push('all ' + values.join());
++});
++setTimeout(function () {
++  print(log.join(', '));
++}, 0);
++
++// CHECK: true false
++// CHECK-NEXT: false true
++// CHECK-NEXT: []
++// CHECK-NEXT: false false
++// CHECK-NEXT: then 1, catch no, finally, await 1, all 1,2

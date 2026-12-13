@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: promises from other realms in Hermes
+
+- Every realm runs Hermes's internal bytecode, so each realm's `Promise` class made its own private names. A promise from a frame therefore failed the brand check: `Promise.prototype.then.call(framePromise)` threw where Chromium accepts it. Patch `0027` gives the internal bytecode one set of private names for the whole runtime, keyed by their description. The private fields standing in for the internal slots of `Promise` and `AsyncFromSyncIterator` now work across realms, as the spec's internal slots do. Private names in page code still belong to their class.
+- The new lit test (`promise-cross-realm.js`) calls `then`, `catch`, and `finally` on another realm's promises, awaits them, and passes them to `Promise.all`. Its output matches V8's with a `node:vm` context. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases with a frame gives Chromium's output on sn-shared and sn-android-2.
+
 ### 2026-12-13: private promise state in Hermes
 
 - Hermes's `Promise` kept its state in the own properties `_x`, `_y`, `_z`, and `_A`, and the rejection tracker added `_E` and `_F`. Page code could see them, so `Object.keys(Promise.resolve())` returned four keys where Chromium returns none, and spreading a promise copied them. Patch `0026` makes them private fields of the class. The rejection tracker's two fields became one, which means a promise still fits in the five direct property slots of a Hermes object. A promise-heavy benchmark (awaits, a long `then` chain, and `Promise.all`) runs about 3% slower than before.
