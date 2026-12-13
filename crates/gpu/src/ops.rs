@@ -799,6 +799,14 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 {
                     features.push(WGPUFeatureName_DawnInternalUsages);
                 }
+                if cfg!(target_os = "ios")
+                    && p.adapter_has_feature.unwrap()(
+                        adapter,
+                        WGPUFeatureName_SharedTextureMemoryIOSurface,
+                    ) != 0
+                {
+                    features.push(WGPUFeatureName_SharedTextureMemoryIOSurface);
+                }
                 let mut limits = Limits::new(u32::MAX);
                 limits.read(&mut r);
                 let queue_label = r.str();

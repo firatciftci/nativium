@@ -841,7 +841,7 @@ fn snap(px: f32) -> f32 {
     crate::device::trunc_unit(px)
 }
 
-pub fn used_tracks(info: &DetailedGridTracksInfo) -> String {
+pub fn used_tracks(info: &DetailedGridTracksInfo, grown: &[[f32; 2]]) -> String {
     if info.positions.is_empty() {
         return "none".to_owned();
     }
@@ -858,7 +858,12 @@ pub fn used_tracks(info: &DetailedGridTracksInfo) -> String {
     };
     for (index, position) in info.positions.iter().enumerate() {
         parts.extend(named(index));
-        let size = snap(position.end) - snap(position.start);
+        let growth: f32 = grown
+            .iter()
+            .filter(|&&[at, _]| position.start < at && at < position.end)
+            .map(|&[_, growth]| growth)
+            .sum();
+        let size = snap(position.end) - snap(position.start) + growth;
         parts.push(format!("{}px", values::serialize_number(size)));
     }
     parts.extend(named(info.positions.len()));
