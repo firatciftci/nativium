@@ -1,11 +1,11 @@
+import { INTL_MODULE, intlPolyfills } from "@nativium/vite/internal/intl";
 import { createContext, runInContext, Script } from "node:vm";
 import { build } from "vite";
 import { expect, it } from "vitest";
-import { INTL_MODULE, intlPolyfills } from "#vite-intl";
-import { workerRuntime } from "#vite-workers";
+import { workerRuntime } from "#script-build";
 import { iosHost } from "./intl-host.ts";
 
-const ENTRY = "\0sveltenative:intl-pairs";
+const ENTRY = "\0nativium:intl-pairs";
 
 const POLYFILLED = [
   "Locale",
@@ -71,7 +71,7 @@ async function deviceBundle(): Promise<Bundle> {
     logLevel: "silent",
     plugins: [
       {
-        name: "sveltenative:intl-pairs",
+        name: "nativium:intl-pairs",
         resolveId: (id) => (id === ENTRY ? id : null),
         load: (id) =>
           id === ENTRY ? `import ${JSON.stringify(INTL_MODULE)};` : null,
@@ -125,7 +125,7 @@ function runtime(
     return true;
   };
   if (worker == null) {
-    Reflect.set(context, "__sveltenative", {
+    Reflect.set(context, "__nativium", {
       ...bundle.host,
       platform,
       intlData,
@@ -133,7 +133,7 @@ function runtime(
     });
     bundle.main.runInContext(context);
   } else {
-    Reflect.set(context, "__sveltenative", {
+    Reflect.set(context, "__nativium", {
       intlData,
       load: hasLoaded,
       portChannel: () => [2, 3],
@@ -142,7 +142,7 @@ function runtime(
         url: WORKER_URL,
         name: "",
         type: "classic",
-        runtime: "https://localhost/__sveltenative/worker-runtime.js",
+        runtime: "https://localhost/__nativium/worker-runtime.js",
         port: 1,
         languages: bundle.host.languages,
         intl: true,

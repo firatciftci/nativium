@@ -1,8 +1,8 @@
+import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { shadowHelpers, shadowProbes } from "./fixtures/shadow-probes.ts";
 

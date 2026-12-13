@@ -1,12 +1,12 @@
+import { render, walk } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import type {
   HeadlessAXNode,
   HeadlessViewContext,
-} from "@sveltenative/core/headless";
-import type { ReaderTree } from "@sveltenative/core/internal/a11y";
+} from "@nativium/core/headless";
+import type { ReaderTree } from "@nativium/core/internal/a11y";
 import { internals } from "#headless-internals";
-import { render, walk } from "@sveltenative/core/headless";
-import { readerMismatches } from "@sveltenative/core/internal/a11y";
+import { readerMismatches } from "@nativium/core/internal/a11y";
 import Clock from "./fixtures/native/clock.native.ts";
 import { dial } from "./fixtures/native/dial.native.ts";
 import Native from "./fixtures/native/Native.svelte";
@@ -28,7 +28,7 @@ it("creates a native view on the element with its props and node", async () => {
   const element = byClass(app, "dial");
   expect(view.element).toBe(element);
   expect(view.props).toEqual({ value: 3, label: "Volume 3" });
-  expect(element.dataset.sveltenativeView).toBe("Dial");
+  expect(element.dataset.nativiumView).toBe("Dial");
   expect(app.rect(element)).toMatchObject({ width: 128, height: 48 });
   await app.destroy();
 });

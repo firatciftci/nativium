@@ -13,6 +13,7 @@ import {
   isTextControl,
   linked,
   nodeTree,
+  ownerOf,
   pointArguments,
   reacting,
   removeNode,
@@ -28,6 +29,7 @@ import {
   writeAttribute,
 } from "#renderer";
 import { DOMException } from "#web/events";
+import { trustedString } from "#web/trusted-types";
 import type { HTMLCollection } from "./lists.ts";
 import { createCData, isSecondary } from "./documents.ts";
 import { formatBlockValue, isCommandOn, styleValue } from "./formatting.ts";
@@ -131,6 +133,17 @@ function stateOf(owner: SNDocument): DocumentState {
 
 function registry(): unknown {
   return Reflect.get(globalThis, "customElements");
+}
+
+function trustedMarkup(args: Array<unknown>, method: string): string {
+  const joined = args.map(String).join("");
+  return trustedString(
+    "TrustedHTML",
+    args.length === 1 ? args[0] : joined,
+    joined,
+    `Document ${method}`,
+    failure(method),
+  );
 }
 
 function failure(method: string): string {
@@ -642,10 +655,10 @@ function documentDescriptors(): PropertyDescriptorMap {
       stateOf(self).buffer = null;
     }),
     write: method("Document", "write", 0, (self: SNDocument, args) => {
-      write(self, "write", args.map(String).join(""));
+      write(self, "write", trustedMarkup(args, "write"));
     }),
     writeln: method("Document", "writeln", 0, (self: SNDocument, args) => {
-      write(self, "writeln", `${args.map(String).join("")}\n`);
+      write(self, "writeln", `${trustedMarkup(args, "writeln")}\n`);
     }),
     createCDATASection: method(
       "Document",
@@ -757,8 +770,11 @@ function shadowDescriptors(): PropertyDescriptorMap {
           return target?.getRootNode() === self;
         }),
     ),
-    getSelection: method("ShadowRoot", "getSelection", 0, () =>
-      document.getSelection(),
+    getSelection: method(
+      "ShadowRoot",
+      "getSelection",
+      0,
+      (self: SNShadowRoot) => ownerOf(self).getSelection(),
     ),
     pictureInPictureElement: getter(() => null),
     pointerLockElement: getter(() => null),

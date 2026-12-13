@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import type { DeclaredPolicy } from "./csp.ts";
 import type { BrowserIdentity } from "./user-agent.ts";
 import { NETWORK, post } from "./messaging.ts";
 import { setRelay } from "./relay.ts";
@@ -13,11 +14,13 @@ export type WorkerSettings = {
   intl: boolean;
   identity: BrowserIdentity | null;
   platform: string;
+  crossOriginIsolated: boolean;
+  policies?: Array<DeclaredPolicy>;
+  responsePolicies?: Array<DeclaredPolicy>;
 };
 
-export const native = (
-  globalThis as typeof globalThis & { __sveltenative: Host }
-).__sveltenative;
+export const native = (globalThis as typeof globalThis & { __nativium: Host })
+  .__nativium;
 export const settings = JSON.parse(native.worker ?? "{}") as WorkerSettings;
 
 function send(event: Array<unknown>): void {

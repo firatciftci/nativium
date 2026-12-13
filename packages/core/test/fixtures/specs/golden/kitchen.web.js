@@ -1,5 +1,5 @@
-import type { Event, Int, Latest, Observed } from "@sveltenative/core/native";
-import { defineModule, NativeObject } from "@sveltenative/core/native";
+import type { Event, Int, Latest, Observed } from "@nativium/core/native";
+import { defineModule, NativeObject } from "@nativium/core/native";
 
 export type Mode = "fast" | "slow-motion";
 

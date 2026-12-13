@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { internals, nodeIdOf } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
 import Validation from "./fixtures/Validation.svelte";
 
 type App = ReturnType<typeof render>;

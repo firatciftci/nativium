@@ -1,6 +1,6 @@
 import * as web$ from "./device.web.ts";
-import type { Event, Int } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import type { Event, Int } from "@nativium/core/native";
+import { defineModule } from "@nativium/core/native";
 
 export type ImpactStyle = "light" | "medium" | "heavy";
 

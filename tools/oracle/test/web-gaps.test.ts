@@ -12,7 +12,7 @@ import {
   warnedFile,
 } from "#gaps/shared";
 
-const handoff = process.env.SVELTENATIVE_WEB_GAPS;
+const handoff = process.env.NATIVIUM_WEB_GAPS;
 const areas = Object.keys(CORE) as Array<Area>;
 
 async function probe(
@@ -42,7 +42,7 @@ if (handoff == null) {
       .filter((snapshot) => snapshot != null);
     expect(
       JSON.parse(readFileSync(warnedFile, "utf8")),
-      "run pnpm web-gaps to regenerate packages/core/src/web-support.json",
+      "run pnpm web-gaps to regenerate packages/vite/src/web-support.json",
     ).toEqual(warned(snapshots));
   });
 

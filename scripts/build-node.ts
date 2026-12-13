@@ -4,9 +4,9 @@ import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
 
-const DARWIN = "libsveltenative_node.dylib";
-const LINUX = "libsveltenative_node.so";
-const WINDOWS = "sveltenative_node.dll";
+const DARWIN = "libnativium_node.dylib";
+const LINUX = "libnativium_node.so";
+const WINDOWS = "nativium_node.dll";
 const TARGETS: Record<
   string,
   { triple: string; library: string; libc?: "gnu" | "musl" }
@@ -43,15 +43,11 @@ const isRelease = args.includes("--release");
 const requested = args.filter((arg) => !arg.startsWith("--"));
 
 const ADDONS = [
+  { crate: "nativium-node", file: "nativium.node", from: "nativium_node" },
   {
-    crate: "sveltenative-node",
-    file: "sveltenative.node",
-    from: "sveltenative_node",
-  },
-  {
-    crate: "sveltenative-gpu-node",
-    file: "sveltenative-gpu.node",
-    from: "sveltenative_gpu_node",
+    crate: "nativium-gpu-node",
+    file: "nativium-gpu.node",
+    from: "nativium_gpu_node",
   },
 ];
 const CRATES = ADDONS.flatMap((addon) => ["-p", addon.crate]);
@@ -61,7 +57,7 @@ function install(name: string, folder: string, library: string): void {
     const target = path.join(root, "crates", "node", "npm", name, addon.file);
     const built = path.join(
       folder,
-      library.replace("sveltenative_node", () => addon.from),
+      library.replace("nativium_node", () => addon.from),
     );
     copyFileSync(built, `${target}.tmp`);
     renameSync(`${target}.tmp`, target);

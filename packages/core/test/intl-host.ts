@@ -1,3 +1,5 @@
+import { intlSource } from "@nativium/vite/internal/intl";
+import { gapPack } from "@nativium/vite/internal/intl-gaps";
 import { Buffer } from "node:buffer";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -7,8 +9,6 @@ import { pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { inflateRawSync } from "node:zlib";
 import type { DateFacts } from "#intl-data";
-import { intlSource } from "#vite-intl";
-import { gapPack } from "#vite-intl-gaps";
 
 export type Tree = Record<string, unknown>;
 
@@ -339,12 +339,12 @@ export async function withIntl(
   const file = path.join(directory, "intl.mjs");
   writeFileSync(file, await intlSource(locales));
   try {
-    if (host != null) Reflect.set(globalThis, "__sveltenative", host);
+    if (host != null) Reflect.set(globalThis, "__nativium", host);
     for (const name of APIS) Reflect.deleteProperty(Intl, name);
     await import(pathToFileURL(file).href);
     run();
   } finally {
-    Reflect.deleteProperty(globalThis, "__sveltenative");
+    Reflect.deleteProperty(globalThis, "__nativium");
     Reflect.deleteProperty(Intl, Symbol.for("@formatjs/intlHostDefaultLocale"));
     for (const [name, descriptor] of saved)
       if (descriptor != null) Reflect.defineProperty(Intl, name, descriptor);

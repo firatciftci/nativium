@@ -1,0 +1,97 @@
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: oklch(0.97 0.01 90);
+  color: oklch(0.25 0.02 90);
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: calc(env(safe-area-inset-top) + 16px) 16px
+    calc(env(safe-area-inset-bottom) + 16px);
+}
+
+h1,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+
+form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+textarea,
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid oklch(0.85 0.02 90);
+  border-radius: 12px;
+  background: white;
+  font: inherit;
+  resize: none;
+}
+
+button {
+  padding: 10px 14px;
+  border: none;
+  border-radius: 12px;
+  background: oklch(0.92 0.03 90);
+  color: inherit;
+  font: inherit;
+
+  &:active {
+    opacity: 0.7;
+  }
+
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+.add,
+.save {
+  background: oklch(0.55 0.13 60);
+  color: white;
+}
+
+.found {
+  font-size: 14px;
+  color: oklch(0.5 0.02 90);
+}
+
+ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  list-style: none;
+}
+
+.note {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 16px;
+  background: white;
+
+  & p {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  &.pinned {
+    background: oklch(0.95 0.06 90);
+  }
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+}

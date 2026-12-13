@@ -1,5 +1,5 @@
-import type { Event } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import type { Event } from "@nativium/core/native";
+import { defineModule } from "@nativium/core/native";
 
 export interface Quaternion {
   x: number;

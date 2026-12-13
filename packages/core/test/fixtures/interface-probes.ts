@@ -2479,9 +2479,13 @@ export const interfaceProbes = {
             log.push(["early", early.readyState]);
           };
           readText(early, blob);
-          setTimeout(() => {
-            resolve(log);
-          }, 50);
+          const later = new FileReader();
+          later.onloadend = () => {
+            setTimeout(() => {
+              resolve(log);
+            }, 0);
+          };
+          readText(later, blob);
         }),
     );
     await t(
@@ -2494,11 +2498,11 @@ export const interfaceProbes = {
             log.push(["load", reader.result]);
             if (log.length === 1) readText(reader, new Blob(["second"]));
           };
-          reader.onloadend = () => log.push(["loadend", reader.result]);
+          reader.onloadend = () => {
+            log.push(["loadend", reader.result]);
+            if (reader.result === "second") resolve(log);
+          };
           readText(reader, blob);
-          setTimeout(() => {
-            resolve(log);
-          }, 80);
         }),
     );
     await t(
@@ -2507,13 +2511,18 @@ export const interfaceProbes = {
         new Promise((resolve) => {
           const log: Array<string> = [];
           const reader = new FileReader();
-          reader.onload = () => log.push("load");
+          const settle = (entry: string): void => {
+            log.push(entry);
+            if (log.includes("load") && log.includes("timeout")) resolve(log);
+          };
+          reader.onload = () => {
+            settle("load");
+          };
           readText(reader, blob);
           queueMicrotask(() => log.push("microtask"));
-          setTimeout(() => log.push("timeout"), 0);
           setTimeout(() => {
-            resolve(log);
-          }, 50);
+            settle("timeout");
+          }, 0);
         }),
     );
     return out;

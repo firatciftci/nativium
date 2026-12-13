@@ -1,0 +1,138 @@
+@property --hour {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 6.5;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  --east: calc((var(--hour) - 12) / 6);
+  --height: calc(1 - var(--east) * var(--east));
+
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+  height: 100dvh;
+  margin: 0;
+  padding: calc(env(safe-area-inset-top) + 44px) 28px
+    calc(env(safe-area-inset-bottom) + 24px);
+  background: linear-gradient(
+    #04070f,
+    #101a30 42%,
+    #24324f 62%,
+    #0a1620 62%,
+    #04070c
+  );
+  color: #fff;
+  font:
+    17px system-ui,
+    sans-serif;
+  transition: --hour 1.4s cubic-bezier(0.4, 0, 0.1, 1);
+}
+
+.day,
+.dusk {
+  position: absolute;
+  inset: 0;
+}
+
+.day {
+  background: linear-gradient(
+    #2f6ea3,
+    #8fbcd3 42%,
+    #e3eeee 62%,
+    #4d7d92 62%,
+    #10293d
+  );
+  opacity: calc(var(--height) * 1.8 + 0.2);
+}
+
+.dusk {
+  background:
+    radial-gradient(
+      110px 30% at calc(50% + var(--east) * 34%) 62%,
+      #ffd9a8,
+      transparent
+    ),
+    linear-gradient(#1b2c48, #a95f78 42%, #ffac68 62%, #6a4859 62%, #0e1220);
+  opacity: calc(1.15 - 2.2 * max(var(--height), -1.2 * var(--height)));
+}
+
+.sky {
+  position: absolute;
+  inset: 0 0 38%;
+  overflow: hidden;
+}
+
+.sun,
+.moon {
+  position: absolute;
+  top: calc(100% - var(--height) * 50%);
+  left: calc(50% + var(--east) * 34%);
+  width: 64px;
+  height: 64px;
+  margin: -32px;
+  border-radius: 50%;
+  background: #fff6e0;
+  box-shadow:
+    0 0 50px 6px #ffe9b880,
+    0 0 170px 70px #ffbf7a59;
+}
+
+.moon {
+  --east: calc((var(--hour) - 24) / 4);
+  --height: calc(1 - var(--east) * var(--east));
+
+  background: #dde4f2;
+  box-shadow: 0 0 90px 12px #8fa6d040;
+}
+
+header,
+footer {
+  position: relative;
+}
+
+h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+}
+
+time {
+  font-size: 104px;
+  font-weight: 200;
+  line-height: 1.1;
+  letter-spacing: -5px;
+  font-variant-numeric: tabular-nums;
+}
+
+footer {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+
+input {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  background: none;
+  accent-color: #fff;
+}
+
+button {
+  height: 44px;
+  border: none;
+  background: none;
+  color: #ffffffb3;
+  font: inherit;
+
+  &:active {
+    color: #fff;
+  }
+}

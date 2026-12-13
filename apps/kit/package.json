@@ -7,18 +7,20 @@
     "#test/*": "./test/*"
   },
   "scripts": {
-    "dev": "sveltenative dev",
+    "dev": "nativium dev",
     "build": "vite build",
     "preview": "node build",
     "check": "svelte-kit sync && svelte-check --tsconfig tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
-    "@sveltenative/core": "workspace:*",
+    "@nativium/core": "workspace:*",
     "svelte": "^5.60.2"
   },
   "devDependencies": {
+    "@nativium/sveltekit": "workspace:*",
+    "@nativium/vite": "workspace:*",
     "@sveltejs/adapter-node": "6.0.7",
     "@sveltejs/kit": "3.4.1",
-    "@sveltenative/cli": "workspace:*"
+    "nativium": "workspace:*"
   }
 }

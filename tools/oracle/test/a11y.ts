@@ -1,7 +1,7 @@
 import "#window";
-import type { HeadlessAXNode } from "@sveltenative/core/headless";
+import type { HeadlessAXNode } from "@nativium/core/headless";
 import type { CDPSession } from "playwright-core";
-import { installWindow, render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
 import { fixtureNames } from "#fixtures";
 import { isolatedFixture, sharded, startOracle } from "./harness.ts";
@@ -280,9 +280,11 @@ async function coreSnapshot(name: string): Promise<Snapshot> {
   const root = app.a11y();
   coreLines(root, 0, tree);
   const all = [...app.elements()];
-  const order = app
-    .focusOrder()
-    .map((element) => `${all.indexOf(element)} <${element.localName}>`);
+  const order: Array<string> = [];
+  for (const element of app.focusOrder()) {
+    const entry = `${all.indexOf(element)} <${element.localName}>`;
+    if (entry !== order.at(-1)) order.push(entry);
+  }
   await app.destroy();
   return { tree, order };
 }

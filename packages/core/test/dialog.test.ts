@@ -1,7 +1,7 @@
+import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Dialogs from "./fixtures/Dialogs.svelte";
 import TopLayer from "./fixtures/TopLayer.svelte";
 

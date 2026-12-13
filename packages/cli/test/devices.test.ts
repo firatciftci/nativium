@@ -158,19 +158,19 @@ describe("targets", () => {
 });
 
 describe("client", () => {
-  const ours = "dev.sveltenative.devapp.todo";
+  const ours = "dev.nativium.devapp.todo";
   const stale = [
     {
       name: "sn-android",
       platform: "android",
-      app: "dev.sveltenative.devapp",
+      app: "dev.nativium.devapp",
       id: "1",
     },
     { name: "sn-android", platform: "android", app: ours, id: "2" },
     {
       name: "sn-android",
       platform: "android",
-      app: "dev.sveltenative.devapp.feed",
+      app: "dev.nativium.devapp.feed",
       id: "3",
     },
   ];
@@ -182,9 +182,7 @@ describe("client", () => {
   });
 
   it("picks the newest connection when no client's app matches", () => {
-    expect(client(stale, "sn-android", ["dev.sveltenative.devapp.kit"])).toBe(
-      "3",
-    );
+    expect(client(stale, "sn-android", ["dev.nativium.devapp.kit"])).toBe("3");
     expect(client(stale, undefined, [])).toBe("3");
   });
 

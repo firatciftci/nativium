@@ -9,6 +9,7 @@ import {
   watchAttributes,
   watchElements,
 } from "#renderer";
+import { internalFetch } from "#web/csp";
 import {
   DOMException,
   Event,
@@ -704,7 +705,7 @@ function startLoad(track: TextTrack): void {
   slot.readyState = LOADING;
   const url = Reflect.get(element, "src");
   queue(() => {
-    void fetch(url)
+    void internalFetch(url)
       .then(async (response) => {
         if (!response.ok) throw new TypeError("failed");
         return response.text();

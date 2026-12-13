@@ -1,5 +1,5 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
 import Range from "./fixtures/Range.svelte";
 
 type App = ReturnType<typeof render>;

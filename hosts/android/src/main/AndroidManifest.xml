@@ -3,13 +3,13 @@
   <uses-permission android:name="android.permission.VIBRATE" />
   <application>
     <provider
-      android:name="dev.sveltenative.ClipboardProvider"
-      android:authorities="${applicationId}.sveltenative.clipboard"
+      android:name="dev.nativium.ClipboardProvider"
+      android:authorities="${applicationId}.nativium.clipboard"
       android:exported="false"
       android:grantUriPermissions="true">
       <meta-data
         android:name="android.support.FILE_PROVIDER_PATHS"
-        android:resource="@xml/sveltenative_clipboard_paths" />
+        android:resource="@xml/nativium_clipboard_paths" />
     </provider>
   </application>
 </manifest>

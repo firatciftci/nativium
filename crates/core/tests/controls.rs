@@ -1,9 +1,9 @@
-use sveltenative_core::layout::Paint;
-use sveltenative_core::style::{Env, Profile};
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::{BODY, Pseudo};
-use sveltenative_core::vector::Command;
-use sveltenative_core::{Core, op};
+use nativium_core::layout::Paint;
+use nativium_core::style::{Env, Profile};
+use nativium_core::text::Ahem;
+use nativium_core::tree::{BODY, Pseudo};
+use nativium_core::vector::Command;
+use nativium_core::{Core, op};
 
 struct Builder {
     words: Vec<u32>,
@@ -279,4 +279,23 @@ fn temporal_inputs_without_appearance_drop_the_chooser_look() {
         ["clip"]
     );
     assert_eq!(computed(Profile::Android, "", &["overflow-x"]), ["visible"]);
+}
+
+#[test]
+fn vertical_symbol_markers_take_their_size_along_the_inline_axis() {
+    let mut b = Builder::new();
+    let list = b.element(
+        "ul",
+        &[(
+            "style",
+            "writing-mode: vertical-rl; list-style-position: inside; font: 16px/20px Ahem",
+        )],
+    );
+    let item = b.child(list, "li", &[]);
+    b.text(item, "x");
+    let mut core = b.core();
+    core.frame(item);
+    let marker = core.tree().pseudo(item, Pseudo::Marker).expect("marker");
+    let frame = core.absolute_frame(marker).expect("frame");
+    assert!(frame.height < 10.0 && frame.width > 10.0, "{frame:?}");
 }

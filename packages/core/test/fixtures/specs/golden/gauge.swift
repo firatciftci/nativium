@@ -1,7 +1,7 @@
-// Generated from gauge.native.ts by Svelte Native. Edits are overwritten.
+// Generated from gauge.native.ts by Nativium. Edits are overwritten.
 
 import Foundation
-import SvelteNative
+import Nativium
 import SwiftUI
 import UIKit
 

@@ -83,6 +83,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -220,6 +221,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
+ "rand_core",
 ]
 
 [[package]]
@@ -334,6 +336,7 @@ checksum = "f1dd6dbb5841937940781866fa1281a1ff7bd3bf827091440879f9994983d5c2"
 dependencies = [
  "block-buffer",
  "crypto-common",
+ "zeroize",
 ]
 
 [[package]]
@@ -643,7 +646,9 @@ version = "0.4.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bddab54b28b8a2c2c8b5c976a5a325b3f166910cf5b0f64f0a415e9317072a89"
 dependencies = [
+ "ctutils",
  "typenum",
+ "zeroize",
 ]
 
 [[package]]
@@ -699,6 +704,26 @@ name = "jpeg-encoder"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+
+[[package]]
+name = "keccak"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6e02f1e37c90b7e3bbc99980de74d43c7e4c926069ab6265c66237d9b1e90fa8"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+]
+
+[[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common",
+ "rand_core",
+]
 
 [[package]]
 name = "kurbo"
@@ -778,6 +803,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-dsa"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38e28827319205698f363692c269e81a627ed8a4817b0e2e94e26a062c39614f"
+dependencies = [
+ "crypto-common",
+ "ctutils",
+ "hybrid-array",
+ "module-lattice",
+ "shake",
+ "signature",
+ "zeroize",
+]
+
+[[package]]
+name = "ml-kem"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db23cb70644d33429056b818d723b97a1c4f830086d8240a6650c6e87331f7f1"
+dependencies = [
+ "hybrid-array",
+ "kem",
+ "module-lattice",
+ "rand_core",
+ "sha3",
+ "shake",
+ "zeroize",
+]
+
+[[package]]
+name = "module-lattice"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c396ab437b035a3a853cb605424c527a62400ce0388cdd6391c2167b3e1e54b4"
+dependencies = [
+ "ctutils",
+ "hybrid-array",
+ "num-traits",
+ "zeroize",
+]
+
+[[package]]
 name = "napi"
 version = "3.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -833,6 +900,100 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d153beb7d5c973f4b9395be8a83054a28968b61188f1dd1a2cc2321af22daea2"
 dependencies = [
  "libloading",
+]
+
+[[package]]
+name = "nativium-core"
+version = "0.0.0"
+dependencies = [
+ "accesskit",
+ "color",
+ "cssparser",
+ "cssparser-color",
+ "filtra",
+ "flate2",
+ "gif",
+ "idna_adapter",
+ "image-webp",
+ "jpeg-encoder",
+ "kurbo",
+ "libwebp-sys",
+ "nativium-crypto",
+ "precomputed-hash",
+ "resvg",
+ "rustc-hash",
+ "selectors",
+ "serde_json",
+ "svgtypes",
+ "taffy",
+ "tiny-skia",
+ "ttf-parser",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "unicode-vo",
+ "url",
+ "usvg",
+ "wuff",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "nativium-crypto"
+version = "0.0.0"
+dependencies = [
+ "aes",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "getrandom",
+ "ghash",
+ "ml-dsa",
+ "ml-kem",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "nativium-gl"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+ "nativium-layer",
+]
+
+[[package]]
+name = "nativium-gpu"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+ "nativium-layer",
+]
+
+[[package]]
+name = "nativium-gpu-node"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "nativium-gl",
+ "nativium-gpu",
+]
+
+[[package]]
+name = "nativium-layer"
+version = "0.0.0"
+
+[[package]]
+name = "nativium-node"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "nativium-core",
+ "zeroize",
 ]
 
 [[package]]
@@ -1148,6 +1309,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha3"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
+dependencies = [
+ "digest",
+ "keccak",
+ "sponge-cursor",
+]
+
+[[package]]
+name = "shake"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "09057cb2149ad4cbd2da1e26b351f9a4c354219421229c69c3063e6f61947c4a"
+dependencies = [
+ "digest",
+ "keccak",
+ "sponge-cursor",
+]
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1158,6 +1341,9 @@ name = "signature"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
+dependencies = [
+ "digest",
+]
 
 [[package]]
 name = "simd-adler32"
@@ -1202,6 +1388,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
+name = "sponge-cursor"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
+dependencies = [
+ "zeroize",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1221,92 +1416,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "sveltenative-core"
-version = "0.0.0"
-dependencies = [
- "accesskit",
- "color",
- "cssparser",
- "cssparser-color",
- "filtra",
- "flate2",
- "gif",
- "idna_adapter",
- "image-webp",
- "jpeg-encoder",
- "kurbo",
- "libwebp-sys",
- "precomputed-hash",
- "resvg",
- "rustc-hash",
- "selectors",
- "serde_json",
- "sveltenative-crypto",
- "svgtypes",
- "taffy",
- "tiny-skia",
- "ttf-parser",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-segmentation",
- "unicode-vo",
- "url",
- "usvg",
- "wuff",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
-name = "sveltenative-crypto"
-version = "0.0.0"
-dependencies = [
- "aes",
- "chacha20poly1305",
- "ed25519-dalek",
- "getrandom",
- "ghash",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "sveltenative-gl"
-version = "0.0.0"
-dependencies = [
- "libloading",
-]
-
-[[package]]
-name = "sveltenative-gpu"
-version = "0.0.0"
-dependencies = [
- "libloading",
-]
-
-[[package]]
-name = "sveltenative-gpu-node"
-version = "0.0.0"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "sveltenative-gl",
- "sveltenative-gpu",
-]
-
-[[package]]
-name = "sveltenative-node"
-version = "0.0.0"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "sveltenative-core",
- "zeroize",
-]
 
 [[package]]
 name = "svgtypes"
@@ -1343,8 +1452,6 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
  "rustc-hash",
  "serde",

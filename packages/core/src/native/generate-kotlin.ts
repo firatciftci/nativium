@@ -10,7 +10,7 @@ import type {
 import { isDeferred, isDirect, objectOf } from "./generate-js.ts";
 import { allSlots, pascal } from "./spec.ts";
 
-export const KOTLIN_PACKAGE = "dev.sveltenative.specs";
+export const KOTLIN_PACKAGE = "dev.nativium.specs";
 
 const RESERVED = new Set(
   "as break class continue do else false for fun if in interface is null object package return super this throw true try typealias typeof val var when while".split(
@@ -772,9 +772,9 @@ export function generateKotlin(
     );
   body.push(...thunks);
   const parts = [
-    `// Generated from ${source} by Svelte Native. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
+    `// Generated from ${source} by Nativium. Edits are overwritten.\npackage ${KOTLIN_PACKAGE}`,
     [
-      "import androidx.annotation.Keep\nimport dev.sveltenative.BlobRef\nimport dev.sveltenative.DOMException\nimport dev.sveltenative.JSFunction\nimport dev.sveltenative.JSONValue\nimport dev.sveltenative.NativeModule\nimport dev.sveltenative.NativeObject\nimport dev.sveltenative.NativeReader\nimport dev.sveltenative.NativeRecord\nimport dev.sveltenative.NativeResult\nimport dev.sveltenative.NativeWriter\nimport dev.sveltenative.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
+      "import androidx.annotation.Keep\nimport dev.nativium.BlobRef\nimport dev.nativium.DOMException\nimport dev.nativium.JSFunction\nimport dev.nativium.JSONValue\nimport dev.nativium.NativeModule\nimport dev.nativium.NativeObject\nimport dev.nativium.NativeReader\nimport dev.nativium.NativeRecord\nimport dev.nativium.NativeResult\nimport dev.nativium.NativeWriter\nimport dev.nativium.nativeEnum\nimport kotlinx.coroutines.flow.Flow",
       ...(spec.view == null ? [] : [VIEW_IMPORTS]),
       ...(implementer?.kind === "compose" ? [COMPOSE_IMPORTS] : []),
     ].join("\n"),

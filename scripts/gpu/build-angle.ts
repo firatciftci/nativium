@@ -14,7 +14,7 @@ import process from "node:process";
 import { platform } from "#core/platform";
 
 const REVISION = "13067911ee6f424c65b31ee781791a28c3916569";
-const CACHE = path.join(os.homedir(), ".cache", "sveltenative");
+const CACHE = path.join(os.homedir(), ".cache", "nativium");
 const SOURCE = path.join(CACHE, "gpu-src");
 const ANGLE = path.join(SOURCE, "angle");
 const TOOLS = path.join(SOURCE, "depot_tools");

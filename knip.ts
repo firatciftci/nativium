@@ -30,8 +30,8 @@ function scripts(source: string): string {
 export default {
   workspaces: {
     ".": {
-      entry: ["scripts/*.ts", "documentation/docs/**/examples/*.svelte"],
-      ignoreDependencies: ["@sveltejs/package", "@sveltenative/ui"],
+      entry: ["scripts/*.ts", "documentation/docs/*/examples/*/*.ts"],
+      ignoreDependencies: ["@sveltejs/package", "@nativium/ui", "preact"],
     },
     "apps/kit": {
       entry: [
@@ -42,28 +42,40 @@ export default {
       ignoreUnresolved: [/^\$app\//],
     },
     "apps/lab": {
-      ignoreDependencies: ["@sveltenative/ui"],
+      ignoreDependencies: ["@nativium/ui"],
       ignoreIssues: { "src/lib/components/ui/**": ["exports"] },
+    },
+    "frameworks/next": {
+      entry: ["app/**/*.{ts,tsx}"],
+      ignoreDependencies: ["next"],
     },
     "packages/cli": {
       entry: ["test/fixtures/**/main.js"],
-      ignoreDependencies: ["@sveltenative/android", "@sveltenative/ios"],
+      ignoreDependencies: ["@nativium/android", "@nativium/ios"],
     },
     "packages/core": {
       entry: [
         "test/fixtures/**/main.ts",
-        "test/fixtures/{configured,inline}/**/*.{js,svelte}",
-        "src/dev/{client,device,driver,remote}.ts",
-        "src/kit/{start,svelte,vite-client}.ts",
+        "src/dev/{client,device,driver,remote,vite-client}.ts",
+        "src/dom/index.ts",
         "src/web/globals.ts",
+        "src/web/relay.ts",
+        "src/web/script-parser-install.ts",
         "src/web/worker-runtime.ts",
         "src/headless-worker.ts",
         "src/headless-runtime.ts",
         "src/intl.ts",
         "test/fixtures/workers/*",
       ],
-      ignoreDependencies: [/^@formatjs\//, "@sveltejs/kit"],
     },
+    "packages/svelte": {
+      entry: [
+        "src/{reactivity,runtime,test-runtime,view.svelte}.ts",
+        "test/fixtures/{configured,golden,inline}/**/*.{js,svelte}",
+      ],
+    },
+    "packages/sveltekit": { entry: ["src/start.ts"] },
+    "packages/vite": { ignoreDependencies: [/^@formatjs\//] },
     "tools/oracle": {
       ignoreDependencies: [/^@webref\//, "@mdn/browser-compat-data"],
     },
@@ -73,11 +85,18 @@ export default {
         "@sveltejs/adapter-node",
         "@sveltejs/kit",
         "@tailwindcss/vite",
+        "@vitejs/plugin-rsc",
         "bits-ui",
+        "nuxt",
+        "preact",
+        "react-server-dom-webpack",
         "svelte",
         "svelte-check",
         "tailwindcss",
+        "vinext",
         "vite",
+        "vue",
+        "vue-tsc",
       ],
     },
   },

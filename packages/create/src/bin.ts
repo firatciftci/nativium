@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import process from "node:process";
 import { parseArgs } from "node:util";
-import { create, OPTIONS } from "./create.ts";
+import { create, FLAGS, OPTIONS } from "./create.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -11,8 +11,11 @@ const [directory] = positionals;
 try {
   if (directory == null)
     throw new Error(
-      `usage: pnpm create sveltenative <directory> ${Object.keys(OPTIONS)
-        .map((flag) => `[--${flag}]`)
+      `usage: pnpm create nativium <directory> ${Object.entries(FLAGS)
+        .map(
+          ([flag, { value }]) =>
+            `[--${flag}${value == null ? "" : ` ${value}`}]`,
+        )
         .join(" ")}`,
     );
   process.stdout.write(create(directory, values));

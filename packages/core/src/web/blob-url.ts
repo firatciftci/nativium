@@ -1,12 +1,7 @@
-import type { Host } from "#host";
+import { nativeHost } from "#connection";
 import { Blob, blobBytes } from "./form-data.ts";
 
 const local = new Map<string, Blob>();
-
-function host(): Host | undefined {
-  return (globalThis as typeof globalThis & { __sveltenative?: Host })
-    .__sveltenative;
-}
 
 function keyOf(url: string): string {
   return url.split("#", 1)[0] ?? url;
@@ -46,7 +41,7 @@ function createObjectURL(...args: Array<unknown>): string {
       "Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.",
     );
   const url = `blob:${originOf()}/${uuid()}`;
-  const native = host();
+  const native = nativeHost();
   const bytes = blobBytes(blob);
   if (
     native?.blobRegister?.(url, blob.type, new Uint8Array(bytes).buffer) !==
@@ -60,14 +55,14 @@ function revokeObjectURL(...args: Array<unknown>): void {
   required("revokeObjectURL", args.length);
   const url = keyOf(String(args[0]));
   local.delete(url);
-  host()?.blobRevoke?.(url);
+  nativeHost()?.blobRevoke?.(url);
 }
 
 export function resolveBlobURL(url: string): Blob | null {
   const key = keyOf(url);
   const known = local.get(key);
   if (known != null) return known;
-  const found = host()?.blobRead?.(key);
+  const found = nativeHost()?.blobRead?.(key);
   return found == null ? null : new Blob([found[1]], { type: found[0] });
 }
 

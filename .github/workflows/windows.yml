@@ -47,7 +47,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.binding }}
-          path: crates/node/npm/${{ matrix.binding }}/sveltenative.node
+          path: crates/node/npm/${{ matrix.binding }}/nativium.node
           if-no-files-found: error
       - name: Install Chromium
         run: pnpm exec playwright-core install chromium
@@ -74,10 +74,10 @@ jobs:
             done
             return 1
           }
-          pnpm exec sveltenative dev headless web > dev.log 2>&1 &
-          retry pnpm exec sveltenative drive tap ".actions button:last-child" --on headless
-          headless=$(pnpm exec sveltenative drive tree .count --on headless)
-          web=$(retry pnpm exec sveltenative drive tree .count --on web)
+          pnpm exec nativium dev headless web > dev.log 2>&1 &
+          retry pnpm exec nativium drive tap ".actions button:last-child" --on headless
+          headless=$(pnpm exec nativium drive tree .count --on headless)
+          web=$(retry pnpm exec nativium drive tree .count --on web)
           kill %1
           cat dev.log
           echo "$headless"

@@ -573,10 +573,9 @@ export async function htmlCore(
   items: Array<Item>,
 ): Promise<Record<string, boolean | null>> {
   cache.installed ??= (async () => {
-    const headless = await import("@sveltenative/core/headless");
-    const { default: Empty } = await import("../../test/Empty.svelte");
+    const headless = await import("@nativium/core/headless");
     if (!Reflect.has(globalThis, "document")) headless.installWindow();
-    headless.render(Empty);
+    headless.launch(() => {});
   })();
   await cache.installed;
   const out: Record<string, boolean | null> = {};

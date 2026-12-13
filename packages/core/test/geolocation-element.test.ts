@@ -1,5 +1,5 @@
-import { expect, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
+import { expect, it, vi } from "vitest";
 import Counter from "./fixtures/Counter.svelte";
 
 const PLACE = { latitude: 41.8919, longitude: -87.6051, accuracy: 15 };
@@ -13,8 +13,8 @@ type Capability = HTMLElement & {
   watch: boolean;
 };
 
-async function tick(milliseconds = 0): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, milliseconds));
+async function settled(check: () => void): Promise<void> {
+  await vi.waitFor(check, { timeout: 20_000, interval: 5 });
 }
 
 async function mount(
@@ -29,7 +29,7 @@ async function mount(
         `${type} ${element.permissionStatus} ${element.position?.coords.latitude ?? "-"}`,
       );
     });
-  await tick(600);
+  await settled(() => expect(element.isValid).toBe(true));
   return { element, events };
 }
 
@@ -46,11 +46,12 @@ it("asks for permission, then locates once the person allows it", async () => {
   expect(element.isValid).toBe(true);
   expect(document.querySelector("geolocation:granted")).toBeNull();
   app.tap(element);
-  await tick(50);
-  expect(events).toEqual([
-    "promptaction granted -",
-    "location granted 41.8919",
-  ]);
+  await settled(() =>
+    expect(events).toEqual([
+      "promptaction granted -",
+      "location granted 41.8919",
+    ]),
+  );
   expect(app.permissions.prompted).toEqual(["geolocation"]);
   expect(element.initialPermissionStatus).toBe("prompt");
   expect(document.querySelector("geolocation:granted")).toBe(element);
@@ -62,8 +63,7 @@ it("sends a denied permission to the app's settings", async () => {
   app.permissions.set("geolocation", "denied");
   const { element, events } = await mount("<geolocation></geolocation>");
   app.tap(element);
-  await tick(50);
-  expect(events).toEqual(["promptdismiss denied -"]);
+  await settled(() => expect(events).toEqual(["promptdismiss denied -"]));
   expect(app.permissions.settingsOpened).toBe(1);
   expect(app.permissions.prompted).toEqual([]);
   await app.destroy();
@@ -76,19 +76,15 @@ it("stops watching when the permission is revoked or watch is removed", async ()
   const { element, events } = await mount("<geolocation watch></geolocation>");
   element.focus();
   app.hardwareKey("Enter");
-  await tick(50);
-  expect(events).toEqual(["location granted 41.8919"]);
+  await settled(() => expect(events).toEqual(["location granted 41.8919"]));
   expect(app.geolocation.isRunning).toBe(true);
   element.watch = false;
-  await tick(10);
-  expect(app.geolocation.isRunning).toBe(false);
+  await settled(() => expect(app.geolocation.isRunning).toBe(false));
   element.watch = true;
   app.tap(element);
-  await tick(50);
-  expect(app.geolocation.isRunning).toBe(true);
+  await settled(() => expect(app.geolocation.isRunning).toBe(true));
   app.permissions.set("geolocation", "denied");
-  await tick(10);
-  expect(app.geolocation.isRunning).toBe(false);
+  await settled(() => expect(app.geolocation.isRunning).toBe(false));
   expect(element.permissionStatus).toBe("denied");
   await app.destroy();
 });
@@ -100,7 +96,7 @@ it("disables the element briefly after its accuracy mode changes", async () => {
   element.setAttribute("accuracymode", "PRECISE");
   expect(element.invalidReason).toBe("attribute_changed");
   element.setAttribute("accuracymode", "precise");
-  await tick(550);
-  expect(element.isValid).toBe(true);
+  expect(element.isValid).toBe(false);
+  await settled(() => expect(element.isValid).toBe(true));
   await app.destroy();
 });

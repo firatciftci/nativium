@@ -15,13 +15,13 @@ const folders = ["native", "web"].map((folder) =>
   path.join(root, "packages/core/src", folder),
 );
 const sources = path.join(out, "hosts/ios/Sources");
-const swift = path.join(sources, "SvelteNative/Specs");
+const swift = path.join(sources, "Nativium/Specs");
 const units: Record<string, string> = {
-  "sn.geolocation": "SvelteNativeGeolocation",
+  "sn.geolocation": "NativiumGeolocation",
 };
 const kotlin = path.join(
   out,
-  "hosts/android/src/main/kotlin/dev/sveltenative/specs",
+  "hosts/android/src/main/kotlin/dev/nativium/specs",
 );
 
 mkdirSync(swift, { recursive: true });
@@ -43,7 +43,7 @@ for (const file of files) {
   if (unit == null)
     writeFileSync(
       path.join(swift, `${type}.swift`),
-      generated.replace("import SvelteNative\n", ""),
+      generated.replace("import Nativium\n", ""),
     );
   else {
     const folder = path.join(sources, unit, "Specs");
@@ -57,10 +57,10 @@ for (const file of files) {
         /^(?=(?:abstract |enum |data |sealed |value )?(?:class|interface|object) )/gm,
         "internal ",
       )
-      .replace("package dev.sveltenative.specs\n", (line) =>
+      .replace("package dev.nativium.specs\n", (line) =>
         spec.view == null
           ? line
-          : `${line}\nimport dev.sveltenative.${type.replace(/Spec$/, "View")}`,
+          : `${line}\nimport dev.nativium.${type.replace(/Spec$/, "View")}`,
       ),
   );
 }

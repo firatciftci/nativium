@@ -8,7 +8,7 @@ const COMMIT = "b6185711a9cdbb47cf57ae3c180810503d7db3f7";
 const CHECKOUT = path.join(
   os.homedir(),
   ".cache",
-  "sveltenative",
+  "nativium",
   "gpu-src",
   "cts",
 );

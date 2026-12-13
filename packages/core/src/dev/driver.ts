@@ -1,11 +1,11 @@
-import { flushSync } from "svelte";
 import type { Rect } from "#a11y";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
-import { hasHistoryEntry } from "#dom/window";
+import { hasHistoryEntry } from "#dom/navigation";
+import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
 import {
@@ -80,7 +80,7 @@ function timeline(action: () => void): void {
 }
 
 function settle(): void {
-  flushSync();
+  flushFrameworks();
   flush();
 }
 
@@ -103,6 +103,8 @@ function* elements(root: SNParent): Generator<SNElement> {
     if (!(child instanceof SNElement)) continue;
     yield child;
     yield* elements(child);
+    const shadow = child.shadowRoot;
+    if (shadow != null) yield* elements(shadow);
   }
 }
 
@@ -134,8 +136,18 @@ function find(selector: string): SNElement {
     throw new Error(`no element has the text ${text}`);
   }
   const element = document.querySelector(selector);
-  if (element == null) throw new Error(`no element matches ${selector}`);
-  return element;
+  if (element != null) return element;
+  for (const host of elements(html)) {
+    const found = host.shadowRoot?.querySelector(selector);
+    if (found != null) return found;
+  }
+  for (const candidate of elements(body)) {
+    if (textOf(candidate) === selector)
+      throw new Error(
+        `no element matches ${selector}, but an element has that exact text: select it with text=${selector}`,
+      );
+  }
+  throw new Error(`no element matches ${selector}`);
 }
 
 function rectOf(element: SNElement): Rect {
@@ -191,8 +203,7 @@ function labelOf(element: SNElement): string | null {
 function surfaceOf(element: SNElement): SNElement | null {
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
-    if (slots(current).attributes.has("data-sveltenative-surface"))
-      return current;
+    if (slots(current).attributes.has("data-nativium-surface")) return current;
     current = slots(current).parent;
   }
   return null;
@@ -626,8 +637,7 @@ type Router = { goto: (url: string) => Promise<boolean> };
 
 function router(): Router | null {
   return (
-    (Reflect.get(globalThis, "__sveltenative_router") as Router | undefined) ??
-    null
+    (Reflect.get(globalThis, "__nativium_router") as Router | undefined) ?? null
   );
 }
 

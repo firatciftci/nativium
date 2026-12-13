@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { MutationObserver } from "#dom/mutation";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 it("reports Svelte's updates in a microtask, after the update", async () => {

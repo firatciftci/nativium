@@ -1,10 +1,10 @@
+import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { grantActivation } from "#web/events";
-import { render } from "@sveltenative/core/headless";
 import Media from "./fixtures/media/Media.svelte";
 
 installWindow();
@@ -38,11 +38,12 @@ describe("hTMLMediaElement", () => {
     const clip = video(null);
     expect([
       clip.muted,
-      clip.defaultMuted,
       clip.autoplay,
       clip.controls,
       clip.playsInline,
-    ]).toEqual([true, true, true, true, true]);
+    ]).toEqual([true, true, true, true]);
+    clip.toggleAttribute("muted", true);
+    expect(clip.defaultMuted).toBe(true);
     expect(clip.poster).toMatch(/poster\.jpg$/);
     expect(clip.preload).toBe("metadata");
     expect([clip.networkState, clip.readyState, clip.paused]).toEqual([

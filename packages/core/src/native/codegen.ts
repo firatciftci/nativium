@@ -1,5 +1,3 @@
-export { CAPABILITIES_FILE } from "./capabilities.ts";
-export type { Capabilities, Location } from "./capabilities.ts";
 export type * from "./config.ts";
 export { FAMILIES } from "./families.ts";
 export type { Family } from "./families.ts";

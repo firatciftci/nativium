@@ -1,7 +1,7 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { clientPolicy } from "#web/fetch";
-import { render } from "@sveltenative/core/headless";
 import Dialogs from "./fixtures/Dialogs.svelte";
 
 function meta(content: string): void {

@@ -1,5 +1,5 @@
 [package]
-name = "sveltenative-gpu"
+name = "nativium-gpu"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -9,3 +9,4 @@ crate-type = ["rlib", "staticlib"]
 
 [dependencies]
 libloading = "0.9.1"
+nativium-layer = { path = "../layer" }

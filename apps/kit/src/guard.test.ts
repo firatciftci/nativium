@@ -1,5 +1,5 @@
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { HeadlessHost } from "@sveltenative/core/internal/dev";
+import { HeadlessHost } from "@nativium/core/internal/dev";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appCopy } from "#test/copy.ts";
+import { holdWatchdog } from "#test/watchdog.ts";
 
 type Handler = (
   request: IncomingMessage,
@@ -15,6 +16,7 @@ type Handler = (
 ) => void;
 
 const root = appCopy("guard");
+const BUILD = 300_000;
 const script = fileURLToPath(new URL("../test/build.ts", import.meta.url));
 const imports = [
   'import { items } from "#lib/server/items.ts"; console.log(items);',
@@ -94,6 +96,7 @@ async function serve(): Promise<string> {
 }
 
 beforeAll(async () => {
+  holdWatchdog(BUILD);
   const { stdout } = await promisify(execFile)(
     process.execPath,
     [script, ...imports],
@@ -101,7 +104,7 @@ beforeAll(async () => {
   );
   const last = stdout.trim().split("\n").at(-1) ?? "[]";
   results.push(...(JSON.parse(last) as Array<string>));
-}, 60_000);
+}, BUILD);
 
 afterAll(() => {
   running.host?.close();
@@ -128,7 +131,7 @@ describe("the release bundle", () => {
   }, 30_000);
 
   it("launches a visited route from its last data while offline", async () => {
-    host().evaluate('void __sveltenative_router.goto("/offline")');
+    host().evaluate('void __nativium_router.goto("/offline")');
     await until(() => read("main h1") === "Offline");
     const visits = read(".visits");
     server.isOffline = true;
@@ -144,12 +147,22 @@ describe("the release bundle", () => {
     expect(read(".updated")).toBe("false");
     host().evaluate("globalThis.marker = 1");
     server.skew = "next";
-    host().evaluate("__sveltenative.visibility(false)");
+    host().evaluate("__nativium.visibility(false)");
     await until(() => read(".updated") === "true");
     server.removed.add("/slow/__data.json");
-    host().evaluate('void __sveltenative_router.goto("/slow")');
+    host().evaluate('void __nativium_router.goto("/slow")');
     await until(() => read("main h1") === "Error 404");
     expect(host().evaluate("globalThis.marker")).toBe(1);
     expect(read(".updated")).toBe("true");
+  });
+
+  it("tells the driver that a path has no route, then shows the root error page on a full load", async () => {
+    host().evaluate(
+      'void __nativium_router.goto("/nowhere").then((isRouted) => { globalThis.routed = isRouted; }, (error) => { globalThis.routed = String(error); })',
+    );
+    await until(() => host().evaluate("globalThis.routed") !== undefined);
+    expect(host().evaluate("globalThis.routed")).toBe(false);
+    host().evaluate('setTimeout(() => { location.href = "/nowhere"; }, 0)');
+    await until(() => read("main h1") === "Error 404");
   });
 });

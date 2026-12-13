@@ -1,4 +1,4 @@
-import type { WebModule } from "@sveltenative/core/native";
+import type { WebModule } from "@nativium/svelte/native";
 import type { Hasher } from "./hasher.native.ts";
 
 const listeners = new Set<(detail: { done: number }) => void>();

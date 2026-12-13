@@ -1,5 +1,5 @@
-import type { Int } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import type { Int } from "@nativium/svelte/native";
+import { defineModule } from "@nativium/svelte/native";
 import type { Probe } from "./device.native.ts";
 
 /** Works with probes that the Device spec declares. */

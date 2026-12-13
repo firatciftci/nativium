@@ -1,7 +1,14 @@
+import type { PolicyList } from "./csp.ts";
 import type { ModuleRecord } from "./modules.ts";
-import { runClassicScript, setParserURL } from "./classic-script.ts";
 import "./common.ts";
+import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
+import {
+  declaredPolicies,
+  isAllowedURL,
+  policyState,
+  SecurityPolicyViolationEvent,
+} from "./csp.ts";
 import { define } from "./define.ts";
 import {
   dispatch,
@@ -13,10 +20,16 @@ import {
 import { FileReaderSync } from "./file-reader.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
+  installCrossOriginIsolated,
+  setCrossOriginIsolated,
+} from "./isolation.ts";
+import { connectLocks, deliverLocks, lockManager } from "./locks.ts";
+import {
   deliver,
   ERROR,
   FAILED,
   listen,
+  LOCKS,
   logError,
   MESSAGE,
   NETWORK,
@@ -49,18 +62,13 @@ import {
 type Handler = (...args: Array<unknown>) => unknown;
 
 class WorkerGlobalScope extends EventTarget {
-  static override [Symbol.hasInstance](value: unknown): boolean {
-    return (
-      value === globalThis ||
-      Function.prototype[Symbol.hasInstance].call(this, value)
-    );
-  }
-
   override [EVENT_OWNER](): object {
     return globalThis;
   }
 }
 class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
+idl(WorkerGlobalScope, {}, "WorkerGlobalScope");
+idl(DedicatedWorkerGlobalScope, {}, "DedicatedWorkerGlobalScope");
 
 const scope = new DedicatedWorkerGlobalScope();
 const href = new URL(settings.url);
@@ -117,7 +125,7 @@ async function runModule(load: () => Promise<ModuleRecord>): Promise<void> {
 }
 
 function isBundled(url: string): boolean {
-  return new URL(url).pathname.includes("/__sveltenative/");
+  return new URL(url).pathname.includes("/__nativium/");
 }
 
 function didRunScript(url: string, context = ""): boolean {
@@ -153,7 +161,10 @@ function importScripts(...urls: Array<unknown>): void {
     }
   });
   for (const url of resolved)
-    if (!didRunScript(url, prefix))
+    if (
+      !isAllowedURL(policyState.current(), "script-src-elem", url) ||
+      !didRunScript(url, prefix)
+    )
       throw new DOMException(
         `${prefix}The script at '${url}' failed to load.`,
         "NetworkError",
@@ -164,9 +175,7 @@ const languages = Object.freeze(
   settings.languages.length > 0 ? [...settings.languages] : ["en-US"],
 );
 
-try {
-  Object.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype);
-} catch {}
+Object.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype);
 
 Object.assign(globalThis, {
   self: globalThis,
@@ -197,6 +206,21 @@ Object.assign(globalThis, {
   reportError,
 });
 for (const [name, value] of Object.entries(storageGlobals)) define(name, value);
+installCrossOriginIsolated(WorkerGlobalScope.prototype);
+setCrossOriginIsolated(settings.crossOriginIsolated);
+const workerPolicies: PolicyList = {
+  policies: declaredPolicies(settings.policies ?? []),
+  url: () =>
+    /^https?:/u.test(settings.url) ? settings.url : href.protocol.slice(0, -1),
+  self: () => (href.origin === "null" ? settings.url : href.origin),
+  referrer: () => "",
+  deliver: (event) => {
+    dispatch(scope, event);
+  },
+};
+policyState.current = () => workerPolicies;
+policyState.response = settings.responsePolicies ?? [];
+define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
 define("FileReaderSync", FileReaderSync);
 define("WorkerGlobalScope", WorkerGlobalScope);
 define("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
@@ -237,6 +261,7 @@ const workerNavigatorFields = Object.entries({
   languages,
   onLine: true,
   hardwareConcurrency: native.hardwareConcurrency ?? 1,
+  locks: lockManager,
   ...(identity?.hints != null && {
     userAgentData: navigatorUAData(identity.hints),
   }),
@@ -316,8 +341,17 @@ setRuntimeURL(settings.runtime);
 if (URL.canParse("script-parser.js", settings.runtime))
   setParserURL(new URL("script-parser.js", settings.runtime).href);
 native.uncaught = reportError;
+connectLocks((message) => {
+  post(settings.port, LOCKS, message, "");
+});
 listen(settings.port, (kind, data, ports) => {
   if (state.isClosing) return;
+  if (kind === LOCKS) {
+    const opened = open(data, ports);
+    if (Array.isArray(opened?.data))
+      deliverLocks(opened.data as Array<unknown>);
+    return;
+  }
   if (kind === NETWORK || kind === STORAGE) {
     const opened = open(data, ports);
     if (!Array.isArray(opened?.data)) return;

@@ -1,9 +1,9 @@
+import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { nativeHost, document as root, wordBreaks } from "#renderer";
-import { render } from "@sveltenative/core/headless";
-import { nodeIdOf } from "@sveltenative/core/internal/headless";
-import { NativeView } from "@sveltenative/core/internal/native";
+import { nodeIdOf } from "@nativium/core/internal/headless";
+import { NativeView } from "@nativium/core/internal/native";
 import TextSelection from "./fixtures/TextSelection.svelte";
 
 function asDocument(value: object): Document {

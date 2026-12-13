@@ -1,13 +1,13 @@
 import "#window";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { render } from "@sveltenative/core/headless";
-import { internals, nodeIdOf, own } from "@sveltenative/core/internal/headless";
+import type { SNElement } from "@nativium/core/internal/renderer";
+import { internals, nodeIdOf, own } from "@nativium/core/internal/headless";
+import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import path from "node:path";
 import { afterAll, expect } from "vitest";
 import type { Image } from "#pixels";
 import { fixtureNames } from "#fixtures";
-import { mismatch } from "#pixels";
+import { exactMismatch, mismatch } from "#pixels";
 import { SVG_PIXEL_DIFFERENCES } from "#properties";
 import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
@@ -22,12 +22,16 @@ const HTML_PIXELS = new Set([
   "BoxDecorationBreak",
   "BorderStripes",
   "BrokenImages",
+  "CollapsedBorderPaint",
   "ClipPathHtml",
   "FilterHtml",
   "FontSynthesis",
   "FontVariants",
+  "FragmentSnap",
   "MaskCompositeLegacy",
+  "MarkerPaint",
   "MaskHtml",
+  "MulticolFragmentPaint",
   "MulticolPaint",
   "RoundedBleed",
   "TextDecorationPaint",
@@ -35,6 +39,7 @@ const HTML_PIXELS = new Set([
   "TextStroke",
   "WritingModesPaint",
 ]);
+const EXACT_PIXELS = new Set(["FragmentSnap"]);
 const oracle = await startOracle({ scale: SCALE });
 const { fails, group, test } = sharded();
 const { page } = oracle;
@@ -136,6 +141,25 @@ function overWhite(premultiplied: Uint8Array): Array<number> {
   return out;
 }
 
+function differenceOf(
+  name: string,
+  image: Image,
+  pixels: { pixels: Uint8Array; glyphEdges: Uint8Array },
+): string | null {
+  const actual = { ...image, data: overWhite(pixels.pixels) };
+  if (EXACT_PIXELS.has(name)) {
+    const wrong = exactMismatch(image, actual);
+    return wrong > 0 ? `${wrong} wrong` : null;
+  }
+  const { share, wrong } = mismatch(
+    image,
+    actual,
+    undefined,
+    pixels.glyphEdges,
+  );
+  return share > 0 || wrong > 0 ? `${share} off, ${wrong} wrong` : null;
+}
+
 const names = [...fixtureNames].filter(
   (name) => name.startsWith("Svg") || HTML_PIXELS.has(name),
 );
@@ -176,15 +200,8 @@ group("svg pixels against Chromium", () => {
           out.push(`svg #${index}: not painted`);
           continue;
         }
-        const actual = { ...image, data: overWhite(pixels.pixels) };
-        const { share, wrong } = mismatch(
-          image,
-          actual,
-          undefined,
-          pixels.glyphEdges,
-        );
-        if (share > 0 || wrong > 0)
-          out.push(`svg #${index}: ${share} off, ${wrong} wrong`);
+        const difference = differenceOf(name, image, pixels);
+        if (difference != null) out.push(`svg #${index}: ${difference}`);
       }
       expect(crops.length).toBeGreaterThan(0);
       expect(out).toEqual([]);

@@ -1,8 +1,8 @@
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::BODY;
+use nativium_core::{Core, op};
 use serde_json::{Value, json};
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
 
 fn core_with(css: &str, class: &str) -> (Core, u32) {
     let strings: Vec<String> = ["div", "class", class, css].map(str::to_owned).to_vec();
@@ -96,7 +96,7 @@ fn transitions_start_on_change_and_fire_events_in_order() {
     let flags = core.tick(2000.0);
     assert_eq!(value(&mut core, id, "opacity"), "0");
     assert_eq!(events(&mut core), vec![("transitionend".to_owned(), 1.0)]);
-    assert_eq!(flags & sveltenative_core::ffi::SN_TICK_ACTIVE, 0);
+    assert_eq!(flags & nativium_core::ffi::SN_TICK_ACTIVE, 0);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn display_none_cancels_transitions_and_animations() {
         .collect();
     assert_eq!(kinds, ["transitioncancel", "animationcancel"]);
     assert_eq!(request(&mut core, json!({"op": "list"})), json!([]));
-    assert_eq!(core.tick(200.0) & sveltenative_core::ffi::SN_TICK_ACTIVE, 0);
+    assert_eq!(core.tick(200.0) & nativium_core::ffi::SN_TICK_ACTIVE, 0);
 }
 
 #[test]
@@ -396,4 +396,62 @@ fn svg_geometry_properties_transition() {
     assert_eq!(value(&mut core, id, "cx"), "10px");
     assert_eq!(value(&mut core, id, "rx"), "3px");
     assert_eq!(value(&mut core, id, "d"), r#"path("M 0 0 L 12.5 2.5")"#);
+}
+
+#[test]
+fn a_scroll_during_a_transition_moves_scroll_timelines_and_leaves_time_to_the_frame() {
+    let css = ".s { height: 100px; overflow-y: auto } \
+               .a { width: 100px; height: 1000px; transition: width 1000ms linear; \
+               animation: fade linear both; animation-timeline: scroll() } \
+               .b { width: 200px } \
+               @keyframes fade { from { opacity: 0 } to { opacity: 1 } }";
+    let strings: Vec<String> = ["div", "class", "s", "a", css].map(str::to_owned).to_vec();
+    let words = [
+        op::ADD_SHEET,
+        1,
+        4,
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::SET_ATTR,
+        2,
+        1,
+        2,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+        op::CREATE_ELEMENT,
+        3,
+        0,
+        op::SET_ATTR,
+        3,
+        1,
+        3,
+        op::INSERT,
+        2,
+        3,
+        op::NONE,
+    ];
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&words, &strings).expect("ops apply");
+    core.update();
+    core.tick(0.0);
+    set_class(&mut core, 3, "a b");
+    core.tick(0.0);
+    core.tick(500.0);
+    assert!(close(f64::from(width(&mut core, 3)), 150.0));
+    assert!(close(number(&mut core, 3, "opacity"), 0.0));
+    assert!(core.set_scroll(2, 0.0, 450.0));
+    let flags = core.tick_scrolled(900.0);
+    assert_ne!(flags & nativium_core::ffi::SN_TICK_CHANGED, 0);
+    core.update();
+    assert!(close(f64::from(width(&mut core, 3)), 150.0));
+    assert!(close(number(&mut core, 3, "opacity"), 0.5));
+    core.tick(600.0);
+    assert!(close(f64::from(width(&mut core, 3)), 160.0));
+    core.tick(1500.0);
+    assert!(core.set_scroll(2, 0.0, 900.0));
+    core.tick_scrolled(1600.0);
+    assert!(close(number(&mut core, 3, "opacity"), 1.0));
 }

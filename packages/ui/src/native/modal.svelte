@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { NativeDetail } from "@sveltenative/core/internal/native";
+  import type { NativeDetail } from "@nativium/core/internal/native";
   import type { DialogContentProps } from "bits-ui";
   import { AlertDialog, Dialog } from "bits-ui";
   import { createAttachmentKey } from "svelte/attachments";
@@ -65,7 +65,7 @@
     {#key presentation.generation}
       {const attributes: Record<string, unknown> = $derived({
         ...props,
-        "data-sveltenative-surface": kind === "alert" ? "fit" : "fill",
+        "data-nativium-surface": kind === "alert" ? "fit" : "fill",
         [presentation.key]: presentation.attach,
         [follow]: () => presentation.follow(open),
       })}

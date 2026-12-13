@@ -372,17 +372,41 @@ export function looksNative(value: object, name: string): void {
   interfaceNames.set(value, name);
 }
 
+export function replaceable(
+  target: object,
+  name: string,
+  read: () => unknown,
+): PropertyDescriptor {
+  const accessors = {
+    get [name](): unknown {
+      return read();
+    },
+    set [name](value: unknown) {
+      Object.defineProperty(target, name, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    },
+  };
+  return {
+    ...Object.getOwnPropertyDescriptor(accessors, name),
+    enumerable: true,
+    configurable: true,
+  };
+}
+
 const sourceTexts = new WeakMap<object, string>();
 
 export function withSourceText(value: object, text: string): void {
   sourceTexts.set(value, text);
 }
 
-function installToString(): void {
-  const descriptor = Object.getOwnPropertyDescriptor(
-    Function.prototype,
-    "toString",
-  );
+export function installToString(scope: object = globalThis): void {
+  const prototype = (Reflect.get(scope, "Function") as FunctionConstructor)
+    .prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "toString");
   const native: unknown = descriptor?.value;
   if (typeof native !== "function" || interfaceNames.has(native)) return;
   const toString = function toString(this: unknown): string {
@@ -393,7 +417,8 @@ function installToString(): void {
     return sourceTexts.get(this) ?? String(Reflect.apply(native, this, []));
   };
   interfaceNames.set(toString, "toString");
-  Reflect.defineProperty(Function.prototype, "toString", {
+  Object.setPrototypeOf(toString, prototype);
+  Reflect.defineProperty(prototype, "toString", {
     ...descriptor,
     value: toString,
   });

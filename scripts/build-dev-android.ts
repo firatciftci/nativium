@@ -1,5 +1,5 @@
-import { buildAndroidDevApp } from "@sveltenative/cli/internal/android";
-import { devShell } from "@sveltenative/cli/internal/build";
+import { buildAndroidDevApp } from "nativium/internal/android";
+import { devShell } from "nativium/internal/build";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";

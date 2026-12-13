@@ -8,12 +8,12 @@
   },
   "private": true,
   "scripts": {
-    "dev": "sveltenative dev",
+    "dev": "nativium dev",
     "build": "vite build"
   },
   "dependencies": {
-    "@sveltenative/core": "workspace:*",
-    "@sveltenative/ui": "workspace:*",
+    "@nativium/svelte": "workspace:*",
+    "@nativium/ui": "workspace:*",
     "bits-ui": "2.24.0",
     "chart.js": "4.6.3",
     "clsx": "2.1.1",
@@ -24,8 +24,10 @@
     "vaul-svelte": "1.0.0-next.7"
   },
   "devDependencies": {
-    "@sveltenative/cli": "workspace:*",
+    "@nativium/vite": "workspace:*",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "4.3.5",
+    "nativium": "workspace:*",
     "tailwindcss": "4.3.5"
   }
 }

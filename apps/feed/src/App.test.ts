@@ -1,4 +1,4 @@
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it, vi } from "vitest";
 import { page, PAGE_SIZE } from "#api";
 import App from "./App.svelte";

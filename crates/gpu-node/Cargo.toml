@@ -1,5 +1,5 @@
 [package]
-name = "sveltenative-gpu-node"
+name = "nativium-gpu-node"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -11,8 +11,8 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = "3"
 napi-derive = "3"
-sveltenative-gl = { path = "../gl" }
-sveltenative-gpu = { path = "../gpu" }
+nativium-gl = { path = "../gl" }
+nativium-gpu = { path = "../gpu" }
 
 [build-dependencies]
 napi-build = "2"

@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");

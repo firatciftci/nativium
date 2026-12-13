@@ -14,6 +14,7 @@ engineStrict: true
 packages:
   - packages/*
   - apps/*
+  - frameworks/*
   - tools/*
   - hosts/*
   - crates/node/npm/*
@@ -21,7 +22,10 @@ packages:
 overrides:
   "@awesome.me/webawesome>@lit/react": "-"
 
+  fflate@<0.7.5: ^0.7.5
   katex: ^0.18.2
+  minimatch@>=7 <11.0.8: ^11.0.12
+  tar@<8.0.2: ^8.1.7
 patchedDependencies:
   "@acemir/cssom@0.10.1": patches/@acemir__cssom@0.10.1.patch
   "@formatjs/intl-datetimeformat@8.2.3": patches/@formatjs__intl-datetimeformat@8.2.3.patch
@@ -30,6 +34,9 @@ patchedDependencies:
   "@formatjs/intl-numberformat@10.2.1": patches/@formatjs__intl-numberformat@10.2.1.patch
   "@formatjs/intl-pluralrules@7.2.1": patches/@formatjs__intl-pluralrules@7.2.1.patch
 allowBuilds:
+  "@parcel/watcher": false
   core-js: false
   esbuild: true
+  lmdb: false
+  msgpackr-extract: false
   simple-git-hooks: true

@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { internals } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
 import Fresh from "./fixtures/hot/Fresh.svelte";
 import Swap from "./fixtures/hot/Swap.svelte";
 

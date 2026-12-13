@@ -1,4 +1,5 @@
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import {
   mkdirSync,
   mkdtempSync,
@@ -17,14 +18,12 @@ it("maps bits-ui to the native components for a workspace package that does not 
   const root = mkdtempSync(path.join(tmpdir(), "sn-ui-"));
   const app = path.join(root, "app");
   const library = path.join(root, "library");
-  mkdirSync(path.join(app, "node_modules", "@sveltenative"), {
-    recursive: true,
-  });
+  mkdirSync(path.join(app, "node_modules", "@nativium"), { recursive: true });
   mkdirSync(library);
   writeFileSync(path.join(app, "package.json"), '{ "name": "app" }');
   symlinkSync(
     ui,
-    path.join(app, "node_modules", "@sveltenative", "ui"),
+    path.join(app, "node_modules", "@nativium", "ui"),
     "junction",
   );
   const importer = path.join(library, "menu.ts");
@@ -33,7 +32,7 @@ it("maps bits-ui to the native components for a workspace package that does not 
     root: app,
     configFile: false,
     logLevel: "silent",
-    plugins: [sveltenative()],
+    plugins: [svelte(), nativium()],
     server: { middlewareMode: true, hmr: false, ws: false },
   });
   try {

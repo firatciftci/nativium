@@ -11,8 +11,8 @@ import process from "node:process";
 
 type Server = { url: string; pid: number; started: number };
 
-const STATE = path.join(".sveltenative", "dev.json");
-const LOCK = path.join(".sveltenative", "dev.lock");
+const STATE = path.join(".nativium", "dev.json");
+const LOCK = path.join(".nativium", "dev.lock");
 const STALE_LOCK = 2000;
 
 function isAlive(pid: number): boolean {
@@ -102,7 +102,7 @@ export function findServer(from: string): { root: string; url: string } {
     const parent = path.dirname(current);
     if (parent === current)
       throw new Error(
-        "no dev server is running here; start one with `sveltenative dev`",
+        "no dev server is running here; start one with `nativium dev`",
       );
     current = parent;
   }

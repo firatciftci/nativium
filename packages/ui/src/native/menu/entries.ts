@@ -1,4 +1,4 @@
-import type { MenuEntry } from "@sveltenative/core/internal/native";
+import type { MenuEntry } from "@nativium/core/internal/native";
 import { nodeId } from "#shared";
 
 type SectionEntry = Extract<MenuEntry, { kind: "section" }>;
@@ -12,7 +12,7 @@ type Text = { title: string; shortcut: string; icon: number | null };
 
 function isShortcut(element: HTMLElement): boolean {
   return (
-    element.dataset.sveltenativeMenu === "shortcut" ||
+    element.dataset.nativiumMenu === "shortcut" ||
     (element.dataset.slot ?? "").endsWith("shortcut")
   );
 }
@@ -52,7 +52,7 @@ function* elements(root: Element): Generator<HTMLElement> {
 
 function descendant(root: Element, role: string): HTMLElement | null {
   for (const candidate of elements(root)) {
-    if (candidate.dataset.sveltenativeMenu === role) return candidate;
+    if (candidate.dataset.nativiumMenu === role) return candidate;
     const nested = descendant(candidate, role);
     if (nested != null) return nested;
   }
@@ -67,7 +67,7 @@ function item(
   return {
     kind,
     id: element.id,
-    title: element.dataset.sveltenativeTitle ?? title,
+    title: element.dataset.nativiumTitle ?? title,
     ...("disabled" in element.dataset && { disabled: true }),
     ...(element.dataset.variant === "destructive" && { destructive: true }),
     ...(kind !== "item" && { checked: element.dataset.state === "checked" }),
@@ -128,7 +128,7 @@ class Sections {
 export function entries(root: Element): Array<MenuEntry> {
   const sections = new Sections();
   for (const element of elements(root)) {
-    const role = element.dataset.sveltenativeMenu;
+    const role = element.dataset.nativiumMenu;
     switch (role) {
       case "item":
       case "checkbox":
@@ -184,4 +184,4 @@ export class Handlers {
   }
 }
 
-export { type MenuEntry } from "@sveltenative/core/internal/native";
+export { type MenuEntry } from "@nativium/core/internal/native";

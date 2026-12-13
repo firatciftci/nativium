@@ -13,8 +13,10 @@ import {
   SNShadowRoot,
   watchSheetOwners,
 } from "#renderer";
+import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
 import { dispatch, DOMException, Event, trust } from "#web/events";
 import { idl, illegal, unsupportedIndex } from "#web/idl";
+import { elementPolicies, nonceOf } from "./csp.ts";
 import {
   CSSStyleDeclaration,
   parseInMode,
@@ -1036,7 +1038,18 @@ function loaded(element: SNElement, owner: Owner, source: string): void {
   markStale(owner.scope);
 }
 
+async function refuse(element: SNElement, owner: Owner): Promise<void> {
+  await Promise.resolve();
+  if (owners.get(element) === owner) fire(element, "error");
+}
+
 async function load(element: SNElement, owner: Owner): Promise<void> {
+  if (
+    !isAllowedURL(elementPolicies(element), "style-src-elem", owner.key, {
+      nonce: nonceOf(element),
+    })
+  )
+    return refuse(element, owner);
   if (owner.key.startsWith("data:")) {
     const source = decodeData(owner.key);
     if (source != null) loaded(element, owner, source);
@@ -1047,7 +1060,7 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
   }
   let source: string;
   try {
-    const response = await fetch(owner.key);
+    const response = await internalFetch(owner.key);
     if (!response.ok)
       throw new Error(`${owner.key} answered ${response.status}`);
     source = await response.text();
@@ -1072,9 +1085,14 @@ function ownerChanged(element: SNElement): void {
     const owner: Owner = { scope, key, sheet: null };
     owners.set(element, owner);
     scope.owners.add(element);
-    if (slots(element).tag === "style")
+    if (slots(element).tag !== "style") void load(element, owner);
+    else if (
+      isAllowedInline(elementPolicies(element), "style-src-elem", key, {
+        element,
+        nonce: nonceOf(element),
+      })
+    )
       owner.sheet = ownedSheet(element, scope, key, null);
-    else void load(element, owner);
   } else if (current.sheet != null) describe(current.sheet, element);
   scope.ordered = null;
   markStale(scope);

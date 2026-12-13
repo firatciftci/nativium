@@ -1,11 +1,11 @@
 use std::ffi::c_void;
 
-use sveltenative_core::ffi::{
+use nativium_core::ffi::{
     SnColor, SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_apply, sn_core_changes,
     sn_core_free, sn_core_new, sn_core_press, sn_core_set_env,
 };
-use sveltenative_core::op;
-use sveltenative_core::tree::BODY;
+use nativium_core::op;
+use nativium_core::tree::BODY;
 
 extern "C" fn measure(_: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured {
     let font = unsafe { &*font };

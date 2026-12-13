@@ -16,18 +16,28 @@ pub struct Declaration {
     pub name: String,
     pub value: String,
     pub important: bool,
+    pub longhands: std::cell::OnceCell<Option<Vec<(String, String)>>>,
+}
+
+#[derive(Debug, Clone)]
+pub enum Key {
+    Class(String),
+    Tag(Vec<String>),
+    Attribute(String),
+    State(u32),
+    None,
 }
 
 #[derive(Debug, Clone)]
 pub struct Rule {
     pub selectors: Vec<Selector<Impl>>,
-    pub tags: Vec<Option<[String; 2]>>,
-    pub classes: Vec<Option<String>>,
+    pub keys: Vec<Key>,
     pub declarations: Vec<Declaration>,
     pub layer: Option<Vec<String>>,
     pub media: Vec<String>,
     pub containers: Vec<Vec<ContainerQuery>>,
     pub starting: bool,
+    pub revalidate: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -217,6 +227,7 @@ impl<'i> DeclarationParser<'i> for Declarations {
             name,
             value,
             important,
+            longhands: std::cell::OnceCell::new(),
         })
     }
 }
@@ -381,17 +392,17 @@ impl SheetParser<'_> {
     }
 
     fn rule(&self, selectors: Vec<Selector<Impl>>, declarations: Vec<Declaration>) -> Rule {
-        let tags = selectors.iter().map(rightmost_tag).collect();
-        let classes = selectors.iter().map(rightmost_class).collect();
+        let keys = selectors.iter().map(key_of).collect();
+        let revalidate = selectors.iter().any(depends_on_neighbors);
         Rule {
             selectors,
-            tags,
-            classes,
+            keys,
             declarations,
             layer: (!self.layer.is_empty()).then(|| self.layer.clone()),
             media: self.media.clone(),
             containers: self.containers.clone(),
             starting: self.starting,
+            revalidate,
         }
     }
 }
@@ -843,16 +854,76 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
     sheet
 }
 
-fn rightmost_class(selector: &Selector<Impl>) -> Option<String> {
-    selector.iter().find_map(|component| match component {
-        Component::Class(class) => Some(class.0.clone()),
-        _ => None,
-    })
+fn depends_on_neighbors(selector: &Selector<Impl>) -> bool {
+    let text = selector.to_css_string();
+    [
+        " + ",
+        " ~ ",
+        ":first-child",
+        ":last-child",
+        ":only-child",
+        ":nth-",
+        "-of-type",
+        ":empty",
+        ":has(",
+        ":focus-within",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
 }
 
-fn rightmost_tag(selector: &Selector<Impl>) -> Option<[String; 2]> {
-    selector.iter().find_map(|component| match component {
-        Component::LocalName(local) => Some([local.name.0.clone(), local.lower_name.0.clone()]),
-        _ => None,
-    })
+fn key_of(selector: &Selector<Impl>) -> Key {
+    let mut tag = None;
+    let mut tags = None;
+    let mut attribute = None;
+    let mut state = 0;
+    let is_virtual = selector
+        .pseudo_element()
+        .is_some_and(|pseudo| pseudo.is_virtual());
+    for component in selector.iter() {
+        match component {
+            Component::Class(class) => return Key::Class(class.0.clone()),
+            Component::LocalName(local) => {
+                tag = Some(vec![local.name.0.clone(), local.lower_name.0.clone()]);
+            }
+            Component::Is(list) | Component::Where(list) if tags.is_none() => {
+                tags = local_names(list);
+            }
+            Component::AttributeInNoNamespaceExists {
+                local_name_lower, ..
+            } if attribute.is_none() => attribute = Some(local_name_lower.0.clone()),
+            Component::AttributeInNoNamespace { local_name, .. } if attribute.is_none() => {
+                attribute = Some(local_name.0.clone());
+            }
+            Component::NonTSPseudoClass(class) if state == 0 && !is_virtual => {
+                state = class.state();
+            }
+            _ => {}
+        }
+    }
+    if let Some(tag) = tag.or(tags) {
+        Key::Tag(tag)
+    } else if let Some(attribute) = attribute {
+        Key::Attribute(attribute)
+    } else if state != 0 {
+        Key::State(state)
+    } else {
+        Key::None
+    }
+}
+
+fn local_names(list: &SelectorList<Impl>) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for selector in list.slice() {
+        let mut components = selector.iter_raw_match_order();
+        let (Some(Component::LocalName(local)), None) = (components.next(), components.next())
+        else {
+            return None;
+        };
+        names.push(local.name.0.clone());
+        if local.lower_name.0 != local.name.0 {
+            names.push(local.lower_name.0.clone());
+        }
+    }
+    Some(names)
 }

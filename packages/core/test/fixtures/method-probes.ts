@@ -1,4 +1,158 @@
 export const methodProbes: Record<string, () => unknown> = {
+  stringConversions() {
+    const call = (
+      target: object,
+      name: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, name) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const create = (tag: string): HTMLElement => document.createElement(tag);
+    const inside = (change: (child: Element) => void): string => {
+      const parent = create("div");
+      const child = create("b");
+      parent.append(child);
+      change(child);
+      return parent.getHTML();
+    };
+    const set = (tag: string, name: string, value: unknown): unknown => {
+      const element = create(tag);
+      Reflect.set(element, name, value);
+      return [Reflect.get(element, name), element.outerHTML];
+    };
+    const character = (change: (text: Text) => void): unknown => {
+      const text = document.createTextNode("ab");
+      change(text);
+      return [text.data, typeof text.data, text.length];
+    };
+    const cases: Record<string, (value: unknown) => unknown> = {
+      createTextNode: (value) =>
+        Reflect.get(call(document, "createTextNode", value) as Text, "data"),
+      createComment: (value) =>
+        Reflect.get(call(document, "createComment", value) as Comment, "data"),
+      data: (value) => character((text) => Reflect.set(text, "data", value)),
+      nodeValue: (value) =>
+        character((text) => Reflect.set(text, "nodeValue", value)),
+      textContent: (value) =>
+        character((text) => Reflect.set(text, "textContent", value)),
+      appendData: (value) =>
+        character((text) => call(text, "appendData", value)),
+      insertData: (value) =>
+        character((text) => call(text, "insertData", 1, value)),
+      replaceData: (value) =>
+        character((text) => call(text, "replaceData", 0, 1, value)),
+      setAttribute: (value) =>
+        inside((child) => call(child, "setAttribute", "title", value)),
+      setAttributeNS: (value) =>
+        inside((child) => call(child, "setAttributeNS", null, "title", value)),
+      attributeValue: (value) =>
+        inside((child) => {
+          child.setAttribute("title", "");
+          const attribute = child.getAttributeNode("title");
+          if (attribute != null) Reflect.set(attribute, "value", value);
+        }),
+      attributeNames: (value) => {
+        const element = create("b");
+        element.setAttribute(String(value), "found");
+        return [
+          call(element, "getAttribute", value),
+          call(element, "hasAttribute", value),
+        ];
+      },
+      append: (value) => inside((child) => call(child, "append", value, "x")),
+      prepend: (value) => inside((child) => call(child, "prepend", value, "x")),
+      before: (value) => inside((child) => call(child, "before", value)),
+      after: (value) => inside((child) => call(child, "after", value)),
+      replaceChildren: (value) =>
+        inside((child) => call(child, "replaceChildren", value)),
+      replaceWith: (value) =>
+        inside((child) => call(child, "replaceWith", value)),
+      insertAdjacentText: (value) =>
+        inside((child) =>
+          call(child, "insertAdjacentText", "beforeend", value),
+        ),
+      insertAdjacentHTML: (value) =>
+        inside((child) =>
+          call(child, "insertAdjacentHTML", "beforeend", value),
+        ),
+      classList: (value) =>
+        inside((child) => {
+          call(child.classList, "add", value, "x");
+          call(child.classList, "toggle", "x");
+        }),
+      classListReads: (value) => {
+        const element = create("b");
+        element.className = String(value);
+        return [
+          call(element.classList, "contains", value),
+          call(element.classList, "toggle", value),
+          element.className,
+        ];
+      },
+      classListValue: (value) =>
+        inside((child) => Reflect.set(child.classList, "value", value)),
+      dataset: (value) =>
+        inside((child) =>
+          Reflect.set((child as HTMLElement).dataset, "x", value),
+        ),
+      styleProperty: (value) =>
+        inside((child) =>
+          call((child as HTMLElement).style, "setProperty", "order", value),
+        ),
+      style: (value) =>
+        inside((child) =>
+          Reflect.set((child as HTMLElement).style, "zIndex", value),
+        ),
+      cssText: (value) =>
+        inside((child) =>
+          Reflect.set((child as HTMLElement).style, "cssText", value),
+        ),
+      title: (value) => set("b", "title", value),
+      lang: (value) => set("b", "lang", value),
+      hidden: (value) => set("b", "hidden", value),
+      tabIndex: (value) => set("b", "tabIndex", value),
+      innerHTML: (value) => set("b", "innerHTML", value),
+      innerText: (value) => set("b", "innerText", value),
+      elementTextContent: (value) => set("b", "textContent", value),
+      placeholder: (value) => set("input", "placeholder", value),
+      name: (value) => set("input", "name", value),
+      maxLength: (value) => set("input", "maxLength", value),
+      alt: (value) => set("img", "alt", value),
+      colSpan: (value) => set("td", "colSpan", value),
+      liValue: (value) => set("li", "value", value),
+      progress: (value) => set("progress", "value", value),
+      ariaLabel: (value) => set("b", "ariaLabel", value),
+      documentTitle: (value) => {
+        const { title } = document;
+        Reflect.set(document, "title", value);
+        const changed = document.title;
+        document.title = title;
+        return [changed, typeof changed];
+      },
+      getElementById: (value) => {
+        const element = create("b");
+        element.id = String(value);
+        document.body.append(element);
+        const isFound = call(document, "getElementById", value) === element;
+        element.remove();
+        return isFound;
+      },
+    };
+    const values = [0, 12, true, null, undefined, { toString: () => "o" }];
+    return Object.entries(cases).map(([name, run]) => [
+      name,
+      values.map((value) => {
+        try {
+          return run(value) ?? null;
+        } catch (error) {
+          return error instanceof Error ? error.name : "thrown";
+        }
+      }),
+    ]);
+  },
   collapsedWhiteSpaceRects() {
     const span =
       (from: number, to: number, child = 0) =>
@@ -2503,5 +2657,183 @@ export const methodProbes: Record<string, () => unknown> = {
       ],
       thrown: legacyErrors.length,
     };
+  },
+  characterDataConstructors() {
+    const describe = (node: CharacterData): unknown => [
+      Object.prototype.toString.call(node),
+      node.nodeType,
+      node.data,
+      node.ownerDocument === document,
+      node.parentNode,
+    ];
+    const results: Array<unknown> = [];
+    for (const type of [Text, Comment]) {
+      for (const args of [
+        [],
+        [undefined],
+        [null],
+        ["x"],
+        [5],
+        [{ toString: () => "y" }],
+      ])
+        results.push(describe(Reflect.construct(type, args) as CharacterData));
+      results.push(type.length, type.name);
+      try {
+        Reflect.apply(type, null, []);
+      } catch (error) {
+        results.push(String(error));
+      }
+    }
+    class Sub extends Text {}
+    const sub = new Sub("sub");
+    results.push(
+      sub instanceof Sub,
+      sub instanceof Text,
+      sub.data,
+      Object.getPrototypeOf(sub) === Sub.prototype,
+    );
+    const text = new Text("joined");
+    const parent = document.createElement("div");
+    parent.append(text, new Comment("note"));
+    results.push(parent.getHTML(), text.splitText(2).data, parent.getHTML());
+    document.body.append(parent);
+    results.push(parent.textContent, parent.getBoundingClientRect().width > 0);
+    parent.remove();
+    return results;
+  },
+  lengthLimits() {
+    const outcome = (change: () => void): string => {
+      try {
+        change();
+        return "ok";
+      } catch (error) {
+        return error instanceof DOMException
+          ? `${error.name}: ${error.message}`
+          : String(error);
+      }
+    };
+    const results: Array<unknown> = [];
+    for (const tag of ["input", "textarea"])
+      for (const name of ["maxLength", "minLength"]) {
+        for (const value of [
+          -1,
+          -0,
+          0,
+          5,
+          "7",
+          "-3",
+          2_147_483_648,
+          -2_147_483_649,
+          NaN,
+          1.9,
+          null,
+        ]) {
+          const element = document.createElement(tag);
+          element.setAttribute(name.toLowerCase(), "4");
+          results.push([
+            tag,
+            name,
+            String(value),
+            outcome(() => Reflect.set(element, name, value)),
+            Reflect.get(element, name),
+            element.getAttribute(name.toLowerCase()),
+          ]);
+        }
+        for (const attribute of [
+          "+4",
+          " 4",
+          "4x",
+          "-4",
+          "",
+          "2147483648",
+          "0",
+          "\t9",
+        ]) {
+          const element = document.createElement(tag);
+          element.setAttribute(name.toLowerCase(), attribute);
+          results.push([tag, name, attribute, Reflect.get(element, name)]);
+        }
+      }
+    const input = document.createElement("input");
+    input.maxLength = 3;
+    results.push(
+      outcome(() => (input.minLength = 5)),
+      input.minLength,
+    );
+    input.removeAttribute("maxlength");
+    input.minLength = 5;
+    results.push(
+      outcome(() => (input.maxLength = 2)),
+      input.maxLength,
+    );
+    return results;
+  },
+  async selectionAroundTextControls() {
+    const host = document.createElement("div");
+    host.innerHTML =
+      "<p>main text</p><input value=hello><textarea>area</textarea>";
+    document.body.append(host);
+    const [paragraph, input, area] = [...host.children] as [
+      HTMLElement,
+      HTMLInputElement,
+      HTMLTextAreaElement,
+    ];
+    const selection = document.getSelection();
+    if (selection == null) return "no selection";
+    const out: Array<unknown> = [];
+    const name = (node: Node | null): string | null =>
+      node == null ? null : node === host ? "host" : node.nodeName;
+    const state = (label: string): void => {
+      const range = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+      out.push([
+        label,
+        selection.type,
+        selection.rangeCount,
+        selection.isCollapsed,
+        String(selection),
+        name(selection.anchorNode),
+        selection.anchorOffset,
+        name(selection.focusNode),
+        selection.focusOffset,
+        range?.collapsed,
+        name(range?.startContainer ?? null),
+        range?.startOffset,
+      ]);
+    };
+    selection.removeAllRanges();
+    state("start");
+    input.focus();
+    state("focus");
+    input.setSelectionRange(1, 3, "backward");
+    state("range");
+    input.blur();
+    state("blur");
+    area.focus();
+    area.select();
+    state("area");
+    area.blur();
+    input.focus();
+    state("refocus");
+    selection.collapse(paragraph, 0);
+    state("collapse while focused");
+    input.blur();
+    input.focus();
+    input.remove();
+    state("removed");
+    host.append(input);
+    input.focus();
+    selection.removeAllRanges();
+    state("removeAllRanges while focused");
+    input.blur();
+    state("blur after removeAllRanges");
+    selection.selectAllChildren(paragraph);
+    state("paragraph");
+    host.remove();
+    out.push([
+      selection.type,
+      selection.rangeCount,
+      selection.anchorNode === document.body,
+    ]);
+    return out;
   },
 };

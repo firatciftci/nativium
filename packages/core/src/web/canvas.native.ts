@@ -1,5 +1,5 @@
 import type { Int } from "#native/types";
-import { defineView } from "#native/view.svelte";
+import { defineView } from "#native/view";
 
 export interface Canvas {
   props: {
@@ -13,7 +13,7 @@ export interface Canvas {
     position: Array<number>;
     rendering: string;
   };
-  methods: { draw(): void };
+  methods: { draw(): void; presented(): void };
 }
 
 export default defineView<Canvas>("sn.canvas", {

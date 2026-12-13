@@ -5,7 +5,7 @@ import type {
   PrivacyConfig,
   SwiftPackage,
   XcodegenTarget,
-} from "@sveltenative/core/internal/specs";
+} from "@nativium/core/internal/specs";
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -26,7 +26,7 @@ async function prepare(ios: Host, shell: Shell): Promise<void> {
   }
   if (
     !existsSync(
-      path.join(ios.directory, "Frameworks", "SvelteNativeCore.xcframework"),
+      path.join(ios.directory, "Frameworks", "NativiumCore.xcframework"),
     )
   )
     throw new Error(`${ios.directory} is missing its frameworks; reinstall it`);
@@ -116,7 +116,7 @@ function registration(
   const imports = units.map((unit) => `import ${unit}\n`).join("");
   const registered =
     units.map((unit) => `\n  register${unit}()`).join("") + body;
-  return `import SvelteNative\n${imports}\n@MainActor\nfunc registerAppModules() {${registered}${registered === "" ? "" : "\n"}}\n`;
+  return `import Nativium\n${imports}\n@MainActor\nfunc registerAppModules() {${registered}${registered === "" ? "" : "\n"}}\n`;
 }
 
 function packageName(url: string): string {
@@ -329,10 +329,7 @@ export function iosProject(
       bundleIdPrefix: shell.id.split(".").slice(0, -1).join("."),
       deploymentTarget: { iOS: "26.0" },
     },
-    packages: {
-      SvelteNative: { path: ios.directory },
-      ...swiftPackages(packages),
-    },
+    packages: { Nativium: { path: ios.directory }, ...swiftPackages(packages) },
     targets: {
       [shell.product]: {
         type: "application",
@@ -366,9 +363,9 @@ export function iosProject(
               ]),
         ],
         dependencies: [
-          { package: "SvelteNative" },
+          { package: "Nativium" },
           ...linked.units.ios.map((product) => ({
-            package: "SvelteNative",
+            package: "Nativium",
             product,
           })),
           ...packages.flatMap((item) =>
@@ -414,11 +411,9 @@ export function iosProject(
               ],
             }),
             ...native.info,
-            ...(shell.origin != null && { sveltenativeOrigin: shell.origin }),
-            ...(shell.stamp != null && {
-              sveltenativeSourceStamp: shell.stamp,
-            }),
-            ...(shell.driver && { sveltenativeDriver: true }),
+            ...(shell.origin != null && { nativiumOrigin: shell.origin }),
+            ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),
+            ...(shell.driver && { nativiumDriver: true }),
             ...((isDev || shell.driver) && {
               NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
             }),
@@ -529,11 +524,11 @@ async function buildIosApp(
 ): Promise<Array<string>> {
   const ios = host("ios");
   await prepare(ios, app);
-  const project = path.join(app.root, ".sveltenative", "ios");
+  const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, "app"), "ios");
   write(
     path.join(project, "Sources", "main.swift"),
-    "import SvelteNative\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(SvelteNativeAppDelegate.self))\n",
+    "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",
   );
   generate(app, ios, project);
   const out = path.join(app.root, "dist", "ios");
@@ -608,7 +603,7 @@ export async function buildIosDevApp(shell: Shell): Promise<string> {
 async function buildIosDevShell(shell: Shell): Promise<string> {
   const ios = host("ios");
   await prepare(ios, shell);
-  const project = path.join(shell.root, ".sveltenative", "dev-ios");
+  const project = path.join(shell.root, ".nativium", "dev-ios");
   generate(shell, ios, project);
   xcodebuild(shell, project, "Debug", [
     "-destination",

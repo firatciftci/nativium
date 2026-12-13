@@ -1,7 +1,7 @@
--keep class dev.sveltenative.decoders.Decoders {
+-keep class dev.nativium.decoders.Decoders {
   public static java.util.List renderers(long, android.os.Handler, androidx.media3.exoplayer.video.VideoRendererEventListener);
 }
--keepclasseswithmembernames class dev.sveltenative.decoders.** {
+-keepclasseswithmembernames class dev.nativium.decoders.** {
   native <methods>;
 }
 -keep,includedescriptorclasses class androidx.media3.decoder.vp9.** {

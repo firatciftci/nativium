@@ -1,8 +1,7 @@
 import "./dom/html-element.ts";
-import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
+import { promiseHooks } from "node:v8";
 import vm from "node:vm";
-import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
@@ -20,9 +19,11 @@ import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
 import type { Realms } from "./web/classic-script.ts";
+import type { PromiseJobCallbacks } from "./web/job-context.ts";
 import { decode, tree } from "./a11y.ts";
 import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
+import { setDeclaredPolicies } from "./dom/csp.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { flushTextSelection } from "./dom/text-selection.ts";
 import {
@@ -48,8 +49,9 @@ import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
+import { flushFrameworks } from "./hooks.ts";
 import { imageSize } from "./image-size.ts";
-import renderer, {
+import {
   activate,
   activeElement,
   beginFrame,
@@ -71,6 +73,7 @@ import renderer, {
   hostScrolled,
   hostScrollEnded,
   html,
+  isBlockedImage,
   isTextControl,
   nativeHost,
   nodesOf,
@@ -95,13 +98,17 @@ import {
   IntersectionObserver,
   IntersectionObserverEntry,
 } from "./web/intersection.ts";
+import { setCrossOriginIsolated } from "./web/isolation.ts";
+import { promiseJobHost } from "./web/job-context.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { part } from "./web/parts.ts";
+import { routeStringTimers } from "./web/scheduling.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage, hostDataStore } from "./web/storage.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
+import { WebSocket } from "./web/websocket.ts";
 import {
   XMLHttpRequest,
   XMLHttpRequestEventTarget,
@@ -184,6 +191,54 @@ function isOwnFetch(current: unknown): boolean {
   );
 }
 
+const promiseRealms = new WeakMap<object, object>([
+  [Promise.prototype, globalThis],
+]);
+
+function realmOf(promise: Promise<unknown>): object | null {
+  let prototype = Reflect.getPrototypeOf(promise);
+  while (prototype != null) {
+    const global = promiseRealms.get(prototype);
+    if (global != null) return global;
+    prototype = Reflect.getPrototypeOf(prototype);
+  }
+  return null;
+}
+
+const promiseJobs: { stop: (() => void) | null } = { stop: null };
+
+const setPromiseJobCallbacks: PromiseJobCallbacks = (
+  capture,
+  before,
+  after,
+) => {
+  promiseJobs.stop?.();
+  const contexts = new WeakMap<Promise<unknown>, unknown>();
+  const stop = promiseHooks.createHook({
+    init: (promise) => {
+      contexts.set(promise, capture());
+    },
+    before: (promise) => {
+      before(contexts.get(promise), realmOf(promise));
+    },
+    after: () => {
+      after();
+    },
+  });
+  promiseJobs.stop = () => {
+    Reflect.apply(stop, undefined, []);
+  };
+  return true;
+};
+
+type WindowProxyState = { global: object; proxy: object | null };
+
+const proxyStates = new WeakMap<object, WindowProxyState>();
+const RECEIVERS = new Map<string, number>([
+  ["get", 1],
+  ["set", 2],
+]);
+
 function nodeRealms(): Realms {
   const contexts = new WeakMap<object, vm.Context>();
   return {
@@ -191,12 +246,42 @@ function nodeRealms(): Realms {
       const context = vm.createContext();
       const global = vm.runInContext("globalThis", context) as object;
       contexts.set(global, context);
+      promiseRealms.set(
+        vm.runInContext("Promise.prototype", context) as object,
+        global,
+      );
       return global;
     },
     evaluate: (global, source, url) => {
       const context = contexts.get(global);
       if (context == null) throw new TypeError("not the global of a realm");
       return vm.runInContext(source, context, { filename: url }) as unknown;
+    },
+    createWindowProxy: (global) => {
+      const state: WindowProxyState = { global, proxy: null };
+      const handler: ProxyHandler<object> = {};
+      for (const trap of Object.getOwnPropertyNames(Reflect) as Array<
+        keyof typeof Reflect & keyof ProxyHandler<object>
+      >)
+        Object.defineProperty(handler, trap, {
+          value: (_: object, ...rest: Array<unknown>): unknown =>
+            Reflect.apply(Reflect[trap], Reflect, [
+              state.global,
+              ...rest.map((value, index) =>
+                value === state.proxy && RECEIVERS.get(trap) === index
+                  ? state.global
+                  : value,
+              ),
+            ]),
+        });
+      const proxy = new Proxy(global, handler);
+      state.proxy = proxy;
+      proxyStates.set(proxy, state);
+      return proxy;
+    },
+    setWindowProxyTarget: (proxy, global) => {
+      const state = proxyStates.get(proxy);
+      if (state != null) state.global = global;
     },
   };
 }
@@ -229,7 +314,21 @@ export type HeadlessOptions = {
   cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
+  crossOriginIsolated?: boolean;
+  contentSecurityPolicy?: string;
+  contentSecurityPolicyReportOnly?: string;
 };
+
+function forbidMainThreadWait(): void {
+  Object.defineProperty(Atomics, "wait", {
+    value: function wait(): never {
+      throw new TypeError("Atomics.wait cannot be called in this context");
+    },
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(Atomics.wait, "length", { value: 4 });
+}
 
 function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
   for (const child of nodesOf(root)) {
@@ -320,7 +419,7 @@ function memoryStorage(map: Map<string, string>): HostStorage {
 }
 
 class Headless {
-  private readonly instance: Record<string, unknown>;
+  private readonly stop: unknown;
   private readonly images: (src: string) => LoadedImage;
   private readonly cssImages:
     | ((url: string) => Uint8Array | null | undefined)
@@ -343,7 +442,7 @@ class Headless {
   readonly gamepads: HeadlessGamepads;
 
   constructor(
-    component: Component,
+    start: HeadlessStart,
     {
       url,
       viewport,
@@ -354,6 +453,9 @@ class Headless {
       cssImages,
       modules,
       views,
+      crossOriginIsolated,
+      contentSecurityPolicy,
+      contentSecurityPolicyReportOnly,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -470,6 +572,7 @@ class Headless {
     scriptHost.evaluate = (source, url) =>
       vm.runInThisContext(source, { filename: url });
     scriptHost.realms = nodeRealms();
+    promiseJobHost.set = setPromiseJobCallbacks;
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
@@ -491,6 +594,7 @@ class Headless {
       XMLHttpRequestEventTarget,
       XMLHttpRequestUpload,
       XMLHttpRequest,
+      WebSocket,
       structuredClone,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
@@ -532,9 +636,26 @@ class Headless {
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
     installWindow();
+    routeStringTimers();
+    setDeclaredPolicies([
+      ...(contentSecurityPolicy == null
+        ? []
+        : [{ text: contentSecurityPolicy, disposition: "enforce" as const }]),
+      ...(contentSecurityPolicyReportOnly == null
+        ? []
+        : [
+            {
+              text: contentSecurityPolicyReportOnly,
+              disposition: "report" as const,
+            },
+          ]),
+    ]);
+    if (crossOriginIsolated != null)
+      setCrossOriginIsolated(crossOriginIsolated);
+    forbidMainThreadWait();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
-    this.instance = mount(component, { target: body, renderer });
+    this.stop = start(dom(body));
     this.settle();
   }
 
@@ -557,10 +678,21 @@ class Headless {
     hostScrolled(id, left, top);
   }
 
+  private allowsImage(url: string): boolean {
+    const href = new URL(url, nativeHost()?.url ?? "http://localhost/").href;
+    return nativeHost()?.allowsLoad?.("img-src", href) ?? true;
+  }
+
   private loadCssImages(): boolean {
     let hasLoaded = false;
     for (const url of this.core.wantedImages()) this.pendingImages.add(url);
     for (const url of this.pendingImages) {
+      if (!this.allowsImage(url)) {
+        this.pendingImages.delete(url);
+        this.core.setImageData(url, null);
+        hasLoaded = true;
+        continue;
+      }
       const data = this.cssImages?.(url);
       if (data === undefined) continue;
       this.pendingImages.delete(url);
@@ -579,7 +711,7 @@ class Headless {
       const src = isImage ? slots(element).attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
-      const size = this.images(src);
+      const size = isBlockedImage(element) ? null : this.images(src);
       if (size == null) hostFailed(slots(element).nodeId);
       else {
         const [
@@ -656,7 +788,7 @@ class Headless {
     beginFrame();
     let rounds = 0;
     do {
-      flushSync();
+      flushFrameworks();
       flush();
       rounds += 1;
     } while (
@@ -1057,7 +1189,7 @@ class Headless {
     this.settle();
     const out: Array<HTMLElement> = [];
     for (const id of this.core.a11yFocusOrder()) {
-      const element = elementById(id);
+      const element = elementById(focusTarget(this.core, id));
       if (element != null) out.push(dom(element));
     }
     return out;
@@ -1106,12 +1238,14 @@ class Headless {
 
   async destroy(): Promise<void> {
     this.internal.workers.close();
-    await unmount(this.instance);
+    if (typeof this.stop === "function") await (this.stop as () => unknown)();
     this.settle();
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
   }
 }
+
+export type HeadlessStart = (body: HTMLElement) => unknown;
 
 function elementAt(id: number | null): SNElement | null {
   for (const element of elements(html))
@@ -1119,11 +1253,11 @@ function elementAt(id: number | null): SNElement | null {
   return null;
 }
 
-export function render(
-  component: Component,
+export function launch(
+  start: HeadlessStart,
   options?: HeadlessOptions,
 ): Headless {
-  return new Headless(component, options);
+  return new Headless(start, options);
 }
 
 export type { Headless };
@@ -1162,3 +1296,13 @@ export type {
   HeadlessSensors,
 } from "./headless-sensors.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";
+
+function focusTarget(
+  core: { animations: (request: string) => string },
+  id: number,
+): number {
+  const found = JSON.parse(
+    core.animations(JSON.stringify({ op: "scrollPseudo", node: id })),
+  ) as { owner: number; scroller?: number } | null;
+  return found == null ? id : (found.scroller ?? found.owner);
+}

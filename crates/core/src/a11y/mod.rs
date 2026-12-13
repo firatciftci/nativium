@@ -13,7 +13,7 @@ use accesskit::{
 
 use crate::Core;
 use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, State, Tree, is_pseudo};
+use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Pseudo, State, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
 pub const POPUP: NodeId = 0x8000_0000;
@@ -303,6 +303,9 @@ fn relevant(element: &Element) -> u8 {
 
 fn natively_disabled(tree: &Tree, id: NodeId, element: &Element, ctx: &Ctx) -> bool {
     let tag = element.tag.as_str();
+    if is_pseudo(id) && tag.starts_with("::scroll-button(") {
+        return element.state.has(State::DISABLED);
+    }
     if !is_form_control(tag) || matches!(tag, "fieldset" | "optgroup") {
         return false;
     }
@@ -495,6 +498,7 @@ fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
         "button" | "select" | "textarea" | "iframe" => true,
         "input" => role::input_type(element) != "hidden",
         "summary" => is_first_summary(tree, id),
+        tag if is_pseudo(id) && (is_marker_tag(tag) || tag.starts_with("::scroll-button(")) => true,
         _ => element
             .attr("contenteditable")
             .is_some_and(|value| !value.eq_ignore_ascii_case("false")),
@@ -597,10 +601,15 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
         [row] if cells(*row).count() == 1 => return false,
         _ => {}
     }
+    let table = core.style(id);
+    let table_color = table.map(|style| style.background_color.resolve(style.color));
+    let spaced = table.is_some_and(|style| style.border_spacing.iter().all(|&gap| gap > 0.0));
     let mut valid = 0;
     let mut bordered = 0;
+    let mut colored = 0;
     let mut sides = [0; 4];
-    for &row in &rows {
+    let mut stripes = Vec::new();
+    for (index, &row) in rows.iter().enumerate() {
         for cell in cells(row) {
             let element = tree.element(cell).expect("cell");
             if element.tag == "th"
@@ -617,7 +626,16 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
                 continue;
             }
             valid += 1;
-            let width = style.border_width;
+            let width: [f32; 4] = std::array::from_fn(|side| {
+                if matches!(
+                    style.border_style[side],
+                    crate::style::BorderStyle::None | crate::style::BorderStyle::Hidden
+                ) {
+                    0.0
+                } else {
+                    style.border_width[side]
+                }
+            });
             if width[0] > 0.0 && width[2] > 0.0 || width[1] > 0.0 && width[3] > 0.0 {
                 bordered += 1;
             }
@@ -626,8 +644,18 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
                     *count += 1;
                 }
             }
-            if bordered >= 10 {
+            let color = style.background_color.resolve(style.color);
+            if spaced && Some(color) != table_color && color.a > 0.0 {
+                colored += 1;
+            }
+            if bordered >= 10 || colored >= 10 {
                 return true;
+            }
+            if index < 5 && index == stripes.len() {
+                stripes.push(
+                    core.style(row)
+                        .map(|style| style.background_color.resolve(style.color)),
+                );
             }
         }
     }
@@ -635,7 +663,15 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
         return false;
     }
     let needed = valid / 2;
-    bordered >= needed || sides.iter().any(|&count| count >= needed)
+    if bordered >= needed || sides.iter().any(|&count| count >= needed) || colored >= needed {
+        return true;
+    }
+    stripes.len() > 2
+        && stripes
+            .iter()
+            .enumerate()
+            .skip(1)
+            .all(|(index, &color)| (color == stripes[0]) == (index % 2 == 0))
 }
 
 fn scroll_container(style: Option<&ComputedStyle>) -> bool {
@@ -688,7 +724,7 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
 fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
     let tree = core.tree();
     let mut found = false;
-    for child in tree.children(id) {
+    for child in core.layout.scroll.ax_children(tree, id) {
         match &tree.node(child).kind {
             Kind::Text(text) => {
                 found |= space::has_layout(core, child) || is_pseudo(child) && !text.is_empty();
@@ -1435,9 +1471,20 @@ impl Accessibility {
         let internal = names.tree.element(id).is_some_and(|element| {
             !element.svg && matches!(element.tag.as_str(), "select" | "optgroup")
         });
+        if is_pseudo(id)
+            && names
+                .tree
+                .element(id)
+                .is_some_and(|element| is_marker_tag(&element.tag))
+        {
+            return out;
+        }
         let mut children: Vec<NodeId> = names
-            .tree
-            .children(id)
+            .core
+            .layout
+            .scroll
+            .ax_children(names.tree, id)
+            .into_iter()
             .filter(|&child| !internal || !is_pseudo(child))
             .filter(|&child| !names.tree.is_first_letter(child))
             .collect();
@@ -1619,6 +1666,23 @@ impl Accessibility {
             .then_some(Role::GenericContainer)
         } else if element.svg && tag != "svg" {
             svg_implicit(tree, id, element)
+        } else if is_pseudo(id) && (tag.starts_with("::scroll-marker") || is_marker_tag(tag)) {
+            let is_marker = is_marker_tag(tag);
+            let group = if is_marker {
+                core.layout.scroll.parent.get(&id).copied()
+            } else {
+                Some(id)
+            };
+            let tabs = group
+                .and_then(|group| core.style(tree.originating(group)))
+                .and_then(|style| style.scroll_marker_group)
+                .is_some_and(|mode| mode.tabs);
+            Some(match (is_marker, tabs) {
+                (true, true) => Role::Tab,
+                (true, false) => Role::Link,
+                (false, true) => Role::TabList,
+                (false, false) => Role::Navigation,
+            })
         } else {
             role::implicit(element, &scope)
         };
@@ -1739,7 +1803,9 @@ impl Accessibility {
                             matches!(
                                 style.display,
                                 Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-                            ) || style.display == Display::Inline && space::is_replaced(tag)
+                            ) || style.display == Display::Inline
+                                && space::is_replaced(tag)
+                                && tag != "canvas"
                         })
                     || !matches!(tag, "span" | "label")
                         && ((scroller || scroll_container(style) && !space::is_replaced(tag))
@@ -1938,10 +2004,25 @@ impl Accessibility {
                         crate::generated::Content::Items(..)
                     )
                 });
+                let is_inside = names.core.style(id).is_some_and(|style| {
+                    style.generated.marker == Some(crate::generated::Marker::Inside)
+                });
                 for child in tree.children(id).filter(|_| !is_custom) {
                     if let Kind::Text(part) = &tree.node(child).kind {
                         text.push_str(part);
                     }
+                }
+                let ends_block = tree.node(id).parent.is_some_and(|parent| {
+                    tree.children(parent)
+                        .skip_while(|&child| child != id)
+                        .skip(1)
+                        .all(|child| {
+                            names.core.render_node(child).is_none()
+                                && names.core.fragments(child).is_empty()
+                        })
+                });
+                if is_inside && ends_block {
+                    text.truncate(text.trim_end().len());
                 }
                 (text, NameSource::Contents)
             } else {
@@ -2061,6 +2142,9 @@ impl Accessibility {
             }
         } else if role::supports_selected(role) {
             match element.aria("aria-selected") {
+                None if is_pseudo(id) && role == Role::Tab => {
+                    node.set_selected(element.state.has(State::TARGET_CURRENT));
+                }
                 Some(value) => node.set_selected(value.trim().eq_ignore_ascii_case("true")),
                 None if matches!(role, Role::TreeItem | Role::ListBoxOption | Role::Tab) => {
                     node.set_selected(false);
@@ -2341,6 +2425,7 @@ impl Accessibility {
                 .style(id)
                 .is_some_and(|style| style.visible && !style.locked);
             if visible && !disabled && !blocked {
+                found.extend(core.carousel_stops(id).into_iter().map(|stop| (0, stop)));
                 let index = tabindex(element);
                 let tabbable = match index {
                     Some(index) => index >= 0,
@@ -2468,4 +2553,8 @@ fn links(tree: &Tree, id: NodeId) -> bool {
         stack.extend(tree.children(current));
     }
     false
+}
+
+fn is_marker_tag(tag: &str) -> bool {
+    tag == Pseudo::ScrollMarker.tag() || tag == Pseudo::ColumnMarker.tag()
 }

@@ -215,6 +215,17 @@ pub struct SnTextPaint {
     pub gap_count: usize,
     pub stroke_width: f32,
     pub stroke_color: SnColor,
+    pub highlights: *const SnTextSpan,
+    pub highlight_count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnTextSpan {
+    pub kind: u8,
+    pub x: f32,
+    pub width: f32,
+    pub color: SnColor,
 }
 
 pub const SN_TICK_ACTIVE: u32 = 1;
@@ -506,7 +517,7 @@ fn font_of(style: &ComputedStyle) -> SnFont {
     SnFont {
         family: SnStr::of(&style.font_family),
         size: style.font_size,
-        weight: style.font_weight,
+        weight: style.font_weight.round() as u16,
         italic: style.italic,
         letter_spacing: style.letter_spacing,
         line_height: match style.line_height {
@@ -522,7 +533,7 @@ fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont 
     SnFont {
         family: SnStr::of(&placeholder.font_family),
         size: placeholder.font_size,
-        weight: placeholder.font_weight,
+        weight: placeholder.font_weight.round() as u16,
         italic: placeholder.italic,
         letter_spacing: placeholder.letter_spacing,
         ..font_of(style)
@@ -911,10 +922,11 @@ fn node_of(
         (effects_key, filter_key).hash(&mut hasher);
         effects_key = hasher.finish();
     }
-    if is_box && let Some(table) = core.table_paint(node.node) {
+    if is_box && let Some(table) = core.table_paint(node.id) {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         effects_key.hash(&mut hasher);
         format!("{table:?}").hash(&mut hasher);
+        placed.subpixel.map(f32::to_bits).hash(&mut hasher);
         effects |= SN_EFFECT_TABLE;
         effects_key = hasher.finish();
     }
@@ -1229,7 +1241,10 @@ fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64
         .rendered()
         .get(position)
         .is_some_and(|node| matches!(&node.paint, Paint::Text { gaps, .. } if !gaps.is_empty()));
-    if !spaced && !crate::decoration::is_decorated(style) {
+    if !spaced
+        && !crate::decoration::is_decorated(style)
+        && core.highlight_spans(position).is_empty()
+    {
         return (0, 0);
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1387,6 +1402,7 @@ struct Sent {
     print: u64,
     index: u32,
     place: u64,
+    size: [f32; 2],
 }
 
 fn place_of(placed: &Placement, ordinal: u32) -> u64 {
@@ -1449,7 +1465,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
                 0.0,
             ],
         };
-        if node.id & crate::layout::SYNTHETIC != 0 || member.is_some() {
+        if member.is_some() {
             out.push(Placement {
                 slot,
                 frame: [x, y, width, height],
@@ -1490,8 +1506,12 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
     out
 }
 
+fn keeps_subpixel(node: &SnNode) -> bool {
+    node.clip != 0 || node.effects & SN_EFFECT_TABLE != 0
+}
+
 pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
-    let tree = core.paint_tree(0..core.rendered().len());
+    let tree = core.shared_paint_tree(0..core.rendered().len());
     let ordinals = tree.ordinals();
     let placements = placements(core, &tree);
     let mut out = Vec::with_capacity(ordinals.len());
@@ -1537,7 +1557,7 @@ impl Frames {
         self.removed.clear();
         self.pieces.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
-        let tree = core.paint_tree(0..core.rendered().len());
+        let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
         if changes.layout || self.seen.is_empty() || self.three_d || three_d {
             self.collect_all(core, &tree, &forced);
@@ -1559,6 +1579,7 @@ impl Frames {
                 print,
                 index: converted.index,
                 place,
+                size: [converted.width, converted.height],
             },
         );
     }
@@ -1577,7 +1598,7 @@ impl Frames {
             let placed = placements[position];
             let mut converted = node_of(core, node, style, position, &placed);
             converted.index = ordinals[position];
-            if converted.clip != 0 {
+            if keeps_subpixel(&converted) {
                 self.subpixels.insert(converted.id, placed.subpixel);
             }
             let pieces = tree.pieces(position);
@@ -1601,6 +1622,7 @@ impl Frames {
                     print,
                     index: converted.index,
                     place: place_of(&placed, converted.index),
+                    size: [converted.width, converted.height],
                 },
             );
         }
@@ -1681,10 +1703,10 @@ impl Frames {
             };
             let placed = placements[position];
             let mut converted = node_of(core, node, style, position, &placed);
-            if converted.clip == 0 {
-                self.subpixels.remove(&converted.id);
-            } else {
+            if keeps_subpixel(&converted) {
                 self.subpixels.insert(converted.id, placed.subpixel);
+            } else {
+                self.subpixels.remove(&converted.id);
             }
             let place = places[position];
             converted.index = ordinals[position];
@@ -1829,6 +1851,14 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
 pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
     let core = unsafe { &mut *core };
     core.core.tick(now)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tick_scrolled(core: *mut SnCore, now: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core.tick_scrolled(now)
 }
 
 #[repr(C)]
@@ -2361,8 +2391,15 @@ pub unsafe extern "C" fn sn_core_svg_filter(
 /// listed topmost first; rects are relative to the node's border box.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_paint(core: *mut SnCore, id: u32) -> SnPaint {
-    let SnCore { core, paint, .. } = unsafe { &mut *core };
-    paint_of(core, paint, id)
+    let SnCore {
+        core,
+        paint,
+        frames,
+        ..
+    } = unsafe { &mut *core };
+    let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
+    let size = frames.seen.get(&id).map(|sent| sent.size);
+    paint_of(core, paint, id, shift, size)
 }
 
 #[derive(Default)]
@@ -2372,6 +2409,7 @@ pub(crate) struct TextBuffers {
     mark: String,
     gaps: Vec<u32>,
     gap_sizes: Vec<f32>,
+    highlights: Vec<SnTextSpan>,
 }
 
 /// # Safety
@@ -2395,7 +2433,18 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
             gaps: Vec::new(),
             stroke_width: 0.0,
             stroke_color: Rgba::TRANSPARENT,
+            highlights: Vec::new(),
         });
+    text.highlights = paint
+        .highlights
+        .iter()
+        .map(|span| SnTextSpan {
+            kind: span.kind,
+            x: span.x,
+            width: span.width,
+            color: span.color.into(),
+        })
+        .collect();
     text.lines = paint
         .lines
         .iter()
@@ -2457,6 +2506,8 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         gap_count: text.gaps.len(),
         stroke_width: paint.stroke_width,
         stroke_color: paint.stroke_color.into(),
+        highlights: text.highlights.as_ptr(),
+        highlight_count: text.highlights.len(),
     }
 }
 
@@ -2467,21 +2518,60 @@ pub(crate) struct PaintBuffers {
     stops: Vec<SnStop>,
     filters: Vec<SnFilter>,
     edges: Vec<SnEdge>,
+    shapes: Vec<crate::layout::EdgeShape>,
+    holes: Vec<[f32; 4]>,
+    clips: Vec<[f32; 4]>,
 }
 
-pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> SnPaint {
+pub(crate) fn table_shapes(
+    table: &crate::layout::TablePaint,
+    shift: [f32; 2],
+    shapes: &mut Vec<crate::layout::EdgeShape>,
+    holes: &mut Vec<[f32; 4]>,
+    clips: &mut Vec<[f32; 4]>,
+) {
+    for edge in &table.edges {
+        edge.shapes(shift, shapes);
+    }
+    holes.extend(
+        table
+            .holes
+            .iter()
+            .map(|&hole| crate::layout::snap_rect(hole, shift)),
+    );
+    clips.extend(
+        table
+            .clips
+            .iter()
+            .map(|&clip| crate::layout::snap_rect(clip, shift)),
+    );
+}
+
+pub(crate) fn paint_of(
+    core: &mut Core,
+    buffers: &mut PaintBuffers,
+    id: u32,
+    shift: [f32; 2],
+    snapped: Option<[f32; 2]>,
+) -> SnPaint {
     let PaintBuffers {
         shadows,
         layers,
         stops,
         filters,
         edges,
+        shapes,
+        holes,
+        clips,
     } = buffers;
     shadows.clear();
     layers.clear();
     stops.clear();
     filters.clear();
     edges.clear();
+    shapes.clear();
+    holes.clear();
+    clips.clear();
     let empty = SnPaint {
         shadows: shadows.as_ptr(),
         shadow_count: 0,
@@ -2500,39 +2590,40 @@ pub(crate) fn paint_of(core: &mut Core, buffers: &mut PaintBuffers, id: u32) -> 
         clip_count: 0,
     };
     let Some(mut frame) = core.frame(id).or_else(|| {
-        core.member(id)
-            .and(core.render_node(id))
+        (id & crate::layout::SYNTHETIC != 0 || core.member(id).is_some())
+            .then(|| core.render_node(id))
+            .flatten()
             .map(|node| node.frame)
     }) else {
         return empty;
     };
+    if let Some([width, height]) = snapped {
+        frame.width = width;
+        frame.height = height;
+    }
     let mut area = [0.0; 4];
-    let (clips, clip_count) = core.table_paint(id).map_or((std::ptr::null(), 0), |table| {
-        (table.clips.as_ptr(), table.clips.len())
-    });
-    let (holes, hole_count) = match core.table_paint(id) {
-        Some(table) => {
-            if let Some(grid) = table.area {
-                area = grid;
-                frame.width = grid[2];
-                frame.height = grid[3];
-            }
-            edges.extend(table.edges.iter().map(|edge| SnEdge {
-                kind: edge.kind,
-                rect: edge.rect,
-                width: edge.width,
-                intervals: edge.intervals,
-                color: edge.color.into(),
-            }));
-            (table.holes.as_ptr(), table.holes.len())
+    if let Some(table) = core.table_paint(id) {
+        if let Some(grid) = table.area {
+            area = grid;
+            frame.width = grid[2];
+            frame.height = grid[3];
         }
-        None => (std::ptr::null(), 0),
-    };
+        table_shapes(table, shift, shapes, holes, clips);
+        edges.extend(shapes.iter().map(|edge| SnEdge {
+            kind: edge.kind,
+            rect: edge.rect,
+            width: edge.width,
+            intervals: edge.intervals,
+            color: edge.color.into(),
+        }));
+    }
+    let (holes, hole_count) = (holes.as_ptr(), holes.len());
+    let (clips, clip_count) = (clips.as_ptr(), clips.len());
     let Some(node) = core.render_node(id) else {
         return empty;
     };
     let padding = node.padding;
-    let Some(style) = core.style(id) else {
+    let Some(style) = core.style(node.style_of) else {
         return empty;
     };
     let current = style.color;
@@ -3342,6 +3433,11 @@ pub unsafe extern "C" fn sn_ports_attach(wake: SnWake, context: *mut c_void, par
 #[unsafe(no_mangle)]
 pub extern "C" fn sn_char_upright(ch: u32) -> bool {
     char::from_u32(ch).is_some_and(crate::svg_text::is_upright)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_wake(runtime: u32) {
+    crate::ports::with(|router| router.wake(runtime));
 }
 
 #[unsafe(no_mangle)]

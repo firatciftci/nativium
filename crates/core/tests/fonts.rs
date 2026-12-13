@@ -1,4 +1,4 @@
-use sveltenative_core::font::coverage;
+use nativium_core::font::coverage;
 
 fn u16s(out: &mut Vec<u8>, values: &[u16]) {
     for value in values {

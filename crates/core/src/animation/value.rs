@@ -252,7 +252,7 @@ pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
         "opacity" => Value::Number(style.opacity),
         "flex-grow" => Value::Number(style.flex_grow),
         "flex-shrink" => Value::Number(style.flex_shrink),
-        "font-weight" => Value::Number(f32::from(style.font_weight)),
+        "font-weight" => Value::Number(style.font_weight),
         "font-size" => Value::Length(Len::px(style.font_size)),
         "letter-spacing" => Value::Length(Len::px(style.letter_spacing)),
         "word-spacing" => Value::Length(Len::px(style.word_spacing)),
@@ -353,7 +353,7 @@ pub fn write(
                 "opacity" => style.opacity = number.clamp(0.0, 1.0),
                 "flex-grow" => style.flex_grow = number,
                 "flex-shrink" => style.flex_shrink = number,
-                "font-weight" => style.font_weight = number.round().clamp(1.0, 1000.0) as u16,
+                "font-weight" => style.font_weight = number.clamp(1.0, 1000.0),
                 "line-height" => style.line_height = LineHeight::Number(number),
                 _ => {
                     style.set(name, &values::serialize_number(number), parent, units);

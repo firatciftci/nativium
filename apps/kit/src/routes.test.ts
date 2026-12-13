@@ -1,16 +1,20 @@
-import type { Op } from "@sveltenative/core/internal/dev";
+import type { Op } from "@nativium/core/internal/dev";
+import type { Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
-import { Controller, HeadlessHost } from "@sveltenative/core/internal/dev";
+import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
 import process from "node:process";
+import { chromium } from "playwright-core";
 import { createServer } from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { appCopy } from "#test/copy.ts";
+import { holdWatchdog } from "#test/watchdog.ts";
 
 type Tree = { tag: string; text?: string; children?: Array<Tree> };
 type Location = { url: string };
 
 const root = appCopy("routes");
 const PORTS = [5884, 5885, 5886];
+const STARTUP = 180_000;
 const requests: Array<string> = [];
 const network = { isOffline: false };
 
@@ -108,8 +112,15 @@ async function goto(target: string): Promise<void> {
 }
 
 async function reload(): Promise<void> {
-  await drive("eval", ["setTimeout(() => location.reload(), 0)"]);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await drive("eval", [
+    "globalThis.reloading = true; setTimeout(() => location.reload(), 0)",
+  ]);
+  await until(
+    async () =>
+      (await drive("eval", [
+        'document.readyState === "complete" && globalThis.reloading !== true',
+      ])) === true,
+  );
 }
 
 function count(fragment: string): number {
@@ -118,14 +129,126 @@ function count(fragment: string): number {
 
 async function touchSlowLink(type: string): Promise<void> {
   await drive("eval", [
-    `(() => { const selector = "a[href='/slow']"; const box = document.querySelector(selector).getBoundingClientRect(); const [id] = __sveltenative.query(0, selector); return __sveltenative.dispatch(id, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
+    `(() => { const selector = "a[href='/slow']"; const box = document.querySelector(selector).getBoundingClientRect(); const [id] = __nativium.query(0, selector); return __nativium.dispatch(id, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
   ]);
 }
 
+const RECORD = `(() => {
+  sessionStorage.removeItem("navlog");
+  globalThis.startActivation = navigation.activation;
+  if (globalThis.navRecorder === true) return true;
+  globalThis.navRecorder = true;
+  const path = (url) => (url == null ? null : new URL(url).pathname + new URL(url).search);
+  const save = (entry) => {
+    const log = JSON.parse(sessionStorage.getItem("navlog") ?? "[]");
+    log.push(entry);
+    sessionStorage.setItem("navlog", JSON.stringify(log));
+  };
+  for (const type of ["navigate", "navigatesuccess", "navigateerror", "currententrychange"])
+    navigation.addEventListener(type, (event) => save(
+      type === "navigate"
+        ? [type, event.navigationType, path(event.destination.url), event.canIntercept, event.userInitiated, event.hashChange, event.cancelable, event.formData == null ? null : [...event.formData].join(), event.sourceElement?.localName ?? null]
+        : type === "currententrychange"
+          ? [type, event.navigationType, path(event.from.url), path(navigation.currentEntry.url)]
+          : [type],
+    ));
+  return true;
+})()`;
+const READY = `document.readyState === "complete" && document.querySelector("main") != null && history.state?.["sveltekit:metadata"] != null`;
+const RELOADED = `navigation.activation !== globalThis.startActivation && ${READY}`;
+const COLLECT = `JSON.stringify([JSON.parse(sessionStorage.getItem("navlog") ?? "[]"), new URL(navigation.currentEntry.url).pathname, navigation.canGoBack, navigation.activation === globalThis.startActivation ? null : navigation.activation.navigationType])`;
+
+type Step = {
+  tap?: string;
+  type?: [string, string];
+  back?: true;
+  forward?: true;
+  reach: string;
+  loads?: true;
+};
+type Scenario = { start: string; steps: Array<Step> };
+
+const SCENARIOS: Array<Scenario> = [
+  {
+    start: "/",
+    steps: [
+      { tap: "text=About", reach: "/about" },
+      { tap: "text=Stream", reach: "/stream" },
+      { back: true, reach: "/about" },
+      { forward: true, reach: "/stream" },
+    ],
+  },
+  { start: "/reload", steps: [{ tap: ".goto", reach: "/about" }] },
+  { start: "/form/clear", steps: [{ tap: ".clear", reach: "/form?cleared" }] },
+  {
+    start: "/form",
+    steps: [
+      { type: ["input[name=name]", "Lin"], reach: "/form" },
+      { tap: ".add", reach: "/form" },
+    ],
+  },
+  {
+    start: "/plain",
+    steps: [
+      { type: ["input[name=name]", "Kay"], reach: "/plain" },
+      { tap: ".add", reach: "/plain?/add", loads: true },
+    ],
+  },
+  { start: "/plain", steps: [{ tap: ".leave", reach: "/about", loads: true }] },
+];
+
+async function settled(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 400));
+}
+
+async function inChromium(page: Page, scenario: Scenario): Promise<unknown> {
+  await page.goto(new URL(scenario.start, url).href);
+  await page.waitForFunction(READY);
+  await settled();
+  await page.evaluate(RECORD);
+  for (const step of scenario.steps) {
+    if (step.tap != null) await page.click(step.tap);
+    if (step.type != null) await page.fill(...step.type);
+    if (step.back === true) await page.goBack({ waitUntil: "commit" });
+    if (step.forward === true) await page.evaluate("history.forward()");
+    await page.waitForFunction(
+      `location.pathname + location.search === ${JSON.stringify(step.reach)}`,
+    );
+    if (step.loads === true) await page.waitForFunction(RELOADED);
+    await settled();
+  }
+  return JSON.parse(String(await page.evaluate(COLLECT)));
+}
+
+async function isTrue(expression: string): Promise<boolean> {
+  return (await drive("eval", [expression])) === true;
+}
+
+async function onHeadless(scenario: Scenario): Promise<unknown> {
+  await until(async () =>
+    isTrue(`globalThis.__nativium_router != null && ${READY}`),
+  );
+  await goto(scenario.start);
+  await until(async () => isTrue(READY));
+  await settled();
+  await drive("eval", [RECORD]);
+  for (const step of scenario.steps) {
+    if (step.tap != null) await drive("tap", [step.tap]);
+    if (step.type != null) await drive("type", step.type);
+    if (step.back === true) await drive("back");
+    if (step.forward === true) await drive("eval", ["history.forward()"]);
+    await until(async () => (await path()) === step.reach);
+    if (step.loads === true) await until(async () => isTrue(RELOADED));
+    await settled();
+  }
+  return JSON.parse(String(await drive("eval", [COLLECT])));
+}
+
 beforeAll(async () => {
+  holdWatchdog(STARTUP);
   await device.start();
-  await shows("main h1", "Items", 150_000);
-}, 180_000);
+  await shows("main h1", "Items", STARTUP - 30_000);
+}, STARTUP);
 
 afterAll(async () => {
   device.close();
@@ -197,7 +320,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await shows(".added", "Grace");
     expect(await text(".names")).toBe("Grace");
     expect(await text(".status")).toBe("200");
-    expect(await path()).toBe("/plain");
+    expect(await path()).toBe("/plain?/add");
     expect(await drive("eval", ["history.length"])).toBeGreaterThan(1);
     await drive("tap", [".add"]);
     await shows(".missing", "A name is required");
@@ -291,7 +414,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     );
     expect(
       await drive("eval", [
-        'Object.keys(sessionStorage).some((key) => key.startsWith("sveltenative:"))',
+        'Object.keys(sessionStorage).some((key) => key.startsWith("nativium:"))',
       ]),
     ).toBe(false);
   });
@@ -319,7 +442,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(count("/form/__data.json prefetch")).toBe(0);
     await drive("eval", [
-      `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __sveltenative.query(0, ".spec"); return __sveltenative.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
+      `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __nativium.query(0, ".spec"); return __nativium.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
     ]);
     await until(async () => count("/form/__data.json prefetch") === 1);
   });
@@ -366,4 +489,19 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await drive("tap", [".code"]);
     await shows(".result", "code");
   });
+
+  it("fires Navigation API events for router navigations like Chromium", async () => {
+    const browser = await chromium.connect(inject("chromium"));
+    const page = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+    });
+    try {
+      for (const scenario of SCENARIOS)
+        expect(await onHeadless(scenario)).toEqual(
+          await inChromium(page, scenario),
+        );
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
 });

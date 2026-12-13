@@ -1,0 +1,587 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 09:30:10 -0500
+Subject: [PATCH] Show built-in frames in stack traces as V8 does
+
+Summary:
+Hermes printed a built-in's frame as "at forEach (native)", and printed
+frames for Function.prototype.call and apply, Reflect.apply and
+construct, and the internal bytecode helpers that the Promise
+constructor calls. V8 prints "at Array.forEach (<anonymous>)", with the
+type name of the receiver (or "new " for a construct call), and leaves
+the others out. Code that reads stack traces, and tests that compare
+them with a browser's, see the difference.
+
+When an error records its stack trace, it now also records how to show
+each frame: the receiver's type name for built-in frames (found without
+running JavaScript, preferring the constructor's name unless it is
+Object, then Symbol.toStringTag, as V8's JSReceiver::GetConstructorName
+does), "new " for construct calls, and which frames to leave out. An
+internal bytecode frame counts as a built-in when code outside the
+internal bytecode called it, and is left out otherwise. Formatting the
+stack uses that record, so it applies to every error in every realm,
+including Error.captureStackTrace targets.
+
+Test Plan:
+New lit test test/hermes/stack-builtin-frames.js, whose built-in frames
+match Chromium's. Updated the tests that expected "(native)" frames.
+check-hermes and test262 results are otherwise unchanged.
+---
+ include/hermes/VM/JSError.h                   |   8 +
+ lib/VM/JSError.cpp                            | 185 ++++++++++++++++++
+ test/hermes/eval-errors.js                    |   2 +-
+ test/hermes/quit.js                           |   2 +-
+ ...-capture-stack-trace-native-constructor.js |  12 +-
+ test/hermes/stack-builtin-frames.js           |  89 +++++++++
+ test/hermes/stacktrace.js                     |  14 +-
+ test/hermes/uncatchable-error-to-string.js    |   2 +-
+ test/hermes/uncatchable-iterator-2.js         |   2 +-
+ test/hermes/uncatchable-iterator.js           |   2 +-
+ test/repl/regress-colors.js                   |   2 +-
+ test/repl/regress-mismatched.js               |   2 +-
+ test/shermes/error_stack.js                   |   2 +-
+ 13 files changed, 302 insertions(+), 22 deletions(-)
+ create mode 100644 test/hermes/stack-builtin-frames.js
+
+diff --git a/include/hermes/VM/JSError.h b/include/hermes/VM/JSError.h
+index 060d6a63..3ab8591e 100644
+--- a/include/hermes/VM/JSError.h
++++ b/include/hermes/VM/JSError.h
+@@ -192,6 +192,14 @@ class JSError final : public JSObject {
+   /// Callables. This is parallel to the stack trace array.
+   GCPointer<PropStorage> funcNames_;
+ 
++  /// If not null, an array parallel to the stack trace array that says how to
++  /// show each frame, as V8 does: undefined for a plain frame, true for a
++  /// frame that a construct call made, false for a frame that V8 leaves out
++  /// (Function.prototype.call and apply, Reflect.apply and construct, and
++  /// internal bytecode that internal bytecode called), or a string for a
++  /// built-in frame, which shows as "<string><name> (<anonymous>)".
++  GCPointer<PropStorage> frameKinds_;
++
+   /// If true, JS catch and finally blocks will be run after this error is
+   /// thrown. Else, there will be no more JS executed after this error is
+   /// thrown. This is most useful in scenarios where an abrupt abort is desired,
+diff --git a/lib/VM/JSError.cpp b/lib/VM/JSError.cpp
+index e2639f36..e9f79754 100644
+--- a/lib/VM/JSError.cpp
++++ b/lib/VM/JSError.cpp
+@@ -13,6 +13,8 @@
+ #include "hermes/VM/Callable.h"
+ #include "hermes/VM/JSArray.h"
+ #include "hermes/VM/JSCallSite.h"
++#include "hermes/VM/JSNativeFunctions.h"
++#include "hermes/VM/JSProxy.h"
+ #include "hermes/VM/PropertyAccessor.h"
+ #include "hermes/VM/RuntimeModule-inline.h"
+ #include "hermes/VM/StackFrame-inline.h"
+@@ -49,6 +51,7 @@ void JSErrorBuildMeta(const GCCell *cell, Metadata::Builder &mb) {
+   const auto *self = static_cast<const JSError *>(cell);
+   mb.setVTable(&JSError::vt);
+   mb.addField("funcNames", &self->funcNames_);
++  mb.addField("frameKinds", &self->frameKinds_);
+   mb.addField("domains", &self->domains_);
+   mb.addField("stackValue", &self->stackValue_);
+   mb.addField("message", &self->message_);
+@@ -403,6 +406,165 @@ static Handle<PropStorage> getCallStackFunctionNames(
+   return std::move(names);
+ }
+ 
++/// \return the value of the data property \p name of \p obj or its
++/// prototype chain, or undefined if it has none or it is an accessor. This
++/// never runs JavaScript.
++template <typename Name>
++static HermesValue
++getDataProperty(Runtime &runtime, Handle<JSObject> obj, Name name) {
++  NamedPropertyDescriptor desc;
++  JSObject *owner =
++      JSObject::getNamedDescriptorPredefined(obj, runtime, name, desc);
++  if (!owner || desc.flags.accessor || desc.flags.proxyObject ||
++      desc.flags.hostObject)
++    return HermesValue::encodeUndefinedValue();
++  return JSObject::getNamedSlotValueUnsafe(owner, runtime, desc)
++      .unboxToHV(runtime);
++}
++
++/// The longest type name that a stack trace shows before a built-in's name.
++static constexpr uint32_t kMaxTypeNameLength = 256;
++
++/// \return the string value of the "name" data property of \p value if it is
++/// callable and the string is nonempty and not too long, or null.
++static StringPrimitive *callableName(Runtime &runtime, HermesValue value) {
++  if (!vmisa<Callable>(value))
++    return nullptr;
++  HermesValue name = getDataProperty(
++      runtime, runtime.makeHandle(vmcast<JSObject>(value)), Predefined::name);
++  if (!name.isString() || name.getString()->getStringLength() == 0 ||
++      name.getString()->getStringLength() > kMaxTypeNameLength)
++    return nullptr;
++  return name.getString();
++}
++
++/// \return the type name that V8 shows before the name of a built-in that
++/// was called on \p receiver, as in "Array.forEach", or null if it shows
++/// none. Like V8's JSReceiver::GetConstructorName, this prefers the name of
++/// the receiver's constructor unless it is Object, then its
++/// Symbol.toStringTag, and never runs JavaScript.
++static StringPrimitive *receiverTypeName(Runtime &runtime, Handle<> receiver) {
++  if (receiver->isUndefined() || receiver->isNull())
++    return nullptr;
++  if (receiver->isString())
++    return runtime.getPredefinedString(Predefined::String);
++  if (receiver->isNumber())
++    return runtime.getPredefinedString(Predefined::Number);
++  if (receiver->isBool())
++    return runtime.getPredefinedString(Predefined::Boolean);
++  if (receiver->isSymbol())
++    return runtime.getPredefinedString(Predefined::Symbol);
++  if (receiver->isBigInt())
++    return runtime.getPredefinedString(Predefined::BigInt);
++  if (!receiver->isObject())
++    return nullptr;
++  auto obj = Handle<JSObject>::vmcast(receiver);
++  if (obj.get() == runtime.getGlobal().get())
++    return nullptr;
++  if (vmisa<JSProxy>(*obj))
++    return runtime.getPredefinedString(Predefined::Object);
++  if (auto *name = callableName(runtime, obj.getHermesValue()))
++    return name;
++  StringPrimitive *constructorName = callableName(
++      runtime, getDataProperty(runtime, obj, Predefined::constructor));
++  if (constructorName &&
++      constructorName != runtime.getPredefinedString(Predefined::Object))
++    return constructorName;
++  HermesValue tag =
++      getDataProperty(runtime, obj, Predefined::SymbolToStringTag);
++  if (tag.isString() &&
++      tag.getString()->getStringLength() <= kMaxTypeNameLength)
++    return tag.getString();
++  return runtime.getPredefinedString(Predefined::Object);
++}
++
++/// \return whether \p callee is code from the internal bytecode.
++static bool isInternalCallee(HermesValue callee) {
++  const CodeBlock *codeBlock = nullptr;
++  if (auto *func = dyn_vmcast<JSFunction>(callee))
++    codeBlock = func->getCodeBlock();
++  else if (!callee.isObject())
++    codeBlock = callee.getNativePointer<const CodeBlock>();
++  return codeBlock && codeBlock->getRuntimeModule()->hidesEpilogue();
++}
++
++/// \return whether V8 leaves frames of \p callee out of stack traces.
++static bool isOmittedNative(HermesValue callee) {
++  auto *native = dyn_vmcast<NativeFunction>(callee);
++  if (!native)
++    return false;
++  NativeFunctionPtr ptr = native->getFunctionPtr();
++  return ptr == functionPrototypeCall || ptr == functionPrototypeApply ||
++      ptr == reflectApply || ptr == reflectConstruct;
++}
++
++/// Given the current stack frames, return an array saying how to show each of
++/// them, as described for JSError::frameKinds_. Parallel to
++/// getCallStackFunctionNames. In case of error returns a nullptr handle.
++static Handle<PropStorage>
++getCallStackFrameKinds(Runtime &runtime, bool skipTopFrame, size_t sizeHint) {
++  auto arrRes = PropStorage::create(runtime, sizeHint);
++  if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
++    runtime.clearThrownValue();
++    return Runtime::makeNullHandle<PropStorage>();
++  }
++  MutableHandle<PropStorage> kinds{runtime, vmcast<PropStorage>(*arrRes)};
++
++  llvh::SmallVector<bool, 32> internal;
++  for (StackFramePtr cf : runtime.getStackFrames())
++    internal.push_back(isInternalCallee(cf.getCalleeClosureOrCBRef()));
++
++  GCScope gcScope(runtime);
++  MutableHandle<> kind{runtime};
++  auto marker = gcScope.createMarker();
++  uint32_t frameIndex = 0;
++  uint32_t kindsIndex = 0;
++  for (StackFramePtr cf : runtime.getStackFrames()) {
++    uint32_t index = frameIndex++;
++    if (index == 0 && skipTopFrame)
++      continue;
++    HermesValue callee = cf.getCalleeClosureOrCBRef();
++    bool calledFromInternal =
++        index + 1 < internal.size() && internal[index + 1];
++    bool builtin = vmisa<NativeFunction>(callee) || internal[index];
++    if (isOmittedNative(callee) || (internal[index] && calledFromInternal)) {
++      kind = HermesValue::encodeBoolValue(false);
++    } else if (builtin) {
++      SmallU16String<32> prefix;
++      if (cf.isConstructorCall()) {
++        prefix.append(u"new ");
++      } else if (
++          auto *type = receiverTypeName(
++              runtime, Handle<>(&cf.getThisArgRef()))) {
++        type->appendUTF16String(prefix);
++        prefix.append(u".");
++      }
++      auto str = StringPrimitive::createEfficient(runtime, prefix.arrayRef());
++      if (LLVM_UNLIKELY(str == ExecutionStatus::EXCEPTION)) {
++        runtime.clearThrownValue();
++        return Runtime::makeNullHandle<PropStorage>();
++      }
++      kind = *str;
++    } else if (cf.isConstructorCall()) {
++      kind = HermesValue::encodeBoolValue(true);
++    } else {
++      kind = HermesValue::encodeUndefinedValue();
++    }
++    if (PropStorage::resize(kinds, runtime, kindsIndex + 1) ==
++        ExecutionStatus::EXCEPTION) {
++      runtime.clearThrownValue();
++      return Runtime::makeNullHandle<PropStorage>();
++    }
++    auto shv =
++        SmallHermesValue::encodeHermesValue(kind.getHermesValue(), runtime);
++    kinds->set(kindsIndex, shv, runtime.getHeap());
++    ++kindsIndex;
++    gcScope.flushToMarker(marker);
++  }
++
++  return std::move(kinds);
++}
++
+ ExecutionStatus JSError::recordStackTrace(
+     Handle<JSError> selfHandle,
+     Runtime &runtime,
+@@ -542,8 +704,15 @@ ExecutionStatus JSError::recordStackTrace(
+       (!funcNames || funcNames->size() == stack->size()) &&
+       "Function names and stack trace must have same size.");
+ 
++  auto frameKinds =
++      getCallStackFrameKinds(runtime, skipTopFrame, stack->size());
++  assert(
++      (!frameKinds || frameKinds->size() == stack->size()) &&
++      "Frame kinds and stack trace must have same size.");
++
+   selfHandle->stacktrace_ = std::move(stack);
+   selfHandle->funcNames_.set(runtime, *funcNames, runtime.getHeap());
++  selfHandle->frameKinds_.set(runtime, *frameKinds, runtime.getHeap());
+   return ExecutionStatus::RETURNED;
+ }
+ 
+@@ -717,11 +886,27 @@ ExecutionStatus JSError::constructStackTraceString_RJS(
+     // For each stacktrace entry, we add a line with the following format:
+     // at <functionName> (<fileName>:<lineNo>:<columnNo>)
+ 
++    HermesValue kind = selfHandle->frameKinds_
++        ? selfHandle->frameKinds_.getNonNull(runtime)->at(absIndex).unboxToHV(
++              runtime)
++        : HermesValue::encodeUndefinedValue();
++    if (kind.isBool() && !kind.getBool())
++      continue;
++
+     stack.append(u"\n    at ");
++    if (kind.isBool())
++      stack.append(u"new ");
++    else if (kind.isString())
++      kind.getString()->appendUTF16String(stack);
+ 
+     if (!appendFunctionNameAtIndex(runtime, selfHandle, absIndex, stack))
+       stack.append(u"anonymous");
+ 
++    if (kind.isString()) {
++      stack.append(u" (<anonymous>)");
++      continue;
++    }
++
+     if (auto *bcFrame = std::get_if<BytecodeStackTraceInfo>(&frame)) {
+       appendBytecodeFrame(virtualOffsetCache, bcFrame, stack);
+     } else if (auto *nativeFrame = std::get_if<NativeStackTraceInfo>(&frame)) {
+diff --git a/test/hermes/eval-errors.js b/test/hermes/eval-errors.js
+index 3d7475a6..4ff30aa8 100644
+--- a/test/hermes/eval-errors.js
++++ b/test/hermes/eval-errors.js
+@@ -32,5 +32,5 @@ try {
+     print(e.stack);
+ }
+ //CHECK: SyntaxError: 1:41:with statement is not supported
+-//CHECK-NEXT:     at Function (native)
++//CHECK-NEXT:     at new Function (<anonymous>)
+ //CHECK-NEXT:     at global ({{.*}}eval-errors.js:{{.*}}:13)
+diff --git a/test/hermes/quit.js b/test/hermes/quit.js
+index bdcd60a1..c688170e 100644
+--- a/test/hermes/quit.js
++++ b/test/hermes/quit.js
+@@ -22,4 +22,4 @@ try {
+ // QuitError should be uncatchable, and should not run catch or finally blocks.
+ 
+ // CHECK-NEXT: Uncaught QuitError: Quit
+-// CHECK-NEXT:     at quit (native)
++// CHECK-NEXT:     at quit (<anonymous>)
+diff --git a/test/hermes/regress-error-capture-stack-trace-native-constructor.js b/test/hermes/regress-error-capture-stack-trace-native-constructor.js
+index a35a3bfb..4f9309fc 100644
+--- a/test/hermes/regress-error-capture-stack-trace-native-constructor.js
++++ b/test/hermes/regress-error-capture-stack-trace-native-constructor.js
+@@ -22,7 +22,7 @@ print("BaseError()");
+ print((new BaseError()).stack);
+ // CHECK-LABEL: BaseError()
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
++// CHECK-NEXT:     at new BaseError ({{.*}}.js:14:11)
+ // CHECK-NEXT:     at global ({{.*}}.js:22:8)
+ 
+ print("BaseError(Error)");
+@@ -51,8 +51,7 @@ print((new DerivedError()).stack);
+ // CHECK-LABEL: DerivedError()
+ // CHECK-NEXT: Error
+ // CHECK-NEXT:     at BaseError ({{.*}}.js:14:11)
+-// CHECK-NEXT:     at apply (native)
+-// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:15)
++// CHECK-NEXT:     at new DerivedError ({{.*}}.js:18:15)
+ // CHECK-NEXT:     at global ({{.*}}.js:50:8)
+ 
+ print("DerivedError(Error)");
+@@ -69,9 +68,8 @@ print("DerivedError(BaseError)");
+ print((new DerivedError(BaseError)).stack);
+ // CHECK-LABEL: DerivedError(BaseError)
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at apply (native)
+-// CHECK-NEXT:     at DerivedError ({{.*}}.js:18:15)
+-// CHECK-NEXT:     at global ({{.*}}.js:69:8)
++// CHECK-NEXT:     at new DerivedError ({{.*}}.js:18:15)
++// CHECK-NEXT:     at global ({{.*}}.js:68:8)
+ 
+ print("DerivedError(BaseError.constructor)");
+ print((new DerivedError(BaseError.constructor)).stack);
+@@ -82,7 +80,7 @@ print("DerivedError(DerivedError)");
+ print((new DerivedError(DerivedError)).stack);
+ // CHECK-LABEL: DerivedError(DerivedError)
+ // CHECK-NEXT: Error
+-// CHECK-NEXT:     at global ({{.*}}.js:82:8)
++// CHECK-NEXT:     at global ({{.*}}.js:80:8)
+ 
+ print("DerivedError(DerivedError.constructor)");
+ print((new DerivedError(DerivedError.constructor)).stack);
+diff --git a/test/hermes/stack-builtin-frames.js b/test/hermes/stack-builtin-frames.js
+new file mode 100644
+index 00000000..3137772e
+--- /dev/null
++++ b/test/hermes/stack-builtin-frames.js
+@@ -0,0 +1,89 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++
++// Built-in frames show as V8 shows them: "at Array.forEach (<anonymous>)",
++// with the receiver's type name, "new " for construct calls, and no frames
++// for Function.prototype.call and apply, Reflect.apply and construct, or
++// internal bytecode helpers. The expected built-in frames are Chromium's.
++
++print(
++(() => {
++  const out = [];
++  const frames = (stack) => {
++    const lines = stack.split("\n").slice(1);
++    const kept = [];
++    for (const line of lines) {
++      if (line.includes("at caller")) break;
++      const native = line.includes("(native)") || line.includes("(<anonymous>)");
++      kept.push(native ? line.trim() : line.trim().replace(/ \(.*\)$/, "").replace(/^at .*:\d+:\d+$/, "at <loc>"));
++    }
++    return kept.join(" | ");
++  };
++  const cases = {
++    forEach: () => { let s; [1].forEach(() => { s = new Error().stack; }); return s; },
++    map: () => [1].map(() => new Error().stack)[0],
++    sort: () => { let s; [2, 1].sort((a, b) => { s = new Error().stack; return a - b; }); return s; },
++    arrayFrom: () => Array.from([1], () => new Error().stack)[0],
++    jsonParse: () => { let s; JSON.parse("[1]", (k, v) => { s = new Error().stack; return v; }); return s; },
++    jsonStringify: () => { let s; JSON.stringify({ toJSON() { s = new Error().stack; return 1; } }); return s; },
++    replace: () => { let s; "abc".replace("b", () => { s = new Error().stack; return ""; }); return s; },
++    mapForEach: () => { let s; new Map([[1, 1]]).forEach(() => { s = new Error().stack; }); return s; },
++    typed: () => { let s; new Uint8Array(1).forEach(() => { s = new Error().stack; }); return s; },
++    arrayLike: () => { let s; Array.prototype.forEach.call({ length: 1, 0: 1 }, () => { s = new Error().stack; }); return s; },
++    subclass: () => { class MyArr extends Array {} let s; MyArr.from([1]).forEach(() => { s = new Error().stack; }); return s; },
++    promise: () => { let s; new Promise(() => { s = new Error().stack; }); return s; },
++    call: () => { let s; (function f() { s = new Error().stack; }).call(null); return s; },
++    apply: () => { let s; (function f() { s = new Error().stack; }).apply(null, []); return s; },
++    reflectApply: () => { let s; Reflect.apply(function f() { s = new Error().stack; }, null, []); return s; },
++    reflectConstruct: () => { let s; Reflect.construct(function F() { s = new Error().stack; }, []); return s; },
++    bound: () => { let s; (function f() { s = new Error().stack; }).bind(null)(); return s; },
++    stringFn: () => { let s; String({ toString() { s = new Error().stack; return ""; } }); return s; },
++    getter: () => { let s; Object.defineProperty({}, "x", { get() { s = new Error().stack; return 1; } }); const o = Object.defineProperty({}, "x", { get() { s = new Error().stack; return 1; }, enumerable: true }); Object.assign({}, o); return s; },
++    objectKeysProxy: () => { let s; Object.keys(new Proxy({}, { ownKeys() { s = new Error().stack; return []; } })); return s; },
++    some: () => { let s; [1].some(function () { s = new Error().stack; }); return s; },
++    findOnString: () => { let s; Array.prototype.find.call("a", () => { s = new Error().stack; }); return s; },
++    staticThrow: () => { try { JSON.parse("{"); } catch (e) { return e.stack; } },
++    nullCall: () => { try { null.x; } catch (e) { return e.stack; } },
++    builtinThrow: () => { try { [].reduceRight(() => 0); } catch (e) { return e.stack; } },
++    newArray: () => { try { new Array(-1); } catch (e) { return e.stack; } },
++  };
++  for (const [name, run] of Object.entries(cases)) {
++    let stack;
++    try { stack = (function caller() { return run(); })(); } catch (e) { stack = "threw " + e; }
++    out.push(name + ": " + frames(String(stack)));
++  }
++  return out.join("\n");
++})());
++
++// CHECK: forEach: at anonymous | at Array.forEach (<anonymous>) | at forEach
++// CHECK-NEXT: map: at anonymous | at Array.map (<anonymous>) | at map
++// CHECK-NEXT: sort: at anonymous | at Array.sort (<anonymous>) | at sort
++// CHECK-NEXT: arrayFrom: at anonymous | at Array.from (<anonymous>) | at arrayFrom
++// CHECK-NEXT: jsonParse: at anonymous | at JSON.parse (<anonymous>) | at jsonParse
++// CHECK-NEXT: jsonStringify: at toJSON | at JSON.stringify (<anonymous>) | at jsonStringify
++// CHECK-NEXT: replace: at anonymous | at String.replace (<anonymous>) | at replace
++// CHECK-NEXT: mapForEach: at anonymous | at Map.forEach (<anonymous>) | at mapForEach
++// CHECK-NEXT: typed: at anonymous | at Uint8Array.forEach (<anonymous>) | at typed
++// CHECK-NEXT: arrayLike: at anonymous | at Object.forEach (<anonymous>) | at arrayLike
++// CHECK-NEXT: subclass: at anonymous | at MyArr.forEach (<anonymous>) | at subclass
++// CHECK-NEXT: promise: at anonymous | at new Promise (<anonymous>) | at promise
++// CHECK-NEXT: call: at f | at call
++// CHECK-NEXT: apply: at f | at apply
++// CHECK-NEXT: reflectApply: at f | at reflectApply
++// CHECK-NEXT: reflectConstruct: at new F | at reflectConstruct
++// CHECK-NEXT: bound: at f | at bound
++// CHECK-NEXT: stringFn: at toString | at String (<anonymous>) | at stringFn
++// CHECK-NEXT: getter: at get | at Object.assign (<anonymous>) | at getter
++// CHECK-NEXT: objectKeysProxy: at ownKeys | at Object.keys (<anonymous>) | at objectKeysProxy
++// CHECK-NEXT: some: at anonymous | at Array.some (<anonymous>) | at some
++// CHECK-NEXT: findOnString: at anonymous | at String.find (<anonymous>) | at findOnString
++// CHECK-NEXT: staticThrow: at JSON.parse (<anonymous>) | at staticThrow
++// CHECK-NEXT: nullCall: at nullCall
++// CHECK-NEXT: builtinThrow: at Array.reduceRight (<anonymous>) | at builtinThrow
++// CHECK-NEXT: newArray: at new Array (<anonymous>) | at newArray
+diff --git a/test/hermes/stacktrace.js b/test/hermes/stacktrace.js
+index e8e2aaed..53548355 100644
+--- a/test/hermes/stacktrace.js
++++ b/test/hermes/stacktrace.js
+@@ -69,7 +69,7 @@ runAndPrint(function() {
+ //CHECK-LABEL: Native Scenarios
+ //CHECK-NEXT: Error: 1
+ //CHECK-NEXT:     at thrower ({{.*}})
+-//CHECK-NEXT:     at forEach (native)
++//CHECK-NEXT:     at Array.forEach (<anonymous>)
+ //CHECK-NEXT:     at anonymous ({{.*}})
+ 
+ runAndPrint(function() {
+@@ -77,7 +77,7 @@ runAndPrint(function() {
+ })
+ //CHECK-LABEL: Error: matchme
+ //CHECK-NEXT:     at thrower ({{.*}})
+-//CHECK-NEXT:     at replace ({{.*}})
++//CHECK-NEXT:     at String.replace (<anonymous>)
+ //CHECK-NEXT:     at anonymous ({{.*}})
+ 
+ runAndPrint(function() {
+@@ -85,7 +85,7 @@ runAndPrint(function() {
+ })
+ //CHECK-LABEL: Error
+ //CHECK-NEXT:     at thrower ({{.*}})
+-//CHECK-NEXT:     at abs (native)
++//CHECK-NEXT:     at Math.abs (<anonymous>)
+ //CHECK-NEXT:     at anonymous ({{.*}})
+ 
+ 
+@@ -135,7 +135,7 @@ function cosFactory(name, errorText) {
+ runAndPrint(cosFactory(123, "CosTest1"));
+ //CHECK-LABEL: Error: CosTest1
+ //CHECK-NEXT:    at valueOf ({{.*}})
+-//CHECK-NEXT:    at anonymous (native)
++//CHECK-NEXT:    at anonymous (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+ //CHECK-NEXT:    at global ({{.*}})
+@@ -143,7 +143,7 @@ runAndPrint(cosFactory(123, "CosTest1"));
+ runAndPrint(cosFactory(null, "CosTest2"));
+ //CHECK-LABEL: Error: CosTest2
+ //CHECK-NEXT:    at valueOf ({{.*}})
+-//CHECK-NEXT:    at anonymous (native)
++//CHECK-NEXT:    at anonymous (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+ //CHECK-NEXT:    at global ({{.*}})
+@@ -151,7 +151,7 @@ runAndPrint(cosFactory(null, "CosTest2"));
+ runAndPrint(cosFactory('', "CosTest3"));
+ //CHECK-LABEL: Error: CosTest3
+ //CHECK-NEXT:    at valueOf ({{.*}})
+-//CHECK-NEXT:    at anonymous (native)
++//CHECK-NEXT:    at anonymous (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+ //CHECK-NEXT:    at global ({{.*}})
+@@ -159,7 +159,7 @@ runAndPrint(cosFactory('', "CosTest3"));
+ runAndPrint(cosFactory('totallycosine', "CosTest4"));
+ //CHECK-LABEL: Error: CosTest4
+ //CHECK-NEXT:    at valueOf ({{.*}})
+-//CHECK-NEXT:    at totallycosine (native)
++//CHECK-NEXT:    at totallycosine (<anonymous>)
+ //CHECK-NEXT:    at cosWrapper ({{.*}})
+ //CHECK-NEXT:    at runAndPrint ({{.*}})
+ //CHECK-NEXT:    at global ({{.*}})
+diff --git a/test/hermes/uncatchable-error-to-string.js b/test/hermes/uncatchable-error-to-string.js
+index 17aadfee..9aa7dba1 100644
+--- a/test/hermes/uncatchable-error-to-string.js
++++ b/test/hermes/uncatchable-error-to-string.js
+@@ -36,4 +36,4 @@ try {
+ 
+ // CHECK-NEXT: Caught
+ // CHECK-NEXT: Error: Quit
+-// CHECK-NEXT:     at quit (native)
++// CHECK-NEXT:     at TypeError.quit (<anonymous>)
+diff --git a/test/hermes/uncatchable-iterator-2.js b/test/hermes/uncatchable-iterator-2.js
+index 5207d8d4..c6c5c05e 100644
+--- a/test/hermes/uncatchable-iterator-2.js
++++ b/test/hermes/uncatchable-iterator-2.js
+@@ -47,4 +47,4 @@ try {
+ // CHECK-NEXT: 0
+ // CHECK-NEXT: Return called
+ // CHECK-NEXT: Error: Quit
+-// CHECK-NEXT:     at quit (native)
++// CHECK-NEXT:     at quit (<anonymous>)
+diff --git a/test/hermes/uncatchable-iterator.js b/test/hermes/uncatchable-iterator.js
+index 8d159232..cf1ffc79 100644
+--- a/test/hermes/uncatchable-iterator.js
++++ b/test/hermes/uncatchable-iterator.js
+@@ -43,4 +43,4 @@ try {
+ 
+ // CHECK-NEXT: 0
+ // CHECK-NEXT: Error: Quit
+-// CHECK-NEXT:     at quit (native)
++// CHECK-NEXT:     at quit (<anonymous>)
+diff --git a/test/repl/regress-colors.js b/test/repl/regress-colors.js
+index f3cfb2d6..c6440d83 100644
+--- a/test/repl/regress-colors.js
++++ b/test/repl/regress-colors.js
+@@ -11,5 +11,5 @@
+ throw new SyntaxError();
+ // CHECK: Uncaught SyntaxError
+ // CHECK-NEXT: at eval ({{.*}})
+-// CHECK-NEXT: at eval (native)
++// CHECK-NEXT: at eval (<anonymous>)
+ // CHECK-NEXT: at evaluateLine {{.*}}
+diff --git a/test/repl/regress-mismatched.js b/test/repl/regress-mismatched.js
+index 128b1173..12fcc4a4 100644
+--- a/test/repl/regress-mismatched.js
++++ b/test/repl/regress-mismatched.js
+@@ -10,5 +10,5 @@
+ 
+ new Set[1,2,3])
+ // CHECK: Uncaught SyntaxError: 1:15:';' expected
+-// CHECK-NEXT: at eval (native)
++// CHECK-NEXT: at eval (<anonymous>)
+ // CHECK-NEXT: at evaluateLine ({{.*}})
+diff --git a/test/shermes/error_stack.js b/test/shermes/error_stack.js
+index 0570dd0c..0e3afc0b 100644
+--- a/test/shermes/error_stack.js
++++ b/test/shermes/error_stack.js
+@@ -28,7 +28,7 @@ try {
+ // CHECK-NEXT:    at bar ({{.*}}error_stack.js{{.*}})
+ // CHECK-NEXT:    at foo ({{.*}}error_stack.js{{.*}})
+ // CHECK-NEXT:    at anonymous ({{.*}}error_stack.js{{.*}})
+-// CHECK-NEXT:    at findLast (native)
++// CHECK-NEXT:    at Array.findLast (<anonymous>)
+ // CHECK-NEXT:    at global ({{.*}}error_stack.js{{.*}})
+ }
+ 

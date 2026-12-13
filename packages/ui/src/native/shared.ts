@@ -11,7 +11,7 @@ export type Dismissal = {
   escapeKeydownBehavior?: Behavior | undefined;
 };
 
-export { nodeIdOf as nodeId } from "@sveltenative/core/internal/native";
+export { nodeIdOf as nodeId } from "@nativium/core/internal/native";
 
 function isCloseAllowed(behavior: Behavior | undefined): boolean {
   return (

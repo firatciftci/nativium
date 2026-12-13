@@ -1,0 +1,205 @@
+import type { Integration } from "@nativium/vite/integration";
+import type { Plugin } from "vite";
+import { svelteIntegration } from "@nativium/svelte/internal/vite";
+import { previewOrigin, restrict, scoped } from "@nativium/vite/integration";
+import { cpSync, existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { cwd } from "node:process";
+import { fileURLToPath } from "node:url";
+import { normalizePath } from "vite";
+import { templateOf } from "./template.ts";
+
+type KitConfig = {
+  appDir: string;
+  files: { src: string; appTemplate: string | null; routes: string };
+  paths: { base: string; assets: string };
+  version: { name: string; pollInterval: number };
+  outDir: string;
+};
+type Kit = { config: KitConfig | null };
+
+const ENTRY = "virtual:nativium/kit-entry";
+const KIT_GLOBAL = /\bglobalThis\.__sveltekit_\w+/g;
+const RESOLVED_ENTRY = `\0${ENTRY}`;
+const EXT = path.extname(import.meta.filename);
+const START = normalizePath(
+  fileURLToPath(new URL(`start${EXT}`, import.meta.url)),
+);
+const CLIENT = "src/runtime/client/client.js";
+const VERSION_RELOAD = "if (await updated.check()) {";
+const SETUP = "vite-plugin-sveltekit-setup";
+const SVELTE_PLUGIN = /^vite-plugin-svelte(?:$|[:-])/;
+const GUARDS = new Set([
+  "vite-plugin-sveltekit-guard",
+  "vite-plugin-sveltekit-remote-guard",
+]);
+
+function configOf(kit: Kit): KitConfig {
+  if (kit.config == null)
+    throw new Error("the SvelteKit plugin hasn't been paired yet");
+  return kit.config;
+}
+
+function lazy(modules: Record<string, string>): string {
+  return Object.entries(modules)
+    .map(([name, file]) => `${name}: () => import(${JSON.stringify(file)})`)
+    .join(", ");
+}
+
+function entryPlugin(kit: Kit): Plugin {
+  let root = "";
+  let client = "";
+  let generated = "";
+  let prerendered = "";
+  let appTemplate = "";
+  let isBuild = false;
+  return {
+    name: "nativium:kit-entry",
+    configResolved(resolved) {
+      const config = configOf(kit);
+      isBuild = resolved.command === "build";
+      root = normalizePath(
+        path.dirname(
+          createRequire(path.join(resolved.root, "package.json")).resolve(
+            "@sveltejs/kit/package.json",
+          ),
+        ),
+      );
+      client = path.posix.join(root, CLIENT);
+      const outDir = path.resolve(resolved.root, config.outDir);
+      generated = normalizePath(path.join(outDir, "generated"));
+      prerendered = path.join(outDir, "output", "prerendered", "dependencies");
+      appTemplate = path.resolve(
+        resolved.root,
+        config.files.appTemplate ?? path.join(config.files.src, "app.html"),
+      );
+    },
+    resolveId(id) {
+      return id === ENTRY ? RESOLVED_ENTRY : null;
+    },
+    writeBundle({ dir }) {
+      if (dir != null && existsSync(prerendered))
+        cpSync(prerendered, dir, { recursive: true });
+    },
+    transform(code, id) {
+      if (id.split("?", 1)[0] === client) {
+        const count = code.split(VERSION_RELOAD).length - 1;
+        if (count === 0) {
+          this.warn(
+            "this SvelteKit version reloads the page on version skew in a way Nativium doesn't recognize, so if the server has moved on, the app may reload in a loop",
+          );
+          return null;
+        }
+        return {
+          code: code.replaceAll(
+            VERSION_RELOAD,
+            "if ((await updated.check(), false)) {",
+          ),
+          map: null,
+        };
+      }
+      if (
+        !id.startsWith(generated) ||
+        !code.includes("globalThis.__sveltekit_")
+      )
+        return null;
+      return {
+        code: code.replaceAll(KIT_GLOBAL, "globalThis.__nativium_kit"),
+        map: null,
+      };
+    },
+    load(id) {
+      if (id !== RESOLVED_ENTRY) return null;
+      this.addWatchFile(appTemplate);
+      const app = isBuild
+        ? path.posix.join(generated, "build", "client-optimized", "app.js")
+        : path.posix.join(generated, "dev", "client", "app.js");
+      const config = configOf(kit);
+      const payload = {
+        base: config.paths.base,
+        assets: config.paths.assets,
+        version: config.version.name,
+        appDir: config.appDir,
+        template: templateOf(readFileSync(appTemplate, "utf8")),
+      };
+      return [
+        ...(isBuild ? [] : ['import "/@vite/client";']),
+        `import { init, start } from ${JSON.stringify(path.posix.join(root, "src/runtime/client/entry.js"))};`,
+        `import { startKit } from ${JSON.stringify(START)};`,
+        `void startKit({ init, start, ${lazy({ app, client, state: path.posix.join(root, "src/runtime/app/state/client.svelte.js"), forms: path.posix.join(root, "src/runtime/app/forms/shared.js") })} }, ${JSON.stringify(payload)});`,
+      ].join("\n");
+    },
+  };
+}
+
+function settings(kit: Kit): Plugin {
+  return {
+    name: "nativium:kit",
+    enforce: "pre",
+    config(user, { mode }) {
+      if (mode === "test") return null;
+      const config = configOf(kit);
+      const routes = normalizePath(
+        path.relative(user.root ?? cwd(), config.files.routes),
+      );
+      return {
+        builder: { buildApp: async () => {} },
+        environments: {
+          native: {
+            optimizeDeps: {
+              entries: [
+                `${routes}/**/+*.{svelte,js,ts}`,
+                `!${routes}/**/+*server.*`,
+              ],
+              exclude: ["@sveltejs/kit"],
+            },
+            define: {
+              __SVELTEKIT_PAYLOAD__: "globalThis.__nativium_kit",
+              __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "true",
+              __SVELTEKIT_APP_VERSION_FILE__: JSON.stringify(
+                `${config.appDir}/version.json`,
+              ),
+              __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: String(
+                config.version.pollInterval,
+              ),
+              __SVELTEKIT_HAS_SERVER_LOAD__: "true",
+              __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
+              __SVELTEKIT_HAS_REROUTE__: "true",
+            },
+            build: { rolldownOptions: { input: ENTRY } },
+          },
+        },
+      };
+    },
+  };
+}
+
+export function integration(): Array<Integration> {
+  const kit: Kit = { config: null };
+  return [
+    svelteIntegration(),
+    {
+      name: "@nativium/sveltekit",
+      framework: "SvelteKit",
+      plugin: 'sveltekit() from "@sveltejs/kit/vite"',
+      pairs: SETUP,
+      plugins: [settings(kit), ...scoped([entryPlugin(kit)], "native")],
+      prerender: previewOrigin,
+      pair(group) {
+        for (const plugin of group)
+          if (plugin.name === SETUP)
+            kit.config =
+              (plugin as { api?: { options?: KitConfig } }).api?.options ??
+              null;
+        restrict(
+          group.filter(
+            (plugin) =>
+              !GUARDS.has(plugin.name) && !SVELTE_PLUGIN.test(plugin.name),
+          ),
+          "web",
+        );
+      },
+    },
+  ];
+}

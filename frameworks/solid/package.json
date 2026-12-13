@@ -1,0 +1,19 @@
+{
+  "name": "framework-solid",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "@solidjs/web": "^2.0.5",
+    "solid-js": "^2.0.5"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*",
+    "@solidjs/vite-plugin": "^3.0.1",
+    "nativium": "workspace:*"
+  }
+}

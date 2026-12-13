@@ -1,17 +1,24 @@
-import type { SNDocument, SNElement } from "#renderer";
+import type { SNDocument, SNElement, SNNode } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
-import { mountView } from "#native/view.svelte";
+import { nativeHost } from "#connection";
+import { mountView } from "#native/view";
 import {
+  descendants,
   document,
+  SNElement as ElementClass,
   frameHooks,
   hostFocused,
   interfaces,
   onFlush,
+  ownerOf,
   slots,
   tokenList,
+  trustedAttribute,
   watchElements,
+  writeAttribute,
 } from "#renderer";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
+import { isAllowedURL } from "#web/csp";
 import {
   dispatch,
   DOMException,
@@ -23,10 +30,12 @@ import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
 import { open as openMessage } from "#web/messaging";
 import type { DOMTokenList } from "./token-list.ts";
+import { elementPolicies } from "./csp.ts";
 import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
-import { incumbentGlobal } from "./realms.ts";
+import { treeHooks } from "./lists.ts";
+import { incumbentWindow } from "./realms.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -51,6 +60,8 @@ type Shell =
 const frames = new WeakMap<SNElement, Frame>();
 const elements = watchElements("iframe");
 const installed = { isDone: false };
+const childOrder = new Map<SNDocument, Array<SNElement>>();
+const indexed = new WeakMap<object, number>();
 
 function appOrigin(): string {
   try {
@@ -104,7 +115,7 @@ export const postMessage = Object.defineProperties(
       transferOf(options, transfer),
       POST_PREFIX,
     );
-    const source = incumbentGlobal();
+    const source = incumbentWindow();
     setTimeout(() => {
       const origin = appOrigin();
       if (targetOrigin !== "*" && targetOrigin !== origin) return;
@@ -125,25 +136,47 @@ export const postMessage = Object.defineProperties(
   { length: { value: 1 }, name: { value: "postMessage" } },
 );
 
-function isLocal(attributes: Map<string, string>): boolean {
-  if (attributes.has("srcdoc")) return true;
-  const src = attributes.get("src");
-  if (src == null) return false;
-  try {
-    return new URL(src).origin === appOrigin();
-  } catch {
-    return false;
+const frameChecks = new WeakMap<
+  SNElement,
+  { src: string; isAllowed: boolean }
+>();
+
+function frameSource(element: SNElement): string {
+  const { src } = element;
+  if (src === "" || src.startsWith("about:")) return src;
+  let check = frameChecks.get(element);
+  if (check?.src !== src) {
+    check = {
+      src,
+      isAllowed: isAllowedURL(elementPolicies(element), "frame-src", src),
+    };
+    frameChecks.set(element, check);
   }
+  return check.isAllowed ? src : "about:blank";
 }
 
-function attributesOf(element: SNElement): Array<[string, string]> {
+function attributesOf(
+  element: SNElement,
+  remote: string | null,
+): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const name of FORWARDED) {
+    if (remote != null && name === "src") {
+      out.push([name, remote]);
+      continue;
+    }
     const value = element.getAttribute(name);
-    if (value == null) continue;
-    out.push([name, name === "src" ? element.src : value]);
+    if (value == null || (remote != null && name === "srcdoc")) continue;
+    out.push([name, name === "src" ? frameSource(element) : value]);
   }
   return out;
+}
+
+function sourceKey(element: SNElement): string {
+  return JSON.stringify([
+    element.getAttribute("src"),
+    element.getAttribute("srcdoc"),
+  ]);
 }
 
 class Frame {
@@ -155,6 +188,7 @@ class Frame {
   private isReady = false;
   private isNear = false;
   private local: FrameContext | null = null;
+  private remote: { url: string; key: string } | null = null;
   readonly element: SNElement;
   readonly window: object;
 
@@ -246,13 +280,13 @@ class Frame {
       );
     if (this.view == null) return;
     this.run(
-      `__sveltenative.post(${JSON.stringify(encode(deserialize(cloned.bytes)))}, ${JSON.stringify(targetOrigin)})`,
+      `__nativium.post(${JSON.stringify(encode(deserialize(cloned.bytes)))}, ${JSON.stringify(targetOrigin)})`,
     );
   }
 
   private navigate(url: string): void {
     const next = new URL(url, document.URL).href;
-    this.run(`__sveltenative.navigate(${JSON.stringify(next)})`);
+    this.run(`__nativium.navigate(${JSON.stringify(next)})`);
   }
 
   private run(script: string): void {
@@ -284,16 +318,12 @@ class Frame {
   }
 
   private create(): void {
-    const attributes = attributesOf(this.element);
+    const attributes = attributesOf(this.element, this.remote?.url ?? null);
     this.sent = new Map(attributes);
     this.key = crypto.randomUUID();
     this.isReady = false;
     this.queue = [];
-    const page = [
-      document.URL,
-      shell(attributes, this.key, appOrigin()),
-      isLocal(this.sent) ? "local" : "",
-    ];
+    const page = [document.URL, shell(attributes, this.key, appOrigin())];
     this.view = mountView(FrameView, this.element, {
       page,
       onopen: ({ url }) => {
@@ -350,12 +380,12 @@ class Frame {
   async read(): Promise<unknown> {
     const { view } = this;
     if (view == null || !this.isReady) return null;
-    const text = await view.methods.evaluate("__sveltenative.read()");
+    const text = await view.methods.evaluate("__nativium.read()");
     return text === "" ? null : (JSON.parse(text) as unknown);
   }
 
   get contentWindow(): object {
-    return this.local?.window?.global ?? this.window;
+    return this.local?.view ?? this.window;
   }
 
   get contentDocument(): SNDocument | null {
@@ -363,21 +393,26 @@ class Frame {
   }
 
   openLocal(): void {
-    if (this.local != null) return;
+    if (this.local != null || this.remote != null) return;
     this.destroy();
-    this.local = new FrameContext(this.element);
+    this.local = new FrameContext(this.element, (url) => {
+      this.remote = { url, key: sourceKey(this.element) };
+      this.sync();
+    });
     this.local.start();
   }
 
   sync(): void {
     const { element } = this;
-    if (element.isConnected && isLocalFrame(element)) {
+    if (this.remote != null && this.remote.key !== sourceKey(element))
+      this.remote = null;
+    if (element.isConnected && this.remote == null && isLocalFrame(element)) {
       if (this.local == null) this.openLocal();
       else this.local.sync();
       return;
     }
     this.closeLocal();
-    if (!element.isConnected || !FrameView.attach.supported) {
+    if (!element.isConnected || !FrameView.supported) {
       this.destroy();
       return;
     }
@@ -389,17 +424,12 @@ class Frame {
       this.create();
       return;
     }
-    const next = new Map(attributesOf(element));
-    if (isLocal(next) !== isLocal(this.sent)) {
-      this.view.close();
-      this.create();
-      return;
-    }
+    const next = new Map(attributesOf(element, this.remote?.url ?? null));
     for (const name of FORWARDED) {
       const value = next.get(name);
       if (value === this.sent.get(name)) continue;
       this.run(
-        `__sveltenative.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
+        `__nativium.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
       );
     }
     this.sent = next;
@@ -428,14 +458,120 @@ export function loadedFrame(element: SNElement): Frame | null {
   return slots(element).tag === "iframe" ? (frames.get(element) ?? null) : null;
 }
 
+export function childFrames(owner: SNDocument): Array<SNElement> {
+  return childOrder.get(owner) ?? [];
+}
+
+function* framesIn(node: SNNode): Generator<SNElement> {
+  if (elements.size === 0 || !(node instanceof ElementClass)) return;
+  if (slots(node).tag === "iframe") yield node;
+  for (const element of descendants(node))
+    if (slots(element).tag === "iframe") yield element;
+}
+
+function inDocumentTree(element: SNElement): SNDocument | null {
+  const owner = ownerOf(element);
+  return element.getRootNode() === owner ? owner : null;
+}
+
+function attached(node: SNNode): void {
+  for (const element of framesIn(node)) {
+    const owner = inDocumentTree(element);
+    if (owner == null) continue;
+    const order = childOrder.get(owner) ?? [];
+    childOrder.set(owner, order);
+    if (!order.includes(element)) order.push(element);
+  }
+}
+
+function detaching(node: SNNode): void {
+  const owners = new Set<SNDocument>();
+  for (const element of framesIn(node)) {
+    const owner = ownerOf(element);
+    const order = childOrder.get(owner);
+    if (!order?.includes(element)) continue;
+    order.splice(order.indexOf(element), 1);
+    if (order.length === 0) childOrder.delete(owner);
+    owners.add(owner);
+  }
+  for (const owner of owners) syncIndices(owner);
+}
+
+function indexFailure(
+  operation: "defineProperty" | "set" | "deleteProperty",
+  index: number,
+): TypeError {
+  if (operation === "deleteProperty")
+    return new TypeError(
+      `Failed to delete an indexed property [${index}] from 'Window': Index property deleter is not supported.`,
+    );
+  return new TypeError(
+    `Failed to set an indexed property [${index}] on 'Window': ${operation === "set" ? "Indexed" : "Index"} property setter is not supported.`,
+  );
+}
+
+function ownIndices(global: object): void {
+  const native = nativeHost();
+  if (native?.setGlobalIndexHandler == null || indexed.has(global)) return;
+  native.setGlobalIndexHandler(global, (operation, index, shouldThrow) => {
+    if (operation === "deleteProperty" && index >= (indexed.get(global) ?? 0))
+      return true;
+    if (shouldThrow) throw indexFailure(operation, index);
+    return operation !== "deleteProperty";
+  });
+}
+
+function putIndex(global: object, index: number, value: unknown): void {
+  const native = nativeHost();
+  if (native?.setGlobalIndex != null) {
+    native.setGlobalIndex(global, index, value);
+    return;
+  }
+  if (value === undefined) {
+    Reflect.deleteProperty(global, String(index));
+    return;
+  }
+  Object.defineProperty(global, String(index), {
+    value,
+    writable: false,
+    enumerable: true,
+    configurable: true,
+  });
+}
+
+function syncIndices(owner: SNDocument): void {
+  const global: unknown =
+    owner === document ? globalThis : Reflect.get(owner, "defaultView");
+  if (typeof global !== "object" || global == null) return;
+  ownIndices(global);
+  const order = childFrames(owner);
+  const previous = indexed.get(global) ?? 0;
+  indexed.set(global, order.length);
+  for (const [index, element] of order.entries())
+    putIndex(global, index, frameOf(element).contentWindow);
+  const stale = Array.from(
+    { length: Math.max(previous - order.length, 0) },
+    (_, offset) => order.length + offset,
+  );
+  for (const index of stale) putIndex(global, index, undefined);
+}
+
+function syncAllIndices(): void {
+  syncIndices(document);
+  for (const owner of childOrder.keys())
+    if (owner !== document) syncIndices(owner);
+}
+
 function syncFrames(): void {
   for (const element of elements) frameOf(element).sync();
+  syncAllIndices();
 }
 
 function openLocalFrames(): void {
   for (const element of elements)
     if (element.isConnected && isLocalFrame(element))
       frameOf(element).openLocal();
+  syncAllIndices();
 }
 
 function reflectString(attribute: string): PropertyDescriptor {
@@ -455,7 +591,24 @@ export function installFrames(): void {
   installed.isDone = true;
   const tokens = new WeakMap<SNElement, DOMTokenList>();
   interfaces.define({
-    srcdoc: reflectString("srcdoc"),
+    srcdoc: {
+      configurable: true,
+      get(this: SNElement) {
+        return this.getAttribute("srcdoc") ?? "";
+      },
+      set(this: SNElement, value: unknown) {
+        writeAttribute(
+          this,
+          "srcdoc",
+          trustedAttribute(
+            this,
+            "srcdoc",
+            value,
+            "Failed to set the 'srcdoc' property on 'HTMLIFrameElement': ",
+          ),
+        );
+      },
+    },
     allow: reflectString("allow"),
     allowFullscreen: {
       configurable: true,
@@ -492,5 +645,11 @@ export function installFrames(): void {
     },
   });
   frameHooks.inserted = openLocalFrames;
+  frameHooks.removed = (node) => {
+    for (const element of framesIn(node))
+      if (!element.isConnected) frames.get(element)?.sync();
+  };
+  treeHooks.attached.push(attached);
+  treeHooks.detaching.push(detaching);
   onFlush(syncFrames);
 }

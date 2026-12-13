@@ -22,13 +22,15 @@ import {
   parseEcPkcs8,
   parseEcSpki,
   parseOkpPkcs8,
-  parseOkpSpki,
   parsePkcs8,
   parseRsaPrivate,
   parseRsaPublic,
+  parseSeedPkcs8,
+  parseSizedSpki,
   parseSpki,
   rsaPkcs8,
   rsaSpki,
+  seedPkcs8,
   toBigInt,
 } from "./der.ts";
 import {
@@ -52,6 +54,10 @@ export const DERIVE_KEY = 16;
 export const DERIVE_BITS = 32;
 export const WRAP_KEY = 64;
 export const UNWRAP_KEY = 128;
+export const ENCAPSULATE_KEY = 256;
+export const ENCAPSULATE_BITS = 512;
+export const DECAPSULATE_KEY = 1024;
+export const DECAPSULATE_BITS = 2048;
 
 type KeyType = "secret" | "public" | "private";
 
@@ -70,6 +76,7 @@ export type KeyData = {
   algorithm: KeyAlgorithm;
   usages: number;
   handle: KeyHandle;
+  spki?: Uint8Array | undefined;
 };
 
 export type Pair = { privateKey: KeyData; publicKey: KeyData };
@@ -85,6 +92,7 @@ export type Params = KeyAlgorithm & {
   salt?: Uint8Array | undefined;
   info?: Uint8Array | undefined;
   iterations?: number | undefined;
+  context?: Uint8Array | undefined;
 };
 
 export type Format =
@@ -140,6 +148,17 @@ export type Family = {
     mode: number,
   ) => Derived;
   keyLength?: (params: Params) => number | null;
+  publicUsages?: number;
+  publicOf?: (key: KeyData) => KeyHandle;
+  encapsulate?: (
+    key: KeyData,
+    mode: number,
+  ) => [ciphertext: ArrayBuffer, shared: ArrayBuffer | KeyHandle];
+  decapsulate?: (
+    key: KeyData,
+    ciphertext: Uint8Array,
+    mode: number,
+  ) => ArrayBuffer | KeyHandle;
 };
 
 const state: { backend: SubtleBackend | null } = { backend: null };
@@ -442,7 +461,7 @@ function ctr(params: Params, key: KeyData, data: Uint8Array): Uint8Array {
   );
 }
 
-const TAG_LENGTHS = new Set([32, 64, 96, 104, 112, 120, 128]);
+export const TAG_LENGTHS = new Set([32, 64, 96, 104, 112, 120, 128]);
 
 function tagBytes(params: Params): number {
   const tag = params.tagLength ?? 128;
@@ -706,6 +725,10 @@ function exponentOf(bytes: Uint8Array): number | null {
   return value;
 }
 
+function spkiOf(key: KeyData): KeyHandle {
+  return importBytes(key.spki ?? unexpected(), true);
+}
+
 function rsaFromKey(key: KeyData): Rsa {
   const info =
     key.type === "private"
@@ -741,9 +764,12 @@ function rsa(
       type === "private" ? rsaPkcs8(value) : rsaSpki(value),
       isExtractable,
     ),
+    spki: type === "private" ? rsaSpki({ n: value.n, e: value.e }) : undefined,
   });
   return {
     ...operations,
+    publicUsages: publicAllowed,
+    publicOf: spkiOf,
     generate(params, isExtractable, usages) {
       const [publicUsages, privateUsages] = splitUsages(
         publicAllowed,
@@ -778,6 +804,7 @@ function rsa(
           algorithm,
           usages: privateUsages,
           handle: privateHandle,
+          spki: spkiBytes,
         },
         publicKey: {
           type: "public",
@@ -943,12 +970,14 @@ function ec(
     curve: Curve,
     isExtractable: boolean,
     usages: number,
+    spki?: Uint8Array,
   ): KeyData => ({
     type,
     isExtractable,
     algorithm: { name, namedCurve: curve.name },
     usages,
     handle: importBytes(bytes, isExtractable),
+    spki,
   });
   const importJwk = (
     jwk: Jwk,
@@ -980,10 +1009,13 @@ function ec(
     if (expected?.x !== point.x || expected.y !== point.y)
       dataError("The imported EC key is invalid");
     const bytes = ecPkcs8({ curve, d, point });
-    return create("private", bytes, curve, isExtractable, usages);
+    const spki = ecSpki({ curve, point });
+    return create("private", bytes, curve, isExtractable, usages, spki);
   };
   return {
     ...operations,
+    publicUsages: publicAllowed,
+    publicOf: spkiOf,
     generate(params, isExtractable, usages) {
       const [publicUsages, privateUsages] = splitUsages(
         publicAllowed,
@@ -1011,6 +1043,7 @@ function ec(
           algorithm,
           usages: privateUsages,
           handle: privateHandle,
+          spki: bytesOf("export", publicHandle),
         },
         publicKey: {
           type: "public",
@@ -1035,7 +1068,15 @@ function ec(
         if (info?.oid !== OID.ec) dataError();
         const value = parseEcPkcs8(info) ?? dataError();
         if (value.curve !== curve) differentCurve();
-        return create("private", ecPkcs8(value), curve, isExtractable, usages);
+        const spki = ecSpki({ curve, point: value.point });
+        return create(
+          "private",
+          ecPkcs8(value),
+          curve,
+          isExtractable,
+          usages,
+          spki,
+        );
       }
       if (format === "spki") {
         checkUsages(publicAllowed, usages);
@@ -1173,6 +1214,8 @@ function okp(
   };
   return {
     ...operations,
+    publicUsages: publicAllowed,
+    publicOf: (key) => importBytes(bytesOf(publicOp, key.handle), true),
     generate(_params, isExtractable, usages) {
       const [publicUsages, privateUsages] = splitUsages(
         publicAllowed,
@@ -1219,7 +1262,7 @@ function okp(
         checkUsages(publicAllowed, usages);
         const info = parseSpki(bytesFrom(data));
         if (info?.oid !== oid) dataError();
-        const bytes = parseOkpSpki(info) ?? dataError();
+        const bytes = parseSizedSpki(info, 32) ?? dataError();
         return create(
           "public",
           importBytes(bytes, isExtractable),
@@ -1305,6 +1348,303 @@ const x25519 = okp(
   },
 );
 
+type Lattice = {
+  name: string;
+  oid: string;
+  level: number;
+  seedSize: number;
+  publicSize: number;
+  prefix: string;
+  publicAllowed: number;
+  privateAllowed: number;
+};
+
+function lattice(
+  spec: Lattice,
+  operations: Pick<
+    Family,
+    "sign" | "verify" | "encapsulate" | "decapsulate"
+  > & { check?: (bytes: Uint8Array) => boolean },
+): Family {
+  const { name, oid, level, seedSize, publicSize, prefix } = spec;
+  const { publicAllowed, privateAllowed } = spec;
+  const { check = () => true, ...family } = operations;
+  const create = (
+    type: KeyType,
+    handle: KeyHandle,
+    isExtractable: boolean,
+    usages: number,
+  ): KeyData => ({ type, isExtractable, algorithm: { name }, usages, handle });
+  const publicBytes = (handle: KeyHandle): Uint8Array =>
+    bytesOf(`${prefix}-public`, level, handle);
+  const importPublic = (
+    bytes: Uint8Array,
+    isExtractable: boolean,
+    usages: number,
+  ): KeyData => {
+    checkUsages(publicAllowed, usages);
+    if (bytes.length !== publicSize || !check(bytes)) dataError();
+    return create(
+      "public",
+      importBytes(bytes, isExtractable),
+      isExtractable,
+      usages,
+    );
+  };
+  const importSeed = (
+    seed: Uint8Array,
+    isExtractable: boolean,
+    usages: number,
+  ): KeyData => {
+    checkUsages(privateAllowed, usages);
+    if (seed.length !== seedSize) dataError();
+    return create(
+      "private",
+      importBytes(seed, isExtractable),
+      isExtractable,
+      usages,
+    );
+  };
+  return {
+    ...family,
+    publicUsages: publicAllowed,
+    publicOf: (key) => importBytes(publicBytes(key.handle), true),
+    generate(_params, isExtractable, usages) {
+      const [publicUsages, privateUsages] = splitUsages(
+        publicAllowed,
+        privateAllowed,
+        usages,
+      );
+      const privateHandle = handleOf(
+        "random",
+        [seedSize],
+        modeOf(isExtractable),
+      );
+      return {
+        privateKey: create(
+          "private",
+          privateHandle,
+          isExtractable,
+          privateUsages,
+        ),
+        publicKey: create(
+          "public",
+          importBytes(publicBytes(privateHandle), true),
+          true,
+          publicUsages,
+        ),
+      };
+    },
+    import(format, data, _params, isExtractable, usages) {
+      if (format === "raw-public")
+        return importPublic(bytesFrom(data), isExtractable, usages);
+      if (format === "raw-seed")
+        return importSeed(bytesFrom(data), isExtractable, usages);
+      if (format === "spki") {
+        checkUsages(publicAllowed, usages);
+        const info = parseSpki(bytesFrom(data));
+        if (info?.oid !== oid) dataError();
+        const bytes = parseSizedSpki(info, publicSize) ?? dataError();
+        return importPublic(bytes, isExtractable, usages);
+      }
+      if (format === "pkcs8") {
+        checkUsages(privateAllowed, usages);
+        const info = parsePkcs8(bytesFrom(data));
+        if (info?.oid !== oid) dataError();
+        const seed = parseSeedPkcs8(info, seedSize) ?? dataError();
+        return importSeed(seed, isExtractable, usages);
+      }
+      if (format !== "jwk") unsupportedImport();
+      const jwk = jwkFrom(data);
+      readJwk(jwk, isExtractable, usages, "AKP", name);
+      const pub = getSized(jwk, "pub", publicSize);
+      if (!hasMember(jwk, "priv"))
+        return importPublic(pub, isExtractable, usages);
+      const key = importSeed(
+        getSized(jwk, "priv", seedSize),
+        isExtractable,
+        usages,
+      );
+      if (!isEqual(publicBytes(key.handle), pub)) dataError();
+      return key;
+    },
+    export(format, key) {
+      if (format === "raw-public" || format === "spki") {
+        expectType(key, "public");
+        const bytes = exportBytes(key);
+        return format === "spki" ? okpSpki(oid, bytes) : bytes;
+      }
+      if (format === "raw-seed" || format === "pkcs8") {
+        expectType(key, "private");
+        const seed = exportBytes(key);
+        return format === "pkcs8" ? seedPkcs8(oid, seed) : seed;
+      }
+      if (format !== "jwk") unsupportedExport();
+      const members: Record<string, Uint8Array> = {};
+      if (key.type === "private") {
+        members.priv = exportBytes(key);
+        members.pub = publicBytes(key.handle);
+      } else members.pub = exportBytes(key);
+      return writeJwk(name, key.isExtractable, key.usages, "AKP", members);
+    },
+  };
+}
+
+function mlKem(level: number, publicSize: number): Family {
+  const name = `ML-KEM-${level}`;
+  return lattice(
+    {
+      name,
+      oid: level === 768 ? OID.mlKem768 : OID.mlKem1024,
+      level,
+      seedSize: 64,
+      publicSize,
+      prefix: "ml-kem",
+      publicAllowed: ENCAPSULATE_KEY | ENCAPSULATE_BITS,
+      privateAllowed: DECAPSULATE_KEY | DECAPSULATE_BITS,
+    },
+    {
+      check(bytes) {
+        try {
+          call("ml-kem-encapsulate", [level, bytes]);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      encapsulate(key, mode) {
+        const [ciphertext, shared] = call(
+          "ml-kem-encapsulate",
+          [level, key.handle],
+          [0, mode],
+        );
+        if (shared == null || !isArrayBuffer(ciphertext)) unexpected();
+        return [ciphertext, shared];
+      },
+      decapsulate(key, ciphertext, mode) {
+        if (ciphertext.length !== (level === 768 ? 1088 : 1568)) dataError();
+        return derived(
+          "ml-kem-decapsulate",
+          [level, key.handle, ciphertext],
+          mode,
+          32,
+        ).value;
+      },
+    },
+  );
+}
+
+function contextOf(params: Params): Uint8Array {
+  const context = params.context ?? new Uint8Array(0);
+  if (context.length > 255) operationError();
+  return context;
+}
+
+function mlDsa(level: number, publicSize: number): Family {
+  const name = `ML-DSA-${level}`;
+  return lattice(
+    {
+      name,
+      oid: { 44: OID.mlDsa44, 65: OID.mlDsa65 }[level] ?? OID.mlDsa87,
+      level,
+      seedSize: 32,
+      publicSize,
+      prefix: "ml-dsa",
+      publicAllowed: VERIFY,
+      privateAllowed: SIGN,
+    },
+    {
+      sign(params, key, data) {
+        expectType(key, "private");
+        return bytesOf(
+          "ml-dsa-sign",
+          level,
+          key.handle,
+          data,
+          contextOf(params),
+        );
+      },
+      verify(params, key, signature, data) {
+        expectType(key, "public");
+        const context = contextOf(params);
+        return isTrue(
+          "ml-dsa-verify",
+          level,
+          key.handle,
+          data,
+          context,
+          signature,
+        );
+      },
+    },
+  );
+}
+
+function chachaCrypt(op: string) {
+  return (params: Params, key: KeyData, data: Uint8Array): Uint8Array => {
+    const iv = params.iv ?? unexpected();
+    if (iv.length !== 12)
+      operationError('The "iv" has an unexpected length -- must be 16 bytes');
+    if ((params.tagLength ?? 128) !== 128)
+      operationError("The tag length is invalid: Must be 128 bits");
+    if (op.endsWith("decrypt") && data.length < 16)
+      operationError("The provided data is too small");
+    const ad = params.additionalData ?? new Uint8Array(0);
+    return bytesOf(op, key.handle, iv, ad, data);
+  };
+}
+
+const CHACHA = "ChaCha20-Poly1305";
+
+const importChacha: Family["importSecret"] = (
+  _params,
+  size,
+  make,
+  isExtractable,
+  usages,
+) => {
+  checkUsages(CIPHER, usages);
+  if (size !== 32) dataError(`${CHACHA} key data must be 256 bits`);
+  return secret({ name: CHACHA }, isExtractable, usages, make(256));
+};
+
+const chacha20Poly1305: Family = {
+  encrypt: chachaCrypt("chacha20-poly1305-encrypt"),
+  decrypt: chachaCrypt("chacha20-poly1305-decrypt"),
+  generate(_params, isExtractable, usages) {
+    checkUsages(CIPHER, usages);
+    const handle = handleOf("random", [32], modeOf(isExtractable));
+    return secret({ name: CHACHA }, isExtractable, usages, handle);
+  },
+  importSecret: importChacha,
+  import(format, data, params, isExtractable, usages) {
+    const isJwk = format === "jwk";
+    if (format !== "raw-secret" && !isJwk) unsupportedImport();
+    let bytes: Uint8Array;
+    if (isJwk) {
+      checkUsages(CIPHER, usages);
+      const jwk = jwkFrom(data);
+      readJwk(jwk, isExtractable, usages, "oct", "C20P");
+      bytes = getBytes(jwk, "k");
+    } else bytes = bytesFrom(data);
+    return importChacha(
+      params,
+      bytes.length,
+      () => importBytes(bytes, isExtractable),
+      isExtractable,
+      usages,
+    );
+  },
+  export(format, key) {
+    if (format === "raw-secret") return exportBytes(key);
+    if (format !== "jwk") unsupportedExport();
+    return writeJwk("C20P", key.isExtractable, key.usages, "oct", {
+      k: exportBytes(key),
+    });
+  },
+  keyLength: () => 256,
+};
+
 export const FAMILIES: Record<string, Family> = {
   "AES-CBC": aes("CBC", CIPHER, {
     encrypt: cbc("aes-cbc-encrypt"),
@@ -1326,4 +1666,10 @@ export const FAMILIES: Record<string, Family> = {
   ECDH: ecdh,
   Ed25519: ed25519,
   X25519: x25519,
+  "ML-KEM-768": mlKem(768, 1184),
+  "ML-KEM-1024": mlKem(1024, 1568),
+  "ML-DSA-44": mlDsa(44, 1312),
+  "ML-DSA-65": mlDsa(65, 1952),
+  "ML-DSA-87": mlDsa(87, 2592),
+  [CHACHA]: chacha20Poly1305,
 };

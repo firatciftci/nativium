@@ -1,5 +1,5 @@
 import type { Event, Int } from "#native/types";
-import { defineView } from "#native/view.svelte";
+import { defineView } from "#native/view";
 
 export interface MediaMetadata {
   duration: number;

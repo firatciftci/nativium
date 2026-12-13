@@ -1,6 +1,6 @@
 import "#window";
 import type { AddressInfo } from "node:net";
-import { installWindow, render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { afterAll, expect, it, vi } from "vitest";

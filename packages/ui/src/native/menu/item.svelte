@@ -82,8 +82,8 @@
       radio: "menuitemradio",
       "sub-trigger": "menuitem",
     }[kind],
-    "data-sveltenative-menu": kind,
-    "data-sveltenative-title": textValue,
+    "data-nativium-menu": kind,
+    "data-nativium-title": textValue,
     "data-disabled": disabled ? "" : undefined,
     "aria-disabled": disabled ? "true" : undefined,
     onclick: () => {

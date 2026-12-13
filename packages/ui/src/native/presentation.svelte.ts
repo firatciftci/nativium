@@ -1,5 +1,5 @@
-import type { NativeDetail } from "@sveltenative/core/internal/native";
-import { NativeView } from "@sveltenative/core/internal/native";
+import type { NativeDetail } from "@nativium/core/internal/native";
+import { NativeView } from "@nativium/core/internal/native";
 import { untrack } from "svelte";
 import { createAttachmentKey } from "svelte/attachments";
 import { nodeId } from "./shared.ts";

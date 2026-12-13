@@ -122,10 +122,20 @@ afterAll(async () => {
 
 it("types, filters, and checks responses across origins as Chromium does", async () => {
   const page = await browser.newPage(PHONE);
+  const BLOCKED = /blocked by CORS policy|Fetch API cannot load/;
+  const reported: Array<string> = [];
+  page.on("console", (message) => {
+    if (BLOCKED.test(message.text())) reported.push(message.type());
+  });
   await page.goto(`${a}/page`);
   const expected: unknown = await page.evaluate(
     `(${PROBE})(${JSON.stringify(a)}, ${JSON.stringify(b)})`,
   );
+  const logged: Array<string> = [];
+  for (const level of ["warn", "error"] as const)
+    vi.spyOn(console, level).mockImplementation((message: unknown) => {
+      if (BLOCKED.test(String(message))) logged.push(level);
+    });
   const web = new HeadlessWeb();
   const requests = new Map<number, AbortController>();
   const host: Host = {
@@ -160,7 +170,10 @@ it("types, filters, and checks responses across origins as Chromium does", async
       b: string,
     ) => Promise<unknown>;
     expect(await probe(a, b)).toEqual(expected);
+    expect(reported.length).toBeGreaterThan(0);
+    expect(new Set(logged)).toEqual(new Set(reported));
   } finally {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   }
 });

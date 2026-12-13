@@ -105,7 +105,7 @@ export class FontFace {
   constructor(token: unknown, registry: unknown) {
     if (token !== CREATE || !(registry instanceof FontRegistry))
       throw new TypeError(
-        "Failed to construct 'FontFace': Svelte Native loads fonts only from @font-face rules",
+        "Failed to construct 'FontFace': Nativium loads fonts only from @font-face rules",
       );
     faceSlots.slots.set(this, {
       deferred: new Deferred<FontFace>(),

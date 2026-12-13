@@ -6,7 +6,7 @@
     LinkPreview,
     Popover,
     Tooltip,
-  } from "@sveltenative/ui";
+  } from "@nativium/ui";
 
   let tooltip = $state(false);
   let preview = $state(false);

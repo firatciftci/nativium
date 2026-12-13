@@ -1,10 +1,13 @@
 import type { Host } from "#host";
+import type { Sharing } from "./clone.ts";
 import {
   deserialize,
   serializeMessage,
   setPortHooks,
+  setSharedHooks,
   transferList,
 } from "./clone.ts";
+import { isAllowedURL, policyState, serializedPolicies } from "./csp.ts";
 import {
   dispatch,
   DOMException,
@@ -14,11 +17,14 @@ import {
   getHandler,
   MessageEvent,
   setHandler,
+  trust,
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { isCrossOriginIsolated } from "./isolation.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
+import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
 import { currentIdentity } from "./user-agent.ts";
 
@@ -29,7 +35,7 @@ type Receiver = (
 ) => void;
 type Proxied = { worker: Worker; local: number };
 type WorkerOptions = { type?: string; name?: string; credentials?: string };
-type StorageHandler = {
+type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
   drop: (worker: Worker) => void;
 };
@@ -40,6 +46,7 @@ export const FAILED = 2;
 export const NETWORK = 3;
 export const STORAGE = 4;
 const DISENTANGLED = 5;
+export const LOCKS = 6;
 
 const TOKEN = Symbol("MessagePort");
 const PROXY_BASE = 0x40_00_00_00;
@@ -55,13 +62,15 @@ const state: {
   host: Host | null;
   runtime: string | null;
   relayed: Host | null;
-  storage: StorageHandler | null;
+  storage: RelayHandler | null;
+  locks: RelayHandler | null;
   nextProxy: number;
 } = {
   host: null,
   runtime: null,
   relayed: null,
   storage: null,
+  locks: null,
   nextProxy: PROXY_BASE,
 };
 
@@ -70,8 +79,12 @@ const collected = new FinalizationRegistry<number>((id) => {
   state.host?.portClose?.(id);
 });
 
-export function serveStorage(handler: StorageHandler): void {
+export function serveStorage(handler: RelayHandler): void {
   state.storage = handler;
+}
+
+export function serveLocks(handler: RelayHandler): void {
+  state.locks = handler;
 }
 
 function host(): Host {
@@ -89,8 +102,15 @@ function envelope(
   prefix: string,
   transfer: Array<unknown> = [],
   source: object | null = null,
+  sharing?: Sharing,
 ): { json: string; data: ArrayBuffer | null; ports: Array<number> } {
-  const { bytes, ports } = serializeMessage(value, transfer, prefix, source);
+  const { bytes, ports } = serializeMessage(
+    value,
+    transfer,
+    prefix,
+    source,
+    sharing,
+  );
   return { json: String(kind), data: bytes.buffer, ports };
 }
 
@@ -101,8 +121,16 @@ export function post(
   prefix: string,
   transfer: Array<unknown> = [],
   source: object | null = null,
+  sharing?: Sharing,
 ): void {
-  const { json, data, ports } = envelope(kind, value, prefix, transfer, source);
+  const { json, data, ports } = envelope(
+    kind,
+    value,
+    prefix,
+    transfer,
+    source,
+    sharing,
+  );
   host().portPost?.(port, json, data, ports);
 }
 
@@ -242,6 +270,11 @@ setPortHooks({
   create: (id) => createPort(id),
 });
 
+setSharedHooks({
+  share: (buffer) => state.host?.shareBuffer?.(buffer) ?? null,
+  take: (id) => state.host?.sharedBuffer?.(id) ?? null,
+});
+
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();
 
 class MessageChannel {
@@ -292,7 +325,7 @@ export class BroadcastChannel extends EventTarget {
     const prefix = "Failed to execute 'postMessage' on 'BroadcastChannel': ";
     if (id == null)
       throw new DOMException(`${prefix}Channel is closed`, "InvalidStateError");
-    post(id, MESSAGE, message, prefix);
+    post(id, MESSAGE, message, prefix, [], null, "unshared");
   }
 
   close(): void {
@@ -462,6 +495,8 @@ function receiveFromWorker(
     forward(worker, opened.data as Array<unknown>);
   } else if (kind === STORAGE && Array.isArray(opened?.data)) {
     state.storage?.receive(worker, opened.data as Array<unknown>);
+  } else if (kind === LOCKS && Array.isArray(opened?.data)) {
+    state.locks?.receive(worker, opened.data as Array<unknown>);
   } else if (kind === FAILED) {
     dispatch(worker, new Event("error", { cancelable: true }));
   } else if (kind === ERROR) {
@@ -481,6 +516,11 @@ function receiveFromWorker(
 export function workerStorage(worker: Worker, message: Array<unknown>): void {
   const { port } = workers.slot(worker);
   if (port != null) post(port, STORAGE, message, "");
+}
+
+export function workerLocks(worker: Worker, message: Array<unknown>): void {
+  const { port } = workers.slot(worker);
+  if (port != null) post(port, LOCKS, message, "");
 }
 
 function workerNetwork(worker: Worker, event: Array<unknown>): void {
@@ -504,8 +544,27 @@ export class Worker extends EventTarget {
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
-    const href = scriptURL(url, prefix);
+    const href = scriptURL(
+      trustedString(
+        "TrustedScriptURL",
+        url,
+        String(url),
+        "Worker constructor",
+        prefix,
+      ),
+      prefix,
+    );
     checkOrigin(href, prefix);
+    const policies = policyState.current();
+    if (!isAllowedURL(policies, "worker-src", href)) {
+      workers.slots.set(this, { port: null, id: 0, requests: new Map() });
+      setTimeout(() => {
+        const event = new Event("error", { cancelable: true });
+        trust(event);
+        dispatch(this, event);
+      }, 0);
+      return;
+    }
     const native = host();
     if (native.workerStart == null)
       throw new DOMException(
@@ -532,6 +591,11 @@ export class Worker extends EventTarget {
         intl: native.intl === true,
         identity: currentIdentity(),
         platform: native.platform ?? "",
+        crossOriginIsolated: isCrossOriginIsolated(),
+        policies: /^(?:blob|data):/u.test(href)
+          ? serializedPolicies(policies)
+          : policyState.response,
+        responsePolicies: policyState.response,
       }),
     );
   }
@@ -551,6 +615,7 @@ export class Worker extends EventTarget {
     const native = host();
     native.workerTerminate?.(slot.id);
     state.storage?.drop(this);
+    state.locks?.drop(this);
     receivers.delete(slot.port);
     native.portClose?.(slot.port);
     slot.port = null;

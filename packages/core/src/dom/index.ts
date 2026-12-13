@@ -1,5 +1,5 @@
-import { flushSync } from "svelte";
 import { connection } from "#connection";
+import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import {
   activate,
@@ -25,7 +25,7 @@ import { trackRejection } from "./rejections.ts";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
-  flushSync();
+  flushFrameworks();
   flush();
 }
 

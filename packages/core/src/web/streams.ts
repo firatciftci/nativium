@@ -111,8 +111,8 @@ function codecTransform(
     throw new TypeError(
       `Failed to construct '${name}': Unsupported compression format: '${String(format)}'`,
     );
-  const host = (globalThis as typeof globalThis & { __sveltenative?: Host })
-    .__sveltenative;
+  const host = (globalThis as typeof globalThis & { __nativium?: Host })
+    .__nativium;
   if (host?.codec == null || host.codecPush == null)
     throw new TypeError(`Failed to construct '${name}': Illegal constructor`);
   const { codecPush } = host;

@@ -1,5 +1,5 @@
 language = "C"
-include_guard = "SVELTENATIVE_CRYPTO_H"
+include_guard = "NATIVIUM_CRYPTO_H"
 usize_is_size_t = true
 cpp_compat = true
 no_includes = true

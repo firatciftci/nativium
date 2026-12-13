@@ -1,5 +1,4 @@
 export type { HostEnv } from "#host";
-export type { NativeApi } from "#plugins";
 export { Controller } from "./controller.ts";
 export { HeadlessHost } from "./headless-host.ts";
 export {

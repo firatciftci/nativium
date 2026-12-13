@@ -1,5 +1,5 @@
 import Contacts
-import SvelteNative
+import Nativium
 
 final class ContactsModule: ContactsSpec {
   func count() async throws -> Double {

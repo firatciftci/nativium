@@ -125,27 +125,29 @@ export class DOMTokenList {
     return owner.getAttribute(attribute) ?? "";
   }
 
-  set value(value: string) {
+  set value(value: unknown) {
     const { owner, attribute } = stateOf(this);
-    owner.setAttribute(attribute, value);
+    owner.setAttribute(attribute, String(value));
   }
 
   item(index: number): string | null {
     return tokensOf(this)[index] ?? null;
   }
 
-  contains(token: string): boolean {
-    return tokensOf(this).includes(token);
+  contains(token: unknown): boolean {
+    return tokensOf(this).includes(String(token));
   }
 
-  add(...tokens: Array<string>): void {
+  add(...args: Array<unknown>): void {
+    const tokens = args.map(String);
     for (const token of tokens) invalid(token, "add");
     const list = tokensOf(this);
     for (const token of tokens) if (!list.includes(token)) list.push(token);
     write(this, list);
   }
 
-  remove(...tokens: Array<string>): void {
+  remove(...args: Array<unknown>): void {
+    const tokens = args.map(String);
     for (const token of tokens) invalid(token, "remove");
     const { owner, attribute } = stateOf(this);
     if (owner.getAttribute(attribute) == null) return;
@@ -155,7 +157,8 @@ export class DOMTokenList {
     );
   }
 
-  toggle(token: string, isForced?: boolean): boolean {
+  toggle(given: unknown, isForced?: boolean): boolean {
+    const token = String(given);
     invalid(token, "toggle");
     const isHas = this.contains(token);
     if (isHas && isForced !== true) {
@@ -169,7 +172,9 @@ export class DOMTokenList {
     return isHas;
   }
 
-  replace(token: string, next: string): boolean {
+  replace(from: unknown, to: unknown): boolean {
+    const token = String(from);
+    const next = String(to);
     invalid(token, "replace");
     invalid(next, "replace");
     const list = tokensOf(this);

@@ -1,5 +1,5 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 const PLACE = { latitude: 41.8919, longitude: -87.6051, accuracy: 15 };

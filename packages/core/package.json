@@ -1,11 +1,11 @@
 {
-  "name": "@sveltenative/core",
+  "name": "@nativium/core",
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
     "directory": "packages/core"
   },
   "engines": {
@@ -13,67 +13,44 @@
   },
   "exports": {
     "./package.json": "./package.json",
-    ".": {
-      "sveltenative": "./src/start-native.ts",
-      "default": "./src/start-web.ts"
-    },
-    "./vite": "./src/vite.ts",
     "./headless": "./src/headless.ts",
     "./native": {
-      "sveltenative": "./src/native.svelte.ts",
+      "nativium": "./src/native.ts",
       "default": "./src/native-web.ts"
     },
     "./internal/renderer": "./src/renderer.ts",
-    "./internal/html": "./src/html.ts",
     "./internal/headless": "./src/headless-internals.ts",
     "./internal/native": "./src/native-bridge.ts",
     "./internal/specs": "./src/native/codegen.ts",
     "./internal/a11y": "./src/a11y.ts",
     "./internal/binding": "./src/binding.ts",
     "./internal/dev": "./src/dev/index.ts",
-    "./schema.json": "./schema.json"
+    "./integration": "./src/integration.ts",
+    "./internal/navigation": "./src/navigation.ts",
+    "./internal/build": "./src/build.ts"
   },
   "peerDependencies": {
-    "@sveltejs/kit": "^3.4.1",
-    "svelte": "^5.60.0",
-    "vite": "^8.4.1"
-  },
-  "peerDependenciesMeta": {
-    "@sveltejs/kit": {
-      "optional": true
-    }
+    "vite": "^8.4.2"
   },
   "dependencies": {
     "@acemir/cssom": "0.10.1",
-    "@formatjs/intl-datetimeformat": "8.2.3",
-    "@formatjs/intl-displaynames": "8.0.6",
-    "@formatjs/intl-durationformat": "0.13.3",
-    "@formatjs/intl-enumerator": "2.1.2",
-    "@formatjs/intl-listformat": "9.1.3",
-    "@formatjs/intl-locale": "5.5.3",
-    "@formatjs/intl-numberformat": "10.2.1",
-    "@formatjs/intl-pluralrules": "7.2.1",
-    "@formatjs/intl-relativetimeformat": "13.0.6",
-    "@formatjs/intl-segmenter": "12.3.5",
-    "@jridgewell/trace-mapping": "0.3.31",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "acorn": "8.19.0",
     "core-js": "3.51.0",
     "eventsource": "5.1.7",
     "fake-indexeddb": "6.2.9",
-    "lightningcss": "^1.33.0",
     "magic-string": "^0.30.21",
     "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
     "tough-cookie": "6.1.0",
-    "vitefu": "^1.1.4",
     "web-streams-polyfill": "4.5.1",
-    "ws": "^8.23.1",
     "xpath": "0.1.0"
   },
   "devDependencies": {
     "@awesome.me/webawesome": "3.15.0",
     "@emotion/sheet": "1.4.0",
+    "@formatjs/intl-datetimeformat": "8.2.3",
+    "@nativium/svelte": "workspace:*",
+    "@nativium/vite": "workspace:*",
     "@tanstack/query-async-storage-persister": "5.108.7",
     "@tanstack/query-core": "5.108.7",
     "@tanstack/query-persist-client-core": "5.108.7",
@@ -83,24 +60,25 @@
     "idb-keyval": "6.3.0",
     "lit": "3.3.3",
     "localforage": "1.10.0",
-    "vite": "^8.4.1",
-    "workbox-strategies": "7.4.1"
+    "svelte": "^5.60.2",
+    "vite": "^8.4.2",
+    "workbox-strategies": "7.4.1",
+    "ws": "^8.23.1"
   },
   "imports": {
     "#*": "./src/*.ts"
   },
   "optionalDependencies": {
-    "@sveltenative/core-darwin-arm64": "workspace:*",
-    "@sveltenative/core-darwin-x64": "workspace:*",
-    "@sveltenative/core-linux-arm64-gnu": "workspace:*",
-    "@sveltenative/core-linux-arm64-musl": "workspace:*",
-    "@sveltenative/core-linux-x64-gnu": "workspace:*",
-    "@sveltenative/core-linux-x64-musl": "workspace:*",
-    "@sveltenative/core-win32-arm64-msvc": "workspace:*",
-    "@sveltenative/core-win32-x64-msvc": "workspace:*"
+    "@nativium/core-darwin-arm64": "workspace:*",
+    "@nativium/core-darwin-x64": "workspace:*",
+    "@nativium/core-linux-arm64-gnu": "workspace:*",
+    "@nativium/core-linux-arm64-musl": "workspace:*",
+    "@nativium/core-linux-x64-gnu": "workspace:*",
+    "@nativium/core-linux-x64-musl": "workspace:*",
+    "@nativium/core-win32-arm64-msvc": "workspace:*",
+    "@nativium/core-win32-x64-msvc": "workspace:*"
   },
   "files": [
-    "schema.json",
     "src"
   ],
   "publishConfig": {

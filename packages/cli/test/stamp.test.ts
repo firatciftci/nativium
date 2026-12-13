@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { rebuildCommand, sourceStamp } from "@sveltenative/cli/internal/stamp";
+import { rebuildCommand, sourceStamp } from "nativium/internal/stamp";
 
 it("stamps each host from its own sources and names the rebuild command", () => {
   const ios = sourceStamp("ios");

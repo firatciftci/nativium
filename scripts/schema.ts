@@ -16,7 +16,7 @@ function nativeSchema(): string {
     skipTypeCheck: true,
   }).createSchema("NativeConfig");
   return `${JSON.stringify(
-    { ...schema, title: "package.json#sveltenative" },
+    { ...schema, title: "package.json#nativium" },
     null,
     2,
   )}\n`;
@@ -24,6 +24,6 @@ function nativeSchema(): string {
 
 writeFileSync(
   process.argv[2] ??
-    fileURLToPath(new URL("../packages/core/schema.json", import.meta.url)),
+    fileURLToPath(new URL("../packages/vite/schema.json", import.meta.url)),
   nativeSchema(),
 );

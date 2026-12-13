@@ -2,7 +2,7 @@ import type {
   AndroidComponent,
   AndroidProject,
   IntentFilter,
-} from "@sveltenative/core/internal/specs";
+} from "@nativium/core/internal/specs";
 import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -22,7 +22,7 @@ import {
 import { kotlinSpecs } from "./link.ts";
 
 const ABIS =
-  'providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")';
+  'providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")';
 
 function gradle(android: Host, project: string, tasks: Array<string>): void {
   run(
@@ -54,7 +54,7 @@ function settings(shell: Shell, android: Host): string {
   return `pluginManagement {\n  repositories {\n    google()\n    mavenCentral()\n    gradlePluginPortal()\n  }\n}\n\ndependencyResolutionManagement {\n  repositories {\n    ${hermes}\n    google()\n    mavenCentral()${local}\n  }\n}\n\nrootProject.name = ${JSON.stringify(shell.product)}\n\ninclude(":app")\n${included}`;
 }
 
-const APPLICATION = "dev.sveltenative.generated.ModulesApplication";
+const APPLICATION = "dev.nativium.generated.ModulesApplication";
 const KOTLIN = "2.5.0";
 
 function registration(specs: Array<{ type: string; module: string }>): string {
@@ -62,7 +62,7 @@ function registration(specs: Array<{ type: string; module: string }>): string {
     specs.length === 0
       ? ""
       : `\n    registerNativeModules(${specs.map((spec) => `${JSON.stringify(spec.module)} to { ${spec.type}() }`).join(", ")})`;
-  return `package dev.sveltenative.generated\n\nimport android.app.Application\nimport dev.sveltenative.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
+  return `package dev.nativium.generated\n\nimport android.app.Application\nimport dev.nativium.registerNativeModules\n\nclass ModulesApplication : Application() {\n  override fun onCreate() {\n    super.onCreate()${body}\n  }\n}\n`;
 }
 
 function attributes(
@@ -140,7 +140,7 @@ export function androidProject(shell: Shell): AndroidProject {
         ...(android.plugins ?? []),
       ],
       dependencies: [
-        ...shell.linked.units.android.map((unit) => `dev.sveltenative:${unit}`),
+        ...shell.linked.units.android.map((unit) => `dev.nativium:${unit}`),
         ...(android.dependencies ?? []),
       ],
       proguard: android.proguard ?? [],
@@ -196,7 +196,7 @@ export function manifestOverlay(
   const activity =
     (manifest.intentFilters ?? []).length === 0
       ? ""
-      : `    <activity android:name="dev.sveltenative.SvelteNativeActivity">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
+      : `    <activity android:name="dev.nativium.NativiumActivity">\n${(manifest.intentFilters ?? []).map((filter) => intentFilter(filter, " ".repeat(6))).join("")}    </activity>\n`;
   const components = [
     ...(manifest.services ?? []).map((item) => component("service", item)),
     ...(manifest.receivers ?? []).map((item) => component("receiver", item)),
@@ -214,8 +214,8 @@ function appBuild(
   const { linked } = shell;
   const dependency =
     android.checkout == null
-      ? `dev.sveltenative:sveltenative:${android.version}`
-      : "dev.sveltenative:sveltenative";
+      ? `dev.nativium:nativium:${android.version}`
+      : "dev.nativium:nativium";
   const devapp = path.join(android.directory, "devapp", "src", "main");
   const kotlin = [
     ...(isDev ? [path.join(devapp, "kotlin")] : []),
@@ -236,7 +236,7 @@ function appBuild(
       ? "\n  buildFeatures {\n    compose = true\n  }\n"
       : "";
   const units = new Set(
-    linked.units.android.map((unit) => `dev.sveltenative:${unit}`),
+    linked.units.android.map((unit) => `dev.nativium:${unit}`),
   );
   const dependencies = project.gradle.dependencies
     .map((item) =>
@@ -251,23 +251,23 @@ function appBuild(
     .join("");
   const release = isDev
     ? ""
-    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("sveltenativeKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("sveltenativeKeyAlias").orNull\n        keyPassword = providers.gradleProperty("sveltenativeKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/*.hbc"); exclude("**/worker-runtime.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
+    : `\n  signingConfigs {\n    if (keystore != null) {\n      create("release") {\n        storeFile = file(keystore)\n        storePassword = providers.gradleProperty("nativiumKeystorePassword").orNull\n        keyAlias = providers.gradleProperty("nativiumKeyAlias").orNull\n        keyPassword = providers.gradleProperty("nativiumKeyPassword").orNull\n      }\n    }\n  }\n\n  buildTypes {\n    release {\n      isMinifyEnabled = true\n      isShrinkResources = true\n      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")${proguard})\n      signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")\n    }\n  }\n\n  androidResources {\n    val assets = file("src/main/assets")\n    noCompress += fileTree(assets).matching { include("**/*.hbc"); exclude("**/worker-runtime.hbc") }.map { it.relativeTo(assets).invariantSeparatorsPath }\n    ignoreAssetsPatterns += listOf("!.svn", "!.git", "!.ds_store", "!*.scc", ".*", "!CVS", "!thumbs.db", "!picasa.ini", "!*~")\n  }\n`;
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
     .join("");
-  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("sveltenativeKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
+  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
 }
 
 function manifest(shell: Shell): string {
   const metadata = [
-    `    <meta-data\n      android:name="dev.sveltenative.origin"\n      android:value="${escapeXml(shell.origin ?? "")}" />`,
+    `    <meta-data\n      android:name="dev.nativium.origin"\n      android:value="${escapeXml(shell.origin ?? "")}" />`,
     ...(shell.driver
       ? [
-          '    <meta-data\n      android:name="dev.sveltenative.driver"\n      android:value="true" />',
+          '    <meta-data\n      android:name="dev.nativium.driver"\n      android:value="true" />',
         ]
       : []),
   ].join("\n");
-  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n  <uses-permission android:name="android.permission.INTERNET" />\n\n  <application\n    android:icon="@mipmap/ic_launcher"\n    android:label="@string/app_name"\n    android:theme="@style/Theme.App"${shell.driver ? '\n    android:usesCleartextTraffic="true"' : ""}>\n${metadata}\n    <activity\n      android:name="dev.sveltenative.SvelteNativeActivity"\n      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"\n      android:exported="true">\n      <intent-filter>\n        <action android:name="android.intent.action.MAIN" />\n        <category android:name="android.intent.category.LAUNCHER" />\n      </intent-filter>\n    </activity>\n  </application>\n</manifest>\n`;
+  return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n  <uses-permission android:name="android.permission.INTERNET" />\n\n  <application\n    android:icon="@mipmap/ic_launcher"\n    android:label="@string/app_name"\n    android:theme="@style/Theme.App"${shell.driver ? '\n    android:usesCleartextTraffic="true"' : ""}>\n${metadata}\n    <activity\n      android:name="dev.nativium.NativiumActivity"\n      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"\n      android:exported="true">\n      <intent-filter>\n        <action android:name="android.intent.action.MAIN" />\n        <category android:name="android.intent.category.LAUNCHER" />\n      </intent-filter>\n    </activity>\n  </application>\n</manifest>\n`;
 }
 
 function theme(items: string): string {
@@ -302,14 +302,14 @@ function generate(shell: Shell, android: Host, project: string): void {
   const model = androidProject(shell);
   const specDirectory = path.join(
     project,
-    "app/src/generated/kotlin/dev/sveltenative/specs",
+    "app/src/generated/kotlin/dev/nativium/specs",
   );
   rmSync(specDirectory, { recursive: true, force: true });
   const files: Record<string, string> = {
     "settings.gradle.kts": settings(shell, android),
     "build.gradle.kts": `plugins {\n  id("com.android.application") version "9.5.3" apply false\n  id("org.jetbrains.kotlin.android") version ${JSON.stringify(KOTLIN)} apply false${model.gradle.plugins.map((plugin) => `\n  id(${JSON.stringify(plugin.id)})${plugin.version == null ? "" : ` version ${JSON.stringify(plugin.version)}`} apply false`).join("")}\n}\n`,
     "app/src/generated/AndroidManifest.xml": manifestOverlay(shell, model),
-    "app/src/generated/kotlin/dev/sveltenative/generated/ModulesApplication.kt":
+    "app/src/generated/kotlin/dev/nativium/generated/ModulesApplication.kt":
       registration(specs),
     ...Object.fromEntries(
       specs.map((spec) => [`app/src/generated/kotlin/${spec.name}`, spec.text]),
@@ -349,7 +349,7 @@ export function buildAndroid(app: App): Array<string> {
 
 function buildAndroidApp(app: App): Array<string> {
   const android = host("android");
-  const project = path.join(app.root, ".sveltenative", "android");
+  const project = path.join(app.root, ".nativium", "android");
   generate(app, android, project);
   stage(
     app.bundle,
@@ -381,11 +381,11 @@ export function buildAndroidDevApp(
 
 function buildAndroidDevShell(shell: Shell, abis: Array<string>): string {
   const android = host("android");
-  const project = path.join(shell.root, ".sveltenative", "dev-android");
+  const project = path.join(shell.root, ".nativium", "dev-android");
   generate(shell, android, project);
   gradle(android, project, [
     ":app:assembleDebug",
-    ...(abis.length > 0 ? [`-PsveltenativeAbis=${abis.join(",")}`] : []),
+    ...(abis.length > 0 ? [`-PnativiumAbis=${abis.join(",")}`] : []),
   ]);
   return path.join(
     project,

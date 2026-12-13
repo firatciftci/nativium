@@ -138,7 +138,7 @@ export function serialize(snapshot: Snapshot): string {
 export const warnedFile = path.join(
   root,
   "packages",
-  "core",
+  "vite",
   "src",
   "web-support.json",
 );

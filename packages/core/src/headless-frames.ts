@@ -3,7 +3,6 @@ import { decode, encode } from "./dom/frame-wire.ts";
 
 export type HeadlessFrame = {
   readonly url: string;
-  readonly isLocal: boolean;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }>;
   readonly navigations: Array<string>;
@@ -32,18 +31,16 @@ export class FrameStub implements HeadlessFrame {
   isOpen = true;
   readonly node: number;
   readonly url: string;
-  readonly isLocal: boolean;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }> = [];
   readonly navigations: Array<string> = [];
   loads = 0;
 
   constructor(node: number, { page }: { page: Array<string> }, send: Send) {
-    const [url = "", html = "", local = ""] = page;
+    const [url = "", html = ""] = page;
     const config = configOf(html);
     this.node = node;
     this.url = url;
-    this.isLocal = local === "local";
     this.attributes = new Map(config.attributes);
     this.key = config.key;
     this.send = send;
@@ -86,7 +83,7 @@ export class FrameStub implements HeadlessFrame {
 
   run(script: string): void {
     runInNewContext(script, {
-      __sveltenative: {
+      __nativium: {
         post: (data: string, targetOrigin: string) => {
           if (targetOrigin !== "*" && targetOrigin !== this.origin) return;
           this.messages.push({ data: decode(data), targetOrigin });

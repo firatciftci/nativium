@@ -1,9 +1,9 @@
+import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, expect, inject, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
-import { render } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import Media from "./fixtures/media/Media.svelte";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");

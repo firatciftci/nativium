@@ -16,7 +16,7 @@ The plugin checks every declaration in a component's `<style>` block, and the st
 
 These selectors warn:
 
-`::-webkit-input-placeholder`, `::checkmark`, `::column`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::grammar-error`, `::highlight()`, `::interest-button`, `::picker-icon`, `::picker()`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::search-text`, `::spelling-error`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:active-view-transition`, `:active-view-transition-type()`, `:autofill`, `:buffering`, `:current`, `:default`, `:first`, `:first-line`, `:future`, `:interest-source`, `:interest-target`, `:left`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:right`, `:seeking`, `:stalled`, `:target`, `:target-after`, `:target-before`, `:target-current`, `:visited`, `:volume-locked`, `:xr-overlay`
+`::-webkit-input-placeholder`, `::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:active-view-transition`, `:active-view-transition-type()`, `:autofill`, `:buffering`, `:current`, `:default`, `:first`, `:first-line`, `:future`, `:interest-source`, `:interest-target`, `:left`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:right`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`, `:xr-overlay`
 
 These at-rules warn:
 
@@ -49,37 +49,5 @@ These elements warn:
 These attributes warn:
 
 `<audio controlslist>`, `<video controlslist>`
-
-<!-- end generated -->
-
-### No effect on native platforms
-
-Only part of what `<svelte:window>`, `<svelte:document>`, `<svelte:body>`, and `<svelte:head>` offer carries over, since they reach into a browser document that a native app doesn't have.
-
-<!-- generated: warning-no-native-effect -->
-
-```
-{feature} has no effect on native platforms
-```
-
-On `<svelte:window>`, `<svelte:document>`, and `<svelte:body>`, these work, and every other attribute warns:
-
-- event attributes such as `onresize` and `onkeydown`
-- `bind:innerWidth`
-- `bind:innerHeight`
-- `bind:outerWidth`
-- `bind:outerHeight`
-- `bind:devicePixelRatio`
-- `bind:scrollX`
-- `bind:scrollY`
-- `bind:online`
-- `bind:activeElement`
-- `bind:visibilityState`
-
-Inside `<svelte:head>`, `<title>` sets `document.title`, and these elements are ignored without a warning:
-
-`<meta>`, `<link>`
-
-Every other element, and `{@html}`, warns.
 
 <!-- end generated -->

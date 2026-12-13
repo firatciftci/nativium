@@ -1,0 +1,50 @@
+---
+title: Web APIs
+---
+
+On a phone, your code gets the `document`, `window`, and `navigator` it gets in a browser. Nativium implements them with the same behavior as Chromium. An API that is missing is `undefined`, so the feature detection you write for browsers works here too.
+
+| To do this                            | Use                                                              |
+| ------------------------------------- | ---------------------------------------------------------------- |
+| Talk to a server                      | [`fetch`, `WebSocket`, and `EventSource`](network)               |
+| Keep data on the phone                | [`localStorage`, `indexedDB`, and `caches`](storage)             |
+| Run work in the background            | [`Worker`](workers)                                              |
+| Format dates and numbers              | [`Intl`](internationalization)                                   |
+| Watch an element                      | `IntersectionObserver`, `ResizeObserver`, and `MutationObserver` |
+| Build a component without a framework | custom elements and shadow DOM                                   |
+| Share text, links, and files          | `navigator.share()`                                              |
+| Copy and paste                        | `navigator.clipboard`                                            |
+| Find where the phone is               | `navigator.geolocation`                                          |
+| Read the motion of the phone          | `Accelerometer`, `Gyroscope`, and `devicemotion`                 |
+| Encrypt and hash                      | `crypto.subtle`                                                  |
+| Keep the screen on                    | `navigator.wakeLock`                                             |
+
+[Web API support](web-api-support) lists every interface and member that Chromium has and shows whether Nativium has each one.
+
+## The document
+
+Elements have the attributes, properties, and methods you know, and lists such as `children` are live. Reading a size with `getBoundingClientRect()` or `getComputedStyle()` gives you an up-to-date answer, at about the same cost as in a browser.
+
+When the app moves to the background, `visibilitychange` fires, and `document.visibilityState` is `hidden`.
+
+## Links and windows
+
+If a link points to a page of your app, it navigates the app. A link to another origin opens in the app that handles that address, or in the browser. `window.open()` does the same.
+
+Clicking a link with `download` opens the platform's save dialog.
+
+## Iframes
+
+An `<iframe>` that loads a URL on another origin is a real web view, placed in the page like any other element; use it for an embedded video or a payment form. `postMessage()` works in both directions, and the frame shares its cookies with `fetch`.
+
+Nativium draws an `<iframe>` itself when the frame has a `srcdoc`, has no `src`, or has a `src` on your app's own origin. Your code can then reach its `contentDocument`. Its `location`, `history`, and `navigation` load new documents as they do in Chromium.
+
+## Permissions
+
+A call that needs a permission asks for it, as it does in a browser. On iOS, the prompt needs a reason, which you write in the Vite config:
+
+```ts
+nativium({ permissions: { geolocation: "Show stores near you" } });
+```
+
+`navigator.permissions.query()` tells you the state, and its `change` event fires when the user changes it in the settings. The build adds a permission to the app only if your code uses it. See [native settings](building-for-release#native-settings).

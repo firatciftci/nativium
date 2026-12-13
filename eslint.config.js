@@ -17,6 +17,17 @@ export default antfu(
       "packages/core/src/web/parts/webgl/idl.ts",
       "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
+      "packages/core/test/fixtures/subtle/**",
+      "packages/cli/test/fixtures/vm/**",
+      "packages/core/test/fixtures/navigation/**",
+      "packages/core/test/fixtures/csp/**",
+      "packages/svelte/test/fixtures/golden/**",
+      "frameworks/**",
+      "packages/create/template/next/**",
+      "packages/create/template/nuxt/**",
+      "packages/create/template/react-router/**",
+      "packages/create/template/tanstack-start/**",
+      "packages/create/template/astro/**",
     ],
     stylistic: false,
     markdown: false,
@@ -113,11 +124,9 @@ export default antfu(
   {
     files: [
       "**/vite.ts",
-      "packages/core/src/plugins.ts",
-      "packages/core/src/native/capabilities.ts",
-      "packages/core/src/vite-intl.ts",
-      "packages/core/src/vite-parts.ts",
-      "packages/core/src/vite-workers.ts",
+      "packages/svelte/src/plugins.ts",
+      "packages/core/src/script-build.ts",
+      "packages/vite/src/*.ts",
       "packages/core/src/web/indexeddb.ts",
       "apps/*/api.ts",
     ],
@@ -131,6 +140,7 @@ export default antfu(
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
       "packages/core/test/cts.test.ts",
+      "packages/cli/test/frameworks/release.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },
@@ -199,7 +209,10 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/common.ts"],
+    files: [
+      "packages/core/src/web/common.ts",
+      "packages/core/src/web/realm-runtime.ts",
+    ],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
   {
@@ -222,13 +235,14 @@ export default antfu(
   {
     files: [
       "packages/create/template/**",
+      "packages/cli/test/frameworks/*.ts",
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
     ],
     rules: { "no-restricted-imports": "off" },
   },
   {
-    files: ["packages/core/test/fixtures/*.svelte"],
+    files: ["packages/{core,svelte}/test/fixtures/*.svelte"],
     rules: {
       "svelte/no-at-html-tags": "off",
       "svelte/no-navigation-without-resolve": "off",
@@ -294,6 +308,10 @@ export default antfu(
       "unicorn/prefer-module": "off",
       "unicorn/prefer-query-selector": "off",
     },
+  },
+  {
+    files: ["documentation/docs/*/examples/**/*.ts"],
+    rules: { "ts/restrict-template-expressions": "off" },
   },
   {
     files: ["packages/cli/src/web.ts"],

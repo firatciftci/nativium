@@ -22,7 +22,7 @@ export const FAMILIES: Array<Family> = [
     purposes: [
       { permission: "geolocation", key: "NSLocationWhenInUseUsageDescription" },
     ],
-    units: { ios: "SvelteNativeGeolocation", hasModules: true },
+    units: { ios: "NativiumGeolocation", hasModules: true },
     native: {
       android: {
         manifest: {
@@ -98,7 +98,7 @@ export const FAMILIES: Array<Family> = [
     contexts: ["webgl", "experimental-webgl", "webgl2"],
     purposes: [],
     native: {},
-    units: { ios: "SvelteNativeGL", android: "gl" },
+    units: { ios: "NativiumGL", android: "gl" },
   },
   {
     name: "webgpu",
@@ -114,6 +114,6 @@ export const FAMILIES: Array<Family> = [
     contexts: ["webgpu"],
     purposes: [],
     native: {},
-    units: { ios: "SvelteNativeGPU", android: "gpu" },
+    units: { ios: "NativiumGPU", android: "gpu" },
   },
 ];

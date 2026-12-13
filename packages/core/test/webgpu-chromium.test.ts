@@ -1,13 +1,13 @@
+import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { headlessWebGPU } from "#headless-gl";
 import * as webgpu from "#web/parts/webgpu";
-import { render } from "@sveltenative/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 
 installWindow();
@@ -20,7 +20,7 @@ const MEDIA = path.resolve(
   import.meta.dirname,
   "../../../apps/lab/public/media",
 );
-const browser = await chromium.launch({
+const server = await chromium.launchServer({
   args: [
     ...args,
     "--enable-unsafe-webgpu",
@@ -28,6 +28,7 @@ const browser = await chromium.launch({
     "--use-angle=swiftshader",
   ],
 });
+const browser = await chromium.connect(server.wsEndpoint());
 const page = await browser.newPage(PHONE);
 await page.route(`${ORIGIN}**`, async (route) =>
   route.fulfill(
@@ -52,7 +53,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await browser.close();
+  await server.kill();
 });
 
 async function workerCompute(): Promise<unknown> {

@@ -44,7 +44,7 @@ export type SurfaceOwner = {
   fontBase: () => number;
   direction: () => "ltr" | "rtl";
   color: () => string;
-  presented?: () => void;
+  presented?: (isChanged: boolean) => void;
 };
 
 type Resolver = (value: object) => CanvasSource | null | undefined;
@@ -329,7 +329,7 @@ const SAFARI_LABELS = new Set([
 ]);
 
 function encodedType(requested: string, bytes: Uint8Array): string {
-  const host = Reflect.get(globalThis, "__sveltenative") as
+  const host = Reflect.get(globalThis, "__nativium") as
     | { platform?: string }
     | undefined;
   if (host?.platform === "ios" && SAFARI_LABELS.has(requested))
@@ -383,9 +383,9 @@ export class Surface {
   }
 
   presented(isDirect: boolean): void {
-    if (this.isDirect === isDirect) return;
+    const isChanged = this.isDirect !== isDirect;
     this.isDirect = isDirect;
-    this.owner?.presented?.();
+    this.owner?.presented?.(isChanged);
   }
 
   source(): CanvasSource {

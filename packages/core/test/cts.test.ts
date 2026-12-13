@@ -1,4 +1,5 @@
 import type { Plugin } from "vite";
+import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import process from "node:process";
 import { chromium } from "playwright-core";
@@ -7,7 +8,6 @@ import { describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { DOMException } from "#web/events";
 import * as webgpu from "#web/parts/webgpu";
-import { render } from "@sveltenative/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 
 const ROOT = process.env.SN_CTS ?? "";
@@ -146,7 +146,7 @@ async function chromes(listing: Listing): Promise<Record<string, Status>> {
     optimizeDeps: { noDiscovery: true },
   });
   await server.listen();
-  const browser = await chromium.launch({
+  const chromiumServer = await chromium.launchServer({
     args: [
       ...inject("phone").args,
       "--enable-unsafe-webgpu",
@@ -154,6 +154,7 @@ async function chromes(listing: Listing): Promise<Record<string, Status>> {
       "--use-angle=swiftshader",
     ],
   });
+  const browser = await chromium.connect(chromiumServer.wsEndpoint());
   try {
     const page = await browser.newPage();
     const url = server.resolvedUrls?.local[0] ?? "";
@@ -168,7 +169,7 @@ async function chromes(listing: Listing): Promise<Record<string, Status>> {
       `import("/@cts-runner").then((module) => module.run(${JSON.stringify(listing)}, ${JSON.stringify(QUERIES)}))`,
     );
   } finally {
-    await browser.close();
+    await chromiumServer.kill();
     await server.close();
   }
 }

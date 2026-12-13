@@ -1,4 +1,4 @@
-import { createSubscriber } from "svelte/reactivity";
+import { observed } from "#hooks";
 import type { Descriptor, ModuleOptions, NativeModule } from "./types.ts";
 import { NativeObject } from "./object.ts";
 import { registerPermissions, requiring } from "./permissions.ts";
@@ -119,8 +119,8 @@ export function defineModule<Spec>(
     )
       continue;
     if (slot.k === "g" && slot.observed) {
-      const subscribe = createSubscriber(
-        (update) => implementation?.observe?.(slot.name, update) ?? undefined,
+      const subscribe = observed((update) =>
+        implementation?.observe?.(slot.name, update),
       );
       Object.defineProperty(target, slot.name, {
         enumerable: true,

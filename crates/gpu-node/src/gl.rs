@@ -2,7 +2,7 @@
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use sveltenative_gl::abi::*;
+use nativium_gl::abi::*;
 
 use crate::{bytes, strings};
 

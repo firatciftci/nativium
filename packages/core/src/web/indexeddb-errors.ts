@@ -10,6 +10,7 @@ import {
   IDBTransaction,
 } from "fake-indexeddb";
 import type { IDBErrorCode } from "./idb-errors.ts";
+import { forStorage } from "./clone.ts";
 import { DOMException } from "./events.ts";
 import {
   checkDurability,
@@ -264,7 +265,7 @@ function wrapMethods(
         const site = { owner, member, target: this, args };
         precheck(site, context);
         try {
-          return Reflect.apply(original, this, args);
+          return forStorage((): unknown => Reflect.apply(original, this, args));
         } catch (error) {
           throw translate(error, site, context);
         }

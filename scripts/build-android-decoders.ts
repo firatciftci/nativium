@@ -67,14 +67,14 @@ const MEDIA3_FILES = [
 const cache = path.join(
   os.homedir(),
   ".cache",
-  "sveltenative",
+  "nativium",
   "decoders",
   `vpx${LIBVPX}-dav1d${DAV1D}-ndk${path.basename(ndk)}`,
 );
 const sources = path.join(
   os.homedir(),
   ".cache",
-  "sveltenative",
+  "nativium",
   "decoders",
   "src",
 );

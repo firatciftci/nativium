@@ -32,7 +32,7 @@ export default function setup(): void {
     "node",
     "npm",
     platform,
-    "sveltenative.node",
+    "nativium.node",
   );
   const built = statSync(binding, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   const stale = SOURCES.filter(

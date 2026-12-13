@@ -11,6 +11,7 @@ const LIGHTEN_ALPHA: f32 = 51.0 / 255.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    Bare,
     Button,
     Field,
 }
@@ -31,7 +32,18 @@ pub struct Look {
     pub radius: f32,
 }
 
+fn is_scroll_button(tree: &Tree, id: NodeId) -> bool {
+    is_pseudo(id)
+        && tree
+            .element(id)
+            .and_then(|element| Pseudo::of_tag(&element.tag))
+            .is_some_and(Pseudo::is_button)
+}
+
 pub fn part(tree: &Tree, id: NodeId) -> Option<Part> {
+    if is_scroll_button(tree, id) {
+        return Some(Part::Button);
+    }
     if is_pseudo(id) {
         let host = tree.originating(id);
         let is_file = tree
@@ -54,7 +66,8 @@ pub fn part(tree: &Tree, id: NodeId) -> Option<Part> {
             .as_str()
         {
             "submit" | "reset" | "button" | "color" => Some(Part::Button),
-            "checkbox" | "radio" | "hidden" | "image" | "file" | "range" => None,
+            "range" => Some(Part::Bare),
+            "checkbox" | "radio" | "hidden" | "image" | "file" => None,
             _ => Some(Part::Field),
         },
         _ => None,
@@ -143,12 +156,18 @@ impl Core {
 
     pub fn theme(&self, id: NodeId, style: &ComputedStyle, size: [f32; 2]) -> Option<Look> {
         let part = part(&self.tree, id)?;
-        if !style.appearance || is_styled(part, style) {
+        if !style.appearance || part != Part::Bare && is_styled(part, style) {
             return None;
         }
-        let host = self.tree.originating(id);
+        let own = is_scroll_button(&self.tree, id);
+        let host = if own { id } else { self.tree.originating(id) };
         let state = self.tree.element(host)?.state;
-        let phase = if self.tree.is_disabled(host) {
+        let is_disabled = if own {
+            state.has(State::DISABLED)
+        } else {
+            self.tree.is_disabled(host)
+        };
+        let phase = if is_disabled {
             Phase::Disabled
         } else if state.has(State::ACTIVE) {
             Phase::Pressed
@@ -160,6 +179,12 @@ impl Core {
         let is_chooser = self.env.profile == crate::style::Profile::Ios
             && self.tree.element(host)?.labeled_input() == Some(LabeledInput::Temporal);
         let look = match part {
+            Part::Bare => Look {
+                part,
+                fill: Rgba::TRANSPARENT,
+                border: None,
+                radius: 0.0,
+            },
             Part::Field if is_chooser => Look {
                 part,
                 fill: style.background_color.resolve(style.color),

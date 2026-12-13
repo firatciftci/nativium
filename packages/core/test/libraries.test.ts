@@ -1,8 +1,8 @@
 import "#dom/html-element";
+import { render } from "@nativium/svelte/headless";
 import { flushSync } from "svelte";
 import { describe, expect, it } from "vitest";
 import { installWindow } from "#dom/window";
-import { render } from "@sveltenative/core/headless";
 
 installWindow();
 const { default: Libraries } =

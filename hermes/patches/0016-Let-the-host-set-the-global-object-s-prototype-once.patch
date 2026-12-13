@@ -1,0 +1,538 @@
+From 6ad37d243fe10b62b4e8773b2d4da4bbc2ee4a06 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 21:44:10 -0500
+Subject: [PATCH 16/16] Let the host set the global object's prototype once
+
+Summary:
+Hermes makes the global object an immutable prototype object, so a host
+can't give it a prototype chain of its own. Browsers need one: a
+worker's global is a DedicatedWorkerGlobalScope, so
+`Object.getPrototypeOf(self)` is `DedicatedWorkerGlobalScope.prototype`
+and `self instanceof EventTarget` holds. WebIDL makes every [Global]
+object an immutable prototype exotic object, and V8 builds the chain
+when it creates the global, before any script runs.
+
+Add `RuntimeConfig::SettableGlobalPrototype` (`-Xsettable-global-prototype`
+in the CLIs). With it, the prototype of each realm's global object can be
+set once, from native code or from the host's own setup script; after
+that, and by default, the global is an immutable prototype object again.
+The check now covers the global object of every realm, not only the
+current one.
+
+A host can put a Proxy in that chain, as a browser's named properties
+object is, so a global variable reference that reaches a Proxy now
+calls its has trap before get or set (HasBinding) and throws a
+ReferenceError when the trap reports no such name. Before, an
+unresolvable name read as undefined, where V8 throws, and a strict-mode
+assignment created the global property.
+
+`Object.prototype.toString` returned "[object global]" for the global
+object before reading @@toStringTag, so a worker global printed as
+"[object global]" instead of "[object DedicatedWorkerGlobalScope]". The
+global object's builtinTag is host-defined, so it now reads
+@@toStringTag first, as for any object, and returns "[object global]"
+only when there is no string tag.
+
+As in upstream b27e8ee8a4, `Reflect.setPrototypeOf` returns false instead
+of throwing. The TypeError uses V8's wording and names the object the
+way V8 does: "Immutable prototype object '#<Window>' cannot have their
+prototype set", or 'Object.prototype'.
+
+Test Plan:
+test/hermes/settable-global-prototype.js covers the first set, the
+chain and its @@toStringTag, a second set through `Object.setPrototypeOf`, `Reflect`, and
+`__proto__`, setting the same prototype again, `Object.prototype`, a
+second realm's global, the has trap and ReferenceErrors through a Proxy
+in the chain, and the default configuration. Its output
+matches Chromium's in a dedicated worker. global-parent.js and
+immutable-prototype-exotic-object.js check the new message.
+---
+ include/hermes/VM/Runtime.h                   |   7 +
+ include/hermes/VM/RuntimeFlags.h              |   7 +
+ lib/VM/JSLib/Object.cpp                       |  10 +-
+ lib/VM/JSObject.cpp                           | 128 +++++++++++++++--
+ lib/VM/Runtime.cpp                            |   3 +
+ public/hermes/Public/RuntimeConfig.h          |   5 +
+ test/hermes/global-parent.js                  |   2 +-
+ .../immutable-prototype-exotic-object.js      |   2 +-
+ test/hermes/settable-global-prototype.js      | 130 ++++++++++++++++++
+ tools/hermes/hermes.cpp                       |   2 +
+ tools/hvm/hvm.cpp                             |   1 +
+ 11 files changed, 277 insertions(+), 20 deletions(-)
+ create mode 100644 test/hermes/settable-global-prototype.js
+
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index d5f57fbe..33101381 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -248,6 +248,9 @@ struct Realm {
+   /// binding. The names stay alive as keys of the global lexical record.
+   llvh::DenseMap<SymbolID, facebook::hermes::debugger::ScriptID>
+       globalLexicalScripts{};
++  /// Whether the prototype of the realm's global object can still be set
++  /// once (RuntimeConfig::SettableGlobalPrototype).
++  bool globalPrototypeSettable{false};
+ };
+ 
+ /// The Runtime encapsulates the entire context of a VM. Multiple instances can
+@@ -1359,6 +1362,10 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// environment.
+   const bool hasGlobalLexicalScope_;
+ 
++  /// Set to true if the prototype of each realm's global object can be set
++  /// once.
++  const bool hasSettableGlobalPrototype_;
++
+   /// Set to true if we should enable ECMA-402 Intl APIs.
+   const bool hasIntl_;
+ 
+diff --git a/include/hermes/VM/RuntimeFlags.h b/include/hermes/VM/RuntimeFlags.h
+index a68de107..8fa5c1bb 100644
+--- a/include/hermes/VM/RuntimeFlags.h
++++ b/include/hermes/VM/RuntimeFlags.h
+@@ -129,6 +129,13 @@ struct VMOnlyRuntimeFlags {
+       llvh::cl::init(vm::RuntimeConfig::getDefaultES6Proxy()),
+       llvh::cl::cat(RuntimeCategory)};
+ 
++  llvh::cl::opt<bool> SettableGlobalPrototype{
++      "Xsettable-global-prototype",
++      llvh::cl::desc("Let the prototype of each global object be set once"),
++      llvh::cl::init(false),
++      llvh::cl::Hidden,
++      llvh::cl::cat(RuntimeCategory)};
++
+   llvh::cl::opt<bool> Intl{
+       "Xintl",
+       llvh::cl::desc("Enable support for ECMA-402 Intl APIs"),
+diff --git a/lib/VM/JSLib/Object.cpp b/lib/VM/JSLib/Object.cpp
+index ee3c12db..60b806b5 100644
+--- a/lib/VM/JSLib/Object.cpp
++++ b/lib/VM/JSLib/Object.cpp
+@@ -1299,8 +1299,6 @@ CallResult<HermesValue> directObjectPrototypeToString(
+     str = runtime.getPredefinedString(Predefined::squareObjectUndefined);
+   } else if (arg->isNull()) {
+     str = runtime.getPredefinedString(Predefined::squareObjectNull);
+-  } else if (arg->getRaw() == runtime.getGlobal().getHermesValue().getRaw()) {
+-    str = runtime.getPredefinedString(Predefined::squareObjectGlobal);
+   } else {
+     auto res = toObject(runtime, arg);
+     if (res == ExecutionStatus::EXCEPTION) {
+@@ -1337,7 +1335,13 @@ CallResult<HermesValue> directObjectPrototypeToString(
+       return builder->getStringPrimitive().getHermesValue();
+     }
+ 
+-    // 18. If Type(tag) is not String, let tag be builtinTag.
++    // 18. If Type(tag) is not String, let tag be builtinTag. The global
++    // object's builtinTag is host-defined, so a host can give it a
++    // @@toStringTag through its prototype chain, as browsers do.
++    if (lv.O.get() == runtime.getGlobal().get()) {
++      return HermesValue::encodeStringValue(
++          runtime.getPredefinedString(Predefined::squareObjectGlobal));
++    }
+     CallResult<bool> isArrayRes = isArray(runtime, lv.O.get());
+     if (LLVM_UNLIKELY(isArrayRes == ExecutionStatus::EXCEPTION)) {
+       return ExecutionStatus::EXCEPTION;
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index 83699462..cc7e7337 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -215,6 +215,83 @@ CallResult<bool> proxyOpFlags(
+   return res;
+ }
+ 
++/// Throw V8's TypeError for setting the prototype of the immutable prototype
++/// object \p self, which names it after the nearest constructor on its
++/// prototype chain, or as Object.prototype.
++ExecutionStatus raiseImmutablePrototype(
++    Runtime &runtime,
++    JSObject *self,
++    bool isObjectPrototype) {
++  if (isObjectPrototype) {
++    return runtime.raiseTypeError(
++        "Immutable prototype object 'Object.prototype' cannot have their "
++        "prototype set");
++  }
++  GCScope gcScope(runtime);
++  SmallU16String<32> name{};
++  MutableHandle<JSObject> cur{runtime, self};
++  for (; cur.get() && !cur->isProxyObject() && name.empty();
++       cur = cur->getParent(runtime)) {
++    NamedPropertyDescriptor desc;
++    if (!JSObject::getOwnNamedDescriptor(
++            cur,
++            runtime,
++            Predefined::getSymbolID(Predefined::constructor),
++            desc) ||
++        desc.flags.accessor || desc.flags.hostObject ||
++        desc.flags.proxyObject) {
++      continue;
++    }
++    auto ctor = JSObject::getNamedSlotValueUnsafe(*cur, runtime, desc)
++                    .unboxToHV(runtime);
++    if (!vmisa<Callable>(ctor)) {
++      continue;
++    }
++    auto ctorHandle = runtime.makeHandle(vmcast<Callable>(ctor));
++    if (!JSObject::getOwnNamedDescriptor(
++            ctorHandle,
++            runtime,
++            Predefined::getSymbolID(Predefined::name),
++            desc) ||
++        desc.flags.accessor || desc.flags.hostObject ||
++        desc.flags.proxyObject) {
++      continue;
++    }
++    auto nameValue = JSObject::getNamedSlotValueUnsafe(*ctorHandle, runtime, desc)
++                         .unboxToHV(runtime);
++    if (nameValue.isString()) {
++      nameValue.getString()->appendUTF16String(name);
++    }
++  }
++  if (name.empty()) {
++    static const char16_t object[] = u"Object";
++    name.append(object, object + 6);
++  }
++  return runtime.raiseTypeError(
++      TwineChar16("Immutable prototype object '#<") +
++      UTF16Ref(name.data(), name.size()) +
++      ">' cannot have their prototype set");
++}
++
++/// A global variable reference that reaches the Proxy \p proxy in the global
++/// object's prototype chain resolves only if the Proxy has \p name (ES2024
++/// 9.1.1.2.1 HasBinding), so call its has trap and throw a ReferenceError
++/// when it reports no such property, as V8 does.
++ExecutionStatus
++proxyMustHave(Runtime &runtime, Handle<JSObject> proxy, SymbolID name) {
++  CallResult<bool> has = JSProxy::hasNamed(proxy, runtime, name);
++  if (LLVM_UNLIKELY(has == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  if (!*has) {
++    return runtime.raiseReferenceError(
++        TwineChar16("Property '") +
++        runtime.getIdentifierTable().getStringViewForDev(runtime, name) +
++        "' doesn't exist");
++  }
++  return ExecutionStatus::RETURNED;
++}
++
+ } // namespace
+ 
+ CallResult<bool> JSObject::setParent(
+@@ -236,19 +313,24 @@ CallResult<bool> JSObject::setParent(
+     return true;
+   // ES2022 10.4.7 Immutable Prototype Exotic Objects
+   // The [[SetPrototypeOf]] for %Object.prototype% is supposed to be
+-  // SetImmutablePrototype, which returns false and subsequently throws
+-  // when the argument isn't the same as the existing prototype,
+-  // which we've already checked above.
++  // SetImmutablePrototype, which returns false when the argument isn't the
++  // same as the existing prototype, which we've already checked above.
+   // %Object.prototype% is the only object in the spec which is an immutable
+   // prototype exotic object.
+-  // The global object's parent is host-defined,
+-  // so we also make the global object be an immutable prototype object
+-  // because modifying the parent of a global object can lead to bizarre
+-  // states like Proxies in the parent chain of the global object.
+-  if (LLVM_UNLIKELY(self == runtime.objectPrototypeRawPtr) ||
+-      LLVM_UNLIKELY(self == runtime.getGlobal().get())) {
+-    return runtime.raiseTypeError(
+-        "Cannot set prototype of immutable prototype object");
++  // The global object's parent is host-defined, so, as in WebIDL's [Global]
++  // interfaces, the global object of every realm is an immutable prototype
++  // object too. With RuntimeConfig::SettableGlobalPrototype, the host can
++  // set it once first, the way a browser builds a worker global's chain.
++  Realm *globalRealm = nullptr;
++  bool isObjectPrototype = self == runtime.objectPrototypeRawPtr;
++  if (LLVM_UNLIKELY(isObjectPrototype) ||
++      LLVM_UNLIKELY(globalRealm = runtime.realmOfGlobal(self))) {
++    if (!globalRealm || !globalRealm->globalPrototypeSettable) {
++      if (opFlags.getThrowOnError()) {
++        return raiseImmutablePrototype(runtime, self, isObjectPrototype);
++      }
++      return false;
++    }
+   }
+   // 5.
+   if (!self->isExtensible()) {
+@@ -283,6 +365,9 @@ CallResult<bool> JSObject::setParent(
+ 
+   // 9.
+   self->parent_.set(runtime, parent, runtime.getHeap());
++  if (LLVM_UNLIKELY(globalRealm != nullptr)) {
++    globalRealm->globalPrototypeSettable = false;
++  }
+   // 10.
+   return true;
+ }
+@@ -1198,8 +1283,14 @@ CallResult<PseudoHandle<>> JSObject::getNamedWithReceiver_RJS(
+     return createPseudoHandle(*res);
+   } else {
+     assert(desc.flags.proxyObject && "descriptor flags are impossible");
+-    return JSProxy::getNamed(
+-        runtime.makeHandle(propObj), runtime, name, receiver);
++    Handle<JSObject> proxy = runtime.makeHandle(propObj);
++    if (LLVM_UNLIKELY(opFlags.getMustExist())) {
++      auto res = proxyMustHave(runtime, proxy, name);
++      if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
++        return ExecutionStatus::EXCEPTION;
++      }
++    }
++    return JSProxy::getNamed(proxy, runtime, name, receiver);
+   }
+ }
+ 
+@@ -1494,8 +1585,15 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
+     }
+ 
+     if (LLVM_UNLIKELY(desc.flags.proxyObject)) {
+-      CallResult<bool> setRes = JSProxy::setNamed(
+-          runtime.makeHandle(propObj), runtime, name, valueHandle, receiver);
++      Handle<JSObject> proxy = runtime.makeHandle(propObj);
++      if (LLVM_UNLIKELY(opFlags.getMustExist())) {
++        auto res = proxyMustHave(runtime, proxy, name);
++        if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
++          return ExecutionStatus::EXCEPTION;
++        }
++      }
++      CallResult<bool> setRes =
++          JSProxy::setNamed(proxy, runtime, name, valueHandle, receiver);
+       if (LLVM_UNLIKELY(setRes == ExecutionStatus::EXCEPTION)) {
+         return ExecutionStatus::EXCEPTION;
+       }
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index a3db4e06..db5e0d68 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -302,6 +302,7 @@ Runtime::Runtime(
+       hasES6BlockScoping_(runtimeConfig.getES6BlockScoping()),
+       hasTDZ_(runtimeConfig.getEnableTDZ()),
+       hasGlobalLexicalScope_(runtimeConfig.getGlobalLexicalScope()),
++      hasSettableGlobalPrototype_(runtimeConfig.getSettableGlobalPrototype()),
+       hasIntl_(runtimeConfig.getIntl()),
+       hasMicrotaskQueue_(runtimeConfig.getMicrotaskQueue()),
+       shouldRandomizeMemoryLayout_(runtimeConfig.getRandomizeMemoryLayout()),
+@@ -384,6 +385,7 @@ Runtime::Runtime(
+   // specialCodeBlockRuntimeModule_ will be owned by runtimeModuleList_.
+   realms_.push_back(std::make_unique<Realm>());
+   currentRealm_ = realms_.back().get();
++  currentRealm_->globalPrototypeSettable = hasSettableGlobalPrototype_;
+ 
+   RuntimeModuleFlags flags;
+   flags.hidesEpilogue = true;
+@@ -1525,6 +1527,7 @@ Realm *Runtime::createRealm() {
+   saveRealm(*callerRealm);
+   realms_.push_back(std::make_unique<Realm>());
+   Realm *realm = realms_.back().get();
++  realm->globalPrototypeSettable = hasSettableGlobalPrototype_;
+   realm->values.set(*this, *values);
+   currentRealm_ = realm;
+   realmValues_ = values.getHermesValue();
+diff --git a/public/hermes/Public/RuntimeConfig.h b/public/hermes/Public/RuntimeConfig.h
+index 66cbb03e..bf2d65d9 100644
+--- a/public/hermes/Public/RuntimeConfig.h
++++ b/public/hermes/Public/RuntimeConfig.h
+@@ -78,6 +78,11 @@ class PinnedHermesValue;
+   /* Support for async generators in eval. */                          \
+   F(constexpr, bool, EnableAsyncGenerators, false)                     \
+                                                                        \
++  /* Let the host set the prototype of each realm's global object */   \
++  /* once, as a browser builds a worker global's prototype chain. */  \
++  /* After that, and by default, the prototype is immutable. */       \
++  F(constexpr, bool, SettableGlobalPrototype, false)                   \
++                                                                       \
+   /* Support for ECMA-402 Intl APIs. */                                \
+   F(constexpr, bool, Intl, true)                                       \
+                                                                        \
+diff --git a/test/hermes/global-parent.js b/test/hermes/global-parent.js
+index 9b17d296..3f711343 100644
+--- a/test/hermes/global-parent.js
++++ b/test/hermes/global-parent.js
+@@ -14,4 +14,4 @@ try {
+ } catch (e) {
+   print(e.name, e.message);
+ }
+-// CHECK: TypeError Cannot set prototype of immutable prototype object
++// CHECK: TypeError Immutable prototype object '#<Object>' cannot have their prototype set
+diff --git a/test/hermes/immutable-prototype-exotic-object.js b/test/hermes/immutable-prototype-exotic-object.js
+index 38c96c88..888be13d 100644
+--- a/test/hermes/immutable-prototype-exotic-object.js
++++ b/test/hermes/immutable-prototype-exotic-object.js
+@@ -15,4 +15,4 @@ try {
+ } catch (e) {
+   print(e.name, e.message);
+ }
+-// CHECK: TypeError Cannot set prototype of immutable prototype object
++// CHECK: TypeError Immutable prototype object 'Object.prototype' cannot have their prototype set
+diff --git a/test/hermes/settable-global-prototype.js b/test/hermes/settable-global-prototype.js
+new file mode 100644
+index 00000000..57109807
+--- /dev/null
++++ b/test/hermes/settable-global-prototype.js
+@@ -0,0 +1,130 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -test262 -Xsettable-global-prototype %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -test262 -Xsettable-global-prototype -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -test262 %s | %FileCheck --match-full-lines --check-prefix=IMMUTABLE %s
++
++// With -Xsettable-global-prototype, the prototype of each realm's global
++// object can be set once, as a browser builds a worker global's prototype
++// chain. After that, and without the flag, the global is an immutable
++// prototype object, and the messages follow V8.
++
++function attempt(label, fn) {
++  try {
++    print(label, fn());
++  } catch (e) {
++    print(label, e.name + ": " + e.message);
++  }
++}
++
++class EventTarget {}
++class WorkerGlobalScope extends EventTarget {}
++class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
++Object.defineProperty(
++  DedicatedWorkerGlobalScope.prototype,
++  Symbol.toStringTag,
++  {value: 'DedicatedWorkerGlobalScope', configurable: true},
++);
++
++attempt("same", () => Reflect.setPrototypeOf(globalThis, Object.prototype));
++attempt("set", () =>
++  Object.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype) ===
++    globalThis);
++attempt("chain", () =>
++  [
++    Object.getPrototypeOf(globalThis) === DedicatedWorkerGlobalScope.prototype,
++    globalThis instanceof WorkerGlobalScope,
++    globalThis instanceof EventTarget,
++  ].join());
++attempt("tag", () => Object.prototype.toString.call(globalThis));
++attempt("set again", () => Object.setPrototypeOf(globalThis, {}));
++attempt("reflect", () => Reflect.setPrototypeOf(globalThis, {}));
++attempt("same again", () =>
++  Reflect.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype));
++attempt("__proto__", () => {
++  globalThis.__proto__ = {};
++});
++attempt("object prototype", () => Object.setPrototypeOf(Object.prototype, {}));
++attempt("object prototype reflect", () =>
++  Reflect.setPrototypeOf(Object.prototype, {}));
++
++// CHECK: same true
++// CHECK-NEXT: set true
++// CHECK-NEXT: chain true,true,true
++// CHECK-NEXT: tag [object DedicatedWorkerGlobalScope]
++// CHECK-NEXT: set again TypeError: Immutable prototype object '#<DedicatedWorkerGlobalScope>' cannot have their prototype set
++// CHECK-NEXT: reflect false
++// CHECK-NEXT: same again true
++// CHECK-NEXT: __proto__ TypeError: Immutable prototype object '#<DedicatedWorkerGlobalScope>' cannot have their prototype set
++// CHECK-NEXT: object prototype TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
++// CHECK-NEXT: object prototype reflect false
++
++var other = $262.createRealm().global;
++attempt("other realm", () =>
++  [
++    Reflect.setPrototypeOf(other, null),
++    Reflect.setPrototypeOf(other, {}),
++    Object.getPrototypeOf(other) === null,
++  ].join());
++
++// CHECK-NEXT: other realm true,false,true
++
++// A global variable reference that reaches a Proxy in the global object's
++// prototype chain calls its has trap first, as V8 does.
++var proxied = $262.createRealm();
++proxied.global.print = print;
++attempt("proxied", () => proxied.evalScript(`
++  var traps = [];
++  Object.setPrototypeOf(globalThis, new Proxy(Object.create(Object.prototype), {
++    has(target, key) {
++      traps.push("has " + key);
++      return key === "named" || Reflect.has(target, key);
++    },
++    get(target, key, receiver) {
++      if (key === "named") {
++        traps.push("get " + key);
++        return "value";
++      }
++      return Reflect.get(target, key, receiver);
++    },
++  }));
++  print("read", named);
++  try {
++    missing;
++  } catch (e) {
++    print("missing", e.name);
++  }
++  (function () {
++    "use strict";
++    try {
++      undeclared = 1;
++    } catch (e) {
++      print("strict write", e.name, Object.hasOwn(globalThis, "undeclared"));
++    }
++  })();
++  print("traps", traps.join());
++`));
++
++// CHECK-NEXT: read value
++// CHECK-NEXT: missing ReferenceError
++// CHECK-NEXT: strict write ReferenceError false
++// CHECK-NEXT: traps has named,get named,has missing,has undeclared
++// CHECK-NEXT: proxied undefined
++
++// IMMUTABLE: same true
++// IMMUTABLE-NEXT: set TypeError: Immutable prototype object '#<Object>' cannot have their prototype set
++// IMMUTABLE-NEXT: chain false,false,false
++// IMMUTABLE-NEXT: tag [object global]
++// IMMUTABLE-NEXT: set again TypeError: Immutable prototype object '#<Object>' cannot have their prototype set
++// IMMUTABLE-NEXT: reflect false
++// IMMUTABLE-NEXT: same again false
++// IMMUTABLE-NEXT: __proto__ TypeError: Immutable prototype object '#<Object>' cannot have their prototype set
++// IMMUTABLE-NEXT: object prototype TypeError: Immutable prototype object 'Object.prototype' cannot have their prototype set
++// IMMUTABLE-NEXT: object prototype reflect false
++// IMMUTABLE-NEXT: other realm false,false,false
++// IMMUTABLE-NEXT: proxied TypeError: Immutable prototype object '#<Object>' cannot have their prototype set
+diff --git a/tools/hermes/hermes.cpp b/tools/hermes/hermes.cpp
+index aa785867..fab4caf8 100644
+--- a/tools/hermes/hermes.cpp
++++ b/tools/hermes/hermes.cpp
+@@ -126,6 +126,7 @@ static int executeHBCBytecodeFromCL(
+               cl::compilerRuntimeFlags.EmitAsyncBreakCheck)
+           .withVMExperimentFlags(flags.VMExperimentFlags)
+           .withES6Proxy(flags.ES6Proxy)
++          .withSettableGlobalPrototype(flags.SettableGlobalPrototype)
+           .withIntl(flags.Intl)
+           .withMicrotaskQueue(flags.MicrotaskQueue)
+           .withEnableSampleProfiling(
+@@ -224,6 +225,7 @@ static vm::RuntimeConfig getReplRuntimeConfig() {
+               .build())
+       .withVMExperimentFlags(flags.VMExperimentFlags)
+       .withES6Proxy(flags.ES6Proxy)
++      .withSettableGlobalPrototype(flags.SettableGlobalPrototype)
+       .withEnableAsyncGenerators(cl::compilerRuntimeFlags.EnableAsyncGenerators)
+       .withIntl(flags.Intl)
+       .withMicrotaskQueue(flags.MicrotaskQueue)
+diff --git a/tools/hvm/hvm.cpp b/tools/hvm/hvm.cpp
+index b039f3bb..9a53c2ef 100644
+--- a/tools/hvm/hvm.cpp
++++ b/tools/hvm/hvm.cpp
+@@ -138,6 +138,7 @@ int main(int argc, char **argv) {
+           .withGCConfig(gcConfigBuilder.build())
+           .withMaxNumRegisters(flags.MaxNumRegisters)
+           .withES6Proxy(flags.ES6Proxy)
++          .withSettableGlobalPrototype(flags.SettableGlobalPrototype)
+           .withIntl(flags.Intl)
+           .withMicrotaskQueue(flags.MicrotaskQueue)
+           .withTrackIO(flags.TrackBytecodeIO)
+-- 
+2.56.0
+

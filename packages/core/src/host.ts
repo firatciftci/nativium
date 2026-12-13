@@ -58,6 +58,7 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
+  allowsLoad?: (directive: string, url: string) => boolean;
   visibility?: (isHidden: boolean) => void;
   keyboard?: (inset: number) => void;
   storage?: HostStorage;
@@ -210,6 +211,7 @@ export type Host = Backend & {
   animations?: (request: string) => string;
   text?: (request: string) => string;
   animationEvents?: () => void;
+  frameEnd?: () => void;
   fonts?: () => string;
   loadFont?: (index: number) => void;
   fontsChanged?: () => void;
@@ -225,6 +227,8 @@ export type Host = Backend & {
   portStart?: (port: number) => void;
   portClose?: (port: number) => void;
   portJoin?: (name: string) => number;
+  shareBuffer?: (buffer: object) => number;
+  sharedBuffer?: (id: number) => object | null;
   portMessage?: (
     port: number,
     json: string,
@@ -238,21 +242,47 @@ export type Host = Backend & {
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;
-  load?: (url: string) => boolean;
+  load?: (url: string, global?: object) => boolean;
   scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
   createRealm?: () => object | null;
   evaluateInRealm?: (global: object, source: string, url: string) => unknown;
+  setPromiseJobCallbacks?: (
+    capture: () => unknown,
+    before: (context: unknown, realm: object | null) => void,
+    after: () => void,
+  ) => boolean;
+  setCodeGenerationCallback?: (
+    callback:
+      | ((
+          global: object,
+          source: string | undefined,
+          original: unknown,
+        ) => string | { error: string } | undefined)
+      | undefined,
+  ) => boolean;
+  setIsHTMLDDA?: (object: object) => void;
+  setGlobalIndexHandler?: (
+    global: object,
+    canApply: (
+      operation: "defineProperty" | "set" | "deleteProperty",
+      index: number,
+      shouldThrow: boolean,
+    ) => boolean,
+  ) => void;
+  setGlobalIndex?: (global: object, index: number, value?: unknown) => void;
+  createWindowProxy?: (global: object) => object;
+  setWindowProxyTarget?: (proxy: object, global: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };
 
 export function host(): Host {
-  const found = (globalThis as typeof globalThis & { __sveltenative?: Host })
-    .__sveltenative;
+  const found = (globalThis as typeof globalThis & { __nativium?: Host })
+    .__nativium;
   if (found == null)
-    throw new Error("no native host: globalThis.__sveltenative is missing");
+    throw new Error("no native host: globalThis.__nativium is missing");
   return found;
 }

@@ -3,11 +3,11 @@ import {
   computedOf,
   createText,
   document,
-  during,
   formOwner,
   handlerDescriptors,
   interfaces,
   nodeTree,
+  setScriptText,
   slots,
   SNDocument,
   SNElement,
@@ -22,7 +22,7 @@ import { declarationOf } from "./xml-markup.ts";
 type Kind = "string" | "nullable" | "url" | "boolean";
 
 interface Numeric {
-  type: "long" | "unsigned" | "positive" | "fallback" | "clamped";
+  type: "long" | "limited" | "unsigned" | "positive" | "fallback" | "clamped";
   fallback: number;
   min?: number;
   max?: number;
@@ -260,10 +260,13 @@ const SIMPLE: Record<string, Record<Kind, string>> = {
 };
 
 const UNSIGNED: Numeric = { type: "unsigned", fallback: 0 };
+const LIMITED: Numeric = { type: "limited", fallback: -1 };
 
 const NUMERIC: Record<string, Record<string, Numeric>> = {
   HTMLImageElement: { hspace: UNSIGNED, vspace: UNSIGNED },
   HTMLInputElement: {
+    maxLength: LIMITED,
+    minLength: LIMITED,
     size: {
       type: "positive",
       fallback: 20,
@@ -271,6 +274,7 @@ const NUMERIC: Record<string, Record<string, Numeric>> = {
         `The value provided is ${value}, which is an invalid size.`,
     },
   },
+  HTMLLIElement: { value: { type: "long", fallback: 0 } },
   HTMLMarqueeElement: {
     hspace: UNSIGNED,
     vspace: UNSIGNED,
@@ -291,6 +295,8 @@ const NUMERIC: Record<string, Record<string, Numeric>> = {
   },
   HTMLVideoElement: { height: UNSIGNED, width: UNSIGNED },
   HTMLTextAreaElement: {
+    maxLength: LIMITED,
+    minLength: LIMITED,
     cols: { type: "fallback", fallback: 20 },
     rows: { type: "fallback", fallback: 2 },
   },
@@ -485,6 +491,51 @@ function toUint32(value: unknown): number {
   return Uint32Array.of(Number(value))[0] ?? 0;
 }
 
+function lengthProblem(
+  element: SNElement,
+  property: string,
+  value: number,
+): string | null {
+  if (value < 0) return `The value provided (${value}) is not positive or 0.`;
+  const isMaximum = property === "maxLength";
+  const other: unknown = Reflect.get(
+    element,
+    isMaximum ? "minLength" : "maxLength",
+  );
+  if (typeof other !== "number" || other < 0) return null;
+  if (isMaximum && value < other)
+    return `The maxLength provided (${value}) is less than the minimum bound (${other}).`;
+  if (!isMaximum && value > other)
+    return `The minLength provided (${value}) is greater than the maximum bound (${other}).`;
+  return null;
+}
+
+function checkLength(
+  element: SNElement,
+  owner: string,
+  property: string,
+  value: number,
+): void {
+  const problem = lengthProblem(element, property, value);
+  if (problem != null)
+    throw new DOMException(
+      `Failed to set the '${property}' property on '${owner}': ${problem}`,
+      "IndexSizeError",
+    );
+}
+
+function reflectedNumber(spec: Numeric, value: number): number {
+  const { type, fallback } = spec;
+  if (type === "long")
+    return value >= -MAX_LONG - 1 && value <= MAX_LONG ? value : fallback;
+  if (type === "clamped")
+    return value < 0
+      ? fallback
+      : Math.min(Math.max(value, spec.min ?? 0), spec.max ?? MAX_LONG);
+  const lowest = type === "unsigned" || type === "limited" ? 0 : 1;
+  return value >= lowest && value <= MAX_LONG ? value : fallback;
+}
+
 function numeric(
   spec: Numeric,
   attribute: string,
@@ -496,19 +547,13 @@ function numeric(
     (element) => {
       const text = read(element, attribute);
       const value = text == null ? null : parseInteger(text);
-      if (value == null) return fallback;
-      if (type === "long")
-        return value >= -MAX_LONG - 1 && value <= MAX_LONG ? value : fallback;
-      if (type === "clamped")
-        return value < 0
-          ? fallback
-          : Math.min(Math.max(value, spec.min ?? 0), spec.max ?? MAX_LONG);
-      const lowest = type === "unsigned" ? 0 : 1;
-      return value >= lowest && value <= MAX_LONG ? value : fallback;
+      return value == null ? fallback : reflectedNumber(spec, value);
     },
     (element, raw) => {
-      if (type === "long") {
-        writeAttribute(element, attribute, String(toInt32(raw)));
+      if (type === "long" || type === "limited") {
+        const value = toInt32(raw);
+        if (type === "limited") checkLength(element, owner, property, value);
+        writeAttribute(element, attribute, String(value));
         return;
       }
       const value = toUint32(raw);
@@ -908,12 +953,7 @@ const SPECIAL: Record<string, PropertyDescriptorMap> = {
       },
     ),
     text: accessor(childText, (element, value) => {
-      during(
-        "Failed to set the 'text' property on 'HTMLScriptElement': ",
-        () => {
-          replaceText(element, value);
-        },
-      );
+      setScriptText(element, "text", value, String(value));
     }),
     innerText: accessor(
       (element) =>

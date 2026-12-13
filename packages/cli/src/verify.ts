@@ -1,10 +1,6 @@
-import type {
-  AXNode,
-  ReaderTree,
-  Rect,
-} from "@sveltenative/core/internal/a11y";
-import type { Controller, Device, Log } from "@sveltenative/core/internal/dev";
-import { readerMismatches } from "@sveltenative/core/internal/a11y";
+import type { AXNode, ReaderTree, Rect } from "@nativium/core/internal/a11y";
+import type { Controller, Device, Log } from "@nativium/core/internal/dev";
+import { readerMismatches } from "@nativium/core/internal/a11y";
 import { Buffer } from "node:buffer";
 import { execFile } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -239,7 +235,7 @@ export async function verify(
   const devices = matching.filter(
     (device) => chosen.has(device.id) || chosen.has(device.name),
   );
-  const out = path.join(root, ".sveltenative", "verify");
+  const out = path.join(root, ".nativium", "verify");
   mkdirSync(out, { recursive: true });
   const problems: Array<string> = [];
   for (const device of devices)

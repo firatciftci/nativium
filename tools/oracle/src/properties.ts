@@ -296,7 +296,18 @@ export type Measured = {
   geometry: Geometry | "raster" | null;
 };
 
-export const PSEUDOS = ["marker", "before", "after", "backdrop"] as const;
+export const PSEUDOS = [
+  "marker",
+  "before",
+  "after",
+  "backdrop",
+  "scroll-marker-group",
+  "scroll-button(block-start)",
+  "scroll-button(inline-start)",
+  "scroll-button(inline-end)",
+  "scroll-button(block-end)",
+  "scroll-marker",
+] as const;
 
 export const PSEUDO_PROPERTIES = [
   "display",
@@ -380,6 +391,7 @@ export const PAINT_FIXTURES = [
   "Preserve3d",
   "ContainmentPaint",
   "TopLayer",
+  "ScrollMarkers",
   "CollapsedColumns",
   "ClipProxies",
   "IntersectingPlanes",
@@ -397,6 +409,7 @@ export const PAINT_FIXTURES = [
   "FilterHtml",
   "MulticolHits",
   "MulticolPaint",
+  "ScrollLayers",
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],

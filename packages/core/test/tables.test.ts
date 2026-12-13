@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { internals, nodeIdOf } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
 import TableEdit from "./fixtures/TableEdit.svelte";
 import TableEdited from "./fixtures/TableEdited.svelte";
 

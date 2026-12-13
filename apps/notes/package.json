@@ -1,0 +1,17 @@
+{
+  "name": "notes",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*",
+    "nativium": "workspace:*"
+  }
+}

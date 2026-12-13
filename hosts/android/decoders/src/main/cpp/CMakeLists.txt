@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(sveltenative_decoders C CXX)
+project(nativium_decoders C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,6 @@ target_compile_options(dav1dJNI PRIVATE -O2 -fvisibility=hidden -ffunction-secti
 target_link_options(dav1dJNI PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 target_link_libraries(dav1dJNI cpu_features ${DECODERS_ABI}/lib/libdav1d.a android log)
 
-add_library(sveltenative_video SHARED video.cpp)
-target_compile_options(sveltenative_video PRIVATE -O2 -Werror -fvisibility=hidden)
-target_link_libraries(sveltenative_video android)
+add_library(nativium_video SHARED video.cpp)
+target_compile_options(nativium_video PRIVATE -O2 -Werror -fvisibility=hidden)
+target_link_libraries(nativium_video android)

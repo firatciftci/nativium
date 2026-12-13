@@ -1,6 +1,7 @@
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: sveltenative({ app: { name: "Native" } }),
+  plugins: [svelte(), nativium({ app: { name: "Native" } })],
 });

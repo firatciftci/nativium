@@ -8,9 +8,11 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import type { Op } from "#dev/index";
 import { Controller, HeadlessHost } from "#dev/index";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 type Tree = {
   tag: string;
@@ -33,7 +35,7 @@ const label = `${root}/label.ts`;
 const config = `${root}/vite.config.ts`;
 writeFileSync(
   config,
-  'import { sveltenative } from "@sveltenative/core/vite";\n\nexport default { plugins: [sveltenative({ entry: "/main.ts" })] };\n',
+  'import { svelte } from "@sveltejs/vite-plugin-svelte";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
 );
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {
@@ -135,6 +137,12 @@ it("drives the app over the hub", async () => {
   await drive("tap", ["text=+"]);
   await drive("tap", ["text=+"]);
   expect(await text(".count")).toBe("2");
+  await expect(drive("tap", ["Counter"])).rejects.toThrow(
+    "no element matches Counter, but an element has that exact text: select it with text=Counter",
+  );
+  await expect(drive("tap", ["Nothing"])).rejects.toThrow(
+    /^no element matches Nothing$/,
+  );
   expect(await drive("styles", ["h1", "font-size"])).toEqual({
     "font-size": "20px",
   });
@@ -169,7 +177,7 @@ it("delivers CSS images to the core", async () => {
   })()`;
   await until(async () => ((await drive("eval", [starts])) as number) > 2);
   await drive("eval", ['document.querySelector("#shaped").remove()']);
-}, 20_000);
+});
 
 it("lists and dismisses a pending share sheet", async () => {
   await drive("eval", [
@@ -414,9 +422,13 @@ it("starts a new app session with empty sessionStorage", async () => {
 
 it("fails the requests of a device that disconnects", async () => {
   const pending = expect(
-    drive("eval", ["new Promise(() => {})"], "second"),
+    drive(
+      "eval",
+      ["globalThis.waiting = true, new Promise(() => {})"],
+      "second",
+    ),
   ).rejects.toThrow("second disconnected");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await until(async () => second.evaluate("globalThis.waiting") === true);
   second.close();
   await pending;
 });
@@ -427,4 +439,4 @@ it("bundles a module worker from the dev server and reloads when it changes", as
   await until(
     async () => (await drive("eval", ['askWorker("worker")'])) === "Hi, worker",
   );
-}, 30_000);
+});

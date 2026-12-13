@@ -1,7 +1,7 @@
+import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, assert, describe, expect, inject, it } from "vitest";
 import { document, SNElement } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import { RESIZER_CASES } from "./fixtures/resizer-cases.ts";
 import Resizer from "./fixtures/Resizer.svelte";
 

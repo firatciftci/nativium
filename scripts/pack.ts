@@ -33,9 +33,15 @@ const BINDINGS = [
   "win32-x64-msvc",
 ];
 const PREBUILT = new Set(["win32-arm64-msvc", "win32-x64-msvc"]);
-const SOURCES = ["core", "ui", "cli", "create"].map((name) =>
-  path.join(root, "packages", name),
-);
+const SOURCES = [
+  "core",
+  "vite",
+  "svelte",
+  "sveltekit",
+  "ui",
+  "cli",
+  "create",
+].map((name) => path.join(root, "packages", name));
 const NATIVE = [
   path.join(root, "hosts", "ios"),
   path.join(root, "hosts", "android"),
@@ -154,14 +160,12 @@ run(
 );
 for (const name of PREBUILT)
   if (
-    !existsSync(
-      path.join(root, "crates", "node", "npm", name, "sveltenative.node"),
-    )
+    !existsSync(path.join(root, "crates", "node", "npm", name, "nativium.node"))
   )
     throw new Error(
-      `crates/node/npm/${name}/sveltenative.node is missing; download it from the windows workflow artifacts`,
+      `crates/node/npm/${name}/nativium.node is missing; download it from the windows workflow artifacts`,
     );
-await prepareFrameworks(["SvelteNativeGPU"]);
+await prepareFrameworks(["NativiumGPU"]);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
 run(

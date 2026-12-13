@@ -30,6 +30,7 @@ const Tag = {
   Port: 23,
   Exception: 24,
   Host: 25,
+  Shared: 26,
 } as const;
 
 export type Cloned = { bytes: Uint8Array<ArrayBuffer>; ports: Array<number> };
@@ -40,16 +41,40 @@ export type PortHooks = {
   create: (id: number) => object;
 };
 
-const registry: { hooks: PortHooks | null } = { hooks: null };
+export type SharedHooks = {
+  share: (buffer: object) => number | null;
+  take: (id: number) => object | null;
+};
+
+export type Sharing = "shared" | "storage" | "unshared";
+
+const registry: {
+  hooks: PortHooks | null;
+  shared: SharedHooks | null;
+  storageDepth: number;
+} = { hooks: null, shared: null, storageDepth: 0 };
 
 export function setPortHooks(next: PortHooks): void {
   registry.hooks = next;
 }
 
+export function setSharedHooks(next: SharedHooks): void {
+  registry.shared = next;
+}
+
+export function forStorage<T>(body: () => T): T {
+  registry.storageDepth++;
+  try {
+    return body();
+  } finally {
+    registry.storageDepth--;
+  }
+}
+
 type ViewConstructor = new (
-  buffer: ArrayBuffer,
+  buffer: ArrayBufferLike,
   byteOffset: number,
-  length: number,
+  length?: number,
 ) => ArrayBufferView;
 
 const VIEWS: Array<[string, ViewConstructor | undefined]> = [
@@ -81,7 +106,6 @@ const UNCLONEABLE = new Set([
   "WeakMap",
   "WeakSet",
   "WeakRef",
-  "SharedArrayBuffer",
   "Symbol",
 ]);
 const CLONE_PREFIX = "Failed to execute 'structuredClone' on 'Window': ";
@@ -131,11 +155,18 @@ function tagOf(value: object): string {
   return Object.prototype.toString.call(value).slice(8, -1);
 }
 
+function isBuffer(value: unknown): value is ArrayBufferLike {
+  return (
+    value instanceof ArrayBuffer ||
+    (typeof value === "object" &&
+      value !== null &&
+      tagOf(value) === "SharedArrayBuffer")
+  );
+}
+
 function cloneError(prefix: string, message: string): DOMException {
   return new DOMException(`${prefix}${message}`, "DataCloneError");
 }
-
-const detachedBuffers = new WeakSet<ArrayBuffer>();
 
 function isDetached(buffer: ArrayBuffer): boolean {
   const detached: unknown = Reflect.get(buffer, "detached");
@@ -173,52 +204,71 @@ export function pin(buffer: ArrayBuffer): void {
 
 export function detach(buffer: ArrayBuffer): void {
   pinned.delete(buffer);
-  const hermes: unknown = Reflect.get(globalThis, "HermesInternal");
-  const native: unknown =
-    hermes == null ? null : Reflect.get(hermes, "detachArrayBuffer");
-  if (typeof native !== "function") {
-    buffer.transfer();
-    return;
-  }
-  Reflect.apply(native, undefined, [buffer]);
-  detachedBuffers.add(buffer);
+  buffer.transfer();
 }
 
-export function installTransfer(): void {
-  if ("transfer" in ArrayBuffer.prototype) return;
-  const methods = {
-    transfer(this: ArrayBuffer, newLength?: number): ArrayBuffer {
-      if (detachedBuffers.has(this))
-        throw new TypeError(
-          "Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer",
-        );
-      const length =
-        newLength === undefined ? this.byteLength : Math.trunc(newLength);
-      if (!(length >= 0 && length <= Number.MAX_SAFE_INTEGER))
-        throw new RangeError("Invalid array buffer length");
-      const out = new ArrayBuffer(length);
-      new Uint8Array(out).set(
-        new Uint8Array(this, 0, Math.min(length, this.byteLength)),
-      );
-      detach(this);
-      return out;
-    },
-    transferToFixedLength(this: ArrayBuffer, newLength?: number): ArrayBuffer {
-      return methods.transfer.call(this, newLength);
-    },
-  };
-  for (const [name, value] of Object.entries(methods))
-    Reflect.defineProperty(ArrayBuffer.prototype, name, {
-      value,
-      writable: true,
-      configurable: true,
-    });
-  Reflect.defineProperty(ArrayBuffer.prototype, "detached", {
-    get(this: ArrayBuffer): boolean {
-      return detachedBuffers.has(this);
-    },
-    configurable: true,
-  });
+type ViewShape = { offset: number; length: number; tracking: boolean };
+
+function measure(view: ArrayBufferView): ViewShape | null {
+  if (!(view instanceof DataView))
+    return {
+      offset: view.byteOffset,
+      length: Number(Reflect.get(view, "length")),
+      tracking: false,
+    };
+  try {
+    return {
+      offset: view.byteOffset,
+      length: view.byteLength,
+      tracking: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function shapeOf(view: ArrayBufferView): ViewShape | null {
+  const before = measure(view);
+  const buffer = view.buffer;
+  const isShared = tagOf(buffer) === "SharedArrayBuffer";
+  const resizable: unknown = Reflect.get(
+    buffer,
+    isShared ? "growable" : "resizable",
+  );
+  if (before == null || resizable !== true) return before;
+  const size = "BYTES_PER_ELEMENT" in view ? Number(view.BYTES_PER_ELEMENT) : 1;
+  const current = buffer.byteLength;
+  const max = Number(Reflect.get(buffer, "maxByteLength"));
+  const fits = (bytes: number, offset: number): number =>
+    Math.floor((bytes - offset) / size);
+  if (isShared)
+    return {
+      ...before,
+      tracking: before.length === fits(current, before.offset),
+    };
+  const resizer = buffer as ArrayBuffer;
+  let after = before;
+  if (current < max) {
+    resizer.resize(max);
+    after = measure(view) ?? before;
+    resizer.resize(current);
+  }
+  const { offset } = after;
+  if (before.offset !== offset) return null;
+  if (before.length === 0 && after.length > 0)
+    return offset + size > current && after.length === fits(max, offset)
+      ? { offset, length: 0, tracking: true }
+      : null;
+  if (before.length !== fits(current, offset)) return before;
+  if (after.length !== before.length) return { ...before, tracking: true };
+  if (before.length === 0) return before;
+  const shrunk = offset + (before.length - 1) * size;
+  const kept = new Uint8Array(new Uint8Array(resizer, shrunk));
+  resizer.resize(shrunk);
+  const isTracking = measure(view)?.length === before.length - 1;
+  resizer.resize(current);
+  new Uint8Array(resizer, shrunk).set(kept);
+  return { ...before, tracking: isTracking };
 }
 
 function isIterable(value: object): boolean {
@@ -237,13 +287,16 @@ class Writer {
   private readonly ports = new Map<object, number>();
   private readonly hosts: Set<object>;
   private readonly prefix: string;
+  private readonly sharing: Sharing;
 
   constructor(
     prefix: string,
     ports: Array<object> = [],
     hosts: Array<object> = [],
+    sharing: Sharing = "shared",
   ) {
     this.prefix = prefix;
+    this.sharing = sharing;
     this.hosts = new Set(hosts);
     for (const port of ports) this.ports.set(port, this.ports.size);
   }
@@ -349,15 +402,17 @@ class Writer {
   private arrayView(tag: string, value: ArrayBufferView): void {
     const kind = VIEWS.findIndex(([name]) => name === tag);
     if (kind === -1) throw this.uncloneable(`#<${tag}>`);
+    const shape = shapeOf(value);
+    if (shape == null)
+      throw this.uncloneable(
+        value instanceof DataView ? "#<DataView>" : "[object Object]",
+      );
     this.byte(Tag.View);
     this.byte(kind);
     this.object(value.buffer);
-    this.u32(value.byteOffset);
-    this.u32(
-      value instanceof DataView
-        ? value.byteLength
-        : Number(Reflect.get(value, "length")),
-    );
+    this.u32(shape.offset);
+    this.u32(shape.length);
+    this.byte(shape.tracking ? 1 : 0);
   }
 
   private collection(value: Map<unknown, unknown> | Set<unknown>): void {
@@ -406,8 +461,23 @@ class Writer {
             this.prefix,
             "An ArrayBuffer is detached and could not be cloned.",
           );
+        const buffer = value as ArrayBuffer;
         this.byte(Tag.ArrayBuffer);
-        this.raw(new Uint8Array(value as ArrayBuffer));
+        this.raw(new Uint8Array(buffer));
+        this.f64(buffer.resizable ? buffer.maxByteLength : -1);
+        return true;
+      }
+      case "SharedArrayBuffer": {
+        if (this.sharing === "storage")
+          throw cloneError(
+            this.prefix,
+            "A SharedArrayBuffer can not be serialized for storage.",
+          );
+        const id =
+          this.sharing === "shared" ? registry.shared?.share(value) : 0;
+        if (id == null) throw this.uncloneable(`#<${tag}>`);
+        this.byte(Tag.Shared);
+        this.f64(id);
         return true;
       }
       case "Boolean": {
@@ -608,8 +678,13 @@ class Reader {
     const [, View] = VIEWS[this.byte()] ?? [];
     if (View == null) throw corrupt();
     const buffer = this.read();
-    if (!(buffer instanceof ArrayBuffer)) throw corrupt();
-    const view = new View(buffer, this.u32(), this.u32());
+    if (!isBuffer(buffer)) throw corrupt();
+    const offset = this.u32();
+    const length = this.u32();
+    const view =
+      this.byte() === 1
+        ? new View(buffer, offset)
+        : new View(buffer, offset, length);
     this.objects[index] = view;
     return view;
   }
@@ -764,7 +839,17 @@ class Reader {
         return this.keep(new RegExp(source, this.string()));
       }
       case Tag.ArrayBuffer: {
-        return this.keep(this.raw().buffer);
+        const bytes = this.raw();
+        const maxByteLength = this.f64();
+        if (maxByteLength < 0) return this.keep(bytes.buffer);
+        const buffer = new ArrayBuffer(bytes.byteLength, { maxByteLength });
+        new Uint8Array(buffer).set(bytes);
+        return this.keep(buffer);
+      }
+      case Tag.Shared: {
+        const buffer = registry.shared?.take(this.f64()) ?? null;
+        if (buffer == null) throw corrupt();
+        return this.keep(buffer);
       }
       default: {
         return this.container(tag);
@@ -883,6 +968,7 @@ export function serializeMessage(
   transfer: Array<unknown>,
   prefix: string,
   source: object | null = null,
+  sharing: Sharing = registry.storageDepth > 0 ? "storage" : "shared",
 ): Cloned {
   const { buffers, ports, hosts } = split(transfer, prefix);
   const sourceIndex = source == null ? -1 : ports.indexOf(source);
@@ -891,7 +977,7 @@ export function serializeMessage(
       prefix,
       `Port at index ${sourceIndex} contains the source port.`,
     );
-  const writer = new Writer(prefix, ports, hosts);
+  const writer = new Writer(prefix, ports, hosts, sharing);
   writer.write(value);
   const ids = ports.map((port) => registry.hooks?.idOf(port) ?? 0);
   for (const buffer of buffers) detach(buffer);
@@ -900,7 +986,7 @@ export function serializeMessage(
 }
 
 export function serialize(value: unknown): Uint8Array<ArrayBuffer> {
-  const writer = new Writer("");
+  const writer = new Writer("", [], [], "storage");
   writer.write(value);
   return writer.result();
 }

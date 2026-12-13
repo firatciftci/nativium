@@ -1,0 +1,594 @@
+// Generated from media.native.ts by Nativium. Edits are overwritten.
+package dev.nativium.specs
+
+import dev.nativium.SnMediaView
+import androidx.annotation.Keep
+import dev.nativium.BlobRef
+import dev.nativium.DOMException
+import dev.nativium.JSFunction
+import dev.nativium.JSONValue
+import dev.nativium.NativeModule
+import dev.nativium.NativeObject
+import dev.nativium.NativeReader
+import dev.nativium.NativeRecord
+import dev.nativium.NativeResult
+import dev.nativium.NativeWriter
+import dev.nativium.nativeEnum
+import kotlinx.coroutines.flow.Flow
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal data class MediaCueRun(
+  val text: String,
+  val bold: Boolean,
+  val italic: Boolean,
+  val underline: Boolean,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.string(this.text)
+    w.bool(this.bold)
+    w.bool(this.italic)
+    w.bool(this.underline)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaCueRun = MediaCueRun(text = r.string(), bold = r.bool(), italic = r.bool(), underline = r.bool())
+  }
+}
+
+internal data class MediaCue(
+  val runs: List<MediaCueRun>,
+  val left: Double,
+  val width: Double,
+  val textAlign: String,
+  val line: Double,
+  val snapToLines: Boolean,
+  val lineAlign: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.array(this.runs) { x1 -> x1.write(this) }
+    w.f64(this.left)
+    w.f64(this.width)
+    w.string(this.textAlign)
+    w.f64(this.line)
+    w.bool(this.snapToLines)
+    w.string(this.lineAlign)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaCue = MediaCue(runs = r.array { MediaCueRun.read(this) }, left = r.f64(), width = r.f64(), textAlign = r.string(), line = r.f64(), snapToLines = r.bool(), lineAlign = r.string())
+  }
+}
+
+internal data class MediaMetadata(
+  val duration: Double,
+  val live: Boolean,
+  val width: Double,
+  val height: Double,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.duration)
+    w.bool(this.live)
+    w.f64(this.width)
+    w.f64(this.height)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaMetadata = MediaMetadata(duration = r.f64(), live = r.bool(), width = r.f64(), height = r.f64())
+  }
+}
+
+internal data class MediaLevel(
+  val level: Int,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.int(this.level)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaLevel = MediaLevel(level = r.int())
+  }
+}
+
+internal data class MediaBuffered(
+  val buffered: List<List<Double>>,
+  val seekable: List<List<Double>>,
+  val done: Boolean,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.array(this.buffered) { x1 -> this.array(x1) { x2 -> this.f64(x2) } }
+    w.array(this.seekable) { x1 -> this.array(x1) { x2 -> this.f64(x2) } }
+    w.bool(this.done)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaBuffered = MediaBuffered(buffered = r.array { this.array { this.f64() } }, seekable = r.array { this.array { this.f64() } }, done = r.bool())
+  }
+}
+
+internal data class MediaTime(
+  val time: Double,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.time)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaTime = MediaTime(time = r.f64())
+  }
+}
+
+internal data class MediaFailure(
+  val code: Int,
+  val message: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.int(this.code)
+    w.string(this.message)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaFailure = MediaFailure(code = r.int(), message = r.string())
+  }
+}
+
+internal data class MediaAction(
+  val action: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.string(this.action)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaAction = MediaAction(action = r.string())
+  }
+}
+
+internal data class MediaVolume(
+  val volume: Double,
+  val muted: Boolean,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.volume)
+    w.bool(this.muted)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaVolume = MediaVolume(volume = r.f64(), muted = r.bool())
+  }
+}
+
+internal data class MediaFullscreen(
+  val active: Boolean,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.bool(this.active)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaFullscreen = MediaFullscreen(active = r.bool())
+  }
+}
+
+internal data class MediaPoster(
+  val width: Double,
+  val height: Double,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.width)
+    w.f64(this.height)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaPoster = MediaPoster(width = r.f64(), height = r.f64())
+  }
+}
+
+internal data class MediaFrame(
+  val id: Int,
+  val width: Int,
+  val height: Int,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.int(this.id)
+    w.int(this.width)
+    w.int(this.height)
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaFrame = MediaFrame(id = r.int(), width = r.int(), height = r.int())
+  }
+}
+
+internal data class SnMediaProps(
+  val kind: String,
+  val src: String,
+  val controls: Boolean,
+  val poster: String,
+  val showPoster: Boolean,
+  val playing: Boolean,
+  val muted: Boolean,
+  val volume: Double,
+  val rate: Double,
+  val preload: String,
+  val fit: String,
+  val position: List<Double>,
+  val rendering: String,
+  val cues: List<MediaCue>,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.string(this.kind)
+    w.string(this.src)
+    w.bool(this.controls)
+    w.string(this.poster)
+    w.bool(this.showPoster)
+    w.bool(this.playing)
+    w.bool(this.muted)
+    w.f64(this.volume)
+    w.f64(this.rate)
+    w.string(this.preload)
+    w.string(this.fit)
+    w.array(this.position) { x1 -> this.f64(x1) }
+    w.string(this.rendering)
+    w.array(this.cues) { x1 -> x1.write(this) }
+  }
+
+  companion object {
+    fun read(r: NativeReader): SnMediaProps = SnMediaProps(kind = r.string(), src = r.string(), controls = r.bool(), poster = r.string(), showPoster = r.bool(), playing = r.bool(), muted = r.bool(), volume = r.f64(), rate = r.f64(), preload = r.string(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string(), cues = r.array { MediaCue.read(this) })
+  }
+}
+
+internal data class SnMediaSize(
+  val width: Double,
+  val height: Double,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.width)
+    w.f64(this.height)
+  }
+
+  companion object {
+    fun read(r: NativeReader): SnMediaSize = SnMediaSize(width = r.f64(), height = r.f64())
+  }
+}
+
+internal abstract class SnMediaSpec : NativeModule("sn.media", "5b6a464162645165") {
+  final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "", "", "", "", "", "", "", "", "", "", "", "", "")
+
+  final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
+    when (slot) {
+      6 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Metadata, active)
+      7 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Ready, active)
+      8 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Buffered, active)
+      9 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Time, active)
+      10 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Seeked, active)
+      11 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Ended, active)
+      12 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Error, active)
+      13 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.User, active)
+      14 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Volume, active)
+      15 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Seek, active)
+      16 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Fullscreen, active)
+      17 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Poster, active)
+      18 -> nativeObject<SnMediaInstanceSpec>(target)?.observe(SnMediaInstanceObservable.Resize, active)
+    }
+  }
+
+  @Keep
+  protected fun __sn0(a0: Int): Double {
+    val r = nativeReader()
+    val a1 = SnMediaProps.read(r)
+    return nativeSend(SnMediaInstance(a0, a1))
+  }
+
+  @Keep
+  protected fun __sn1(o: Double, a0: Int): ByteArray {
+    val self = nativeRequire<SnMediaInstanceSpec>(o)
+    val r = nativeReader()
+    val a1 = SnMediaProps.read(r)
+    val value = self.update(a0, a1)
+    val w = nativeWriter()
+    value.write(w)
+    return w.bytes()
+  }
+
+  @Keep
+  protected fun __sn2(o: Double) {
+    val self = nativeRequire<SnMediaInstanceSpec>(o)
+    self.close()
+  }
+
+  @Keep
+  protected fun __sn3(o: Double, a0: Double) {
+    val self = nativeRequire<SnMediaInstanceSpec>(o)
+    self.seek(a0)
+  }
+
+  @Keep
+  protected fun __sn4(o: Double, a0: Boolean) {
+    val self = nativeRequire<SnMediaInstanceSpec>(o)
+    self.fullscreen(a0)
+  }
+
+  @Keep
+  protected fun __sn5(o: Double, a0: Int): ByteArray {
+    val self = nativeRequire<SnMediaInstanceSpec>(o)
+    val value = self.frame(a0)
+    val w = nativeWriter()
+    w.optional(value) { x1 -> x1.write(this) }
+    return w.bytes()
+  }
+}
+
+internal enum class SnMediaInstanceObservable {
+  Metadata,
+  Ready,
+  Buffered,
+  Time,
+  Seeked,
+  Ended,
+  Error,
+  User,
+  Volume,
+  Seek,
+  Fullscreen,
+  Poster,
+  Resize,
+}
+
+internal abstract class SnMediaInstanceSpec : NativeObject() {
+  final override val nativeModuleName: String = "sn.media"
+
+  abstract fun update(changed: Int, props: SnMediaProps): SnMediaSize
+
+  abstract fun close()
+
+  abstract fun seek(time: Double)
+
+  abstract fun fullscreen(isActive: Boolean)
+
+  abstract fun frame(previous: Int): MediaFrame?
+
+  open fun observe(member: SnMediaInstanceObservable, active: Boolean) {}
+
+  fun emitMetadata(detail: MediaMetadata) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(6, w)
+  }
+
+  fun emitReady(detail: MediaLevel) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(7, w)
+  }
+
+  fun emitBuffered(detail: MediaBuffered) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(8, w)
+  }
+
+  fun emitTime(detail: MediaTime) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(9, w)
+  }
+
+  fun emitSeeked(detail: MediaTime) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(10, w)
+  }
+
+  fun emitEnded() {
+    nativeEmit(11, null)
+  }
+
+  fun emitError(detail: MediaFailure) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(12, w)
+  }
+
+  fun emitUser(detail: MediaAction) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(13, w)
+  }
+
+  fun emitVolume(detail: MediaVolume) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(14, w)
+  }
+
+  fun emitSeek(detail: MediaTime) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(15, w)
+  }
+
+  fun emitFullscreen(detail: MediaFullscreen) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(16, w)
+  }
+
+  fun emitPoster(detail: MediaPoster) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(17, w)
+  }
+
+  fun emitResize(detail: SnMediaSize) {
+    val w = nativeWriter()
+    try {
+      detail.write(w)
+    } catch (error: Exception) {
+      nativeFailed(error)
+      return
+    }
+    nativeEmit(18, w)
+  }
+}
+
+@JvmInline
+internal value class SnMediaChanges(val bits: Int) {
+  val kind: Boolean get() = bits and 1 != 0
+  val src: Boolean get() = bits and 2 != 0
+  val controls: Boolean get() = bits and 4 != 0
+  val poster: Boolean get() = bits and 8 != 0
+  val showPoster: Boolean get() = bits and 16 != 0
+  val playing: Boolean get() = bits and 32 != 0
+  val muted: Boolean get() = bits and 64 != 0
+  val volume: Boolean get() = bits and 128 != 0
+  val rate: Boolean get() = bits and 256 != 0
+  val preload: Boolean get() = bits and 512 != 0
+  val fit: Boolean get() = bits and 1024 != 0
+  val position: Boolean get() = bits and 2048 != 0
+  val rendering: Boolean get() = bits and 4096 != 0
+  val cues: Boolean get() = bits and 8192 != 0
+
+  companion object {
+    val All = SnMediaChanges(16383)
+  }
+}
+
+internal class SnMediaEvents internal constructor(internal val instance: SnMediaInstance) {
+  fun metadata(detail: MediaMetadata) = instance.emitMetadata(detail)
+
+  fun ready(detail: MediaLevel) = instance.emitReady(detail)
+
+  fun buffered(detail: MediaBuffered) = instance.emitBuffered(detail)
+
+  fun time(detail: MediaTime) = instance.emitTime(detail)
+
+  fun seeked(detail: MediaTime) = instance.emitSeeked(detail)
+
+  fun ended() = instance.emitEnded()
+
+  fun error(detail: MediaFailure) = instance.emitError(detail)
+
+  fun user(detail: MediaAction) = instance.emitUser(detail)
+
+  fun volume(detail: MediaVolume) = instance.emitVolume(detail)
+
+  fun seek(detail: MediaTime) = instance.emitSeek(detail)
+
+  fun fullscreen(detail: MediaFullscreen) = instance.emitFullscreen(detail)
+
+  fun poster(detail: MediaPoster) = instance.emitPoster(detail)
+
+  fun invalidateSize() = instance.invalidateSize()
+}
+
+internal interface SnMediaViewSpec {
+  fun update(props: SnMediaProps, changed: SnMediaChanges)
+
+  fun close() {}
+
+  fun seek(time: Double)
+
+  fun fullscreen(isActive: Boolean)
+
+  fun frame(previous: Int): MediaFrame?
+}
+
+internal class SnMediaViewModule : SnMediaSpec()
+
+internal class SnMediaInstance(private val node: Int, @Suppress("UNUSED_PARAMETER") props: SnMediaProps) : SnMediaInstanceSpec() {
+  private val events = SnMediaEvents(this)
+  private var view: SnMediaView? = null
+
+  override fun update(changed: Int, props: SnMediaProps): SnMediaSize {
+    val current = view
+    if (current != null) {
+      current.update(props, SnMediaChanges(changed))
+    } else {
+      val created = SnMediaView(nativeContext(), events).also { it.update(props, SnMediaChanges.All) }
+      view = created
+      nativeEmbed(created, node) { invalidateSize() }
+    }
+    return measured()
+  }
+
+  override fun close() {
+    view?.close()
+    nativeEmbed(null, node) {}
+    view = null
+  }
+
+  internal fun invalidateSize() {
+    emitResize(measured())
+  }
+
+  private fun measured(): SnMediaSize {
+    val current = view ?: return SnMediaSize(0.0, 0.0)
+    val (width, height) = nativeMeasure(current)
+    return SnMediaSize(width, height)
+  }
+
+  private fun mounted(): SnMediaView = view ?: throw DOMException.invalidState("the sn.media view isn't mounted")
+
+  override fun seek(time: Double) = mounted().seek(time)
+
+  override fun fullscreen(isActive: Boolean) = mounted().fullscreen(isActive)
+
+  override fun frame(previous: Int): MediaFrame? = mounted().frame(previous)
+}

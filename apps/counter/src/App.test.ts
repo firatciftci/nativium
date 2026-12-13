@@ -1,4 +1,4 @@
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 

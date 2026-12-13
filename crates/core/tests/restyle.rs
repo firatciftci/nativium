@@ -1,8 +1,8 @@
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::{BODY, Pseudo};
+use nativium_core::{Core, op};
 use std::time::Instant;
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
 
 const TAILWIND: &str = include_str!("fixtures/tailwind.css");
 const CONTAINERS: &str = "@container (min-width: 10px) { .never { color: red } }";
@@ -232,12 +232,7 @@ fn a_custom_property_change_recascades_only_the_elements_that_read_it() {
          p { --w: 2px; --size: 3px } \
          span { display: block; width: var(--w); --size: 3px }",
     );
-    set_attribute(
-        &mut core,
-        sveltenative_core::tree::HTML,
-        "style",
-        "--w: 7px",
-    );
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--w: 7px");
     assert_eq!(restyled(&mut core), 3);
     assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(2.0));
@@ -330,7 +325,7 @@ fn root_custom_property_benchmark() {
     for run in 0..runs {
         set_attribute(
             &mut core,
-            sveltenative_core::tree::HTML,
+            nativium_core::tree::HTML,
             "style",
             &format!("--header-height: {run}px"),
         );
@@ -353,12 +348,7 @@ fn a_selection_rule_keeps_custom_property_changes_to_their_readers() {
          p { --w: 2px } \
          span { display: block; width: var(--w) }",
     );
-    set_attribute(
-        &mut core,
-        sveltenative_core::tree::HTML,
-        "style",
-        "--w: 7px",
-    );
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--w: 7px");
     assert_eq!(restyled(&mut core), 3);
     assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
     let background = |core: &mut Core| {
@@ -370,7 +360,7 @@ fn a_selection_rule_keeps_custom_property_changes_to_their_readers() {
     assert_eq!(background(&mut core).as_deref(), Some("rgb(0, 0, 255)"));
     set_attribute(
         &mut core,
-        sveltenative_core::tree::HTML,
+        nativium_core::tree::HTML,
         "style",
         "--w: 7px; --c: red",
     );
@@ -390,12 +380,7 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
     core.tick(16.0);
     core.update();
     core.take_stats();
-    set_attribute(
-        &mut core,
-        sveltenative_core::tree::HTML,
-        "style",
-        "--w: 7px",
-    );
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--w: 7px");
     assert_eq!(restyled(&mut core), 3);
     assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));
@@ -404,4 +389,172 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
     core.update();
     assert_eq!(core.css_value(child, "--w").as_deref(), Some("7px"));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));
+}
+
+#[test]
+fn a_root_custom_property_reaches_generated_content() {
+    let (mut core, [first, _, child, grandchild, ..]) = family(
+        "div::before { content: 'a'; display: block; width: 1px } \
+         p { --own: 1 } \
+         p::after { content: 'b'; display: block; width: var(--w, 1px) } \
+         span { display: list-item; --own: 2 } \
+         span::marker { color: var(--c, blue) }",
+    );
+    let pseudo = |core: &Core, id: u32, kind: Pseudo| core.tree().pseudo(id, kind).expect("pseudo");
+    let before = pseudo(&core, first, Pseudo::Before);
+    let after = pseudo(&core, child, Pseudo::After);
+    let marker = pseudo(&core, grandchild, Pseudo::Marker);
+    for round in 1..4 {
+        set_attribute(
+            &mut core,
+            nativium_core::tree::HTML,
+            "style",
+            &format!("--w: {round}0px; --c: rgb({round}, 0, 0)"),
+        );
+        core.update();
+        let width = format!("{round}0px");
+        assert_eq!(core.css_value(before, "--w"), Some(width.clone()));
+        assert_eq!(core.frame(before).map(|frame| frame.width), Some(1.0));
+        assert_eq!(core.css_value(after, "--w"), Some(width.clone()));
+        assert_eq!(
+            core.frame(after).map(|frame| frame.width),
+            Some(round as f32 * 10.0)
+        );
+        assert_eq!(core.css_value(after, "--own").as_deref(), Some("1"));
+        assert_eq!(core.css_value(marker, "--own").as_deref(), Some("2"));
+        assert_eq!(
+            core.style(marker).map(|style| style.color.to_css()),
+            Some(format!("rgb({round}, 0, 0)"))
+        );
+    }
+}
+
+fn cells_page(sized: bool) -> (Core, u32) {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let containment = if sized {
+        ".cell { container-type: size; }"
+    } else {
+        ""
+    };
+    let css = page.string(&format!(
+        ".grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }}
+         .cell {{ height: 60px; padding: 2px; }} {containment}
+         .label {{ font-size: 12cqi; padding: 2cqi; }} .bar {{ height: 4cqb; width: 50cqi; }}"
+    ));
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let grid = page.element(BODY, "div", "grid");
+    for index in 0..120 {
+        let cell = page.element(grid, "div", "cell");
+        for line in 0..4 {
+            let label = page.element(cell, "span", "label");
+            page.text(label, &format!("{index}.{line}"));
+        }
+        page.element(cell, "div", "bar");
+    }
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    (core, page.nodes)
+}
+
+#[test]
+#[ignore = "benchmark: cargo test --release --test restyle -- --ignored --nocapture"]
+fn container_size_benchmark() {
+    let runs: usize = std::env::var("RUNS")
+        .ok()
+        .and_then(|runs| runs.parse().ok())
+        .unwrap_or(50);
+    for sized in [false, true] {
+        let mut first = 0.0;
+        let mut resize = 0.0;
+        for run in 0..runs {
+            let (mut core, nodes) = cells_page(sized);
+            let start = Instant::now();
+            core.update();
+            first += start.elapsed().as_secs_f64() * 1000.0;
+            core.set_env(Env {
+                width: 360.0 + run as f32 % 7.0,
+                height: 844.0,
+                ..Env::default()
+            });
+            let start = Instant::now();
+            core.update();
+            resize += start.elapsed().as_secs_f64() * 1000.0;
+            if run == 0 {
+                println!("{nodes} nodes, size containers {sized}");
+            }
+        }
+        println!(
+            "  {:.3} ms first style and layout, {:.3} ms per viewport resize",
+            first / runs as f64,
+            resize / runs as f64
+        );
+    }
+}
+
+#[test]
+fn change_lists_stay_bounded_between_host_applies() {
+    let (mut core, _) = cells_page(true);
+    core.update();
+    let _ = core.take_changes();
+    for run in 0..40 {
+        core.set_env(Env {
+            width: 300.0 + run as f32,
+            height: 844.0,
+            ..Env::default()
+        });
+        core.update();
+    }
+    let rendered = core.rendered().len();
+    let changes = core.take_changes();
+    assert!(changes.layout);
+    assert!(changes.moved.len() + changes.inserted.len() <= rendered + 64);
+    assert!(changes.styles.len() <= 2 * rendered + 128);
+}
+
+#[test]
+fn size_containers_style_their_contents_once() {
+    let (mut core, nodes) = cells_page(true);
+    core.update();
+    assert!(core.take_stats().restyled < nodes);
+    let size = core.style(4).map(|style| style.font_size).expect("styled");
+    assert!((size - 55.0 * 0.12).abs() < 0.01, "{size}");
+}
+
+#[test]
+fn hidden_size_containers_still_style_their_contents() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let css = page.string(
+        ".hidden { display: none; container-type: size; width: 100px; } .label { font-size: 10cqi; }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let hidden = page.element(BODY, "div", "hidden");
+    let label = page.element(hidden, "span", "label");
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    let size = core
+        .style(label)
+        .map(|style| style.font_size)
+        .expect("styled");
+    assert!((size - 39.0).abs() < 0.01, "{size}");
 }

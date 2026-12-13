@@ -1,5 +1,6 @@
-import { Controller } from "@sveltenative/core/internal/dev";
-import { sveltenative } from "@sveltenative/core/vite";
+import { Controller } from "@nativium/core/internal/dev";
+import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { afterAll, expect, it } from "vitest";
@@ -10,14 +11,15 @@ const server = await createServer({
   configFile: false,
   mode: "development",
   logLevel: "error",
-  plugins: [sveltenative({ entry: "/main.js" })],
+  plugins: [svelte(), nativium({ entry: "/main.js" })],
   server: { port: 0 },
 });
 await server.listen();
 const url = server.resolvedUrls?.local[0] ?? "";
+const controller = await Controller.connect(url);
 const device = new WebDevice(url);
 await device.start();
-const controller = await Controller.connect(url);
+const connected = await controller.devices();
 
 afterAll(async () => {
   controller.close();
@@ -31,6 +33,12 @@ async function path(op: "back" | "forward" | "url"): Promise<string> {
   };
   return new URL(href).pathname;
 }
+
+it("is connected to the hub once it has started", () => {
+  expect(connected).toEqual([
+    expect.objectContaining({ name: "chromium", platform: "web" }),
+  ]);
+});
 
 it("goes back and forward through same-document history entries", async () => {
   await controller.drive(
@@ -46,4 +54,17 @@ it("goes back and forward through same-document history entries", async () => {
     "there is no page to go back to",
   );
   expect(await path("forward")).toBe("/first");
+}, 60_000);
+
+it("points a bare word that is an element's text at its text selector", async () => {
+  await controller.drive(
+    "eval",
+    [
+      'document.body.append(Object.assign(document.createElement("button"), { textContent: "Done" }))',
+    ],
+    "web",
+  );
+  await expect(controller.drive("tap", ["Done"], "web")).rejects.toThrow(
+    "no element matches Done, but an element has that exact text: select it with text=Done",
+  );
 }, 60_000);

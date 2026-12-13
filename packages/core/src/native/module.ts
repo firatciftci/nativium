@@ -1,6 +1,6 @@
-import { createSubscriber } from "svelte/reactivity";
 import type { Host } from "#host";
 import { connection, nativeHost } from "#connection";
+import { observed } from "#hooks";
 import type { Instance } from "./objects.ts";
 import type {
   Binding,
@@ -883,9 +883,7 @@ export class ModuleState {
   subscriber(getter: number, instance: Instance): () => void {
     let subscribe = instance.subscribers.get(getter);
     if (subscribe == null) {
-      subscribe = createSubscriber((update) =>
-        this.watch(getter, update, instance),
-      );
+      subscribe = observed((update) => this.watch(getter, update, instance));
       instance.subscribers.set(getter, subscribe);
     }
     return subscribe;
@@ -985,7 +983,7 @@ function classOf(state: ModuleState, name: string): typeof NativeObject {
     const member = memberOf(state, index, slot);
     if (member == null) continue;
     Object.defineProperty(prototype, slot.name, member);
-    if (slot.name === "close" && typeof Symbol.dispose === "symbol")
+    if (slot.name === "close")
       Object.defineProperty(prototype, Symbol.dispose, member);
   }
   return Native;
@@ -1002,7 +1000,7 @@ export function defineModule<Spec>(
 ): NativeModule<Spec> {
   if (descriptor == null)
     throw new Error(
-      `defineModule("${name}") must be the default export of a *.native.ts file, which the Svelte Native Vite plugin compiles`,
+      `defineModule("${name}") must be the default export of a *.native.ts file, which the Nativium Vite plugin compiles`,
     );
   const target: Record<string, unknown> = {};
   let created: ModuleState | null = null;
@@ -1027,7 +1025,7 @@ export function defineModule<Spec>(
         configurable: true,
       });
     else if (slot.k === "g" && slot.observed) {
-      const subscribe = createSubscriber((update) =>
+      const subscribe = observed((update) =>
         state().watch(index, update, null),
       );
       Object.defineProperty(target, slot.name, {

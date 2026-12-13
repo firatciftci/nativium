@@ -1,5 +1,5 @@
-import type { Bindable, Event, Int } from "@sveltenative/core/native";
-import { defineView } from "@sveltenative/core/native";
+import type { Bindable, Event, Int } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface GaugeChange {
   level: number;
@@ -27,7 +27,6 @@ export interface Gauge {
   };
 }
 
-export const { attach: gauge, Component: GaugeView } = defineView<Gauge>(
-  "Gauge",
-  { web: async () => import("./WebGauge.svelte") },
-);
+export default defineView<Gauge>("Gauge", {
+  web: async () => import("./web-gauge.ts"),
+});

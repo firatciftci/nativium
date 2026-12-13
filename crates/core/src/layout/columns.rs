@@ -1,10 +1,11 @@
 use taffy::style::{AvailableSpace, BoxSizing, Display as TaffyDisplay, Position as TaffyPosition};
 use taffy::{
-    LayoutInput, LayoutOutput, MaybeResolve, Point, RequestedAxis, RunMode, Size, SizingMode,
+    LayoutInput, LayoutOutput, MaybeResolve, OofCandidates, OofPositioningArea, Point,
+    RequestedAxis, RunMode, Size, SizingMode,
 };
 
-use super::{Content, EdgePaint, Layout, TablePaint, edges, resolve_calc};
-use crate::multicol::Multicol;
+use super::{Content, EdgePaint, Layout, Part, TablePaint, edges, resolve_calc};
+use crate::multicol::{Break, Multicol};
 use crate::style::{BorderStyle, ComputedStyle};
 use crate::values::Rgba;
 
@@ -19,8 +20,10 @@ pub(super) struct Frag {
     pub item: usize,
     pub pin: Option<usize>,
     pub shift: (f32, f32),
+    pub lane: Option<usize>,
 }
 
+#[derive(Clone)]
 pub(super) struct Piece {
     pub segment: usize,
     pub x: f32,
@@ -50,6 +53,7 @@ impl Frag {
         y: f32,
         height: f32,
         clone: bool,
+        fill: bool,
     ) -> Vec<Piece> {
         let flow = y - self.origin.1;
         let base = self.origin.1 + self.shift.1;
@@ -64,9 +68,10 @@ impl Frag {
                 cut: 0,
             }];
         }
+        let start = |segment: usize| columns.start(segment, self.lane);
         let content = |segment: usize, at: f32| {
             let found = columns.segments[segment];
-            found.top + found.lead + (at - found.start)
+            found.top + found.lead + (at - start(segment))
         };
         let x_of = |segment: usize| x + columns.segments[segment].dx + self.shift.0;
         if let Some(pin) = self.pin {
@@ -80,7 +85,7 @@ impl Frag {
                 cut: 0,
             }];
         }
-        let range = columns.segments_of(self.item, flow, flow + height);
+        let range = columns.segments_of(self.item, self.lane, flow, flow + height);
         let (first, last) = (*range.start(), *range.end());
         let outer = |at: f32, edge: fn(&(f32, f32, f32, f32)) -> f32| -> f32 {
             columns
@@ -93,19 +98,22 @@ impl Frag {
         range
             .map(|segment| {
                 let found = columns.segments[segment];
-                let next = columns
-                    .segments
-                    .get(segment + 1)
-                    .map_or(f32::INFINITY, |next| next.start);
+                let next = if segment + 1 < columns.segments.len() {
+                    start(segment + 1)
+                } else {
+                    f32::INFINITY
+                };
                 let top = if segment == first {
                     content(segment, flow)
                 } else {
-                    found.top + outer(found.start + EPSILON, |clone| clone.2)
+                    found.top + outer(start(segment) + EPSILON, |clone| clone.2)
                 };
                 let bottom = if segment == last {
                     content(segment, flow + height)
-                } else {
+                } else if fill {
                     found.top + found.height - outer(next - EPSILON, |clone| clone.3)
+                } else {
+                    (found.top + found.height).min(content(segment, next))
                 };
                 let cut = if clone {
                     0
@@ -118,9 +126,13 @@ impl Frag {
                     x: x_of(segment),
                     y: base + top,
                     height: (bottom - top).max(0.0),
-                    from: found.start + top - found.top - found.lead,
+                    from: start(segment) + top - found.top - found.lead,
                     span: [
-                        if segment == first { flow } else { found.start },
+                        if segment == first {
+                            flow
+                        } else {
+                            start(segment)
+                        },
                         if segment == last { flow + height } else { next },
                     ],
                     cut,
@@ -144,6 +156,8 @@ pub(super) struct Columns {
     pub segments: Vec<Segment>,
     pub items: Vec<(Vec<usize>, usize, usize)>,
     pub clones: Vec<(f32, f32, f32, f32)>,
+    pub lanes: Vec<(usize, usize, f32)>,
+    pub boxes: Vec<[f32; 4]>,
 }
 
 impl Columns {
@@ -154,13 +168,26 @@ impl Columns {
             .unwrap_or(0)
     }
 
-    pub fn segment_at(&self, item: usize, y: f32) -> usize {
+    pub fn has_lane(&self, b: usize) -> bool {
+        self.lanes.iter().any(|&(lane, _, _)| lane == b)
+    }
+
+    pub fn start(&self, segment: usize, lane: Option<usize>) -> f32 {
+        lane.and_then(|lane| {
+            self.lanes
+                .iter()
+                .find(|&&(owner, at, _)| owner == lane && at == segment)
+        })
+        .map_or(self.segments[segment].start, |&(_, _, start)| start)
+    }
+
+    pub fn segment_at(&self, item: usize, lane: Option<usize>, y: f32) -> usize {
         let Some(&(_, from, to)) = self.items.get(item) else {
             return 0;
         };
         let mut found = from;
         for index in from..to {
-            if self.segments[index].start <= y + EPSILON {
+            if self.start(index, lane) <= y + EPSILON {
                 found = index;
             }
         }
@@ -170,11 +197,12 @@ impl Columns {
     pub fn segments_of(
         &self,
         item: usize,
+        lane: Option<usize>,
         top: f32,
         bottom: f32,
     ) -> std::ops::RangeInclusive<usize> {
-        let first = self.segment_at(item, top);
-        let last = self.segment_at(item, (bottom - 2.0 * EPSILON).max(top));
+        let first = self.segment_at(item, lane, top);
+        let last = self.segment_at(item, lane, (bottom - 2.0 * EPSILON).max(top));
         first..=last.max(first)
     }
 }
@@ -201,9 +229,64 @@ struct Flow {
     points: Vec<Point_>,
     clones: Vec<(f32, f32, f32, f32)>,
     slices: Vec<(f32, f32, bool)>,
+    rows: Vec<Row>,
     tallest: f32,
     end: f32,
     total: f32,
+}
+
+struct Row {
+    owner: usize,
+    origin: f32,
+    top: f32,
+    bottom: f32,
+    lanes: Vec<Lane>,
+}
+
+struct Lane {
+    b: usize,
+    top: f32,
+    bottom: f32,
+    flow: Flow,
+}
+
+impl Lane {
+    fn slice_at(&self, start: f32, target: f32, avoided: bool) -> bool {
+        self.flow.slices.iter().any(|&(from, to, avoid)| {
+            from.max(start) < target - EPSILON && to > target + EPSILON && (avoided || !avoid)
+        })
+    }
+
+    fn cut(&self, start: f32, room: f32, strict: bool) -> Option<f32> {
+        let limit = start + room + EPSILON;
+        if self.bottom <= limit {
+            return None;
+        }
+        let target = start + room;
+        if self.slice_at(start, target, !strict) {
+            return Some(target);
+        }
+        let fitting = |point: &&Point_| point.pos > start + EPSILON && point.end <= limit;
+        let good = self
+            .flow
+            .points
+            .iter()
+            .rfind(|point| fitting(point) && (!point.avoided(start) || point.forced));
+        let any = self.flow.points.iter().rfind(fitting);
+        let chosen = if strict { good } else { good.or(any) };
+        Some(chosen.map_or(start.max(self.top), |point| point.pos))
+    }
+
+    fn need(&self, start: f32, room: f32) -> f32 {
+        let limit = start + room + EPSILON;
+        self.flow
+            .points
+            .iter()
+            .find(|point| point.pos > start + EPSILON && point.end > limit)
+            .map_or(self.bottom, |point| point.end)
+            - start
+            - room
+    }
 }
 
 impl Flow {
@@ -222,6 +305,7 @@ impl Flow {
 struct Fill {
     columns: Vec<[f32; 2]>,
     leads: Vec<f32>,
+    lanes: Vec<(usize, usize, f32)>,
     shortage: f32,
     overflowed: bool,
 }
@@ -229,6 +313,7 @@ struct Fill {
 fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
     let mut columns = Vec::new();
     let mut leads = Vec::new();
+    let mut lanes: Vec<(usize, usize, f32)> = Vec::new();
     let mut shortage = f32::INFINITY;
     let mut overflowed = false;
     let mut start = 0.0f32;
@@ -242,18 +327,77 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
         leads.push(lead);
         let room = height - lead;
         let limit = start + room + EPSILON;
-        if flow.end <= limit || columns.len() > 1000 {
+        let pending = flow
+            .points
+            .iter()
+            .any(|point| point.forced && point.pos > start + EPSILON);
+        if flow.end <= limit && !pending || columns.len() > 1000 {
             columns.push([start, flow.end]);
             break;
         }
         let target = start + room - flow.edges(start + room).1;
-        if let Some(&(from, _, _)) = flow.slices.iter().find(|&&(from, to, avoid)| {
-            from.max(start) < target - EPSILON && to > target + EPSILON && (!strict || !avoid)
-        }) && !flow
-            .points
-            .iter()
-            .any(|point| point.forced && point.pos > start + EPSILON && point.pos <= from)
-        {
+        let slice = |avoided: bool| {
+            flow.slices
+                .iter()
+                .find(|&&(from, to, avoid)| {
+                    from.max(start) < target - EPSILON
+                        && to > target + EPSILON
+                        && (avoided || !avoid)
+                })
+                .filter(|&&(from, _, _)| {
+                    !flow.points.iter().any(|point| {
+                        point.forced && point.pos > start + EPSILON && point.pos <= from
+                    })
+                })
+                .is_some()
+        };
+        let lane_start = |lane: &Lane| {
+            lanes
+                .iter()
+                .rev()
+                .find(|&&(owner, column, _)| owner == lane.b && column == columns.len())
+                .map_or(start, |&(_, _, at)| at)
+        };
+        if let Some(row) = flow.rows.iter().find(|row| {
+            row.top < target - EPSILON
+                && row.bottom > target + EPSILON
+                && !flow.points.iter().any(|point| {
+                    point.forced && point.pos > start + EPSILON && point.pos <= row.top + EPSILON
+                })
+        }) {
+            let cuts: Vec<(&Lane, f32, Option<f32>)> = row
+                .lanes
+                .iter()
+                .map(|lane| {
+                    let from = lane_start(lane);
+                    (lane, from, lane.cut(from, room, strict))
+                })
+                .collect();
+            let progressed = cuts
+                .iter()
+                .any(|&(lane, from, cut)| cut.is_none_or(|cut| cut > from.max(lane.top) + EPSILON));
+            if progressed || row.top <= start + EPSILON {
+                let mut remaining = 0.0f32;
+                for &(lane, from, cut) in &cuts {
+                    if let Some(cut) = cut {
+                        remaining = remaining.max(lane.bottom - cut);
+                        short(lane.need(from, room));
+                    }
+                }
+                overflowed |= !progressed;
+                let next = (row.bottom - remaining).max(start + EPSILON);
+                columns.push([start, target]);
+                for &(lane, _, cut) in &cuts {
+                    if let Some(cut) = cut {
+                        lanes.push((lane.b, columns.len(), cut));
+                    }
+                }
+                start = next;
+                lead = 0.0;
+                continue;
+            }
+        }
+        if target < flow.end && slice(false) {
             columns.push([start, target]);
             start = target;
             lead = flow.edges(target).0;
@@ -298,6 +442,12 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
                 }
                 point
             }
+            None if !strict && target < flow.end && slice(true) => {
+                columns.push([start, target]);
+                start = target;
+                lead = flow.edges(target).0;
+                continue;
+            }
             None => {
                 let next = after
                     .iter()
@@ -321,6 +471,7 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
     Fill {
         columns,
         leads,
+        lanes,
         shortage,
         overflowed,
     }
@@ -376,6 +527,17 @@ pub(super) fn used_columns(
     (count, crate::device::floor_unit(column))
 }
 
+fn stronger(a: Break, b: Break) -> Break {
+    let rank = |value: Break| {
+        if value.forces_column() {
+            2
+        } else {
+            u8::from(value.avoids_column())
+        }
+    };
+    if rank(b) > rank(a) { b } else { a }
+}
+
 impl Layout<'_> {
     pub(super) fn is_multicol(&self, b: usize) -> bool {
         let node = &self.state.boxes[b];
@@ -401,12 +563,13 @@ impl Layout<'_> {
 
     pub(super) fn is_monolithic(&self, b: usize) -> bool {
         let node = &self.state.boxes[b];
-        if !matches!(node.content, Content::Flow | Content::Inline)
-            || !matches!(
-                node.style.display,
-                TaffyDisplay::Block | TaffyDisplay::FlowRoot
-            )
-            || node.style.overflow.x.is_scroll_container()
+        if !matches!(
+            node.content,
+            Content::Flow | Content::Inline | Content::Table
+        ) || !matches!(
+            node.style.display,
+            TaffyDisplay::Block | TaffyDisplay::FlowRoot | TaffyDisplay::Flex | TaffyDisplay::Grid
+        ) || node.style.overflow.x.is_scroll_container()
             || node.style.overflow.y.is_scroll_container()
             || node.style.float != taffy::Float::None
             || node.columns.is_some()
@@ -422,8 +585,12 @@ impl Layout<'_> {
     }
 
     fn gather(&self, b: usize, top: f32, avoid: bool, flow: &mut Flow) {
-        let mut previous: Option<(f32, crate::multicol::Break)> = None;
-        for &child in &self.state.boxes[b].children {
+        let node = &self.state.boxes[b];
+        let parallel = node.part == Part::Row
+            || matches!(node.style.display, TaffyDisplay::Flex | TaffyDisplay::Grid);
+        let mut rows: Vec<Vec<usize>> = Vec::new();
+        let mut placed: Vec<usize> = Vec::new();
+        for &child in &node.children {
             let node = &self.state.boxes[child];
             if matches!(
                 node.style.position,
@@ -431,25 +598,62 @@ impl Layout<'_> {
             ) {
                 continue;
             }
-            let layout = node.layout;
-            let child_top = top + layout.location.y;
-            let bottom = child_top + layout.size.height;
             if node.style.float != taffy::Float::None {
-                flow.tallest = flow.tallest.max(layout.size.height);
+                flow.tallest = flow.tallest.max(node.layout.size.height);
                 continue;
             }
-            let style = self.box_style(child);
-            let before = style.map_or_else(Default::default, |style| style.multicol.break_before);
-            let after = style.map_or_else(Default::default, |style| style.multicol.break_after);
-            let inside = style.is_some_and(|style| style.multicol.break_inside.avoids_column());
+            if parallel {
+                placed.push(child);
+            } else {
+                rows.push(vec![child]);
+            }
+        }
+        placed.sort_by(|&a, &b| {
+            let [a, b] = [a, b].map(|child| self.state.boxes[child].layout.location.y);
+            a.total_cmp(&b)
+        });
+        let mut bottom = f32::NEG_INFINITY;
+        for child in placed {
+            let layout = self.state.boxes[child].layout;
+            match rows.last_mut() {
+                Some(row) if layout.location.y < bottom - EPSILON => row.push(child),
+                _ => rows.push(vec![child]),
+            }
+            bottom = bottom.max(layout.location.y + layout.size.height);
+        }
+        let breaks = |child: usize| {
+            self.box_style(child).map_or_else(
+                || (Break::Auto, Break::Auto),
+                |style| (style.multicol.break_before, style.multicol.break_after),
+            )
+        };
+        let mut previous: Option<(f32, Break)> = None;
+        for row in rows {
+            let first = &self.state.boxes[row[0]].layout;
+            let mut row_top = top + first.location.y;
+            let mut margin = first.margin.top;
+            let mut row_bottom = f32::NEG_INFINITY;
+            let mut before = Break::Auto;
+            let mut after = Break::Auto;
+            for &child in &row {
+                let layout = self.state.boxes[child].layout;
+                if top + layout.location.y < row_top {
+                    row_top = top + layout.location.y;
+                    margin = layout.margin.top;
+                }
+                row_bottom = row_bottom.max(top + layout.location.y + layout.size.height);
+                let (child_before, child_after) = breaks(child);
+                before = stronger(before, child_before);
+                after = stronger(after, child_after);
+            }
             match previous {
                 Some((end, previous_after)) => {
                     let forced = previous_after.forces_column() || before.forces_column();
                     flow.points.push(Point_ {
                         pos: if forced {
-                            end.max(child_top - layout.margin.top)
+                            end.max(row_top - margin)
                         } else {
-                            child_top
+                            row_top
                         },
                         end,
                         forced,
@@ -460,7 +664,7 @@ impl Layout<'_> {
                     });
                 }
                 None if before.forces_column() => {
-                    let pos = top.max(child_top - layout.margin.top);
+                    let pos = top.max(row_top - margin);
                     flow.points.push(Point_ {
                         pos,
                         end: pos,
@@ -473,73 +677,176 @@ impl Layout<'_> {
                 }
                 None => {}
             }
-            if self.is_monolithic(child) {
-                flow.tallest = flow.tallest.max(layout.size.height);
-            } else if let Some(inline) = &node.inline {
-                let lines = &inline.lines;
-                let (orphans, widows) =
-                    style.map_or((2, 2), |style| (style.text.orphans, style.text.widows));
-                for (index, line) in lines.iter().enumerate() {
-                    flow.tallest = flow.tallest.max(line[3]);
-                    if index == 0 {
-                        continue;
-                    }
-                    let previous = lines[index - 1];
-                    let after_count = (lines.len() - index) as u32;
-                    flow.points.push(Point_ {
-                        pos: child_top + line[1],
-                        end: child_top + previous[1] + previous[3],
-                        forced: false,
-                        avoid: avoid || inside || after_count < widows,
-                        orphan: index
-                            .checked_sub(orphans as usize)
-                            .map_or(f32::NEG_INFINITY, |line| child_top + lines[line][1]),
-                        lead: 0.0,
-                        tail: 0.0,
-                    });
-                }
+            if let [child] = row[..] {
+                self.gather_child(child, top, avoid, flow);
             } else {
-                self.gather(child, child_top, avoid || inside, flow);
+                self.gather_parallel(b, &row, top, avoid, flow);
             }
-            if !self.is_monolithic(child) {
-                if style.is_some_and(|style| style.multicol.clone) {
-                    flow.clones.push((
-                        child_top,
-                        bottom,
-                        layout.border.top + layout.padding.top,
-                        layout.border.bottom + layout.padding.bottom,
-                    ));
+            previous = Some((row_bottom, after));
+        }
+    }
+
+    fn gather_parallel(&self, owner: usize, row: &[usize], top: f32, avoid: bool, flow: &mut Flow) {
+        let lanes: Vec<Lane> = row
+            .iter()
+            .map(|&child| {
+                let layout = self.state.boxes[child].layout;
+                let mut lane = Flow::default();
+                self.gather_child(child, top, avoid, &mut lane);
+                lane.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+                flow.tallest = flow.tallest.max(lane.tallest);
+                flow.clones.extend(&lane.clones);
+                let start = top + layout.location.y;
+                let node = &self.state.boxes[child];
+                let content =
+                    self.content_end(child) + layout.padding.bottom + layout.border.bottom;
+                let mut height = layout.size.height;
+                if node.part == Part::Cell {
+                    height = height.min(content.max(node.cell[1]));
+                } else if node.style.size.height.is_auto() && !self.is_monolithic(child) {
+                    height = height.min(content);
                 }
-                let content_end = match &node.inline {
-                    Some(inline) => inline.lines.last().map(|line| line[1] + line[3]),
-                    None => node
-                        .children
-                        .iter()
-                        .map(|&grandchild| &self.state.boxes[grandchild])
-                        .filter(|grandchild| {
-                            grandchild.style.float == taffy::Float::None
-                                && !matches!(
-                                    grandchild.style.position,
-                                    TaffyPosition::Absolute | TaffyPosition::Fixed
-                                )
-                        })
-                        .map(|grandchild| {
-                            grandchild.layout.location.y + grandchild.layout.size.height
-                        })
-                        .reduce(f32::max),
+                Lane {
+                    b: child,
+                    top: start,
+                    bottom: start + height,
+                    flow: lane,
                 }
-                .unwrap_or(layout.padding.top + layout.border.top);
-                let content_bottom =
-                    layout.size.height - layout.padding.bottom - layout.border.bottom;
-                if content_bottom > content_end + EPSILON {
-                    flow.slices.push((
-                        child_top + content_end,
-                        child_top + content_bottom,
-                        avoid || inside,
-                    ));
+            })
+            .collect();
+        flow.rows.push(Row {
+            owner,
+            origin: top,
+            top: lanes
+                .iter()
+                .map(|lane| lane.top)
+                .fold(f32::INFINITY, f32::min),
+            bottom: lanes
+                .iter()
+                .map(|lane| lane.bottom)
+                .fold(f32::NEG_INFINITY, f32::max),
+            lanes,
+        });
+    }
+
+    fn grow_tracks(&mut self, flow: &Flow, spans: &[[f32; 2]]) {
+        for row in &flow.rows {
+            self.state.boxes[row.owner].grown.clear();
+        }
+        for row in &flow.rows {
+            if self.state.boxes[row.owner].style.display != TaffyDisplay::Grid {
+                continue;
+            }
+            for pair in spans.windows(2) {
+                let end = pair[0][1];
+                if row.top < end - EPSILON && end < row.bottom - EPSILON && end > pair[1][0] {
+                    self.state.boxes[row.owner]
+                        .grown
+                        .push([end - row.origin, end - pair[1][0]]);
                 }
             }
-            previous = Some((bottom, after));
+        }
+    }
+
+    fn unalign_broken_cells(&mut self, flow: &Flow, spans: &[[f32; 2]]) -> bool {
+        let ends = &spans[..spans.len().saturating_sub(1)];
+        let mut moved = false;
+        for row in &flow.rows {
+            if !ends
+                .iter()
+                .any(|span| row.top < span[1] - EPSILON && span[1] < row.bottom - EPSILON)
+            {
+                continue;
+            }
+            for lane in &row.lanes {
+                let node = &mut self.state.boxes[lane.b];
+                let shift = node.cell[0];
+                if node.part == Part::Cell && shift != 0.0 {
+                    node.cell[0] = 0.0;
+                    self.move_content(lane.b, -shift);
+                    moved = true;
+                }
+            }
+        }
+        moved
+    }
+
+    fn content_end(&self, b: usize) -> f32 {
+        let node = &self.state.boxes[b];
+        match &node.inline {
+            Some(inline) => inline.lines.last().map(|line| line[1] + line[3]),
+            None => node
+                .children
+                .iter()
+                .map(|&child| &self.state.boxes[child])
+                .filter(|child| {
+                    child.style.float == taffy::Float::None
+                        && !matches!(
+                            child.style.position,
+                            TaffyPosition::Absolute | TaffyPosition::Fixed
+                        )
+                })
+                .map(|child| child.layout.location.y + child.layout.size.height)
+                .reduce(f32::max),
+        }
+        .unwrap_or(node.layout.padding.top + node.layout.border.top)
+    }
+
+    fn gather_child(&self, child: usize, top: f32, avoid: bool, flow: &mut Flow) {
+        let node = &self.state.boxes[child];
+        let layout = node.layout;
+        let child_top = top + layout.location.y;
+        let bottom = child_top + layout.size.height;
+        let style = self.box_style(child);
+        let inside = style.is_some_and(|style| style.multicol.break_inside.avoids_column());
+        let monolithic = self.is_monolithic(child);
+        if monolithic {
+            flow.tallest = flow.tallest.max(layout.size.height);
+        } else if let Some(inline) = &node.inline {
+            let lines = &inline.lines;
+            let (orphans, widows) =
+                style.map_or((2, 2), |style| (style.text.orphans, style.text.widows));
+            for (index, line) in lines.iter().enumerate() {
+                flow.tallest = flow.tallest.max(line[3]);
+                if index == 0 {
+                    continue;
+                }
+                let previous = lines[index - 1];
+                let after_count = (lines.len() - index) as u32;
+                flow.points.push(Point_ {
+                    pos: child_top + line[1],
+                    end: child_top + previous[1] + previous[3],
+                    forced: false,
+                    avoid: avoid || inside || after_count < widows,
+                    orphan: index
+                        .checked_sub(orphans as usize)
+                        .map_or(f32::NEG_INFINITY, |line| child_top + lines[line][1]),
+                    lead: 0.0,
+                    tail: 0.0,
+                });
+            }
+        } else {
+            self.gather(child, child_top, avoid || inside, flow);
+        }
+        if monolithic {
+            return;
+        }
+        if style.is_some_and(|style| style.multicol.clone) {
+            flow.clones.push((
+                child_top,
+                bottom,
+                layout.border.top + layout.padding.top,
+                layout.border.bottom + layout.padding.bottom,
+            ));
+        }
+        let content_end = self.content_end(child);
+        let content_bottom = layout.size.height - layout.padding.bottom - layout.border.bottom;
+        if content_bottom > content_end + EPSILON {
+            flow.slices.push((
+                child_top + content_end,
+                child_top + content_bottom,
+                avoid || inside,
+            ));
         }
     }
 
@@ -596,7 +903,13 @@ impl Layout<'_> {
         content + inline_edges
     }
 
-    fn lay_out_flow(&mut self, b: usize, children: Vec<usize>, width: f32, inputs: &LayoutInput) {
+    fn lay_out_flow(
+        &mut self,
+        b: usize,
+        children: Vec<usize>,
+        width: f32,
+        inputs: &LayoutInput,
+    ) -> OofCandidates {
         self.state.boxes[b].children = children;
         taffy::compute_block_layout(
             self,
@@ -617,7 +930,8 @@ impl Layout<'_> {
                 ..*inputs
             },
             None,
-        );
+        )
+        .oof_candidates
     }
 
     pub(super) fn compute_multicol(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
@@ -700,13 +1014,14 @@ impl Layout<'_> {
             }
         }
         let mut columns = Columns::default();
+        let mut candidates = OofCandidates::new();
         let mut rules = Vec::new();
         let mut cursor = content_top;
         let last_run = items.iter().rposition(|(_, spanner)| !spanner);
         for (index, (members, spanner)) in items.iter().enumerate() {
             let from = columns.segments.len();
-            if *spanner {
-                self.lay_out_flow(b, members.clone(), width, &inputs);
+            let found = if *spanner {
+                let found = self.lay_out_flow(b, members.clone(), width, &inputs);
                 let margin = self.state.boxes[members[0]].layout.margin;
                 let height = self.state.boxes[members[0]].layout.size.height;
                 columns.segments.push(Segment {
@@ -717,45 +1032,63 @@ impl Layout<'_> {
                     lead: 0.0,
                 });
                 cursor += margin.top + height + margin.bottom;
+                found
             } else {
-                self.lay_out_flow(b, members.clone(), column + inline_edges, &inputs);
-                let mut flow = Flow::default();
-                self.gather(b, -content_top, false, &mut flow);
-                flow.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-                for point in &mut flow.points {
-                    for &(top, bottom, lead, tail) in &flow.clones {
-                        if point.end > top + EPSILON && point.pos < bottom - EPSILON {
-                            point.lead += lead;
-                            point.tail += tail;
+                let found = self.lay_out_flow(b, members.clone(), column + inline_edges, &inputs);
+                let (height, filled) = loop {
+                    let mut flow = Flow::default();
+                    self.gather(b, -content_top, false, &mut flow);
+                    flow.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+                    for point in &mut flow.points {
+                        for &(top, bottom, lead, tail) in &flow.clones {
+                            if point.end > top + EPSILON && point.pos < bottom - EPSILON {
+                                point.lead += lead;
+                                point.tail += tail;
+                            }
                         }
                     }
-                }
-                columns
-                    .clones
-                    .extend(flow.clones.iter().map(|&(top, bottom, lead, tail)| {
-                        (top + content_top, bottom + content_top, lead, tail)
-                    }));
-                for &member in members {
-                    let layout = self.state.boxes[member].layout;
-                    if matches!(
-                        self.state.boxes[member].style.position,
-                        TaffyPosition::Absolute | TaffyPosition::Fixed
-                    ) {
+                    columns
+                        .clones
+                        .extend(flow.clones.iter().map(|&(top, bottom, lead, tail)| {
+                            (top + content_top, bottom + content_top, lead, tail)
+                        }));
+                    for &member in members {
+                        let layout = self.state.boxes[member].layout;
+                        if matches!(
+                            self.state.boxes[member].style.position,
+                            TaffyPosition::Absolute | TaffyPosition::Fixed
+                        ) {
+                            continue;
+                        }
+                        let bottom = layout.location.y - content_top + layout.size.height;
+                        flow.end = flow.end.max(bottom);
+                        flow.total = flow.total.max(bottom + layout.margin.bottom);
+                    }
+                    let remaining =
+                        ceiling.map(|ceiling| (ceiling - (cursor - content_top)).max(0.0));
+                    let (height, filled) = match multicol.height {
+                        Some(height) => (height, fill(&flow, height, false)),
+                        None if multicol.fill_auto
+                            && Some(index) == last_run
+                            && definite.is_some() =>
+                        {
+                            let height = remaining.unwrap_or(0.0);
+                            (height, fill(&flow, height, false))
+                        }
+                        None => balance(&flow, count, remaining),
+                    };
+                    if self.unalign_broken_cells(&flow, &filled.columns) {
                         continue;
                     }
-                    let bottom = layout.location.y - content_top + layout.size.height;
-                    flow.end = flow.end.max(bottom);
-                    flow.total = flow.total.max(bottom + layout.margin.bottom);
-                }
-                let remaining = ceiling.map(|ceiling| (ceiling - (cursor - content_top)).max(0.0));
-                let (height, filled) = match multicol.height {
-                    Some(height) => (height, fill(&flow, height, false)),
-                    None if multicol.fill_auto && Some(index) == last_run && definite.is_some() => {
-                        let height = remaining.unwrap_or(0.0);
-                        (height, fill(&flow, height, false))
-                    }
-                    None => balance(&flow, count, remaining),
+                    self.grow_tracks(&flow, &filled.columns);
+                    break (height, filled);
                 };
+                columns.lanes.extend(
+                    filled
+                        .lanes
+                        .iter()
+                        .map(|&(lane, column, start)| (lane, from + column, start + content_top)),
+                );
                 let spans = filled.columns;
                 let wraps = multicol.wraps() && multicol.height.is_some();
                 let row_gap = style
@@ -772,17 +1105,22 @@ impl Layout<'_> {
                     rows = rows.max(row + 1);
                     let offset =
                         crate::device::round_unit(slot as f32 * (content + gap) / count as f32);
+                    let dx = if rtl {
+                        content - column - offset
+                    } else {
+                        offset
+                    };
+                    let top = cursor + row as f32 * (height + row_gap);
                     columns.segments.push(Segment {
                         start: span[0] + content_top,
-                        top: cursor + row as f32 * (height + row_gap),
+                        top,
                         height,
-                        dx: if rtl {
-                            content - column - offset
-                        } else {
-                            offset
-                        },
+                        dx,
                         lead: filled.leads.get(column_index).copied().unwrap_or(0.0),
                     });
+                    columns
+                        .boxes
+                        .push([padding[3] + border[3] + dx, top, column, height]);
                 }
                 self.rules(
                     &multicol,
@@ -792,6 +1130,25 @@ impl Layout<'_> {
                     &mut rules,
                 );
                 cursor += rows as f32 * height + (rows - 1) as f32 * row_gap;
+                found
+            };
+            for mut candidate in found.iter().copied() {
+                let y = candidate.static_position.y.area.start;
+                if let Some(segment) = columns.segments[from..]
+                    .iter()
+                    .rev()
+                    .find(|segment| segment.start <= y + EPSILON)
+                    .or_else(|| columns.segments.get(from))
+                {
+                    let [x, y] = [
+                        &mut candidate.static_position.x.area,
+                        &mut candidate.static_position.y.area,
+                    ];
+                    let dy = segment.top + segment.lead - segment.start;
+                    (x.start, x.end) = (x.start + segment.dx, x.end + segment.dx);
+                    (y.start, y.end) = (y.start + dy, y.end + dy);
+                }
+                candidates.push(candidate);
             }
             columns
                 .items
@@ -829,6 +1186,17 @@ impl Layout<'_> {
             bottom = bottom.max(segment.top + segment.height - border[0]);
         }
         let mut output = LayoutOutput::from_outer_size(outer);
+        output.oof_candidates = candidates;
+        output.oof_positioning_area = Some(OofPositioningArea {
+            size: Size {
+                width: outer.width - border[1] - border[3],
+                height: outer.height - border[0] - border[2],
+            },
+            offset: Point {
+                x: border[3],
+                y: border[0],
+            },
+        });
         output.scrollable_overflow_rect = taffy::ScrollableOverflow::new(
             taffy::Rect {
                 left: (left + padding[3]).min(0.0),
@@ -882,7 +1250,12 @@ impl Layout<'_> {
                 snap(x) + width,
                 snap(a.top + a.height),
             ];
-            super::table::rule_paints(out, rect, multicol.rule_style, color);
+            out.push(EdgePaint {
+                rect,
+                inline: false,
+                style: multicol.rule_style,
+                color,
+            });
         }
     }
 }

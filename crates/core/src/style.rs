@@ -15,7 +15,7 @@ use taffy::style::{
 
 use crate::computed;
 use crate::container::{self, Lookup};
-use crate::css::{self, Declaration, Registration, Rule, Sheet};
+use crate::css::{self, Declaration, Key, Registration, Rule, Sheet};
 use crate::generated::{self, Generated};
 use crate::grid::{self, Grid};
 use crate::motion::{self, Motion};
@@ -28,6 +28,7 @@ use crate::tree::{NodeId, Pseudo};
 use crate::typography::{self, Typography};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 use crate::variant::{self, Variant};
+use crate::vars::Vars;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Env {
@@ -323,6 +324,39 @@ keywords!(ReadingFlow {
     SourceOrder = "source-order",
 });
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkerGroup {
+    pub after: bool,
+    pub tabs: bool,
+}
+
+impl MarkerGroup {
+    fn parse(value: &str) -> Option<Option<Self>> {
+        let lowered = value.to_ascii_lowercase();
+        let mut words = lowered.split_ascii_whitespace();
+        let after = match words.next()? {
+            "none" => return words.next().is_none().then_some(None),
+            "before" => false,
+            "after" => true,
+            _ => return None,
+        };
+        let tabs = match words.next() {
+            None | Some("links") => false,
+            Some("tabs") => true,
+            Some(_) => return None,
+        };
+        words.next().is_none().then_some(Some(Self { after, tabs }))
+    }
+
+    fn to_css(self) -> String {
+        format!(
+            "{} {}",
+            if self.after { "after" } else { "before" },
+            if self.tabs { "tabs" } else { "links" }
+        )
+    }
+}
+
 keywords!(Collapse {
     Collapse = "collapse",
     Preserve = "preserve",
@@ -529,7 +563,7 @@ pub enum TextTransform {
 pub struct Placeholder {
     pub color: Rgba,
     pub font_size: f32,
-    pub font_weight: u16,
+    pub font_weight: f32,
     pub italic: bool,
     pub font_family: Rc<str>,
     pub letter_spacing: f32,
@@ -560,10 +594,13 @@ impl PartialEq for Flow {
     }
 }
 
+pub type CustomHighlight = (u32, [Option<Rgba>; 2]);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
     pub placeholder: Option<Rc<Placeholder>>,
     pub highlight: Option<Rc<[Option<Rgba>; 2]>>,
+    pub custom_highlights: Option<Rc<[CustomHighlight]>>,
     pub display: Display,
     pub position: Position,
     pub float: Float,
@@ -609,6 +646,8 @@ pub struct ComputedStyle {
     pub order: i32,
     pub reading_flow: ReadingFlow,
     pub reading_order: i32,
+    pub scroll_marker_group: Option<MarkerGroup>,
+    pub scroll_target_group: bool,
     pub shape_outside: Option<Rc<ShapeOutside>>,
     pub shape_margin: Len,
     pub shape_image_threshold: f32,
@@ -616,7 +655,7 @@ pub struct ComputedStyle {
     pub background_color: ColorValue,
     pub color: Rgba,
     pub font_size: f32,
-    pub font_weight: u16,
+    pub font_weight: f32,
     pub italic: bool,
     pub oblique: Option<Option<f32>>,
     pub font_family: Rc<str>,
@@ -693,7 +732,7 @@ pub struct ComputedStyle {
     pub user_modify: u8,
     pub snap: Rc<Snap>,
     pub multicol: Rc<Multicol>,
-    pub vars: Rc<HashMap<String, String>>,
+    pub vars: Rc<Vars>,
     pub explicit_inherit: bool,
     pub var_refs: VarRefs,
     pub inert: Rc<Vec<(&'static str, String)>>,
@@ -751,8 +790,8 @@ pub struct ChangedVars {
     shares: bool,
     names: Rc<[String]>,
     refs: VarRefs,
-    before: Rc<HashMap<String, String>>,
-    after: Rc<HashMap<String, String>>,
+    before: Rc<Vars>,
+    after: Rc<Vars>,
 }
 
 impl VarsChange {
@@ -776,17 +815,7 @@ impl VarsChange {
         if Rc::ptr_eq(&previous.vars, &style.vars) {
             return Self::Unchanged;
         }
-        let mut names = Vec::new();
-        for (name, value) in previous.vars.iter() {
-            if style.vars.get(name) != Some(value) {
-                names.push(name.clone());
-            }
-        }
-        for name in style.vars.keys() {
-            if !previous.vars.contains_key(name) {
-                names.push(name.clone());
-            }
-        }
+        let names = previous.vars.changed(&style.vars);
         let mut refs = VarRefs::default();
         let mut inheriting = Vec::new();
         let mut shares = true;
@@ -843,11 +872,15 @@ impl ChangedVars {
                     None => vars.remove(name),
                 };
             }
+            if self
+                .names
+                .iter()
+                .all(|name| vars.get(name) == style.vars.get(name))
+            {
+                return Some(None);
+            }
             Rc::new(vars)
         };
-        if vars == style.vars {
-            return Some(None);
-        }
         let before = std::mem::replace(&mut style.vars, vars);
         Some(Some(Rc::new(Self {
             resets: false,
@@ -1032,9 +1065,12 @@ impl ComputedStyle {
             }; 2],
             placeholder: None,
             highlight: None,
+            custom_highlights: None,
             z_index: None,
             order: 0,
             reading_flow: ReadingFlow::Normal,
+            scroll_marker_group: None,
+            scroll_target_group: false,
             reading_order: 0,
             shape_outside: None,
             shape_margin: Len::ZERO,
@@ -1043,7 +1079,7 @@ impl ComputedStyle {
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
             color: Rgba::BLACK,
             font_size: env.medium(),
-            font_weight: 400,
+            font_weight: 400.0,
             italic: false,
             oblique: None,
             font_family: Rc::from(""),
@@ -1122,7 +1158,7 @@ impl ComputedStyle {
             user_modify: 0,
             snap: Rc::new(Snap::default()),
             multicol: Rc::new(Multicol::default()),
-            vars: Rc::new(HashMap::default()),
+            vars: Rc::new(Vars::default()),
             inert: Rc::new(Vec::new()),
             flow: Flow(None),
         }
@@ -1157,6 +1193,7 @@ impl ComputedStyle {
             user_select: parent.user_select,
             user_modify: parent.user_modify,
             highlight: parent.highlight.clone(),
+            custom_highlights: parent.custom_highlights.clone(),
             white_space: parent.white_space,
             text_wrap_style: parent.text_wrap_style,
             line_break: parent.line_break,
@@ -2296,13 +2333,36 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned())),
             );
             let caps = out.len() - 1;
+            let mut tokens: Vec<String> = Vec::with_capacity(parts.len());
+            for part in &parts {
+                match tokens.last_mut() {
+                    Some(last) if part.starts_with('/') || last.ends_with('/') => {
+                        last.push_str(part);
+                    }
+                    _ => tokens.push((*part).to_owned()),
+                }
+            }
             let mut index = 0;
-            while index < parts.len() {
-                let part = parts[index];
+            while index < tokens.len() {
+                let part = tokens[index].as_str();
                 match part {
-                    "italic" | "oblique" => out[0].1 = part.to_owned(),
+                    "italic" => out[0].1 = part.to_owned(),
+                    "oblique" => {
+                        out[0].1 = match tokens.get(index + 1) {
+                            Some(angle) if paint::angle(angle).is_some() => {
+                                index += 1;
+                                format!("oblique {angle}")
+                            }
+                            _ => part.to_owned(),
+                        };
+                    }
                     "bold" | "bolder" | "lighter" => out[1].1 = part.to_owned(),
-                    _ if part.parse::<u16>().is_ok() => out[1].1 = part.to_owned(),
+                    _ if part
+                        .parse::<f32>()
+                        .is_ok_and(|weight| (1.0..=1000.0).contains(&weight)) =>
+                    {
+                        out[1].1 = part.to_owned();
+                    }
                     _ if crate::font::STRETCHES.iter().any(|(name, _)| *name == part) => {
                         out[3].1 = part.to_owned();
                     }
@@ -2312,17 +2372,20 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 }
                 index += 1;
             }
-            if let Some(size) = parts.get(index) {
-                let (size, line) = size.split_once('/').unwrap_or((size, ""));
-                out.push(("font-size".to_owned(), size.to_owned()));
-                if !line.is_empty() {
-                    out[2].1 = line.to_owned();
-                }
-                let family = parts[index + 1..].join(" ");
-                if !family.is_empty() {
-                    out.push(("font-family".to_owned(), family));
-                }
+            let family = tokens.get(index + 1..).unwrap_or_default().join(" ");
+            let Some(size) = tokens.get(index).filter(|_| !family.is_empty()) else {
+                return Vec::new();
+            };
+            let (size, line) = match values::split_top_level(size, '/')[..] {
+                [size] => (size, None),
+                [size, line] if !line.is_empty() => (size, Some(line)),
+                _ => return Vec::new(),
+            };
+            out.push(("font-size".to_owned(), size.to_owned()));
+            if let Some(line) = line {
+                out[2].1 = line.to_owned();
             }
+            out.push(("font-family".to_owned(), family));
             out
         }
         _ => vec![(name.to_owned(), value.to_owned())],
@@ -2844,6 +2907,8 @@ impl ComputedStyle {
             "z-index" => self.z_index = from.z_index,
             "order" => self.order = from.order,
             "reading-flow" => self.reading_flow = from.reading_flow,
+            "scroll-marker-group" => self.scroll_marker_group = from.scroll_marker_group,
+            "scroll-target-group" => self.scroll_target_group = from.scroll_target_group,
             "reading-order" => self.reading_order = from.reading_order,
             "shape-outside" => self.shape_outside.clone_from(&from.shape_outside),
             "shape-margin" => self.shape_margin = from.shape_margin,
@@ -3318,6 +3383,20 @@ impl ComputedStyle {
             "reading-flow" => ReadingFlow::parse(value)
                 .map(|v| self.reading_flow = v)
                 .is_some(),
+            "scroll-marker-group" => MarkerGroup::parse(value)
+                .map(|v| self.scroll_marker_group = v)
+                .is_some(),
+            "scroll-target-group" => match value {
+                "none" => {
+                    self.scroll_target_group = false;
+                    true
+                }
+                "auto" => {
+                    self.scroll_target_group = true;
+                    true
+                }
+                _ => false,
+            },
             "shape-outside" => ShapeOutside::parse(value, units, self.dark)
                 .map(|v| self.shape_outside = v)
                 .is_some(),
@@ -3411,24 +3490,24 @@ impl ComputedStyle {
             }
             "font-weight" => {
                 let weight = match value {
-                    "normal" => Some(400),
-                    "bold" => Some(700),
+                    "normal" => Some(400.0),
+                    "bold" => Some(700.0),
                     "bolder" => Some(match parent.font_weight {
-                        0..350 => 400,
-                        350..550 => 700,
-                        _ => 900,
+                        weight if weight < 350.0 => 400.0,
+                        weight if weight < 550.0 => 700.0,
+                        _ => 900.0,
                     }),
                     "lighter" => Some(match parent.font_weight {
-                        0..550 => 100,
-                        550..750 => 400,
-                        _ => 700,
+                        weight if weight < 550.0 => 100.0,
+                        weight if weight < 750.0 => 400.0,
+                        _ => 700.0,
                     }),
-                    _ => values::number(value, units).map(|n| n.clamp(1.0, 1000.0) as u16),
+                    _ => values::number(value, units).map(|n| n.clamp(1.0, 1000.0)),
                 };
                 weight.map(|v| self.font_weight = v).is_some()
             }
             "font-style" => {
-                let words: Vec<&str> = value.split_whitespace().collect();
+                let words = paint::words(value);
                 (self.italic, self.oblique) = match words.as_slice() {
                     ["normal"] => (false, None),
                     ["italic"] => (true, None),
@@ -4202,6 +4281,15 @@ impl ComputedStyle {
             "order" => self.order.to_string(),
             "reading-order" => self.reading_order.to_string(),
             "reading-flow" => self.reading_flow.name().to_owned(),
+            "scroll-marker-group" => self
+                .scroll_marker_group
+                .map_or_else(|| "none".to_owned(), MarkerGroup::to_css),
+            "scroll-target-group" => if self.scroll_target_group {
+                "auto"
+            } else {
+                "none"
+            }
+            .to_owned(),
             "shape-outside" => self
                 .shape_outside
                 .as_ref()
@@ -4418,11 +4506,7 @@ fn in_range(name: &str, value: &str) -> bool {
         })
 }
 
-pub(crate) fn substitute(
-    value: &str,
-    vars: &HashMap<String, String>,
-    depth: u32,
-) -> Option<String> {
+pub(crate) fn substitute(value: &str, vars: &Vars, depth: u32) -> Option<String> {
     if !value.contains("var(") {
         return Some(value.to_owned());
     }
@@ -4901,7 +4985,7 @@ pub fn uses_viewport(value: &str) -> bool {
         }
         let unit = value[start..index].to_ascii_lowercase();
         let unit = unit.trim_start_matches(['s', 'l', 'd']);
-        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") || unit.starts_with("cq") {
+        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") {
             return true;
         }
     }
@@ -5096,6 +5180,7 @@ fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Di
 struct Shared {
     declarations: Vec<(usize, u32)>,
     is_root: bool,
+    kind: u8,
     language: Option<Box<str>>,
     env: Env,
     rem: f32,
@@ -5112,30 +5197,120 @@ impl Shared {
     }
 }
 
+type Computed = Rc<(ComputedStyle, Vec<String>)>;
+
 struct SharedEntry {
     key: Shared,
     parent: Option<NodeId>,
-    result: (ComputedStyle, Vec<String>),
+    result: Computed,
+}
+
+struct Sibling {
+    element: NodeId,
+    env: Env,
+    rem: f32,
+    rlh: f32,
+    revalidation: std::cell::OnceCell<Vec<bool>>,
+    result: Computed,
+}
+
+const SIBLING_CANDIDATES: usize = 4;
+
+const UNSHARED_TAGS: &[&str] = &[
+    "input", "textarea", "select", "option", "optgroup", "button", "fieldset", "legend", "output",
+    "progress", "meter", "details", "summary", "dialog", "bdi", "slot", "img", "video", "audio",
+    "iframe", "object", "embed", "canvas",
+];
+
+impl css::Declaration {
+    fn longhands(&self) -> Option<&Vec<(String, String)>> {
+        self.longhands
+            .get_or_init(|| {
+                (!self.value.contains("var(") && !self.value.contains("env("))
+                    .then(|| expand(alias(&self.name).unwrap_or(&self.name), self.value.trim()))
+            })
+            .as_ref()
+    }
+}
+
+fn admits(key: &Key, element: &crate::tree::Element) -> bool {
+    match key {
+        Key::Class(class) => element.classes.contains(class),
+        Key::Tag(names) => names.contains(&element.tag),
+        Key::Attribute(name) => element
+            .attrs
+            .iter()
+            .any(|(attribute, _)| attribute.eq_ignore_ascii_case(name)),
+        Key::State(flag) => element.state.has(*flag),
+        Key::None => true,
+    }
+}
+
+fn element_kind(tree: &crate::tree::Tree, id: NodeId) -> u8 {
+    let Some(element) = tree.element(id) else {
+        return 0;
+    };
+    let direction = match crate::auto_direction(tree, id) {
+        None => 0,
+        Some(false) => 1,
+        Some(true) => 2,
+    };
+    direction
+        | u8::from(crate::capability::is_capability(element)) << 2
+        | u8::from(element.labeled_input() == Some(crate::tree::LabeledInput::Temporal)) << 3
+}
+
+fn shareable(tree: &crate::tree::Tree, id: NodeId, element: &crate::tree::Element) -> bool {
+    element.id.is_none()
+        && element.style_attr.is_empty()
+        && element.shadow.is_none()
+        && element.natural.is_none()
+        && !element.broken
+        && tree.node(id).slot.is_none()
+        && !UNSHARED_TAGS.contains(&element.tag.as_str())
+        && element
+            .attr("dir")
+            .is_none_or(|dir| !dir.trim().eq_ignore_ascii_case("auto"))
+}
+
+fn same_element(a: &crate::tree::Element, b: &crate::tree::Element) -> bool {
+    a.tag == b.tag
+        && a.namespace == b.namespace
+        && a.svg == b.svg
+        && a.state.0 == b.state.0
+        && a.classes == b.classes
+        && a.attrs == b.attrs
+        && a.states == b.states
+        && a.label == b.label
 }
 
 pub struct Styler {
     measured: std::cell::OnceCell<(Dependencies, crate::invalidation::Map)>,
     shared: std::cell::RefCell<HashMap<u64, Vec<SharedEntry>>>,
+    siblings: std::cell::RefCell<HashMap<NodeId, Vec<Sibling>>>,
+    revalidate: Vec<bool>,
+    content: Vec<u16>,
+    any_content: u16,
+    revalidating: bool,
     entries: Vec<Entry>,
     layers: Layers,
     registered: HashMap<String, Registration>,
     active: Vec<(usize, usize)>,
     by_class: HashMap<String, Vec<usize>>,
     by_tag: HashMap<String, Vec<usize>>,
+    by_attribute: HashMap<String, Vec<usize>>,
+    by_state: Vec<(u32, usize)>,
     unkeyed: Vec<usize>,
     unkeyed_pseudo: Vec<usize>,
-    content_rules: [Vec<(usize, usize)>; 4],
+    content_rules: [Vec<(usize, usize)>; 11],
     parsed: HashMap<String, Rc<Sheet>>,
     scoped: HashMap<NodeId, Vec<(usize, u8)>>,
     parts: Vec<usize>,
     starting: bool,
     highlights: bool,
+    custom_highlights: Vec<u32>,
     first_letter: bool,
+    columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
     feature_values: variant::FeatureValues,
@@ -5681,6 +5856,11 @@ impl Styler {
         let mut styler = Self {
             measured: std::cell::OnceCell::new(),
             shared: std::cell::RefCell::default(),
+            siblings: std::cell::RefCell::default(),
+            revalidate: Vec::new(),
+            content: Vec::new(),
+            any_content: 0,
+            revalidating: false,
             entries: Vec::new(),
             layers: Layers::default(),
             registered: HashMap::default(),
@@ -5690,6 +5870,8 @@ impl Styler {
             active: Vec::new(),
             by_class: HashMap::default(),
             by_tag: HashMap::default(),
+            by_attribute: HashMap::default(),
+            by_state: Vec::new(),
             unkeyed: Vec::new(),
             unkeyed_pseudo: Vec::new(),
             content_rules: Default::default(),
@@ -5698,7 +5880,9 @@ impl Styler {
             parts: Vec::new(),
             starting: false,
             highlights: false,
+            custom_highlights: Vec::new(),
             first_letter: false,
+            columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
         };
@@ -5948,9 +6132,9 @@ impl Styler {
             }
             if entry.sheet.keyframes.iter().any(|keyframes| {
                 keyframes.frames.iter().any(|(_, declarations)| {
-                    declarations
-                        .iter()
-                        .any(|declaration| uses_viewport(&declaration.value))
+                    declarations.iter().any(|declaration| {
+                        uses_viewport(&declaration.value) || uses_query_units(&declaration.value)
+                    })
                 })
             }) {
                 return true;
@@ -5965,8 +6149,14 @@ impl Styler {
 
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
+        self.revalidate.clear();
+        self.content.clear();
+        self.any_content = 0;
+        self.revalidating = false;
         self.by_class.clear();
         self.by_tag.clear();
+        self.by_attribute.clear();
+        self.by_state.clear();
         self.unkeyed.clear();
         self.unkeyed_pseudo.clear();
         self.content_rules = Default::default();
@@ -5974,7 +6164,9 @@ impl Styler {
         self.parts.clear();
         self.starting = false;
         self.highlights = false;
+        self.custom_highlights.clear();
         self.first_letter = false;
+        self.columns = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
             let env = entry
@@ -5991,10 +6183,23 @@ impl Styler {
                     continue;
                 }
                 self.starting |= rule.starting;
-                if rule.selectors.iter().any(|selector| {
-                    selector.pseudo_element().copied() == Some(PseudoElement::Selection)
-                }) {
-                    self.highlights = true;
+                let mut is_highlight = false;
+                for selector in &rule.selectors {
+                    match selector.pseudo_element().copied() {
+                        Some(PseudoElement::Selection) => {
+                            self.highlights = true;
+                            is_highlight = true;
+                        }
+                        Some(PseudoElement::Highlight(name)) => {
+                            if !self.custom_highlights.contains(&name) {
+                                self.custom_highlights.push(name);
+                            }
+                            is_highlight = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if is_highlight {
                     for declaration in &rule.declarations {
                         if declaration.name.starts_with("--") {
                             self.highlight_refs.add(&declaration.name);
@@ -6006,8 +6211,30 @@ impl Styler {
                 self.first_letter |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
                 });
+                self.columns |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::Column)
+                });
                 let index = self.active.len();
                 self.active.push((e, r));
+                self.revalidate.push(rule.revalidate);
+                let mut content = 0;
+                if rule
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration.name == "content")
+                {
+                    for pseudo in Pseudo::ALL {
+                        let wanted = Some(crate::select::PseudoElement::of(pseudo).family());
+                        if rule.selectors.iter().any(|selector| {
+                            selector.pseudo_element().map(|pseudo| pseudo.family()) == wanted
+                        }) {
+                            content |= 1 << pseudo as u16;
+                        }
+                    }
+                }
+                self.content.push(content);
+                self.any_content |= content;
+                self.revalidating |= rule.revalidate;
                 let mut flags = 0;
                 for selector in &rule.selectors {
                     flags |= shadow_flags(selector);
@@ -6019,29 +6246,32 @@ impl Styler {
                 if flags & SHADOW_PART != 0 {
                     self.parts.push(index);
                 }
-                let is_keyed = rule
-                    .classes
-                    .iter()
-                    .zip(&rule.tags)
-                    .all(|(class, tag)| class.is_some() || tag.is_some());
-                if is_keyed {
-                    let mut classes: Vec<&String> = rule.classes.iter().flatten().collect();
-                    classes.sort();
-                    classes.dedup();
-                    for key in classes {
-                        self.by_class.entry(key.clone()).or_default().push(index);
+                if rule.keys.iter().all(|key| !matches!(key, Key::None)) {
+                    let mut buckets: Vec<(u8, &str)> = Vec::new();
+                    let mut states = 0;
+                    for key in &rule.keys {
+                        match key {
+                            Key::Class(class) => buckets.push((0, class)),
+                            Key::Tag(names) => {
+                                buckets.extend(names.iter().map(|name| (1, name.as_str())));
+                            }
+                            Key::Attribute(name) => buckets.push((2, name)),
+                            Key::State(flag) => states |= flag,
+                            Key::None => {}
+                        }
                     }
-                    let mut tags: Vec<&String> = rule
-                        .classes
-                        .iter()
-                        .zip(&rule.tags)
-                        .filter(|(class, _)| class.is_none())
-                        .flat_map(|(_, tag)| tag.iter().flatten())
-                        .collect();
-                    tags.sort();
-                    tags.dedup();
-                    for key in tags {
-                        self.by_tag.entry(key.clone()).or_default().push(index);
+                    buckets.sort_unstable();
+                    buckets.dedup();
+                    for (kind, name) in buckets {
+                        let bucket = match kind {
+                            0 => &mut self.by_class,
+                            1 => &mut self.by_tag,
+                            _ => &mut self.by_attribute,
+                        };
+                        bucket.entry(name.to_owned()).or_default().push(index);
+                    }
+                    if states != 0 {
+                        self.by_state.push((states, index));
                     }
                 } else {
                     let selectors = || rule.selectors.iter();
@@ -6052,20 +6282,8 @@ impl Styler {
                         self.unkeyed_pseudo.push(index);
                     }
                 }
-                if !rule
-                    .declarations
-                    .iter()
-                    .any(|declaration| declaration.name == "content")
-                {
-                    continue;
-                }
                 for pseudo in Pseudo::ALL {
-                    let wanted = Some(crate::select::PseudoElement::of(pseudo));
-                    if rule
-                        .selectors
-                        .iter()
-                        .any(|selector| selector.pseudo_element().copied() == wanted)
-                    {
+                    if content & 1 << pseudo as u16 != 0 {
                         self.content_rules[pseudo as usize].push((e, r));
                     }
                 }
@@ -6073,48 +6291,63 @@ impl Styler {
         }
     }
 
-    pub fn may_generate(&self, tree: &crate::tree::Tree, id: NodeId, pseudo: Pseudo) -> bool {
-        if tree.has_shadows() {
-            return self.may_generate_scoped(tree, id, pseudo);
-        }
-        let rules = &self.content_rules[pseudo as usize];
-        if rules.is_empty() {
-            return false;
-        }
-        let element = El::new(tree, id);
-        let wanted = Some(crate::select::PseudoElement::of(pseudo));
-        let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
-        let mut caches = SelectorCaches::default();
-        let mut context = matching_context(true, tree.mode_of(id) == Mode::Quirks, &mut caches);
-        context.pseudo_element_matching_fn = Some(&is_wanted);
-        rules.iter().any(|&(e, r)| {
-            self.rule(e, r).selectors.iter().any(|selector| {
-                selector.pseudo_element().copied() == wanted
-                    && matches_selector(selector, 0, None, element, &mut context)
-            })
-        })
+    pub fn has_columns(&self) -> bool {
+        self.columns
     }
 
-    fn may_generate_scoped(&self, tree: &crate::tree::Tree, id: NodeId, pseudo: Pseudo) -> bool {
-        let element = El::new(tree, id);
-        let wanted = Some(crate::select::PseudoElement::of(pseudo));
-        let is_wanted = |candidate: &crate::select::PseudoElement| Some(*candidate) == wanted;
+    pub fn may_have(&self, pseudo: Pseudo) -> bool {
+        !self.content_rules[pseudo as usize].is_empty()
+    }
+
+    pub fn may_generate(
+        &self,
+        tree: &crate::tree::Tree,
+        id: NodeId,
+        pseudo: Pseudo,
+        virt: Option<crate::select::Virtual>,
+    ) -> bool {
+        let bit = 1 << pseudo as u16;
+        if self.any_content & bit == 0 {
+            return false;
+        }
+        let element = match virt {
+            Some(virt) => El::generated(tree, id, virt),
+            None => El::new(tree, id),
+        };
+        let wanted = crate::select::PseudoElement::of(pseudo);
+        let is_wanted = |candidate: &crate::select::PseudoElement| *candidate == wanted;
+        let is_candidate = |selector: &selectors::parser::Selector<crate::select::Impl>| {
+            let found = selector.pseudo_element().copied();
+            match virt {
+                Some(_) => found.map(crate::select::PseudoElement::family) == Some(wanted.family()),
+                None => found == Some(wanted),
+            }
+        };
         let mut caches = SelectorCaches::default();
-        let mut context = matching_context(true, tree.mode_of(id) == Mode::Quirks, &mut caches);
-        context.pseudo_element_matching_fn = Some(&is_wanted);
+        let mut context = matching_context(
+            virt.is_none(),
+            tree.mode_of(id) == Mode::Quirks,
+            &mut caches,
+        );
+        if virt.is_none() {
+            context.pseudo_element_matching_fn = Some(&is_wanted);
+        }
+        if !tree.has_shadows() {
+            return self.content_rules[pseudo as usize].iter().any(|&(e, r)| {
+                self.rule(e, r).selectors.iter().any(|selector| {
+                    is_candidate(selector)
+                        && matches_selector(selector, 0, None, element, &mut context)
+                })
+            });
+        }
         let data = tree.element(id);
-        let tag = data.map_or("", |element| element.tag.as_str());
-        let classes = data.map_or(&[][..], |element| element.classes.as_slice());
         self.passes(tree, id).any(|pass| {
             let host = pass.host.map(|host| El::new(tree, host));
-            self.each_candidate(pass.rules, tag, classes, true, &mut |index| {
+            self.each_candidate(pass.rules, data, true, &mut |index| {
                 let (e, r) = self.active[index];
-                let rule = self.rule(e, r);
-                rule.declarations
-                    .iter()
-                    .any(|declaration| declaration.name == "content")
-                    && rule.selectors.iter().any(|selector| {
-                        selector.pseudo_element().copied() == wanted
+                self.content[index] & bit != 0
+                    && self.rule(e, r).selectors.iter().any(|selector| {
+                        is_candidate(selector)
                             && context.with_shadow_host(host, |context| {
                                 context.with_featureless(pass.featureless, |context| {
                                     matches_selector(selector, 0, None, element, context)
@@ -6206,17 +6439,33 @@ impl Styler {
         overrides: &HashMap<String, String>,
     ) -> Option<(ComputedStyle, Vec<String>)> {
         let tree = lookup.tree;
-        let mut matched: Vec<Matched> = Vec::new();
-        let started = self.collect(lookup, id, pseudo.copied(), starting, &mut matched);
-        if starting && !started {
-            return None;
-        }
-        let context = tree.scope_depth(tree.scope_of(id));
         let hints = if pseudo.is_none() {
             hints_of(tree, id)
         } else {
             Vec::new()
         };
+        let sibling_parent = tree.node(id).parent.filter(|_| {
+            pseudo.is_none()
+                && !starting
+                && overrides.is_empty()
+                && hints.is_empty()
+                && parent.display != Display::Contents
+                && id != crate::tree::HTML
+                && tree
+                    .element(id)
+                    .is_some_and(|element| shareable(tree, id, element))
+        });
+        if let Some(sibling_parent) = sibling_parent
+            && let Some(result) = self.shared_sibling(lookup, id, sibling_parent, env)
+        {
+            return Some(result);
+        }
+        let mut matched: Vec<Matched> = Vec::new();
+        let started = self.collect(lookup, id, pseudo.copied(), None, starting, &mut matched);
+        if starting && !started {
+            return None;
+        }
+        let context = tree.scope_depth(tree.scope_of(id));
         for (d, declaration) in hints.iter().enumerate() {
             matched.push(Matched {
                 declaration,
@@ -6252,7 +6501,7 @@ impl Styler {
             return Some(self.resolve(
                 lookup,
                 id,
-                pseudo.is_some(),
+                pseudo.map(|_| parent.display),
                 matched,
                 parent,
                 initial,
@@ -6267,6 +6516,7 @@ impl Styler {
                 .map(|m| (std::ptr::from_ref(m.declaration) as usize, m.context))
                 .collect(),
             is_root: id == crate::tree::HTML,
+            kind: element_kind(tree, id),
             language: tree
                 .element(id)
                 .and_then(|element| element.attr("lang"))
@@ -6286,7 +6536,7 @@ impl Styler {
         let query_units = self.dependencies().query_units;
         let mut shared = self.shared.borrow_mut();
         let entries = shared.entry(key.hash()).or_default();
-        if let Some(entry) = entries.iter().find(|entry| {
+        let result = match entries.iter().find(|entry| {
             entry.key == key
                 && if query_units {
                     entry.parent == parent_id
@@ -6294,19 +6544,120 @@ impl Styler {
                     is_parent(entry.parent)
                 }
         }) {
-            return Some(entry.result.clone());
+            Some(entry) => entry.result.clone(),
+            None => {
+                let result = Rc::new(
+                    self.resolve(lookup, id, None, matched, parent, initial, env, overrides),
+                );
+                entries.push(SharedEntry {
+                    key,
+                    parent: parent_id,
+                    result: result.clone(),
+                });
+                result
+            }
+        };
+        drop(shared);
+        if let Some(sibling_parent) = sibling_parent {
+            self.remember_sibling(lookup, id, sibling_parent, env, result.clone());
         }
-        let result = self.resolve(lookup, id, false, matched, parent, initial, env, overrides);
-        entries.push(SharedEntry {
-            key,
-            parent: parent_id,
-            result: result.clone(),
-        });
-        Some(result)
+        Some(Rc::unwrap_or_clone(result))
     }
 
     pub fn begin_restyle(&self) {
         self.shared.borrow_mut().clear();
+        self.siblings.borrow_mut().clear();
+    }
+
+    fn revalidation(&self, lookup: &Lookup, id: NodeId) -> Vec<bool> {
+        let mut results = Vec::new();
+        if !self.revalidating {
+            return results;
+        }
+        let tree = lookup.tree;
+        let element = El::new(tree, id);
+        let mut caches = SelectorCaches::default();
+        let quirks = tree.mode_of(id) == Mode::Quirks;
+        let mut context = matching_context(false, quirks, &mut caches);
+        let data = tree.element(id);
+        for pass in self.passes(tree, id) {
+            let host = pass.host.map(|host| El::new(tree, host));
+            self.each_candidate(pass.rules, data, false, &mut |index| {
+                if !self.revalidate[index] {
+                    return false;
+                }
+                let (e, r) = self.active[index];
+                for selector in &self.rule(e, r).selectors {
+                    if selector.pseudo_element().is_some() {
+                        continue;
+                    }
+                    results.push(context.with_shadow_host(host, |context| {
+                        context.with_featureless(pass.featureless, |context| {
+                            matches_selector(selector, 0, None, element, context)
+                        })
+                    }));
+                }
+                false
+            });
+        }
+        results
+    }
+
+    fn shared_sibling(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        parent: NodeId,
+        env: &Env,
+    ) -> Option<(ComputedStyle, Vec<String>)> {
+        let tree = lookup.tree;
+        let element = tree.element(id)?;
+        let siblings = self.siblings.borrow();
+        let candidates = siblings.get(&parent)?;
+        let mut revalidation = None;
+        for sibling in candidates {
+            if sibling.env != *env
+                || sibling.rem != lookup.rem
+                || sibling.rlh != lookup.rlh
+                || !tree
+                    .element(sibling.element)
+                    .is_some_and(|other| same_element(element, other))
+            {
+                continue;
+            }
+            let own = revalidation.get_or_insert_with(|| self.revalidation(lookup, id));
+            if own
+                == sibling
+                    .revalidation
+                    .get_or_init(|| self.revalidation(lookup, sibling.element))
+            {
+                return Some((*sibling.result).clone());
+            }
+        }
+        None
+    }
+
+    fn remember_sibling(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        parent: NodeId,
+        env: &Env,
+        result: Computed,
+    ) {
+        let mut siblings = self.siblings.borrow_mut();
+        let candidates = siblings.entry(parent).or_default();
+        if candidates.len() >= SIBLING_CANDIDATES {
+            candidates.remove(0);
+        }
+        candidates.push(Sibling {
+            element: id,
+            env: *env,
+            rem: lookup.rem,
+            rlh: lookup.rlh,
+            revalidation: std::cell::OnceCell::new(),
+            result,
+        });
     }
 
     pub fn has_first_letter(&self) -> bool {
@@ -6315,6 +6666,10 @@ impl Styler {
 
     pub fn has_highlights(&self) -> bool {
         self.highlights
+    }
+
+    pub fn custom_highlight_names(&self) -> &[u32] {
+        &self.custom_highlights
     }
 
     pub fn highlight_refs(&self) -> VarRefs {
@@ -6328,10 +6683,10 @@ impl Styler {
         style: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
+        pseudo: PseudoElement,
     ) -> Option<[Option<Rgba>; 2]> {
-        let pseudo = PseudoElement::Selection;
         let mut matched: Vec<Matched> = Vec::new();
-        self.collect(lookup, id, Some(pseudo), false, &mut matched);
+        self.collect(lookup, id, Some(pseudo), None, false, &mut matched);
         if matched.is_empty() {
             return None;
         }
@@ -6345,7 +6700,7 @@ impl Styler {
         let (resolved, _) = self.resolve(
             lookup,
             id,
-            true,
+            Some(style.display),
             matched,
             style,
             initial,
@@ -6360,7 +6715,7 @@ impl Styler {
 
     pub fn declared(&self, lookup: &Lookup, id: NodeId) -> Vec<(bool, &Declaration)> {
         let mut matched: Vec<Matched> = Vec::new();
-        self.collect(lookup, id, None, false, &mut matched);
+        self.collect(lookup, id, None, None, false, &mut matched);
         matched.sort_by(|a, b| {
             a.origin
                 .cmp(&b.origin)
@@ -6385,14 +6740,57 @@ impl Styler {
         env: &Env,
     ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
-        self.collect(lookup, id, Some(pseudo), false, &mut matched);
+        self.collect(lookup, id, Some(pseudo), None, false, &mut matched);
         if matched.is_empty() && pseudo != PseudoElement::Marker {
             return None;
         }
         let (style, _) = self.resolve(
             lookup,
             id,
-            true,
+            Some(parent.display),
+            matched,
+            parent,
+            initial,
+            env,
+            &HashMap::default(),
+        );
+        Some(style)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_virtual(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        pseudo: PseudoElement,
+        virt: crate::select::Virtual,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+    ) -> Option<ComputedStyle> {
+        let mut matched: Vec<Matched> = Vec::new();
+        self.collect(lookup, id, Some(pseudo), Some(virt), false, &mut matched);
+        if matched.is_empty() {
+            return None;
+        }
+        let container = match virt.kind {
+            crate::select::Generated::Group => Display::Flex,
+            crate::select::Generated::Button(_) => {
+                let outer = lookup
+                    .tree
+                    .node(id)
+                    .parent
+                    .and_then(|outer| lookup.styles.get(outer).and_then(Option::as_ref));
+                outer.map_or(Display::Block, |outer| {
+                    box_parent_display(lookup, id, outer)
+                })
+            }
+            _ => parent.display,
+        };
+        let (style, _) = self.resolve(
+            lookup,
+            id,
+            Some(container),
             matched,
             parent,
             initial,
@@ -6481,8 +6879,7 @@ impl Styler {
     fn each_candidate(
         &self,
         rules: Rules,
-        tag: &str,
-        classes: &[String],
+        element: Option<&crate::tree::Element>,
         pseudo: bool,
         f: &mut impl FnMut(usize) -> bool,
     ) -> bool {
@@ -6494,10 +6891,32 @@ impl Styler {
             }),
             Rules::Parts => self.parts.iter().any(|&index| f(index)),
             Rules::Document | Rules::Agent => {
-                let mut keyed: Vec<usize> = self.by_tag.get(tag).cloned().unwrap_or_default();
-                for class in classes {
-                    if let Some(indices) = self.by_class.get(class) {
+                let mut keyed: Vec<usize> = Vec::new();
+                if let Some(element) = element {
+                    if let Some(indices) = self.by_tag.get(element.tag.as_str()) {
                         keyed.extend_from_slice(indices);
+                    }
+                    for class in &element.classes {
+                        if let Some(indices) = self.by_class.get(class) {
+                            keyed.extend_from_slice(indices);
+                        }
+                    }
+                    if !self.by_attribute.is_empty() {
+                        for (name, _) in &element.attrs {
+                            let indices = if name.bytes().any(|byte| byte.is_ascii_uppercase()) {
+                                self.by_attribute.get(&name.to_ascii_lowercase())
+                            } else {
+                                self.by_attribute.get(name)
+                            };
+                            if let Some(indices) = indices {
+                                keyed.extend_from_slice(indices);
+                            }
+                        }
+                    }
+                    for &(flag, index) in &self.by_state {
+                        if element.state.has(flag) {
+                            keyed.push(index);
+                        }
                     }
                 }
                 keyed.sort_unstable();
@@ -6521,42 +6940,42 @@ impl Styler {
         lookup: &Lookup,
         id: NodeId,
         wanted: Option<PseudoElement>,
+        virt: Option<crate::select::Virtual>,
         starting: bool,
         matched: &mut Vec<Matched<'s>>,
     ) -> bool {
         let mut started = false;
         let tree = lookup.tree;
-        let element = El::new(tree, id);
+        let element = match virt {
+            Some(virt) => El::generated(tree, id, virt),
+            None => El::new(tree, id),
+        };
+        let family = wanted.map(PseudoElement::family);
         let is_wanted = |candidate: &PseudoElement| Some(*candidate) == wanted;
         let mut caches = SelectorCaches::default();
         let quirks = lookup.tree.mode_of(id) == Mode::Quirks;
-        let mut context = matching_context(wanted.is_some(), quirks, &mut caches);
-        if wanted.is_some() {
+        let mut context = matching_context(wanted.is_some() && virt.is_none(), quirks, &mut caches);
+        if wanted.is_some() && virt.is_none() {
             context.pseudo_element_matching_fn = Some(&is_wanted);
         }
         let data = tree.element(id);
-        let tag = data.map_or("", |element| element.tag.as_str());
-        let classes = data.map_or(&[][..], |element| element.classes.as_slice());
         for pass in self.passes(tree, id) {
             let keyed = !pass.featureless && matches!(pass.rules, Rules::Document | Rules::Agent);
             let host = pass.host.map(|host| El::new(tree, host));
-            self.each_candidate(pass.rules, tag, classes, wanted.is_some(), &mut |index| {
+            self.each_candidate(pass.rules, data, wanted.is_some(), &mut |index| {
                 let (e, r) = self.active[index];
                 let rule = self.rule(e, r);
                 if rule.starting && !starting {
                     return false;
                 }
                 let mut best: Option<u32> = None;
-                for ((selector, required), class) in
-                    rule.selectors.iter().zip(&rule.tags).zip(&rule.classes)
-                {
-                    if keyed
-                        && (required
-                            .as_ref()
-                            .is_some_and(|names| names[0] != tag && names[1] != tag)
-                            || class.as_ref().is_some_and(|class| !classes.contains(class)))
-                        || selector.pseudo_element().copied() != wanted
-                    {
+                for (selector, key) in rule.selectors.iter().zip(&rule.keys) {
+                    let pseudo = selector.pseudo_element().copied();
+                    let is_other = match virt {
+                        Some(_) => pseudo.map(PseudoElement::family) != family,
+                        None => pseudo != wanted,
+                    };
+                    if keyed && data.is_some_and(|data| !admits(key, data)) || is_other {
                         continue;
                     }
                     let found = context.with_shadow_host(host, |context| {
@@ -6598,7 +7017,7 @@ impl Styler {
         matched: &[Matched],
         parent: &ComputedStyle,
         animated: &HashMap<String, String>,
-    ) -> Rc<HashMap<String, String>> {
+    ) -> Rc<Vars> {
         let mut overrides: Vec<(&str, Option<String>)> = Vec::new();
         for (name, registration) in &self.registered {
             let current = parent.vars.get(name);
@@ -6629,29 +7048,29 @@ impl Styler {
         }
         let is_unchanged = overrides.iter().all(|(name, value)| {
             value.as_ref().is_none_or(|value| !value.contains("var("))
-                && parent.vars.get(*name) == value.as_ref()
+                && parent.vars.get(name) == value.as_ref()
         });
         if is_unchanged {
             return parent.vars.clone();
         }
         let mut raw = (*parent.vars).clone();
         for (name, value) in &overrides {
-            match value {
-                Some(value) => raw.insert((*name).to_owned(), value.clone()),
-                None => raw.remove(*name),
-            };
+            raw.set((*name).to_owned(), value.clone());
         }
         let substituted: Vec<(&str, Option<String>)> = overrides
             .iter()
             .filter(|(_, value)| value.as_ref().is_some_and(|value| value.contains("var(")))
-            .map(|(name, _)| (*name, substitute(&raw[*name], &raw, 0)))
+            .map(|(name, _)| {
+                (
+                    *name,
+                    raw.get(name).and_then(|value| substitute(value, &raw, 0)),
+                )
+            })
             .collect();
         for (name, value) in substituted {
-            match value {
-                Some(value) => raw.insert(name.to_owned(), value),
-                None => raw.remove(name),
-            };
+            raw.set(name.to_owned(), value);
         }
+        raw.settle();
         Rc::new(raw)
     }
 
@@ -6660,13 +7079,14 @@ impl Styler {
         &self,
         lookup: &Lookup,
         id: NodeId,
-        is_pseudo: bool,
+        pseudo: Option<Display>,
         mut matched: Vec<Matched>,
         parent: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
         overrides: &HashMap<String, String>,
     ) -> (ComputedStyle, Vec<String>) {
+        let is_pseudo = pseudo.is_some();
         let rem = lookup.rem;
         let is_root = id == crate::tree::HTML && !is_pseudo;
         let is_capability = !is_pseudo
@@ -6735,18 +7155,24 @@ impl Styler {
             .iter()
             .filter(|m| !m.declaration.name.starts_with("--"))
         {
-            let value = substitute(&m.declaration.value, &vars, 0)
-                .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env));
+            let substituted = || {
+                substitute(&m.declaration.value, &vars, 0)
+                    .map_or_else(|| "unset".to_owned(), |value| substitute_env(&value, env))
+            };
             if m.declaration.name == "all" {
                 declared.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 earlier.retain(|(name, _)| matches!(name.as_str(), "direction" | "unicode-bidi"));
                 important.retain(|name| matches!(name.as_str(), "direction" | "unicode-bidi"));
-                all = Some(value.trim().to_owned());
+                all = Some(substituted().trim().to_owned());
                 continue;
             }
             let name = alias(&m.declaration.name).unwrap_or(&m.declaration.name);
             let relative = is_flow_relative(name);
-            for (longhand, v) in expand(name, value.trim()) {
+            let longhands = match m.declaration.longhands() {
+                Some(longhands) => std::borrow::Cow::Borrowed(longhands.as_slice()),
+                None => std::borrow::Cow::Owned(expand(name, substituted().trim())),
+            };
+            for (longhand, v) in longhands.iter().cloned() {
                 if is_capability && !crate::capability::allows(&longhand) {
                     continue;
                 }
@@ -6914,6 +7340,9 @@ impl Styler {
             apply(&mut style, "color-scheme", value, &units);
             style.dark = style.color_scheme & 2 != 0 && (env.dark || style.color_scheme & 1 == 0);
         }
+        if is_root && style.dark {
+            style.color = values::system_color("canvastext", true).unwrap_or(style.color);
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "math-depth") {
             apply(&mut style, "math-depth", value, &units);
         }
@@ -7004,11 +7433,7 @@ impl Styler {
         if is_out_of_flow {
             style.float = Float::None;
         }
-        let container = if is_pseudo {
-            parent.display
-        } else {
-            box_parent_display(lookup, id, parent)
-        };
+        let container = pseudo.unwrap_or_else(|| box_parent_display(lookup, id, parent));
         let blockifies = is_root
             || matches!(
                 container,

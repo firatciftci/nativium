@@ -1,13 +1,13 @@
 use std::ffi::c_void;
 
-use sveltenative_core::ffi::{
+use nativium_core::ffi::{
     SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
     sn_core_apply, sn_core_attribute, sn_core_background_color, sn_core_changes, sn_core_clip,
     sn_core_computed, sn_core_free, sn_core_hit_test, sn_core_hit_test_surface, sn_core_mask,
     sn_core_new, sn_core_paint, sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size,
     sn_core_set_env, sn_core_set_scroll, sn_core_set_surface, sn_core_svg, sn_core_svg_image,
 };
-use sveltenative_core::op;
+use nativium_core::op;
 
 extern "C" fn measure(context: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured {
     let calls = unsafe { &mut *context.cast::<u32>() };
@@ -433,7 +433,7 @@ fn changes_list_a_new_parent_before_its_children() {
 
 #[test]
 fn border_dashes_follow_chromium_gap_selection() {
-    use sveltenative_core::ffi::{SnBorderLine, sn_border_line, sn_rounded_dashes};
+    use nativium_core::ffi::{SnBorderLine, sn_border_line, sn_rounded_dashes};
     let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
     let rounded = |dotted: bool, thickness: f32| {
         let result = unsafe {
@@ -494,7 +494,7 @@ fn svg(attributes: &str, body: &str) -> String {
 
 #[test]
 fn svg_images_report_chromium_sizes() {
-    use sveltenative_core::ffi::{SnImageSize, sn_svg_size};
+    use nativium_core::ffi::{SnImageSize, sn_svg_size};
     let size = |data: &[u8]| {
         let mut out = SnImageSize {
             natural_width: 0.0,
@@ -561,7 +561,7 @@ fn svg_images_report_chromium_sizes() {
 
 #[test]
 fn svg_images_draw_into_their_concrete_object_size() {
-    use sveltenative_core::ffi::sn_svg_render;
+    use nativium_core::ffi::sn_svg_render;
     let halves = r#"<rect width="20" height="20" fill="red"/><rect x="20" width="20" height="20" fill="blue"/>"#;
     let render = |attributes: &str, viewport: [f32; 2], pixels: [u32; 2]| {
         let data = svg(attributes, halves);
@@ -939,6 +939,79 @@ fn boxes_snap_to_device_pixels_from_their_exact_position() {
         };
         close(device(2), [1.0, 1.0, 26.0, 26.0]);
         close(device(3), [0.0, 0.0, 13.0, 13.0]);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn column_fragments_snap_from_their_exact_position() {
+    let strings = [
+        "div",
+        "style",
+        "position: absolute; left: 4px; top: 0; width: 300px; height: 40px; columns: 3; column-gap: 8px",
+        "border: 3px solid; padding: 4px; height: 100px",
+        "body { margin: 0 }",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 411.0,
+                height: 600.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                reduced_motion: false,
+                more_contrast: false,
+                reduced_transparency: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        let page = [
+            op::ADD_SHEET,
+            1,
+            4,
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::CREATE_ELEMENT,
+            3,
+            0,
+            op::SET_ATTR,
+            3,
+            1,
+            3,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &page, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let mut columns: Vec<[f32; 2]> = nodes
+            .iter()
+            .filter(|node| node.parent == 2)
+            .map(|node| [node.x * 2.625, node.width * 2.625])
+            .collect();
+        columns.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let rounded: Vec<[f32; 2]> = columns
+            .iter()
+            .map(|column| column.map(|value| (value * 1000.0).round() / 1000.0))
+            .collect();
+        assert_eq!(rounded, vec![[0.0, 248.0], [269.0, 249.0], [539.0, 248.0]]);
         sn_core_free(core);
     }
 }

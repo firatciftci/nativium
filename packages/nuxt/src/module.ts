@@ -1,0 +1,77 @@
+import type { Plugin } from "vite";
+import { nativium } from "@nativium/vite";
+import { NATIVE } from "@nativium/vite/integration";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { defineNuxtModule, resolvePath } from "nuxt/kit";
+
+type Options = NonNullable<Parameters<typeof nativium>[0]>;
+
+const ENTRY = "virtual:nativium/nuxt-entry";
+const CORE = new RegExp(
+  `^${path
+    .dirname(
+      createRequire(import.meta.url).resolve("@nativium/core/package.json"),
+    )
+    .replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`)}/`,
+);
+const SETUP = "virtual:nativium/nuxt-setup";
+
+function entryPlugin(entry: string, setup: () => string): Plugin {
+  return {
+    name: "nativium:nuxt-entry",
+    applyToEnvironment: (environment) => environment.name === NATIVE,
+    resolveId: (id) => (id === ENTRY || id === SETUP ? `\0${id}` : null),
+    load(id) {
+      if (id === `\0${SETUP}`) return setup();
+      if (id !== `\0${ENTRY}`) return null;
+      return [
+        `import ${JSON.stringify(SETUP)};`,
+        `import ${JSON.stringify(entry)};`,
+      ].join("\n");
+    },
+  };
+}
+
+export default defineNuxtModule<Options>({
+  meta: { name: "@nativium/nuxt", configKey: "nativium" },
+  setup(options, nuxt) {
+    nuxt.options.experimental.viteEnvironmentApi = true;
+    const transform = nuxt.options.imports.transform ?? {};
+    nuxt.options.imports.transform = {
+      ...transform,
+      exclude: [...(transform.exclude ?? []), CORE],
+    };
+    nuxt.hook("vite:extend", async ({ config }) => {
+      const entry = await resolvePath(path.join(nuxt.options.appDir, "entry"));
+      const { app, runtimeConfig } = nuxt.options;
+      const setup = (): string => {
+        const payload = {
+          config: { public: runtimeConfig.public, app: runtimeConfig.app },
+        };
+        return [
+          'import { serverData } from "@nativium/core/integration";',
+          `window.__NUXT__ = ${JSON.stringify(payload)};`,
+          `const root = document.createElement(${JSON.stringify(app.rootTag)});`,
+          `root.id = ${JSON.stringify(app.rootAttrs.id ?? "__nuxt")};`,
+          "document.body.append(root);",
+          "serverData({",
+          '  refresh: () => root.__vue_app__?.$nuxt.hooks.callHookParallel("app:data:refresh"),',
+          "});",
+        ].join("\n");
+      };
+      config.environments = {
+        ...config.environments,
+        [NATIVE]: {
+          ...config.environments?.[NATIVE],
+          build: { rolldownOptions: { input: ENTRY } },
+        },
+      };
+      config.plugins = [
+        ...(config.plugins ?? []),
+        ...(await nativium(options)),
+        entryPlugin(entry, setup),
+      ];
+    });
+  },
+});

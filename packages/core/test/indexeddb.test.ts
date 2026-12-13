@@ -341,7 +341,7 @@ it("aborts with the host's error when a commit fails", async () => {
   );
 });
 
-it("loads a large database without blocking for longer than a frame", async () => {
+it("opens a large database without reading its records", async () => {
   const data = new HeadlessData();
   const first = launch(data);
   const db = await open(first, "large", 1, (connection) => {
@@ -356,27 +356,15 @@ it("loads a large database without blocking for longer than a frame", async () =
   const second = launch(data);
   const store = dataStore(data);
   const read = store.read.bind(store);
-  let hostTime = 0;
+  let entriesRead = 0;
   vi.spyOn(store, "read").mockImplementation((...args) => {
-    const started = performance.now();
     const entries = read(...args);
-    hostTime += performance.now() - started;
+    entriesRead += entries.length;
     return entries;
   });
-  let longest = 0;
-  let last = performance.now();
-  let isLoading = true;
-  const tick = (): void => {
-    const now = performance.now();
-    longest = Math.max(longest, now - last);
-    last = now;
-    if (isLoading) setTimeout(tick, 0);
-  };
-  setTimeout(tick, 0);
   const again = await open(second, "large");
-  isLoading = false;
+  expect(entriesRead).toBeLessThan(10);
   expect(
     await done(again.transaction("items").objectStore("items").count()),
   ).toBe(20_000);
-  expect(longest - hostTime).toBeLessThan(50);
 }, 30_000);

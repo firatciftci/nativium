@@ -1,14 +1,14 @@
 import "#window";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { installWindow, render } from "@sveltenative/core/headless";
+import type { SNElement } from "@nativium/core/internal/renderer";
 import {
   dom,
   internals,
   nodeIdOf,
   own,
   pseudo,
-} from "@sveltenative/core/internal/headless";
-import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
+} from "@nativium/core/internal/headless";
+import { document as nativeDocument } from "@nativium/core/internal/renderer";
+import { installWindow, render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { afterAll, expect } from "vitest";
 import type { Geometry, Measured } from "#properties";
@@ -127,6 +127,80 @@ async function quadsOf(nodeId: number): Promise<Array<Array<number>>> {
   }
 }
 
+const BUTTON_MARK = "--oracle-scroll-button";
+
+async function buttonKind(nodeId: number): Promise<string | undefined> {
+  const { computedStyle } = (await cdp.send("CSS.getComputedStyleForNode", {
+    nodeId,
+  })) as { computedStyle: Array<{ name: string; value: string }> };
+  const mark = computedStyle.find((entry) => entry.name === BUTTON_MARK);
+  return mark == null ? undefined : `scroll-button(${mark.value.trim()})`;
+}
+
+async function nodeStyles(nodeId: number): Promise<Record<string, string>> {
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  const { computedStyle } = (await cdp.send("CSS.getComputedStyleForNode", {
+    nodeId,
+  })) as { computedStyle: Array<{ name: string; value: string }> };
+  const styles: Record<string, string> = {};
+  for (const property of PSEUDO_PROPERTIES)
+    styles[property] =
+      computedStyle.find((entry) => entry.name === property)?.value ?? "";
+  return styles;
+}
+
+function hasButtons(element: DomNode): boolean {
+  return (element.pseudoElements ?? []).some(
+    (node) => node.pseudoType === "scroll-button",
+  );
+}
+
+async function buttonsOf(
+  pseudos: Array<DomNode>,
+): Promise<Map<string, DomNode>> {
+  const buttons = new Map<string, DomNode>();
+  for (const node of pseudos) {
+    if (node.pseudoType !== "scroll-button") continue;
+    const kind = await buttonKind(node.nodeId);
+    if (kind != null) buttons.set(kind, node);
+  }
+  return buttons;
+}
+
+async function markButtons(): Promise<void> {
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  await page.evaluate(
+    `{ const style = document.createElement("style"); style.id = "oracle-scroll-buttons"; style.textContent = ${JSON.stringify(
+      ["block-start", "inline-start", "inline-end", "block-end"]
+        .map((kind) => `*::scroll-button(${kind}) { ${BUTTON_MARK}: ${kind}; }`)
+        .join("\n"),
+    )}; document.head.append(style); }`,
+  );
+}
+
+async function columnMarkers(
+  index: number,
+  pseudos: Array<DomNode>,
+): Promise<Array<Pseudo>> {
+  const out: Array<Pseudo> = [];
+  const columns = pseudos.filter((node) => node.pseudoType === "column");
+  for (const [column, node] of columns.entries()) {
+    const marker = node.pseudoElements?.find(
+      (child) => child.pseudoType === "scroll-marker",
+    );
+    const rect = marker == null ? null : bounds(await quadsOf(marker.nodeId));
+    if (marker == null || rect == null) continue;
+    out.push({
+      where: `#${index} ::column::scroll-marker#${column}`,
+      rect,
+      styles: await nodeStyles(marker.nodeId),
+    });
+  }
+  return out;
+}
+
 async function chromiumPseudos(): Promise<Array<Pseudo>> {
   const { root } = (await cdp.send("DOM.getDocument", {
     depth: -1,
@@ -136,10 +210,15 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
   const elements: Array<DomNode> = [];
   if (body != null) elementsUnder(body, elements);
   const out: Array<Pseudo> = [];
+  const isMarked = elements.some((element) => hasButtons(element));
+  if (isMarked) await markButtons();
   for (const [index, element] of elements.entries()) {
     const pseudos = element.pseudoElements ?? [];
+    const buttons = await buttonsOf(pseudos);
     for (const kind of PSEUDOS) {
-      const pseudo = pseudos.find((node) => node.pseudoType === kind);
+      const pseudo = kind.startsWith("scroll-button(")
+        ? buttons.get(kind)
+        : pseudos.find((node) => node.pseudoType === kind);
       if (pseudo == null) continue;
       const rect = bounds(await quadsOf(pseudo.nodeId));
       if (rect == null) continue;
@@ -148,7 +227,11 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
       );
       out.push({ where: `#${index} ::${kind}`, rect, styles });
     }
+    out.push(...(await columnMarkers(index, pseudos)));
   }
+  await page.evaluate(
+    `document.getElementById("oracle-scroll-buttons")?.remove()`,
+  );
   return out;
 }
 
@@ -223,6 +306,17 @@ function headlessPseudos(
       styles[property] =
         internals(app).core.computed(id, property) ?? "(unsupported)";
     out.push({ where: `#${index} ::${kind}`, rect, styles });
+  }
+  for (let column = 0; ; column++) {
+    const where = `::column::scroll-marker#${column}`;
+    const id = pseudo(app, element, where);
+    const rect = id == null ? null : internals(app).core.rect(id);
+    if (id == null || rect == null) break;
+    const styles: Record<string, string> = {};
+    for (const property of PSEUDO_PROPERTIES)
+      styles[property] =
+        internals(app).core.computed(id, property) ?? "(unsupported)";
+    out.push({ where: `#${index} ${where}`, rect, styles });
   }
   return out;
 }

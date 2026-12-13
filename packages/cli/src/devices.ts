@@ -247,7 +247,7 @@ export async function screen(
         "screencap",
         "-p",
       ]);
-    const folder = mkdtempSync(path.join(tmpdir(), "sveltenative-"));
+    const folder = mkdtempSync(path.join(tmpdir(), "nativium-"));
     try {
       const file = path.join(folder, "screen.png");
       await run("xcrun", [

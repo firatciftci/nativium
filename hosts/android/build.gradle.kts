@@ -6,16 +6,16 @@ plugins {
   `maven-publish`
 }
 
-group = "dev.sveltenative"
+group = "dev.nativium"
 version = (JsonSlurper().parse(file("package.json")) as Map<*, *>)["version"] as String
 
 val hermesVersion = providers.gradleProperty("hermesVersion").get()
-val abis = providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")
+val abis = providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
-val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
+val nativeDir: File = layout.buildDirectory.dir("nativium-native").get().asFile
 
 android {
-  namespace = "dev.sveltenative"
+  namespace = "dev.nativium"
   compileSdk = 37
   ndkVersion = "29.0.14206865"
 
@@ -68,7 +68,7 @@ kotlin {
   explicitApi()
   compilerOptions {
     allWarningsAsErrors = true
-    optIn.add("dev.sveltenative.DevApi")
+    optIn.add("dev.nativium.DevApi")
   }
 }
 
@@ -103,7 +103,7 @@ dependencies {
   implementation("androidx.media3:media3-ui:1.11.1")
 }
 
-val buildCore = tasks.register<Exec>("buildSvelteNativeCore") {
+val buildCore = tasks.register<Exec>("buildNativiumCore") {
   workingDir = repoRoot
   executable = "node"
   args("scripts/build-android-core.ts", nativeDir.path, hermesVersion, *abis.toTypedArray())

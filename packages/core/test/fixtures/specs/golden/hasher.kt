@@ -1,18 +1,18 @@
-// Generated from hasher.native.ts by Svelte Native. Edits are overwritten.
-package dev.sveltenative.specs
+// Generated from hasher.native.ts by Nativium. Edits are overwritten.
+package dev.nativium.specs
 
 import androidx.annotation.Keep
-import dev.sveltenative.BlobRef
-import dev.sveltenative.DOMException
-import dev.sveltenative.JSFunction
-import dev.sveltenative.JSONValue
-import dev.sveltenative.NativeModule
-import dev.sveltenative.NativeObject
-import dev.sveltenative.NativeReader
-import dev.sveltenative.NativeRecord
-import dev.sveltenative.NativeResult
-import dev.sveltenative.NativeWriter
-import dev.sveltenative.nativeEnum
+import dev.nativium.BlobRef
+import dev.nativium.DOMException
+import dev.nativium.JSFunction
+import dev.nativium.JSONValue
+import dev.nativium.NativeModule
+import dev.nativium.NativeObject
+import dev.nativium.NativeReader
+import dev.nativium.NativeRecord
+import dev.nativium.NativeResult
+import dev.nativium.NativeWriter
+import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
 
 data class Digest(

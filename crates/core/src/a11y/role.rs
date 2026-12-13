@@ -165,6 +165,7 @@ pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
         "blockquote" => Role::Blockquote,
         "br" => Role::LineBreak,
         "button" | "geolocation" => Role::Button,
+        tag if tag.starts_with("::scroll-button(") => Role::Button,
         "canvas" => Role::Canvas,
         "caption" => Role::Caption,
         "code" => Role::Code,
@@ -320,6 +321,7 @@ pub fn is_always_included(role: Role) -> bool {
             | Role::Definition
             | Role::DescriptionList
             | Role::Details
+            | Role::TabList
             | Role::ListMarker
             | Role::Dialog
             | Role::Emphasis

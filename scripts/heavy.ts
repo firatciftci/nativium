@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { simctl } from "./simctl.ts";
 
 type Holder = { pid: number; budget: number; protocol: number };
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
@@ -37,14 +38,22 @@ if (
 const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const MINIMUM_LEVEL = 40;
-const cache = path.join(os.homedir(), ".cache", "sveltenative");
+const STALE_MINUTES = 30;
+const BOOT_SECONDS = 300;
+const cache = path.join(os.homedir(), ".cache", "nativium");
 const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
+const queue = path.join(holders, "queue");
 const remote = readRemote();
 const capacity = Number(
   process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
 );
+
+const owned: Array<string> = [];
+process.on("exit", () => {
+  for (const file of owned) rmSync(file, { force: true });
+});
 
 function isAlive(pid: number): boolean {
   try {
@@ -109,13 +118,17 @@ function liveHolders(): Array<Holder> {
   return found;
 }
 
+function where(pid: number): string {
+  const cwd = /^n(.+)$/m.exec(
+    output("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]),
+  )?.[1];
+  return cwd == null ? "" : ` in ${cwd}`;
+}
+
 function foreignError(foreign: Array<Holder>): Error {
   const lines = foreign.map(({ pid, protocol }) => {
-    const cwd = /^n(.+)$/m.exec(
-      output("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]),
-    )?.[1];
     const slots = protocol === 1 ? " (fixed slots)" : "";
-    return `  pid ${pid}${cwd == null ? "" : ` in ${cwd}`} uses protocol ${protocol}${slots}`;
+    return `  pid ${pid}${where(pid)} uses protocol ${protocol}${slots}`;
   });
   return new Error(
     [
@@ -141,9 +154,20 @@ function didLock(): boolean {
   }
 }
 
-function didAdmit(budget: number): boolean {
+function isFirst(ticket: string): boolean {
+  const tickets = readdirSync(queue).toSorted((a, b) => a.localeCompare(b));
+  for (const name of tickets) {
+    if (name === ticket) return true;
+    if (isAlive(Number(name.split("-", 2)[1]))) return false;
+    rmSync(path.join(queue, name), { force: true });
+  }
+  return true;
+}
+
+function didAdmit(budget: number, ticket: string): boolean {
   if (memoryLevel() < MINIMUM_LEVEL || !didLock()) return false;
   try {
+    if (!isFirst(ticket)) return false;
     const live = liveHolders();
     const foreign = live.filter(({ protocol }) => protocol !== PROTOCOL);
     if (foreign.length > 0) throw foreignError(foreign);
@@ -153,22 +177,44 @@ function didAdmit(budget: number): boolean {
     const file = path.join(holders, String(process.pid));
     writeFileSync(`${file}.protocol`, String(PROTOCOL));
     writeFileSync(file, String(budget));
+    rmSync(path.join(queue, ticket), { force: true });
     return true;
   } finally {
     rmSync(admission, { recursive: true, force: true });
   }
 }
 
+function reportStale(reported: Set<number>): void {
+  for (const { pid, budget } of liveHolders()) {
+    const since = statSync(path.join(holders, String(pid)), {
+      throwIfNoEntry: false,
+    })?.mtimeMs;
+    const minutes =
+      since == null ? 0 : Math.floor((Date.now() - since) / 60_000);
+    if (minutes < STALE_MINUTES || reported.has(pid)) continue;
+    reported.add(pid);
+    const command = output("ps", ["-o", "command=", "-p", String(pid)]).trim();
+    console.warn(
+      `heavy: pid ${pid}${where(pid)} has held ${budget} MB for ${minutes} min: ${command}`,
+    );
+  }
+}
+
 async function acquire(budget: number): Promise<string> {
-  mkdirSync(holders, { recursive: true });
+  mkdirSync(queue, { recursive: true });
+  const ticket = `${String(Date.now()).padStart(15, "0")}-${process.pid}`;
+  writeFileSync(path.join(queue, ticket), "");
+  owned.push(path.join(queue, ticket));
   let isWaiting = false;
-  while (!didAdmit(budget)) {
+  const reported = new Set<number>();
+  while (!didAdmit(budget, ticket)) {
     if (!isWaiting) {
       console.warn(
         `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
       );
       isWaiting = true;
     }
+    reportStale(reported);
     await delay(2000);
   }
   return path.join(holders, String(process.pid));
@@ -203,24 +249,54 @@ async function lease(name: string): Promise<string> {
   return file;
 }
 
-function simulators(name: string): Array<string> {
+function listSimulators(): Array<{
+  udid: string;
+  name: string;
+  state: string;
+}> {
   if (process.platform !== "darwin") return [];
   const listed = output("xcrun", ["simctl", "list", "devices", "-j"]);
   if (listed === "") return [];
   const { devices } = JSON.parse(listed) as {
-    devices: Record<string, Array<{ udid: string; name: string }>>;
+    devices: Record<
+      string,
+      Array<{ udid: string; name: string; state: string }>
+    >;
   };
-  return Object.values(devices)
-    .flat()
+  return Object.values(devices).flat();
+}
+
+function simulators(name: string): Array<string> {
+  return listSimulators()
     .filter((device) => device.name === name)
     .map(({ udid }) => udid);
+}
+
+function isSimulatorBooted(udid: string): boolean {
+  return listSimulators().some(
+    (device) => device.udid === udid && device.state === "Booted",
+  );
+}
+
+function bootSimulator(udid: string): void {
+  if (isSimulatorBooted(udid)) return;
+  try {
+    simctl(["boot", udid], BOOT_SECONDS);
+  } catch {}
+  try {
+    simctl(["bootstatus", udid, "-b"], BOOT_SECONDS);
+  } catch {}
+  if (!isSimulatorBooted(udid))
+    throw new Error(
+      `heavy: simulator ${udid} did not boot in ${BOOT_SECONDS} s`,
+    );
 }
 
 function readRemote(): { host: string; ports: Record<string, number> } | null {
   try {
     return JSON.parse(
       readFileSync(
-        path.join(os.homedir(), ".config", "sveltenative", "emulators.json"),
+        path.join(os.homedir(), ".config", "nativium", "emulators.json"),
         "utf8",
       ),
     ) as { host: string; ports: Record<string, number> };
@@ -279,7 +355,7 @@ function resolveDevice(name: string): Device {
   };
 }
 
-const STALE_APP = /^package:((?:dev\.sveltenative|com\.example)\.\S+)$/gm;
+const STALE_APP = /^package:((?:dev\.nativium|com\.example)\.\S+)$/gm;
 
 function isBooted(serial: string): boolean {
   return (
@@ -310,7 +386,7 @@ async function bootRemote(name: string, serial: string): Promise<void> {
   if (remote == null || isBooted(serial)) return;
   output("ssh", [
     remote.host,
-    `launchctl kickstart gui/$(id -u)/dev.sveltenative.emu.${name}`,
+    `launchctl kickstart gui/$(id -u)/dev.nativium.emu.${name}`,
   ]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {
@@ -333,11 +409,6 @@ async function stopStaleAppsOnBoot(
   }
 }
 
-const owned: Array<string> = [];
-process.on("exit", () => {
-  for (const file of owned) rmSync(file, { force: true });
-});
-
 function defaultBudget(device: Device | undefined): number {
   if (device == null) return 3000;
   if (remote != null && device.platform === "android") return 500;
@@ -354,6 +425,8 @@ async function run(): Promise<void> {
     const holder = await acquire(budget);
     owned.push(holder, `${holder}.protocol`);
   }
+  const udid = device?.env.SN_SIMULATOR_UDID;
+  if (udid != null) bootSimulator(udid);
   const serial = device?.env.ANDROID_SERIAL;
   if (serial != null && deviceName != null)
     await bootRemote(deviceName, serial);

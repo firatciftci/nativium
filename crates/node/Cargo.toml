@@ -1,5 +1,5 @@
 [package]
-name = "sveltenative-node"
+name = "nativium-node"
 edition.workspace = true
 license.workspace = true
 version.workspace = true
@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 [dependencies]
 napi = "3"
 napi-derive = "3"
-sveltenative-core = { path = "../core", features = ["codecs"] }
+nativium-core = { path = "../core", features = ["codecs"] }
 zeroize = "1.9.1"
 
 [build-dependencies]

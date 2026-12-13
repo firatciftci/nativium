@@ -19,7 +19,7 @@ import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
-import { workerRuntime } from "#vite-workers";
+import { workerRuntime } from "#script-build";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
 const native = binding as {
@@ -76,6 +76,7 @@ export class HeadlessHost {
     null;
   private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private generation = 0;
   web: HeadlessWeb | null = null;
 
@@ -141,6 +142,8 @@ export class HeadlessHost {
     this.generation++;
     if (this.ticker != null) clearInterval(this.ticker);
     this.ticker = null;
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
     this.socket?.close();
     this.socket = null;
     this.workers?.close();
@@ -410,12 +413,15 @@ export class HeadlessHost {
         if (isCurrent()) host.receive?.(event.data);
       }, this.latency);
     });
-    const globals: Record<string, unknown> = { __sveltenative: host };
+    const globals: Record<string, unknown> = { __nativium: host };
     const report = (error: unknown): void => {
       (globals.console as Console).error("Uncaught", error);
     };
     const context = vm.createContext(
-      Object.assign(globals, hermesGlobals(report)),
+      Object.assign(
+        globals,
+        hermesGlobals(report, () => false, this.timers),
+      ),
     );
     const ContextPromise = vm.runInContext(
       "Promise",
@@ -430,7 +436,7 @@ export class HeadlessHost {
     process.on("unhandledRejection", this.onRejection);
     this.context = context;
     vm.runInContext(source, context, {
-      filename: this.script ?? "sveltenative-client.js",
+      filename: this.script ?? "nativium-client.js",
     });
   }
 

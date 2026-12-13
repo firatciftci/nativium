@@ -3484,7 +3484,7 @@ const SAFARI_ONLY = new Set([
 ]);
 
 function isSafari(): boolean {
-  const host = Reflect.get(globalThis, "__sveltenative") as
+  const host = Reflect.get(globalThis, "__nativium") as
     | { platform?: string }
     | undefined;
   return host?.platform === "ios";

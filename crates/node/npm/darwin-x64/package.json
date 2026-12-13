@@ -1,11 +1,11 @@
 {
-  "name": "@sveltenative/core-darwin-x64",
+  "name": "@nativium/core-darwin-x64",
   "version": "0.0.0",
   "license": "MIT",
-  "main": "sveltenative.node",
+  "main": "nativium.node",
   "files": [
-    "sveltenative-gpu.node",
-    "sveltenative.node"
+    "nativium-gpu.node",
+    "nativium.node"
   ],
   "os": [
     "darwin"
@@ -15,7 +15,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
     "directory": "crates/node/npm/darwin-x64"
   }
 }

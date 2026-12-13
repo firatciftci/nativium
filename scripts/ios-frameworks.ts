@@ -30,7 +30,7 @@ const GL_SLICES = [
     hermes: "ios-arm64_x86_64-simulator",
   },
 ];
-const ANGLE = path.join(homedir(), ".cache", "sveltenative", "gpu");
+const ANGLE = path.join(homedir(), ".cache", "nativium", "gpu");
 
 const root = path.resolve(import.meta.dirname, "..");
 const frameworks = path.join(root, "hosts", "ios", "Frameworks");
@@ -45,13 +45,13 @@ function run(command: string, args: Array<string>): void {
 }
 
 function stripped(target: string, scratch: string): string {
-  const library = path.join(scratch, target, "libsveltenative_core.a");
+  const library = path.join(scratch, target, "libnativium_core.a");
   mkdirSync(path.dirname(library), { recursive: true });
   run("strip", [
     "-S",
     "-o",
     library,
-    path.join(root, "target", target, "release", "libsveltenative_core.a"),
+    path.join(root, "target", target, "release", "libnativium_core.a"),
   ]);
   return library;
 }
@@ -68,23 +68,23 @@ function buildCore(): void {
     run("cargo", [
       "build",
       "-p",
-      "sveltenative-core",
+      "nativium-core",
       "--release",
       "--target",
       target,
     ]);
   }
 
-  const scratch = mkdtempSync(path.join(tmpdir(), "sveltenative-core-"));
+  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-core-"));
   const headers = path.join(scratch, "headers");
-  const module = path.join(headers, "SvelteNativeCore");
+  const module = path.join(headers, "NativiumCore");
   mkdirSync(module, { recursive: true });
   for (const header of [
-    "sveltenative.h",
-    "sveltenative_crypto.h",
-    "sveltenative_subtle.hpp",
-    "sveltenative_units.hpp",
-    "sveltenative_workers.hpp",
+    "nativium.h",
+    "nativium_crypto.h",
+    "nativium_subtle.hpp",
+    "nativium_units.hpp",
+    "nativium_workers.hpp",
   ])
     cpSync(
       path.join(root, "crates", "core", "include", header),
@@ -92,10 +92,10 @@ function buildCore(): void {
     );
   writeFileSync(
     path.join(module, "module.modulemap"),
-    'module SvelteNativeCore {\n  header "sveltenative.h"\n  header "sveltenative_crypto.h"\n  textual header "sveltenative_subtle.hpp"\n  textual header "sveltenative_units.hpp"\n  textual header "sveltenative_workers.hpp"\n  export *\n}\n',
+    'module NativiumCore {\n  header "nativium.h"\n  header "nativium_crypto.h"\n  textual header "nativium_subtle.hpp"\n  textual header "nativium_units.hpp"\n  textual header "nativium_workers.hpp"\n  export *\n}\n',
   );
 
-  const output = path.join(frameworks, "SvelteNativeCore.xcframework");
+  const output = path.join(frameworks, "NativiumCore.xcframework");
   rmSync(output, { recursive: true, force: true });
   run("xcodebuild", [
     "-create-xcframework",
@@ -118,7 +118,7 @@ function frameworkInfo(name: string, platform: string): string {
   <key>CFBundleExecutable</key>
   <string>${name}</string>
   <key>CFBundleIdentifier</key>
-  <string>dev.sveltenative.${name}</string>
+  <string>dev.nativium.${name}</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundlePackageType</key>
@@ -171,21 +171,17 @@ function buildGL(): void {
     console.warn(
       "ANGLE isn't built, so WebGL contexts are null on iOS; run pnpm gpu:angle",
     );
-  const scratch = mkdtempSync(path.join(tmpdir(), "sveltenative-gl-"));
+  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gl-"));
   const built = GL_SLICES.map((slice) => {
     run("cargo", [
       "build",
       "-p",
-      "sveltenative-gl",
+      "nativium-gl",
       "--release",
       "--target",
       slice.rust,
     ]);
-    const framework = path.join(
-      scratch,
-      slice.angle,
-      "SvelteNativeGL.framework",
-    );
+    const framework = path.join(scratch, slice.angle, "NativiumGL.framework");
     mkdirSync(framework, { recursive: true });
     const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
       encoding: "utf8",
@@ -211,27 +207,32 @@ function buildGL(): void {
       "-framework",
       "hermesvm",
       path.join(root, "crates", "gl", "cpp", "gl_glue_generated.cpp"),
-      path.join(root, "crates", "gl", "cpp", "sveltenative_gl_unit.cpp"),
-      path.join(root, "target", slice.rust, "release", "libsveltenative_gl.a"),
+      path.join(root, "crates", "gl", "cpp", "nativium_gl_unit.cpp"),
+      path.join(root, "target", slice.rust, "release", "libnativium_gl.a"),
+      "-framework",
+      "IOSurface",
+      "-framework",
+      "CoreFoundation",
+      "-lobjc",
       "-Wl,-dead_strip",
       "-Wl,-exported_symbol,_sn_unit_install",
       "-Wl,-exported_symbol,_sn_unit_set_window",
       "-install_name",
-      "@rpath/SvelteNativeGL.framework/SvelteNativeGL",
+      "@rpath/NativiumGL.framework/NativiumGL",
       "-o",
-      path.join(framework, "SvelteNativeGL"),
+      path.join(framework, "NativiumGL"),
     ]);
-    run("strip", ["-x", path.join(framework, "SvelteNativeGL")]);
+    run("strip", ["-x", path.join(framework, "NativiumGL")]);
     writeFileSync(
       path.join(framework, "Info.plist"),
       frameworkInfo(
-        "SvelteNativeGL",
+        "NativiumGL",
         slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
       ),
     );
     return framework;
   });
-  xcframework("SvelteNativeGL", built);
+  xcframework("NativiumGL", built);
   rmSync(scratch, { recursive: true, force: true });
 }
 
@@ -239,21 +240,17 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
   const dawn = iosDawn(units);
   if (dawn.length === 0) return;
   await fetchDawn(dawn);
-  const scratch = mkdtempSync(path.join(tmpdir(), "sveltenative-gpu-"));
+  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-gpu-"));
   const built = GL_SLICES.map((slice) => {
     run("cargo", [
       "build",
       "-p",
-      "sveltenative-gpu",
+      "nativium-gpu",
       "--release",
       "--target",
       slice.rust,
     ]);
-    const framework = path.join(
-      scratch,
-      slice.angle,
-      "SvelteNativeGPU.framework",
-    );
+    const framework = path.join(scratch, slice.angle, "NativiumGPU.framework");
     mkdirSync(framework, { recursive: true });
     const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
       encoding: "utf8",
@@ -278,8 +275,8 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
       path.join(frameworks, "hermesvm.xcframework", slice.hermes),
       "-framework",
       "hermesvm",
-      path.join(root, "crates", "gpu", "cpp", "sveltenative_gpu_unit.cpp"),
-      path.join(root, "target", slice.rust, "release", "libsveltenative_gpu.a"),
+      path.join(root, "crates", "gpu", "cpp", "nativium_gpu_unit.cpp"),
+      path.join(root, "target", slice.rust, "release", "libnativium_gpu.a"),
       path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
       "-framework",
       "Metal",
@@ -297,21 +294,21 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
       "-Wl,-exported_symbol,_sn_unit_install",
       "-Wl,-exported_symbol,_sn_unit_set_window",
       "-install_name",
-      "@rpath/SvelteNativeGPU.framework/SvelteNativeGPU",
+      "@rpath/NativiumGPU.framework/NativiumGPU",
       "-o",
-      path.join(framework, "SvelteNativeGPU"),
+      path.join(framework, "NativiumGPU"),
     ]);
-    run("strip", ["-x", path.join(framework, "SvelteNativeGPU")]);
+    run("strip", ["-x", path.join(framework, "NativiumGPU")]);
     writeFileSync(
       path.join(framework, "Info.plist"),
       frameworkInfo(
-        "SvelteNativeGPU",
+        "NativiumGPU",
         slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
       ),
     );
     return framework;
   });
-  xcframework("SvelteNativeGPU", built);
+  xcframework("NativiumGPU", built);
   rmSync(scratch, { recursive: true, force: true });
 }
 

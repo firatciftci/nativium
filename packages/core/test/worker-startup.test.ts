@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { performance } from "node:perf_hooks";
 import { expect, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import Echo from "./fixtures/workers/echo.ts?worker";
 

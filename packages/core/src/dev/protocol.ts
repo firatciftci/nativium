@@ -1,8 +1,8 @@
 import type { HostEnv } from "#host";
 
-export const HUB_PATH = "/__sveltenative";
-export const CLIENT_PATH = "/__sveltenative/client.js";
-export const RELEASE_DRIVER = Symbol.for("sveltenative.driver");
+export const HUB_PATH = "/__nativium";
+export const CLIENT_PATH = "/__nativium/client.js";
+export const RELEASE_DRIVER = Symbol.for("nativium.driver");
 
 export type Platform = "ios" | "android" | "web" | "headless";
 
@@ -82,8 +82,7 @@ export const OPERATIONS = {
   },
   perf: {
     args: "",
-    summary:
-      "Prints statistics about recent flushes from the renderer to the core.",
+    summary: "Prints statistics about recent flushes from the DOM to the core.",
   },
   frames: {
     args: "[selector] [dy] [ms]",

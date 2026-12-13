@@ -1,8 +1,9 @@
+import { nativium } from "@nativium/vite";
 import adapter from "@sveltejs/adapter-node";
-import { sveltenative } from "@sveltenative/core/vite";
+import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: [sveltenative({ kit: { adapter: adapter() } })],
+  plugins: [sveltekit({ adapter: adapter() }), nativium()],
   server: { port: 5880, strictPort: true },
 });

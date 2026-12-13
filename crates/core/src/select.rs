@@ -84,11 +84,37 @@ pub enum PseudoClass {
     Indeterminate,
     ListBox,
     Quirks,
+    TargetCurrent,
+    TargetBefore,
+    TargetAfter,
     Dir(bool),
     Lang(Box<str>),
     State(Name),
     HostContext(Box<SelectorList<Impl>>),
     Never(&'static str),
+}
+
+impl PseudoClass {
+    pub fn state(&self) -> u32 {
+        match self {
+            Self::Hover => State::HOVER,
+            Self::Active => State::ACTIVE,
+            Self::Focus => State::FOCUS,
+            Self::FocusVisible => State::FOCUS_VISIBLE,
+            Self::Valid | Self::UserValid => State::VALID,
+            Self::Invalid | Self::UserInvalid => State::INVALID,
+            Self::InRange => State::IN_RANGE,
+            Self::OutOfRange => State::OUT_OF_RANGE,
+            Self::Modal => State::MODAL,
+            Self::Fullscreen => State::FULLSCREEN,
+            Self::PopoverOpen => State::POPOVER_OPEN,
+            Self::Granted => State::GRANTED,
+            Self::TargetCurrent => State::TARGET_CURRENT,
+            Self::TargetBefore => State::TARGET_BEFORE,
+            Self::TargetAfter => State::TARGET_AFTER,
+            _ => 0,
+        }
+    }
 }
 
 const HOST_CONTEXT: &str = ":host-context(";
@@ -155,8 +181,6 @@ const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
     "target-text",
     "search-text",
     "details-content",
-    "scroll-marker",
-    "scroll-marker-group",
     "view-transition",
 ];
 
@@ -192,6 +216,9 @@ impl ToCss for PseudoClass {
             Self::Indeterminate => ":indeterminate",
             Self::ListBox => ":-sn-list-box",
             Self::Quirks => ":-sn-quirks",
+            Self::TargetCurrent => ":target-current",
+            Self::TargetBefore => ":target-before",
+            Self::TargetAfter => ":target-after",
             Self::Dir(rtl) => {
                 if *rtl {
                     ":dir(rtl)"
@@ -238,8 +265,95 @@ pub enum PseudoElement {
     PermissionIcon,
     Backdrop,
     Selection,
+    Highlight(u32),
     FirstLetter,
+    ScrollMarkerGroup,
+    ScrollButton(ButtonArg),
+    ScrollMarker,
+    Column,
     Unrendered(&'static str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonArg {
+    All,
+    Up,
+    Right,
+    Down,
+    Left,
+    BlockStart,
+    InlineStart,
+    InlineEnd,
+    BlockEnd,
+}
+
+impl ButtonArg {
+    pub const ALL: [Self; 9] = [
+        Self::All,
+        Self::Up,
+        Self::Right,
+        Self::Down,
+        Self::Left,
+        Self::BlockStart,
+        Self::InlineStart,
+        Self::InlineEnd,
+        Self::BlockEnd,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "*",
+            Self::Up => "up",
+            Self::Right => "right",
+            Self::Down => "down",
+            Self::Left => "left",
+            Self::BlockStart => "block-start",
+            Self::InlineStart => "inline-start",
+            Self::InlineEnd => "inline-end",
+            Self::BlockEnd => "block-end",
+        }
+    }
+
+    pub fn bit(self) -> u16 {
+        1 << (self as u16)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Generated {
+    Group,
+    Button(u16),
+    Marker,
+    Column,
+    ColumnMarker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Virtual {
+    pub kind: Generated,
+    pub state: State,
+}
+
+thread_local! {
+    static HIGHLIGHT_NAMES: std::cell::RefCell<Vec<std::rc::Rc<str>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn highlight_name(index: u32) -> std::rc::Rc<str> {
+    HIGHLIGHT_NAMES.with_borrow(|names| names.get(index as usize).cloned().unwrap_or_default())
+}
+
+pub fn intern_highlight(name: &str) -> u32 {
+    HIGHLIGHT_NAMES.with_borrow_mut(|names| {
+        let index = names
+            .iter()
+            .position(|known| &**known == name)
+            .unwrap_or_else(|| {
+                names.push(name.into());
+                names.len() - 1
+            });
+        u32::try_from(index).unwrap_or(u32::MAX)
+    })
 }
 
 impl ToCss for PseudoElement {
@@ -253,13 +367,30 @@ impl ToCss for PseudoElement {
             Self::PermissionIcon => "::permission-icon",
             Self::Backdrop => "::backdrop",
             Self::Selection => "::selection",
+            Self::Highlight(index) => {
+                dest.write_str("::highlight(")?;
+                cssparser::serialize_identifier(&highlight_name(*index), dest)?;
+                return dest.write_str(")");
+            }
             Self::FirstLetter => "::first-letter",
+            Self::ScrollMarkerGroup => "::scroll-marker-group",
+            Self::ScrollButton(arg) => return write!(dest, "::scroll-button({})", arg.name()),
+            Self::ScrollMarker => "::scroll-marker",
+            Self::Column => "::column",
             Self::Unrendered(name) => return write!(dest, "::{name}"),
         })
     }
 }
 
-impl selectors::parser::PseudoElement for PseudoElement {}
+impl selectors::parser::PseudoElement for PseudoElement {
+    fn accepts_state_pseudo_classes(&self) -> bool {
+        self.is_virtual()
+    }
+
+    fn parses_as_element_backed(&self) -> bool {
+        self.is_virtual()
+    }
+}
 
 impl PseudoElement {
     pub fn of(pseudo: crate::tree::Pseudo) -> Self {
@@ -268,6 +399,32 @@ impl PseudoElement {
             crate::tree::Pseudo::Before => Self::Before,
             crate::tree::Pseudo::After => Self::After,
             crate::tree::Pseudo::Backdrop => Self::Backdrop,
+            crate::tree::Pseudo::ScrollMarkerGroup => Self::ScrollMarkerGroup,
+            crate::tree::Pseudo::ScrollButtonBlockStart => {
+                Self::ScrollButton(ButtonArg::BlockStart)
+            }
+            crate::tree::Pseudo::ScrollButtonInlineStart => {
+                Self::ScrollButton(ButtonArg::InlineStart)
+            }
+            crate::tree::Pseudo::ScrollButtonInlineEnd => Self::ScrollButton(ButtonArg::InlineEnd),
+            crate::tree::Pseudo::ScrollButtonBlockEnd => Self::ScrollButton(ButtonArg::BlockEnd),
+            crate::tree::Pseudo::ScrollMarker | crate::tree::Pseudo::ColumnMarker => {
+                Self::ScrollMarker
+            }
+        }
+    }
+
+    pub fn is_virtual(self) -> bool {
+        matches!(
+            self,
+            Self::ScrollMarkerGroup | Self::ScrollButton(_) | Self::ScrollMarker | Self::Column
+        )
+    }
+
+    pub fn family(self) -> Self {
+        match self {
+            Self::ScrollButton(_) => Self::ScrollButton(ButtonArg::All),
+            other => other,
         }
     }
 
@@ -381,6 +538,9 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             "indeterminate" => PseudoClass::Indeterminate,
             "-sn-list-box" => PseudoClass::ListBox,
             "-sn-quirks" => PseudoClass::Quirks,
+            "target-current" => PseudoClass::TargetCurrent,
+            "target-before" => PseudoClass::TargetBefore,
+            "target-after" => PseudoClass::TargetAfter,
             other => {
                 if let Some(name) = NEVER_PSEUDO_CLASSES.iter().find(|name| **name == other) {
                     return Ok(PseudoClass::Never(name));
@@ -436,6 +596,9 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
                 PseudoElement::FileSelectorButton
             }
             "permission-icon" => PseudoElement::PermissionIcon,
+            "scroll-marker-group" => PseudoElement::ScrollMarkerGroup,
+            "scroll-marker" => PseudoElement::ScrollMarker,
+            "column" => PseudoElement::Column,
             other => {
                 if let Some(name) = UNRENDERED_PSEUDO_ELEMENTS
                     .iter()
@@ -452,12 +615,42 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             }
         })
     }
+
+    fn parse_functional_pseudo_element(
+        &self,
+        name: &str,
+        arguments: &mut Parser<'i>,
+    ) -> Result<PseudoElement, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("highlight") {
+            let ident = arguments.expect_ident()?;
+            return Ok(PseudoElement::Highlight(intern_highlight(ident)));
+        }
+        if !name.eq_ignore_ascii_case("scroll-button") {
+            return Err(ParseError::custom(
+                SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
+            ));
+        }
+        let arg = if arguments.try_parse(|input| input.expect_delim('*')).is_ok() {
+            ButtonArg::All
+        } else {
+            let ident = arguments.expect_ident()?.to_ascii_lowercase();
+            ButtonArg::ALL
+                .into_iter()
+                .skip(1)
+                .find(|arg| arg.name() == ident)
+                .ok_or_else(|| {
+                    ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement)
+                })?
+        };
+        Ok(PseudoElement::ScrollButton(arg))
+    }
 }
 
 #[derive(Clone, Copy)]
 pub struct El<'a> {
     pub tree: &'a Tree,
     pub id: NodeId,
+    pub virt: Option<Virtual>,
 }
 
 impl fmt::Debug for El<'_> {
@@ -468,7 +661,36 @@ impl fmt::Debug for El<'_> {
 
 impl<'a> El<'a> {
     pub fn new(tree: &'a Tree, id: NodeId) -> Self {
-        Self { tree, id }
+        Self {
+            tree,
+            id,
+            virt: None,
+        }
+    }
+
+    pub fn generated(tree: &'a Tree, id: NodeId, virt: Virtual) -> Self {
+        Self {
+            tree,
+            id,
+            virt: Some(virt),
+        }
+    }
+
+    fn virtual_class(virt: Virtual, pc: &PseudoClass) -> bool {
+        let state = virt.state;
+        let is_button = matches!(virt.kind, Generated::Button(_));
+        match pc {
+            PseudoClass::Hover => state.has(State::HOVER),
+            PseudoClass::Active => state.has(State::ACTIVE),
+            PseudoClass::Focus | PseudoClass::FocusWithin => state.has(State::FOCUS),
+            PseudoClass::FocusVisible => state.has(State::FOCUS_VISIBLE),
+            PseudoClass::TargetCurrent => state.has(State::TARGET_CURRENT),
+            PseudoClass::TargetBefore => state.has(State::TARGET_BEFORE),
+            PseudoClass::TargetAfter => state.has(State::TARGET_AFTER),
+            PseudoClass::Disabled => is_button && state.has(State::DISABLED),
+            PseudoClass::Enabled => is_button && !state.has(State::DISABLED),
+            _ => false,
+        }
     }
 
     fn data(&self) -> &'a Data {
@@ -660,7 +882,21 @@ impl selectors::Element for El<'_> {
     }
 
     fn is_pseudo_element(&self) -> bool {
-        false
+        self.virt.is_some()
+    }
+
+    fn pseudo_element_originating_element(&self) -> Option<Self> {
+        Some(match self.virt.map(|virt| virt.kind) {
+            Some(Generated::ColumnMarker) => Self::generated(
+                self.tree,
+                self.id,
+                Virtual {
+                    kind: Generated::Column,
+                    state: State::default(),
+                },
+            ),
+            _ => Self::new(self.tree, self.id),
+        })
     }
 
     fn prev_sibling_element(&self) -> Option<Self> {
@@ -721,6 +957,9 @@ impl selectors::Element for El<'_> {
         pc: &PseudoClass,
         context: &mut MatchingContext<Impl>,
     ) -> bool {
+        if let Some(virt) = self.virt {
+            return Self::virtual_class(virt, pc);
+        }
         let data = self.data();
         match pc {
             PseudoClass::Hover => data.state.has(State::HOVER),
@@ -777,6 +1016,9 @@ impl selectors::Element for El<'_> {
             }
             PseudoClass::ListBox => data.tag == "select" && !data.svg && !data.is_menu_list(),
             PseudoClass::Quirks => context.quirks_mode() == QuirksMode::Quirks,
+            PseudoClass::TargetCurrent => data.state.has(State::TARGET_CURRENT),
+            PseudoClass::TargetBefore => data.state.has(State::TARGET_BEFORE),
+            PseudoClass::TargetAfter => data.state.has(State::TARGET_AFTER),
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::Lang(range) => self.language().is_some_and(|language| {
                 language.len() >= range.len()
@@ -791,10 +1033,18 @@ impl selectors::Element for El<'_> {
 
     fn match_pseudo_element(
         &self,
-        _pe: &PseudoElement,
+        pe: &PseudoElement,
         _context: &mut MatchingContext<Impl>,
     ) -> bool {
-        false
+        match (self.virt.map(|virt| virt.kind), pe) {
+            (Some(Generated::Group), PseudoElement::ScrollMarkerGroup)
+            | (Some(Generated::Marker | Generated::ColumnMarker), PseudoElement::ScrollMarker)
+            | (Some(Generated::Column), PseudoElement::Column) => true,
+            (Some(Generated::Button(mask)), PseudoElement::ScrollButton(arg)) => {
+                mask & arg.bit() != 0
+            }
+            _ => false,
+        }
     }
 
     fn apply_selector_flags(&self, flags: ElementSelectorFlags) {
@@ -942,4 +1192,26 @@ pub fn query(tree: &Tree, scope: NodeId, selector: &str) -> Option<Vec<NodeId>> 
         }
     });
     Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_list;
+
+    #[test]
+    fn parses_scroll_pseudos() {
+        for selector in [
+            ".s::scroll-marker-group",
+            ".s::scroll-button(*)",
+            ".s::scroll-button(inline-start):disabled",
+            "div::scroll-marker:target-current",
+            "div::scroll-marker:target-before:hover",
+            ".s::column::scroll-marker",
+        ] {
+            assert!(parse_list(selector).is_some(), "{selector}");
+        }
+        for selector in [".s::scroll-button()", ".s::scroll-button(sideways)"] {
+            assert!(parse_list(selector).is_none(), "{selector}");
+        }
+    }
 }

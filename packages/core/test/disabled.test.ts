@@ -1,5 +1,5 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
 import Disabled from "./fixtures/Disabled.svelte";
 
 it("ignores clicks on a disabled control and accepts them once it is enabled again", async () => {

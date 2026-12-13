@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -436,10 +445,10 @@ function cppHeader(entries: Array<Entry>): string {
 
 function cppGlue(entries: Array<Entry>): string {
   const lines = [
-    '#include "sveltenative_gl_glue.hpp"',
-    '#include "sveltenative_gl_abi.h"',
+    '#include "nativium_gl_glue.hpp"',
+    '#include "nativium_gl_abi.h"',
     "",
-    "namespace sveltenative::gl {",
+    "namespace nativium::gl {",
     "",
     "void installGenerated(jsi::Runtime &rt, jsi::Object &target) {",
   ];
@@ -505,7 +514,7 @@ function napiGlue(entries: Array<Entry>): string {
     "",
     "use napi::bindgen_prelude::*;",
     "use napi_derive::napi;",
-    "use sveltenative_gl::abi::*;",
+    "use nativium_gl::abi::*;",
     "",
     "use crate::{bytes, strings};",
     "",
@@ -748,23 +757,47 @@ const entries = parse();
 const outputs: Record<string, string> = {
   "crates/gl/src/api.rs": rustApi(entries),
   "crates/gl/src/abi.rs": rustAbi(entries),
-  "crates/gl/include/sveltenative_gl_abi.h": cppHeader(entries),
+  "crates/gl/include/nativium_gl_abi.h": cppHeader(entries),
   "crates/gl/cpp/gl_glue_generated.cpp": cppGlue(entries),
   "crates/gpu-node/src/gl.rs": napiGlue(entries),
   "packages/core/src/web/parts/webgl/native.ts": typescript(entries),
   "packages/core/src/web/parts/webgl/idl.ts": webIdl(),
 };
+function formatted(
+  command: string,
+  args: Array<string>,
+  input: string,
+): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "nativium-gl-"));
+  const file = path.join(folder, "input");
+  writeFileSync(file, input);
+  const stdin = openSync(file, "r");
+  try {
+    return execFileSync(command, args, {
+      cwd: root,
+      stdio: [stdin, "pipe", "pipe"],
+      encoding: "utf8",
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    });
+  } finally {
+    closeSync(stdin);
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 function format(file: string, content: string): string {
   if (file.endsWith(".rs"))
-    return execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], {
-      input: content,
-      encoding: "utf8",
-    });
+    return formatted(
+      "rustfmt",
+      ["--edition", "2024", "--emit", "stdout"],
+      content,
+    );
   if (file.endsWith(".ts"))
-    return execFileSync(
+    return formatted(
       path.join(root, "node_modules", ".bin", "oxfmt"),
       [`--stdin-filepath=${path.join(root, file)}`],
-      { cwd: root, input: content, encoding: "utf8" },
+      content,
     );
   return content;
 }

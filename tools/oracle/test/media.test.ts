@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { installWindow, render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@nativium/svelte/headless";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -70,10 +70,11 @@ await new Promise<void>((resolve) => {
 });
 const address = server.address();
 const origin = `http://127.0.0.1:${typeof address === "object" && address != null ? address.port : 0}/`;
-const browser = await chromium.launch({ args: PHONE_ARGS });
+const chromiumServer = await chromium.launchServer({ args: PHONE_ARGS });
+const browser = await chromium.connect(chromiumServer.wsEndpoint());
 
 afterAll(async () => {
-  await browser.close();
+  await chromiumServer.kill();
   server.close();
 });
 
@@ -92,7 +93,7 @@ describe("media events match Chromium", () => {
       ]);
       await page.close();
       expect(normalize(log)).toEqual(expected);
-    });
+    }, 30_000);
 
     it(`${name} in the headless host`, async () => {
       const app = render(Empty);

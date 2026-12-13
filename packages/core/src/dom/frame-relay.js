@@ -99,24 +99,14 @@
     };
     return walk(JSON.parse(text));
   };
-  const here = location.protocol + "//" + location.host;
-  const swap = (url, from, to) =>
-    here !== config.origin &&
-    typeof url === "string" &&
-    (url === from || url.startsWith(from + "/"))
-      ? to + url.slice(from.length)
-      : url;
-  const inward = (url) => swap(url, config.origin, here);
-  const outward = (url) => swap(url, here, config.origin);
-  const native =
-    window.webkit?.messageHandlers?.sveltenative ?? window.sveltenative;
+  const native = window.webkit?.messageHandlers?.nativium ?? window.nativium;
   const send = (detail) =>
     native.postMessage(JSON.stringify({ ...detail, key: config.key }));
   const frame = document.createElement("iframe");
   const assign = (name, value) =>
     value == null
       ? frame.removeAttribute(name)
-      : frame.setAttribute(name, name === "src" ? inward(value) : value);
+      : frame.setAttribute(name, value);
   for (const [name, value] of config.attributes) assign(name, value);
   frame.addEventListener("load", () => send({ type: "load" }));
   frame.addEventListener("focus", () => send({ type: "focus" }));
@@ -128,7 +118,7 @@
     } catch {
       return;
     }
-    send({ type: "message", data, origin: outward(event.origin) });
+    send({ type: "message", data, origin: event.origin });
   });
   const ROLES = {
     A: "link",
@@ -195,7 +185,7 @@
     try {
       doc = frame.contentDocument;
     } catch {}
-    const url = outward(doc?.URL ?? frame.getAttribute("src") ?? "about:blank");
+    const url = doc?.URL ?? frame.getAttribute("src") ?? "about:blank";
     if (doc == null) return JSON.stringify({ url, isReadable: false });
     const elements = [];
     for (const element of doc.querySelectorAll(
@@ -227,11 +217,11 @@
     }
     return JSON.stringify({ url, elements });
   };
-  window.__sveltenative = {
+  window.__nativium = {
     post: (data, origin) =>
-      frame.contentWindow?.postMessage(decode(data), inward(origin)),
+      frame.contentWindow?.postMessage(decode(data), origin),
     set: assign,
-    navigate: (url) => frame.contentWindow?.location.replace(inward(url)),
+    navigate: (url) => frame.contentWindow?.location.replace(url),
     read,
   };
   document.body.append(frame);

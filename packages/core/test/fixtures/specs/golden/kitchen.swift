@@ -1,7 +1,7 @@
-// Generated from kitchen.native.ts by Svelte Native. Edits are overwritten.
+// Generated from kitchen.native.ts by Nativium. Edits are overwritten.
 
 import Foundation
-import SvelteNative
+import Nativium
 
 enum Mode: String, NativeEnum {
   case fast = "fast"

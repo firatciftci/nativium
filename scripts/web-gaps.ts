@@ -34,7 +34,7 @@ const run = spawnSync(
   {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, SVELTENATIVE_WEB_GAPS: handoff },
+    env: { ...process.env, NATIVIUM_WEB_GAPS: handoff },
   },
 );
 if (run.status !== 0) throw new Error("probing the core failed");

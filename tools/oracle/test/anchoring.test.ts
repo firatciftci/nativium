@@ -1,4 +1,4 @@
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
 

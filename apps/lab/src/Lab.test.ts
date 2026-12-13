@@ -1,8 +1,4 @@
-import {
-  HeadlessData,
-  installWindow,
-  render,
-} from "@sveltenative/core/headless";
+import { HeadlessData, installWindow, render } from "@nativium/svelte/headless";
 import { afterEach, expect, it, vi } from "vitest";
 
 installWindow();

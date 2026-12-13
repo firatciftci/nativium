@@ -71,7 +71,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         .iter()
         .filter(|node| node.effects & ffi::SN_EFFECT_FILTERS != 0)
         .filter_map(|node| {
-            let paint = ffi::paint_of(core, &mut buffers, node.id);
+            let paint = ffi::paint_of(core, &mut buffers, node.id, [0.0; 2], None);
             let steps = unsafe { slice(paint.filters, paint.filter_count) };
             let count = steps
                 .iter()
@@ -310,11 +310,14 @@ impl Painter<'_> {
         else {
             return;
         };
-        let holes = (!table.holes.is_empty()).then(|| {
+        let shift = self.subpixels.get(&node.id).copied().unwrap_or_default();
+        let (mut shapes, mut holes, mut clips) = (Vec::new(), Vec::new(), Vec::new());
+        ffi::table_shapes(table, shift, &mut shapes, &mut holes, &mut clips);
+        let holes = (!holes.is_empty()).then(|| {
             let mut builder = PathBuilder::new();
             let reach = 1e5;
             builder.push_rect(Rect::from_ltrb(-reach, -reach, reach, reach)?);
-            for &[x, y, w, h] in &table.holes {
+            for &[x, y, w, h] in &holes {
                 if let Some(hole) = Rect::from_xywh(x, y, w, h) {
                     builder.push_rect(hole);
                 }
@@ -325,7 +328,7 @@ impl Painter<'_> {
             .flatten()
             .and_then(|path| self.mask(&[(path, FillRule::EvenOdd, matrix)]));
         self.push(1.0, clip);
-        for edge in &table.edges {
+        for edge in &shapes {
             let paint = solid(edge.color.into());
             let [x0, y0, x1, y1] = edge.rect;
             if edge.kind == 0 {

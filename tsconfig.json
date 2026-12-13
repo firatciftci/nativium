@@ -15,15 +15,19 @@
     "rewriteRelativeImportExtensions": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact"
   },
   "include": [
     "packages/*/src",
     "packages/*/test",
+    "packages/create/template/*.tsx",
     "tools/*/src",
     "tools/*/test",
     "apps/*/src",
     "apps/*/*.ts",
+    "documentation/docs/*/examples",
     "scripts",
     "*.ts",
     "*.js"

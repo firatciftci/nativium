@@ -29,6 +29,7 @@ import { DOMException } from "#web/events";
 import type { Interface } from "./interfaces.ts";
 import { documentGlobals } from "./document-members.ts";
 import { elementGlobals } from "./element-members.ts";
+import { highlightGlobals } from "./highlight.ts";
 import {
   defineInterface,
   HTML_NAMESPACE,
@@ -84,7 +85,6 @@ const FRAME_SHARED = new Set([
   "activeElement",
   "cookie",
   "execCommand",
-  "getSelection",
   "hasFocus",
 ]);
 
@@ -113,6 +113,10 @@ export function newDocument(contentType: string, url?: string): SNDocument {
   state.visibilityState = "hidden";
   if (url != null) addresses.set(created, url);
   return created;
+}
+
+export function setDocumentURL(owner: SNDocument, url: string): void {
+  addresses.set(owner, url);
 }
 
 function appendTo(owner: SNDocument, node: SNChild | SNDocumentType): void {
@@ -303,6 +307,7 @@ const SECONDARY: Record<string, Override> = {
   },
   activeElement: { get: (owner) => htmlChild(rootOf(owner), ["body"]) },
   cookie: { get: () => "", set: () => {} },
+  referrer: { get: () => "" },
   title: {
     get: (owner) => {
       const found = titleOf(owner);
@@ -469,6 +474,7 @@ export function methodGlobals(): Record<string, unknown> {
     ...viewTransitionGlobals,
     ...documentGlobals,
     ...rangeGlobals,
+    ...highlightGlobals,
     ...observableGlobals,
     ...elementGlobals,
     ...sanitizerGlobals,

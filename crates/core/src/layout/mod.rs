@@ -57,6 +57,17 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn bounding(self, other: Self) -> Self {
+        let empty = |frame: Self| frame.width <= 0.0 || frame.height <= 0.0;
+        if empty(self) {
+            other
+        } else if empty(other) {
+            self
+        } else {
+            self.union(other)
+        }
+    }
+
     pub fn union(self, other: Self) -> Self {
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
@@ -438,6 +449,7 @@ fn flow_style(style: &ComputedStyle) -> Style {
             height: lpa(style.max_height),
         },
         aspect_ratio: style.ratio().filter(|_| !has_definite_size(style)),
+        aspect_ratio_content_box: style.aspect_auto,
         margin: side(style.margin),
         padding: Rect {
             top: lp(style.padding[0]),
@@ -607,6 +619,8 @@ struct BoxNode {
     columns: Option<Box<columns::Columns>>,
     item: Option<Box<Style>>,
     cross: bool,
+    cell: [f32; 2],
+    grown: Vec<[f32; 2]>,
 }
 
 impl BoxNode {
@@ -652,6 +666,8 @@ impl BoxNode {
             columns: None,
             item: None,
             cross: false,
+            cell: [0.0; 2],
+            grown: Vec::new(),
         }
     }
 }
@@ -670,15 +686,46 @@ pub struct Stats {
     pub placed: u32,
     pub full: u32,
     pub accessible: u32,
+    pub painted: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EdgePaint {
+pub struct EdgeShape {
     pub kind: u8,
     pub rect: [f32; 4],
     pub width: f32,
     pub intervals: [f32; 2],
     pub color: Rgba,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgePaint {
+    pub rect: [f32; 4],
+    pub inline: bool,
+    pub style: crate::style::BorderStyle,
+    pub color: Rgba,
+}
+
+impl EdgePaint {
+    pub fn shapes(&self, [dx, dy]: [f32; 2], out: &mut Vec<EdgeShape>) {
+        let snap = crate::device::snap;
+        let [x0, y0, x1, y1] = self.rect;
+        let rect = [snap(x0 + dx), snap(y0 + dy), snap(x1 + dx), snap(y1 + dy)];
+        if rect[2] > rect[0] && rect[3] > rect[1] {
+            table::side_paints(out, rect, self.inline, self.style, self.color);
+        }
+    }
+}
+
+pub fn snap_rect([x, y, width, height]: [f32; 4], [dx, dy]: [f32; 2]) -> [f32; 4] {
+    let snap = crate::device::snap;
+    let [left, top] = [snap(x + dx), snap(y + dy)];
+    [
+        left,
+        top,
+        snap(x + dx + width) - left,
+        snap(y + dy + height) - top,
+    ]
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -687,6 +734,33 @@ pub struct TablePaint {
     pub edges: Vec<EdgePaint>,
     pub holes: Vec<[f32; 4]>,
     pub clips: Vec<[f32; 4]>,
+}
+
+impl TablePaint {
+    fn slice(&self, dy: f32, height: f32) -> Self {
+        let moved = |[x, y, width, h]: [f32; 4]| [x, y + dy, width, h];
+        Self {
+            area: self.area.and_then(|[x, y, width, h]| {
+                let top = (y + dy).max(0.0);
+                let bottom = (y + dy + h).min(height);
+                (bottom > top).then_some([x, top, width, bottom - top])
+            }),
+            edges: self
+                .edges
+                .iter()
+                .filter_map(|edge| {
+                    let [x0, y0, x1, y1] = edge.rect;
+                    let (top, bottom) = ((y0 + dy).max(0.0), (y1 + dy).min(height));
+                    (bottom > top).then_some(EdgePaint {
+                        rect: [x0, top, x1, bottom],
+                        ..*edge
+                    })
+                })
+                .collect(),
+            holes: self.holes.iter().copied().map(moved).collect(),
+            clips: self.clips.iter().copied().map(moved).collect(),
+        }
+    }
 }
 
 type ShapePicture = (Option<Rc<crate::mask::Picture>>, Vec<NodeId>);
@@ -726,8 +800,61 @@ pub struct LayoutState {
     icb: [f32; 2],
     cuts: HashMap<NodeId, u8>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
+    fragment_tables: HashMap<NodeId, TablePaint>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
     pub letters: HashMap<NodeId, u32>,
+    pub scroll: Hoist,
+}
+
+#[derive(Default, PartialEq)]
+pub struct Hoist {
+    pub before: HashMap<NodeId, NodeId>,
+    pub after: HashMap<NodeId, Vec<NodeId>>,
+    pub markers: HashMap<NodeId, Vec<NodeId>>,
+    pub parent: HashMap<NodeId, NodeId>,
+}
+
+impl Hoist {
+    pub fn is_empty(&self) -> bool {
+        self.parent.is_empty()
+    }
+
+    pub fn ax_children(&self, tree: &Tree, id: NodeId) -> Vec<NodeId> {
+        if self.is_empty() {
+            return tree.children(id).collect();
+        }
+        let mut out = Vec::new();
+        for child in tree.children(id) {
+            if is_hoisted(tree, child) {
+                continue;
+            }
+            out.extend(self.before.get(&child));
+            let after = self.after.get(&child).map_or(&[][..], Vec::as_slice);
+            let (buttons, group) = match after.last() {
+                Some(&last) if !is_button(tree, last) => (&after[..after.len() - 1], Some(last)),
+                _ => (after, None),
+            };
+            out.extend(buttons);
+            out.push(child);
+            out.extend(group);
+        }
+        out.extend(self.markers.get(&id).into_iter().flatten());
+        out
+    }
+}
+
+fn is_button(tree: &Tree, id: NodeId) -> bool {
+    tree.element(id)
+        .and_then(|element| Pseudo::of_tag(&element.tag))
+        .is_some_and(Pseudo::is_button)
+}
+
+pub fn is_hoisted(tree: &Tree, id: NodeId) -> bool {
+    is_pseudo(id)
+        && tree
+            .element(id)
+            .and_then(|element| Pseudo::of_tag(&element.tag))
+            .is_some_and(Pseudo::is_hoisted)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -756,6 +883,27 @@ impl LayoutState {
             return 0;
         }
         self.cuts.get(&id).copied().unwrap_or(0)
+    }
+
+    pub fn flow_frame(&self, element: NodeId) -> Option<[f32; 4]> {
+        if !self.fragmented {
+            return None;
+        }
+        let mut b = self.box_of(element)?;
+        let shown = self.boxes[b].shown?;
+        let mut frame = [
+            shown.location.x,
+            shown.location.y,
+            shown.size.width,
+            shown.size.height,
+        ];
+        while let Some(up) = self.boxes.get(self.boxes[b].up) {
+            let Some(shown) = up.shown else { break };
+            frame[0] += shown.location.x;
+            frame[1] += shown.location.y;
+            b = self.boxes[b].up;
+        }
+        Some(frame)
     }
 
     pub fn line_boxes(&self, element: NodeId) -> &[[f32; 4]] {
@@ -818,12 +966,14 @@ impl LayoutState {
         let surfaces = std::mem::take(&mut self.surfaces);
         let remembered = std::mem::take(&mut self.remembered);
         let letters = std::mem::take(&mut self.letters);
+        let scroll = std::mem::take(&mut self.scroll);
         *self = Self {
             stats: self.stats,
             fonts,
             surfaces,
             remembered,
             letters,
+            scroll,
             restructured: true,
             ..Self::default()
         };
@@ -846,6 +996,32 @@ impl LayoutState {
                         .is_some_and(|element| element.tag == Pseudo::Backdrop.tag()))
     }
 
+    pub fn ordered_children(&self, tree: &Tree, id: NodeId) -> Vec<NodeId> {
+        if self.scroll.is_empty() {
+            return tree.children(id).collect();
+        }
+        let mut out = Vec::new();
+        for child in tree.children(id) {
+            if is_hoisted(tree, child) {
+                continue;
+            }
+            out.extend(self.scroll.before.get(&child));
+            out.push(child);
+            out.extend(self.scroll.after.get(&child).into_iter().flatten());
+        }
+        out.extend(self.scroll.markers.get(&id).into_iter().flatten());
+        out
+    }
+
+    pub fn layout_parent(&self, tree: &Tree, id: NodeId) -> Option<NodeId> {
+        if !self.scroll.is_empty()
+            && let Some(&parent) = self.scroll.parent.get(&id)
+        {
+            return Some(parent);
+        }
+        tree.get(id).and_then(|node| node.parent)
+    }
+
     pub fn invalidate(&mut self, tree: &Tree, id: NodeId) {
         if self.root.is_none() {
             return;
@@ -856,7 +1032,7 @@ impl LayoutState {
             if self.box_of(node).is_some() || self.surfaces.contains(&node) {
                 break;
             }
-            current = tree.get(node).and_then(|node| node.parent);
+            current = self.layout_parent(tree, node);
         }
         let Some(root) = current else { return };
         let mut bits = DIRTY;
@@ -871,7 +1047,7 @@ impl LayoutState {
             if self.surfaces.contains(&node) {
                 break;
             }
-            current = tree.get(node).and_then(|node| node.parent);
+            current = self.layout_parent(tree, node);
         }
     }
 
@@ -883,7 +1059,9 @@ impl LayoutState {
         if self.tables.is_empty() {
             return None;
         }
-        self.tables.get(&id)
+        self.fragment_tables
+            .get(&id)
+            .or_else(|| self.tables.get(&id))
     }
 
     pub fn has_collapsed(&self) -> bool {
@@ -903,6 +1081,16 @@ impl LayoutState {
 
     pub fn detailed(&self, id: NodeId) -> Option<&DetailedLayoutInfo> {
         Some(&self.boxes[self.box_of(id)?].detailed)
+    }
+
+    pub fn column_boxes(&self, id: NodeId) -> &[[f32; 4]] {
+        self.box_of(id)
+            .and_then(|b| self.boxes[b].columns.as_deref())
+            .map_or(&[], |columns| &columns.boxes)
+    }
+
+    pub fn grown(&self, id: NodeId) -> &[[f32; 2]] {
+        self.box_of(id).map_or(&[], |b| &self.boxes[b].grown)
     }
 
     fn alloc(&mut self, element: Option<NodeId>, style_of: NodeId) -> usize {
@@ -925,6 +1113,10 @@ impl LayoutState {
 
     pub fn restructure(&mut self) {
         self.restructured = true;
+    }
+
+    pub fn is_restructured(&self) -> bool {
+        self.restructured
     }
 
     fn vacate(&mut self, index: usize) {
@@ -1003,6 +1195,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.multicol.is_container() != b.multicol.is_container()
         || a.skipped != b.skipped
         || a.svg.writing_mode != b.svg.writing_mode
+        || a.order != b.order
 }
 
 pub struct Layout<'a> {
@@ -1280,7 +1473,10 @@ impl<'a> Layout<'a> {
             self.size_labeled(id, input, style, &mut node_style);
         }
         if let Some(widget) = element.and_then(crate::parts::Widget::of) {
-            crate::parts::size(widget, style, &mut node_style);
+            crate::parts::size(widget, &mut node_style);
+        }
+        if element.is_some_and(|element| self.fits_content(id, element, style)) {
+            node_style.size.width = Dimension::fit_content();
         }
         if element.is_some_and(crate::capability::is_capability) {
             node_style.display = TaffyDisplay::Flex;
@@ -1359,6 +1555,7 @@ impl<'a> Layout<'a> {
             let ratio = intrinsic.and_then(|intrinsic| intrinsic.ratio);
             node_style.item_is_replaced = true;
             if (style.aspect_ratio.is_none() || style.aspect_auto) && !has_definite_size(style) {
+                node_style.aspect_ratio_content_box = true;
                 node_style.aspect_ratio = ratio.or_else(|| {
                     style
                         .ratio()
@@ -1958,8 +2155,12 @@ impl<'a> Layout<'a> {
             return None;
         }
         node.children.iter().find_map(|&child| {
-            let position = self.state.boxes[child].style.position;
-            if matches!(position, TaffyPosition::Absolute | TaffyPosition::Fixed) {
+            let style = &self.state.boxes[child].style;
+            if matches!(
+                style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) || style.float != taffy::Float::None
+            {
                 return None;
             }
             let top = self.state.boxes[child].layout.location.y;
@@ -1990,7 +2191,13 @@ impl<'a> Layout<'a> {
         self.state.boxes[b].first = output.baselines.first;
     }
 
-    fn place_marker(&mut self, b: usize, marker: usize, outer: Size<f32>, basis: f32) -> f32 {
+    fn place_marker(
+        &mut self,
+        b: usize,
+        marker: usize,
+        outer: Size<f32>,
+        basis: f32,
+    ) -> (f32, f32) {
         let inputs = LayoutInput {
             known_dimensions: Size::NONE,
             known_dimensions_are_definite: Size {
@@ -2011,10 +2218,10 @@ impl<'a> Layout<'a> {
         let size = output.size;
         let marker_baseline = self.state.boxes[marker].first.unwrap_or(size.height);
         let Some(element) = self.state.boxes[marker].element else {
-            return 0.0;
+            return (0.0, 0.0);
         };
         let Some(style) = self.style(element) else {
-            return 0.0;
+            return (0.0, 0.0);
         };
         let start = match style.generated.symbol() {
             Some(symbol) => {
@@ -2035,9 +2242,41 @@ impl<'a> Layout<'a> {
         } else {
             border[3] + padding[3] + start
         };
-        let y = self
-            .first_baseline(b)
-            .map_or(content_top, |baseline| baseline - marker_baseline);
+        let bottom = border[2] + padding[2];
+        let first = self.first_baseline(b);
+        let (y, floor) = match first {
+            Some(baseline) => (baseline - marker_baseline, 0.0),
+            None if self.has_block_children(b) => (0.0, size.height),
+            None => {
+                let (above, below) = self.strut(b);
+                let top = above.max(marker_baseline);
+                let line = top + below.max(size.height - marker_baseline);
+                if let Some(inline) = self.state.boxes[b].inline.as_mut() {
+                    inline.shift(top);
+                }
+                (
+                    content_top + top - marker_baseline,
+                    content_top + line + bottom,
+                )
+            }
+        };
+        let shift = if first.is_some() {
+            content_top - y
+        } else {
+            0.0
+        };
+        let floor = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+            .and_then(|style| {
+                let max = style.max_height.filter(|max| max.pct == 0.0)?.px;
+                Some(if style.box_sizing == taffy::BoxSizing::BorderBox {
+                    max
+                } else {
+                    max + content_top + bottom
+                })
+            })
+            .map_or(floor, |max| floor.min(max));
         let node = &mut self.state.boxes[marker];
         node.layout.location = Point { x, y };
         node.layout.size = size;
@@ -2045,10 +2284,37 @@ impl<'a> Layout<'a> {
         if !hoisted.contains(&marker) {
             hoisted.push(marker);
         }
-        content_top - y
+        (shift, floor)
     }
 
-    fn rendered(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+    fn has_block_children(&self, b: usize) -> bool {
+        let node = &self.state.boxes[b];
+        node.content == Content::Flow
+            && node.children.iter().any(|&child| {
+                let style = &self.state.boxes[child].style;
+                !matches!(
+                    style.position,
+                    TaffyPosition::Absolute | TaffyPosition::Fixed
+                ) && style.float == taffy::Float::None
+            })
+    }
+
+    fn strut(&mut self, b: usize) -> (f32, f32) {
+        let Some(style) = self.state.boxes[b]
+            .element
+            .and_then(|element| self.style(element))
+        else {
+            return (0.0, 0.0);
+        };
+        let font = self.state.fonts.id(style, self.measurer);
+        let metrics = self.state.fonts.metrics(font);
+        let line_height = inline::line_height(style, metrics.line_height);
+        let above = metrics.ascent
+            + crate::device::floor((line_height - metrics.ascent - metrics.descent) / 2.0);
+        (above, line_height - above)
+    }
+
+    fn rendered(&self, id: NodeId) -> Vec<NodeId> {
         let outside = self.outside_marker(id);
         let summary = self
             .tree
@@ -2064,26 +2330,36 @@ impl<'a> Layout<'a> {
         let menu = self.tree.element(id).is_some_and(|element| {
             element.is_menu_list() || crate::capability::is_capability(element)
         });
-        let lifted = if id == HTML {
-            self.state
-                .top_layer
-                .iter()
-                .flat_map(|&open| [self.tree.pseudo(open, Pseudo::Backdrop), Some(open)])
-                .flatten()
-                .collect()
-        } else {
-            Vec::new()
-        };
-        self.tree
-            .children(id)
-            .filter(move |&child| {
-                Some(child) != outside
-                    && (!menu || is_pseudo(child))
-                    && summary.is_none_or(|summary| Some(child) == summary || is_pseudo(child))
-                    && !self.state.is_lifted(self.tree, child)
-                    && !self.tree.is_out_of_context(child)
-            })
-            .chain(lifted)
+        let scroll = &self.state.scroll;
+        let mut out = Vec::new();
+        for child in self.tree.children(id) {
+            if Some(child) == outside
+                || menu && !is_pseudo(child)
+                || summary.is_some_and(|summary| Some(child) != summary && !is_pseudo(child))
+                || self.state.is_lifted(self.tree, child)
+                || self.tree.is_out_of_context(child)
+                || is_hoisted(self.tree, child)
+            {
+                continue;
+            }
+            if scroll.is_empty() {
+                out.push(child);
+                continue;
+            }
+            out.extend(scroll.before.get(&child));
+            out.push(child);
+            out.extend(scroll.after.get(&child).into_iter().flatten());
+        }
+        if let Some(markers) = scroll.markers.get(&id) {
+            out.extend(markers);
+        }
+        if id == HTML {
+            for &open in &self.state.top_layer {
+                out.extend(self.tree.pseudo(open, Pseudo::Backdrop));
+                out.push(open);
+            }
+        }
+        out
     }
 
     fn flatten(&self, id: NodeId, out: &mut Vec<NodeId>) {
@@ -2210,7 +2486,7 @@ impl<'a> Layout<'a> {
             && !(style.multicol.is_container()
                 && matches!(style.display, Display::Block | Display::InlineBlock))
         {
-            let nodes: Vec<NodeId> = self.rendered(id).collect();
+            let nodes = self.rendered(id);
             return Some(self.build_inline(id, &nodes, children));
         }
         self.blocks(id, entries, children, false);
@@ -2577,6 +2853,70 @@ impl<'a> Layout<'a> {
         output
     }
 
+    fn fits_content(
+        &self,
+        id: NodeId,
+        element: &crate::tree::Element,
+        style: &ComputedStyle,
+    ) -> bool {
+        let is_control = !element.svg
+            && match element.tag.as_str() {
+                "button" | "select" => true,
+                "input" => Control::of(self.tree, id).is_none(),
+                _ => false,
+            };
+        if !is_control
+            || style.width.is_some()
+            || style.content_size[0].is_some()
+            || style.display.is_inline_level()
+            || is_out_of_flow(style)
+            || style.float != crate::style::Float::None
+        {
+            return false;
+        }
+        let mut parent = self.tree.node(id).parent;
+        while let Some(at) = parent {
+            match self.style(at).map(|style| style.display) {
+                Some(Display::Contents) => parent = self.tree.node(at).parent,
+                Some(display) => {
+                    return !matches!(
+                        display,
+                        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                    );
+                }
+                None => return true,
+            }
+        }
+        true
+    }
+
+    fn track_width(&self, b: usize, inputs: LayoutInput) -> LayoutInput {
+        if inputs.known_dimensions.width.is_some() {
+            return inputs;
+        }
+        let Some(id) = self.state.boxes[b].element else {
+            return inputs;
+        };
+        let is_range = self.tree.element(id).and_then(crate::parts::Widget::of)
+            == Some(crate::parts::Widget::Range);
+        let Some(style) = self
+            .style(id)
+            .filter(|style| is_range && style.width.is_none() && style.content_size[0].is_none())
+        else {
+            return inputs;
+        };
+        let (padding, border) = edges(style, inputs.parent_size.width.unwrap_or(0.0));
+        LayoutInput {
+            known_dimensions: Size {
+                width: Some(
+                    crate::parts::TRACK_LENGTH + padding[1] + padding[3] + border[1] + border[3],
+                ),
+                ..inputs.known_dimensions
+            },
+            ..inputs
+        }
+    }
+
     fn size_select(
         &mut self,
         id: NodeId,
@@ -2591,9 +2931,6 @@ impl<'a> Layout<'a> {
                 0.0
             }
         };
-        if style.width.is_none() && !style.display.is_inline_level() {
-            node.size.width = Dimension::fit_content();
-        }
         if menu {
             node.display = TaffyDisplay::Flex;
             if style.min_height.is_none() {
@@ -2964,6 +3301,7 @@ impl<'a> Layout<'a> {
         block: Option<&mut BlockContext<'_>>,
     ) -> LayoutOutput {
         self.resolve_child_limits(b, &inputs);
+        let inputs = self.track_width(b, inputs);
         let inputs = self.shrink_to_fit(b, inputs);
         let inputs = self.resolve_own_height_limits(b, inputs);
         self.algorithm_inner(b, inputs, block)
@@ -3141,9 +3479,12 @@ impl<'a> Layout<'a> {
             if let Some(marker) = marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
                 tree.state.boxes[b].first = output.baselines.first;
-                let shift = tree.place_marker(b, marker, output.size, basis);
-                if shift > 0.0 && tree.state.boxes[b].style.size.height.is_auto() {
-                    output.size.height += shift;
+                let (shift, floor) = tree.place_marker(b, marker, output.size, basis);
+                if tree.state.boxes[b].style.size.height.is_auto() {
+                    output.size.height = (output.size.height + shift.max(0.0)).max(floor);
+                }
+                if floor > 0.0 {
+                    output.margins_can_collapse_through = false;
                 }
             }
             if inputs.run_mode != RunMode::PerformLayout {
@@ -3173,10 +3514,28 @@ impl<'a> Layout<'a> {
             tree.state.boxes[b].first = output.baselines.first;
             if let Some(marker) = tree.state.boxes[b].marker {
                 let basis = inputs.parent_size.width.unwrap_or(0.0);
-                let shift = tree.place_marker(b, marker, output.size, basis);
+                let (shift, floor) = tree.place_marker(b, marker, output.size, basis);
                 if shift > 0.0 {
                     tree.shift_content(b, shift, &mut output);
                     tree.place_marker(b, marker, output.size, basis);
+                }
+                if floor > output.size.height && tree.state.boxes[b].style.size.height.is_auto() {
+                    output.size.height = floor;
+                }
+                if floor > 0.0 {
+                    output.margins_can_collapse_through = false;
+                }
+            } else if tree.state.boxes[b].inline.is_some() {
+                let top = tree.state.boxes[b]
+                    .element
+                    .and_then(|element| tree.style(element))
+                    .map_or(0.0, |style| {
+                        let (padding, border) =
+                            edges(style, inputs.parent_size.width.unwrap_or(0.0));
+                        padding[0] + border[0]
+                    });
+                if let Some(inline) = tree.state.boxes[b].inline.as_mut() {
+                    inline.collapse_empty(top);
                 }
             }
             tree.adopt(b);
@@ -3871,7 +4230,7 @@ impl<'a> Layout<'a> {
                     if parent == top {
                         break None;
                     }
-                    current = self.tree.node(parent).parent;
+                    current = self.state.layout_parent(self.tree, parent);
                 }
             };
             let (ox, oy) = match parent {
@@ -4184,7 +4543,7 @@ impl<'a> Layout<'a> {
         if top == HTML && self.state.is_lifted(self.tree, node) {
             Some(HTML)
         } else {
-            self.tree.node(node).parent
+            self.state.layout_parent(self.tree, node)
         }
     }
 
@@ -4192,11 +4551,13 @@ impl<'a> Layout<'a> {
         let viewport_content = self.viewport_content(root, [width, height]);
         let mut out = Vec::new();
         let mut tags: Vec<(u64, u8, Vec<[f32; 4]>)> = Vec::new();
+        let mut sliced: Vec<(NodeId, u32, f32, f32)> = Vec::new();
         let is_main = top == HTML;
         if is_main {
             self.state.hoisted.clear();
             self.state.cuts.clear();
             self.state.fragment_lines.clear();
+            self.state.fragment_tables.clear();
         }
         if is_main {
             self.state.epoch = self.state.epoch.wrapping_add(1).max(1);
@@ -4217,15 +4578,25 @@ impl<'a> Layout<'a> {
             let (x, y) = (px + used.location.x, py + used.location.y);
             let mut shift = (0.0, 0.0);
             let mut pin = None;
+            let lane = frag.and_then(|frag| {
+                self.state.boxes[frag.container]
+                    .columns
+                    .as_deref()
+                    .is_some_and(|columns| columns.has_lane(b))
+                    .then_some(b)
+                    .or(frag.lane)
+            });
             match frag.as_ref() {
                 Some(frag) => {
                     let columns = self.state.boxes[frag.container].columns.as_deref();
+                    let content = columns::Frag { lane, ..*frag };
                     let clone = node
                         .element
                         .and_then(|element| self.style(element))
                         .is_some_and(|style| style.multicol.clone);
                     let pieces = columns.map_or_else(Vec::new, |columns| {
-                        frag.pieces(columns, x, y, used.size.height, clone)
+                        let fill = !matches!(node.part, Part::Section(_) | Part::Row);
+                        frag.pieces(columns, x, y, used.size.height, clone, fill)
                     });
                     if let Some(element) = node.element {
                         let base = self.box_node(b, used, element, x, y, viewport_content);
@@ -4234,7 +4605,23 @@ impl<'a> Layout<'a> {
                             .as_deref()
                             .map_or(&[][..], |inline| &inline.lines[..]);
                         let flow = y - frag.origin.1;
-                        for (index, piece) in pieces.iter().enumerate() {
+                        let spans = if lane == frag.lane {
+                            pieces.clone()
+                        } else {
+                            columns.map_or_else(Vec::new, |columns| {
+                                content.pieces(columns, x, y, used.size.height, clone, true)
+                            })
+                        };
+                        let is_table = self.state.tables.contains_key(&element);
+                        for (index, (piece, span)) in pieces.iter().zip(&spans).enumerate() {
+                            if is_table {
+                                sliced.push((
+                                    element,
+                                    index as u32,
+                                    flow - span.from + span.y - piece.y,
+                                    piece.height,
+                                ));
+                            }
                             let mut fragment = base.clone();
                             fragment.frame.x = piece.x;
                             fragment.frame.y = piece.y;
@@ -4245,10 +4632,12 @@ impl<'a> Layout<'a> {
                                 .iter()
                                 .filter(|line| {
                                     let top = flow + line[1];
-                                    top >= piece.span[0] - 0.01
-                                        && (last || top < piece.span[1] - 0.01)
+                                    top >= span.span[0] - 0.01
+                                        && (last || top < span.span[1] - 0.01)
                                 })
-                                .map(|&[lx, ly, lw, lh]| [lx, flow + ly - piece.from, lw, lh])
+                                .map(|&[lx, ly, lw, lh]| {
+                                    [lx, flow + ly - span.from + span.y - piece.y, lw, lh]
+                                })
                                 .collect();
                             tags.push((frag.tag(piece.segment), piece.cut, own));
                         }
@@ -4263,8 +4652,16 @@ impl<'a> Layout<'a> {
                         for fragment in &inline.fragments {
                             let mut placed = fragment_node(fragment, x, y, node.hidden, own);
                             let piece = columns.and_then(|columns| {
-                                frag.with_pin(pin)
-                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0, false)
+                                content
+                                    .with_pin(pin)
+                                    .pieces(
+                                        columns,
+                                        placed.frame.x,
+                                        placed.frame.y,
+                                        0.0,
+                                        false,
+                                        true,
+                                    )
                                     .into_iter()
                                     .next()
                             });
@@ -4317,8 +4714,12 @@ impl<'a> Layout<'a> {
                     item: columns.item_of(child),
                     pin: None,
                     shift,
+                    lane: None,
                 }),
-                None => frag.map(|frag| frag.with_pin(pin)),
+                None => frag.map(|frag| columns::Frag {
+                    lane,
+                    ..frag.with_pin(pin)
+                }),
             };
             let from = stack.len();
             for &child in node.children.iter().rev() {
@@ -4329,7 +4730,12 @@ impl<'a> Layout<'a> {
             }
             let hoisted_from = stack.len();
             for &child in node.hoisted.iter().rev() {
-                stack.push((child, x, y, inner(child), own));
+                let placed = if node.columns.is_some() {
+                    frag.map(|frag| frag.with_pin(pin))
+                } else {
+                    inner(child)
+                };
+                stack.push((child, x, y, placed, own));
             }
             if is_main {
                 let node = &mut self.state.boxes[b];
@@ -4389,7 +4795,7 @@ impl<'a> Layout<'a> {
                 if parent == top {
                     break;
                 }
-                current = self.tree.node(parent).parent;
+                current = self.state.layout_parent(self.tree, parent);
             }
         }
         let mut order: NodeVec<u32> = NodeVec::new();
@@ -4400,7 +4806,7 @@ impl<'a> Layout<'a> {
             order[id] = next;
             next += 1;
             let start = stack.len();
-            stack.extend(self.tree.children(id));
+            stack.extend(self.state.ordered_children(self.tree, id));
             stack[start..].reverse();
         }
         let mut marks: Vec<(u8, Vec<[f32; 4]>)> = Vec::new();
@@ -4466,6 +4872,19 @@ impl<'a> Layout<'a> {
                 if node.paint == Paint::Box && (cut != 0 || !lines.is_empty()) {
                     self.state.fragment_lines.insert(node.id, lines);
                 }
+            }
+        }
+        for (element, ordinal, dy, height) in sliced {
+            let id = if ordinal == 0 {
+                Some(element)
+            } else {
+                synthetic.get(&(element, ordinal)).copied()
+            };
+            if let Some(id) = id
+                && let Some(table) = self.state.tables.get(&element)
+            {
+                let slice = table.slice(dy, height);
+                self.state.fragment_tables.insert(id, slice);
             }
         }
         self.state.synthetic.insert(top, synthetic);
@@ -4858,6 +5277,8 @@ impl LayoutGridContainer for Layout<'_> {
     }
 
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {
-        self.state.boxes[usize::from(node)].detailed = DetailedLayoutInfo::Grid(Box::new(info));
+        let node = &mut self.state.boxes[usize::from(node)];
+        node.detailed = DetailedLayoutInfo::Grid(Box::new(info));
+        node.grown.clear();
     }
 }

@@ -1,9 +1,9 @@
+import { render } from "@nativium/svelte/headless";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { nodeIdOf } from "#headless-internals";
 import { didPerformAction, hostInput, nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 const setup: { app?: Headless } = {};

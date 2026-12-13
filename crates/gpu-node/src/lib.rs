@@ -5,7 +5,7 @@ use core::ffi::c_void;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
-use sveltenative_gl::Platform;
+use nativium_gl::Platform;
 
 pub(crate) fn bytes(
     buffer: Option<ArrayBuffer>,
@@ -44,47 +44,47 @@ pub(crate) fn view(
 
 #[napi]
 pub fn init(egl: String, gles: String, platform: u32) -> bool {
-    sveltenative_gl::init(&egl, &gles, Platform::from_u32(platform))
+    nativium_gl::init(&egl, &gles, Platform::from_u32(platform))
 }
 
 #[napi]
 pub fn create(version: u32, flags: u32, width: i32, height: i32) -> u32 {
-    sveltenative_gl::create(version, flags, width, height)
+    nativium_gl::create(version, flags, width, height)
 }
 
 #[napi]
 pub fn destroy(ctx: u32) {
-    sveltenative_gl::destroy(ctx);
+    nativium_gl::destroy(ctx);
 }
 
 #[napi]
 pub fn resize(ctx: u32, width: i32, height: i32, format: u32) -> u32 {
-    sveltenative_gl::resize(ctx, width, height, format)
+    nativium_gl::resize(ctx, width, height, format)
 }
 
 #[napi]
 pub fn resolve(ctx: u32) -> u32 {
-    sveltenative_gl::resolve(ctx)
+    nativium_gl::resolve(ctx)
 }
 
 #[napi]
 pub fn clear_drawing_buffer(ctx: u32) {
-    sveltenative_gl::clear_drawing_buffer(ctx);
+    nativium_gl::clear_drawing_buffer(ctx);
 }
 
 #[napi]
 pub fn read(ctx: u32, out: Option<ArrayBuffer>, offset: f64, length: f64) -> Result<bool> {
-    Ok(sveltenative_gl::read(ctx, view(out, offset, length)?))
+    Ok(nativium_gl::read(ctx, view(out, offset, length)?))
 }
 
 #[napi]
 pub fn get_string(ctx: u32, name: u32, index: i32) -> Option<String> {
-    sveltenative_gl::get_string(ctx, name, index)
+    nativium_gl::get_string(ctx, name, index)
 }
 
 #[napi]
 pub fn shader_source(ctx: u32, shader: u32, source: String) {
-    sveltenative_gl::shader_source(ctx, shader, source.as_bytes());
+    nativium_gl::shader_source(ctx, shader, source.as_bytes());
 }
 
 #[napi]
@@ -96,7 +96,7 @@ pub fn get_buffer_sub_data(
     offset: f64,
     length: f64,
 ) -> Result<bool> {
-    Ok(sveltenative_gl::get_buffer_sub_data(
+    Ok(nativium_gl::get_buffer_sub_data(
         ctx,
         target,
         src as isize,
@@ -106,5 +106,5 @@ pub fn get_buffer_sub_data(
 
 #[napi]
 pub fn description() -> String {
-    sveltenative_gl::description()
+    nativium_gl::description()
 }

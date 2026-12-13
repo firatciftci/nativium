@@ -9,7 +9,7 @@ use crate::svg::SvgPaint;
 use crate::tree::Element;
 use crate::values::{Len, Rgba};
 
-const MINIMUM_WEIGHT: u16 = 200;
+const MINIMUM_WEIGHT: f32 = 200.0;
 const ITALIC_ANGLE: f32 = 14.0;
 const WORD_SPACING: f32 = 0.5;
 const LETTER_SPACING: [f32; 2] = [-0.05, 0.2];

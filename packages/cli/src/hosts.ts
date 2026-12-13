@@ -14,7 +14,7 @@ import process from "node:process";
 
 const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
 
-export const DEV_APP = "dev.sveltenative.devapp";
+export const DEV_APP = "dev.nativium.devapp";
 
 export type NativePlatform = "ios" | "android";
 
@@ -26,7 +26,7 @@ export type Host = {
 
 export function host(platform: NativePlatform): Host {
   const manifest = createRequire(import.meta.url).resolve(
-    `@sveltenative/${platform}/package.json`,
+    `@nativium/${platform}/package.json`,
   );
   const directory = path.dirname(manifest);
   const checkout = path.resolve(directory, "..", "..");

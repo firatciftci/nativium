@@ -1,12 +1,15 @@
-import type { NativeApi } from "@sveltenative/core/internal/dev";
+import type { AppConfig } from "@nativium/core/internal/specs";
 import type {
-  AppConfig,
+  Build,
   Capabilities,
-} from "@sveltenative/core/internal/specs";
+  NativeApi,
+} from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
-import { RELEASE_DRIVER } from "@sveltenative/core/internal/dev";
-import { CAPABILITIES_FILE } from "@sveltenative/core/internal/specs";
+import { ROUTES } from "@nativium/core/internal/build";
+import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
+import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
+import { findIntegrations } from "@nativium/vite/internal/integrations";
 import {
   existsSync,
   readdirSync,
@@ -25,6 +28,7 @@ import { buildAndroid } from "./android.ts";
 import { DEV_APP, host, installHermes, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
+import { prerender } from "./prerender.ts";
 import { devStamp } from "./stamp.ts";
 
 export type Shell = {
@@ -45,7 +49,8 @@ export type Shell = {
 export type App = Shell & { bundle: string };
 
 const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
-const PLUGIN = "sveltenative:native";
+const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
+const PLUGIN = "nativium:native";
 const HERMESC: Partial<Record<string, string>> = {
   darwin: "osx-bin/hermesc",
   linux: "linux64-bin/hermesc",
@@ -96,7 +101,7 @@ export function hermesc(): string {
   );
 }
 
-const WORKERS = "__sveltenative/workers.json";
+const WORKERS = "__nativium/workers.json";
 
 function compileFile(source: string, flags: Array<string>): void {
   const output = source.replace(/\.js$/, ".hbc");
@@ -124,12 +129,9 @@ function compileFile(source: string, flags: Array<string>): void {
   writeFileSync(`${output}.map`, composed.toString());
 }
 
-function linkFamilies(bundle: string, families: Array<string>): void {
+function prepend(bundle: string, code: string): void {
   const main = path.join(bundle, "main.js");
-  writeFileSync(
-    main,
-    `"use strict";globalThis[Symbol.for("sveltenative.families")] = ${JSON.stringify(families)};\n${readFileSync(main, "utf8")}`,
-  );
+  writeFileSync(main, `"use strict";${code}\n${readFileSync(main, "utf8")}`);
   const map = `${main}.map`;
   if (!existsSync(map)) return;
   const json = JSON.parse(readFileSync(map, "utf8")) as { mappings: string };
@@ -202,24 +204,58 @@ export function devAppId(
 export async function devShell(
   root: string,
   platform: NativePlatform,
+  appConfig?: AppConfig,
 ): Promise<Shell> {
-  const config = await loadConfig(root);
+  const config = appConfig ?? (await loadConfig(root));
   const linked = link(root, { config });
   return {
     root,
-    name: "Svelte Native",
+    name: "Nativium",
     product: "DevApp",
     id: devAppId(root, platform, linked),
     version: "1.0",
     build: 1,
     icon: ICON,
-    splash: { image: ICON, background: "#ffffff" },
+    splash: { image: SPLASH, background: "#ffffff" },
     origin: null,
     stamp: devStamp(platform, linked),
     driver: false,
     linked,
     hooks: config.hooks,
   };
+}
+
+async function buildVite(
+  root: string,
+  outDir: string | undefined,
+): Promise<Build> {
+  const builder = await createBuilder({
+    root,
+    mode: "production",
+    ...(outDir != null && {
+      plugins: [
+        {
+          name: "nativium:out-dir",
+          enforce: "post",
+          config: (config) => ({
+            environments: {
+              ...(config.build?.outDir == null &&
+                config.environments?.client?.build?.outDir == null && {
+                  client: { build: { outDir: path.join(outDir, "web") } },
+                }),
+              native: { build: { outDir: path.join(outDir, "native") } },
+            },
+          }),
+        },
+      ],
+    }),
+  });
+  const api = nativeApi(builder.config.plugins);
+  const native = builder.environments.native;
+  if (api == null || native == null)
+    throw new Error("the Vite config has no Nativium plugin; add `nativium()`");
+  await builder.buildApp();
+  return { root, outDir: path.resolve(root, native.config.build.outDir), api };
 }
 
 export async function bundleApp(
@@ -231,39 +267,28 @@ export async function bundleApp(
   }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
-  const builder = await createBuilder({
-    root,
-    mode: "production",
-    ...(outDir != null && {
-      plugins: [
-        {
-          name: "sveltenative:out-dir",
-          enforce: "post",
-          config: () => ({
-            environments: {
-              client: { build: { outDir: path.join(outDir, "web") } },
-              native: { build: { outDir: path.join(outDir, "native") } },
-            },
-          }),
-        },
-      ],
-    }),
-  });
-  const plugin = builder.config.plugins.find((item) => item.name === PLUGIN);
-  const native = builder.environments.native;
-  const api = plugin?.api as NativeApi | undefined;
-  if (api == null || native == null)
-    throw new Error(
-      "the Vite config has no Svelte Native plugin; add `sveltenative()`",
-    );
-  await builder.buildApp();
+  const integrations = await findIntegrations(path.resolve(root));
+  const runner = integrations.find((item) => item.runner != null)?.runner;
+  const start = integrations.find((item) => item.prerender != null)?.prerender;
+  const built =
+    runner == null
+      ? await buildVite(root, outDir)
+      : await runner.build(root, { outDir });
+  const { api, outDir: bundle } = built;
   const options = api.app;
   const capabilities = JSON.parse(
-    readFileSync(path.join(root, CAPABILITIES_FILE), "utf8"),
+    readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
   const linked = link(root, { config: api.config, capabilities });
-  const bundle = path.resolve(root, native.config.build.outDir);
-  linkFamilies(bundle, linked.families);
+  prepend(
+    bundle,
+    `globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(linked.families)};`,
+  );
+  if (start != null)
+    prepend(
+      bundle,
+      `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start))};`,
+    );
   if (hasBytecode) compile(bundle);
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
@@ -285,7 +310,9 @@ export async function bundleApp(
     splash: {
       image:
         options.splash?.image == null
-          ? icon
+          ? options.icon == null
+            ? SPLASH
+            : icon
           : path.resolve(root, options.splash.image),
       background: options.splash?.background ?? "#ffffff",
     },
@@ -301,7 +328,7 @@ export async function build(
   options: { simulator: boolean; team: string | undefined; driver: boolean },
 ): Promise<Array<string>> {
   if (platform !== "ios" && platform !== "android")
-    throw new Error("usage: sveltenative build <ios|android>");
+    throw new Error("usage: nativium build <ios|android>");
   const app = await bundleApp(process.cwd(), { hasDriver: options.driver });
   return platform === "ios" ? buildIos(app, options) : buildAndroid(app);
 }

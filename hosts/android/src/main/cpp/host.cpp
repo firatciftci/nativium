@@ -3,9 +3,9 @@
 #include <hermes/hermes.h>
 #include <jni.h>
 #include <jsi/jsi.h>
-#include <sveltenative.h>
-#include <sveltenative_units.hpp>
-#include <sveltenative_workers.hpp>
+#include <nativium.h>
+#include <nativium_units.hpp>
+#include <nativium_workers.hpp>
 #include <android/looper.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
@@ -34,7 +34,7 @@ namespace jsi = facebook::jsi;
 
 namespace {
 
-constexpr const char* TAG = "SvelteNative";
+constexpr const char* TAG = "Nativium";
 constexpr int STRIDE = 94;
 constexpr int SLOTS = 6;
 constexpr uint32_t NONE = UINT32_MAX;
@@ -351,6 +351,12 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   for (size_t i = 0; i < paint.gap_count; ++i) out.insert(out.end(), {static_cast<float>(paint.gaps[i]), paint.gap_sizes[i]});
   out.push_back(paint.stroke_width);
   encodeColor(out, paint.stroke_color);
+  out.push_back(static_cast<float>(paint.highlight_count));
+  for (size_t i = 0; i < paint.highlight_count; ++i) {
+    const SnTextSpan& span = paint.highlights[i];
+    out.insert(out.end(), {static_cast<float>(span.kind), span.x, span.width});
+    encodeColor(out, span.color);
+  }
   return out;
 }
 
@@ -453,7 +459,7 @@ class NativeLink {
   NativeLink(JNIEnv* e, jobject owner, jmethodID observe) : owner_(e->NewGlobalRef(owner)), observe_(observe) {
     jclass type = e->GetObjectClass(owner);
     bind_ = e->GetMethodID(type, "nativeBind", "(Ljava/lang/String;Ljava/lang/String;)I");
-    moduleOf_ = e->GetMethodID(type, "nativeModuleOf", "(Ljava/lang/String;)Ldev/sveltenative/NativeModule;");
+    moduleOf_ = e->GetMethodID(type, "nativeModuleOf", "(Ljava/lang/String;)Ldev/nativium/NativeModule;");
     signaturesOf_ = e->GetMethodID(type, "nativeSignaturesOf", "(Ljava/lang/String;)[Ljava/lang/String;");
     scratch_ = e->GetMethodID(type, "nativeScratch", "(Ljava/nio/ByteBuffer;)V");
     errorName_ = e->GetMethodID(type, "nativeErrorName", "(Ljava/lang/Throwable;)Ljava/lang/String;");
@@ -506,7 +512,7 @@ class NativeLink {
     std::u16string messageText = message == nullptr ? std::u16string() : nativeString(e, message);
     if (name != nullptr) e->DeleteLocalRef(name);
     if (message != nullptr) e->DeleteLocalRef(message);
-    jsi::Value value = sveltenative::detail::callHost(rt, "nativeError", jsi::String::createFromUtf16(rt, nameText.data(), nameText.size()),
+    jsi::Value value = nativium::detail::callHost(rt, "nativeError", jsi::String::createFromUtf16(rt, nameText.data(), nameText.size()),
                                   jsi::String::createFromUtf16(rt, messageText.data(), messageText.size()));
     throw jsi::JSError(rt, std::move(value));
   }
@@ -547,7 +553,7 @@ class NativeLink {
     }
     if (base < 0) {
       e->DeleteLocalRef(name);
-      sveltenative::detail::moduleError(rt, jsi::String::createFromUtf16(rt, nameText.data(), nameText.size()).utf8(rt), base);
+      nativium::detail::moduleError(rt, jsi::String::createFromUtf16(rt, nameText.data(), nameText.size()).utf8(rt), base);
     }
     if (static_cast<size_t>(base) < slots_.size()) {
       e->DeleteLocalRef(name);
@@ -590,7 +596,7 @@ class NativeLink {
   jsi::Value call(jsi::Runtime& rt, JNIEnv* e, const jsi::Value* args, size_t count) {
     auto id = static_cast<size_t>(args[0].asNumber());
     if (id >= slots_.size() || slots_[id].method == nullptr)
-      throw jsi::JSError(rt, sveltenative::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
+      throw jsi::JSError(rt, nativium::detail::callHost(rt, "nativeError", jsi::String::createFromAscii(rt, "NotFoundError"),
                                         jsi::String::createFromUtf8(rt, "no native slot " + std::to_string(id))));
     const Slot& slot = slots_[id];
     jvalue values[16];
@@ -726,10 +732,10 @@ class NativeLink {
   size_t scratchSize_ = 0;
 };
 
-class AndroidWorkerNative final : public sveltenative::WorkerNative {
+class AndroidWorkerNative final : public nativium::WorkerNative {
  public:
-  AndroidWorkerNative(JavaVM* vm, std::shared_ptr<sveltenative::WorkerPort> port)
-      : vm_(vm), port_(new std::shared_ptr<sveltenative::WorkerPort>(std::move(port))) {}
+  AndroidWorkerNative(JavaVM* vm, std::shared_ptr<nativium::WorkerPort> port)
+      : vm_(vm), port_(new std::shared_ptr<nativium::WorkerPort>(std::move(port))) {}
   AndroidWorkerNative(const AndroidWorkerNative&) = delete;
   AndroidWorkerNative& operator=(const AndroidWorkerNative&) = delete;
 
@@ -772,7 +778,7 @@ class AndroidWorkerNative final : public sveltenative::WorkerNative {
   }
 
   JavaVM* vm_;
-  std::shared_ptr<sveltenative::WorkerPort>* port_;
+  std::shared_ptr<nativium::WorkerPort>* port_;
   std::unique_ptr<NativeLink> link_;
 };
 
@@ -786,11 +792,11 @@ class BlockingFetch {
     request_ = env->GetMethodID(type, "requestSync", "(Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BDZ)[Ljava/lang/Object;");
     subtle_ = env->GetMethodID(type, "subtle", "(Ljava/lang/String;[[B)[[B");
     intlData_ = env->GetMethodID(type, "intlData", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
-    workerNatives_ = env->GetMethodID(type, "workerNatives", "(J)Ldev/sveltenative/WorkerNatives;");
+    workerNatives_ = env->GetMethodID(type, "workerNatives", "(J)Ldev/nativium/WorkerNatives;");
     env->DeleteLocalRef(type);
   }
 
-  std::unique_ptr<sveltenative::WorkerNative> natives(std::shared_ptr<sveltenative::WorkerPort> port) const {
+  std::unique_ptr<nativium::WorkerNative> natives(std::shared_ptr<nativium::WorkerPort> port) const {
     JNIEnv* env = nullptr;
     vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
     auto native = std::make_unique<AndroidWorkerNative>(vm_, std::move(port));
@@ -841,8 +847,8 @@ class BlockingFetch {
     return out;
   }
 
-  sveltenative::SubtleReply subtle(const std::string& op, const std::vector<std::vector<uint8_t>>& args) const {
-    sveltenative::SubtleReply reply;
+  nativium::SubtleReply subtle(const std::string& op, const std::vector<std::vector<uint8_t>>& args) const {
+    nativium::SubtleReply reply;
     JNIEnv* env = nullptr;
     if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
       reply.error = "OperationError";
@@ -903,7 +909,7 @@ class BlockingFetch {
     return out;
   }
 
-  sveltenative::SyncReply request(const sveltenative::SyncRequest& request) const {
+  nativium::SyncReply request(const nativium::SyncRequest& request) const {
     JNIEnv* env = nullptr;
     if (vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return {R"({"error":"no JNI environment"})", {}};
     auto text = [env](const std::string& value) {
@@ -938,7 +944,7 @@ class BlockingFetch {
     }
     auto json = static_cast<jstring>(env->GetObjectArrayElement(reply, 0));
     auto bytes = static_cast<jbyteArray>(env->GetObjectArrayElement(reply, 1));
-    sveltenative::SyncReply out;
+    nativium::SyncReply out;
     const char* chars = env->GetStringUTFChars(json, nullptr);
     out.json = chars;
     env->ReleaseStringUTFChars(json, chars);
@@ -962,13 +968,13 @@ class BlockingFetch {
   jmethodID workerNatives_ = nullptr;
 };
 
-std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
-  auto platform = std::make_shared<sveltenative::WorkerPlatform>();
+std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
+  auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
-  platform->units = {{"webgpu", "libsveltenative_gpu.so"}};
+  platform->units = {{"webgpu", "libnativium_gpu.so"}};
   platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
-  platform->request = [scripts](const sveltenative::SyncRequest& request) { return scripts->request(request); };
-  platform->log = [](sveltenative::LogLevel level, const std::string& message) {
+  platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };
+  platform->log = [](nativium::LogLevel level, const std::string& message) {
     static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
                                      ANDROID_LOG_ERROR};
     __android_log_print(priorities[static_cast<int>(level)], TAG, "%s", message.c_str());
@@ -991,7 +997,7 @@ std::shared_ptr<const sveltenative::WorkerPlatform> workerPlatform(const std::sh
   };
   platform->enterThread = [scripts] { scripts->attach(); };
   platform->leaveThread = [scripts] { scripts->detach(); };
-  platform->native = [scripts](std::shared_ptr<sveltenative::WorkerPort> port) { return scripts->natives(std::move(port)); };
+  platform->native = [scripts](std::shared_ptr<nativium::WorkerPort> port) { return scripts->natives(std::move(port)); };
   return platform;
 }
 
@@ -1046,7 +1052,7 @@ struct Host {
   int portsFd = -1;
   uint32_t ports = 0;
   std::shared_ptr<BlockingFetch> fetches;
-  std::unique_ptr<sveltenative::Workers> workers;
+  std::unique_ptr<nativium::Workers> workers;
   std::unordered_map<int32_t, std::shared_ptr<Timer>> timers;
   int32_t nextTimer = 1;
   std::map<int32_t, jsi::Function> frames;
@@ -1070,6 +1076,7 @@ struct Host {
   bool syncing = false;
   bool again = false;
   bool pending = false;
+  bool deferred = false;
   std::vector<int32_t> frame;
   std::vector<const Node*> emitted;
   std::vector<int32_t> removed;
@@ -1407,6 +1414,20 @@ struct Host {
 
   void sync(bool changes) {
     pending = pending || changes;
+    if (depth > 0 || taskDepth > 0) {
+      deferred = true;
+      return;
+    }
+    flush();
+  }
+
+  void settle() {
+    if (!deferred) return;
+    deferred = false;
+    flush();
+  }
+
+  void flush() {
     if (syncing) {
       again = true;
       return;
@@ -1604,6 +1625,7 @@ struct Host {
     while (!isDrained && attempt([&] { isDrained = runtime->drainMicrotasks(); })) {
     }
     --depth;
+    if (taskDepth == 0) settle();
     if (isTask && core != nullptr) {
       sn_core_task(core, start, now(), !frames.empty());
       wake();
@@ -1683,7 +1705,7 @@ struct Host {
     } else {
       scrolls[id] = {x, y};
     }
-    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick(core, now()) : 0;
+    uint32_t flags = sn_core_set_scroll(core, id, x, y) && depth == 0 ? sn_core_tick_scrolled(core, now()) : 0;
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     sync(flags & TICK_CHANGED);
     wake();
@@ -1785,11 +1807,21 @@ struct Host {
   void install() {
     jsi::Runtime& rt = *runtime;
     jsi::Object global = rt.global();
-    auto function = [&rt](const char* name, unsigned params, jsi::HostFunctionType body) {
-      return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
+    static const std::unordered_set<std::string> rendered = {
+        "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeCall", "nativeModule",
+        "nativeObserve", "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload"};
+    auto settled = [this](const char* name, jsi::HostFunctionType body) -> jsi::HostFunctionType {
+      if (!rendered.contains(name)) return body;
+      return [this, body = std::move(body)](jsi::Runtime& rt, const jsi::Value& self, const jsi::Value* args, size_t count) {
+        settle();
+        return body(rt, self, args, count);
+      };
     };
-    auto hostFunction = [&rt](const char* name, unsigned params, jsi::HostFunctionType body) {
-      return sveltenative::detail::hostFunction(rt, name, params, std::move(body));
+    auto function = [&rt, &settled](const char* name, unsigned params, jsi::HostFunctionType body) {
+      return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, settled(name, std::move(body)));
+    };
+    auto hostFunction = [&rt, &settled](const char* name, unsigned params, jsi::HostFunctionType body) {
+      return nativium::detail::hostFunction(rt, name, params, settled(name, std::move(body)));
     };
 
     jsi::Object bridge(rt);
@@ -1855,7 +1887,7 @@ struct Host {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
     }));
-    bridge.setProperty(rt, "requestSync", sveltenative::requestSync(rt, [fetches = fetches](const sveltenative::SyncRequest& request) {
+    bridge.setProperty(rt, "requestSync", nativium::requestSync(rt, [fetches = fetches](const nativium::SyncRequest& request) {
       return fetches->request(request);
     }));
     bridge.setProperty(rt, "cancelRequest", hostFunction("cancelRequest", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
@@ -2165,9 +2197,9 @@ struct Host {
       bridge.setProperty(rt, stores[scope], store);
     }
     workers->install(rt, bridge);
-    sveltenative::installUnit(rt, bridge, "gl", "libsveltenative_gl.so");
-    sveltenative::installUnit(rt, bridge, "webgpu", "libsveltenative_gpu.so");
-    global.setProperty(rt, "__sveltenative", bridge);
+    nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so");
+    nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so");
+    global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);
     auto logger = [&](const char* name, int priority) {
@@ -2252,34 +2284,35 @@ struct Host {
     animateFrame(nanos);
     --taskDepth;
     if (sn_core_frame(core, started, now()) & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+    settle();
     wake();
   }
 
   void animateFrame(int64_t nanos) {
     frameRequested = false;
     running.swap(frames);
+    bool hadFrames = !running.empty();
     double timestamp = sinceOrigin(nanos);
     uint32_t flags = sn_core_tick(core, timestamp);
     if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
     if (flags & TICK_CHANGED) sync(true);
-    enter([&] {
-      int32_t last = 0;
-      for (;;) {
-        auto next = running.upper_bound(last);
-        if (next == running.end()) break;
-        last = next->first;
-        jsi::Function callback = std::move(next->second);
-        running.erase(next);
-        attempt([&] { callback.call(*runtime, timestamp); });
-      }
-    });
+    int32_t last = 0;
+    for (;;) {
+      auto next = running.upper_bound(last);
+      if (next == running.end()) break;
+      last = next->first;
+      jsi::Function callback = std::move(next->second);
+      running.erase(next);
+      enter([&] { callback.call(*runtime, timestamp); });
+    }
+    if (hadFrames) enter([&] { callBridge("frameEnd"); });
     wake();
   }
 
   template <typename... Args>
   jsi::Value callBridge(const char* method, Args&&... args) {
     jsi::Runtime& rt = *runtime;
-    jsi::Value handler = rt.global().getPropertyAsObject(rt, "__sveltenative").getProperty(rt, method);
+    jsi::Value handler = rt.global().getPropertyAsObject(rt, "__nativium").getProperty(rt, method);
     if (!handler.isObject()) return jsi::Value::undefined();
     return handler.asObject(rt).asFunction(rt).call(rt, std::forward<Args>(args)...);
   }
@@ -2438,6 +2471,16 @@ struct Host {
     return result;
   }
 
+  bool allowsLoad(const std::string& directive, const std::string& url) {
+    bool result = true;
+    enter([&] {
+      jsi::Value value = callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime, directive),
+                                    jsi::String::createFromUtf8(*runtime, url));
+      if (value.isBool()) result = value.getBool();
+    });
+    return result;
+  }
+
   void keyboard(float inset) {
     enter([&] { callBridge("keyboard", static_cast<double>(inset)); });
   }
@@ -2552,7 +2595,7 @@ int drainPorts(int fd, int, void* data) {
 
 extern "C" {
 
-JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
+JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, jobject owner, jfloatArray measured,
                                                                       jstring name, jstring baseURL, jstring url,
                                                                       jstring languages) {
   auto* host = new Host();
@@ -2609,7 +2652,7 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   host->intlData = env->GetMethodID(type, "intlData",
                                     "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   env->DeleteLocalRef(type);
-  jclass moduleType = env->FindClass("dev/sveltenative/NativeModule");
+  jclass moduleType = env->FindClass("dev/nativium/NativeModule");
   nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZD)V");
   env->DeleteLocalRef(moduleType);
   host->link = std::make_unique<NativeLink>(env, owner, nativeObserve);
@@ -2620,13 +2663,13 @@ JNIEXPORT jlong JNICALL Java_dev_sveltenative_NativeHost_nativeCreate(JNIEnv* en
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
-  host->workers = std::make_unique<sveltenative::Workers>(workerPlatform(host->fetches), host->ports);
-  host->runtime = sveltenative::makeRuntime();
+  host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports);
+  host->runtime = nativium::makeRuntime();
   host->install();
   return reinterpret_cast<jlong>(host);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobject, jlong handle, jfloat width,
                                                                       jfloat height, jfloat fontScale, jboolean dark,
                                                                       jboolean reducedMotion, jboolean highContrast,
                                                                       jfloat top, jfloat right, jfloat bottom,
@@ -2636,7 +2679,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetEnv(JNIEnv*, jo
                              static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,
                                                                   jstring path) {
   Host* host = from(handle);
   const char* name = env->GetStringUTFChars(path, nullptr);
@@ -2660,7 +2703,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeRun(JNIEnv* env, j
   host->evaluate(std::make_shared<Bytes>(std::vector<uint8_t>(start, start + buffer->size())), url);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeEvaluate(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeEvaluate(JNIEnv* env, jobject, jlong handle,
                                                                        jbyteArray source, jstring url) {
   const char* chars = env->GetStringUTFChars(url, nullptr);
   std::string name = chars;
@@ -2670,11 +2713,11 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeEvaluate(JNIEnv* e
   from(handle)->evaluate(std::make_shared<jsi::StringBuffer>(std::move(code)), name);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeReceive(JNIEnv* env, jobject, jlong handle, jstring text) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReceive(JNIEnv* env, jobject, jlong handle, jstring text) {
   from(handle)->receive(nativeString(env, text));
 }
 
-JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeAttribute(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeAttribute(JNIEnv* env, jobject, jlong handle, jint id,
                                                                            jstring name) {
   const char* chars = env->GetStringUTFChars(name, nullptr);
   SnStr value = sn_core_attribute(from(handle)->core, static_cast<uint32_t>(id),
@@ -2684,13 +2727,13 @@ JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeAttribute(JNIEn
   return javaString(env, value.ptr, value.len);
 }
 
-JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeInput(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeInput(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jstring value, jint start, jint end) {
   auto result = from(handle)->input(static_cast<uint32_t>(id), nativeString(env, value), start, end);
   return result ? javaString(env, *result) : nullptr;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeKey(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeKey(JNIEnv* env, jobject, jlong handle, jint id,
                                                                       jstring key) {
   const char* chars = env->GetStringUTFChars(key, nullptr);
   std::string name = chars;
@@ -2698,7 +2741,7 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeKey(JNIEnv* en
   return from(handle)->key(static_cast<uint32_t>(id), name);
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeA11y(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeA11y(JNIEnv* env, jobject, jlong handle,
                                                                        jboolean full) {
   SnCore* core = from(handle)->core;
   SnBytes bytes = full ? sn_core_a11y_tree(core) : sn_core_a11y_changes(core);
@@ -2707,17 +2750,17 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeA11y(JNIEnv*
   return out;
 }
 
-JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeRoleName(JNIEnv* env, jobject, jint code) {
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeRoleName(JNIEnv* env, jobject, jint code) {
   SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
   return javaString(env, name.ptr, name.len);
 }
 
-JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeBrokenImage(JNIEnv* env, jobject) {
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeBrokenImage(JNIEnv* env, jobject) {
   SnStr url = sn_broken_image();
   return javaString(env, url.ptr, url.len);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeAction(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jstring name, jstring value) {
   const char* chars = env->GetStringUTFChars(name, nullptr);
   std::string action = chars;
@@ -2725,76 +2768,87 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeAction(JNIEnv*
   return from(handle)->action(static_cast<uint32_t>(id), action, nativeString(env, value));
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeHardwareKey(JNIEnv* env, jobject, jlong handle, jstring code,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeHardwareKey(JNIEnv* env, jobject, jlong handle, jstring code,
                                                                               jstring key, jboolean down, jint modifiers,
                                                                               jboolean repeat) {
   return from(handle)->hardwareKey(nativeString(env, code), nativeString(env, key), down, modifiers, repeat);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeShot(JNIEnv* env, jobject, jlong handle, jstring png) {
   const char* chars = env->GetStringUTFChars(png, nullptr);
   std::string text(chars);
   env->ReleaseStringUTFChars(png, chars);
   from(handle)->finishShot(text);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSwept(JNIEnv* env, jobject, jlong handle, jstring result) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSwept(JNIEnv* env, jobject, jlong handle, jstring result) {
   const char* chars = env->GetStringUTFChars(result, nullptr);
   std::string text(chars);
   env->ReleaseStringUTFChars(result, chars);
   from(handle)->finishSweep(text);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFocused(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFocused(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->focused(id);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
   return from(handle)->back();
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeAllowsLoad(JNIEnv* env, jobject, jlong handle,
+                                                                             jstring directive, jstring url) {
+  const char* directiveChars = env->GetStringUTFChars(directive, nullptr);
+  std::string directiveText = directiveChars;
+  env->ReleaseStringUTFChars(directive, directiveChars);
+  const char* urlChars = env->GetStringUTFChars(url, nullptr);
+  std::string urlText = urlChars;
+  env->ReleaseStringUTFChars(url, urlChars);
+  return from(handle)->allowsLoad(directiveText, urlText);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {
   from(handle)->keyboard(inset);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
                                                                          jboolean hidden) {
   from(handle)->visibility(hidden);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                         jfloat y) {
   from(handle)->setScroll(static_cast<uint32_t>(id), x, y);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrolled(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScrolled(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
                                                                        jfloat y) {
   from(handle)->scrolled(static_cast<uint32_t>(id), x, y);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScrollEnded(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->scrollEnded(static_cast<uint32_t>(id));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFrame(JNIEnv*, jobject, jlong handle, jlong nanos) {
   from(handle)->animate(nanos);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSync(JNIEnv*, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSync(JNIEnv*, jobject, jlong handle) {
   from(handle)->sync(true);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeLoaded(JNIEnv*, jobject, jlong handle, jint id, jint width,
                                                                      jint height, jfloat intrinsicWidth,
                                                                      jfloat intrinsicHeight, jfloat ratio) {
   from(handle)->loaded(static_cast<uint32_t>(id), width, height, intrinsicWidth, intrinsicHeight, ratio);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFailed(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->failed(static_cast<uint32_t>(id));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeResponded(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResponded(JNIEnv* env, jobject, jlong handle, jint id,
                                                                         jint status, jstring statusText, jstring url,
                                                                         jobjectArray headers) {
   std::vector<std::u16string> pairs;
@@ -2808,28 +2862,28 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeResponded(JNIEnv* 
   from(handle)->responded(id, status, nativeString(env, statusText), nativeString(env, url), pairs);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeReceived(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReceived(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jbyteArray chunk) {
   std::vector<uint8_t> bytes(static_cast<size_t>(env->GetArrayLength(chunk)));
   env->GetByteArrayRegion(chunk, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte*>(bytes.data()));
   from(handle)->received(id, std::move(bytes));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeCompleted(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeCompleted(JNIEnv* env, jobject, jlong handle, jint id,
                                                                         jstring error) {
   std::optional<std::u16string> message;
   if (error != nullptr) message = nativeString(env, error);
   from(handle)->completed(id, std::move(message));
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvg(JNIEnv* env, jobject, jlong handle, jint id) {
   std::vector<float> values = encodeSvg(sn_core_svg(from(handle)->core, static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgPixels(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeSvgPixels(JNIEnv* env, jobject, jlong handle,
                                                                               jint id) {
   SnSvg svg = sn_core_svg(from(handle)->core, static_cast<uint32_t>(id));
   std::vector<std::pair<const uint8_t*, size_t>> parts;
@@ -2853,18 +2907,18 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgPixels(JN
   return out;
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeBackgroundColor(JNIEnv*, jobject, jlong handle, jint id) {
   return argb(sn_core_background_color(from(handle)->core, static_cast<uint32_t>(id)));
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* env, jobject, jlong handle, jint id) {
   SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
   return out;
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeClip(JNIEnv* env, jobject, jlong handle, jint id) {
   SnClip clip = sn_core_clip(from(handle)->core, static_cast<uint32_t>(id));
   std::vector<float> values{static_cast<float>(clip.level_count)};
   size_t at = 0;
@@ -2877,7 +2931,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeClip(JNIEnv
   return out;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeMask(JNIEnv* env, jobject, jlong handle, jint id) {
   SnMask mask = sn_core_mask(from(handle)->core, static_cast<uint32_t>(id));
   size_t pixels = static_cast<size_t>(mask.width) * mask.height;
   float header[6] = {static_cast<float>(mask.width), static_cast<float>(mask.height), mask.rect[0], mask.rect[1], mask.rect[2], mask.rect[3]};
@@ -2887,7 +2941,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeMask(JNIEnv*
   return out;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeSvgFilter(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeSvgFilter(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jint index, jfloat x, jfloat y, jfloat width,
                                                                          jfloat height, jint pixelWidth, jint pixelHeight,
                                                                          jbyteArray pixels) {
@@ -2901,7 +2955,7 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeSvgFilter(JNIE
   return done ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSvgImage(JNIEnv* env, jobject, jlong handle, jint id,
                                                                             jfloat width, jfloat height) {
   std::vector<float> values =
       encodeSvg(sn_core_svg_image(from(handle)->core, static_cast<uint32_t>(id), width, height));
@@ -2910,14 +2964,14 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSvgImage(JN
   return out;
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePaint(JNIEnv* env, jobject, jlong handle, jint id) {
   std::vector<float> values = encodePaint(sn_core_paint(from(handle)->core, static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
   env->SetFloatArrayRegion(out, 0, static_cast<jsize>(values.size()), values.data());
   return out;
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeTextPaint(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeTextPaint(JNIEnv* env, jobject, jlong handle,
                                                                                 jint id) {
   std::vector<float> values = encodeTextPaint(sn_core_text_paint(from(handle)->core, static_cast<uint32_t>(id)));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(values.size()));
@@ -2925,7 +2979,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeTextPaint(J
   return out;
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeLayerTile(JNIEnv* env, jobject, jfloatArray raw,
                                                                                 jfloat width, jfloat height,
                                                                                 jfloat ratio) {
   float values[14];
@@ -2946,7 +3000,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeLayerTile(J
   return out;
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeDecodeFont(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
@@ -2959,7 +3013,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeDecodeFont(J
   return out;
 }
 
-JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontCoverage(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeFontCoverage(JNIEnv* env, jobject, jlong handle,
                                                                                jbyteArray data) {
   jsize length = env->GetArrayLength(data);
   std::vector<uint8_t> bytes(static_cast<size_t>(length));
@@ -2973,7 +3027,7 @@ JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontCoverage(
   return out;
 }
 
-JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontPalette(JNIEnv* env, jobject, jstring program,
+JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeFontPalette(JNIEnv* env, jobject, jstring program,
                                                                               jbyteArray table) {
   const char* chars = env->GetStringUTFChars(program, nullptr);
   std::string text(chars);
@@ -2990,19 +3044,19 @@ JNIEXPORT jintArray JNICALL Java_dev_sveltenative_NativeHost_nativeFontPalette(J
   return out;
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeInvalidateFonts(JNIEnv*, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeInvalidateFonts(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
   sn_core_invalidate_fonts(host->core);
   host->sync(true);
   host->enter([&] { host->callBridge("fontsChanged"); });
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFontStatus(JNIEnv*, jobject, jlong handle, jint index,
                                                                          jint status) {
   sn_core_set_font_status(from(handle)->core, static_cast<uint32_t>(index), static_cast<uint8_t>(status));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeBackground(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeBackground(JNIEnv* env, jobject, jlong handle, jint id,
                                                                         jstring url, jfloat width, jfloat height) {
   Host* host = from(handle);
   const char* chars = env->GetStringUTFChars(url, nullptr);
@@ -3013,7 +3067,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeBackground(JNIEnv*
   host->wake();
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* env, jobject, jlong handle, jstring url,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetImage(JNIEnv* env, jobject, jlong handle, jstring url,
                                                                       jint width, jint height, jbyteArray pixels) {
   Host* host = from(handle);
   const char* chars = env->GetStringUTFChars(url, nullptr);
@@ -3030,7 +3084,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImage(JNIEnv* e
   host->sync(true);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImageData(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetImageData(JNIEnv* env, jobject, jlong handle,
                                                                           jstring url, jbyteArray data) {
   Host* host = from(handle);
   const char* chars = env->GetStringUTFChars(url, nullptr);
@@ -3043,22 +3097,22 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSetImageData(JNIEn
   host->sync(true);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFontsChanged(JNIEnv*, jobject, jlong handle) {
   Host* host = from(handle);
   host->enter([&] { host->callBridge("fontsChanged"); });
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeHitTest(JNIEnv*, jobject, jlong handle, jfloat x,
                                                                       jfloat y) {
   return static_cast<jint>(sn_core_hit_test(from(handle)->core, x, y));
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeResizeBegin(JNIEnv*, jobject, jlong handle, jint surface,
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeResizeBegin(JNIEnv*, jobject, jlong handle, jint surface,
                                                                           jfloat x, jfloat y) {
   return static_cast<jint>(sn_core_resize_begin(from(handle)->core, static_cast<uint32_t>(surface), x, y));
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeResizeMove(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeResizeMove(JNIEnv* env, jobject, jlong handle,
                                                                                jfloat x, jfloat y) {
   float out[2] = {0, 0};
   if (!sn_core_resize_move(from(handle)->core, x, y, out)) return nullptr;
@@ -3067,11 +3121,11 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeResizeMove(
   return result;
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeTouchAction(JNIEnv*, jobject, jlong handle, jint id) {
   return static_cast<jint>(sn_core_touch_action(from(handle)->core, static_cast<uint32_t>(id)));
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSnap(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativeSnap(JNIEnv* env, jobject, jlong handle, jint id,
                                                                          jfloat x, jfloat y, jfloat dx, jfloat dy) {
   float out[2] = {0, 0};
   if (!sn_core_snap(from(handle)->core, static_cast<uint32_t>(id), x, y, dx, dy, out)) return nullptr;
@@ -3080,12 +3134,12 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_NativeHost_nativeSnap(JNIEnv
   return result;
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeHitTestSurface(JNIEnv*, jobject, jlong handle,
                                                                              jint surface, jfloat x, jfloat y) {
   return static_cast<jint>(sn_core_hit_test_surface(from(handle)->core, static_cast<uint32_t>(surface), x, y));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeSurface(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSurface(JNIEnv* env, jobject, jlong handle, jint id,
                                                                       jfloat width, jfloatArray insets) {
   float values[4] = {0, 0, 0, 0};
   if (insets != nullptr) env->GetFloatArrayRegion(insets, 0, 4, values);
@@ -3108,7 +3162,7 @@ static jbyteArray javaBytes(JNIEnv* env, const std::optional<std::vector<uint8_t
   return out;
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDeliverSpec(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDeliverSpec(JNIEnv* env, jobject, jlong handle,
                                                                           jboolean isStream, jdouble target, jint state,
                                                                           jint kind, jdouble number, jstring text,
                                                                           jstring message, jbyteArray data) {
@@ -3117,16 +3171,16 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDeliverSpec(JNIEnv
                               message == nullptr ? std::u16string() : nativeString(env, message), byteVector(env, data));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_WorkerNatives_nativeDeliver(JNIEnv* env, jobject, jlong link, jboolean isStream,
+JNIEXPORT void JNICALL Java_dev_nativium_WorkerNatives_nativeDeliver(JNIEnv* env, jobject, jlong link, jboolean isStream,
                                                                          jdouble target, jint state, jint kind,
                                                                          jdouble number, jbyteArray text,
                                                                          jbyteArray message, jbyteArray data) {
-  using Kind = sveltenative::NativeOutcome::Kind;
+  using Kind = nativium::NativeOutcome::Kind;
   auto utf8 = [env](jbyteArray bytes) {
     std::optional<std::vector<uint8_t>> found = byteVector(env, bytes);
     return found ? std::string(found->begin(), found->end()) : std::string();
   };
-  sveltenative::NativeOutcome outcome;
+  nativium::NativeOutcome outcome;
   outcome.number = number;
   if (state == 2) {
     outcome.kind = Kind::Error;
@@ -3138,42 +3192,42 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_WorkerNatives_nativeDeliver(JNIEnv*
     outcome.text = utf8(text);
     outcome.bytes = byteVector(env, data).value_or(std::vector<uint8_t>());
   }
-  auto& port = *reinterpret_cast<std::shared_ptr<sveltenative::WorkerPort>*>(link);
+  auto& port = *reinterpret_cast<std::shared_ptr<nativium::WorkerPort>*>(link);
   if (isStream == JNI_TRUE) port->stream(target, state, std::move(outcome));
   else port->settle(target, std::move(outcome));
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_WorkerNatives_nativeEmit(JNIEnv* env, jobject, jlong link, jint id,
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_WorkerNatives_nativeEmit(JNIEnv* env, jobject, jlong link, jint id,
                                                                             jbyteArray data) {
   std::optional<std::vector<uint8_t>> bytes = byteVector(env, data);
-  auto& port = *reinterpret_cast<std::shared_ptr<sveltenative::WorkerPort>*>(link);
+  auto& port = *reinterpret_cast<std::shared_ptr<nativium::WorkerPort>*>(link);
   return javaBytes(env, port->emit(static_cast<uint32_t>(id), 0, bytes ? bytes->data() : nullptr, bytes ? bytes->size() : 0));
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeInvokeSpec(JNIEnv* env, jobject, jlong handle,
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeInvokeSpec(JNIEnv* env, jobject, jlong handle,
                                                                                jdouble id, jbyteArray data) {
   return javaBytes(env, from(handle)->invokeNative(id, byteVector(env, data)));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeReleaseSpec(JNIEnv*, jobject, jlong handle, jdouble id) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReleaseSpec(JNIEnv*, jobject, jlong handle, jdouble id) {
   from(handle)->releaseNative(id);
 }
 
-JNIEXPORT jbyteArray JNICALL Java_dev_sveltenative_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jbyteArray JNICALL Java_dev_nativium_NativeHost_nativeEmitSpec(JNIEnv* env, jobject, jlong handle, jint id,
                                                                              jbyteArray data, jdouble object) {
   return javaBytes(env, from(handle)->emitNative(id, byteVector(env, data), object));
 }
 
-JNIEXPORT jstring JNICALL Java_dev_sveltenative_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jstring JNICALL Java_dev_nativium_NativeHost_nativeEvent(JNIEnv* env, jobject, jlong handle, jint id,
                                                                        jstring type, jstring detail) {
   return javaString(env, from(handle)->nativeEvent(id, nativeString(env, type), nativeString(env, detail)));
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePress(JNIEnv*, jobject, jlong handle, jint id) {
   sn_core_press(from(handle)->core, static_cast<uint32_t>(id));
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeDispatch(JNIEnv* env, jobject, jlong handle, jint id,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDispatch(JNIEnv* env, jobject, jlong handle, jint id,
                                                                            jstring type, jfloat x, jfloat y) {
   const char* chars = env->GetStringUTFChars(type, nullptr);
   std::string name = chars;
@@ -3181,11 +3235,11 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_NativeHost_nativeDispatch(JNIEn
   return from(handle)->dispatch(static_cast<uint32_t>(id), name, x, y);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeFireTimer(JNIEnv*, jobject, jlong handle, jint id) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFireTimer(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->fire(id);
 }
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {
   Host* host = from(handle);
   host->workers->terminateAll();
   sn_ports_detach(host->ports);
@@ -3206,7 +3260,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_NativeHost_nativeDestroy(JNIEnv* en
   delete host;
 }
 
-JNIEXPORT jobjectArray JNICALL Java_dev_sveltenative_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
+JNIEXPORT jobjectArray JNICALL Java_dev_nativium_BlobsKt_blobRead(JNIEnv* env, jclass, jstring url) {
   const char* chars = env->GetStringUTFChars(url, nullptr);
   std::string address(chars);
   env->ReleaseStringUTFChars(url, chars);
@@ -3226,7 +3280,7 @@ JNIEXPORT jobjectArray JNICALL Java_dev_sveltenative_BlobsKt_blobRead(JNIEnv* en
   return out;
 }
 
-JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_PaintKt_roundedDashes(JNIEnv* env, jclass, jboolean dotted,
+JNIEXPORT jfloatArray JNICALL Java_dev_nativium_PaintKt_roundedDashes(JNIEnv* env, jclass, jboolean dotted,
                                                                           jfloat thickness, jfloatArray rect,
                                                                           jfloatArray radii) {
   float frame[4];
@@ -3242,7 +3296,7 @@ JNIEXPORT jfloatArray JNICALL Java_dev_sveltenative_PaintKt_roundedDashes(JNIEnv
   return out;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_PaintKt_borderLine(JNIEnv* env, jclass, jboolean dotted, jfloatArray rect,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_PaintKt_borderLine(JNIEnv* env, jclass, jboolean dotted, jfloatArray rect,
                                                                     jboolean horizontal, jfloatArray out) {
   float sides[4];
   env->GetFloatArrayRegion(rect, 0, 4, sides);
@@ -3256,7 +3310,7 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_PaintKt_borderLine(JNIEnv* env,
   return JNI_TRUE;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_PaintKt_dashedSideClips(JNIEnv* env, jclass, jint side, jfloatArray widths,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_PaintKt_dashedSideClips(JNIEnv* env, jclass, jint side, jfloatArray widths,
                                                                          jintArray styles, jintArray colors) {
   float edges[4];
   jint codes[4];
@@ -3274,6 +3328,6 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_PaintKt_dashedSideClips(JNIEnv*
 }
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_dev_sveltenative_Vertical_upright(JNIEnv*, jclass, jint ch) {
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_nativium_Vertical_upright(JNIEnv*, jclass, jint ch) {
   return sn_char_upright(static_cast<uint32_t>(ch)) ? JNI_TRUE : JNI_FALSE;
 }
