@@ -272,6 +272,8 @@ export type Host = Backend & {
     ) => boolean,
   ) => void;
   setGlobalIndex?: (global: object, index: number, value?: unknown) => void;
+  createWindowProxy?: (global: object) => object;
+  setWindowProxyTarget?: (proxy: object, global: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;
