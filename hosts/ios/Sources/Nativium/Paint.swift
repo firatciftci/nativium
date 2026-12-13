@@ -246,6 +246,7 @@ struct TextPaint {
   var gaps: Array<(Int, CGFloat)>
   var strokeWidth: CGFloat
   var strokeColor: SnColor
+  var highlights: Array<(isText: Bool, x: CGFloat, width: CGFloat, color: SnColor)>
 
   init(_ paint: SnTextPaint) {
     lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
@@ -260,11 +261,14 @@ struct TextPaint {
     ).map { (Int($0), CGFloat($1)) }
     strokeWidth = CGFloat(paint.stroke_width)
     strokeColor = paint.stroke_color
+    highlights = UnsafeBufferPointer(start: paint.highlights, count: paint.highlight_count).map {
+      ($0.kind == 1, CGFloat($0.x), CGFloat($0.width), $0.color)
+    }
   }
 
   var isNarrow: Bool {
     lines.allSatisfy(\.color.isNarrow) && (mark.isEmpty || markColor.isNarrow)
-      && (strokeWidth == 0 || strokeColor.isNarrow)
+      && (strokeWidth == 0 || strokeColor.isNarrow) && highlights.allSatisfy(\.color.isNarrow)
   }
 
   func ink(around box: CGRect, baseline: CGFloat) -> CGRect {

@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: painting ::highlight() with the text
+
+- The core paints each `::highlight()` as part of the text fragment it covers, not on the selection overlay. `CSS.highlights` sends the core its ranges as text offsets after every flush that changes them: a registry change, a `Highlight` change, or a live `Range` that moves. The core marks the text nodes whose highlights changed as touched, so only those fragments repaint.
+- For each text fragment, the core returns the spans that go with the text paint. Every highlight that covers part of the fragment adds a background span, as tall as the fragment, in priority order and then registration order. The topmost highlight that has a `color` adds a text span. The hosts draw the backgrounds behind the glyphs and then draw the glyphs once, clipped outside the text spans in the base color and inside each text span in that span's color, the way Chromium paints a highlight's text once in the topmost color.
+- On sn-shared and on sn-android, a probe compares pixel samples and band edges of two overlapping highlights, with Chromium emulating a phone on one side and Chrome on the emulator on the other. The colors match at every sample, but the background bands differ by at most 2 px.
+- Prior art checked: Chromium's `HighlightPainter` and the CSS Pseudo-Elements Level 4 rules on painting highlight layers.
+
 ### 2026-12-13: hosts apply changes once per JS entry
 
 - A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.

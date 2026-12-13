@@ -1,9 +1,16 @@
 import type { SNNode } from "#renderer";
-import { SNShadowRoot } from "#renderer";
+import {
+  afterFlush,
+  nativeHost,
+  scheduleFlush,
+  slots,
+  SNShadowRoot,
+  SNText,
+} from "#renderer";
 import { idl, slotted } from "#web/idl";
 import type { TreeNode } from "./selection.ts";
 import { AbstractRange, boundsOf } from "./abstract-range.ts";
-import { Range } from "./selection.ts";
+import { Range, rangeHooks } from "./selection.ts";
 
 type HighlightType = "highlight" | "spelling-error" | "grammar-error";
 
@@ -61,6 +68,7 @@ export class Highlight {
 
   set priority(value: number) {
     highlights.slot(this).priority = toLong(value);
+    repaint();
   }
 
   get type(): HighlightType {
@@ -106,6 +114,7 @@ export class Highlight {
     const { ranges } = highlights.slot(this);
     required("add", "Highlight", 1, args);
     ranges.add(rangeOf(args[0], "Failed to execute 'add' on 'Highlight': "));
+    repaint();
     return this;
   }
 
@@ -113,11 +122,13 @@ export class Highlight {
     const isDeleted = highlights
       .slot(this)
       .ranges.delete(value as AbstractRange);
+    repaint();
     return isDeleted;
   }
 
   clear(): void {
     highlights.slot(this).ranges.clear();
+    repaint();
   }
 }
 
@@ -163,17 +174,24 @@ function isVisible(range: AbstractRange, roots: Array<object>): boolean {
   return !(root instanceof SNShadowRoot) || roots.includes(root);
 }
 
-function isAtPoint(range: AbstractRange, x: number, y: number): boolean {
+function liveOf(range: AbstractRange): Range | null {
+  if (range instanceof Range) return range;
   const { startContainer, startOffset, endContainer, endOffset } =
     boundsOf(range);
-  if (startContainer == null || endContainer == null) return false;
+  if (startContainer == null || endContainer == null) return null;
   const live = new Range();
   try {
     live.setStart(startContainer as TreeNode, startOffset);
     live.setEnd(endContainer as TreeNode, endOffset);
   } catch {
-    return false;
+    return null;
   }
+  return live;
+}
+
+function isAtPoint(range: AbstractRange, x: number, y: number): boolean {
+  const live = liveOf(range);
+  if (live == null) return false;
   for (const rect of live.getClientRects())
     if (x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom)
       return true;
@@ -228,6 +246,7 @@ export class HighlightRegistry {
     const { entries } = registries.slot(this);
     required("set", "HighlightRegistry", 2, args);
     entries.set(String(args[0]), highlightOf(args[1]));
+    repaint();
     return this;
   }
 
@@ -235,11 +254,13 @@ export class HighlightRegistry {
     const { entries } = registries.slot(this);
     required("delete", "HighlightRegistry", 1, args);
     const isDeleted = entries.delete(String(args[0]));
+    repaint();
     return isDeleted;
   }
 
   clear(): void {
     registries.slot(this).entries.clear();
+    repaint();
   }
 
   highlightsFromPoint(...args: Array<unknown>): Array<HighlightResult> {
@@ -268,6 +289,74 @@ export class HighlightRegistry {
 }
 
 export const highlightRegistry = new HighlightRegistry(REGISTRY);
+
+function* textsUnder(node: TreeNode): Generator<TreeNode & SNText> {
+  if (node instanceof SNText) {
+    yield node;
+    return;
+  }
+  for (const child of node.childNodes) yield* textsUnder(child);
+}
+
+function segmentsOf(
+  range: AbstractRange,
+  out: Array<[number, number, number]>,
+): void {
+  const live = liveOf(range);
+  if (live == null || live.collapsed) return;
+  for (const text of textsUnder(live.commonAncestorContainer)) {
+    if (!live.intersectsNode(text)) continue;
+    const start = Object.is(live.startContainer, text) ? live.startOffset : 0;
+    const end = Object.is(live.endContainer, text)
+      ? live.endOffset
+      : text.data.length;
+    if (end > start) out.push([slots(text).nodeId, start, end]);
+  }
+}
+
+function paintList(): string {
+  const ordered = [...registries.slot(highlightRegistry).entries].map(
+    ([name, highlight], order) => ({ name, highlight, order }),
+  );
+  ordered.sort(
+    (a, b) =>
+      highlights.slot(a.highlight).priority -
+        highlights.slot(b.highlight).priority || a.order - b.order,
+  );
+  const list: Array<[string, Array<[number, number, number]>]> = [];
+  for (const { name, highlight } of ordered) {
+    const segments: Array<[number, number, number]> = [];
+    for (const range of highlights.slot(highlight).ranges)
+      segmentsOf(range, segments);
+    if (segments.length > 0) list.push([name, segments]);
+  }
+  return JSON.stringify(list);
+}
+
+const paint = { list: "[]", isHooked: false };
+
+function isPainting(): boolean {
+  return highlightRegistry.size > 0 || paint.list !== "[]";
+}
+
+function update(): void {
+  if (!isPainting()) return;
+  const list = paintList();
+  if (list === paint.list) return;
+  paint.list = list;
+  nativeHost()?.text?.(`{"op":"highlights","list":${list}}`);
+}
+
+function repaint(): void {
+  if (!isPainting()) return;
+  if (!paint.isHooked) {
+    paint.isHooked = true;
+    afterFlush(update);
+  }
+  scheduleFlush();
+}
+
+rangeHooks.moved = repaint;
 
 idl(Highlight);
 idl(HighlightRegistry);
