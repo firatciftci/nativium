@@ -91,6 +91,7 @@ pub mod op {
     pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const SET_INTRINSIC_SIZE: u32 = 25;
     pub const ATTACH_FRAME: u32 = 26;
+    pub const SET_ARIA_ELEMENTS: u32 = 27;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -446,6 +447,8 @@ pub struct Core {
     font_due: Option<f64>,
     dirty: bool,
     timelines_moved: bool,
+    pins_scrolled: bool,
+    pub(crate) trees_built: std::cell::Cell<u32>,
     pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     pins_stale: bool,
     synced: Synced,
@@ -537,6 +540,8 @@ impl Core {
             font_due: None,
             dirty: true,
             timelines_moved: false,
+            pins_scrolled: false,
+            trees_built: std::cell::Cell::default(),
             pins: rustc_hash::FxHashMap::default(),
             pins_stale: true,
             synced: Synced::default(),
@@ -1370,6 +1375,7 @@ impl Core {
                 | op::SET_NATURAL_SIZE
                 | op::ADD_SCOPED_SHEET
                 | op::CREATE_ELEMENT_NS => 3,
+                op::SET_ARIA_ELEMENTS => 3,
                 op::SET_INTRINSIC_SIZE => 4,
                 _ => return Err(OpError::Unknown(code, at)),
             };
@@ -1385,6 +1391,7 @@ impl Core {
                 | op::SET_INTRINSIC_SIZE
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA
+                | op::SET_ARIA_ELEMENTS
                 | op::ASSIGN_SLOT
                     if self.tree.get(args[0]).is_none() =>
                 {
@@ -1683,6 +1690,32 @@ impl Core {
                         .collect();
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
+                    }
+                    self.a11y.relink();
+                    self.a11y.mark(&self.tree, args[0], true);
+                }
+                op::SET_ARIA_ELEMENTS => {
+                    let lists: Vec<(String, Vec<NodeId>)> = text(args[2])?
+                        .lines()
+                        .filter_map(|line| line.split_once('='))
+                        .map(|(name, ids)| {
+                            let targets = ids
+                                .split_ascii_whitespace()
+                                .filter_map(|id| id.parse().ok())
+                                .collect();
+                            (name.to_owned(), targets)
+                        })
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        let mut elements = element.aria_elements.take().unwrap_or_default();
+                        if args[1] == 0 {
+                            elements.explicit = lists;
+                        } else {
+                            elements.defaults = lists;
+                        }
+                        element.aria_elements = (!elements.explicit.is_empty()
+                            || !elements.defaults.is_empty())
+                        .then_some(elements);
                     }
                     self.a11y.relink();
                     self.a11y.mark(&self.tree, args[0], true);
@@ -2357,8 +2390,12 @@ impl Core {
             self.update_font_gates();
         }
         if !self.dirty {
+            if std::mem::take(&mut self.pins_scrolled) {
+                self.sync_pins();
+            }
             return;
         }
+        self.pins_scrolled = false;
         self.sync_timelines();
         let mut anchoring = None;
         for pass in 0..CONTAINER_PASSES {
@@ -2512,10 +2549,7 @@ impl Core {
         self.sync_filters();
         let painted = self.sync_masks();
         self.ids_changed = false;
-        let resplit = !self.split || std::mem::take(&mut self.restructure);
-        if resplit {
-            self.resplit();
-        }
+        let rebuilt = (!self.split || std::mem::take(&mut self.restructure)) && self.resplit();
         if self.changes.layout && self.changes.styles.len() > self.render.len() + 64 {
             self.changes.styles.clear();
         }
@@ -2527,7 +2561,7 @@ impl Core {
         self.tree.recycle();
         self.hits.get_mut().clear();
         self.trees.get_mut().clear();
-        if let Some(tree) = painted.filter(|_| !resplit) {
+        if let Some(tree) = painted.filter(|_| !rebuilt) {
             self.trees.get_mut().insert((0, self.render.len()), tree);
         }
         self.dirty = false;
@@ -2942,7 +2976,8 @@ impl Core {
         members
     }
 
-    fn resplit(&mut self) {
+    fn resplit(&mut self) -> bool {
+        let was_split = self.split;
         let previous = self.unsplit();
         if self
             .drawings
@@ -2952,7 +2987,7 @@ impl Core {
             if !previous.is_empty() {
                 self.changes.layout = true;
             }
-            return;
+            return was_split;
         }
         let mut members = rustc_hash::FxHashMap::default();
         let main = self.split_nodes(&self.render[..self.main_len], &mut members);
@@ -2970,6 +3005,7 @@ impl Core {
         self.members = members;
         self.split = true;
         self.rebuild_render(main);
+        true
     }
 
     fn split_nodes(
@@ -4597,15 +4633,15 @@ impl Core {
             self.anchors.remove(&id);
             self.scroll_markers.pinned.clear();
         }
-        let moves = changed
+        let restyles = changed
             && (self.animation.has_timelines()
-                || !self.pins.is_empty()
                 || !self.autos.is_empty()
                 || self.scroll_markers.hoisted > 0
                 || !self.scroll_markers.target_groups.is_empty());
-        if moves {
-            self.dirty = true;
-        }
+        let pins = changed && !self.pins.is_empty();
+        self.dirty |= restyles;
+        self.pins_scrolled |= pins;
+        let moves = restyles || pins;
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
         } else {
@@ -6250,13 +6286,13 @@ impl Core {
             return false;
         };
         let start = self.tree.originating(id);
-        !std::iter::successors(Some(start), |&current| self.tree.composed_parent(current))
+        !std::iter::successors(Some(start), |&current| self.tree.flat_parent(current))
             .any(|current| current == modal)
     }
 
     pub fn holds_modal(&self, id: NodeId) -> bool {
         self.top_modal().is_some_and(|modal| {
-            std::iter::successors(Some(modal), |&current| self.tree.composed_parent(current))
+            std::iter::successors(Some(modal), |&current| self.tree.flat_parent(current))
                 .any(|current| current == id)
         })
     }
@@ -6802,6 +6838,7 @@ impl Core {
     pub fn take_stats(&mut self) -> layout::Stats {
         let mut stats = self.layout.take_stats();
         stats.accessible += std::mem::take(&mut self.a11y.placed);
+        stats.painted += self.trees_built.take();
         stats
     }
 

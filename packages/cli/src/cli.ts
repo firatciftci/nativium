@@ -63,6 +63,11 @@ async function resolveTargets(
   return targets(on, on.length === 0 ? [] : await controller.devices(), stdout);
 }
 
+async function exit(code: number): Promise<never> {
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(code);
+}
+
 function print(text: string): void {
   process.stdout.write(`${text}\n`);
 }
@@ -385,7 +390,7 @@ async function main(): Promise<number> {
         driver: values.driver,
       });
       for (const output of outputs) print(output);
-      return 0;
+      return exit(0);
     }
     case "create": {
       const [directory] = rest;
