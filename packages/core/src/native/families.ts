@@ -5,6 +5,7 @@ export type Family = {
   globals: Array<string>;
   elements: Array<string>;
   contexts?: Array<string>;
+  members?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string; hasModules?: boolean };
@@ -74,7 +75,7 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "notifications",
-    globals: ["Notification", "PushManager"],
+    globals: ["Notification", "TimestampTrigger"],
     elements: [],
     purposes: [],
     native: {
@@ -82,6 +83,23 @@ export const FAMILIES: Array<Family> = [
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
       },
     },
+  },
+  {
+    name: "push",
+    globals: ["PushManager"],
+    members: ["pushManager"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: {
+        entitlements: { "aps-environment": "development" },
+        backgroundModes: ["remote-notification"],
+      },
+      android: {
+        manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
+      },
+    },
+    units: { android: "push" },
   },
   {
     name: "media",

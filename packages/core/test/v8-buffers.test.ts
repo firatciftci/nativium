@@ -1,7 +1,9 @@
+import { render } from "@nativium/svelte/headless";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { binding } from "#binding";
+import Counter from "./fixtures/Counter.svelte";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -18,6 +20,9 @@ interface ResizableArrayBuffer {
 const native = binding as {
   externalSharedArrayBuffer: (length: number) => SharedArrayBuffer;
   releasedSharedBlocks: () => number;
+  setDetachable: (buffer: ArrayBuffer, canDetach: boolean) => boolean;
+  isDetachable: (buffer: ArrayBuffer) => boolean;
+  detachBuffer: (buffer: ArrayBuffer) => boolean;
   ResizableArrayBuffer: new (
     length: number,
     maxLength: number,
@@ -107,4 +112,84 @@ it("grows a resizable ArrayBuffer in place while its views behave as V8's own", 
   expect(() => new native.ResizableArrayBuffer(9, 8)).toThrow(
     "Invalid array buffer length",
   );
+});
+
+function failure(run: () => unknown): string {
+  try {
+    run();
+    return "ok";
+  } catch (error) {
+    return error instanceof Error
+      ? `${error.constructor.name} ${error.name}: ${error.message}`
+      : String(error);
+  }
+}
+
+it("keeps JavaScript from detaching a buffer that only the host can detach, as V8 does for wasm memory", async () => {
+  const app = render(Counter);
+  try {
+    const fixed = new ArrayBuffer(8);
+    const resizable = new ArrayBuffer(8, { maxByteLength: 16 });
+    const plain = new ArrayBuffer(4);
+    for (const buffer of [fixed, resizable])
+      expect(native.setDetachable(buffer, false)).toBe(true);
+    expect([native.isDetachable(fixed), native.isDetachable(plain)]).toEqual([
+      false,
+      true,
+    ]);
+
+    const lengths: Array<string> = [];
+    const results = [fixed, resizable].flatMap((buffer) =>
+      (["transfer", "transferToFixedLength"] as const).map((name) =>
+        failure(() =>
+          Reflect.apply(Reflect.get(buffer, name) as () => unknown, buffer, [
+            {
+              valueOf: () => {
+                lengths.push(name);
+                return 0;
+              },
+            },
+          ]),
+        ),
+      ),
+    );
+    expect(lengths).toEqual([
+      "transfer",
+      "transferToFixedLength",
+      "transfer",
+      "transferToFixedLength",
+    ]);
+    expect(new Set(results)).toEqual(
+      new Set([
+        "TypeError TypeError: ArrayBuffer is not detachable and could not be cloned.",
+      ]),
+    );
+
+    const prefix = "Failed to execute 'structuredClone' on 'Window': ";
+    expect(
+      failure(() => structuredClone(1, { transfer: [fixed, fixed] })),
+    ).toBe(
+      `DOMException DataCloneError: ${prefix}ArrayBuffer at index 1 is a duplicate of an earlier ArrayBuffer.`,
+    );
+    expect(
+      failure(() => structuredClone(1, { transfer: [plain, fixed] })),
+    ).toBe(
+      `TypeError TypeError: ${prefix}ArrayBuffer at index 1 is not detachable and could not be transferred.`,
+    );
+    expect([plain.detached, fixed.detached]).toEqual([true, false]);
+    const channel = new MessageChannel();
+    expect(failure(() => channel.port1.postMessage(fixed, [fixed]))).toBe(
+      "TypeError TypeError: Failed to execute 'postMessage' on 'MessagePort': ArrayBuffer at index 0 is not detachable and could not be transferred.",
+    );
+    channel.port1.close();
+    expect(structuredClone(new Uint8Array(fixed)).byteLength).toBe(8);
+
+    expect(native.detachBuffer(fixed)).toBe(true);
+    expect([fixed.detached, fixed.byteLength]).toEqual([true, 0]);
+    expect(native.setDetachable(resizable, true)).toBe(true);
+    expect(resizable.transfer().byteLength).toBe(8);
+    expect(resizable.detached).toBe(true);
+  } finally {
+    await app.destroy();
+  }
 });

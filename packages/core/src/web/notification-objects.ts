@@ -23,6 +23,7 @@ export type NotificationRecord = {
   requireInteraction: boolean;
   silent: boolean | null;
   renotify: boolean;
+  showTrigger: number | null;
   data: Uint8Array<ArrayBuffer>;
   actions: Array<NotificationAction>;
 };
@@ -47,8 +48,33 @@ export function setNotificationBackend(backend: NotificationBackend): void {
   backends.current = backend;
 }
 
+const MAX_TRIGGER_DELAY = 367 * 24 * 60 * 60 * 1000;
+const TWO_64 = 2 ** 64;
+
+function unsignedLongLong(value: unknown): number {
+  const number = Math.trunc(Number(value));
+  if (!Number.isFinite(number)) return 0;
+  if (number < 0) return number + TWO_64;
+  return number >= TWO_64 ? number % TWO_64 : number;
+}
+
+const triggers = slotted<{ timestamp: number }>();
+
+export class TimestampTrigger {
+  constructor(...args: Array<unknown>) {
+    if (args.length === 0) throw missingArguments("TimestampTrigger", 1, 0);
+    triggers.slots.set(this, { timestamp: unsignedLongLong(args[0]) });
+  }
+
+  get timestamp(): number {
+    return triggers.slot(this).timestamp;
+  }
+}
+idl(TimestampTrigger);
+
 const notifications = slotted<{
   record: NotificationRecord;
+  trigger: TimestampTrigger | null;
   data: { value: unknown } | null;
   vibrate: ReadonlyArray<number>;
   actions: ReadonlyArray<Readonly<NotificationAction>>;
@@ -73,6 +99,7 @@ export class Notification extends EventTarget {
     const value = record as NotificationRecord;
     notifications.slots.set(this, {
       record: value,
+      trigger: null,
       data: null,
       vibrate: Object.freeze([...value.vibrate]),
       actions: Object.freeze(
@@ -127,6 +154,14 @@ export class Notification extends EventTarget {
 
   get renotify(): boolean {
     return notifications.slot(this).record.renotify;
+  }
+
+  get showTrigger(): TimestampTrigger | null {
+    const slot = notifications.slot(this);
+    const { showTrigger } = slot.record;
+    if (showTrigger == null) return null;
+    slot.trigger ??= new TimestampTrigger(showTrigger);
+    return slot.trigger;
   }
 
   get data(): unknown {
@@ -239,6 +274,12 @@ export function draftOf(args: Array<unknown>, base: string): NotificationDraft {
   const lang = options.lang === undefined ? "" : String(options.lang);
   const isRenotify = options.renotify === true;
   const isRequireInteraction = options.requireInteraction === true;
+  const trigger = options.showTrigger;
+  if (trigger !== undefined && !(trigger instanceof TimestampTrigger))
+    throw field(
+      "showTrigger",
+      "Failed to convert value to 'TimestampTrigger'.",
+    );
   const silent = options.silent == null ? null : Boolean(options.silent);
   const tag = options.tag === undefined ? "" : String(options.tag);
   const timestamp =
@@ -259,6 +300,7 @@ export function draftOf(args: Array<unknown>, base: string): NotificationDraft {
     requireInteraction: isRequireInteraction,
     silent,
     renotify: isRenotify,
+    showTrigger: trigger === undefined ? null : trigger.timestamp,
     data,
     actions: actions.slice(0, MAX_ACTIONS),
   };
@@ -279,6 +321,13 @@ export function checkDraft(
   if (draft.silent === true && draft.vibrate.length > 0)
     throw new TypeError(
       `${SHOW}Silent notifications must not specify vibration patterns.`,
+    );
+  if (
+    draft.showTrigger != null &&
+    draft.showTrigger > Date.now() + MAX_TRIGGER_DELAY
+  )
+    throw new TypeError(
+      `${SHOW}Notification trigger timestamp too far ahead in the future.`,
     );
   return serializeMessage(draft.data, [], SHOW, null, "storage").bytes;
 }

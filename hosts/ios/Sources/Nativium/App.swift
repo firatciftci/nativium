@@ -12,6 +12,23 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
   }
 
   open func application(
+    _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    PushRegistration.shared.registered(deviceToken)
+  }
+
+  open func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    PushRegistration.shared.failed(error)
+  }
+
+  open func application(
+    _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    PushRegistration.shared.received(userInfo, completion: completionHandler)
+  }
+
+  open func application(
     _ application: UIApplication,
     configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions

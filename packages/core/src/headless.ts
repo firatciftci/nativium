@@ -16,6 +16,7 @@ import type {
   HeadlessSurface,
 } from "./headless-natives.ts";
 import type { HeadlessNotifications } from "./headless-notifications.ts";
+import type { HeadlessPush } from "./headless-push.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
@@ -440,6 +441,7 @@ class Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly notifications: HeadlessNotifications;
+  readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
@@ -581,6 +583,7 @@ class Headless {
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
     this.notifications = web.notifications;
+    this.push = web.push;
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
     this.contacts = web.contacts;
@@ -1317,6 +1320,7 @@ export type {
   HeadlessNotifications,
 } from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type { HeadlessPush } from "./headless-push.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,

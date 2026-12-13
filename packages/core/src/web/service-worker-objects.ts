@@ -1,4 +1,5 @@
 import type { NotificationRecord } from "./notification-objects.ts";
+import type { PushBackend } from "./push-objects.ts";
 import { transferList } from "./clone.ts";
 import {
   dispatch,
@@ -16,7 +17,14 @@ import {
   noActiveWorker,
   Notification,
   notificationOf,
+  TimestampTrigger,
 } from "./notification-objects.ts";
+import {
+  createPushManager,
+  PushManager,
+  PushSubscription,
+  PushSubscriptionOptions,
+} from "./push-objects.ts";
 
 export type WorkerState =
   | "parsed"
@@ -56,7 +64,9 @@ export type ServiceBackend = {
   getNotifications: (
     scope: string,
     tag: string,
+    isTriggered: boolean,
   ) => Promise<Array<NotificationRecord>>;
+  push: PushBackend;
 };
 
 const INTERNAL = Symbol("service-worker");
@@ -153,6 +163,7 @@ const registrations = slotted<{
   realm: ServiceRealm;
   info: RegistrationInfo;
   preload: NavigationPreloadManager;
+  push: PushManager;
 }>();
 
 export class ServiceWorkerRegistration extends EventTarget {
@@ -166,6 +177,11 @@ export class ServiceWorkerRegistration extends EventTarget {
       realm,
       info,
       preload: new NavigationPreloadManager(INTERNAL, realm, info.scope),
+      push: createPushManager(
+        info.scope,
+        realm.backend.push,
+        () => registrations.slot(this).info.active != null,
+      ),
     });
   }
 
@@ -186,6 +202,10 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   get navigationPreload(): NavigationPreloadManager {
     return registrations.slot(this).preload;
+  }
+
+  get pushManager(): PushManager {
+    return registrations.slot(this).push;
   }
 
   get scope(): string {
@@ -229,11 +249,13 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   async getNotifications(filter: unknown = {}): Promise<Array<Notification>> {
     const { realm, info } = registrations.slot(this);
-    const tag: unknown =
-      filter == null ? undefined : Reflect.get(new Object(filter), "tag");
+    const source = filter == null ? {} : new Object(filter);
+    const isTriggered = Boolean(Reflect.get(source, "includeTriggered"));
+    const tag: unknown = Reflect.get(source, "tag");
     const records = await realm.backend.getNotifications(
       info.scope,
       tag === undefined ? "" : String(tag),
+      isTriggered,
     );
     return records.map((record) => notificationOf(record));
   }
@@ -319,5 +341,9 @@ export function serviceObjects(): Record<string, unknown> {
     ServiceWorkerRegistration,
     NavigationPreloadManager,
     Notification,
+    PushManager,
+    PushSubscription,
+    PushSubscriptionOptions,
+    TimestampTrigger,
   };
 }

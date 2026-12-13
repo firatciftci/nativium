@@ -42,6 +42,14 @@ import {
   showNotification,
   watchNotificationPermission,
 } from "./notifications.ts";
+import {
+  forgetPush,
+  isUnsubscribed,
+  listenToPush,
+  pushPermission,
+  pushSubscription,
+  subscribePush,
+} from "./push.ts";
 import { serviceObjects, ServiceRealm } from "./service-worker-objects.ts";
 
 type ScriptType = "classic" | "module";
@@ -383,6 +391,7 @@ function isControlling(version: Version): boolean {
 function forget(registration: Registration): void {
   registry.delete(registration.scope);
   forgetNotifications(registration.scope);
+  forgetPush(registration.scope);
   realm().forget(registration.scope);
   persist();
 }
@@ -458,11 +467,20 @@ const CALLS: Record<
     clientsOf(version, isUncontrolledIncluded === true, String(type)),
   showNotification: async (_version, scope, record) =>
     showNotification(String(scope), record as NotificationRecord),
-  getNotifications: async (_version, scope, tag) =>
-    listNotifications(String(scope), String(tag)),
+  getNotifications: async (_version, scope, tag, isTriggered) =>
+    listNotifications(String(scope), String(tag), isTriggered === true),
   closeNotification: (_version, id) => {
     closeNotification(String(id));
   },
+  pushSubscribe: async (_version, scope, options) =>
+    subscribePush(
+      String(scope),
+      options as Parameters<typeof subscribePush>[1],
+      false,
+    ),
+  pushSubscription: async (_version, scope) => pushSubscription(String(scope)),
+  pushUnsubscribe: async (_version, scope) => isUnsubscribed(String(scope)),
+  pushPermission: async () => pushPermission(),
   claim: (version) => {
     if (version.registration.active !== version)
       throw new DOMException(
@@ -768,7 +786,14 @@ function realm(): ServiceRealm {
       return preload(registration, change);
     },
     showNotification: async (scope, record) => showNotification(scope, record),
-    getNotifications: async (scope, tag) => listNotifications(scope, tag),
+    getNotifications: async (scope, tag, isTriggered) =>
+      listNotifications(scope, tag, isTriggered),
+    push: {
+      subscribe: async (scope, options) => subscribePush(scope, options, true),
+      getSubscription: pushSubscription,
+      unsubscribe: isUnsubscribed,
+      permissionState: async () => pushPermission(),
+    },
   });
   return realms.current;
 }
@@ -1042,6 +1067,11 @@ export function installServiceWorkers(): Record<string, unknown> {
       response.isClosed ? "notificationclose" : "notificationclick",
       { record, action: response.action },
     );
+  });
+  listenToPush(async (scope, data) => {
+    container();
+    const version = registry.get(scope)?.active;
+    if (version != null) await isFired(version, "push", { data });
   });
   watchNotificationPermission((permission) => {
     for (const version of versions.values())
