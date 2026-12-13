@@ -510,14 +510,13 @@ function peerEvent(
       const sdpMid = reader.string();
       const sdpMLineIndex = reader.number();
       const usernameFragment = reader.string();
-      const url = reader.string();
+      reader.string();
       updateDescriptions(slot, reader);
       const init = { candidate, sdpMid, sdpMLineIndex, usernameFragment };
       fire(
         peer,
         new RTCPeerConnectionIceEvent("icecandidate", {
           candidate: new RTCIceCandidate(init),
-          url: url === "" ? null : url,
         }),
       );
       return;
@@ -1442,10 +1441,7 @@ export class RTCIceCandidate {
 }
 idl(RTCIceCandidate);
 
-const iceEventSlots = new WeakMap<
-  object,
-  { candidate: RTCIceCandidate | null; url: string | null }
->();
+const iceEventSlots = new WeakMap<object, RTCIceCandidate | null>();
 
 export class RTCPeerConnectionIceEvent extends Event {
   constructor(type: unknown, init?: unknown) {
@@ -1459,22 +1455,12 @@ export class RTCPeerConnectionIceEvent extends Event {
         `${member("RTCPeerConnectionIceEventInit", "candidate", prefix)}Failed to convert value to 'RTCIceCandidate'.`,
       );
     super(String(type), dict);
-    iceEventSlots.set(this, {
-      candidate,
-      url: dict.url == null ? null : String(dict.url),
-    });
+    iceEventSlots.set(this, candidate);
   }
 
   get candidate(): RTCIceCandidate | null {
-    const found = iceEventSlots.get(this);
-    if (found == null) throw new TypeError("Illegal invocation");
-    return found.candidate;
-  }
-
-  get url(): string | null {
-    const found = iceEventSlots.get(this);
-    if (found == null) throw new TypeError("Illegal invocation");
-    return found.url;
+    if (!iceEventSlots.has(this)) throw new TypeError("Illegal invocation");
+    return iceEventSlots.get(this) ?? null;
   }
 }
 idl(RTCPeerConnectionIceEvent);

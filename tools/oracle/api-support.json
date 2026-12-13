@@ -4323,7 +4323,7 @@
     "member:RTCPeerConnectionIceErrorEvent.url": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:RTCPeerConnectionIceErrorEvent","group":"window"},
     "interface:RTCPeerConnectionIceEvent": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:RTCPeerConnectionIceEvent.candidate": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:RTCPeerConnectionIceEvent","group":"window"},
-    "member:RTCPeerConnectionIceEvent.url": {"chromium":false,"bcd":false,"core":true,"status":"extra","parent":"interface:RTCPeerConnectionIceEvent","group":"window"},
+    "member:RTCPeerConnectionIceEvent.url": {"chromium":false,"bcd":false,"core":false,"status":"unshipped","parent":"interface:RTCPeerConnectionIceEvent","group":"window"},
     "interface:RTCRtpReceiver": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},
     "interface:RTCRtpSFrameDecryptor": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","group":"window"},
     "interface:RTCRtpSFrameEncryptor": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","group":"window"},
