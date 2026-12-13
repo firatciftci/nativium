@@ -22,7 +22,12 @@ it("names a holder that has kept its budget for over 30 minutes while it waits",
     ["scripts/heavy.ts", "--mem=500", "true"],
     {
       cwd: root,
-      env: { ...process.env, HOME: home, SN_HEAVY_MEMORY: "1000" },
+      env: {
+        ...process.env,
+        HOME: home,
+        SN_HEAVY_LOCK: undefined,
+        SN_HEAVY_MEMORY: "1000",
+      },
       stdio: ["ignore", "ignore", "pipe"],
     },
   );
