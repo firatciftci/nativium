@@ -1127,7 +1127,9 @@ function corsFailure(
 }
 
 function failed(message: string | null = null): TypeError {
-  if (message != null) console.warn(message);
+  const log: unknown = Reflect.get(console, "error");
+  if (message != null && typeof log === "function")
+    Reflect.apply(log, console, [message]);
   return new TypeError("Failed to fetch");
 }
 

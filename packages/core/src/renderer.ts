@@ -416,6 +416,21 @@ export function setDialogHooks(hooks: DialogHooks): void {
   dialogs.hooks = hooks;
 }
 
+export type InPlaceLoad = { done: Promise<void> };
+
+export type LinkNavigation = {
+  source: SNElement;
+  formData: FormData | null;
+  isUser: boolean;
+  downloadRequest: string | null;
+  instead: ((leave: (href: string) => void) => InPlaceLoad | null) | null;
+};
+
+export const navigationHooks: {
+  navigate: ((href: string, navigation: LinkNavigation) => void) | null;
+  focusChanged: (() => void) | null;
+} = { navigate: null, focusChanged: null };
+
 export const capabilityHooks: {
   activate: ((element: SNElement, event: MouseEvent) => void) | null;
   attributeChanged:
@@ -7285,12 +7300,14 @@ export type FormPost = {
   body: BodyInit;
 };
 
-const formPosts: { didHandle: ((post: FormPost) => boolean) | null } = {
-  didHandle: null,
+const formPosts: { submit: ((post: FormPost) => InPlaceLoad | null) | null } = {
+  submit: null,
 };
 
-export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
-  formPosts.didHandle = didHandle;
+export function handleFormPosts(
+  submit: (post: FormPost) => InPlaceLoad | null,
+): void {
+  formPosts.submit = submit;
 }
 
 function isSubmitButton(element: SNElement): boolean {
@@ -7334,7 +7351,7 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   if (method === "get") {
     const url = new URL(action);
     url.search = params.toString();
-    navigateTo(url.href);
+    submitNavigation(submitter ?? form, url.href, null, null);
     return;
   }
   if (method !== "post") return;
@@ -7342,17 +7359,37 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const enctype =
     override == null ? builtin<string>(form, "enctype") : formEnctype(override);
   const body = (enctype === "multipart/form-data" ? data : params) as BodyInit;
-  if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
-    return;
-  void fetch(action, { method: "POST", body }).then((response) => {
-    navigateTo(response.url === "" ? action : response.url);
+  submitNavigation(submitter ?? form, action, data, (leave) => {
+    const handled = formPosts.submit?.({
+      form,
+      action: new URL(action),
+      enctype,
+      body,
+    });
+    if (handled != null) return handled;
+    void fetch(action, { method: "POST", body }).then((response) => {
+      leave(response.url === "" ? action : response.url);
+    });
+    return null;
   });
 }
 
-function navigateTo(url: string): void {
-  const location: unknown = Reflect.get(globalThis, "location");
-  if (location != null && typeof location === "object" && "assign" in location)
-    (location as { assign: (url: string) => void }).assign(url);
+function submitNavigation(
+  source: SNElement,
+  href: string,
+  formData: FormData | null,
+  instead: LinkNavigation["instead"],
+): void {
+  const isUser = userActivation.isActive;
+  setTimeout(() => {
+    navigationHooks.navigate?.(href, {
+      source,
+      formData,
+      isUser,
+      downloadRequest: null,
+      instead,
+    });
+  }, 0);
 }
 
 function downloadName(requested: string, response: Response, url: URL): string {
@@ -7390,7 +7427,7 @@ function download(anchor: SNElement, url: URL): void {
     .catch(() => {});
 }
 
-function followLink(anchor: SNElement): void {
+function followLink(anchor: SNElement, isUser: boolean): void {
   const href =
     anchor.namespaceURI === SVG_NAMESPACE
       ? (urlPart(anchor)?.href ?? "")
@@ -7404,20 +7441,34 @@ function followLink(anchor: SNElement): void {
   }
   const target = slots(anchor).attributes.get("target") ?? "";
   const here = new URL(document.URL);
-  if (
+  const isDownload =
     anchor.hasAttribute("download") &&
     (url.protocol === "blob:" ||
       url.protocol === "data:" ||
-      url.origin === here.origin)
-  ) {
-    download(anchor, url);
-    return;
-  }
-  if (url.origin !== here.origin || (target !== "" && target !== "_self")) {
+      url.origin === here.origin);
+  if (!isDownload && target !== "" && target !== "_self") {
     nativeHost()?.openURL?.(url.href);
     return;
   }
-  navigateTo(url.href);
+  navigationHooks.navigate?.(url.href, {
+    source: anchor,
+    formData: null,
+    isUser,
+    downloadRequest: isDownload
+      ? (slots(anchor).attributes.get("download") ?? "")
+      : null,
+    instead: isDownload
+      ? () => {
+          download(anchor, url);
+          return null;
+        }
+      : url.origin === here.origin
+        ? null
+        : () => {
+            nativeHost()?.openURL?.(url.href);
+            return null;
+          },
+  });
 }
 
 export function* nodesInOrder(root: SNParent): Generator<SNNode> {
@@ -8362,6 +8413,10 @@ function commitChange(element: SNElement): void {
   fireChange(element);
 }
 
+export function blurFocus(): void {
+  focusElement(null, false);
+}
+
 export function focusTo(element: SNElement): void {
   focusElement(element, false, false, slots(element).tag === "dialog");
 }
@@ -8458,6 +8513,7 @@ function focusElement(
 ): void {
   if (next != null && !isForced && !canKeepFocus(next)) return;
   if (next === focus.element) return;
+  navigationHooks.focusChanged?.();
   const previous = focus.element;
   const host = nativeHost();
   if (previous != null) {
@@ -8669,7 +8725,7 @@ function activateAfterClick(
   event: MouseEvent,
 ): void {
   if (slots(activator).tag === "a") {
-    followLink(activator);
+    followLink(activator, event.isTrusted);
     return;
   }
   if (slots(activator).tag === "summary") {

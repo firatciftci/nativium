@@ -689,12 +689,42 @@ pub struct Stats {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EdgePaint {
+pub struct EdgeShape {
     pub kind: u8,
     pub rect: [f32; 4],
     pub width: f32,
     pub intervals: [f32; 2],
     pub color: Rgba,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgePaint {
+    pub rect: [f32; 4],
+    pub inline: bool,
+    pub style: crate::style::BorderStyle,
+    pub color: Rgba,
+}
+
+impl EdgePaint {
+    pub fn shapes(&self, [dx, dy]: [f32; 2], out: &mut Vec<EdgeShape>) {
+        let snap = crate::device::snap;
+        let [x0, y0, x1, y1] = self.rect;
+        let rect = [snap(x0 + dx), snap(y0 + dy), snap(x1 + dx), snap(y1 + dy)];
+        if rect[2] > rect[0] && rect[3] > rect[1] {
+            table::side_paints(out, rect, self.inline, self.style, self.color);
+        }
+    }
+}
+
+pub fn snap_rect([x, y, width, height]: [f32; 4], [dx, dy]: [f32; 2]) -> [f32; 4] {
+    let snap = crate::device::snap;
+    let [left, top] = [snap(x + dx), snap(y + dy)];
+    [
+        left,
+        top,
+        snap(x + dx + width) - left,
+        snap(y + dy + height) - top,
+    ]
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -703,6 +733,33 @@ pub struct TablePaint {
     pub edges: Vec<EdgePaint>,
     pub holes: Vec<[f32; 4]>,
     pub clips: Vec<[f32; 4]>,
+}
+
+impl TablePaint {
+    fn slice(&self, dy: f32, height: f32) -> Self {
+        let moved = |[x, y, width, h]: [f32; 4]| [x, y + dy, width, h];
+        Self {
+            area: self.area.and_then(|[x, y, width, h]| {
+                let top = (y + dy).max(0.0);
+                let bottom = (y + dy + h).min(height);
+                (bottom > top).then_some([x, top, width, bottom - top])
+            }),
+            edges: self
+                .edges
+                .iter()
+                .filter_map(|edge| {
+                    let [x0, y0, x1, y1] = edge.rect;
+                    let (top, bottom) = ((y0 + dy).max(0.0), (y1 + dy).min(height));
+                    (bottom > top).then_some(EdgePaint {
+                        rect: [x0, top, x1, bottom],
+                        ..*edge
+                    })
+                })
+                .collect(),
+            holes: self.holes.iter().copied().map(moved).collect(),
+            clips: self.clips.iter().copied().map(moved).collect(),
+        }
+    }
 }
 
 type ShapePicture = (Option<Rc<crate::mask::Picture>>, Vec<NodeId>);
@@ -742,6 +799,7 @@ pub struct LayoutState {
     icb: [f32; 2],
     cuts: HashMap<NodeId, u8>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
+    fragment_tables: HashMap<NodeId, TablePaint>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
     pub letters: HashMap<NodeId, u32>,
 }
@@ -920,7 +978,9 @@ impl LayoutState {
         if self.tables.is_empty() {
             return None;
         }
-        self.tables.get(&id)
+        self.fragment_tables
+            .get(&id)
+            .or_else(|| self.tables.get(&id))
     }
 
     pub fn has_collapsed(&self) -> bool {
@@ -4390,11 +4450,13 @@ impl<'a> Layout<'a> {
         let viewport_content = self.viewport_content(root, [width, height]);
         let mut out = Vec::new();
         let mut tags: Vec<(u64, u8, Vec<[f32; 4]>)> = Vec::new();
+        let mut sliced: Vec<(NodeId, u32, f32, f32)> = Vec::new();
         let is_main = top == HTML;
         if is_main {
             self.state.hoisted.clear();
             self.state.cuts.clear();
             self.state.fragment_lines.clear();
+            self.state.fragment_tables.clear();
         }
         if is_main {
             self.state.epoch = self.state.epoch.wrapping_add(1).max(1);
@@ -4449,7 +4511,16 @@ impl<'a> Layout<'a> {
                                 content.pieces(columns, x, y, used.size.height, clone, true)
                             })
                         };
+                        let is_table = self.state.tables.contains_key(&element);
                         for (index, (piece, span)) in pieces.iter().zip(&spans).enumerate() {
+                            if is_table {
+                                sliced.push((
+                                    element,
+                                    index as u32,
+                                    flow - span.from + span.y - piece.y,
+                                    piece.height,
+                                ));
+                            }
                             let mut fragment = base.clone();
                             fragment.frame.x = piece.x;
                             fragment.frame.y = piece.y;
@@ -4700,6 +4771,19 @@ impl<'a> Layout<'a> {
                 if node.paint == Paint::Box && (cut != 0 || !lines.is_empty()) {
                     self.state.fragment_lines.insert(node.id, lines);
                 }
+            }
+        }
+        for (element, ordinal, dy, height) in sliced {
+            let id = if ordinal == 0 {
+                Some(element)
+            } else {
+                synthetic.get(&(element, ordinal)).copied()
+            };
+            if let Some(id) = id
+                && let Some(table) = self.state.tables.get(&element)
+            {
+                let slice = table.slice(dy, height);
+                self.state.fragment_tables.insert(id, slice);
             }
         }
         self.state.synthetic.insert(top, synthetic);

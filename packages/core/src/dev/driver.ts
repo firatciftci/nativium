@@ -4,7 +4,7 @@ import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
-import { hasHistoryEntry } from "#dom/window";
+import { hasHistoryEntry } from "#dom/navigation";
 import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
@@ -140,6 +140,12 @@ function find(selector: string): SNElement {
   for (const host of elements(html)) {
     const found = host.shadowRoot?.querySelector(selector);
     if (found != null) return found;
+  }
+  for (const candidate of elements(body)) {
+    if (textOf(candidate) === selector)
+      throw new Error(
+        `no element matches ${selector}, but an element has that exact text: select it with text=${selector}`,
+      );
   }
   throw new Error(`no element matches ${selector}`);
 }

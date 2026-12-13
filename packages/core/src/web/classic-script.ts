@@ -7,7 +7,6 @@ import type { SyntaxFailure } from "./syntax-error.ts";
 import { installToString, looksNative } from "./idl.ts";
 import { REALM_HANDOFF, REALM_PATH } from "./runtime-path.ts";
 import { installStackFrames } from "./stack.ts";
-import { detachedBuffers } from "./transfer.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
 
@@ -255,7 +254,7 @@ export function installRealmRuntime(scope: object): void {
     Symbol.for("@formatjs/intlHostDefaultLocale"),
   );
   Object.defineProperty(scope, REALM_HANDOFF, {
-    value: { intl: typeof installed === "string", detached: detachedBuffers },
+    value: { intl: typeof installed === "string" },
     configurable: true,
   });
   const location = Reflect.get(globalThis, "location") as Location | undefined;
