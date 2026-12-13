@@ -650,6 +650,7 @@ pub struct SnCore {
     clip_paths: Vec<SnSvgPath>,
     clip_levels: Vec<usize>,
     frames: Frames,
+    screen_frames: Option<Frames>,
     value: String,
     ids: Vec<u32>,
     floats: Vec<f32>,
@@ -1310,6 +1311,7 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         clip_paths: Vec::new(),
         clip_levels: Vec::new(),
         frames: Frames::default(),
+        screen_frames: None,
         value: String::new(),
         ids: Vec::new(),
         floats: Vec::new(),
@@ -3978,4 +3980,83 @@ pub unsafe extern "C" fn sn_codec_error(codec: *const SnCodec) -> SnStr {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_codec_free(codec: *mut SnCodec) {
     drop(unsafe { Box::from_raw(codec) });
+}
+
+/// # Safety
+/// `core` must be live. Lays the document out for print on paper of `width` by `height` with
+/// `margins` (top, right, bottom, left), until `sn_core_end_print`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_begin_print(
+    core: *mut SnCore,
+    width: f32,
+    height: f32,
+    margins: *const f32,
+) {
+    let core = unsafe { &mut *core };
+    let margins = unsafe { std::slice::from_raw_parts(margins, 4) };
+    core.core.begin_print(crate::page::Paper {
+        size: [width, height],
+        margins: [margins[0], margins[1], margins[2], margins[3]],
+    });
+}
+
+/// # Safety
+/// `core` must be live and printing. The whole print tree, as if to an empty renderer, for a
+/// host that draws the pages apart from its screen views. Until `sn_core_end_print`,
+/// `sn_core_pieces` answers for this tree. Valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_print_changes(core: *mut SnCore) -> SnChanges {
+    let SnCore {
+        core,
+        frames,
+        screen_frames,
+        ..
+    } = unsafe { &mut *core };
+    if screen_frames.is_none() {
+        *screen_frames = Some(std::mem::take(frames));
+    }
+    frames.collect(core);
+    SnChanges {
+        nodes: frames.nodes.as_ptr(),
+        count: frames.nodes.len(),
+        removed: frames.removed.as_ptr(),
+        removed_count: frames.removed.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. Seven floats per page: its top in the stacked print layout, its width
+/// and height, and its top, right, bottom, and left margins. Valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_page_geometry(core: *mut SnCore) -> SnFloats {
+    let core = unsafe { &mut *core };
+    core.floats = core.core.page_geometry().into_iter().flatten().collect();
+    SnFloats {
+        ptr: core.floats.as_ptr(),
+        len: core.floats.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The nodes that repeat on every page. Valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_page_repeats(core: *mut SnCore) -> SnIds {
+    let core = unsafe { &mut *core };
+    core.ids = core.core.page_repeats();
+    SnIds {
+        ptr: core.ids.as_ptr(),
+        len: core.ids.len(),
+        valid: true,
+    }
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_end_print(core: *mut SnCore) {
+    let core = unsafe { &mut *core };
+    if let Some(frames) = core.screen_frames.take() {
+        core.frames = frames;
+    }
+    core.core.end_print();
 }

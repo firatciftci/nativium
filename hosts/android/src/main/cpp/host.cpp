@@ -1037,6 +1037,8 @@ struct Host {
   jmethodID loadFont;
   jmethodID overlay;
   jmethodID reader;
+  jmethodID printPaper;
+  jmethodID printPages;
   jmethodID dateFormats;
   jmethodID intlData;
   std::unique_ptr<NativeLink> link;
@@ -1064,6 +1066,7 @@ struct Host {
   std::unordered_map<uint32_t, std::pair<float, float>> scrolls;
   int depth = 0;
   int taskDepth = 0;
+  bool printing = false;
   float viewportWidth = 0;
   float viewportHeight = 0;
   bool hasEnv = false;
@@ -1391,7 +1394,7 @@ struct Host {
     for (uint32_t id : roots) {
       Node& root = model[id];
       if (id == 0) {
-        visit(root, 0, 0, enter, keep);
+        visit(root, 0, 0, printing ? everywhere : enter, printing ? everywhere : keep);
       } else if (shown.count(id) > 0) {
         visit(root, 0, 0, everywhere, everywhere);
       } else if (root.realized) {
@@ -1809,7 +1812,8 @@ struct Host {
     jsi::Object global = rt.global();
     static const std::unordered_set<std::string> rendered = {
         "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeCall", "nativeModule",
-        "nativeObserve", "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload"};
+        "nativeObserve", "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload",
+        "beginPrint"};
     auto settled = [this](const char* name, jsi::HostFunctionType body) -> jsi::HostFunctionType {
       if (!rendered.contains(name)) return body;
       return [this, body = std::move(body)](jsi::Runtime& rt, const jsi::Value& self, const jsi::Value* args, size_t count) {
@@ -1990,6 +1994,41 @@ struct Host {
       jsi::Array out(rt, ids.len);
       for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
       return jsi::Value(rt, out);
+    }));
+    bridge.setProperty(rt, "beginPrint", hostFunction("beginPrint", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      JNIEnv* e = env();
+      auto paper = static_cast<jfloatArray>(e->CallObjectMethod(owner, printPaper));
+      check(rt, e);
+      float size[2] = {816, 1056};
+      if (paper != nullptr) {
+        e->GetFloatArrayRegion(paper, 0, 2, size);
+        e->DeleteLocalRef(paper);
+      }
+      const float margin = 96 / 2.54f;
+      const float margins[4] = {margin, margin, margin, margin};
+      sn_core_begin_print(core, size[0], size[1], margins);
+      return jsi::Value::undefined();
+    }));
+    bridge.setProperty(rt, "endPrint", hostFunction("endPrint", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+      printing = true;
+      pending = true;
+      flush();
+      SnFloats geometry = sn_core_page_geometry(core);
+      JNIEnv* e = env();
+      jfloatArray pages = e->NewFloatArray(static_cast<jsize>(geometry.len));
+      e->SetFloatArrayRegion(pages, 0, static_cast<jsize>(geometry.len), geometry.ptr);
+      SnIds ids = sn_core_page_repeats(core);
+      jintArray repeats = e->NewIntArray(static_cast<jsize>(ids.len));
+      e->SetIntArrayRegion(repeats, 0, static_cast<jsize>(ids.len), reinterpret_cast<const jint*>(ids.ptr));
+      e->CallVoidMethod(owner, printPages, pages, repeats);
+      e->DeleteLocalRef(pages);
+      e->DeleteLocalRef(repeats);
+      printing = false;
+      sn_core_end_print(core);
+      pending = true;
+      flush();
+      check(rt, e);
+      return jsi::Value::undefined();
     }));
     bridge.setProperty(rt, "reader", hostFunction("reader", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       JNIEnv* e = env();
@@ -2648,6 +2687,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->overlay = env->GetMethodID(type, "overlay",
                                    "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->reader = env->GetMethodID(type, "reader", "()Ljava/lang/String;");
+  host->printPaper = env->GetMethodID(type, "printPaper", "()[F");
+  host->printPages = env->GetMethodID(type, "printPages", "([F[I)V");
   host->dateFormats = env->GetMethodID(type, "dateFormats", "()Ljava/lang/String;");
   host->intlData = env->GetMethodID(type, "intlData",
                                     "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");

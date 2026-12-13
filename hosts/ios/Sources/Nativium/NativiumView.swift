@@ -1017,6 +1017,69 @@ private let measure: SnMeasure = { context, text, font in
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
+  public func engineBeginPrint() {
+    let paper = printPaper()
+    var margins = Array(repeating: Float(96 / 2.54), count: 4)
+    sn_core_begin_print(core, Float(paper.width), Float(paper.height), &margins)
+  }
+
+  public func engineEndPrint() {
+    let pdf = printedPages()
+    sn_core_end_print(core)
+    scheduleRender()
+    guard let pdf else { return }
+    DispatchQueue.main.async {
+      let controller = UIPrintInteractionController.shared
+      controller.printingItem = pdf
+      controller.present(animated: true)
+    }
+  }
+
+  private func printedPages() -> Data? {
+    let geometry = sn_core_page_geometry(core)
+    let values = UnsafeBufferPointer(start: geometry.ptr, count: geometry.len).map { CGFloat($0) }
+    let pages = stride(from: 0, to: values.count - 6, by: 7).map { Array(values[$0 ..< $0 + 7]) }
+    guard let first = pages.first, let last = pages.last else { return nil }
+    let repeats = sn_core_page_repeats(core)
+    let repeated = Array(UnsafeBufferPointer(start: repeats.ptr, count: repeats.len))
+    let sheet = Scroller(nodeID: 0)
+    sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
+    let printer = Renderer(owner: self, root: sheet, text: textEngine)
+    _ = printer.apply(sn_core_print_changes(core))
+    sheet.layoutIfNeeded()
+    let points = 72.0 / 96.0
+    let bounds = CGRect(x: 0, y: 0, width: first[1] * points, height: first[2] * points)
+    return UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+      for page in pages {
+        context.beginPage(withBounds: CGRect(x: 0, y: 0, width: page[1] * points, height: page[2] * points), pageInfo: [:])
+        let canvas = context.cgContext
+        canvas.scaleBy(x: points, y: points)
+        canvas.clip(to: CGRect(x: 0, y: 0, width: page[1], height: page[2]))
+        canvas.saveGState()
+        canvas.translateBy(x: 0, y: -page[0])
+        sheet.layer.render(in: canvas)
+        canvas.restoreGState()
+        guard page[0] > first[0] else { continue }
+        for id in repeated {
+          guard let view = printer.view(id) else { continue }
+          let frame = view.convert(view.bounds, to: sheet)
+          canvas.saveGState()
+          canvas.translateBy(x: frame.minX, y: frame.minY - first[0])
+          view.layer.render(in: canvas)
+          canvas.restoreGState()
+        }
+      }
+    }
+  }
+
+  private func printPaper() -> CGSize {
+    let letter: Set<String> = ["US", "CA", "MX", "PH", "CL", "CO", "VE", "PR"]
+    if let region = Locale.current.region?.identifier, letter.contains(region) {
+      return CGSize(width: 816, height: 1056)
+    }
+    return CGSize(width: 210 / 25.4 * 96, height: 297 / 25.4 * 96)
+  }
+
   public func engineScreenshot() -> String {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
     format.preferredRange = .standard

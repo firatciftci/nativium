@@ -262,6 +262,13 @@ public class NativiumView @JvmOverloads public constructor(
     return body
   }
 
+  internal fun printPages(geometry: FloatArray, repeats: IntArray) {
+    val repeated = ArrayList<View>()
+    for (id in repeats) views[id]?.let(repeated::add)
+    val pdf = printPdf(viewport.content, density, geometry, repeated)
+    post { showPrintDialog(context, "Document", pdf) }
+  }
+
   internal fun screenshot(done: (String) -> Unit) {
     val window = (context as? Activity)?.window
     if (window == null || !isAttachedToWindow) {
