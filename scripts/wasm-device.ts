@@ -91,9 +91,15 @@ async function startServer(app: string): Promise<ChildProcess> {
   return child;
 }
 
-async function connect(app: string, isIsolated: boolean): Promise<void> {
+async function connect(
+  app: string,
+  isIsolated: boolean,
+  server: ChildProcess,
+): Promise<void> {
   let last = "";
   for (let attempt = 0; attempt < 90; attempt++) {
+    if (server.exitCode != null)
+      throw new Error(`the dev server exited with ${server.exitCode}`);
     try {
       last = String(drive(app, "[typeof WebAssembly, crossOriginIsolated]"));
       if (last === `object,${isIsolated}`) return;
@@ -132,7 +138,7 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
   await page.goto("http://localhost/");
   const server = await startServer(app);
   try {
-    await connect(app, isIsolated);
+    await connect(app, isIsolated, server);
     for (const [name, { run, isolation }] of Object.entries(SCENARIOS)) {
       if (!isolation.includes(isIsolated)) continue;
       const label = isIsolated ? `${name} (isolated)` : name;
@@ -154,8 +160,10 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
       say(`  actual   ${JSON.stringify(actual)}`);
     }
   } finally {
-    server.kill("SIGINT");
-    await new Promise((resolve) => server.once("exit", resolve));
+    if (server.exitCode == null) {
+      server.kill("SIGINT");
+      await new Promise((resolve) => server.once("exit", resolve));
+    }
     await page.close();
   }
   return failures;

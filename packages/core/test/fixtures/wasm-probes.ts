@@ -179,6 +179,18 @@ export const SCENARIOS: Record<string, Entry> = {
           (section) => [...new Uint8Array(section)],
         ),
         missing: WebAssembly.Module.customSections(module, "none").length,
+        replacement: ["a\u{FFFD}b", "a\u{DC01}b", "a\u{1F600}b"].map(
+          (name) =>
+            WebAssembly.Module.customSections(
+              new WebAssembly.Module(
+                new Uint8Array([
+                  0, 97, 115, 109, 1, 0, 0, 0, 0, 8, 5, 97, 239, 191, 189, 98,
+                  1, 2,
+                ]),
+              ),
+              name,
+            ).length,
+        ),
         kinds: WebAssembly.Module.imports(module),
       };
     },
