@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: scroll markers, scroll buttons, and marker groups
+
+- `::scroll-marker`, `::scroll-button()`, `::scroll-marker-group`, and `scroll-target-group` follow Chromium 159. The core lays out each group and its buttons next to the scroll container and picks the current marker with Blink's algorithm. It handles pointer, Tab, Enter, Space, and arrow keys in both the links and the tabs modes.
+- In links mode, when a marker is activated, focus is cleared and the marker's originating element becomes the starting point for sequential focus navigation, as in Blink's `ActivateScrollMarker`. A tap on content that can't take focus sets the starting point to the tapped element, as Blink's `MouseEventManager` does. The next Tab goes to the first focusable element after the starting point or inside it. Shift+Tab goes to the last one before it.
+- When a focus scroll reaches a scroller that has markers, the marker of the focused element (or the nearest marker before it in tree order) is pinned as the current one, as Blink's `FindScrollMarkerForTargetedScroll` does, even if the scroller doesn't move. A scroll into view pins a marker the same way, but only when it moves the scroller.
+- Chromium hit-tests the line box of a marker group across the whole width of the group, even though the group's `contain: size` gives it a height of zero. Other blocks hit only the extent of their line content once a point is outside the block's border box. The core now does the same for both.
+- Inline content that spills out of a block is painted above the backgrounds of later blocks. Inline content in a later clipping block is painted above that spilled content, because Blink paints all foregrounds in tree order. The core lifts that clipped inline content to the flow root, and keeps it in the clip chain of the block so that it still clips and scrolls with it. The `ScrollLayers` fixture and device-paint probe 14 cover this, along with probe 13, which covers a carousel.
+- `::column` and `::column::scroll-marker` only parse, so the inventory lists `::column` as a gap.
+
 ### 2026-12-13: hosts apply changes once per JS entry
 
 - A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.

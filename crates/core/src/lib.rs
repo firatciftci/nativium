@@ -786,6 +786,18 @@ impl Core {
                 results.push(serde_json::Value::Null);
                 continue;
             }
+            if op.get("op").and_then(serde_json::Value::as_str) == Some("scrollPinWithin") {
+                let id = |key: &str| {
+                    op.get(key)
+                        .and_then(serde_json::Value::as_u64)
+                        .and_then(|id| NodeId::try_from(id).ok())
+                };
+                if let (Some(scroller), Some(target)) = (id("scroller"), id("target")) {
+                    self.pin_within(scroller, target);
+                }
+                results.push(serde_json::Value::Null);
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("scrollPin") {
                 if let Some(node) = op
                     .get("node")
@@ -5292,6 +5304,25 @@ impl Core {
         )
     }
 
+    fn hit_lines(&self, node: &RenderNode) -> impl Iterator<Item = [f32; 4]> + '_ {
+        let group = tree::is_pseudo(node.id)
+            && self
+                .tree
+                .element(node.id)
+                .is_some_and(|element| element.tag == tree::Pseudo::ScrollMarkerGroup.tag());
+        let width = node.frame.width;
+        self.layout
+            .line_boxes(node.id)
+            .iter()
+            .map(move |&[x, y, w, h]| {
+                if group {
+                    [x.min(0.0), y, (x + w).max(width), y + h]
+                } else {
+                    [x, y, x + w, y + h]
+                }
+            })
+    }
+
     fn parent_index(&self, index: usize) -> Option<usize> {
         self.render[index]
             .parent
@@ -5581,11 +5612,7 @@ impl Core {
                 f32::NEG_INFINITY,
                 f32::NEG_INFINITY,
             ];
-            let boxes = self
-                .layout
-                .line_boxes(node.id)
-                .iter()
-                .map(|&[x, y, w, h]| [x, y, x + w, y + h]);
+            let boxes = self.hit_lines(node);
             for [left, top, right, bottom] in
                 std::iter::once([0.0, 0.0, node.frame.width, node.frame.height]).chain(boxes)
             {
@@ -5716,11 +5743,7 @@ impl Core {
         let inside = inside
             || !clipped
                 && (node.id == node.style_of || cut != 0)
-                && self
-                    .layout
-                    .line_boxes(node.id)
-                    .iter()
-                    .any(|&[x, y, w, h]| Self::overlaps(probe, [x, y, x + w, y + h]));
+                && self.hit_lines(node).any(|line| Self::overlaps(probe, line));
         if let Some(Member {
             role: Role::Run { pieces, .. },
             svg,

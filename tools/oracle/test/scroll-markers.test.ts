@@ -15,6 +15,7 @@ afterAll(async () => {
 type Step =
   | { button: "left" | "right"; row?: number }
   | { marker: number; row?: number }
+  | { tap: number; row?: number }
   | { left: number; row?: number }
   | { key: string; shift?: boolean; row?: number };
 
@@ -24,6 +25,7 @@ type Snapshot = {
   buttons: Array<Array<string>>;
   focused: Array<Array<boolean>>;
   active: number;
+  label: string | null;
 };
 
 function snapshot(scrollers: Array<Element>): Snapshot {
@@ -48,6 +50,8 @@ function snapshot(scrollers: Array<Element>): Snapshot {
       ].map((value) => value === "rgb(1, 2, 3)"),
     ),
     active: scrollers.indexOf(document.activeElement!),
+    label:
+      (document.activeElement as HTMLElement | null)?.dataset.label ?? null,
   };
 }
 
@@ -55,6 +59,7 @@ function point(row: { x: number; y: number }, action: Step): [number, number] {
   if ("button" in action)
     return [row.x + (action.button === "left" ? 215 : 245), row.y + 15];
   if ("marker" in action) return [row.x + 270 + action.marker * 20, row.y + 10];
+  if ("tap" in action) return [row.x + action.tap, row.y + 40];
   return [0, 0];
 }
 
@@ -139,6 +144,26 @@ const CASES: Array<[string, Array<Step>]> = [
   ["arrow in tabs", [...tabs(15), { key: "ArrowRight" }]],
   ["tab after tabs", [...tabs(15), { key: "ArrowRight" }, ...tabs(1)]],
   ["tapped tab", [{ marker: 2, row: 2 }]],
+  ["marker moves the tab start", [{ marker: 2, row: 3 }, { key: "Tab" }]],
+  [
+    "marker moves the shift tab start",
+    [
+      { marker: 2, row: 3 },
+      { key: "Tab", shift: true },
+    ],
+  ],
+  ["tap moves the tab start", [{ tap: 180, row: 3 }, { key: "Tab" }]],
+  [
+    "tap moves the shift tab start",
+    [
+      { tap: 180, row: 3 },
+      { key: "Tab", shift: true },
+    ],
+  ],
+  [
+    "arrow moves the tab start",
+    [...tabs(18), { key: "ArrowRight" }, { key: "ArrowRight" }, ...tabs(1)],
+  ],
 ];
 
 function tabs(count: number): Array<Step> {

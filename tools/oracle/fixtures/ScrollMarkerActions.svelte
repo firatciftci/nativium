@@ -21,6 +21,14 @@
   </div>
 </div>
 
+<div class="row" data-row>
+  <div class="s" data-scroll>
+    {#each [1, 2, 3, 4, 5] as item (item)}
+      <div><button data-label={item}>{item}</button></div>
+    {/each}
+  </div>
+</div>
+
 <style>
   .row {
     display: flex;

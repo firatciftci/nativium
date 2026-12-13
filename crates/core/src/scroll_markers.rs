@@ -6,7 +6,7 @@ use crate::style::{ComputedStyle, Display};
 use crate::tree::{HTML, NodeId, Pseudo, State, is_pseudo};
 
 const RESERVE: f32 = 1.0 / 8.0;
-pub const TARGETS: u32 = State::TARGET_BEFORE | State::TARGET_CURRENT | State::TARGET_AFTER;
+pub(crate) const TARGETS: u32 = State::TARGET_BEFORE | State::TARGET_CURRENT | State::TARGET_AFTER;
 
 #[derive(Default)]
 pub struct ScrollMarkers {
@@ -456,6 +456,39 @@ impl Core {
             .retain(|pinned| !siblings.contains(pinned));
         self.scroll_markers.pinned.push(marker);
         self.dirty = true;
+    }
+
+    pub(crate) fn pin_within(&mut self, scroller: NodeId, target: NodeId) {
+        let Some(markers) = self
+            .layout
+            .scroll
+            .markers
+            .iter()
+            .find(|&(&group, _)| self.tree.originating(group) == scroller)
+            .map(|(_, markers)| markers.clone())
+        else {
+            return;
+        };
+        let owners: Vec<NodeId> = markers
+            .iter()
+            .map(|&marker| self.tree.originating(marker))
+            .collect();
+        let mut found = None;
+        let mut stack = vec![scroller];
+        while let Some(id) = stack.pop() {
+            if let Some(at) = owners.iter().position(|&owner| owner == id) {
+                found = markers.get(at).copied();
+            }
+            if id == target {
+                if let Some(marker) = found {
+                    self.pin_marker(marker);
+                }
+                return;
+            }
+            let start = stack.len();
+            stack.extend(self.tree.element_children(id));
+            stack[start..].reverse();
+        }
     }
 
     fn set_bits(&mut self, node: NodeId, mask: u32, bits: u32) -> bool {

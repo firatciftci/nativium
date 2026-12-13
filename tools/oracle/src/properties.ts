@@ -409,6 +409,7 @@ export const PAINT_FIXTURES = [
   "FilterHtml",
   "MulticolHits",
   "MulticolPaint",
+  "ScrollLayers",
 ];
 export const SVG_PIXEL_DIFFERENCES: Record<string, Array<number>> = {
   Svg: [1, 2.625],

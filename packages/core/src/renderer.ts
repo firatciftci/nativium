@@ -2006,12 +2006,14 @@ const focus: {
   isPointer: boolean;
   isRemoving: boolean;
   pseudo: number | null;
+  start: SNElement | null;
 } = {
   element: null,
   isEdited: false,
   isPointer: false,
   isRemoving: false,
   pseudo: null,
+  start: null,
 };
 
 const BODY_ID = 1;
@@ -6235,6 +6237,27 @@ export function scrollports(
   return out;
 }
 
+function scrollTargeted(
+  scroller: SNElement,
+  target: SNElement,
+  dx: number,
+  dy: number,
+  isFocus = false,
+): void {
+  const { scrollLeft, scrollTop } = scroller;
+  if (dx !== 0 || dy !== 0) scroller.scrollTo(scrollLeft + dx, scrollTop + dy);
+  if (
+    isFocus ||
+    scroller.scrollLeft !== scrollLeft ||
+    scroller.scrollTop !== scrollTop
+  )
+    askCore({
+      op: "scrollPinWithin",
+      scroller: slots(scroller).nodeId,
+      target: slots(target).nodeId,
+    });
+}
+
 function revealIn(
   element: SNElement,
   block: ScrollAlignment,
@@ -6272,8 +6295,7 @@ function revealIn(
       port.bottom - (padding[2] ?? 0),
       block,
     );
-    if (dx !== 0 || dy !== 0)
-      scroller.scrollTo(scroller.scrollLeft + dx, scroller.scrollTop + dy);
+    scrollTargeted(scroller, element, dx, dy);
     if (scroller === limit) return;
   }
 }
@@ -6411,7 +6433,10 @@ function activateScrollPseudo(hit: ScrollPseudoHit, isKeyboard: boolean): void {
   );
   askCore({ op: "scrollPin", node: hit.node });
   if (hit.tabs) focusScrollPseudo(holder, hit.node, isKeyboard);
-  else focusElement(null, false);
+  else {
+    focusElement(null, false);
+    focus.start = owner;
+  }
 }
 
 function alignment(
@@ -6461,8 +6486,7 @@ function scrollToFocus(element: SNElement): void {
     const { scrollLeft, scrollTop } = scroller;
     const dx = centerIfNeeded(left, right, port.left, port.right);
     const dy = centerIfNeeded(top, bottom, port.top, port.bottom);
-    if (dx !== 0 || dy !== 0)
-      scroller.scrollTo(scrollLeft + dx, scrollTop + dy);
+    scrollTargeted(scroller, element, dx, dy, true);
     const movedX = scroller.scrollLeft - scrollLeft;
     const movedY = scroller.scrollTop - scrollTop;
     left = Math.max(left - movedX, port.left);
@@ -8914,6 +8938,7 @@ function focusElement(
     return;
   }
   focus.element = next;
+  focus.start = null;
   if (isSelectable(next)) selectFocused(next, isFromHost);
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
@@ -9487,6 +9512,7 @@ function moveFocus(target: SNElement): void {
     labeledControl(label) === focus.element;
   if (!isOwnLabel && (focusable == null || !isInside(focusable, focus.element)))
     focusElement(focusable, false);
+  if (focusable == null && !isOwnLabel) focus.start = target;
 }
 
 function implicitSubmit(input: SNElement): void {
@@ -10564,6 +10590,41 @@ function tabStopOf(id: number): TabStop | null {
     : null;
 }
 
+function stopFrom(
+  order: Array<TabStop>,
+  start: SNElement,
+  isBackward: boolean,
+): TabStop | undefined {
+  const side = isBackward
+    ? NODE_CONSTANTS.DOCUMENT_POSITION_PRECEDING
+    : NODE_CONSTANTS.DOCUMENT_POSITION_FOLLOWING;
+  const after = order.filter(
+    (stop) =>
+      stop.element !== start &&
+      (start.compareDocumentPosition(stop.element) & side) !== 0,
+  );
+  return isBackward ? after.at(-1) : after[0];
+}
+
+function nextStop(
+  order: Array<TabStop>,
+  isBackward: boolean,
+): TabStop | undefined {
+  const { start } = focus;
+  focus.start = null;
+  const index =
+    focus.element == null
+      ? -1
+      : order.findIndex(
+          (stop) =>
+            stop.element === focus.element && stop.pseudo === focus.pseudo,
+        );
+  if (index !== -1) return order[index + (isBackward ? -1 : 1)];
+  return start?.isConnected === true
+    ? stopFrom(order, start, isBackward)
+    : order.at(isBackward ? -1 : 0);
+}
+
 function didMoveTabFocus(isBackward: boolean): boolean {
   const order: Array<TabStop> = [];
   const ids = nativeHost()?.focusOrder?.() ?? [];
@@ -10572,17 +10633,7 @@ function didMoveTabFocus(isBackward: boolean): boolean {
     if (stop != null) order.push(stop);
   }
   if (order.length === 0) return false;
-  const index =
-    focus.element == null
-      ? -1
-      : order.findIndex(
-          (stop) =>
-            stop.element === focus.element && stop.pseudo === focus.pseudo,
-        );
-  const stop =
-    index === -1
-      ? order.at(isBackward ? -1 : 0)
-      : order[index + (isBackward ? -1 : 1)];
+  const stop = nextStop(order, isBackward);
   if (stop == null) {
     focusElement(null, false);
     return true;

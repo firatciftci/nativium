@@ -582,20 +582,6 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         ))
     }
 
-    fn parse_functional_pseudo_element(
-        &self,
-        name: &str,
-        arguments: &mut Parser<'i>,
-    ) -> Result<PseudoElement, ParseError<Self::Error>> {
-        if name.eq_ignore_ascii_case("highlight") {
-            let ident = arguments.expect_ident()?;
-            return Ok(PseudoElement::Highlight(intern_highlight(ident)));
-        }
-        Err(ParseError::custom(
-            SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
-        ))
-    }
-
     fn parse_pseudo_element(&self, name: &str) -> Result<PseudoElement, ParseError<Self::Error>> {
         Ok(match &*name.to_ascii_lowercase() {
             "before" => PseudoElement::Before,
@@ -634,6 +620,10 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
         name: &str,
         arguments: &mut Parser<'i>,
     ) -> Result<PseudoElement, ParseError<Self::Error>> {
+        if name.eq_ignore_ascii_case("highlight") {
+            let ident = arguments.expect_ident()?;
+            return Ok(PseudoElement::Highlight(intern_highlight(ident)));
+        }
         if !name.eq_ignore_ascii_case("scroll-button") {
             return Err(ParseError::custom(
                 SelectorParseErrorKind::UnsupportedPseudoClassOrElement,
