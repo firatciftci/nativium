@@ -4,6 +4,35 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: restoring an app after the system discards it
+
+- When the system ends a backgrounded app's process and the user comes back to it, the app returns where it was, the way a discarded tab does in Chrome. The host restores session storage. The engine restores the current history entry's URL, scroll position, and form state from the session history it already keeps in session storage. `document.wasDiscarded` is true in that first document only, and `navigation.activation.navigationType` is `reload`.
+- When the page is hidden, the engine saves the scroll position and form state into the current entry. The host then writes session storage to a file (in Caches on iOS and in `noBackupFilesDir` on Android). The host reads that file only when the system restores the app. On iOS, it's when the scene's `stateRestorationActivity` has our activity type, which iOS keeps only after the system ends the app and not after the user swipes it away. On Android, it's when `onCreate` gets a saved state and the process is new. Because every other launch deletes the file, session storage starts empty, as it does for a new tab.
+- On iOS, a launch that opens a URL (a link, a shortcut, or a protocol handler) is not a restoration.
+- A reload now restores the scroll position too, as Chromium does. The engine retries the scroll for up to 60 frames while the app renders. It stops early if something else scrolls.
+- Prior art checked: the HTML spec's "was discarded" flag, Chromium's tab discarding (which restores the URL, form state, and scroll position from the session history entry), Apple's "Restoring Your App's State" sample (`stateRestorationActivity` and `NSUserActivityTypes`), Android's saved instance state with its roughly 1 MB binder limit (the reason session storage goes to a file instead of into the `Bundle`), and React Native, which restores nothing on its own.
+
+### 2026-12-13: app config from the web app manifest
+
+- `nativium build` reads `manifest.webmanifest` (or `manifest.json` or `site.webmanifest`) from `static/` or `public/` and turns it into a config source. Because it merges like any other source, a conflict with `nativium()` names both files. The app's name comes from `short_name` or `name`, its icon from the largest PNG or JPEG icon, its Android adaptive icon from the largest `maskable` icon, its splash color from `background_color`, and Android's `colorPrimary` from `theme_color`. Colors go through Lightning CSS, so any CSS color works.
+- `start_url` and `scope` resolve as the spec says. When `start_url` is on another origin, the app starts at the root of its own origin. An `https` scope that isn't `localhost` adds an `applinks:` associated domain on iOS and an `autoVerify` intent filter on Android.
+- `display` and `display_override` pick the first mode we know. `fullscreen` hides the status bar and home indicator on iOS and the system bars on Android. `orientation` maps to `UISupportedInterfaceOrientations` and to Chromium's own mapping for `android:screenOrientation`.
+- `shortcuts` inside the scope become iOS home screen quick actions and Android static shortcuts. `protocol_handlers` with a safelisted scheme or a `web+` scheme become URL schemes and intent filters. The host opens a launch URL as a navigation: a URL on the app's origin loads as is. Any other URL fills the matching handler's `%s`.
+- `file_handlers`, `share_target`, `launchQueue`, and a `display-mode` media query that follows the manifest come later. The core still matches `display-mode: standalone` only.
+- Prior art checked: the W3C manifest spec's processing steps, Bubblewrap's mapping into a Trusted Web Activity, Chromium's `ScreenOrientationProvider` values, and Capacitor and Expo, which keep this config in their own files and don't read the manifest.
+
+### 2026-12-13: required-reason declarations
+
+- The host's privacy manifest declares the APIs that the host calls: file timestamps (`C617.1`), system boot time (`35F9.1`), disk space (`E174.1`, for `navigator.storage.estimate()`), and user defaults (`CA92.1`).
+- `scripts/ios-frameworks.ts` gives each dynamic framework its own `PrivacyInfo.xcprivacy`. It reads the symbols the binary imports with `nm -u` and declares a reason for each required-reason API among them. Today `hermesvm` imports none, ANGLE's `libEGL` imports `stat`, and `libGLESv2` imports `mach_absolute_time`. Because the Rust crates link statically into the app, the host's manifest covers them.
+- Prior art checked: Apple's list of required-reason APIs and their reasons, App Store Connect's checks since May 1, 2024, and Expo's per-package privacy manifests, which declare reasons by hand.
+
+### 2026-12-13: navigator.audioSession
+
+- `navigator.audioSession` follows the Audio Session spec as Safari ships it, and setting `type` applies the last value set in a task. `state` follows the system's audio session, and an interruption pauses the audible media elements and plays them again once the session is active.
+- iOS maps the types to `AVAudioSession` categories (`playback`, `ambient`, and `playAndRecord`, with mixing and ducking for `transient`) and reports interruptions. Android maps them to audio attributes and audio focus requests (`GAIN`, `GAIN_TRANSIENT_MAY_DUCK`, and `GAIN_TRANSIENT`, with none for `ambient`). Because the host owns audio focus, ExoPlayer no longer requests it.
+- Prior art checked: the W3C Audio Session draft, WebKit's `DOMAudioSession` and its category mapping, ExoPlayer's audio focus handling, and `expo-av`'s `setAudioModeAsync`, which exposes the same choices as native flags.
+
 ### 2026-12-13: native capabilities that Chrome on a phone lacks
 
 - When Chrome on a phone lacks an API but a web standard for it ships elsewhere (in Safari, in a Trusted Web Activity, or as a Chrome proposal that was dropped), we implement that standard's shape and test it against the spec and, where it ships, Safari. It applies to `navigator.audioSession`, Notification Triggers (`showTrigger` with a `TimestampTrigger`), the Digital Goods API, and Reporting API `crash` reports.
