@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: a code generation hook in Hermes
+
+- Patch `0025` adds the hook that Content Security Policy and Trusted Types need before a string becomes code, as V8's ModifyCodeGenerationFromStrings and HTML's HostEnsureCanCompileStrings do. A host callback runs before direct and indirect `eval`, `Function`, `AsyncFunction`, `GeneratorFunction`, and `AsyncGeneratorFunction` compile a string, in any realm. It gets the global of the current realm, the source text, and the original value. For `eval` the original value is its argument, so a TrustedScript object reaches the callback with `undefined` as its source. For the constructors it is an array of their arguments, and the source is the whole function text that Hermes assembles. The callback returns `undefined` to allow the source, a string to compile in its place, or `{ error }` to make Hermes throw an `EvalError` with that message (Chromium's CSP message when the web API track refuses).
+- JSI exposes the callback as `IHermesCodeGeneration` and the shared host as `setCodeGenerationCallback`, but the headless host doesn't have it yet.
+- The new lit test (`code-generation-callback.js`) covers each entry point, a replaced source, a TrustedScript-like object, refusals, a callback that throws or returns something else, and removing the callback. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases gives the same output on sn-shared and sn-android-2.
+- Prior art checked: V8's `ModifyCodeGenerationFromStringsCallback2` (which passes the original value and lets Chromium return a replacement string), HTML's HostEnsureCanCompileStrings and the Trusted Types spec's version of it, and ECMA-262's CreateDynamicFunction and PerformEval.
+
 ### 2026-12-13: the Navigation API
 
 - `navigation` and its interfaces (`Navigation`, `NavigateEvent`, `NavigationHistoryEntry`, `NavigationDestination`, `NavigationTransition`, `NavigationActivation`, `NavigationCurrentEntryChangeEvent`, and `NavigationPrecommitController`) work in the app's window. Every navigation fires `navigate` and `currententrychange` the way Chromium does: `pushState()`, `replaceState()`, fragment navigations, link clicks, form submissions, `location` changes, reloads, and traversals. Session history, `History`, and `Location` now live in `dom/navigation.ts`, next to the rest of the API.
