@@ -59,11 +59,17 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
     } else {
         Display::InlineBlock
     };
-    style.width = Some(Len::px(generated::symbol_size(
+    let mode = crate::layout::writing::Mode::of(style);
+    let size = Some(Len::px(generated::symbol_size(
         symbol,
         style.font_size,
         ascent,
     )));
+    if mode.vertical() {
+        style.height = size;
+    } else {
+        style.width = size;
+    }
     if is_inside {
         let scale = crate::device::scale();
         let (start, end) = if generated::is_disclosure(symbol) {
@@ -72,8 +78,8 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
             (-1.0 / scale, style.font_size)
         };
         let (start_side, end_side) = if style.rtl { (1, 3) } else { (3, 1) };
-        style.margin[start_side] = Some(Len::px(start));
-        style.margin[end_side] = Some(Len::px(end));
+        style.margin[mode.side(start_side)] = Some(Len::px(start));
+        style.margin[mode.side(end_side)] = Some(Len::px(end));
     }
 }
 
@@ -615,20 +621,22 @@ impl Core {
     }
 
     pub(crate) fn sync_column_markers(&mut self) -> bool {
-        if !self.styler.may_have(Pseudo::ColumnMarker) {
+        if !self.styler.may_have(Pseudo::ColumnMarker) && !self.styler.has_columns() {
             return false;
         }
         let rem = self.styles[crate::tree::HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial = ComputedStyle::initial(&self.env);
+        let markers = self.styler.may_have(Pseudo::ColumnMarker);
         let owners: Vec<NodeId> = self
             .subtree(crate::tree::HTML)
             .into_iter()
             .filter(|&id| {
+                let boxes = self.layout.column_boxes(id).len();
                 !is_pseudo(id)
-                    && self.tree.pseudos(id, Pseudo::ColumnMarker).len()
-                        != self.layout.column_boxes(id).len()
+                    && ((markers && self.tree.pseudos(id, Pseudo::ColumnMarker).len() != boxes)
+                        || (boxes > 0) != self.scroll_markers.columns.contains_key(&id))
             })
             .collect();
         let mut changed = false;

@@ -3614,13 +3614,17 @@ impl Core {
                     .children(id)
                     .flat_map(|child| self.fragments(child))
                     .find_map(|fragment| match fragment.paint {
-                        layout::Paint::Text { baseline, .. } if fragment.parent == Some(id) => {
-                            Some([fragment.frame.x, fragment.frame.y + baseline])
+                        layout::Paint::Text { baseline, .. } => {
+                            let [x, y] = if fragment.parent == Some(id) {
+                                [fragment.frame.x, fragment.frame.y]
+                            } else {
+                                [
+                                    fragment.frame.x - node.frame.x,
+                                    fragment.frame.y - node.frame.y,
+                                ]
+                            };
+                            Some([x, y, fragment.frame.width, y + baseline])
                         }
-                        layout::Paint::Text { baseline, .. } => Some([
-                            fragment.frame.x - node.frame.x,
-                            fragment.frame.y + baseline - node.frame.y,
-                        ]),
                         _ => None,
                     });
                 if !generated::is_disclosure(symbol) {
@@ -3629,18 +3633,17 @@ impl Core {
                         "square" => glyph::Symbol::Square,
                         _ => glyph::Symbol::Disc,
                     };
-                    let [x, baseline] = text?;
                     return Some((
                         glyph::Glyph::Symbol {
                             kind,
-                            rect: [x, baseline, 0.0, 0.0],
+                            rect: text?,
                             stroke: 0.0,
                         },
                         style.color,
                     ));
                 }
                 let side = generated::symbol_size(symbol, style.font_size, 0.0);
-                let baseline = text.map_or(node.frame.height, |[_, baseline]| baseline);
+                let baseline = text.map_or(node.frame.height, |[.., baseline]| baseline);
                 Some((
                     glyph::Glyph::Disclosure {
                         is_open: symbol == "disclosure-open",
@@ -3663,7 +3666,7 @@ impl Core {
     ) -> glyph::Glyph {
         let glyph::Glyph::Symbol {
             kind,
-            rect: [x, baseline, ..],
+            rect: [x, y, width, baseline],
             ..
         } = glyph
         else {
@@ -3687,14 +3690,20 @@ impl Core {
             .get(&id)
             .map_or([0.0; 2], |frame| frame.0);
         let snap = crate::device::snap;
+        let [left, top] = match layout::writing::Mode::of(&style) {
+            layout::writing::Mode::Horizontal => [
+                snap(dx + x) + 1.0 / scale,
+                snap(dy + baseline - rounded / scale) + drop,
+            ],
+            layout::writing::Mode::SidewaysLr => [snap(dx + x) + drop, snap(dy + y) - 1.0 / scale],
+            _ => [
+                snap(dx + x + width) - drop - side,
+                snap(dy + y) + 1.0 / scale,
+            ],
+        };
         glyph::Glyph::Symbol {
             kind,
-            rect: [
-                snap(dx + x) + 1.0 / scale - inset[0],
-                snap(dy + baseline - rounded / scale) + drop - inset[1],
-                side,
-                side,
-            ],
+            rect: [left - inset[0], top - inset[1], side, side],
             stroke: 1.0 / scale,
         }
     }
@@ -4786,19 +4795,32 @@ impl Core {
             .columns
             .get(&id)
             .filter(|snap| snap.is_area())
+            .cloned()
         {
             let [top, right, bottom, left] = column.margin;
-            for &[x, y, width, height] in self.layout.column_boxes(id) {
+            let (align, always) = (column.physical_align(rtl), column.always);
+            let boxes = self.layout.column_boxes(id).to_vec();
+            for (index, [x, y, width, height]) in boxes.into_iter().enumerate() {
+                let target = match self.scroll_markers.column_targets.get(&(id, index)) {
+                    Some(&target) => target,
+                    None => {
+                        let target = self.layout.synthetic();
+                        self.scroll_markers
+                            .column_targets
+                            .insert((id, index), target);
+                        target
+                    }
+                };
                 areas.push(snap::Area {
-                    id,
+                    id: target,
                     rect: snap::Rect {
                         x: x - min_x - left,
                         y: y - min_y - top,
                         width: width + left + right,
                         height: height + top + bottom,
                     },
-                    align: column.physical_align(rtl),
-                    always: column.always,
+                    align,
+                    always,
                     parent: None,
                     focus_within: false,
                 });
@@ -5405,16 +5427,18 @@ impl Core {
                 .element(node.id)
                 .is_some_and(|element| element.tag == tree::Pseudo::ScrollMarkerGroup.tag());
         let width = node.frame.width;
-        self.layout
-            .line_boxes(node.id)
-            .iter()
-            .map(move |&[x, y, w, h]| {
-                if group {
-                    [x.min(0.0), y, (x + w).max(width), y + h]
-                } else {
-                    [x, y, x + w, y + h]
-                }
-            })
+        let size = [node.frame.width, node.frame.height];
+        let mode = self
+            .style(node.id)
+            .map_or(layout::writing::Mode::Horizontal, layout::writing::Mode::of);
+        self.layout.line_boxes(node.id).iter().map(move |&line| {
+            let [x, y, w, h] = mode.place(line, size);
+            if group {
+                [x.min(0.0), y, (x + w).max(width), y + h]
+            } else {
+                [x, y, x + w, y + h]
+            }
+        })
     }
 
     fn parent_index(&self, index: usize) -> Option<usize> {

@@ -249,3 +249,50 @@ it("writes a Next.js app on vinext with its routes in app/", () => {
   ) as { devDependencies: Record<string, string> };
   expect(manifest.devDependencies["@nativium/next"]).toBeDefined();
 });
+
+it("writes an Astro app with the integration in astro.config.mjs and no Vite config", () => {
+  const app = scaffold("astro-app", {
+    template: "astro",
+    tailwind: true,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "astro.config.mjs"), "utf8")).toBe(
+    `import node from "@astrojs/node";
+import react from "@astrojs/react";
+import nativium from "@nativium/astro";
+import tailwindcss from "@tailwindcss/vite";
+import { defineConfig } from "astro/config";
+
+export default defineConfig({
+  output: "server",
+  adapter: node({ mode: "standalone" }),
+  integrations: [
+    react(),
+    nativium({
+      app: {
+        name: "astro-app",
+        id: "com.example.astroapp",
+        origin: "https://example.com",
+      },
+    }),
+  ],
+  vite: { plugins: [tailwindcss()] },
+});
+`,
+  );
+  expect(readdirSync(app)).not.toContain("vite.config.ts");
+  expect(
+    readFileSync(path.join(app, "src/pages/index.astro"), "utf8"),
+  ).toContain('---\nimport "../app.css";\n');
+  for (const file of ["src/components/counter.tsx", "src/app.css"])
+    expect(readFileSync(path.join(app, file), "utf8")).not.toBe("");
+  const manifest = JSON.parse(
+    readFileSync(path.join(app, "package.json"), "utf8"),
+  ) as {
+    scripts: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+  expect(manifest.scripts.build).toBe("astro build");
+  expect(manifest.devDependencies["@nativium/astro"]).toBeDefined();
+  expect(manifest.devDependencies.vite).toBeUndefined();
+});

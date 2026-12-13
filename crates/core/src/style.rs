@@ -5310,6 +5310,7 @@ pub struct Styler {
     highlights: bool,
     custom_highlights: Vec<u32>,
     first_letter: bool,
+    columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
     feature_values: variant::FeatureValues,
@@ -5881,6 +5882,7 @@ impl Styler {
             highlights: false,
             custom_highlights: Vec::new(),
             first_letter: false,
+            columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
         };
@@ -6164,6 +6166,7 @@ impl Styler {
         self.highlights = false;
         self.custom_highlights.clear();
         self.first_letter = false;
+        self.columns = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
             let env = entry
@@ -6207,6 +6210,9 @@ impl Styler {
                 }
                 self.first_letter |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
+                });
+                self.columns |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::Column)
                 });
                 let index = self.active.len();
                 self.active.push((e, r));
@@ -6283,6 +6289,10 @@ impl Styler {
                 }
             }
         }
+    }
+
+    pub fn has_columns(&self) -> bool {
+        self.columns
     }
 
     pub fn may_have(&self, pseudo: Pseudo) -> bool {

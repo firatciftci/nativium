@@ -4,6 +4,36 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: import.meta in the native build
+
+- The native build is an IIFE, and Rolldown replaces any `import.meta` left in an IIFE with `{}` and logs `EMPTY_IMPORT_META`. Vite's preload helper reads `import.meta.url` and `import.meta.resolve`, and so do plugin-rsc and Nuxt's generated modules, so those reads got `undefined` in release builds.
+- The native build now defines `import.meta.url` as `globalThis.location.href` and `import.meta.resolve` as `undefined` in Rolldown's `transform.define`. Because that step runs after every Vite plugin, Vite's own rewrites of `new URL(..., import.meta.url)` still see the original. In a browser, a module loaded from the app's origin gets a URL on that origin, the same origin that `location.href` is on. Release builds of every app in `frameworks/` now log no `EMPTY_IMPORT_META`.
+- `prerender` on an integration now takes only the app's root, so that a test can start an app's production server in another process. The Hermes VM test serves the requests that a first frame makes from that server. For an app with no integration, it serves them from `vite preview`.
+
+### 2026-12-13: Astro on native
+
+- `@nativium/astro` is an Astro integration. Its `nativium()` goes in the integrations of `astro.config.mjs` and adds the Nativium plugins to Astro's Vite config in `astro:config:setup`. It loads them before it returns, because Astro loads a `.ts` config through a Vite module runner that it closes after the load, which breaks a lazy import from a workspace link. Like Nuxt, the integration has a `runner` that starts Astro's own `dev` and `build`. Its `prerender` starts `preview` from Astro's programmatic API on a free port that it picks first, because `preview` reports port 0 when it gets 0.
+- Astro has no client entry for a page. The native entry fetches the page at `location.href`, parses it with `DOMParser`, adopts its head and body, and runs its scripts. It skips the inline scripts that define `astro-island` and the `client:*` directives, because the bundle imports the same modules and sets `globalThis.Astro` to them. Each island's `component-url` and `renderer-url` resolve through a table of the client build's entry chunks, which the native build imports, so that a release app loads no code from the server. In development, a URL outside the table falls back to a dynamic `import()`.
+- The bundled first page, its revalidation, and the refresh all go through `serverData`, so a release app shows its first page without a connection. A link to another page is a document navigation that reloads the app at the new URL, as for every multi-page app.
+- The workspace Vite moves to `^8.4.2`, which Astro 7.5.1 needs.
+- `frameworks/astro` (React islands on `@astrojs/node`) runs in development and in a release build on the headless host in `pnpm fast`. The app's release origin is Astro's preview server. In the device script, `astro preview` needs `--ignore-lock`, because Astro moves it to the background when it detects an agent.
+
+### 2026-12-13: vertical-lr lines and vertical symbol markers
+
+- Because the line-over side is the right in `vertical-lr`, lines are flipped as Blink's `IsFlippedLinesWritingMode` says. The inline layout still places every line with its over side at the logical top (as in `vertical-rl`), and then mirrors each fragment and atomic inline inside its line box. Relative offsets keep their direction. Half-leading still rounds down on the over side, so a line with odd leading now puts the extra pixel on the left, as Chromium does.
+- A block's first and last baselines in `vertical-lr` count from the left edge of the line. An inline-block whose baseline comes from its content measures that baseline from its over side when it sits in a flipped line. An empty inline-block sits to the right of the baseline, because a synthesized baseline stays at the under edge.
+- Symbol markers (disc, circle, and square) take their size along the inline axis, and inside markers put their margins on the logical sides. The painted symbol follows Blink's `RelativeSymbolMarkerRect`. Because the rect converts through the line writing mode, which is `vertical-rl` for both vertical modes, the symbol sits at the text's right edge, 1px down from its top.
+- Hit testing converts line boxes to physical coordinates before it compares them with the point.
+- Prior art checked: Blink's `list_marker.cc` and `text_fragment_painter.cc`, plus Chromium's layout of the `VerticalLrLines` and `MarkerPaint` oracle fixtures.
+
+### 2026-12-13: ::column snap areas
+
+- A `::column` rule with `scroll-snap-align` makes snap areas even when no `::column::scroll-marker` rule exists. Because each column gets its own snap target, moving between columns fires `scrollsnapchanging` and `scrollsnapchange` with null targets, as in Chromium. The core gives each column a stable synthetic id that maps to no element.
+
+### 2026-12-13: layout units truncate with a slack that scales with the value
+
+- Lengths truncate to layout units the way Blink's `LayoutUnit` does, with a small slack that absorbs f32 rounding error. The slack is four f32 ulps of the value in layout units, and never less than 0.002 units, instead of a flat 0.02 units. With the flat 0.02, `calc(exp(2) * 10px)` rounded up to 73.890625px, where Chromium truncates it to 73.875px. Hit testing and `unit_span` keep the flat slack.
+
 ### 2026-12-13: scroll markers, scroll buttons, and marker groups
 
 - `::scroll-marker`, `::scroll-button()`, `::scroll-marker-group`, and `scroll-target-group` follow Chromium 159. The core lays out each group and its buttons next to the scroll container and picks the current marker with Blink's algorithm. It handles pointer, Tab, Enter, Space, and arrow keys in both the links and the tabs modes.

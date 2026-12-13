@@ -27,6 +27,7 @@ export default antfu(
       "packages/create/template/nuxt/**",
       "packages/create/template/react-router/**",
       "packages/create/template/tanstack-start/**",
+      "packages/create/template/astro/**",
     ],
     stylistic: false,
     markdown: false,
@@ -234,6 +235,7 @@ export default antfu(
   {
     files: [
       "packages/create/template/**",
+      "packages/cli/test/frameworks/*.ts",
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
     ],
