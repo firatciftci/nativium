@@ -1,0 +1,407 @@
+import type { Page } from "playwright-core";
+import { Buffer } from "node:buffer";
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium } from "playwright-core";
+
+type Rect = { x: number; y: number; width: number; height: number };
+type Bitmap = { data: Buffer; width: number; height: number };
+type Shot = { png: Buffer; dpr: number; width: number; probes: Array<Rect> };
+
+const root = path.resolve(import.meta.dirname, "..");
+const lab = path.join(root, "apps/lab");
+const adb =
+  process.env.ANDROID_HOME == null
+    ? "adb"
+    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
+const serial = process.env.ANDROID_SERIAL;
+const udid = process.env.SN_SIMULATOR_UDID;
+if (serial == null && udid == null)
+  throw new Error(
+    "run this under heavy.ts with --device so that ANDROID_SERIAL or SN_SIMULATOR_UDID names the device",
+  );
+const platform = serial == null ? "ios" : "android";
+const CHROME = "com.android.chrome";
+const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
+const PROBES = `<style>
+#sn-paint * { box-sizing: content-box; }
+.g { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; align-items: flex-start; }
+.probe { width: 100px; padding: 7px 4px; border: 3px solid rgb(30 60 200); background: rgb(250 220 220); }
+b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40); }
+.thin b { height: 10.3px; margin-bottom: 0.7px; }
+.nudge { margin-top: 0.4px; }
+.odd b { height: 5.1px; margin-bottom: 1.9px; }
+.cols { width: 300px; columns: 3; column-gap: 8px; height: 70px; padding: 0; border: 0; background: none; }
+.frag { padding: 4px; border: 3px solid rgb(30 60 200); background: rgb(250 220 220); }
+.lines { font: 16px/22px sans-serif; color: transparent; padding-left: 4.3px; }
+.lines span { background: rgb(40 40 40); border: 3px solid rgb(30 200 60); }
+.flex { display: flex; flex-direction: column; gap: 3px; }
+.flex b { height: 20px; margin: 0; }
+.cols table { width: 80px; border-collapse: separate; border-spacing: 2.66667px; background: rgb(220 220 220); }
+.cols td { height: 25px; padding: 0; background: rgb(200 60 60); }
+</style>
+<div class="g">
+<div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+<div class="probe thin"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+<div class="probe nudge"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
+<div class="probe odd">${"<b></b>".repeat(18)}</div>
+<div class="probe cols"><div class="frag">${"<b></b>".repeat(11)}</div></div>
+<div class="probe lines"><span>wide words wrap over several lines here</span></div>
+<div class="probe cols"><div class="frag flex">${"<b></b>".repeat(7)}</div></div>
+<div class="probe cols"><table>${"<tr><td></td><td></td></tr>".repeat(5)}</table></div>
+</div>`;
+const SETUP = `(() => {
+  document.body.style.margin = "0";
+  const host = document.createElement("div");
+  host.id = "sn-paint";
+  host.setAttribute("style", "position: absolute; left: 0; top: 100px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
+  host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
+  document.body.append(host);
+})()`;
+const MEASURE = `JSON.stringify({
+  dpr: devicePixelRatio,
+  width: innerWidth,
+  probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
+})`;
+
+function output(command: string, args: Array<string>): string {
+  return execFileSync(command, args, {
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+  }).trim();
+}
+
+function quietly(args: Array<string>): void {
+  try {
+    execFileSync("xcrun", args, { stdio: "ignore" });
+  } catch {}
+}
+
+async function decode(page: Page, png: Buffer): Promise<Bitmap> {
+  const [width, height, base64] = await page.evaluate(async (encoded) => {
+    const bytes = Uint8Array.from(
+      atob(encoded),
+      (char) => char.codePointAt(0) ?? 0,
+    );
+    const bitmap = await createImageBitmap(
+      new Blob([bytes], { type: "image/png" }),
+    );
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const context = canvas.getContext("2d");
+    if (context == null) throw new Error("no 2d context");
+    context.drawImage(bitmap, 0, 0);
+    let binary = "";
+    for (const byte of context.getImageData(0, 0, bitmap.width, bitmap.height)
+      .data)
+      binary += String.fromCodePoint(byte);
+    return [bitmap.width, bitmap.height, btoa(binary)] as const;
+  }, png.toString("base64"));
+  return { width, height, data: Buffer.from(base64, "base64") };
+}
+
+function origin(image: Bitmap): [number, number] {
+  for (let at = 0; at < image.data.length; at += 4)
+    if (
+      (image.data[at] ?? 0) > 240 &&
+      (image.data[at + 1] ?? 255) < 15 &&
+      (image.data[at + 2] ?? 0) > 240
+    )
+      return [(at / 4) % image.width, Math.floor(at / 4 / image.width)];
+  return [0, 0];
+}
+
+function wrongPixels(
+  a: Bitmap,
+  b: Bitmap,
+  from: [number, number],
+  to: [number, number],
+  size: [number, number],
+): number {
+  let wrong = 0;
+  for (let y = 0; y < size[1]; y++)
+    for (let x = 0; x < size[0]; x++) {
+      const i = ((from[1] + y) * a.width + from[0] + x) * 4;
+      const j = ((to[1] + y) * b.width + to[0] + x) * 4;
+      let difference = 0;
+      for (const c of [0, 1, 2])
+        difference = Math.max(
+          difference,
+          Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
+        );
+      if (difference > 96) wrong++;
+    }
+  return wrong;
+}
+
+function compare(
+  a: Bitmap,
+  b: Bitmap,
+  wanted: Array<Rect>,
+  got: Array<Rect>,
+  dpr: number,
+): Array<string> {
+  const [ax, ay] = origin(a);
+  const [bx, by] = origin(b);
+  const [marker, ...probes] = wanted;
+  const [gotMarker, ...gotProbes] = got;
+  const device = (value: number): number => Math.round(value * dpr) - 2;
+  const out: Array<string> = [];
+  for (const [index, rect] of probes.entries()) {
+    const other = gotProbes[index];
+    if (marker == null || gotMarker == null || other == null) continue;
+    const size: [number, number] = [
+      Math.round(rect.width * dpr) + 4,
+      Math.round(rect.height * dpr) + 4,
+    ];
+    const wrong = wrongPixels(
+      a,
+      b,
+      [ax + device(rect.x - marker.x), ay + device(rect.y - marker.y)],
+      [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
+      size,
+    );
+    out.push(
+      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels`,
+    );
+  }
+  return out;
+}
+
+const server = createServer((_request, response) => {
+  response.setHeader("Content-Type", "text/html; charset=utf-8");
+  response.setHeader("Cache-Control", "no-store");
+  response.end(
+    `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body style="margin: 0"><script>${SETUP}</script>`,
+  );
+});
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const address = server.address();
+const port = typeof address === "object" && address != null ? address.port : 0;
+const base = `http://127.0.0.1:${port}`;
+
+function shell(...args: Array<string>): string {
+  return output(adb, ["-s", serial ?? "", "shell", ...args]);
+}
+
+async function capture(page: Page, width: number): Promise<Buffer> {
+  const session = await page.context().newCDPSession(page);
+  const height = await page.evaluate<number>(
+    "document.documentElement.scrollHeight",
+  );
+  const { data } = await session.send("Page.captureScreenshot", {
+    format: "png",
+    captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width, height, scale: 1 },
+  });
+  return Buffer.from(data, "base64");
+}
+
+async function chrome(): Promise<Shot> {
+  shell(
+    `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
+  );
+  shell("am", "set-debug-app", "--persistent", CHROME);
+  const forward = output(adb, [
+    "-s",
+    serial ?? "",
+    "forward",
+    "tcp:0",
+    "localabstract:chrome_devtools_remote",
+  ]);
+  try {
+    shell("am", "force-stop", CHROME);
+    const url = `${base}/paint-${Date.now()}`;
+    shell("am", "start", "-a", "android.intent.action.VIEW", "-d", url, CHROME);
+    const deadline = Date.now() + 90_000;
+    for (;;) {
+      try {
+        const browser = await chromium.connectOverCDP(
+          `http://127.0.0.1:${forward}`,
+        );
+        try {
+          const tab = browser
+            .contexts()
+            .flatMap((context) => context.pages())
+            .find((each) => each.url() === url);
+          if (tab != null) {
+            await tab.waitForLoadState("load");
+            await delay(2000);
+            const measured = JSON.parse(
+              await tab.evaluate<string>(MEASURE),
+            ) as Omit<Shot, "png">;
+            return { ...measured, png: await capture(tab, measured.width) };
+          }
+        } finally {
+          await browser.close();
+        }
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+      await delay(1000);
+    }
+  } finally {
+    shell("am", "force-stop", CHROME);
+    shell("am", "clear-debug-app");
+    shell("rm", "-f", CHROME_FLAGS);
+    output(adb, ["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
+  }
+}
+
+async function oracle(dpr: number, width: number): Promise<Shot> {
+  const browser = await chromium.launch({
+    args: [`--force-device-scale-factor=${dpr}`],
+  });
+  try {
+    const page = await browser.newPage({
+      viewport: { width, height: 800 },
+      screen: { width, height: 800 },
+      deviceScaleFactor: 0,
+      isMobile: true,
+      hasTouch: true,
+    });
+    await page.goto(`${base}/oracle`);
+    await delay(500);
+    const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
+      Shot,
+      "png"
+    >;
+    return { ...measured, png: await capture(page, width) };
+  } finally {
+    await browser.close();
+  }
+}
+
+function drive(devPort: number, script: string): string {
+  return output("pnpm", [
+    "--dir",
+    lab,
+    "nativium",
+    "drive",
+    "eval",
+    "--on",
+    platform,
+    "--port",
+    String(devPort),
+    "--",
+    script,
+  ]);
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const bound = probe.address();
+  probe.close();
+  return typeof bound === "object" && bound != null ? bound.port : 0;
+}
+
+function screen(): Buffer {
+  if (platform === "android")
+    return execFileSync(
+      adb,
+      ["-s", serial ?? "", "exec-out", "screencap", "-p"],
+      { maxBuffer: 1 << 28 },
+    );
+  const file = path.join(tmpdir(), `sn-paint-${process.pid}.png`);
+  output("xcrun", [
+    "simctl",
+    "io",
+    udid ?? "",
+    "screenshot",
+    "--type=png",
+    file,
+  ]);
+  return readFileSync(file);
+}
+
+async function native(): Promise<Shot> {
+  const devPort = await freePort();
+  const dev = spawn(
+    "pnpm",
+    [
+      "nativium",
+      "dev",
+      platform,
+      "--on",
+      serial ?? udid ?? "",
+      "--port",
+      String(devPort),
+    ],
+    { cwd: lab, stdio: ["ignore", "ignore", "inherit"], detached: true },
+  );
+  try {
+    const deadline = Date.now() + 300_000;
+    for (;;) {
+      await delay(3000);
+      try {
+        drive(devPort, SETUP);
+        break;
+      } catch (error) {
+        if (Date.now() > deadline) throw error;
+      }
+    }
+    await delay(3000);
+    const measured = JSON.parse(
+      JSON.parse(drive(devPort, MEASURE)) as string,
+    ) as Omit<Shot, "png">;
+    return { ...measured, png: screen() };
+  } finally {
+    try {
+      if (dev.pid != null) process.kill(-dev.pid);
+    } catch {}
+  }
+}
+
+if (platform === "ios") {
+  quietly(["simctl", "boot", udid ?? ""]);
+  output("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
+}
+let expected: Shot;
+let actual: Shot;
+try {
+  execFileSync(
+    "pnpm",
+    [
+      `dev-app:${platform}`,
+      "--device",
+      platform === "ios" ? (udid ?? "") : (process.env.SN_DEVICE ?? ""),
+    ],
+    { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
+  );
+  if (platform === "android")
+    output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
+  actual = await native();
+  expected =
+    platform === "android"
+      ? await chrome()
+      : await oracle(actual.dpr, actual.width);
+} finally {
+  server.close();
+  if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
+}
+
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  const a = await decode(page, expected.png);
+  const b = await decode(page, actual.png);
+  const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
+  const reference = platform === "android" ? "Chrome" : "Chromium";
+  const saved = path.join(tmpdir(), `device-paint-${platform}`);
+  writeFileSync(`${saved}-expected.png`, expected.png);
+  writeFileSync(`${saved}-actual.png`, actual.png);
+  process.stdout.write(
+    `captures in ${saved}-expected.png and ${saved}-actual.png\n`,
+  );
+  process.stdout.write(
+    `${lines.join("\n")}\nnative against ${reference} at ${actual.dpr}x\n`,
+  );
+  if (lines.some((line) => !line.includes(": 0 wrong"))) process.exitCode = 1;
+} finally {
+  await browser.close();
+}
