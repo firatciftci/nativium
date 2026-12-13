@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessAudioSession } from "./headless-audio-session.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
@@ -14,6 +15,7 @@ import type {
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessNotifications } from "./headless-notifications.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
@@ -437,8 +439,10 @@ class Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
 
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
   readonly gamepads: HeadlessGamepads;
 
@@ -503,11 +507,13 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
-      print: () => {
+      beginPrint: () => {
         const { width, height, margins } = printing.paper;
-        const page = this.core.beginPrint(width, height, margins);
+        this.core.beginPrint(width, height, margins);
+      },
+      endPrint: () => {
         try {
-          printing.inspect?.(page, this.core.pageRepeats());
+          printing.inspect?.(this.core.pageGeometry(), this.core.pageRepeats());
         } finally {
           this.core.endPrint();
         }
@@ -574,7 +580,9 @@ class Headless {
     this.device = web.device;
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
+    this.notifications = web.notifications;
     this.mediaSession = web.mediaSession;
+    this.audioSession = web.audioSession;
     this.contacts = web.contacts;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
@@ -1274,6 +1282,10 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type {
+  HeadlessAudioSession,
+  HeadlessAudioSessionState,
+} from "./headless-audio-session.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
@@ -1300,6 +1312,10 @@ export type {
   HeadlessView,
   HeadlessViewContext,
 } from "./headless-natives.ts";
+export type {
+  HeadlessNotification,
+  HeadlessNotifications,
+} from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
 export type {
   HeadlessSensorKind,

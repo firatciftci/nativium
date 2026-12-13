@@ -29,6 +29,8 @@ export {
   permissionDetails,
   requestPermission,
 } from "./native/web-permissions.ts";
+export { BundleUpdates, updates } from "./native/web-updates.ts";
+export type { BundleVersion } from "./native/web-updates.ts";
 
 export function defineView<Spec extends ViewSpec>(
   name: string,

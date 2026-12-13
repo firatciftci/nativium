@@ -28,13 +28,26 @@ import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
 import { currentIdentity } from "./user-agent.ts";
 
+export const SERVICE_WORKER = Symbol("service-worker");
+
 type Receiver = (
   kind: number,
   data: ArrayBuffer | null,
   ports: Array<number>,
 ) => void;
 type Proxied = { worker: Worker; local: number };
-type WorkerOptions = { type?: string; name?: string; credentials?: string };
+type WorkerOptions = {
+  type?: string;
+  name?: string;
+  credentials?: string;
+  [SERVICE_WORKER]?: {
+    scope: string;
+    id: number;
+    client: unknown;
+    worker: unknown;
+    permission: NotificationPermission;
+  };
+};
 type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
   drop: (worker: Worker) => void;
@@ -47,6 +60,13 @@ export const NETWORK = 3;
 export const STORAGE = 4;
 const DISENTANGLED = 5;
 export const LOCKS = 6;
+export const SERVICE = 7;
+
+type ServiceReceiver = (opened: {
+  data: unknown;
+  ports: Array<MessagePort>;
+}) => void;
+const serviceReceivers = new WeakMap<object, ServiceReceiver>();
 
 const TOKEN = Symbol("MessagePort");
 const PROXY_BASE = 0x40_00_00_00;
@@ -491,7 +511,9 @@ function receiveFromWorker(
     return;
   }
   const opened = open(data, ports);
-  if (kind === NETWORK && Array.isArray(opened?.data)) {
+  if (kind === SERVICE) {
+    if (opened != null) serviceReceivers.get(worker)?.(opened);
+  } else if (kind === NETWORK && Array.isArray(opened?.data)) {
     forward(worker, opened.data as Array<unknown>);
   } else if (kind === STORAGE && Array.isArray(opened?.data)) {
     state.storage?.receive(worker, opened.data as Array<unknown>);
@@ -521,6 +543,23 @@ export function workerStorage(worker: Worker, message: Array<unknown>): void {
 export function workerLocks(worker: Worker, message: Array<unknown>): void {
   const { port } = workers.slot(worker);
   if (port != null) post(port, LOCKS, message, "");
+}
+
+export function serviceChannel(
+  worker: Worker,
+  receiver: ServiceReceiver,
+): void {
+  serviceReceivers.set(worker, receiver);
+}
+
+export function postService(
+  worker: Worker,
+  value: unknown,
+  prefix = "",
+  transfer: Array<unknown> = [],
+): void {
+  const { port } = workers.slot(worker);
+  if (port != null) post(port, SERVICE, value, prefix, transfer);
 }
 
 function workerNetwork(worker: Worker, event: Array<unknown>): void {
@@ -596,6 +635,7 @@ export class Worker extends EventTarget {
           ? serializedPolicies(policies)
           : policyState.response,
         responsePolicies: policyState.response,
+        service: options[SERVICE_WORKER],
       }),
     );
   }

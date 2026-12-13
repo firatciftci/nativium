@@ -37,4 +37,4 @@ A tap anywhere else closes it, and so does opening another one, unless that one 
 
 ## Native sheets and menus
 
-These elements are drawn by your CSS. If you want the platform's own sheets, menus, and popovers instead, a Svelte app can use [Bits UI on native](bits-ui). Any app can wrap one in a [native module](native-modules).
+These elements are drawn by your CSS. If you want the platform's own sheets, menus, and popovers instead, use [the elements of `@nativium/ui`](native-components). Any app can wrap one in a [native module](native-modules).

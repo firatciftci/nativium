@@ -85,6 +85,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
 
+  fun evaluate(source: ByteArray, url: String) = nativeEvaluate(handle, source, url)
+
   fun receive(text: String) = nativeReceive(handle, text)
 
   fun sync() { if (handle != 0L) nativeSync(handle) }
@@ -277,6 +279,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun cancelTimer(id: Int) {
     timers.remove(id)?.let(handler::removeCallbacks)
   }
+
+  fun printPaper(): FloatArray = dev.nativium.printPaper()
+
+  fun printPages(geometry: FloatArray, repeats: IntArray) = view.printPages(geometry, repeats)
 
   fun screenshot() = view.screenshot { png -> if (handle != 0L) nativeShot(handle, png) }
 

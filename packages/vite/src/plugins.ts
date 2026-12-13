@@ -41,6 +41,7 @@ import {
   securityPolicies,
 } from "./isolation.ts";
 import { mirrorLoopback } from "./loopback.ts";
+import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
@@ -49,6 +50,7 @@ import {
   unsupportedStylesheet,
 } from "./web-support.ts";
 import {
+  computedURLs,
   emitWorkers,
   originalMetaURL,
   serveWorkers,
@@ -63,6 +65,7 @@ export type AppOptions = {
   origin?: string;
   icon?: string;
   splash?: { image?: string; background?: string };
+  updates?: { url: string; publicKey: string };
 };
 export type NativeApi = { app: AppOptions; config: AppConfig };
 type Source = { entry: string };
@@ -774,7 +777,7 @@ function native(
                       ...browser?.rolldownOptions,
                       plugins: [
                         browser?.rolldownOptions?.plugins,
-                        {
+                        optimizerPlugin(import.meta.filename, {
                           name: "nativium:without-cssstyle",
                           resolveId: (id) =>
                             id === "cssstyle" ? ABSENT_CSSSTYLE : null,
@@ -782,15 +785,15 @@ function native(
                             id === ABSENT_CSSSTYLE
                               ? "module.exports = {};"
                               : null,
-                        },
+                        }),
                         originalMetaURL,
-                        {
+                        optimizerPlugin(import.meta.filename, {
                           name: "nativium:runtime-shims",
                           transform: (code, id) => {
                             const shimmed = shimRuntime(id, code);
                             return shimmed === code ? null : shimmed;
                           },
-                        },
+                        }),
                       ],
                     },
                   }
@@ -898,6 +901,7 @@ export async function nativium({
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
+    computedURLs(workers),
     ...scoped(
       [
         intlPolyfills(intl, TARGET),

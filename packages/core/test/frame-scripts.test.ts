@@ -367,3 +367,23 @@ it("gives each frame window its own Window, named properties, and child frames",
     return JSON.stringify(result);
   });
 });
+
+it("checks the options of import() in a classic script as Chromium does", async () => {
+  await compare(async () => {
+    const script = document.createElement("script");
+    script.textContent = [
+      "window.importResults = Promise.all(",
+      "  [undefined, null, 1, { with: null }, { with: 1 }, { with: { type: 1 } }, { with: {} }].map((options) =>",
+      "    import('data:text/javascript,export default 1', options).then(",
+      "      (module) => module.default,",
+      "      (error) => error.constructor.name + ': ' + error.message,",
+      "    ),",
+      "  ),",
+      ");",
+    ].join("\n");
+    document.body.append(script);
+    script.remove();
+    const results: unknown = await Reflect.get(globalThis, "importResults");
+    return results;
+  });
+});

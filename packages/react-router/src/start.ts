@@ -4,7 +4,7 @@ import type {
   UNSAFE_AssetsManifest as Manifest,
   UNSAFE_RouteModules as RouteModules,
 } from "react-router";
-import { serverData } from "@nativium/core/integration";
+import { registerModules, serverData } from "@nativium/core/integration";
 import { createElement, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -62,12 +62,7 @@ export async function startReactRouter(
   modules: Modules,
   { manifest, basename, ssr: isServerRendered, future }: Payload,
 ): Promise<void> {
-  const load = async (module: string): Promise<RouteModules[string]> => {
-    const loader = modules[module];
-    if (loader == null) throw new Error(`${module} isn't a route module`);
-    return loader();
-  };
-  Object.assign(globalThis, { __nativium_import: load });
+  registerModules(modules);
   const isSpaMode = !isServerRendered;
   const routeModules: RouteModules = {};
   const matched =
@@ -85,7 +80,8 @@ export async function startReactRouter(
   await Promise.all(
     matched.map(async ({ route }) => {
       const entry = manifest.routes[route.id];
-      if (entry != null) routeModules[route.id] = await load(entry.module);
+      const load = entry == null ? undefined : modules[entry.module];
+      if (load != null) routeModules[route.id] = await load();
     }),
   );
   let router: DataRouter | null = null;

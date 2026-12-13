@@ -248,11 +248,15 @@ impl Core {
     }
 
     #[napi]
-    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>) -> Vec<f64> {
+    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>) {
         self.inner.begin_print(nativium_core::page::Paper {
             size: [width as f32, height as f32],
             margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
         });
+    }
+
+    #[napi]
+    pub fn page_geometry(&self) -> Vec<f64> {
         self.inner
             .page_geometry()
             .iter()

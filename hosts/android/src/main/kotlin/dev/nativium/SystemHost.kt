@@ -44,6 +44,8 @@ internal class SystemHost : SnSystemSpec() {
     return online
   }
 
+  override fun wasDiscarded(): Boolean = Restoration.takeDiscarded()
+
   override fun scale(): Double = (nativeView?.resources?.displayMetrics?.density ?: 1f).toDouble()
 
   override fun observe(member: SnSystemObservable, active: Boolean) {

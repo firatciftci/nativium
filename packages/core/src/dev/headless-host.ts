@@ -20,6 +20,8 @@ import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#script-build";
+import { withImports } from "#web/runtime-path";
+import { analyzeScript } from "#web/script-parser";
 import { CLIENT_PATH, HUB_PATH } from "./protocol.ts";
 
 const native = binding as {
@@ -28,6 +30,7 @@ const native = binding as {
 };
 
 const FRAME = 1000 / 60;
+const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const EVENTS = 2;
 
 function sqliteStorage(path: string): HostStorage & { close: () => void } {
@@ -59,6 +62,15 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
   };
 }
 
+function runScript(source: string, context: vm.Context, file: string): void {
+  const analysis = DYNAMIC_IMPORT.test(source) ? analyzeScript(source) : null;
+  vm.runInContext(
+    analysis == null ? source : withImports(source, analysis.imports),
+    context,
+    { filename: file },
+  );
+}
+
 export class HeadlessHost {
   private workers: HeadlessWorkers | null = null;
   private readonly url: string;
@@ -78,6 +90,7 @@ export class HeadlessHost {
   private ticker: ReturnType<typeof setInterval> | null = null;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private generation = 0;
+  private isDiscarded = false;
   web: HeadlessWeb | null = null;
 
   latency = 0;
@@ -222,6 +235,8 @@ export class HeadlessHost {
       modules: web.stubs(),
     });
     web.scale = this.env.scale ?? 3;
+    web.wasDiscarded = this.isDiscarded;
+    this.isDiscarded = false;
     this.web = web;
     let isStepping = false;
     const step = (): void => {
@@ -321,9 +336,11 @@ export class HeadlessHost {
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query, scope) => core.mediaMatches(query, scope),
-      print: () => {
+      beginPrint: () => {
         const margin = 96 / 2.54;
         core.beginPrint(816, 1056, [margin, margin, margin, margin]);
+      },
+      endPrint: () => {
         core.endPrint();
       },
       drag: (x, y, toX, toY, duration) => {
@@ -387,9 +404,7 @@ export class HeadlessHost {
           path.normalize(new URL(url).pathname),
         );
         if (!existsSync(file)) return false;
-        vm.runInContext(readFileSync(file, "utf8"), context, {
-          filename: file,
-        });
+        runScript(readFileSync(file, "utf8"), context, file);
         return true;
       },
       reload: (url) => {
@@ -440,9 +455,12 @@ export class HeadlessHost {
     };
     process.on("unhandledRejection", this.onRejection);
     this.context = context;
-    vm.runInContext(source, context, {
-      filename: this.script ?? "nativium-client.js",
-    });
+    runScript(source, context, this.script ?? "nativium-client.js");
+  }
+
+  async discard(): Promise<void> {
+    this.isDiscarded = true;
+    await this.restart();
   }
 
   evaluate(code: string): unknown {

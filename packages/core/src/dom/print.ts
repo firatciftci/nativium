@@ -41,6 +41,13 @@ function fire(windows: Array<EventTarget>, type: string): void {
   }
 }
 
+const media = { refresh: (): void => {} };
+const state = { isBusy: false };
+
+export function onPrintMedia(refresh: () => void): void {
+  media.refresh = refresh;
+}
+
 export function printDocument(owner: SNDocument): void {
   if (Reflect.get(owner, "readyState") !== "complete") {
     if (pending.has(owner)) return;
@@ -55,14 +62,28 @@ export function printDocument(owner: SNDocument): void {
     );
     return;
   }
-  const windows: Array<EventTarget> = [];
-  windowsIn(owner, windows);
-  fire(windows, "beforeprint");
-  flush();
-  nativeHost()?.print?.(
-    owner === document
-      ? WHOLE_VIEWPORT
-      : (frameRootOf(owner) ?? WHOLE_VIEWPORT),
-  );
-  fire(windows, "afterprint");
+  if (state.isBusy) return;
+  state.isBusy = true;
+  setTimeout(() => {
+    const windows: Array<EventTarget> = [];
+    windowsIn(owner, windows);
+    fire(windows, "beforeprint");
+    queueMicrotask(() => {
+      flush();
+      const host = nativeHost();
+      host?.beginPrint?.(
+        owner === document
+          ? WHOLE_VIEWPORT
+          : (frameRootOf(owner) ?? WHOLE_VIEWPORT),
+      );
+      media.refresh();
+      queueMicrotask(() => {
+        flush();
+        host?.endPrint?.();
+        media.refresh();
+        state.isBusy = false;
+        fire(windows, "afterprint");
+      });
+    });
+  }, 0);
 }

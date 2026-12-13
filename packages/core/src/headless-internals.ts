@@ -79,11 +79,8 @@ export type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   matches: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches: (query: string, scope: number) => boolean;
-  beginPrint: (
-    width: number,
-    height: number,
-    margins: Array<number>,
-  ) => Array<number>;
+  beginPrint: (width: number, height: number, margins: Array<number>) => void;
+  pageGeometry: () => Array<number>;
   pageRepeats: () => Array<number>;
   endPrint: () => void;
   svg: (id: number) => SvgDrawing | null;

@@ -70,6 +70,18 @@ describe("the generators", () => {
     });
   }
 
+  it("names an inline event detail after the module's type on a dotted module name", () => {
+    const found = parse(
+      `export interface A { state: Event<{ state: string }> }\nexport default defineModule<A>("sn.status", {});`,
+    );
+    if (found == null) throw new Error("no spec");
+    const swift = generateSwift(found, "inline.native.ts");
+    const kotlin = generateKotlin(found, "inline.native.ts");
+    expect(swift).toContain("struct SnStatusStateDetail:");
+    expect(kotlin).toContain("data class SnStatusStateDetail(");
+    expect(`${swift}${kotlin}`).not.toMatch(/sn\.status[A-Z]/);
+  });
+
   it("matches the golden files for every kind of view", async () => {
     const name = "gauge.native.ts";
     const spec = load(name);
