@@ -7,7 +7,7 @@ import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { installTransfer, structuredClone } from "./clone.ts";
+import { structuredClone } from "./clone.ts";
 import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
@@ -29,6 +29,7 @@ import {
   TextDecoderStream,
   TextEncoderStream,
 } from "./streams.ts";
+import { installTransfer } from "./transfer.ts";
 import { URL, URLSearchParams } from "./url/url.ts";
 import { WebSocket } from "./websocket.ts";
 import {

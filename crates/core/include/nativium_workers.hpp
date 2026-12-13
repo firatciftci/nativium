@@ -813,7 +813,12 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     std::string url = args[0].asString(rt).utf8(rt);
     std::optional<std::vector<uint8_t>> bytes = platform_->fetch(url);
     if (!bytes) return jsi::Value(false);
-    rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
+    auto buffer = std::make_shared<detail::Bytes>(std::move(*bytes));
+    auto *realms = jsi::castInterface<facebook::hermes::IHermesRealms>(&rt);
+    if (realms != nullptr && count >= 2 && args[1].isObject() && !jsi::Object::strictEquals(rt, args[1].getObject(rt), rt.global()))
+      realms->runInRealm(args[1].getObject(rt), [&] { rt.evaluateJavaScript(buffer, url); });
+    else
+      rt.evaluateJavaScript(buffer, url);
     return jsi::Value(true);
   }));
   host.setProperty(rt, "evaluate", detail::hostFunction(rt, "evaluate", 2, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {

@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: each frame realm loads its own runtime script
+
+- On Hermes, every core-rendered frame realm now loads `/__nativium/realm-runtime.js`, which the Vite plugin serves in development and emits, compiled to bytecode, in release builds. The script installs the frame's own `Intl` polyfills, the locale methods, and `ArrayBuffer.prototype.transfer`, along with the core-js modules the app's realm uses: `Array.fromAsync`, `Array.prototype.toSorted`, and the `TypedArray` `toReversed`, `toSorted`, and `with` methods. A frame's `Intl` is no longer the app's object, as in Chromium, and the frame's built-ins match the app's. The Known differences sentence about shared `Intl` is gone.
+- `__nativium.load(url, global)` evaluates the script in the realm whose global it gets. A host function runs in the realm it was created in, so the frame can't load its own scripts by calling `load` from inside the realm.
+- The app passes the realm what it needs through a symbol-keyed property on the frame's global, which the script deletes before any page code runs: whether the app installed `Intl` polyfills, and the app's set of detached buffers, so that `detached` agrees across realms.
+- The script runs before `fixRealm()`, because core-js replaces `Function.prototype.toString`, and `fixRealm()` has to install the native-looking `toString` after it.
+- On sn-shared and sn-android, `Intl`, the locale methods, and the frame's built-ins match Chromium's frame results.
+
 ### 2026-12-13: `window` in Chromium's prototype shape, and child frames
 
 - Every Hermes runtime now turns on `SettableGlobalPrototype` (patch `0016`). `installWindow()` builds Chromium's chain: `window`, then `Window.prototype`, then the named properties object (`WindowProperties`), then `EventTarget.prototype`. `window` prints `[object Window]`, `window instanceof EventTarget` is `true`, and `Window` has Chromium's constants and constructor errors. The headless host sets the same chain on Node's global and removes Node's own `"global"` tag.

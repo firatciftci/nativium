@@ -42,7 +42,7 @@ type IntlHost = {
   platform?: string;
   languages?: Array<string>;
   intlData?: Call;
-  load?: (url: string) => boolean;
+  load?: (url: string, global?: object) => boolean;
   intl?: boolean;
 };
 
@@ -402,7 +402,7 @@ function hasLocale(name: string, tag: string): boolean {
 
 export function scriptPayload(base: string): () => Payload | undefined {
   return () => {
-    host()?.load?.(new URL(INTL_SCRIPT, base).href);
+    host()?.load?.(new URL(INTL_SCRIPT, base).href, globalThis);
     return Reflect.get(globalThis, "__nativiumIntl") as Payload | undefined;
   };
 }

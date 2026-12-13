@@ -239,7 +239,7 @@ export type Host = Backend & {
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;
-  load?: (url: string) => boolean;
+  load?: (url: string, global?: object) => boolean;
   scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;

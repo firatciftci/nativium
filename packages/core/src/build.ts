@@ -6,7 +6,13 @@ export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 export { modulePath, SOURCE_ROOT } from "./modules.ts";
 export * from "./native/codegen.ts";
 export { transformSpec } from "./native/generate-js.ts";
-export { buildScript, cached, TARGET, workerRuntime } from "./script-build.ts";
+export {
+  buildScript,
+  cached,
+  realmRuntime,
+  TARGET,
+  workerRuntime,
+} from "./script-build.ts";
 export { PARSER_PATH } from "./web/classic-script.ts";
 export { PARTS_GLOBAL, PARTS_PATH, SHARED_GLOBAL } from "./web/part-loader.ts";
-export { RUNTIME_PATH } from "./web/runtime-path.ts";
+export { REALM_PATH, RUNTIME_PATH } from "./web/runtime-path.ts";

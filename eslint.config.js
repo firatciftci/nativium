@@ -198,7 +198,10 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/common.ts"],
+    files: [
+      "packages/core/src/web/common.ts",
+      "packages/core/src/web/realm-runtime.ts",
+    ],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
   {
