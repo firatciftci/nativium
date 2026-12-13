@@ -44,12 +44,9 @@ const RUNTIME = /[/\\]react-router[/\\]dist[/\\].*\.js$/;
 const SCRIPTS = "isHydrated || isRSCRouterContext ? null";
 const SCROLL_SCRIPT =
   "if (!remixContext || remixContext.isSpaMode) return null;";
-const DYNAMIC_IMPORT =
-  /\bimport\(\s*\/\*\s*@vite-ignore\s*\*\/\s*\/\*\s*webpackIgnore: true\s*\*\/\s*([\w.]+)\s*\)/g;
 
 function nativeRuntime(code: string): string | null {
   const rewritten = code
-    .replaceAll(DYNAMIC_IMPORT, "globalThis.__nativium_import($1)")
     .replace(SCRIPTS, "true ? null")
     .replace(SCROLL_SCRIPT, "return null;");
   return rewritten === code ? null : rewritten;
