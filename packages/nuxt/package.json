@@ -1,0 +1,38 @@
+{
+  "name": "@nativium/nuxt",
+  "type": "module",
+  "version": "0.0.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
+    "directory": "packages/nuxt"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    ".": "./src/module.ts",
+    "./vite": "./src/vite.ts"
+  },
+  "peerDependencies": {
+    "nuxt": "^4.7.1",
+    "vue": "^3.5.46"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "@nativium/vite": "workspace:*"
+  },
+  "files": [
+    "src"
+  ],
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": false
+  },
+  "devDependencies": {
+    "nuxt": "4.7.1",
+    "vue": "^3.5.47"
+  }
+}

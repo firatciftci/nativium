@@ -38,3 +38,26 @@ export function documentSource(markup: string, renderer: string): string {
     lines.push(`body.innerHTML = ${JSON.stringify(content)};`);
   return lines.join("\n");
 }
+
+export function headScripts(markup: string): Array<string> {
+  const scripts: Array<string> = [];
+  const visit = (parent: DefaultTreeAdapterTypes.ParentNode): void => {
+    for (const node of parent.childNodes) {
+      if (!("tagName" in node)) continue;
+      const [text] = node.childNodes;
+      if (
+        text != null &&
+        "value" in text &&
+        node.tagName === "script" &&
+        node.attrs.some(
+          ({ name, value }) => name === "type" && value === "module",
+        ) &&
+        node.attrs.every(({ name }) => name !== "src")
+      )
+        scripts.push(text.value);
+      else visit(node);
+    }
+  };
+  visit(parse(markup));
+  return scripts;
+}

@@ -1,10 +1,14 @@
 import type { AppConfig } from "@nativium/core/internal/specs";
-import type { Capabilities } from "@nativium/vite/integration";
-import type { NativeApi } from "@nativium/vite/internal/plugins";
+import type {
+  Build,
+  Capabilities,
+  NativeApi,
+} from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
-import { CAPABILITIES_FILE } from "@nativium/vite/integration";
+import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
+import { findRunner } from "@nativium/vite/internal/integrations";
 import {
   existsSync,
   readdirSync,
@@ -201,8 +205,9 @@ export function devAppId(
 export async function devShell(
   root: string,
   platform: NativePlatform,
+  appConfig?: AppConfig,
 ): Promise<Shell> {
-  const config = await loadConfig(root);
+  const config = appConfig ?? (await loadConfig(root));
   const linked = link(root, { config });
   return {
     root,
@@ -221,6 +226,39 @@ export async function devShell(
   };
 }
 
+async function buildVite(
+  root: string,
+  outDir: string | undefined,
+): Promise<Build> {
+  const builder = await createBuilder({
+    root,
+    mode: "production",
+    ...(outDir != null && {
+      plugins: [
+        {
+          name: "nativium:out-dir",
+          enforce: "post",
+          config: (config) => ({
+            environments: {
+              ...(config.build?.outDir == null &&
+                config.environments?.client?.build?.outDir == null && {
+                  client: { build: { outDir: path.join(outDir, "web") } },
+                }),
+              native: { build: { outDir: path.join(outDir, "native") } },
+            },
+          }),
+        },
+      ],
+    }),
+  });
+  const api = nativeApi(builder.config.plugins);
+  const native = builder.environments.native;
+  if (api == null || native == null)
+    throw new Error("the Vite config has no Nativium plugin; add `nativium()`");
+  await builder.buildApp();
+  return { root, outDir: path.resolve(root, native.config.build.outDir), api };
+}
+
 export async function bundleApp(
   root: string,
   {
@@ -230,36 +268,17 @@ export async function bundleApp(
   }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
-  const builder = await createBuilder({
-    root,
-    mode: "production",
-    ...(outDir != null && {
-      plugins: [
-        {
-          name: "nativium:out-dir",
-          enforce: "post",
-          config: () => ({
-            environments: {
-              client: { build: { outDir: path.join(outDir, "web") } },
-              native: { build: { outDir: path.join(outDir, "native") } },
-            },
-          }),
-        },
-      ],
-    }),
-  });
-  const plugin = builder.config.plugins.find((item) => item.name === PLUGIN);
-  const native = builder.environments.native;
-  const api = plugin?.api as NativeApi | undefined;
-  if (api == null || native == null)
-    throw new Error("the Vite config has no Nativium plugin; add `nativium()`");
-  await builder.buildApp();
+  const runner = await findRunner(root);
+  const built =
+    runner == null
+      ? await buildVite(root, outDir)
+      : await runner.build(root, { outDir });
+  const { api, outDir: bundle } = built;
   const options = api.app;
   const capabilities = JSON.parse(
-    readFileSync(path.join(root, CAPABILITIES_FILE), "utf8"),
+    readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
   const linked = link(root, { config: api.config, capabilities });
-  const bundle = path.resolve(root, native.config.build.outDir);
   linkFamilies(bundle, linked.families);
   if (hasBytecode) compile(bundle);
   const manifest = JSON.parse(

@@ -6,29 +6,7 @@ The Svelte integration for Nativium.
 
 ## @nativium/svelte/vite
 
-<!-- generated: svelte-vite -->
-
-```ts
-import { svelte } from "@nativium/svelte/vite";
-```
-
-<!-- end generated -->
-
-### svelte
-
-Returns the Vite plugins that compile your Svelte components for the web and for native. Put it before [`nativium`](nativium-vite#nativium) and give it the options of `@sveltejs/vite-plugin-svelte`, which it runs for you.
-
-When [`@nativium/ui`](nativium-ui) is installed, `ui` aliases Bits UI and Vaul to its native components in the native build (`true` by default).
-
-<!-- generated: svelte-vite-svelte -->
-
-```ts
-export function svelte(
-  options?: Partial<Options> & { ui?: boolean },
-): Array<Plugin>;
-```
-
-<!-- end generated -->
+`nativium` loads this entry itself when `@nativium/svelte` is in your `package.json`, so you don't import it. It pairs with `svelte` from `@sveltejs/vite-plugin-svelte` and compiles your components for the native app with the same options. When [`@nativium/ui`](nativium-ui) is installed, it also swaps Bits UI and Vaul for their native components in the native build.
 
 ## @nativium/svelte/native
 

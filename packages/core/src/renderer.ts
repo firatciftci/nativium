@@ -416,12 +416,14 @@ export function setDialogHooks(hooks: DialogHooks): void {
   dialogs.hooks = hooks;
 }
 
+export type InPlaceLoad = { done: Promise<void> };
+
 export type LinkNavigation = {
   source: SNElement;
   formData: FormData | null;
   isUser: boolean;
   downloadRequest: string | null;
-  instead: ((leave: (href: string) => void) => void) | null;
+  instead: ((leave: (href: string) => void) => InPlaceLoad | null) | null;
 };
 
 export const navigationHooks: {
@@ -7298,12 +7300,14 @@ export type FormPost = {
   body: BodyInit;
 };
 
-const formPosts: { didHandle: ((post: FormPost) => boolean) | null } = {
-  didHandle: null,
+const formPosts: { submit: ((post: FormPost) => InPlaceLoad | null) | null } = {
+  submit: null,
 };
 
-export function handleFormPosts(didHandle: (post: FormPost) => boolean): void {
-  formPosts.didHandle = didHandle;
+export function handleFormPosts(
+  submit: (post: FormPost) => InPlaceLoad | null,
+): void {
+  formPosts.submit = submit;
 }
 
 function isSubmitButton(element: SNElement): boolean {
@@ -7347,7 +7351,7 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   if (method === "get") {
     const url = new URL(action);
     url.search = params.toString();
-    submitNavigation(form, url.href, null, null);
+    submitNavigation(submitter ?? form, url.href, null, null);
     return;
   }
   if (method !== "post") return;
@@ -7355,17 +7359,23 @@ function formSubmitted(form: SNElement, submitter: SNElement | null): void {
   const enctype =
     override == null ? builtin<string>(form, "enctype") : formEnctype(override);
   const body = (enctype === "multipart/form-data" ? data : params) as BodyInit;
-  submitNavigation(form, action, data, (leave) => {
-    if (formPosts.didHandle?.({ form, action: new URL(action), enctype, body }))
-      return;
+  submitNavigation(submitter ?? form, action, data, (leave) => {
+    const handled = formPosts.submit?.({
+      form,
+      action: new URL(action),
+      enctype,
+      body,
+    });
+    if (handled != null) return handled;
     void fetch(action, { method: "POST", body }).then((response) => {
       leave(response.url === "" ? action : response.url);
     });
+    return null;
   });
 }
 
 function submitNavigation(
-  form: SNElement,
+  source: SNElement,
   href: string,
   formData: FormData | null,
   instead: LinkNavigation["instead"],
@@ -7373,7 +7383,7 @@ function submitNavigation(
   const isUser = userActivation.isActive;
   setTimeout(() => {
     navigationHooks.navigate?.(href, {
-      source: form,
+      source,
       formData,
       isUser,
       downloadRequest: null,
@@ -7450,11 +7460,13 @@ function followLink(anchor: SNElement, isUser: boolean): void {
     instead: isDownload
       ? () => {
           download(anchor, url);
+          return null;
         }
       : url.origin === here.origin
         ? null
         : () => {
             nativeHost()?.openURL?.(url.href);
+            return null;
           },
   });
 }

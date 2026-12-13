@@ -252,6 +252,15 @@ export type Host = Backend & {
     before: (context: unknown, realm: object | null) => void,
     after: () => void,
   ) => boolean;
+  setCodeGenerationCallback?: (
+    callback:
+      | ((
+          global: object,
+          source: string | undefined,
+          original: unknown,
+        ) => string | { error: string } | undefined)
+      | undefined,
+  ) => boolean;
   setIsHTMLDDA?: (object: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
