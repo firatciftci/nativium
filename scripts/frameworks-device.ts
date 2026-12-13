@@ -475,7 +475,17 @@ if (unknown.length > 0)
   throw new Error(
     `${unknown.join(", ")} isn't in frameworks/; use ${Object.keys(APPS).join(", ")}`,
   );
-if (platform === "ios")
+function isBooted(): boolean {
+  const { devices } = JSON.parse(
+    run("xcrun", ["simctl", "list", "devices", "--json"]),
+  ) as { devices: Record<string, Array<{ udid: string; state: string }>> };
+  for (const list of Object.values(devices))
+    for (const entry of list)
+      if (entry.udid === udid) return entry.state === "Booted";
+  return false;
+}
+
+if (platform === "ios" && !isBooted())
   run("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
 if (process.env.DEVAPP === "1")
   run(process.execPath, [
