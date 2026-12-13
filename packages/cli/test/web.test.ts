@@ -55,3 +55,16 @@ it("goes back and forward through same-document history entries", async () => {
   );
   expect(await path("forward")).toBe("/first");
 }, 60_000);
+
+it("points a bare word that is an element's text at its text selector", async () => {
+  await controller.drive(
+    "eval",
+    [
+      'document.body.append(Object.assign(document.createElement("button"), { textContent: "Done" }))',
+    ],
+    "web",
+  );
+  await expect(controller.drive("tap", ["Done"], "web")).rejects.toThrow(
+    "no element matches Done, but an element has that exact text: select it with text=Done",
+  );
+}, 60_000);
