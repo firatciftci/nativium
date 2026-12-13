@@ -87,10 +87,6 @@ struct FlexItem {
     /// Is the size of this item locked
     frozen: bool,
 
-    /// Either the max- or min- content flex fraction
-    /// See https://www.w3.org/TR/css-flexbox-1/#intrinsic-main-sizes
-    content_flex_fraction: f32,
-
     /// The proposed inner size of this item
     hypothetical_inner_size: Size<f32>,
     /// The proposed outer size of this item
@@ -123,11 +119,6 @@ impl FlexItem {
     /// The size that the item's size styles exclude: padding + border for `box-sizing: content-box`, otherwise zero
     fn box_sizing_adjustment(&self, style: &impl CoreStyle) -> Size<f32> {
         if style.box_sizing() == BoxSizing::ContentBox { (self.padding + self.border).sum_axes() } else { Size::ZERO }
-    }
-
-    /// Returns true if the item is a <https://www.w3.org/TR/css-overflow-3/#scroll-container>
-    fn is_scroll_container(&self) -> bool {
-        self.overflow.x.is_scroll_container() | self.overflow.y.is_scroll_container()
     }
 
     /// Whether the used cross size of the item is the cross size of its flex line: it has a cross size of
@@ -409,15 +400,16 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     let mut flex_lines = if constants.is_balance {
         collect_balanced_flex_lines(&constants, available_space, &mut flex_items)
     } else {
-        collect_flex_lines(&constants, available_space, &mut flex_items)
+        collect_flex_lines(&constants, &mut flex_items)
     };
     #[cfg(not(feature = "flexbox_balance"))]
-    let mut flex_lines = collect_flex_lines(&constants, available_space, &mut flex_items);
+    let mut flex_lines = collect_flex_lines(&constants, &mut flex_items);
 
     // If container size is undefined, determine the container's main size
     // and then re-resolve gaps based on newly determined size
     debug_log!("determine_container_main_size");
-    if constants.node_outer_size.main(constants.dir).is_none() {
+    let main_size_is_content_based = constants.node_outer_size.main(constants.dir).is_none();
+    if main_size_is_content_based {
         determine_container_main_size(tree, available_space, &mut flex_lines, &mut constants);
         constants.node_inner_size.set_main(constants.dir, Some(constants.inner_container_size.main(constants.dir)));
         constants.node_outer_size.set_main(constants.dir, Some(constants.container_size.main(constants.dir)));
@@ -441,6 +433,15 @@ fn compute_preliminary(tree: &mut impl LayoutFlexboxContainer, node: NodeId, inp
     if run_mode == RunMode::ComputeSize && constants.dir.main_axis_is_requested_axis(inputs.axis) {
         let size = Size::ZERO.with_main(constants.dir, constants.container_size.main(constants.dir));
         return LayoutOutput::from_outer_size(size);
+    }
+
+    #[cfg(feature = "flexbox_balance")]
+    let recollect = constants.is_row && constants.is_wrap && !constants.is_balance && main_size_is_content_based;
+    #[cfg(not(feature = "flexbox_balance"))]
+    let recollect = constants.is_row && constants.is_wrap && main_size_is_content_based;
+    if recollect {
+        drop(flex_lines);
+        flex_lines = collect_flex_lines(&constants, &mut flex_items);
     }
 
     // 6. Resolve the flexible lengths of all the flex items to find their used main size.
@@ -908,7 +909,6 @@ fn generate_anonymous_flex_items(
                 hypothetical_outer_size: Size::zero(),
                 target_size: Size::zero(),
                 outer_target_size: Size::zero(),
-                content_flex_fraction: 0.0,
 
                 baseline: 0.0,
 
@@ -1277,37 +1277,23 @@ fn determine_flex_base_size(
 ///
 ///       **Note that the "collect as many" line will collect zero-sized flex items onto the end of the previous line even if the last non-zero item exactly "filled up" the line**.
 #[inline]
-fn collect_flex_lines<'a>(
-    constants: &AlgoConstants,
-    available_space: Size<AvailableSpace>,
-    flex_items: &'a mut Vec<FlexItem>,
-) -> Vec<FlexLine<'a>> {
-    // Wrapping into multiple lines requires a definite main size. If the container's known main size
-    // is derived from its own content (and is thus indefinite) then all items are collected into a
-    // single flex line, matching how the container was sized under a min/max-content constraint.
-    if !constants.is_wrap || !constants.known_main_size_is_definite {
+fn collect_flex_lines<'a>(constants: &AlgoConstants, flex_items: &'a mut Vec<FlexItem>) -> Vec<FlexLine<'a>> {
+    if !constants.is_wrap {
         let mut lines = new_vec_with_capacity(1);
         lines.push(FlexLine { items: flex_items.as_mut_slice(), cross_size: 0.0, offset_cross: 0.0 });
         lines
     } else {
-        let main_axis_available_space = match constants.max_size.main(constants.dir) {
-            Some(max_size) => AvailableSpace::Definite({
-                let available = available_space.main(constants.dir).into_option().unwrap_or(max_size);
-                // If the container's main size is not definite then it is at most the max main size,
-                // so the max size (and not the available space) is the limit that items wrap against.
-                let available = if constants.has_definite_main_size { available } else { available.min(max_size) };
-                available.maybe_max(constants.min_size.main(constants.dir))
-            }),
-            // A column container's automatic main size is content-based, so definite available space
-            // handed down by an ancestor does not constrain where its lines wrap. Automatic widths
-            // resolve against available space, so rows do wrap against it.
-            None if !constants.dir.is_row()
-                && !constants.has_definite_main_size
-                && available_space.main(constants.dir).is_definite() =>
-            {
-                AvailableSpace::MaxContent
-            }
-            None => available_space.main(constants.dir),
+        let main_axis_available_space = match constants.node_inner_size.main(constants.dir) {
+            Some(inner_main_size) => AvailableSpace::Definite(inner_main_size),
+            None if constants.is_row => AvailableSpace::MaxContent,
+            None => match constants.max_size.main(constants.dir) {
+                Some(max_size) => AvailableSpace::Definite(
+                    (max_size.maybe_max(constants.min_size.main(constants.dir))
+                        - constants.content_box_inset.main_axis_sum(constants.dir))
+                    .max(0.0),
+                ),
+                None => AvailableSpace::MaxContent,
+            },
         };
 
         match main_axis_available_space {
@@ -1333,7 +1319,8 @@ fn collect_flex_lines<'a>(
             AvailableSpace::Definite(main_axis_available_space) => {
                 let mut lines = new_vec_with_capacity(1);
                 let mut flex_items = &mut flex_items[..];
-                let main_axis_gap = constants.gap.main(constants.dir);
+                let main_axis_gap = layout_units(constants.gap.main(constants.dir));
+                let main_axis_available_space = layout_units(main_axis_available_space);
 
                 while !flex_items.is_empty() {
                     // Find index of the first item in the next line
@@ -1346,7 +1333,8 @@ fn collect_flex_lines<'a>(
                             // Gaps only occur between items (not before the first one or after the last one)
                             // So first item in the line does not contribute a gap to the line length
                             let gap_contribution = if idx == 0 { 0.0 } else { main_axis_gap };
-                            line_length += child.hypothetical_outer_size.main(constants.dir) + gap_contribution;
+                            line_length +=
+                                layout_units(child.hypothetical_outer_size.main(constants.dir)) + gap_contribution;
                             line_length > main_axis_available_space && idx != 0
                         })
                         .map(|(idx, _)| idx)
@@ -1476,313 +1464,31 @@ fn determine_container_main_size(
     let main_content_box_inset = constants.content_box_inset.main_axis_sum(constants.dir);
 
     let outer_main_size: f32 = constants.node_outer_size.main(constants.dir).unwrap_or_else(|| {
-        match available_space.main(dir) {
-            AvailableSpace::Definite(main_axis_available_space) => {
-                let main_axis_gap = constants.gap.main(constants.dir);
-                let item_main_length = |child: &FlexItem| {
-                    let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
-                    (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
-                        + child.margin.main_axis_sum(constants.dir))
-                    .max(padding_border_sum)
-                };
-                let longest_line_length: f32 = lines
-                    .iter()
-                    .map(|line| {
-                        let line_main_axis_gap = sum_axis_gaps(main_axis_gap, line.items.len());
-                        let total_target_size = line.items.iter().map(item_main_length).sum::<f32>();
-                        total_target_size + line_main_axis_gap
-                    })
-                    .max_by(|a, b| a.total_cmp(b))
-                    .unwrap_or(0.0);
-                let size = longest_line_length + main_content_box_inset;
+        #[cfg(feature = "flexbox_balance")]
+        if constants.is_balance {
+            return match available_space.main(dir) {
+                AvailableSpace::Definite(available) => balanced_container_main_size(lines, constants, available),
+                _ => longest_line_length(lines, constants) + main_content_box_inset,
+            };
+        }
 
-                // A balanced container can produce multiple lines that all fit within the
-                // available space (via `flex-line-count`), in which case fit-content sizing
-                // uses its max-content size: the longest line when items are balanced across
-                // the minimum line count without a size limit.
-                #[cfg(feature = "flexbox_balance")]
-                if constants.is_balance {
-                    let min_line_count = constants.line_count.unwrap_or(1);
-                    let item_count = lines.iter().map(|line| line.items.len()).sum::<usize>();
-                    if item_count == 0 {
-                        return size;
-                    }
-                    let mut item_lengths: Vec<f32> = new_vec_with_capacity(item_count);
-                    for line in lines.iter() {
-                        for child in line.items.iter() {
-                            item_lengths.push(item_main_length(child));
-                        }
-                    }
-                    let item_counts = balance::balanced_line_item_counts(
-                        item_lengths.iter().copied(),
-                        f32::INFINITY,
-                        main_axis_gap,
-                        min_line_count.max(1) as usize,
-                    );
-                    let mut widest_line_length: f32 = 0.0;
-                    let mut index = 0;
-                    for count in item_counts {
-                        let line_length: f32 = item_lengths[index..index + count].iter().sum::<f32>()
-                            + sum_axis_gaps(main_axis_gap, count);
-                        widest_line_length = widest_line_length.max(line_length);
-                        index += count;
-                    }
-                    let max_content_size = widest_line_length + main_content_box_inset;
-                    return f32_max(size, f32_min(max_content_size, main_axis_available_space));
-                }
+        if !constants.is_row {
+            return longest_line_length(lines, constants) + main_content_box_inset;
+        }
 
-                if lines.len() > 1 { f32_max(size, main_axis_available_space) } else { size }
-            }
-            AvailableSpace::MinContent if constants.is_wrap => {
-                let longest_line_length: f32 = lines
-                    .iter()
-                    .map(|line| {
-                        let line_main_axis_gap = sum_axis_gaps(constants.gap.main(constants.dir), line.items.len());
-                        let total_target_size = line
-                            .items
-                            .iter()
-                            .map(|child| {
-                                let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
-                                (child.flex_basis.maybe_max(child.min_size.main(constants.dir))
-                                    + child.margin.main_axis_sum(constants.dir))
-                                .max(padding_border_sum)
-                            })
-                            .sum::<f32>();
-                        total_target_size + line_main_axis_gap
-                    })
-                    .max_by(|a, b| a.total_cmp(b))
-                    .unwrap_or(0.0);
-                longest_line_length + main_content_box_inset
-            }
-            AvailableSpace::MinContent | AvailableSpace::MaxContent => {
-                // Define a base main_size variable. This is mutated once for iteration over the outer
-                // loop over the flex lines as:
-                //   "The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line."
-                let mut main_size = 0.0;
-
-                for line in lines.iter_mut() {
-                    for item in line.items.iter_mut() {
-                        let style_min = item.min_size.main(constants.dir);
-                        let margin_sum = item.margin.main_axis_sum(constants.dir);
-                        let style_preferred = item.size.main(constants.dir);
-                        let style_max = item.max_size.main(constants.dir);
-
-                        // The spec seems a bit unclear on this point (my initial reading was that the `.maybe_max(style_preferred)` should
-                        // not be included here), however for row containers this matches both Chrome and Firefox as of 9th March 2023.
-                        // For column containers the flex base size alone is the clamping basis (as the spec says): a column item's
-                        // `height` must not inflate the container's max-content size beyond the item's flex-basis.
-                        // The grow:0 cap only selects cheap content_contribution match arms: such items have no
-                        // positive flex-fraction contribution, so the cap no longer changes their final size.
-                        //
-                        // Spec: https://www.w3.org/TR/css-flexbox-1/#intrinsic-item-contributions
-                        // Spec modification: https://www.w3.org/TR/css-flexbox-1/#change-2016-max-contribution
-                        // Issue: https://github.com/w3c/csswg-drafts/issues/1435
-                        // Gentest: padding_border_overrides_size_flex_basis_0.html
-                        // Gentest: blockflex_min_content_ignores_own_height_as_percentage_basis.html
-                        let clamping_basis = if constants.is_row {
-                            Some(item.flex_basis).maybe_max(style_preferred)
-                        } else {
-                            Some(item.flex_basis)
-                        };
-                        let flex_basis_min = clamping_basis.filter(|_| item.flex_shrink == 0.0);
-                        let flex_basis_max = clamping_basis.filter(|_| item.flex_grow == 0.0);
-
-                        let min_main_size = style_min
-                            .maybe_max(flex_basis_min)
-                            .or(flex_basis_min)
-                            .unwrap_or(item.resolved_minimum_main_size)
-                            .max(item.resolved_minimum_main_size);
-                        let max_main_size =
-                            style_max.maybe_min(flex_basis_max).or(flex_basis_max).unwrap_or(f32::INFINITY);
-
-                        let content_contribution = match (min_main_size, style_preferred, max_main_size) {
-                            // If the clamping values are such that max <= min, then we can avoid the expensive step of computing the content size
-                            // as we know that the clamping values will override it anyway
-                            (min, Some(pref), max) if max <= min || max <= pref => pref.min(max).max(min) + margin_sum,
-                            (min, _, max) if max <= min => min + margin_sum,
-
-                            // Else compute the min- or -max content size and apply the full formula for computing the
-                            // min- or max- content contribution
-                            _ if item.is_scroll_container() => item.flex_basis + margin_sum,
-
-                            // If the item has a definite preferred main size then that is its content
-                            // contribution (an inherent-size measure of the item would return it), floored
-                            // by the item's main-axis padding+border, so measuring the item can be skipped.
-                            // Min/max clamping is applied in the same way as for measured contributions.
-                            (_, Some(pref), _) => {
-                                let item_pb_main = item.padding.main_axis_sum(constants.dir)
-                                    + item.border.main_axis_sum(constants.dir);
-                                let inner_main_size = pref.max(item_pb_main);
-                                if constants.is_row {
-                                    (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
-                                } else {
-                                    (inner_main_size.max(item.flex_basis) + margin_sum)
-                                        .maybe_clamp(style_min, style_max)
-                                }
-                            }
-
-                            _ => {
-                                // Parent size for child sizing
-                                let cross_axis_parent_size = constants.node_inner_size.cross(dir);
-
-                                // Available space for child sizing (excluding the child's margins)
-                                let child_min_cross = item.min_size.cross(dir);
-                                let child_max_cross = item.max_size.cross(dir);
-                                let cross_axis_available_space: AvailableSpace = available_space
-                                    .cross(dir)
-                                    .map_definite_value(|val| {
-                                        (constants.divided_cross_space(cross_axis_parent_size.unwrap_or(val))
-                                            - item.margin.cross_axis_sum(dir))
-                                        .max(0.0)
-                                    })
-                                    .maybe_clamp(child_min_cross, child_max_cross);
-
-                                let child_available_space = available_space.with_cross(dir, cross_axis_available_space);
-
-                                // Known dimensions for child sizing
-                                let child_known_dimensions = {
-                                    let mut ckd = item.size.with_main(dir, None);
-                                    // Clamp the definite cross size by the cross min/max sizes, as
-                                    // `determine_flex_base_size` does: an item measured wider than its
-                                    // max-width wraps onto fewer lines and under-reports its height.
-                                    let transferred_min_size =
-                                        item.min_size.maybe_apply_aspect_ratio(item.aspect_ratio);
-                                    let transferred_max_size =
-                                        item.max_size.maybe_apply_aspect_ratio(item.aspect_ratio);
-                                    ckd.set_cross(
-                                        dir,
-                                        ckd.cross(dir).maybe_clamp(
-                                            transferred_min_size.cross(dir),
-                                            transferred_max_size.cross(dir),
-                                        ),
-                                    );
-                                    if item.align_self == AlignSelf::STRETCH && ckd.cross(dir).is_none() {
-                                        ckd.set_cross(dir, cross_axis_available_space.into_option());
-                                    }
-                                    ckd
-                                };
-
-                                // Either the min- or max- content size depending on which constraint we are sizing under.
-                                // TODO: Optimise by using already computed values where available
-                                debug_log!("COMPUTE CHILD BASE SIZE (for intrinsic main size):");
-                                let measured_main_size = tree.measure_child_size(
-                                    item.node,
-                                    child_known_dimensions,
-                                    constants.node_inner_size,
-                                    child_available_space,
-                                    SizingMode::ContentSize,
-                                    dir.main_axis(),
-                                    Line::FALSE,
-                                );
-
-                                // A known cross size is transferred through the item's aspect-ratio
-                                // and floors the measured content size
-                                let transferred_main_size = item
-                                    .aspect_ratio
-                                    .zip(child_known_dimensions.cross(dir))
-                                    .map(|(ratio, cross)| if constants.is_row { cross * ratio } else { cross / ratio });
-
-                                let inner_main_size = measured_main_size.maybe_max(transferred_main_size);
-
-                                // This is somewhat bizarre in that it's asymmetrical depending whether the flex container is a column or a row.
-                                //
-                                // I *think* this might relate to https://drafts.csswg.org/css-flexbox-1/#algo-main-container:
-                                //
-                                //    "The automatic block size of a block-level flex container is its max-content size."
-                                //
-                                // Which could suggest that flex-basis defining a vertical size does not shrink because it is in the block axis, and the automatic size
-                                // in the block axis is a MAX content size. Whereas a flex-basis defining a horizontal size does shrink because the automatic size in
-                                // inline axis is MIN content size (although I don't have a reference for that).
-                                //
-                                // Ultimately, this was not found by reading the spec, but by trial and error fixing tests to align with Webkit/Firefox output.
-                                // (see the `flex_basis_unconstraint_row` and `flex_basis_uncontraint_column` generated tests which demonstrate this)
-                                if constants.is_row {
-                                    (inner_main_size + margin_sum).maybe_clamp(style_min, style_max)
-                                } else {
-                                    (inner_main_size.max(item.flex_basis) + margin_sum)
-                                        .maybe_clamp(style_min, style_max)
-                                }
-                            }
-                        };
-                        item.content_flex_fraction = {
-                            let diff = content_contribution - margin_sum - item.flex_basis;
-                            if diff > 0.0 {
-                                diff / f32_max(1.0, item.flex_grow)
-                            } else if diff < 0.0 {
-                                let scaled_shrink_factor = f32_max(1.0, item.flex_shrink) * item.inner_flex_basis;
-                                diff / scaled_shrink_factor
-                            } else {
-                                // We are assuming that diff is 0.0 here and that we haven't accidentally introduced a NaN
-                                0.0
-                            }
-                        };
-                    }
-
-                    // TODO Spec says to scale everything by the line's max flex fraction. But neither Chrome nor firefox implement this
-                    // so we don't either. But if we did want to, we'd need this computation here (and to use it below):
-                    //
-                    // Within each line, find the largest max-content flex fraction among all the flex items.
-                    // let line_flex_fraction = line
-                    //     .items
-                    //     .iter()
-                    //     .map(|item| item.content_flex_fraction)
-                    //     .max_by(|a, b| a.total_cmp(b))
-                    //     .unwrap_or(0.0); // Unwrap case never gets hit because there is always at least one item a line
-
-                    // Add each item’s flex base size to the product of:
-                    //   - its flex grow factor (or scaled flex shrink factor,if the chosen max-content flex fraction was negative)
-                    //   - the chosen max-content flex fraction
-                    // then clamp that result by the max main size floored by the min main size.
-                    //
-                    // The flex container’s max-content size is the largest sum of the afore-calculated sizes of all items within a single line.
-                    // A wrapping row container is at least as large as its largest item (which matters when another item
-                    // has a negative margin). This matches Chrome. Firefox does not apply this floor.
-                    let floor_by_largest_item = constants.is_wrap && constants.is_row;
-                    let mut largest_item_size = 0.0f32;
-                    let item_main_size_sum = line
-                        .items
-                        .iter_mut()
-                        .map(|item| {
-                            let flex_fraction = item.content_flex_fraction;
-                            // let flex_fraction = line_flex_fraction;
-
-                            let flex_contribution = if item.content_flex_fraction > 0.0 {
-                                // The spec scales the contribution by a fractional grow factor. Web content relies on
-                                // factors below 1 being treated as 1, so only a factor of exactly 0 removes it.
-                                if item.flex_grow == 0.0 { 0.0 } else { f32_max(1.0, item.flex_grow) * flex_fraction }
-                            } else if item.content_flex_fraction < 0.0 {
-                                let scaled_shrink_factor = f32_max(1.0, item.flex_shrink) * item.inner_flex_basis;
-                                if scaled_shrink_factor == 0.0 { 0.0 } else { scaled_shrink_factor * flex_fraction }
-                            } else {
-                                0.0
-                            };
-                            // CSS Flexbox 9.9.1 step 4: clamp by the max main size floored by the min main size.
-                            let size = (item.flex_basis + flex_contribution)
-                                .maybe_clamp(Some(item.resolved_minimum_main_size), item.max_size.main(constants.dir))
-                                + item.margin.main_axis_sum(constants.dir);
-                            if floor_by_largest_item {
-                                // This floor is not in the spec: it exists for web compatibility, where a wrapping row
-                                // is never narrower than an item's content contribution. It therefore ignores both the
-                                // grow factor and the min/max clamp applied to `size` above.
-                                let unclamped_contribution = if flex_fraction > 0.0 {
-                                    f32_max(1.0, item.flex_grow) * flex_fraction
-                                } else {
-                                    flex_contribution
-                                };
-                                let unclamped_size =
-                                    item.flex_basis + unclamped_contribution + item.margin.main_axis_sum(constants.dir);
-                                largest_item_size = f32_max(largest_item_size, unclamped_size);
-                            }
-                            size
-                        })
-                        .sum::<f32>();
-
-                    let gap_sum = sum_axis_gaps(constants.gap.main(constants.dir), line.items.len());
-                    main_size = f32_max(main_size, f32_max(largest_item_size, item_main_size_sum + gap_sum))
-                }
-
-                main_size + main_content_box_inset
-            }
+        let available = available_space.main(dir);
+        let (min_content_size, max_content_size) = row_intrinsic_main_sizes(
+            tree,
+            available_space,
+            lines,
+            constants,
+            constants.is_wrap || available != AvailableSpace::MaxContent,
+            available != AvailableSpace::MinContent,
+        );
+        match available {
+            AvailableSpace::MinContent => min_content_size,
+            AvailableSpace::MaxContent => max_content_size,
+            AvailableSpace::Definite(available) => f32_max(min_content_size, f32_min(max_content_size, available)),
         }
     });
 
@@ -1790,11 +1496,178 @@ fn determine_container_main_size(
         .maybe_clamp(constants.min_size.main(constants.dir), constants.max_size.main(constants.dir))
         .max(main_content_box_inset - constants.scrollbar_gutter.main(constants.dir));
 
-    // let outer_main_size = inner_main_size + constants.padding_border.main_axis_sum(constants.dir);
     let inner_main_size = f32_max(outer_main_size - main_content_box_inset, 0.0);
     constants.container_size.set_main(constants.dir, outer_main_size);
     constants.inner_container_size.set_main(constants.dir, inner_main_size);
     constants.node_inner_size.set_main(constants.dir, Some(inner_main_size));
+}
+
+fn longest_line_length(lines: &[FlexLine<'_>], constants: &AlgoConstants) -> f32 {
+    let main_axis_gap = constants.gap.main(constants.dir);
+    lines
+        .iter()
+        .map(|line| {
+            line.items.iter().map(|item| item.hypothetical_outer_size.main(constants.dir)).sum::<f32>()
+                + sum_axis_gaps(main_axis_gap, line.items.len())
+        })
+        .fold(0.0, f32_max)
+}
+
+fn row_intrinsic_main_sizes(
+    tree: &mut impl LayoutFlexboxContainer,
+    available_space: Size<AvailableSpace>,
+    lines: &[FlexLine<'_>],
+    constants: &AlgoConstants,
+    needs_min_content: bool,
+    needs_max_content: bool,
+) -> (f32, f32) {
+    let dir = constants.dir;
+    let mut min_content_size: f32 = 0.0;
+    let mut max_content_size: f32 = 0.0;
+    let mut item_count = 0;
+
+    for item in lines.iter().flat_map(|line| line.items.iter()) {
+        item_count += 1;
+        let margin_sum = item.margin.main_axis_sum(dir);
+        let hypothetical_main_size = item.hypothetical_inner_size.main(dir);
+        let final_contribution = |contribution: f32| {
+            let cant_move = (contribution > item.flex_basis && item.flex_grow == 0.0)
+                || (contribution < item.flex_basis && item.flex_shrink == 0.0);
+            if cant_move && item.flex_basis_is_definite { hypothetical_main_size } else { contribution }
+        };
+
+        if needs_min_content {
+            let min_contribution =
+                row_item_contribution(tree, available_space, item, constants, AvailableSpace::MinContent);
+            if constants.is_wrap {
+                min_content_size = f32_max(min_content_size, min_contribution + margin_sum);
+            } else {
+                min_content_size += final_contribution(min_contribution) + margin_sum;
+            }
+        }
+
+        if needs_max_content {
+            let max_contribution =
+                row_item_contribution(tree, available_space, item, constants, AvailableSpace::MaxContent);
+            max_content_size += final_contribution(max_contribution) + margin_sum;
+        }
+    }
+
+    let gap_sum = sum_axis_gaps(constants.gap.main(dir), item_count);
+    if !constants.is_wrap {
+        min_content_size += gap_sum;
+    }
+    max_content_size += gap_sum;
+
+    let min_content_size = min_content_size.max(0.0);
+    let max_content_size = f32_max(max_content_size, min_content_size);
+    let inset = constants.content_box_inset.main_axis_sum(dir);
+    (min_content_size + inset, max_content_size + inset)
+}
+
+fn row_item_contribution(
+    tree: &mut impl LayoutFlexboxContainer,
+    available_space: Size<AvailableSpace>,
+    item: &FlexItem,
+    constants: &AlgoConstants,
+    constraint: AvailableSpace,
+) -> f32 {
+    let dir = constants.dir;
+    let style_min = item.min_size.main(dir);
+    let style_max = item.max_size.main(dir);
+    let padding_border_sum = item.padding.main_axis_sum(dir) + item.border.main_axis_sum(dir);
+
+    if let Some(preferred) = item.size.main(dir) {
+        return preferred.maybe_clamp(style_min, style_max).max(padding_border_sum);
+    }
+
+    let cross_axis_parent_size = constants.node_inner_size.cross(dir);
+    let cross_axis_available_space: AvailableSpace = available_space
+        .cross(dir)
+        .map_definite_value(|val| {
+            (constants.divided_cross_space(cross_axis_parent_size.unwrap_or(val)) - item.margin.cross_axis_sum(dir))
+                .max(0.0)
+        })
+        .maybe_clamp(item.min_size.cross(dir), item.max_size.cross(dir));
+
+    let child_known_dimensions = {
+        let mut ckd = item.size.with_main(dir, None);
+        let transferred_min_size = item.min_size.maybe_apply_aspect_ratio(item.aspect_ratio);
+        let transferred_max_size = item.max_size.maybe_apply_aspect_ratio(item.aspect_ratio);
+        ckd.set_cross(
+            dir,
+            ckd.cross(dir).maybe_clamp(transferred_min_size.cross(dir), transferred_max_size.cross(dir)),
+        );
+        if item.align_self == AlignSelf::STRETCH && ckd.cross(dir).is_none() {
+            ckd.set_cross(dir, cross_axis_available_space.into_option());
+        }
+        ckd
+    };
+
+    let measured_main_size = tree.measure_child_size(
+        item.node,
+        child_known_dimensions,
+        constants.node_inner_size,
+        available_space.with_main(dir, constraint).with_cross(dir, cross_axis_available_space),
+        SizingMode::ContentSize,
+        dir.main_axis(),
+        Line::FALSE,
+    );
+
+    let transferred_main_size =
+        item.aspect_ratio.zip(child_known_dimensions.cross(dir)).map(|(ratio, cross)| cross * ratio);
+
+    measured_main_size.maybe_max(transferred_main_size).maybe_clamp(style_min, style_max).max(padding_border_sum)
+}
+
+#[cfg(feature = "flexbox_balance")]
+fn balanced_container_main_size(
+    lines: &[FlexLine<'_>],
+    constants: &AlgoConstants,
+    main_axis_available_space: f32,
+) -> f32 {
+    let main_content_box_inset = constants.content_box_inset.main_axis_sum(constants.dir);
+    let main_axis_gap = constants.gap.main(constants.dir);
+    let item_main_length = |child: &FlexItem| {
+        let padding_border_sum = (child.padding + child.border).main_axis_sum(constants.dir);
+        (child.flex_basis.maybe_max(child.min_size.main(constants.dir)) + child.margin.main_axis_sum(constants.dir))
+            .max(padding_border_sum)
+    };
+    let longest_line_length: f32 = lines
+        .iter()
+        .map(|line| {
+            line.items.iter().map(item_main_length).sum::<f32>() + sum_axis_gaps(main_axis_gap, line.items.len())
+        })
+        .fold(0.0, f32_max);
+    let size = longest_line_length + main_content_box_inset;
+
+    let min_line_count = constants.line_count.unwrap_or(1);
+    let item_count = lines.iter().map(|line| line.items.len()).sum::<usize>();
+    if item_count == 0 {
+        return size;
+    }
+    let mut item_lengths: Vec<f32> = new_vec_with_capacity(item_count);
+    for line in lines.iter() {
+        for child in line.items.iter() {
+            item_lengths.push(item_main_length(child));
+        }
+    }
+    let item_counts = balance::balanced_line_item_counts(
+        item_lengths.iter().copied(),
+        f32::INFINITY,
+        main_axis_gap,
+        min_line_count.max(1) as usize,
+    );
+    let mut widest_line_length: f32 = 0.0;
+    let mut index = 0;
+    for count in item_counts {
+        let line_length: f32 =
+            item_lengths[index..index + count].iter().sum::<f32>() + sum_axis_gaps(main_axis_gap, count);
+        widest_line_length = widest_line_length.max(line_length);
+        index += count;
+    }
+    let max_content_size = widest_line_length + main_content_box_inset;
+    f32_max(size, f32_min(max_content_size, main_axis_available_space))
 }
 
 /// Resolve the flexible lengths of the items within a flex line.
@@ -3045,6 +2918,10 @@ fn collect_oof_candidates(
 ///   - The size of each gap
 ///   - The number of items (children or flex-lines) between which there are gaps
 #[inline(always)]
+fn layout_units(length: f32) -> f32 {
+    (length * 64.0).trunc()
+}
+
 fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {
     // Gaps only exist between items, so...
     if num_items <= 1 {
