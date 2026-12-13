@@ -1,25 +1,6 @@
-import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import path from "node:path";
-import process from "node:process";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-
-const run = promisify(execFile);
-const keyFile = fileURLToPath(
-  new URL("../../cli/hermesc/KEY", import.meta.url),
-);
-const key = existsSync(keyFile) ? readFileSync(keyFile, "utf8").trim() : "";
-const vm = path.join(
-  homedir(),
-  ".cache/nativium/hermes",
-  key,
-  "macos/bin/hermes",
-);
-const hasVM = key !== "" && process.platform === "darwin" && existsSync(vm);
+import { hasVM, printInVM } from "./fixtures/hermes-vm.ts";
 
 const PROBE = String.raw`(() => {
   const out = [];
@@ -65,10 +46,8 @@ afterAll(async () => {
 it.skipIf(!hasVM)(
   "shows built-in frames in Hermes stacks as Chromium does",
   async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "nativium-stack-"));
-    const file = path.join(dir, "probe.js");
-    writeFileSync(file, `print(${PROBE});\n`);
-    const { stdout } = await run(vm, ["-O0", file]);
-    expect(stdout.trim()).toBe(await page.evaluate<string>(PROBE));
+    expect(await printInVM(PROBE, ["-O0", "-Xmicrotask-queue"])).toBe(
+      await page.evaluate<string>(PROBE),
+    );
   },
 );
