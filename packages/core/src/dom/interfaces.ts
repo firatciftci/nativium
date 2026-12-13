@@ -94,7 +94,7 @@ const FOCUSABLE = "autofocus blur dataset focus style tabIndex";
 const LISTED =
   "checkValidity form name reportValidity setCustomValidity validationMessage validity willValidate";
 const TEXT_FIELD =
-  "autocomplete defaultValue disabled labels maxLength minLength placeholder readOnly required select selectionDirection selectionEnd selectionStart setRangeText setSelectionRange type value";
+  "autocomplete defaultValue disabled labels placeholder readOnly required select selectionDirection selectionEnd selectionStart setRangeText setSelectionRange type value";
 const SUBMITTER =
   "disabled formAction formEnctype formMethod formNoValidate formTarget labels popoverTargetAction popoverTargetElement type value";
 const HYPERLINK =

@@ -52,6 +52,18 @@ Bytes range(jsi::Runtime &rt, const jsi::Value *args, size_t count, size_t index
 
 }
 
+#if defined(__APPLE__)
+struct WGPUDeviceImpl;
+
+namespace dawn::native::metal {
+void WaitForCommandsToBeScheduled(WGPUDeviceImpl *device);
+}
+
+extern "C" void sn_gpu_wait_scheduled(WGPUDeviceImpl *device) {
+  dawn::native::metal::WaitForCommandsToBeScheduled(device);
+}
+#endif
+
 extern "C" __attribute__((visibility("default"))) void sn_unit_set_window(uint32_t canvas, void *window) {
   sn_gpu_set_window(canvas, window);
 }

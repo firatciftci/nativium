@@ -1029,6 +1029,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)tick:(CADisplayLink *)link {
+  [CATransaction begin];
   double started = CACurrentMediaTime() * 1000;
   _taskDepth++;
   [self frame:link];
@@ -1037,6 +1038,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
   }
   if (sn_core_animating(_core)) _link.paused = NO;
+  [CATransaction commit];
 }
 
 - (void)frame:(CADisplayLink *)link {

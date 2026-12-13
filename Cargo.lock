@@ -890,6 +890,7 @@ name = "nativium-gl"
 version = "0.0.0"
 dependencies = [
  "libloading",
+ "nativium-layer",
 ]
 
 [[package]]
@@ -897,6 +898,7 @@ name = "nativium-gpu"
 version = "0.0.0"
 dependencies = [
  "libloading",
+ "nativium-layer",
 ]
 
 [[package]]
@@ -909,6 +911,10 @@ dependencies = [
  "nativium-gl",
  "nativium-gpu",
 ]
+
+[[package]]
+name = "nativium-layer"
+version = "0.0.0"
 
 [[package]]
 name = "nativium-node"

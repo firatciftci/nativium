@@ -944,6 +944,79 @@ fn boxes_snap_to_device_pixels_from_their_exact_position() {
 }
 
 #[test]
+fn column_fragments_snap_from_their_exact_position() {
+    let strings = [
+        "div",
+        "style",
+        "position: absolute; left: 4px; top: 0; width: 300px; height: 40px; columns: 3; column-gap: 8px",
+        "border: 3px solid; padding: 4px; height: 100px",
+        "body { margin: 0 }",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 411.0,
+                height: 600.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                reduced_motion: false,
+                more_contrast: false,
+                reduced_transparency: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        let page = [
+            op::ADD_SHEET,
+            1,
+            4,
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::CREATE_ELEMENT,
+            3,
+            0,
+            op::SET_ATTR,
+            3,
+            1,
+            3,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &page, &strings));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let mut columns: Vec<[f32; 2]> = nodes
+            .iter()
+            .filter(|node| node.parent == 2)
+            .map(|node| [node.x * 2.625, node.width * 2.625])
+            .collect();
+        columns.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let rounded: Vec<[f32; 2]> = columns
+            .iter()
+            .map(|column| column.map(|value| (value * 1000.0).round() / 1000.0))
+            .collect();
+        assert_eq!(rounded, vec![[0.0, 248.0], [269.0, 249.0], [539.0, 248.0]]);
+        sn_core_free(core);
+    }
+}
+
+#[test]
 fn groove_and_double_borders_pick_their_style_in_device_pixels() {
     let strings = [
         "div",

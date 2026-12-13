@@ -754,17 +754,44 @@ const outputs: Record<string, string> = {
   "packages/core/src/web/parts/webgl/native.ts": typescript(entries),
   "packages/core/src/web/parts/webgl/idl.ts": webIdl(),
 };
+function formatted(
+  command: string,
+  args: Array<string>,
+  input: string,
+  isRetry = false,
+): string {
+  try {
+    return execFileSync(command, args, {
+      cwd: root,
+      input,
+      encoding: "utf8",
+      timeout: 60_000,
+      killSignal: "SIGKILL",
+    });
+  } catch (error) {
+    const isTimeout = (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
+    if (!isTimeout) throw error;
+    if (isRetry)
+      throw new Error(`${path.basename(command)} timed out twice`, {
+        cause: error,
+      });
+    console.warn(`${path.basename(command)} timed out, retrying once`);
+    return formatted(command, args, input, true);
+  }
+}
+
 function format(file: string, content: string): string {
   if (file.endsWith(".rs"))
-    return execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], {
-      input: content,
-      encoding: "utf8",
-    });
+    return formatted(
+      "rustfmt",
+      ["--edition", "2024", "--emit", "stdout"],
+      content,
+    );
   if (file.endsWith(".ts"))
-    return execFileSync(
+    return formatted(
       path.join(root, "node_modules", ".bin", "oxfmt"),
       [`--stdin-filepath=${path.join(root, file)}`],
-      { cwd: root, input: content, encoding: "utf8" },
+      content,
     );
   return content;
 }
