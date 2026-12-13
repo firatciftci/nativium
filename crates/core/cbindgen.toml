@@ -1,5 +1,5 @@
 language = "C"
-include_guard = "SVELTENATIVE_H"
+include_guard = "NATIVIUM_H"
 usize_is_size_t = true
 style = "type"
 cpp_compat = true

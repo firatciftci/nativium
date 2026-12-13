@@ -108,8 +108,7 @@
       : url;
   const inward = (url) => swap(url, config.origin, here);
   const outward = (url) => swap(url, here, config.origin);
-  const native =
-    window.webkit?.messageHandlers?.sveltenative ?? window.sveltenative;
+  const native = window.webkit?.messageHandlers?.nativium ?? window.nativium;
   const send = (detail) =>
     native.postMessage(JSON.stringify({ ...detail, key: config.key }));
   const frame = document.createElement("iframe");
@@ -227,7 +226,7 @@
     }
     return JSON.stringify({ url, elements });
   };
-  window.__sveltenative = {
+  window.__nativium = {
     post: (data, origin) =>
       frame.contentWindow?.postMessage(decode(data), inward(origin)),
     set: assign,

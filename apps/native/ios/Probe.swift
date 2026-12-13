@@ -1,4 +1,4 @@
-import SvelteNative
+import Nativium
 
 final class Probe: NativeObject, ProbeSpec {
   nonisolated(unsafe) static var live = 0

@@ -1,8 +1,8 @@
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::BODY;
+use nativium_core::{Core, op};
 use serde_json::{Value, json};
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
 
 fn core_with(css: &str, class: &str) -> (Core, u32) {
     let strings: Vec<String> = ["div", "class", class, css].map(str::to_owned).to_vec();
@@ -96,7 +96,7 @@ fn transitions_start_on_change_and_fire_events_in_order() {
     let flags = core.tick(2000.0);
     assert_eq!(value(&mut core, id, "opacity"), "0");
     assert_eq!(events(&mut core), vec![("transitionend".to_owned(), 1.0)]);
-    assert_eq!(flags & sveltenative_core::ffi::SN_TICK_ACTIVE, 0);
+    assert_eq!(flags & nativium_core::ffi::SN_TICK_ACTIVE, 0);
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn display_none_cancels_transitions_and_animations() {
         .collect();
     assert_eq!(kinds, ["transitioncancel", "animationcancel"]);
     assert_eq!(request(&mut core, json!({"op": "list"})), json!([]));
-    assert_eq!(core.tick(200.0) & sveltenative_core::ffi::SN_TICK_ACTIVE, 0);
+    assert_eq!(core.tick(200.0) & nativium_core::ffi::SN_TICK_ACTIVE, 0);
 }
 
 #[test]

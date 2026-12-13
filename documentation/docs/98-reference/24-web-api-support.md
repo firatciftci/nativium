@@ -2,9 +2,9 @@
 title: Web API support
 ---
 
-On iOS and Android, components run against the [DOM facade](web-apis) rather than a browser. These lists compare the facade with Chromium, in the window and in a dedicated worker, for every interface and member that Chromium ships. An interface or member listed as not available is undefined on a device, so feature detection finds it missing, as it would in a browser that lacks it. That's why a missing API is never a compiler warning.
+On iOS and Android, your code runs against Nativium's own `document` and `window`. These lists compare them with Chromium's, both in a page and in a dedicated worker, for every interface and member that Chromium has. One that isn't available is `undefined`, so feature detection finds out that it's missing. That's why a missing API never causes a compiler warning.
 
-The lists cover whether an API is there, not how it behaves. For the differences in behavior, see [Web APIs](web-apis).
+The lists only say whether an API is there. [Known differences](known-differences) covers the ones that behave differently.
 
 <!-- generated: web-apis -->
 

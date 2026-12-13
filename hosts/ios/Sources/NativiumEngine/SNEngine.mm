@@ -1,0 +1,1429 @@
+#import "SNEngine.h"
+#import "SNDateFormats.h"
+#import "SNIntlData.h"
+#import "SNImageCodec.h"
+
+#import <QuartzCore/QuartzCore.h>
+#import <Security/Security.h>
+#import <mach/mach.h>
+#import <os/log.h>
+
+#include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_units.hpp>
+#include <NativiumCore/nativium_workers.hpp>
+#include <hermes/hermes.h>
+#include <jsi/jsi.h>
+
+#include <algorithm>
+#include <map>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include <vector>
+
+using namespace facebook;
+
+static std::unique_ptr<nativium::WorkerNative> swiftWorkerNative(std::shared_ptr<nativium::WorkerPort> port);
+
+namespace {
+
+using Scratch = nativium::detail::Scratch;
+
+class DataBuffer final : public jsi::Buffer {
+ public:
+  explicit DataBuffer(NSData *data) : data_(data) {}
+  size_t size() const override { return data_.length; }
+  const uint8_t *data() const override { return static_cast<const uint8_t *>(data_.bytes); }
+
+ private:
+  NSData *data_;
+};
+
+struct Timer {
+  std::shared_ptr<jsi::Function> callback;
+  std::shared_ptr<std::vector<jsi::Value>> args;
+  double interval;
+  bool repeats;
+};
+
+os_log_t engineLog() {
+  static os_log_t log = os_log_create("dev.nativium", "js");
+  return log;
+}
+
+void report(os_log_type_t type, const std::string &message) {
+  os_log_with_type(engineLog(), type, "%{public}s", message.c_str());
+}
+
+NSString *string(jsi::Runtime &rt, const jsi::Value &value) {
+  std::string utf8 = value.asString(rt).utf8(rt);
+  return [[NSString alloc] initWithBytes:utf8.data() length:utf8.size() encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+jsi::String jsString(jsi::Runtime &rt, NSString *text) {
+  const char *utf8 = text.UTF8String;
+  return jsi::String::createFromUtf8(rt, reinterpret_cast<const uint8_t *>(utf8), strlen(utf8));
+}
+
+jsi::ArrayBuffer arrayBuffer(jsi::Runtime &rt, const void *bytes, size_t length) {
+  jsi::Object object =
+      rt.global().getPropertyAsFunction(rt, "ArrayBuffer").callAsConstructor(rt, static_cast<double>(length)).asObject(rt);
+  jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+  if (length > 0) memcpy(buffer.data(rt), bytes, length);
+  return buffer;
+}
+
+jsi::Array pairs(jsi::Runtime &rt, NSArray<NSArray<NSString *> *> *items) {
+  jsi::Array out(rt, items.count);
+  for (NSUInteger i = 0; i < items.count; i++) {
+    jsi::Array pair(rt, 2);
+    pair.setValueAtIndex(rt, 0, jsString(rt, items[i][0]));
+    pair.setValueAtIndex(rt, 1, jsString(rt, items[i][1]));
+    out.setValueAtIndex(rt, i, pair);
+  }
+  return out;
+}
+
+jsi::Array wordBreaks(jsi::Runtime &rt, NSString *text) {
+  if (text.length == 0) return jsi::Array(rt, 0);
+  CFStringRef source = (__bridge CFStringRef)text;
+  CFRange whole = CFRangeMake(0, static_cast<CFIndex>(text.length));
+  NSString *language = (__bridge_transfer NSString *)CFStringTokenizerCopyBestStringLanguage(source, whole);
+  CFLocaleRef locale = CFLocaleCreate(kCFAllocatorDefault, (__bridge CFStringRef)(language ?: @""));
+  CFStringTokenizerRef tokenizer =
+      CFStringTokenizerCreate(kCFAllocatorDefault, source, whole, kCFStringTokenizerUnitWordBoundary, locale);
+  std::vector<CFIndex> breaks{0};
+  while (CFStringTokenizerAdvanceToNextToken(tokenizer) != kCFStringTokenizerTokenNone) {
+    CFRange token = CFStringTokenizerGetCurrentTokenRange(tokenizer);
+    if (token.location > breaks.back()) breaks.push_back(token.location);
+    if (token.location + token.length > breaks.back()) breaks.push_back(token.location + token.length);
+  }
+  if (breaks.back() < whole.length) breaks.push_back(whole.length);
+  CFRelease(tokenizer);
+  if (locale != nullptr) CFRelease(locale);
+  jsi::Array out(rt, breaks.size());
+  for (size_t i = 0; i < breaks.size(); i++) out.setValueAtIndex(rt, i, static_cast<double>(breaks[i]));
+  return out;
+}
+
+jsi::Object object(jsi::Runtime &rt, NSDictionary<NSString *, NSNumber *> *values) {
+  jsi::Object out(rt);
+  for (NSString *key in values) out.setProperty(rt, key.UTF8String, values[key].doubleValue);
+  return out;
+}
+
+double footprint() {
+  task_vm_info_data_t info;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+  return static_cast<double>(info.phys_footprint);
+}
+
+struct PortsWake {
+  __weak SNEngine *engine;
+};
+
+NSString *_Nullable bundledFile(NSURL *url, NSURL *_Nullable base, NSString *files) {
+  if (base == nil || files.length == 0) return nil;
+  if (![url.scheme isEqual:base.scheme] || ![url.host isEqual:base.host]) return nil;
+  if (!(url.port == base.port || [url.port isEqual:base.port])) return nil;
+  NSString *root = files.stringByStandardizingPath;
+  NSString *file = [root stringByAppendingPathComponent:url.path].stringByStandardizingPath;
+  if (![file hasPrefix:[root stringByAppendingString:@"/"]]) return nil;
+  NSString *bytecode = [file.pathExtension isEqual:@"js"] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
+  for (NSString *candidate in bytecode == nil ? @[ file ] : @[ bytecode, file ]) {
+    BOOL isDirectory = NO;
+    if ([NSFileManager.defaultManager fileExistsAtPath:candidate isDirectory:&isDirectory] && !isDirectory) return candidate;
+  }
+  return nil;
+}
+
+std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
+  if (data == nil) return std::nullopt;
+  auto start = static_cast<const uint8_t *>(data.bytes);
+  return std::vector<uint8_t>(start, start + data.length);
+}
+
+std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+  @autoreleasepool {
+    NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
+    if (url == nil) return std::nullopt;
+    if (NSString *file = bundledFile(url, base, files)) return bytesOf([NSData dataWithContentsOfFile:file]);
+    if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
+    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
+    __block NSData *body = nil;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    NSURLSessionDataTask *task = [NSURLSession.sharedSession
+          dataTaskWithURL:url
+        completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+          NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+          if (error == nil && status >= 200 && status < 300) body = data;
+          dispatch_semaphore_signal(done);
+        }];
+    [task resume];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return bytesOf(body);
+  }
+}
+
+nativium::SyncReply requestThrough(id<SNEngineDelegate> _Nullable delegate, const nativium::SyncRequest &request) {
+  @autoreleasepool {
+    if (delegate == nil) return {"{\"error\":\"The app is gone.\"}", {}};
+    NSMutableArray<NSArray<NSString *> *> *headers = [NSMutableArray array];
+    for (const auto &[name, value] : request.headers)
+      [headers addObject:@[ [NSString stringWithUTF8String:name.c_str()] ?: @"", [NSString stringWithUTF8String:value.c_str()] ?: @"" ]];
+    NSData *body = request.body ? [NSData dataWithBytes:request.body->data() length:request.body->size()] : nil;
+    NSArray *reply = [delegate engineRequestSync:[NSString stringWithUTF8String:request.method.c_str()] ?: @"GET"
+                                             url:[NSString stringWithUTF8String:request.url.c_str()] ?: @""
+                                         headers:headers
+                                            body:body
+                                         timeout:request.timeout
+                                     credentials:request.credentials];
+    NSString *json = [reply.firstObject isKindOfClass:NSString.class] ? reply.firstObject : @"{\"error\":\"No reply\"}";
+    NSData *data = reply.count > 1 && [reply[1] isKindOfClass:NSData.class] ? reply[1] : nil;
+    return {json.UTF8String, bytesOf(data).value_or(std::vector<uint8_t>{})};
+  }
+}
+
+extern "C" size_t sn_ios_subtle(const char *op, const uint8_t *input, size_t length, uint8_t **output);
+
+nativium::SubtleReply subtleThroughSwift(const std::string &op, const std::vector<std::vector<uint8_t>> &args) {
+  std::vector<uint8_t> input;
+  auto word = [&input](size_t value) {
+    for (int shift = 0; shift < 32; shift += 8) input.push_back(static_cast<uint8_t>(value >> shift));
+  };
+  word(args.size());
+  for (const auto &arg : args) {
+    word(arg.size());
+    input.insert(input.end(), arg.begin(), arg.end());
+  }
+  uint8_t *output = nullptr;
+  size_t size = sn_ios_subtle(op.c_str(), input.data(), input.size(), &output);
+  nativium::subtle::wipe(input);
+  nativium::SubtleReply reply;
+  if (output == nullptr || size == 0) {
+    reply.error = "OperationError";
+  } else if (output[0] != 0) {
+    reply.error.assign(reinterpret_cast<const char *>(output + 1), size - 1);
+  } else {
+    size_t index = 1;
+    auto read = [&]() {
+      size_t value = 0;
+      for (int shift = 0; shift < 32 && index < size; shift += 8) value |= static_cast<size_t>(output[index++]) << shift;
+      return value;
+    };
+    size_t count = read();
+    for (size_t i = 0; i < count; i++) {
+      size_t part = std::min(read(), size - index);
+      reply.results.emplace_back(output + index, output + index + part);
+      index += part;
+    }
+  }
+  if (output != nullptr) {
+    std::fill(output, output + size, 0);
+    free(output);
+  }
+  return reply;
+}
+
+std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
+  auto platform = std::make_shared<nativium::WorkerPlatform>();
+  platform->name = "ios";
+  NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
+  NSString *root = [files copy];
+  platform->fetch = [base, root](const std::string &url) { return fetchScript(url, base, root); };
+  __weak id<SNEngineDelegate> owner = delegate;
+  platform->request = [owner](const nativium::SyncRequest &request) { return requestThrough(owner, request); };
+  platform->log = [](nativium::LogLevel level, const std::string &message) {
+    static const os_log_type_t types[] = {OS_LOG_TYPE_DEFAULT, OS_LOG_TYPE_INFO, OS_LOG_TYPE_DEBUG, OS_LOG_TYPE_ERROR,
+                                          OS_LOG_TYPE_FAULT};
+    report(types[static_cast<int>(level)], message);
+  };
+  platform->random = [](uint8_t *bytes, size_t length) {
+    return SecRandomCopyBytes(kSecRandomDefault, length, bytes) == errSecSuccess;
+  };
+  platform->subtle = subtleThroughSwift;
+  platform->native = swiftWorkerNative;
+  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"}};
+  platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
+    @autoreleasepool {
+      NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
+                                        locale:[NSString stringWithUTF8String:tag.c_str()] ?: @""
+                                       request:[NSString stringWithUTF8String:request.c_str()] ?: @""];
+      std::u16string out(text.length, u'\0');
+      [text getCharacters:reinterpret_cast<unichar *>(out.data()) range:NSMakeRange(0, text.length)];
+      return out;
+    }
+  };
+  return platform;
+}
+
+template <typename... Args>
+jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
+  jsi::Value found = rt.global().getPropertyAsObject(rt, "__nativium").getProperty(rt, name);
+  if (!found.isObject() || !found.getObject(rt).isFunction(rt)) return jsi::Value::undefined();
+  return found.getObject(rt).getFunction(rt).call(rt, std::forward<Args>(args)...);
+}
+
+}
+
+constexpr uint32_t TickEvents = 2;
+constexpr uint32_t TickChanged = 4;
+
+@interface SNFrameTarget : NSObject
+@property(nonatomic, weak) SNEngine *engine;
+@end
+
+@interface SNEngine ()
+- (void)tick:(CADisplayLink *)link;
+- (void)drainPorts;
+@end
+
+static void wakePorts(void *context) {
+  __weak SNEngine *engine = static_cast<PortsWake *>(context)->engine;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [engine drainPorts];
+  });
+}
+
+@implementation SNFrameTarget
+- (void)tick:(CADisplayLink *)link {
+  [self.engine tick:link];
+}
+@end
+
+@implementation SNEngine {
+ @public
+  SnCore *_core;
+  __weak id<SNEngineDelegate> _delegate;
+  std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
+  std::unordered_map<uint32_t, Timer> _timers;
+  uint32_t _nextTimer;
+  std::vector<std::pair<uint32_t, jsi::Function>> _frames;
+  std::unordered_set<uint32_t> _cancelledFrames;
+  uint32_t _nextFrame;
+  std::map<uint32_t, std::pair<double, double>> _pendingScroll;
+  std::vector<uint32_t> _pendingScrollEnd;
+  std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
+  CADisplayLink *_link;
+  double _frameLag;
+  bool _following;
+  int _depth;
+  int _taskDepth;
+  bool _batching;
+  bool _appliedInBatch;
+  double _viewport[2];
+  PortsWake *_portsWake;
+  uint32_t _ports;
+  std::unique_ptr<nativium::Workers> _workers;
+  SNNativeCall _nativeCall;
+  SNNativeObserve _nativeObserve;
+  SNNativeControl _nativeControl;
+  void *_nativeContext;
+  std::shared_ptr<Scratch> _scratch;
+}
+
+static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
+  try {
+    jsi::Value reporter = rt.global().getProperty(rt, "reportError");
+    if (reporter.isObject() && reporter.getObject(rt).isFunction(rt)) {
+      reporter.getObject(rt).getFunction(rt).call(rt, error.value());
+      return;
+    }
+  } catch (const std::exception &) {
+  }
+  report(OS_LOG_TYPE_ERROR, error.what());
+}
+
+template <typename Body>
+static bool attempt(jsi::Runtime &rt, Body &&body, bool &ok) {
+  try {
+    body();
+    return true;
+  } catch (const jsi::JSError &error) {
+    uncaught(rt, error);
+    ok = false;
+    return true;
+  } catch (const std::exception &error) {
+    report(OS_LOG_TYPE_ERROR, error.what());
+    ok = false;
+    return false;
+  }
+}
+
+template <typename Body>
+static bool enter(SNEngine *engine, Body &&body) {
+  jsi::Runtime &rt = *engine->_runtime;
+  bool ok = true;
+  bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
+  double start = isTask ? CACurrentMediaTime() * 1000 : 0;
+  engine->_depth++;
+  attempt(rt, [&] { body(rt); }, ok);
+  engine->_depth--;
+  if (engine->_depth > 0) return ok;
+  bool isDrained = false;
+  while (!isDrained && attempt(rt, [&] { isDrained = rt.drainMicrotasks(); }, ok)) {
+  }
+  if (isTask && engine->_core != nullptr) {
+    sn_core_task(engine->_core, start, CACurrentMediaTime() * 1000, !engine->_frames.empty());
+    if (sn_core_animating(engine->_core)) [engine wake];
+  }
+  return ok;
+}
+
+static void applied(SNEngine *engine) {
+  if (engine->_batching) engine->_appliedInBatch = true;
+  else [engine->_delegate engineDidApply];
+  if (sn_core_animating(engine->_core)) [engine wake];
+}
+
+static void apply(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &wordsValue, const jsi::Value &stringsValue) {
+  jsi::Object words = wordsValue.asObject(rt);
+  auto length = static_cast<size_t>(words.getProperty(rt, "length").asNumber());
+  auto offset = static_cast<size_t>(words.getProperty(rt, "byteOffset").asNumber());
+  jsi::ArrayBuffer buffer = words.getPropertyAsObject(rt, "buffer").getArrayBuffer(rt);
+  auto data = reinterpret_cast<const uint32_t *>(buffer.data(rt) + offset);
+
+  jsi::Array array = stringsValue.asObject(rt).asArray(rt);
+  size_t count = array.size(rt);
+  std::vector<std::string> strings;
+  strings.reserve(count);
+  for (size_t i = 0; i < count; i++) strings.push_back(array.getValueAtIndex(rt, i).asString(rt).utf8(rt));
+  std::vector<SnStr> slices;
+  slices.reserve(count);
+  for (const auto &string : strings) slices.push_back({reinterpret_cast<const uint8_t *>(string.data()), string.size()});
+
+  if (!sn_core_apply(engine->_core, data, length, slices.data(), slices.size()))
+    report(OS_LOG_TYPE_ERROR, "sn_core_apply rejected the op buffer");
+  applied(engine);
+}
+
+static jsi::Value animations(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &request) {
+  std::string text = request.asString(rt).utf8(rt);
+  SnStr value = sn_core_animations(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+  jsi::String out = jsi::String::createFromUtf8(rt, value.ptr, value.len);
+  applied(engine);
+  return out;
+}
+
+static jsi::Value layout(SNEngine *engine, jsi::Runtime &rt) {
+  NSData *data = [engine->_delegate engineLayout];
+  auto values = static_cast<const double *>(data.bytes);
+  size_t count = data.length / sizeof(double);
+  jsi::Array out(rt, count);
+  for (size_t i = 0; i < count; i++) out.setValueAtIndex(rt, i, values[i]);
+  return out;
+}
+
+static jsi::Value rect(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id) {
+  float values[4];
+  if (!sn_core_rect(engine->_core, static_cast<uint32_t>(id.asNumber()), values)) return jsi::Value::null();
+  jsi::Array out(rt, 4);
+  for (size_t i = 0; i < 4; i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+  return out;
+}
+
+static jsi::Value scrollSize(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id) {
+  float values[4];
+  if (!sn_core_scroll_size(engine->_core, static_cast<uint32_t>(id.asNumber()), values)) return jsi::Value::null();
+  jsi::Array out(rt, 4);
+  for (size_t i = 0; i < 4; i++) out.setValueAtIndex(rt, i, static_cast<double>(values[i]));
+  return out;
+}
+
+static jsi::Value svgQuery(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args) {
+  std::string text = args[2].isString() ? args[2].asString(rt).utf8(rt) : std::string();
+  std::vector<float> values;
+  if (args[3].isObject()) {
+    jsi::Array list = args[3].getObject(rt).asArray(rt);
+    size_t count = list.size(rt);
+    for (size_t i = 0; i < count; i++) values.push_back(static_cast<float>(list.getValueAtIndex(rt, i).asNumber()));
+  }
+  SnFloats result = sn_core_svg_query(engine->_core, static_cast<uint32_t>(args[0].asNumber()),
+                                      static_cast<uint32_t>(args[1].asNumber()),
+                                      {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, values.data(),
+                                      values.size());
+  if (result.ptr == nullptr) return jsi::Value::null();
+  jsi::Array out(rt, result.len);
+  for (size_t i = 0; i < result.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(result.ptr[i]));
+  return out;
+}
+
+static NSArray<NSArray<NSString *> *> *headerList(jsi::Runtime &rt, const jsi::Value &value) {
+  NSMutableArray<NSArray<NSString *> *> *out = [NSMutableArray array];
+  if (!value.isObject()) return out;
+  jsi::Array items = value.getObject(rt).asArray(rt);
+  size_t count = items.size(rt);
+  for (size_t i = 0; i < count; i++) {
+    jsi::Array pair = items.getValueAtIndex(rt, i).asObject(rt).asArray(rt);
+    [out addObject:@[ string(rt, pair.getValueAtIndex(rt, 0)), string(rt, pair.getValueAtIndex(rt, 1)) ]];
+  }
+  return out;
+}
+
+static NSData *_Nullable bodyData(jsi::Runtime &rt, const jsi::Value &value) {
+  if (!value.isObject()) return nil;
+  jsi::Object object = value.getObject(rt);
+  if (!object.isArrayBuffer(rt)) return nil;
+  jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+  return [NSData dataWithBytes:buffer.data(rt) length:buffer.size(rt)];
+}
+
+static jsi::Value nativeResult(jsi::Runtime &rt, const SNValue &value, uint8_t *scratch, size_t scratchSize) {
+  switch (value.tag) {
+    case SNValueNumber:
+      return jsi::Value(value.number);
+    case SNValueBool:
+      return jsi::Value(value.number != 0);
+    case SNValueString:
+      return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
+    case SNValueBytes: {
+      if (scratch != nullptr && value.length <= scratchSize) {
+        if (value.length > 0) memcpy(scratch, value.pointer, value.length);
+        return jsi::Value(static_cast<double>(value.length));
+      }
+      return arrayBuffer(rt, value.pointer, value.length);
+    }
+    case SNValueError: {
+      jsi::Value name = jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
+      jsi::Value message =
+          jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.message), value.messageLength);
+      jsi::Value error = callHost(rt, "nativeError", name, message);
+      throw jsi::JSError(rt, std::move(error));
+    }
+    default:
+      return jsi::Value::undefined();
+  }
+}
+
+static jsi::Value callThrough(jsi::Runtime &rt, SNNativeCall call, void *context, uint8_t *scratch, size_t scratchSize,
+                              const jsi::Value *args, size_t count) {
+  constexpr size_t limit = 16;
+  if (count == 0 || count > limit + 1) throw jsi::JSError(rt, "nativeCall takes a slot and at most 16 arguments");
+  SNValue values[limit];
+  std::vector<std::string> strings;
+  size_t size = count - 1;
+  for (size_t i = 0; i < size; i++) {
+    const jsi::Value &arg = args[i + 1];
+    SNValue &value = values[i];
+    value = SNValue{};
+    if (arg.isNumber()) {
+      value.tag = SNValueNumber;
+      value.number = arg.getNumber();
+    } else if (arg.isBool()) {
+      value.tag = SNValueBool;
+      value.number = arg.getBool() ? 1 : 0;
+    } else if (arg.isString()) {
+      if (strings.empty()) strings.reserve(size);
+      const std::string &text = strings.emplace_back(arg.getString(rt).utf8(rt));
+      value.tag = SNValueString;
+      value.pointer = text.data();
+      value.length = text.size();
+    } else if (arg.isObject()) {
+      jsi::Object object = arg.getObject(rt);
+      if (object.isArrayBuffer(rt)) {
+        jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+        value.tag = SNValueBytes;
+        value.pointer = buffer.data(rt);
+        value.length = buffer.size(rt);
+      } else {
+        jsi::Value inner = object.getProperty(rt, "buffer");
+        if (inner.isObject() && inner.getObject(rt).isArrayBuffer(rt)) {
+          jsi::ArrayBuffer buffer = inner.getObject(rt).getArrayBuffer(rt);
+          auto offset = static_cast<size_t>(object.getProperty(rt, "byteOffset").asNumber());
+          value.tag = SNValueBytes;
+          value.pointer = buffer.data(rt) + offset;
+          value.length = static_cast<size_t>(object.getProperty(rt, "byteLength").asNumber());
+        }
+      }
+    }
+  }
+  SNValue result = call(context, static_cast<uint32_t>(args[0].asNumber()), values, size, scratch, scratchSize);
+  return nativeResult(rt, result, scratch, scratchSize);
+}
+
+static jsi::Value nativeCall(SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  if (engine->_nativeCall == nullptr) throw jsi::JSError(rt, "this app links no native modules");
+  Scratch *scratch = engine->_scratch.get();
+  return callThrough(rt, engine->_nativeCall, engine->_nativeContext, scratch == nullptr ? nullptr : scratch->data(),
+                     scratch == nullptr ? 0 : scratch->size(), args, count);
+}
+
+static jsi::Value computed(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &property) {
+  std::string name = property.asString(rt).utf8(rt);
+  SnStr value = sn_core_computed(engine->_core, static_cast<uint32_t>(id.asNumber()),
+                                 {reinterpret_cast<const uint8_t *>(name.data()), name.size()});
+  if (value.ptr == nullptr || value.len == 0) return jsi::Value::null();
+  return jsi::String::createFromUtf8(rt, value.ptr, value.len);
+}
+
+static jsi::Value query(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &scope, const jsi::Value &selector) {
+  std::string text = selector.asString(rt).utf8(rt);
+  SnIds ids = sn_core_query(engine->_core, static_cast<uint32_t>(scope.asNumber()),
+                            {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+  if (!ids.valid) return jsi::Value::null();
+  jsi::Array out(rt, ids.len);
+  for (size_t i = 0; i < ids.len; i++) out.setValueAtIndex(rt, i, static_cast<double>(ids.ptr[i]));
+  return out;
+}
+
+static jsi::Value matches(SNEngine *engine, jsi::Runtime &rt, const jsi::Value &id, const jsi::Value &selector,
+                          const jsi::Value &scope) {
+  std::string text = selector.asString(rt).utf8(rt);
+  int32_t result = sn_core_matches(engine->_core, static_cast<uint32_t>(id.asNumber()),
+                                   {reinterpret_cast<const uint8_t *>(text.data()), text.size()},
+                                   static_cast<uint32_t>(scope.asNumber()));
+  if (result < 0) return jsi::Value::null();
+  return jsi::Value(result == 1);
+}
+
+static jsi::Value randomBytes(jsi::Runtime &rt, const jsi::Value &lengthValue) {
+  auto length = static_cast<size_t>(std::max(0.0, lengthValue.asNumber()));
+  jsi::Object object =
+      rt.global().getPropertyAsFunction(rt, "ArrayBuffer").callAsConstructor(rt, static_cast<double>(length)).asObject(rt);
+  jsi::ArrayBuffer buffer = object.getArrayBuffer(rt);
+  if (length > 0 && SecRandomCopyBytes(kSecRandomDefault, length, buffer.data(rt)) != errSecSuccess)
+    throw jsi::JSError(rt, "SecRandomCopyBytes failed");
+  return jsi::Value(std::move(buffer));
+}
+
+static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+  std::string out;
+  for (size_t i = 0; i < count; i++) {
+    if (i > 0) out += ' ';
+    out += args[i].toString(rt).utf8(rt);
+  }
+  return out;
+}
+
+- (instancetype)initWithCore:(SnCore *)core
+                        name:(NSString *)name
+                     baseURL:(NSString *)baseURL
+                         url:(NSString *)url
+                       files:(NSString *)files
+                    delegate:(id<SNEngineDelegate>)delegate {
+  if ((self = [super init])) {
+    _core = core;
+    _delegate = delegate;
+    SNInstallImageCodec();
+    _portsWake = new PortsWake{self};
+    _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
+    _workers = std::make_unique<nativium::Workers>(workerPlatform(baseURL, files, delegate), _ports);
+    _runtime = nativium::makeRuntime();
+    [self installGlobals:name baseURL:baseURL url:url];
+  }
+  return self;
+}
+
+- (void)dealloc {
+  [_link invalidate];
+  _workers->terminateAll();
+  sn_ports_detach(_ports);
+  delete _portsWake;
+  _frames.clear();
+  _timers.clear();
+  _runtime.reset();
+  _workers.reset();
+}
+
+- (void)drainPorts {
+  for (int round = 0; round < 64; round++) {
+    bool more = true;
+    enter(self, [&](jsi::Runtime &rt) { more = _workers->deliver(rt); });
+    if (!more) return;
+  }
+  __weak SNEngine *weak = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [weak drainPorts];
+  });
+}
+
+- (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
+  jsi::Runtime &rt = *_runtime;
+  jsi::Object global = rt.global();
+  __weak SNEngine *weak = self;
+  auto function = [&rt](const char *name, unsigned params, jsi::HostFunctionType body) {
+    return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(body));
+  };
+  auto method = [&](jsi::Object &target, const char *name, unsigned params,
+                    std::function<jsi::Value(SNEngine *, jsi::Runtime &, const jsi::Value *, size_t)> body) {
+    target.setProperty(rt, name, nativium::detail::hostFunction(rt, name, params, [weak, body](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      SNEngine *engine = weak;
+      if (engine == nil) return jsi::Value::undefined();
+      return body(engine, rt, args, count);
+    }));
+  };
+  auto target = [](jsi::Runtime &rt, const jsi::Value &value) { return static_cast<uint32_t>(value.asNumber()); };
+
+  jsi::Object host(rt);
+  host.setProperty(rt, "platform", jsi::String::createFromAscii(rt, "ios"));
+  host.setProperty(rt, "name", jsString(rt, name));
+  host.setProperty(rt, "app", jsString(rt, NSBundle.mainBundle.bundleIdentifier ?: @""));
+  host.setProperty(rt, "baseURL", jsString(rt, baseURL));
+  host.setProperty(rt, "url", jsString(rt, url));
+  NSArray<NSString *> *preferred = NSLocale.preferredLanguages;
+  jsi::Array languages(rt, preferred.count);
+  for (NSUInteger i = 0; i < preferred.count; i++) languages.setValueAtIndex(rt, i, jsString(rt, preferred[i]));
+  host.setProperty(rt, "languages", languages);
+  host.setProperty(rt, "dateFormats", function("dateFormats", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, SNDateFormats.json));
+  }));
+  host.setProperty(rt, "intlData", nativium::detail::hostFunction(rt, "intlData", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [SNIntlData dataForKind:string(rt, args[0]) locale:string(rt, args[1]) request:string(rt, args[2])]));
+  }));
+  method(host, "apply", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    apply(engine, rt, args[0], args[1]);
+    return jsi::Value::undefined();
+  });
+  method(host, "layout", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    return layout(engine, rt);
+  });
+  method(host, "rect", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return rect(engine, rt, args[0]);
+  });
+  method(host, "scrollSize", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return scrollSize(engine, rt, args[0]);
+  });
+  method(host, "svgQuery", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return svgQuery(engine, rt, args);
+  });
+  method(host, "hitTest", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    uint32_t id = sn_core_hit_test(engine->_core, static_cast<float>(args[0].asNumber()), static_cast<float>(args[1].asNumber()));
+    return id == UINT32_MAX ? jsi::Value::null() : jsi::Value(static_cast<double>(id));
+  });
+  method(host, "viewport", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    jsi::Array out(rt, 2);
+    out.setValueAtIndex(rt, 0, engine->_viewport[0]);
+    out.setValueAtIndex(rt, 1, engine->_viewport[1]);
+    return out;
+  });
+  method(host, "request", 6, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    [engine->_delegate engineRequest:target(rt, args[0])
+                              method:string(rt, args[1])
+                                 url:string(rt, args[2])
+                             headers:headerList(rt, args[3])
+                                body:count >= 5 ? bodyData(rt, args[4]) : nil
+                         credentials:!args[5].isBool() || args[5].getBool()];
+    return jsi::Value::undefined();
+  });
+  __weak id<SNEngineDelegate> delegate = _delegate;
+  host.setProperty(rt, "requestSync", nativium::requestSync(rt, [delegate](const nativium::SyncRequest &request) {
+    return requestThrough(delegate, request);
+  }));
+  method(host, "cancelRequest", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineCancelRequest:target(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    NSMutableDictionary<NSString *, NSNumber *> *values = [[engine->_delegate engineStats] mutableCopy];
+    values[@"memoryBytes"] = @(footprint());
+    SnStats stats = sn_core_stats(engine->_core);
+    values[@"restyled"] = @(stats.restyled);
+    values[@"built"] = @(stats.built);
+    values[@"laidOut"] = @(stats.laid_out);
+    values[@"measured"] = @(stats.measured);
+    values[@"reused"] = @(stats.reused);
+    values[@"placed"] = @(stats.placed);
+    values[@"full"] = @(stats.full);
+    values[@"accessible"] = @(stats.accessible);
+    values[@"sent"] = @(stats.sent);
+    return jsi::Value(object(rt, values));
+  });
+  method(host, "sweep", 4, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    auto done = std::make_shared<jsi::Function>(args[3].asObject(rt).asFunction(rt));
+    __weak SNEngine *weak = engine;
+    [engine->_delegate engineSweep:target(rt, args[0])
+                                dy:args[1].asNumber()
+                          duration:args[2].asNumber()
+                        completion:^(NSDictionary<NSString *, NSNumber *> *result) {
+                          SNEngine *strong = weak;
+                          if (strong == nil) return;
+                          NSMutableDictionary<NSString *, NSNumber *> *values = [result mutableCopy];
+                          values[@"memoryBytes"] = @(footprint());
+                          enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
+                        }];
+    return jsi::Value::undefined();
+  });
+  method(host, "animations", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return animations(engine, rt, args[0]);
+  });
+  method(host, "text", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    SnStr value = sn_core_text(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()});
+    return jsi::Value(jsi::String::createFromUtf8(rt, value.ptr, value.len));
+  });
+  method(host, "fonts", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    SnStr value = sn_core_fonts(engine->_core);
+    return jsi::Value(jsi::String::createFromUtf8(rt, value.ptr, value.len));
+  });
+  method(host, "loadFont", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineLoadFont:static_cast<uint32_t>(args[0].asNumber())];
+    return jsi::Value::undefined();
+  });
+  method(host, "computed", 2,[](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return computed(engine, rt, args[0], args[1]);
+  });
+  method(host, "matches", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return matches(engine, rt, args[0], args[1], args[2]);
+  });
+  method(host, "query", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return query(engine, rt, args[0], args[1]);
+  });
+  method(host, "mediaMatches", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
+  });
+  method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    SnBytes bytes = sn_core_a11y_tree(engine->_core);
+    return jsi::Value(rt, arrayBuffer(rt, bytes.ptr, bytes.len));
+  });
+  method(host, "a11yRoles", 0, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    jsi::Array out(rt, 256);
+    for (int code = 0; code < 256; ++code) {
+      SnStr name = sn_core_a11y_role_name(static_cast<uint8_t>(code));
+      out.setValueAtIndex(rt, code, jsi::String::createFromUtf8(rt, name.ptr, name.len));
+    }
+    return out;
+  });
+  method(host, "focusOrder", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    SnIds ids = sn_core_a11y_focus_order(engine->_core);
+    jsi::Array out(rt, ids.len);
+    for (size_t index = 0; index < ids.len; ++index) out.setValueAtIndex(rt, index, static_cast<double>(ids.ptr[index]));
+    return out;
+  });
+  method(host, "reader", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineReader]));
+  });
+  method(host, "screenshot", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineScreenshot]));
+  });
+  method(host, "tap", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    uint32_t surface = count >= 3 && args[2].isNumber() ? static_cast<uint32_t>(args[2].getNumber()) : UINT32_MAX;
+    [engine->_delegate engineTapAtX:args[0].asNumber() y:args[1].asNumber() surface:surface];
+    return jsi::Value::undefined();
+  });
+  method(host, "press", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate enginePress:string(rt, args[0]) held:args[1].getBool()];
+    return jsi::Value::undefined();
+  });
+  method(host, "drag", 5, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    uint32_t surface = count >= 6 && args[5].isNumber() ? static_cast<uint32_t>(args[5].getNumber()) : UINT32_MAX;
+    [engine->_delegate engineDragFromX:args[0].asNumber()
+                                     y:args[1].asNumber()
+                                   toX:args[2].asNumber()
+                                     y:args[3].asNumber()
+                              duration:args[4].asNumber()
+                               surface:surface];
+    return jsi::Value::undefined();
+  });
+  SNEngine *__unsafe_unretained unretained = self;
+  host.setProperty(rt, "nativeCall",
+                   function("nativeCall", 1, [unretained](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
+                                                           size_t count) { return nativeCall(unretained, rt, args, count); }));
+  method(host, "nativeScratch", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    engine->_scratch = std::make_shared<Scratch>(static_cast<size_t>(args[0].asNumber()));
+    return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));
+  });
+  method(host, "nativeModule", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    NSString *name = string(rt, args[0]);
+    double base = [engine->_delegate engineNativeModule:name hash:string(rt, args[1])];
+    if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
+    return jsi::Value(base);
+  });
+  method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    if (engine->_nativeObserve != nullptr)
+      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
+                             args[2].asNumber());
+    return jsi::Value::undefined();
+  });
+  method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    if (engine->_nativeControl == nullptr) return jsi::Value(0);
+    return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
+  });
+  method(host, "nativeMemory", 2, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    args[0].asObject(rt).setExternalMemoryPressure(rt, static_cast<size_t>(args[1].asNumber()));
+    return jsi::Value::undefined();
+  });
+  method(host, "native", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    NSString *result = [engine->_delegate engineNative:args[0].asNumber()
+                                                  name:string(rt, args[1])
+                                                method:string(rt, args[2])
+                                                 props:string(rt, args[3])];
+    return jsi::Value(jsString(rt, result));
+  });
+  method(host, "setEnv", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    jsi::Object env = args[0].asObject(rt);
+    NSMutableDictionary<NSString *, NSNumber *> *values = [NSMutableDictionary dictionary];
+    for (const char *key : {"dark", "fontScale", "width", "height", "reducedMotion"}) {
+      jsi::Value value = env.getProperty(rt, key);
+      if (value.isBool()) values[@(key)] = @(value.getBool());
+      else if (value.isNumber()) values[@(key)] = @(value.getNumber());
+    }
+    [engine->_delegate engineSetEnv:values];
+    return jsi::Value::undefined();
+  });
+  method(host, "send", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineSend:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "reload", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
+    return jsi::Value::undefined();
+  });
+  method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
+  });
+  method(host, "setCookie", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineSetCookie:string(rt, args[1]) url:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineOpenURL:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "wordBreaks", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return wordBreaks(rt, string(rt, args[0]));
+  });
+  method(host, "focus", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineFocus:target(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "blur", 1, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineBlur:target(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "scrollTo", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineScrollTo:target(rt, args[0]) x:args[1].asNumber() y:args[2].asNumber()];
+    return jsi::Value::undefined();
+  });
+  method(host, "scrollBy", 3, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineScrollBy:target(rt, args[0]) dx:args[1].asNumber() dy:args[2].asNumber()];
+    return jsi::Value::undefined();
+  });
+  method(host, "type", 2, [target](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    NSMutableArray<NSString *> *marked = [NSMutableArray array];
+    if (count >= 3 && args[2].isObject() && args[2].getObject(rt).isArray(rt)) {
+      jsi::Array steps = args[2].getObject(rt).getArray(rt);
+      for (size_t index = 0; index < steps.size(rt); index++)
+        [marked addObject:string(rt, steps.getValueAtIndex(rt, index))];
+    }
+    [engine->_delegate engineType:target(rt, args[0]) text:string(rt, args[1]) marked:marked];
+    return jsi::Value::undefined();
+  });
+  method(host, "randomBytes", 1, [](SNEngine *, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return randomBytes(rt, args[0]);
+  });
+
+  const char *stores[] = {"storage", "cache"};
+  for (NSInteger scope = 0; scope < 2; scope++) {
+    jsi::Object store(rt);
+    method(store, "load", 0, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
+      return jsi::Value(jsString(rt, [engine->_delegate engineStorageLoad:scope]));
+    });
+    method(store, "set", 1, [scope](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+      NSString *value = count >= 2 && args[1].isString() ? string(rt, args[1]) : nil;
+      [engine->_delegate engineStorageSet:string(rt, args[0]) value:value scope:scope];
+      return jsi::Value::undefined();
+    });
+    method(store, "clear", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+      [engine->_delegate engineStorageClear:scope];
+      return jsi::Value::undefined();
+    });
+    host.setProperty(rt, stores[scope], store);
+  }
+  _workers->install(rt, host);
+  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
+  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
+  global.setProperty(rt, "__nativium", host);
+
+  if (!global.hasProperty(rt, "queueMicrotask")) {
+    global.setProperty(rt, "queueMicrotask", function("queueMicrotask", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count >= 1) rt.queueMicrotask(args[0].asObject(rt).asFunction(rt));
+      return jsi::Value::undefined();
+    }));
+  }
+
+  auto timer = [](bool repeats) {
+    return [repeats](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+      uint32_t id = ++engine->_nextTimer;
+      double delay = count >= 2 && args[1].isNumber() ? std::max(0.0, args[1].getNumber()) : 0;
+      auto rest = std::make_shared<std::vector<jsi::Value>>();
+      for (size_t i = 2; i < count; ++i) rest->emplace_back(rt, args[i]);
+      engine->_timers.emplace(id, Timer{std::make_shared<jsi::Function>(args[0].asObject(rt).asFunction(rt)), rest, delay, repeats});
+      [engine schedule:id after:delay];
+      return jsi::Value(static_cast<double>(id));
+    };
+  };
+  auto clear = [](SNEngine *engine, jsi::Runtime &, const jsi::Value *args, size_t) {
+    if (args[0].isNumber()) engine->_timers.erase(static_cast<uint32_t>(args[0].getNumber()));
+    return jsi::Value::undefined();
+  };
+  method(global, "setTimeout", 1, timer(false));
+  method(global, "setInterval", 1, timer(true));
+  method(global, "clearTimeout", 1, clear);
+  method(global, "clearInterval", 1, clear);
+
+  method(global, "requestAnimationFrame", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    uint32_t id = ++engine->_nextFrame;
+    engine->_frames.emplace_back(id, args[0].asObject(rt).asFunction(rt));
+    [engine wake];
+    return jsi::Value(static_cast<double>(id));
+  });
+  method(global, "cancelAnimationFrame", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *args, size_t) {
+    if (!args[0].isNumber()) return jsi::Value::undefined();
+    auto id = static_cast<uint32_t>(args[0].getNumber());
+    std::erase_if(engine->_frames, [id](const auto &frame) { return frame.first == id; });
+    engine->_cancelledFrames.insert(id);
+    return jsi::Value::undefined();
+  });
+
+  if (!global.hasProperty(rt, "performance")) {
+    jsi::Object performance(rt);
+    performance.setProperty(rt, "now", function("now", 0, [](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
+      return jsi::Value(CACurrentMediaTime() * 1000);
+    }));
+    global.setProperty(rt, "performance", performance);
+  }
+
+  jsi::Object console(rt);
+  const std::pair<const char *, os_log_type_t> levels[] = {
+      {"log", OS_LOG_TYPE_DEFAULT}, {"info", OS_LOG_TYPE_INFO}, {"debug", OS_LOG_TYPE_DEBUG},
+      {"warn", OS_LOG_TYPE_ERROR}, {"error", OS_LOG_TYPE_FAULT},
+  };
+  for (const auto &[name, type] : levels) {
+    os_log_type_t level = type;
+    console.setProperty(rt, name, function(name, 0, [level](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      report(level, describe(rt, args, count));
+      return jsi::Value::undefined();
+    }));
+  }
+  global.setProperty(rt, "console", console);
+}
+
+- (void)schedule:(uint32_t)id after:(double)milliseconds {
+  __weak SNEngine *weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(milliseconds * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+    [weak fire:id];
+  });
+}
+
+- (void)fire:(uint32_t)id {
+  auto found = _timers.find(id);
+  if (found == _timers.end()) return;
+  Timer timer = found->second;
+  if (!timer.repeats) _timers.erase(found);
+  enter(self, [&](jsi::Runtime &rt) { timer.callback->call(rt, static_cast<const jsi::Value *>(timer.args->data()), timer.args->size()); });
+  if (timer.repeats && _timers.contains(id)) [self schedule:id after:std::max(timer.interval, 4.0)];
+}
+
+- (void)wake {
+  if (_link == nil) {
+    SNFrameTarget *target = [SNFrameTarget new];
+    target.engine = self;
+    _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+  }
+  _link.paused = NO;
+}
+
+- (void)tick:(CADisplayLink *)link {
+  double started = CACurrentMediaTime() * 1000;
+  _taskDepth++;
+  [self frame:link];
+  _taskDepth--;
+  if (sn_core_frame(_core, started, CACurrentMediaTime() * 1000) & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
+  if (sn_core_animating(_core)) _link.paused = NO;
+}
+
+- (void)frame:(CADisplayLink *)link {
+  auto scrolls = std::move(_pendingScroll);
+  _pendingScroll.clear();
+  auto ends = std::move(_pendingScrollEnd);
+  _pendingScrollEnd.clear();
+  auto frames = std::move(_frames);
+  _frames.clear();
+  _cancelledFrames.clear();
+  double now = link.timestamp * 1000;
+  _frameLag = link.targetTimestamp - link.timestamp;
+  [self advance:now];
+  for (const auto &[id, offset] : scrolls) {
+    enter(self, [&](jsi::Runtime &rt) {
+      callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
+    });
+  }
+  for (uint32_t id : ends) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrollEnded", static_cast<double>(id)); });
+  }
+  for (auto &[id, callback] : frames) {
+    if (_cancelledFrames.contains(id)) continue;
+    enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
+  }
+  if (!frames.empty()) enter(self, [&](jsi::Runtime &rt) { callHost(rt, "frameEnd"); });
+  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core))
+    link.paused = YES;
+}
+
+- (void)advance:(double)now {
+  uint32_t flags = sn_core_tick(_core, now);
+  if (flags & TickEvents) {
+    enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
+  }
+  if (flags & TickChanged) applied(self);
+}
+
+- (double)frameLag {
+  return _frameLag;
+}
+
+- (BOOL)evaluate:(NSData *)script sourceURL:(NSString *)sourceURL {
+  return enter(self, [&](jsi::Runtime &rt) {
+    rt.evaluateJavaScript(std::make_shared<DataBuffer>(script), sourceURL.UTF8String);
+  });
+}
+
+- (void)setNativeCall:(SNNativeCall)call
+              observe:(SNNativeObserve)observe
+              control:(SNNativeControl)control
+              context:(void *)context {
+  _nativeCall = call;
+  _nativeObserve = observe;
+  _nativeControl = control;
+  _nativeContext = context;
+}
+
+static jsi::Value deliveredValue(jsi::Runtime &rt, const SNValue &value) {
+  return value.tag == SNValueBytes ? jsi::Value(rt, arrayBuffer(rt, value.pointer, value.length))
+                                   : nativeResult(rt, value, nullptr, 0);
+}
+
+static jsi::Value errorName(jsi::Runtime &rt, const SNValue &value) {
+  return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.pointer), value.length);
+}
+
+static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
+  return jsi::String::createFromUtf8(rt, static_cast<const uint8_t *>(value.message), value.messageLength);
+}
+
+- (void)settleNative:(double)call value:(SNValue)value {
+  enter(self, [&](jsi::Runtime &rt) {
+    if (value.tag == SNValueError)
+      callHost(rt, "nativeSettle", call, false, errorName(rt, value), errorMessage(rt, value));
+    else
+      callHost(rt, "nativeSettle", call, true, deliveredValue(rt, value));
+  });
+}
+
+- (void)streamNative:(double)stream state:(int)state value:(SNValue)value {
+  enter(self, [&](jsi::Runtime &rt) {
+    if (value.tag == SNValueError)
+      callHost(rt, "nativeStream", stream, 2, errorName(rt, value), errorMessage(rt, value));
+    else
+      callHost(rt, "nativeStream", stream, state, deliveredValue(rt, value));
+  });
+}
+
+- (nullable NSData *)invokeNative:(double)callback bytes:(const void *)bytes length:(size_t)length {
+  NSData *out = nil;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+    jsi::Value result = callHost(rt, "nativeInvoke", callback, std::move(data));
+    if (result.isNumber() && _scratch != nullptr) {
+      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+      out = [NSData dataWithBytes:_scratch->data() length:size];
+    }
+  });
+  return out;
+}
+
+- (void)releaseNative:(double)callback {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "nativeRelease", callback); });
+}
+
+- (nullable NSData *)emitNative:(uint32_t)slot object:(double)object bytes:(const void *)bytes length:(size_t)length {
+  NSData *out = nil;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value data = bytes == nullptr ? jsi::Value::null() : jsi::Value(rt, arrayBuffer(rt, bytes, length));
+    jsi::Value result = callHost(rt, "nativeEmit", static_cast<double>(slot), std::move(data), object);
+    if (result.isNumber() && _scratch != nullptr) {
+      auto size = std::min(static_cast<size_t>(result.getNumber()), _scratch->size());
+      out = [NSData dataWithBytes:_scratch->data() length:size];
+    }
+  });
+  return out;
+}
+
+- (NSString *)nativeEvent:(double)handle type:(NSString *)type detail:(NSString *)detail {
+  NSString *out = @"";
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "nativeEvent", handle, jsString(rt, type), jsString(rt, detail));
+    if (result.isString()) out = string(rt, result);
+  });
+  return out;
+}
+
+- (BOOL)dispatch:(uint32_t)target type:(NSString *)type x:(double)x y:(double)y {
+  bool proceed = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "dispatch", static_cast<double>(target), jsString(rt, type), x, y);
+    proceed = result.isBool() && result.getBool();
+  });
+  return proceed;
+}
+
+- (NSString *)input:(uint32_t)target value:(NSString *)value marked:(NSRange)marked {
+  NSString *out = nil;
+  bool isMarked = marked.location != NSNotFound;
+  double start = isMarked ? static_cast<double>(marked.location) : -1;
+  double end = isMarked ? static_cast<double>(NSMaxRange(marked)) : -1;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "input", static_cast<double>(target), jsString(rt, value), start, end);
+    if (result.isString()) out = string(rt, result);
+  });
+  return out;
+}
+
+- (BOOL)key:(uint32_t)target key:(NSString *)key {
+  bool proceed = true;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "key", static_cast<double>(target), jsString(rt, key));
+    if (result.isBool()) proceed = result.getBool();
+  });
+  return proceed;
+}
+
+- (BOOL)action:(uint32_t)target name:(NSString *)name value:(NSString *)value {
+  bool done = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "action", static_cast<double>(target), jsString(rt, name), jsString(rt, value));
+    done = result.isBool() && result.getBool();
+  });
+  return done;
+}
+
+- (BOOL)hardwareKey:(NSString *)code key:(NSString *)key down:(BOOL)down modifiers:(int32_t)modifiers repeat:(BOOL)repeat {
+  bool done = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "hardwareKey", jsString(rt, code), jsString(rt, key), static_cast<bool>(down),
+                                 static_cast<double>(modifiers), static_cast<bool>(repeat));
+    done = result.isBool() && result.getBool();
+  });
+  return done;
+}
+
+- (void)focused:(int32_t)target {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "focused", static_cast<double>(target)); });
+}
+
+- (BOOL)back {
+  bool handled = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "back");
+    handled = result.isBool() && result.getBool();
+  });
+  return handled;
+}
+
+- (void)keyboard:(double)inset {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
+}
+
+- (void)visibility:(BOOL)hidden {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+}
+
+- (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
+  bool follows = sn_core_set_scroll(_core, target, static_cast<float>(x), static_cast<float>(y));
+  if (x == 0 && y == 0) _scroll.erase(target);
+  else _scroll[target] = {static_cast<float>(x), static_cast<float>(y)};
+  if (follows && !_following && _depth == 0) {
+    _following = true;
+    [self advance:CACurrentMediaTime() * 1000];
+    _following = false;
+  }
+  if (sn_core_animating(_core)) [self wake];
+}
+
+- (void)scrolled:(uint32_t)target x:(double)x y:(double)y {
+  _pendingScroll[target] = {x, y};
+  [self wake];
+}
+
+- (void)scrollEnded:(uint32_t)target {
+  _pendingScrollEnd.push_back(target);
+  [self wake];
+}
+
+- (void)scrolledNow:(uint32_t)target x:(double)x y:(double)y {
+  _pendingScroll.erase(target);
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "scrolled", static_cast<double>(target), x, y); });
+}
+
+- (void)receive:(NSString *)text {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "receive", jsString(rt, text)); });
+}
+
+- (void)setViewportWidth:(double)width height:(double)height {
+  _viewport[0] = width;
+  _viewport[1] = height;
+}
+
+- (void)resized {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "resized"); });
+}
+
+- (void)fontsChanged {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "fontsChanged"); });
+}
+
+- (void)images:(NSArray<NSNumber *> *)results {
+  _batching = true;
+  _appliedInBatch = false;
+  enter(self, [&](jsi::Runtime &rt) {
+    for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
+      double id = results[i].doubleValue;
+      double width = results[i + 1].doubleValue;
+      double height = results[i + 2].doubleValue;
+      double ratio = results[i + 5].doubleValue;
+      if (width < 0) callHost(rt, "failed", id);
+      else if (ratio < 0) callHost(rt, "loaded", id, width, height);
+      else callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue, ratio);
+    }
+  });
+  _batching = false;
+  if (_appliedInBatch) [_delegate engineDidApply];
+}
+
+- (void)responded:(uint32_t)request
+           status:(NSInteger)status
+       statusText:(NSString *)statusText
+              url:(NSString *)url
+          headers:(NSArray<NSArray<NSString *> *> *)headers {
+  enter(self, [&](jsi::Runtime &rt) {
+    callHost(rt, "responded", static_cast<double>(request), static_cast<double>(status), jsString(rt, statusText),
+             jsString(rt, url), pairs(rt, headers));
+  });
+}
+
+- (void)received:(uint32_t)request data:(NSData *)data {
+  enter(self, [&](jsi::Runtime &rt) {
+    callHost(rt, "received", static_cast<double>(request), arrayBuffer(rt, data.bytes, data.length));
+  });
+}
+
+- (void)completed:(uint32_t)request error:(NSString *)error {
+  enter(self, [&](jsi::Runtime &rt) {
+    callHost(rt, "completed", static_cast<double>(request),
+             error == nil ? jsi::Value::null() : jsi::Value(jsString(rt, error)));
+  });
+}
+
+@end
+
+static SNWorkerNatives workerNatives{};
+
+extern "C" void SNSetWorkerNatives(SNWorkerNatives natives) { workerNatives = natives; }
+
+extern "C" void SNSetCanvasWindow(uint32_t canvas, void *window) { nativium::setUnitWindow(canvas, window); }
+
+static nativium::NativeOutcome outcomeOf(const SNValue &value) {
+  using Kind = nativium::NativeOutcome::Kind;
+  nativium::NativeOutcome out;
+  out.number = value.number;
+  const auto *bytes = static_cast<const uint8_t *>(value.pointer);
+  switch (value.tag) {
+    case SNValueNumber:
+      out.kind = Kind::Number;
+      break;
+    case SNValueBool:
+      out.kind = Kind::Bool;
+      break;
+    case SNValueString:
+      out.kind = Kind::String;
+      out.text.assign(reinterpret_cast<const char *>(bytes), value.length);
+      break;
+    case SNValueBytes:
+      out.kind = Kind::Bytes;
+      if (value.length > 0) out.bytes.assign(bytes, bytes + value.length);
+      break;
+    case SNValueError:
+      out.kind = Kind::Error;
+      out.text.assign(reinterpret_cast<const char *>(bytes), value.length);
+      out.message.assign(static_cast<const char *>(value.message), value.messageLength);
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+@implementation SNWorkerLink {
+  std::shared_ptr<nativium::WorkerPort> _port;
+}
+
+- (instancetype)initWithPort:(std::shared_ptr<nativium::WorkerPort>)port {
+  if ((self = [super init])) _port = std::move(port);
+  return self;
+}
+
+- (void)settle:(double)call value:(SNValue)value {
+  _port->settle(call, outcomeOf(value));
+}
+
+- (void)stream:(double)stream state:(int)state value:(SNValue)value {
+  _port->stream(stream, state, outcomeOf(value));
+}
+
+- (nullable NSData *)emit:(uint32_t)slot bytes:(const void *)bytes length:(size_t)length {
+  auto out = _port->emit(slot, 0, static_cast<const uint8_t *>(bytes), length);
+  return out ? [NSData dataWithBytes:out->data() length:out->size()] : nil;
+}
+
+@end
+
+class SwiftWorkerNative final : public nativium::WorkerNative {
+ public:
+  SwiftWorkerNative(SNWorkerNatives natives, void *context) : natives_(natives), context_(context) {}
+  ~SwiftWorkerNative() override { natives_.close(context_); }
+
+  jsi::Value bind(jsi::Runtime &rt, const jsi::Value *args) override {
+    std::string name = args[0].asString(rt).utf8(rt);
+    double base = natives_.bind(context_, name.c_str(), args[1].asString(rt).utf8(rt).c_str());
+    if (base < 0) nativium::detail::moduleError(rt, name, base);
+    return jsi::Value(base);
+  }
+
+  jsi::Value call(jsi::Runtime &rt, const jsi::Value *args, size_t count) override {
+    return callThrough(rt, natives_.call, context_, scratch_, scratchSize_, args, count);
+  }
+
+  void observe(jsi::Runtime &, uint32_t slot, bool active, double object) override {
+    natives_.observe(context_, slot, active, object);
+  }
+
+  double control(jsi::Runtime &, double target, int op) override { return natives_.control(context_, target, op); }
+
+  void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
+    scratch_ = data;
+    scratchSize_ = size;
+  }
+
+ private:
+  SNWorkerNatives natives_;
+  void *context_;
+  uint8_t *scratch_ = nullptr;
+  size_t scratchSize_ = 0;
+};
+
+static std::unique_ptr<nativium::WorkerNative> swiftWorkerNative(std::shared_ptr<nativium::WorkerPort> port) {
+  if (workerNatives.open == nullptr) return nullptr;
+  @autoreleasepool {
+    SNWorkerLink *link = [[SNWorkerLink alloc] initWithPort:std::move(port)];
+    void *context = workerNatives.open(link);
+    if (context == nullptr) return nullptr;
+    return std::make_unique<SwiftWorkerNative>(workerNatives, context);
+  }
+}

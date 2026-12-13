@@ -3,19 +3,19 @@ plugins {
   `maven-publish`
 }
 
-group = "dev.sveltenative"
+group = "dev.nativium"
 version = rootProject.version
 
 val hermesVersion = providers.gradleProperty("hermesVersion").get()
-val abis = providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")
+val abis = providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
-val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
-val angleDir: File = File(System.getProperty("user.home"), ".cache/sveltenative/gpu")
+val nativeDir: File = layout.buildDirectory.dir("nativium-native").get().asFile
+val angleDir: File = File(System.getProperty("user.home"), ".cache/nativium/gpu")
 val jniDir: File = layout.buildDirectory.dir("angle").get().asFile
 val angleTargets = mapOf("arm64-v8a" to "android-arm64", "x86_64" to "android-x64")
 
 android {
-  namespace = "dev.sveltenative.gl"
+  namespace = "dev.nativium.gl"
   compileSdk = 37
   ndkVersion = "29.0.14206865"
 
@@ -72,10 +72,10 @@ publishing {
   }
 }
 
-val buildGL = tasks.register<Exec>("buildSvelteNativeGL") {
+val buildGL = tasks.register<Exec>("buildNativiumGL") {
   workingDir = repoRoot
   executable = "node"
-  args("scripts/build-android-core.ts", "--package=sveltenative-gl", nativeDir.path, hermesVersion, *abis.toTypedArray())
+  args("scripts/build-android-core.ts", "--package=nativium-gl", nativeDir.path, hermesVersion, *abis.toTypedArray())
   environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
 }
 

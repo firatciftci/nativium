@@ -1,5 +1,5 @@
-import type { Bindable, Event } from "@sveltenative/core/native";
-import { defineView } from "@sveltenative/core/native";
+import type { Bindable, Event } from "@nativium/svelte/native";
+import { defineView } from "@nativium/svelte/native";
 
 export interface SliderChange {
   value: number;

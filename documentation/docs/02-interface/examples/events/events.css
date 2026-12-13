@@ -1,0 +1,47 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  box-sizing: border-box;
+  min-height: 100dvh;
+  margin: 0;
+  padding: calc(env(safe-area-inset-top) + 1.5rem) 1.5rem 1.5rem;
+  font:
+    1.0625rem system-ui,
+    sans-serif;
+}
+
+button {
+  height: 9rem;
+  border: 1px solid light-dark(#d9d6ce, #3a413e);
+  border-radius: 1.5rem;
+  background: none;
+  color: inherit;
+  font: inherit;
+
+  &:active {
+    background: light-dark(#f1efe9, #1c2120);
+  }
+}
+
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid light-dark(#e6e3dc, #2b312f);
+}
+
+li::after {
+  color: GrayText;
+  content: attr(data-kind);
+}

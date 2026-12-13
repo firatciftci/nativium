@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { installWindow, render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@nativium/svelte/headless";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";

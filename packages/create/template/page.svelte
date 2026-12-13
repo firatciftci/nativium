@@ -3,7 +3,7 @@
 </script>
 
 <main>
-  <h1>Welcome to Svelte Native</h1>
+  <h1>Welcome to Nativium</h1>
   <p>
     Edit this component and save to see the change on every connected device.
   </p>
@@ -30,7 +30,7 @@
     padding: 12px 20px;
     border: none;
     border-radius: 12px;
-    background: #ff3e00;
+    background: #1a6e5b;
     color: white;
     font-size: 1rem;
   }

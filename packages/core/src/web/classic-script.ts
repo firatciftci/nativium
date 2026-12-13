@@ -7,7 +7,7 @@ import type { SyntaxFailure } from "./syntax-error.ts";
 import { looksNative } from "./idl.ts";
 import { installStackFrames } from "./stack.ts";
 
-export const PARSER_PATH = "/__sveltenative/script-parser.js";
+export const PARSER_PATH = "/__nativium/script-parser.js";
 
 export type ScriptTools = {
   analyze: (source: string) => ScriptAnalysis | null;
@@ -21,10 +21,16 @@ export type ScriptTools = {
   ) => HandlerTransform;
 };
 
+export type Realms = {
+  create: () => object | null;
+  evaluate: (global: object, source: string, url: string) => unknown;
+};
+
 export const scriptHost: {
   evaluate: ((source: string, url: string) => unknown) | null;
   tools: ScriptTools | null;
-} = { evaluate: null, tools: null };
+  realms: Realms | null;
+} = { evaluate: null, tools: null, realms: null };
 
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const REDECLARED = /^Identifier '(.+)' has already been declared$/;
@@ -45,7 +51,7 @@ function parserURL(): string {
 }
 
 function nativeHost(): Host | undefined {
-  return Reflect.get(globalThis, "__sveltenative") as Host | undefined;
+  return Reflect.get(globalThis, "__nativium") as Host | undefined;
 }
 
 export function loadScriptTools(): ScriptTools | null {
@@ -55,7 +61,7 @@ export function loadScriptTools(): ScriptTools | null {
   if (native.scriptTools == null) native.load?.(parserURL());
   if (native.scriptTools == null && !state.isWarned) {
     state.isWarned = true;
-    console.warn(`[sveltenative] ${parserURL()} did not load`);
+    console.warn(`[nativium] ${parserURL()} did not load`);
   }
   return native.scriptTools ?? null;
 }
@@ -65,8 +71,23 @@ function evaluateIndirectly(source: string, url: string): unknown {
   return run(`${source}\n//# sourceURL=${url}`);
 }
 
-export function evaluator(): (source: string, url: string) => unknown {
+export function evaluator(
+  global: object | null = null,
+): (source: string, url: string) => unknown {
+  if (global != null) {
+    const realms = realmHost();
+    if (realms != null)
+      return (source, url) => realms.evaluate(global, source, url);
+  }
   return nativeHost()?.evaluate ?? scriptHost.evaluate ?? evaluateIndirectly;
+}
+
+export function realmHost(): Realms | null {
+  const native = nativeHost();
+  const { createRealm, evaluateInRealm } = native ?? {};
+  if (createRealm != null && evaluateInRealm != null)
+    return { create: createRealm, evaluate: evaluateInRealm };
+  return scriptHost.realms;
 }
 
 export function thrownFrom<T extends Error>(
@@ -105,9 +126,10 @@ export function runClassicScript(
   source: string,
   url: string,
   context = "",
+  global: object | null = null,
 ): void {
   try {
-    runScript(source, url);
+    runScript(source, url, global);
   } catch (error) {
     throw error instanceof SyntaxError
       ? compileError(error, source, url, context)
@@ -137,11 +159,11 @@ function compileError(
   return error;
 }
 
-function runScript(source: string, url: string): void {
+function runScript(source: string, url: string, global: object | null): void {
   const analysis = DYNAMIC_IMPORT.test(source)
     ? loadScriptTools()?.analyze(source)
     : null;
-  evaluator()(
+  evaluator(global)(
     analysis == null ? source : withImports(source, analysis.imports),
     url,
   );
@@ -187,6 +209,18 @@ function installFunction(): void {
   });
   Object.defineProperty(Native.prototype, "constructor", { value: Function });
   Object.defineProperty(globalThis, "Function", { value: Function });
+  for (const made of [
+    function* () {},
+    async function () {},
+    async function* () {},
+  ]) {
+    const constructor: unknown = Reflect.get(
+      Object.getPrototypeOf(made) as object,
+      "constructor",
+    );
+    if (typeof constructor === "function" && constructor !== Function)
+      Object.setPrototypeOf(constructor, Function);
+  }
   looksNative(Function, "Function");
 }
 

@@ -106,6 +106,7 @@ struct Context {
     flags: u32,
     buffers: Buffers,
     surface: *mut c_void,
+    window: *mut c_void,
     syncs: HashMap<u32, *const c_void>,
     next_sync: u32,
 }
@@ -113,6 +114,7 @@ struct Context {
 thread_local! {
     static CONTEXTS: RefCell<HashMap<u32, Context>> = RefCell::new(HashMap::new());
     static CURRENT: Cell<u32> = const { Cell::new(0) };
+    static WINDOWS: RefCell<HashMap<u32, usize>> = RefCell::new(HashMap::new());
 }
 
 fn shared() -> Option<&'static Shared> {
@@ -229,6 +231,7 @@ pub fn create(version: u32, flags: u32, width: i32, height: i32) -> u32 {
         flags,
         buffers: Buffers::default(),
         surface: core::ptr::null_mut(),
+        window: core::ptr::null_mut(),
         syncs: HashMap::new(),
         next_sync: 0,
     };
@@ -961,35 +964,81 @@ pub fn get_buffer_sub_data(id: u32, target: u32, offset: isize, out: &mut [u8]) 
     })
 }
 
+unsafe fn detach(shared: &Shared, id: u32, context: &mut Context) {
+    if context.surface.is_null() {
+        return;
+    }
+    unsafe {
+        if CURRENT.get() == id {
+            shared
+                .egl
+                .make_current(core::ptr::null_mut(), context.handle);
+        }
+        shared.egl.destroy_surface(context.surface);
+    }
+    context.surface = core::ptr::null_mut();
+    context.window = core::ptr::null_mut();
+}
+
 /// # Safety
-/// `window` must be null or a native window the platform EGL accepts.
-pub unsafe fn attach(id: u32, window: *mut c_void) -> bool {
-    let Some(shared) = shared() else { return false };
+/// `window` must be null or a native window the platform EGL accepts, and stay
+/// alive until it is replaced or removed for `canvas`.
+pub unsafe fn set_window(canvas: u32, window: *mut c_void) {
+    let old = WINDOWS.with_borrow_mut(|windows| {
+        if window.is_null() {
+            windows.remove(&canvas)
+        } else {
+            windows.insert(canvas, window as usize)
+        }
+    });
+    let Some(old) = old.filter(|old| *old != window as usize) else {
+        return;
+    };
+    let Some(shared) = shared() else { return };
+    CONTEXTS.with_borrow_mut(|contexts| {
+        for (id, context) in contexts.iter_mut() {
+            if context.window as usize == old {
+                unsafe { detach(shared, *id, context) };
+            }
+        }
+    });
+}
+
+fn window_of(canvas: u32) -> *mut c_void {
+    WINDOWS.with_borrow(|windows| {
+        windows
+            .get(&canvas)
+            .map_or(core::ptr::null_mut(), |window| *window as *mut c_void)
+    })
+}
+
+fn attach(shared: &Shared, id: u32, window: *mut c_void) -> bool {
     CONTEXTS.with_borrow_mut(|contexts| {
         let Some(context) = contexts.get_mut(&id) else {
             return false;
         };
-        unsafe {
-            if !context.surface.is_null() {
-                if CURRENT.get() == id {
-                    shared
-                        .egl
-                        .make_current(core::ptr::null_mut(), context.handle);
-                }
-                shared.egl.destroy_surface(context.surface);
-                context.surface = core::ptr::null_mut();
-            }
-            if !window.is_null() {
-                context.surface = shared.egl.create_window_surface(window);
-            }
+        if context.window == window && !context.surface.is_null() {
+            return true;
         }
-        !context.surface.is_null() || window.is_null()
+        unsafe {
+            detach(shared, id, context);
+            context.surface = shared.egl.create_window_surface(window);
+        }
+        if context.surface.is_null() {
+            return false;
+        }
+        context.window = window;
+        true
     })
 }
 
-pub fn present(id: u32) -> bool {
+pub fn present(id: u32, canvas: u32) -> bool {
     let Some(shared) = shared() else { return false };
-    let Some((version, flags, width, height, framebuffer, _)) = buffers_of(id) else {
+    let window = window_of(canvas);
+    if window.is_null() || !attach(shared, id, window) {
+        return false;
+    }
+    let Some((version, flags, width, height, _, _)) = buffers_of(id) else {
         return false;
     };
     let resolved = resolve(id);
@@ -997,7 +1046,7 @@ pub fn present(id: u32) -> bool {
         let Some(context) = contexts.get(&id) else {
             return false;
         };
-        if context.surface.is_null() || !make_current(id, context, shared) {
+        if !make_current(id, context, shared) {
             return false;
         }
         unsafe {
@@ -1017,8 +1066,7 @@ pub fn present(id: u32) -> bool {
             swapped
         }
     });
-    let _ = framebuffer;
-    if flags & PRESERVE == 0 {
+    if presented && flags & PRESERVE == 0 {
         clear_drawing_buffer(id);
     }
     presented

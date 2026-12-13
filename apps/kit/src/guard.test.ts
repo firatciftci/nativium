@@ -1,5 +1,5 @@
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import { HeadlessHost } from "@sveltenative/core/internal/dev";
+import { HeadlessHost } from "@nativium/core/internal/dev";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -128,7 +128,7 @@ describe("the release bundle", () => {
   }, 30_000);
 
   it("launches a visited route from its last data while offline", async () => {
-    host().evaluate('void __sveltenative_router.goto("/offline")');
+    host().evaluate('void __nativium_router.goto("/offline")');
     await until(() => read("main h1") === "Offline");
     const visits = read(".visits");
     server.isOffline = true;
@@ -144,10 +144,10 @@ describe("the release bundle", () => {
     expect(read(".updated")).toBe("false");
     host().evaluate("globalThis.marker = 1");
     server.skew = "next";
-    host().evaluate("__sveltenative.visibility(false)");
+    host().evaluate("__nativium.visibility(false)");
     await until(() => read(".updated") === "true");
     server.removed.add("/slow/__data.json");
-    host().evaluate('void __sveltenative_router.goto("/slow")');
+    host().evaluate('void __nativium_router.goto("/slow")');
     await until(() => read("main h1") === "Error 404");
     expect(host().evaluate("globalThis.marker")).toBe(1);
     expect(read(".updated")).toBe("true");

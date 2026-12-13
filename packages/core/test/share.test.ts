@@ -1,8 +1,8 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { finishShare, internals } from "#headless-internals";
 import { nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 it("shares through the host's share sheet", async () => {

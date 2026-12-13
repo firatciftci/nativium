@@ -10,7 +10,7 @@ fn whole(buffer: ArrayBuffer) -> Result<&'static mut [u8]> {
 
 #[napi]
 pub fn webgpu_load(path: String) -> bool {
-    sveltenative_gpu::load(&path)
+    nativium_gpu::load(&path)
 }
 
 #[napi]
@@ -22,7 +22,7 @@ pub fn webgpu_call(
     offset: f64,
     length: f64,
 ) -> Result<f64> {
-    Ok(sveltenative_gpu::call(
+    Ok(nativium_gpu::call(
         op,
         whole(args)?,
         whole(out)?,
@@ -32,10 +32,10 @@ pub fn webgpu_call(
 
 #[napi]
 pub fn webgpu_poll(out: ArrayBuffer) -> Result<u32> {
-    Ok(sveltenative_gpu::poll(whole(out)?) as u32)
+    Ok(nativium_gpu::poll(whole(out)?) as u32)
 }
 
 #[napi]
 pub fn webgpu_release(id: u32) {
-    sveltenative_gpu::release(id);
+    nativium_gpu::release(id);
 }

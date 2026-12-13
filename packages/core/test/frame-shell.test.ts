@@ -50,7 +50,7 @@ async function open(
     const sent: Array<string> = [];
     Object.assign(globalThis, {
       sent,
-      sveltenative: {
+      nativium: {
         postMessage: (text: string) => {
           sent.push(text);
         },
@@ -79,7 +79,7 @@ async function sent(page: Page, type: string): Promise<Array<Sent>> {
 
 async function read(page: Page): Promise<Contents> {
   const text: string = await page.evaluate(() => {
-    const relay = Reflect.get(globalThis, "__sveltenative") as {
+    const relay = Reflect.get(globalThis, "__nativium") as {
       read: () => string;
     };
     return relay.read();
@@ -102,7 +102,7 @@ it("maps a mirrored app origin both ways in the shell", async () => {
     from: "https://mirror.test",
   });
   await page.evaluate((data) => {
-    const relay = Reflect.get(globalThis, "__sveltenative") as {
+    const relay = Reflect.get(globalThis, "__nativium") as {
       post: (data: string, origin: string) => void;
     };
     relay.post(data, "https://app.test");

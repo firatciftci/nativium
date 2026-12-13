@@ -1,14 +1,14 @@
 import "#window";
-import type { SNElement } from "@sveltenative/core/internal/renderer";
-import { installWindow, render } from "@sveltenative/core/headless";
+import type { SNElement } from "@nativium/core/internal/renderer";
 import {
   dom,
   internals,
   nodeIdOf,
   own,
   pseudo,
-} from "@sveltenative/core/internal/headless";
-import { document as nativeDocument } from "@sveltenative/core/internal/renderer";
+} from "@nativium/core/internal/headless";
+import { document as nativeDocument } from "@nativium/core/internal/renderer";
+import { installWindow, render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { afterAll, expect } from "vitest";
 import type { Geometry, Measured } from "#properties";

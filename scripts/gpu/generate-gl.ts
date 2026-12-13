@@ -389,9 +389,9 @@ const CONTEXT_ABI = [
   "void sn_gl_destroy(uint32_t ctx);",
   "uint32_t sn_gl_resize(uint32_t ctx, int32_t width, int32_t height, uint32_t format);",
   "uint32_t sn_gl_resolve(uint32_t ctx);",
-  "uint8_t sn_gl_present(uint32_t ctx);",
+  "uint8_t sn_gl_present(uint32_t ctx, uint32_t canvas);",
   "void sn_gl_clear_drawing_buffer(uint32_t ctx);",
-  "uint8_t sn_gl_attach(uint32_t ctx, void *window);",
+  "void sn_gl_set_window(uint32_t canvas, void *window);",
   "uint8_t sn_gl_read(uint32_t ctx, void *out, size_t len);",
   "const uint8_t *sn_gl_get_string(uint32_t ctx, uint32_t name, int32_t index, size_t *len);",
   "void sn_gl_shader_source(uint32_t ctx, uint32_t shader, const char *source, size_t len);",
@@ -436,10 +436,10 @@ function cppHeader(entries: Array<Entry>): string {
 
 function cppGlue(entries: Array<Entry>): string {
   const lines = [
-    '#include "sveltenative_gl_glue.hpp"',
-    '#include "sveltenative_gl_abi.h"',
+    '#include "nativium_gl_glue.hpp"',
+    '#include "nativium_gl_abi.h"',
     "",
-    "namespace sveltenative::gl {",
+    "namespace nativium::gl {",
     "",
     "void installGenerated(jsi::Runtime &rt, jsi::Object &target) {",
   ];
@@ -505,7 +505,7 @@ function napiGlue(entries: Array<Entry>): string {
     "",
     "use napi::bindgen_prelude::*;",
     "use napi_derive::napi;",
-    "use sveltenative_gl::abi::*;",
+    "use nativium_gl::abi::*;",
     "",
     "use crate::{bytes, strings};",
     "",
@@ -748,7 +748,7 @@ const entries = parse();
 const outputs: Record<string, string> = {
   "crates/gl/src/api.rs": rustApi(entries),
   "crates/gl/src/abi.rs": rustAbi(entries),
-  "crates/gl/include/sveltenative_gl_abi.h": cppHeader(entries),
+  "crates/gl/include/nativium_gl_abi.h": cppHeader(entries),
   "crates/gl/cpp/gl_glue_generated.cpp": cppGlue(entries),
   "crates/gpu-node/src/gl.rs": napiGlue(entries),
   "packages/core/src/web/parts/webgl/native.ts": typescript(entries),

@@ -47,6 +47,7 @@ export {
   GPUCanvasContext,
   isCanvasContext,
   presentCanvas,
+  publishCanvas,
   resizeCanvas,
 } from "./webgpu/canvas.ts";
 export type { CanvasTarget } from "./webgpu/canvas.ts";

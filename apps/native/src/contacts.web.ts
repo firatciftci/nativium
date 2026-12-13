@@ -1,4 +1,4 @@
-import type { WebModule } from "@sveltenative/core/native";
+import type { WebModule } from "@nativium/svelte/native";
 import type { Contacts } from "./contacts.native.ts";
 
 export default {

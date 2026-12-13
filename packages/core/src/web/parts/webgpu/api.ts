@@ -30,7 +30,7 @@ import {
   writeOptional,
   writeOrigin,
 } from "./encode.ts";
-import { LIMITS } from "./idl.ts";
+import { ENUMS, LIMITS } from "./idl.ts";
 import { applyTiers } from "./tiers.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
@@ -2652,6 +2652,23 @@ export function readTexture(
     .number(info.height)
     .number(texel);
   return call(OP.readTexture, out, 0, out.byteLength) === 1 ? out : null;
+}
+
+export function presentTexture(
+  info: ReturnType<typeof textureInfo>,
+  canvas: number,
+  isOpaque: boolean,
+): number {
+  wire()
+    .number(info.deviceId)
+    .number(info.queueId)
+    .number(info.id)
+    .number(canvas)
+    .number(info.width)
+    .number(info.height)
+    .number(ENUMS.GPUTextureFormat?.[info.format] ?? 0)
+    .bool(isOpaque);
+  return call(OP.present);
 }
 
 export function destroyTexture(texture: GPUTexture): void {

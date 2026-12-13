@@ -1,5 +1,5 @@
 import "./setup.ts";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import Combobox from "./fixtures/Combobox.svelte";
 

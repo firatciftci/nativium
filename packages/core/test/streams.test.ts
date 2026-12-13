@@ -144,7 +144,7 @@ async function coded(
 }
 
 it("compresses and decompresses like Chromium", async () => {
-  Object.assign(globalThis, { __sveltenative: { codec, codecPush } });
+  Object.assign(globalThis, { __nativium: { codec, codecPush } });
   const hello = new TextEncoder().encode("hello");
   expect(await coded(new CompressionStream("gzip"), [hello])).toEqual([
     [31, 139, 8, 0, 0, 0, 0, 0, 0, 19],

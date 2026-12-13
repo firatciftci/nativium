@@ -1,9 +1,9 @@
 import type { Host } from "#host";
 import type { Parts } from "./parts.ts";
 
-export const PARTS_GLOBAL = "__sveltenativeParts";
-export const PARTS_PATH = "/__sveltenative/";
-export const SHARED_GLOBAL = "__sveltenativeShared";
+export const PARTS_GLOBAL = "__nativiumParts";
+export const PARTS_PATH = "/__nativium/";
+export const SHARED_GLOBAL = "__nativiumShared";
 
 const listeners = new Map<string, Array<() => void>>();
 
@@ -22,7 +22,7 @@ export function whenPartLoads(name: keyof Parts, callback: () => void): void {
 export function part<Name extends keyof Parts>(name: Name): Parts[Name] {
   const found = loaded()[name];
   if (found != null) return found;
-  const host = Reflect.get(globalThis, "__sveltenative") as Host | undefined;
+  const host = Reflect.get(globalThis, "__nativium") as Host | undefined;
   const base =
     host?.scriptBase ??
     (Reflect.get(globalThis, "location") as { href: string } | undefined)?.href;

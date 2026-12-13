@@ -121,7 +121,7 @@ Object.defineProperty(Intl, HOST_DEFAULT_LOCALE, {
 });
 
 function host(): IntlHost | undefined {
-  return Reflect.get(globalThis, "__sveltenative") as IntlHost | undefined;
+  return Reflect.get(globalThis, "__nativium") as IntlHost | undefined;
 }
 
 export function defaultLocale(language: string | undefined): string {
@@ -403,7 +403,7 @@ function hasLocale(name: string, tag: string): boolean {
 export function scriptPayload(base: string): () => Payload | undefined {
   return () => {
     host()?.load?.(new URL(INTL_SCRIPT, base).href);
-    return Reflect.get(globalThis, "__sveltenativeIntl") as Payload | undefined;
+    return Reflect.get(globalThis, "__nativiumIntl") as Payload | undefined;
   };
 }
 

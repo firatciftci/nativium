@@ -1,5 +1,5 @@
 <main>
-  <h1>Welcome to Svelte Native</h1>
+  <h1>Welcome to Nativium</h1>
 </main>
 
 <style>

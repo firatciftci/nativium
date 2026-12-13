@@ -280,7 +280,7 @@ function drive(devPort: number, script: string): string {
   return output("pnpm", [
     "--dir",
     lab,
-    "sveltenative",
+    "nativium",
     "drive",
     "eval",
     "--on",
@@ -324,7 +324,7 @@ async function native(): Promise<Shot> {
   const dev = spawn(
     "pnpm",
     [
-      "sveltenative",
+      "nativium",
       "dev",
       platform,
       "--on",

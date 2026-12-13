@@ -22,7 +22,7 @@
   const out = document.getElementById("out");
   addEventListener("message", (event) => {
     out.textContent = "Got " + event.data + " from " + event.origin;
-    event.source.postMessage("pong", event.origin);
+    event.source.postMessage("pong", "*");
   });
   document.getElementById("hello").onclick = () => parent.postMessage("hello", "*");
   parent.postMessage("ready", "*");

@@ -44,6 +44,7 @@ export type SurfaceOwner = {
   fontBase: () => number;
   direction: () => "ltr" | "rtl";
   color: () => string;
+  presented?: (isChanged: boolean) => void;
 };
 
 type Resolver = (value: object) => CanvasSource | null | undefined;
@@ -328,7 +329,7 @@ const SAFARI_LABELS = new Set([
 ]);
 
 function encodedType(requested: string, bytes: Uint8Array): string {
-  const host = Reflect.get(globalThis, "__sveltenative") as
+  const host = Reflect.get(globalThis, "__nativium") as
     | { platform?: string }
     | undefined;
   if (host?.platform === "ios" && SAFARI_LABELS.has(requested))
@@ -343,6 +344,7 @@ export class Surface {
   height: number;
   context: object | null = null;
   element: object | null = null;
+  isDirect = false;
   beforeRead: (() => void) | null = null;
   onResize: ((width: number, height: number) => void) | null = null;
   readonly owner: SurfaceOwner | null;
@@ -378,6 +380,12 @@ export class Surface {
     }
     if (this.onResize != null) this.onResize(width, height);
     else if (this.context != null) painterOf(this.context).resetState();
+  }
+
+  presented(isDirect: boolean): void {
+    const isChanged = this.isDirect !== isDirect;
+    this.isDirect = isDirect;
+    this.owner?.presented?.(isChanged);
   }
 
   source(): CanvasSource {
@@ -465,6 +473,9 @@ export function webglContext(
           pixels.buffer,
         );
       },
+      presented: (isDirect) => {
+        surface.presented(isDirect);
+      },
       changed: () => {
         if (state.isScheduled) return;
         state.isScheduled = true;
@@ -474,7 +485,7 @@ export function webglContext(
             surface.context != null &&
             Reflect.get(canvas, "isConnected") !== false
           )
-            webgl.present(surface.context);
+            webgl.present(surface.context, surface.id);
         });
       },
     },
@@ -519,18 +530,21 @@ export function webgpuContext(
         pixels.buffer as ArrayBuffer,
       );
     },
+    presented: (isDirect) => {
+      surface.presented(isDirect);
+    },
     changed: () => {
       if (state.isScheduled) return;
       state.isScheduled = true;
       schedule(() => {
         state.isScheduled = false;
-        webgpu.presentCanvas(context);
+        webgpu.presentCanvas(context, surface.id);
       });
     },
   });
   surface.context = context;
   surface.beforeRead = () => {
-    webgpu.presentCanvas(context);
+    webgpu.publishCanvas(context);
   };
   surface.onResize = () => {
     webgpu.resizeCanvas(context);

@@ -37,7 +37,7 @@ if (
 const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const MINIMUM_LEVEL = 40;
-const cache = path.join(os.homedir(), ".cache", "sveltenative");
+const cache = path.join(os.homedir(), ".cache", "nativium");
 const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
@@ -220,7 +220,7 @@ function readRemote(): { host: string; ports: Record<string, number> } | null {
   try {
     return JSON.parse(
       readFileSync(
-        path.join(os.homedir(), ".config", "sveltenative", "emulators.json"),
+        path.join(os.homedir(), ".config", "nativium", "emulators.json"),
         "utf8",
       ),
     ) as { host: string; ports: Record<string, number> };
@@ -279,7 +279,7 @@ function resolveDevice(name: string): Device {
   };
 }
 
-const STALE_APP = /^package:((?:dev\.sveltenative|com\.example)\.\S+)$/gm;
+const STALE_APP = /^package:((?:dev\.nativium|com\.example)\.\S+)$/gm;
 
 function isBooted(serial: string): boolean {
   return (
@@ -310,7 +310,7 @@ async function bootRemote(name: string, serial: string): Promise<void> {
   if (remote == null || isBooted(serial)) return;
   output("ssh", [
     remote.host,
-    `launchctl kickstart gui/$(id -u)/dev.sveltenative.emu.${name}`,
+    `launchctl kickstart gui/$(id -u)/dev.nativium.emu.${name}`,
   ]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {

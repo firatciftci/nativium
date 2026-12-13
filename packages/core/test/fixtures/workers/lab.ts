@@ -223,6 +223,15 @@ function answer(event: MessageEvent<{ op: string; value?: unknown }>): void {
         isScope:
           globalThis instanceof
           (Reflect.get(globalThis, "WorkerGlobalScope") as typeof EventTarget),
+        isScopePrototype:
+          Object.getPrototypeOf(globalThis) ===
+          (
+            Reflect.get(globalThis, "DedicatedWorkerGlobalScope") as {
+              prototype: object;
+            }
+          ).prototype,
+        isEventTarget: globalThis instanceof EventTarget,
+        tag: Object.prototype.toString.call(globalThis),
         hasDocument: "document" in globalThis,
         hasStorage: "localStorage" in globalThis,
         language: navigator.language,

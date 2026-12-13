@@ -1,7 +1,7 @@
+import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
 import { own, stats } from "#headless-internals";
 import { document, slots } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import Posts from "./fixtures/Posts.svelte";
 

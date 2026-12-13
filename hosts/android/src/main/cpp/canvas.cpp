@@ -1,6 +1,9 @@
+#include <android/native_window_jni.h>
 #include <jni.h>
-#include <sveltenative.h>
+#include <nativium.h>
 
+#include <nativium_units.hpp>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -135,7 +138,7 @@ bool encodeImage(void*, const uint8_t* rgba, uint32_t width, uint32_t height, ui
 
 extern "C" {
 
-JNIEXPORT void JNICALL Java_dev_sveltenative_CanvasBridge_install(JNIEnv* env, jclass type) {
+JNIEXPORT void JNICALL Java_dev_nativium_CanvasBridge_install(JNIEnv* env, jclass type) {
   if (bridge != nullptr) return;
   env->GetJavaVM(&vm);
   bridge = static_cast<jclass>(env->NewGlobalRef(type));
@@ -146,7 +149,7 @@ JNIEXPORT void JNICALL Java_dev_sveltenative_CanvasBridge_install(JNIEnv* env, j
   sn_canvas_set_codec({nullptr, decodeImage, encodeImage});
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_CanvasBridge_info(JNIEnv* env, jclass, jint id, jlongArray out) {
+JNIEXPORT jboolean JNICALL Java_dev_nativium_CanvasBridge_info(JNIEnv* env, jclass, jint id, jlongArray out) {
   SnCanvasInfo info{};
   if (!sn_canvas_info(static_cast<uint32_t>(id), &info)) return JNI_FALSE;
   jlong values[3] = {static_cast<jlong>(info.width), static_cast<jlong>(info.height), static_cast<jlong>(info.version)};
@@ -154,14 +157,14 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_CanvasBridge_info(JNIEnv* env, 
   return JNI_TRUE;
 }
 
-JNIEXPORT jlong JNICALL Java_dev_sveltenative_CanvasBridge_read(JNIEnv* env, jclass, jint id, jobject target) {
+JNIEXPORT jlong JNICALL Java_dev_nativium_CanvasBridge_read(JNIEnv* env, jclass, jint id, jobject target) {
   auto* address = static_cast<uint8_t*>(env->GetDirectBufferAddress(target));
   jlong capacity = env->GetDirectBufferCapacity(target);
   if (address == nullptr || capacity <= 0) return 0;
   return static_cast<jlong>(sn_canvas_read(static_cast<uint32_t>(id), address, static_cast<size_t>(capacity)));
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_SvgImages_size(JNIEnv* env, jclass, jbyteArray data, jfloatArray out) {
+JNIEXPORT jboolean JNICALL Java_dev_nativium_SvgImages_size(JNIEnv* env, jclass, jbyteArray data, jfloatArray out) {
   jsize length = env->GetArrayLength(data);
   jbyte* bytes = env->GetByteArrayElements(data, nullptr);
   SnImageSize size{};
@@ -173,7 +176,7 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_SvgImages_size(JNIEnv* env, jcl
   return JNI_TRUE;
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_sveltenative_SvgImages_render(JNIEnv* env, jclass, jbyteArray data, jfloat width,
+JNIEXPORT jboolean JNICALL Java_dev_nativium_SvgImages_render(JNIEnv* env, jclass, jbyteArray data, jfloat width,
                                                                  jfloat height, jint pixelWidth, jint pixelHeight,
                                                                  jobject target) {
   auto* address = static_cast<uint8_t*>(env->GetDirectBufferAddress(target));
@@ -189,11 +192,23 @@ JNIEXPORT jboolean JNICALL Java_dev_sveltenative_SvgImages_render(JNIEnv* env, j
   return drawn ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jint JNICALL Java_dev_sveltenative_CanvasBridge_putImage(JNIEnv* env, jclass, jint id, jint width, jint height,
+JNIEXPORT jint JNICALL Java_dev_nativium_CanvasBridge_putImage(JNIEnv* env, jclass, jint id, jint width, jint height,
                                                                    jobject pixels) {
   auto* address = static_cast<const uint8_t*>(env->GetDirectBufferAddress(pixels));
   if (address == nullptr || width <= 0 || height <= 0) return 0;
   return static_cast<jint>(sn_canvas_put_image(static_cast<uint32_t>(id), static_cast<uint32_t>(width),
                                                static_cast<uint32_t>(height), address, static_cast<size_t>(width) * 4));
 }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nativium_CanvasBridge_setWindow(JNIEnv* env, jclass, jint id, jobject surface) {
+  static std::unordered_map<jint, ANativeWindow*> windows;
+  ANativeWindow* window = surface != nullptr ? ANativeWindow_fromSurface(env, surface) : nullptr;
+  nativium::setUnitWindow(static_cast<uint32_t>(id), window);
+  auto found = windows.find(id);
+  if (found != windows.end()) {
+    ANativeWindow_release(found->second);
+    windows.erase(found);
+  }
+  if (window != nullptr) windows[id] = window;
 }

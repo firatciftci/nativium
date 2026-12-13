@@ -1,5 +1,5 @@
-import type { HeadlessViewContext } from "@sveltenative/core/headless";
-import { render } from "@sveltenative/core/headless";
+import type { HeadlessViewContext } from "@nativium/svelte/headless";
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import App from "./App.svelte";
 import { Probe as NativeProbe } from "./device.native.ts";

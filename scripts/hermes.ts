@@ -28,7 +28,7 @@ const SLICES = [
 
 const root = path.resolve(import.meta.dirname, "..");
 const patchDirectory = path.join(root, "hermes", "patches");
-const cache = path.join(os.homedir(), ".cache", "sveltenative", "hermes");
+const cache = path.join(os.homedir(), ".cache", "nativium", "hermes");
 const source = path.join(cache, "src");
 const builds = path.join(cache, "build");
 
@@ -150,8 +150,8 @@ function prepareSource(): void {
       stdio: "inherit",
       env: {
         ...process.env,
-        GIT_COMMITTER_NAME: "Svelte Native",
-        GIT_COMMITTER_EMAIL: "hermes@sveltenative.dev",
+        GIT_COMMITTER_NAME: "Nativium",
+        GIT_COMMITTER_EMAIL: "hermes@nativium.dev",
       },
     });
 }

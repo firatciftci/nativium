@@ -92,7 +92,7 @@ const workers = new HeadlessWorkers({
   runtime,
 });
 const context = vm.createContext({
-  __sveltenative: host,
+  __nativium: host,
   ...hermesGlobals(report, () => state.isClosed),
 });
 

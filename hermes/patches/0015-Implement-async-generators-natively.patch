@@ -1,0 +1,2836 @@
+From 11b319cad50749feb378fee3985c764c6d752c76 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 21:06:23 -0500
+Subject: [PATCH 15/15] Implement async generators natively
+
+Async generators were an AST transform that rewrote each one into a
+sync generator wrapped by Babel's runtime helpers. The result had an own
+_invoke method, no %AsyncGeneratorFunction% or %AsyncGeneratorPrototype%
+intrinsics, the wrong prototype chain, and its own queue semantics, so
+about 80 test262 tests were skipped.
+
+Compile an async generator like a generator instead. The outer function
+is a GeneratorFunction marked async (FuncKind::AsyncGenerator), whose
+body creates the inner generator and passes it to the JS builtin
+asyncGeneratorStart. In the inner body, await suspends as in an async
+function, yield calls asyncGeneratorYield before it suspends, return
+awaits its operand, and yield* follows the async steps of ES2024 15.5.5.
+
+The driver in 04-AsyncIterator.js implements the AsyncGenerator request
+queue and states from ES2024 27.6.3 on top of the hidden generator. It
+awaits a yielded value itself before resolving the request, which saves
+resuming the body twice for every yield. The object that user code sees
+holds its state in a private field, and next, return, and throw on
+%AsyncGeneratorPrototype% are those builtins.
+
+The VM adds %AsyncIteratorPrototype%, %AsyncGeneratorPrototype%,
+%AsyncGeneratorFunction.prototype%, and the AsyncGeneratorFunction
+constructor. Generator objects fall back to %AsyncGeneratorPrototype%,
+and Function.prototype.toString prints "async function *". The bytecode
+version goes to 101 for the new function kind.
+
+The feature is still behind -Xasync-generators and
+RuntimeConfig::EnableAsyncGenerators. With it, test262 runs every
+async generator test that the transform skipped.
+---
+ include/hermes/AST/AsyncGenerator.h           |  21 -
+ include/hermes/BCGen/FunctionInfo.h           |  11 +-
+ include/hermes/BCGen/HBC/BytecodeVersion.h    |   2 +-
+ include/hermes/FrontEndDefs/Builtins.def      |   6 +-
+ include/hermes/IR/IR.h                        |  34 +-
+ include/hermes/IR/IRBuilder.h                 |   4 +-
+ include/hermes/Runtime/Libhermes.h            |   1 -
+ include/hermes/VM/Callable.h                  |   5 +-
+ include/hermes/VM/JSLib.h                     |   4 +
+ include/hermes/VM/PredefinedStrings.def       |   8 +-
+ .../hermes/VM/RuntimeHermesValueFields.def    |   4 +
+ lib/AST/AsyncGenerator.cpp                    | 251 -----------
+ lib/AST/CMakeLists.txt                        |   1 -
+ lib/AST/TransformAST.cpp                      |   4 -
+ lib/BCGen/HBC/BytecodeGenerator.cpp           |   2 +-
+ lib/BCGen/SH/SH.cpp                           |   3 +-
+ lib/IR/IRBuilder.cpp                          |   6 +-
+ lib/IRGen/ESTreeIRGen-expr.cpp                | 168 +++++++
+ lib/IRGen/ESTreeIRGen-func.cpp                |  27 +-
+ lib/IRGen/ESTreeIRGen-stmt.cpp                |  13 +-
+ lib/IRGen/ESTreeIRGen.cpp                     |  39 +-
+ lib/IRGen/ESTreeIRGen.h                       |  13 +-
+ lib/InternalJavaScript/04-AsyncIterator.js    | 425 +++++++++++++-----
+ lib/VM/CMakeLists.txt                         |   1 +
+ lib/VM/Callable.cpp                           |  31 +-
+ lib/VM/Interpreter.cpp                        |   2 +
+ lib/VM/JSLib/AsyncGeneratorFunction.cpp       | 138 ++++++
+ lib/VM/JSLib/Function.cpp                     |   2 +
+ lib/VM/JSLib/GlobalObject.cpp                 |  17 +
+ lib/VM/JSLib/JSLibInternal.cpp                |   8 +
+ lib/VM/JSLib/JSLibInternal.h                  |   7 +-
+ lib/VM/Runtime.cpp                            |   1 +
+ lib/VM/StaticH.cpp                            |   4 +-
+ test/Sema/flow/array-literal-infer.js         | 157 ++++---
+ test/Sema/flow/xmod-builtins.js               | 159 ++++---
+ test/hermes/async-generator-native.js         | 205 +++++++++
+ utils/testsuite/hermes.py                     |   6 +-
+ utils/testsuite/skiplist.json                 | 120 +----
+ 38 files changed, 1166 insertions(+), 744 deletions(-)
+ delete mode 100644 include/hermes/AST/AsyncGenerator.h
+ delete mode 100644 lib/AST/AsyncGenerator.cpp
+ create mode 100644 lib/VM/JSLib/AsyncGeneratorFunction.cpp
+ create mode 100644 test/hermes/async-generator-native.js
+
+diff --git a/include/hermes/AST/AsyncGenerator.h b/include/hermes/AST/AsyncGenerator.h
+deleted file mode 100644
+index 7e6b0783..00000000
+--- a/include/hermes/AST/AsyncGenerator.h
++++ /dev/null
+@@ -1,21 +0,0 @@
+-/*
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- */
+-
+-#ifndef HERMES_AST_ASYNCGENERATORS_H
+-#define HERMES_AST_ASYNCGENERATORS_H
+-
+-#include "hermes/AST/ESTree.h"
+-
+-namespace hermes {
+-
+-/// Recursively transforms the ESTree Node tree such that async generators
+-/// are converted into generators
+-ESTree::Node *transformAsyncGenerators(Context &context, ESTree::Node *node);
+-
+-} // namespace hermes
+-
+-#endif
+diff --git a/include/hermes/BCGen/FunctionInfo.h b/include/hermes/BCGen/FunctionInfo.h
+index add85f30..12c7b11d 100644
+--- a/include/hermes/BCGen/FunctionInfo.h
++++ b/include/hermes/BCGen/FunctionInfo.h
+@@ -27,6 +27,7 @@ enum FuncKind {
+   Normal = 0,
+   Generator = 1,
+   Async = 2,
++  AsyncGenerator = 3,
+ };
+ 
+ /// \return the ProhibitInvoke value corresponding to the function's \p defKind
+@@ -44,11 +45,13 @@ constexpr ProhibitInvoke computeProhibitInvoke(
+   llvm_unreachable("all cases handled");
+ }
+ 
+-/// \return the FuncKind value corresponding to the function's \p valKind.
+-constexpr FuncKind computeFuncKind(ValueKind valKind) {
+-  switch (valKind) {
++/// \return the FuncKind value corresponding to the function \p F.
++inline FuncKind computeFuncKind(const Function *F) {
++  switch (F->getKind()) {
+     case ValueKind::GeneratorFunctionKind:
+-      return FuncKind::Generator;
++      return llvh::cast<GeneratorFunction>(F)->isAsync()
++          ? FuncKind::AsyncGenerator
++          : FuncKind::Generator;
+     case ValueKind::AsyncFunctionKind:
+       return FuncKind::Async;
+     default:
+diff --git a/include/hermes/BCGen/HBC/BytecodeVersion.h b/include/hermes/BCGen/HBC/BytecodeVersion.h
+index 64390794..8232d8d2 100644
+--- a/include/hermes/BCGen/HBC/BytecodeVersion.h
++++ b/include/hermes/BCGen/HBC/BytecodeVersion.h
+@@ -20,7 +20,7 @@ namespace hbc {
+ 
+ // Bytecode version generated by this version of the compiler.
+ // Updated: Feb 12, 2026
+-const static uint32_t BYTECODE_VERSION = 100;
++const static uint32_t BYTECODE_VERSION = 101;
+ 
+ } // namespace hbc
+ } // namespace hermes
+diff --git a/include/hermes/FrontEndDefs/Builtins.def b/include/hermes/FrontEndDefs/Builtins.def
+index 29c4cfa1..f57e9169 100644
+--- a/include/hermes/FrontEndDefs/Builtins.def
++++ b/include/hermes/FrontEndDefs/Builtins.def
+@@ -164,7 +164,11 @@ PRIVATE_BUILTIN(storeGlobalLoose)
+ JS_BUILTIN(spawnAsync)
+ MARK_FIRST_JS_BUILTIN(spawnAsync)
+ JS_BUILTIN(makeAsyncIterator)
+-JS_BUILTIN(awaitAsyncGenerator)
++JS_BUILTIN(asyncGeneratorStart)
++JS_BUILTIN(asyncGeneratorYield)
++JS_BUILTIN(asyncGeneratorNext)
++JS_BUILTIN(asyncGeneratorReturn)
++JS_BUILTIN(asyncGeneratorThrow)
+ 
+ #undef NORMAL_OBJECT
+ #undef NORMAL_METHOD
+diff --git a/include/hermes/IR/IR.h b/include/hermes/IR/IR.h
+index 58807870..983fbacb 100644
+--- a/include/hermes/IR/IR.h
++++ b/include/hermes/IR/IR.h
+@@ -2048,12 +2048,9 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
+   /// The set of functions that this function has been inlined into.
+   llvh::DenseSet<Function *> inlinedBy_;
+ 
+-  /// Whether this inner generator function was created for an async function
+-  /// (as opposed to a user generator or transformed async generator).
+-  /// When true, the driver is spawnAsync which handles raw yields.
+-  /// When false and isInnerGenerator(), the driver may be AsyncGenerator
+-  /// which needs OverloadYield wrapping for internal awaits.
+-  bool isFromAsyncFunction_ = false;
++  /// Whether this inner generator function holds the body of an async
++  /// generator, whose driver distinguishes a yield from an await.
++  bool isAsyncGeneratorBody_ = false;
+ 
+   /// List of environments made by this function. Out of IRGen, this list is
+   /// filled only with `CreateScopeInst`s. However, after generators have been
+@@ -2384,12 +2381,13 @@ class Function : public llvh::ilist_node_with_parent<Function, Module>,
+         defKind == DefinitionKind::GeneratorInnerArrow;
+   }
+ 
+-  /// \return true if this inner generator was created for an async function.
+-  bool isFromAsyncFunction() const {
+-    return isFromAsyncFunction_;
++  /// \return true if this inner generator holds the body of an async
++  /// generator.
++  bool isAsyncGeneratorBody() const {
++    return isAsyncGeneratorBody_;
+   }
+-  void setIsFromAsyncFunction(bool v) {
+-    isFromAsyncFunction_ = v;
++  void setIsAsyncGeneratorBody(bool v) {
++    isAsyncGeneratorBody_ = v;
+   }
+ 
+   static bool classof(const Value *V) {
+@@ -2461,6 +2459,9 @@ class NormalFunction final : public Function {
+ /// The "outer" generator function, used with CreateFunctionInst and invoked as
+ /// a normal function.
+ class GeneratorFunction final : public Function {
++  /// Whether this is the outer function of an async generator.
++  bool isAsync_;
++
+  public:
+   explicit GeneratorFunction(
+       Module *parent,
+@@ -2469,7 +2470,8 @@ class GeneratorFunction final : public Function {
+       bool strictMode,
+       CustomDirectives customDirectives,
+       SMRange sourceRange,
+-      Function *insertBefore)
++      Function *insertBefore,
++      bool isAsync)
+       : Function(
+             ValueKind::GeneratorFunctionKind,
+             parent,
+@@ -2478,7 +2480,13 @@ class GeneratorFunction final : public Function {
+             strictMode,
+             customDirectives,
+             sourceRange,
+-            insertBefore) {}
++            insertBefore),
++        isAsync_(isAsync) {}
++
++  /// \return whether this is the outer function of an async generator.
++  bool isAsync() const {
++    return isAsync_;
++  }
+ 
+   static bool classof(const Value *V) {
+     ValueKind kind = V->getKind();
+diff --git a/include/hermes/IR/IRBuilder.h b/include/hermes/IR/IRBuilder.h
+index e00365ff..81af648a 100644
+--- a/include/hermes/IR/IRBuilder.h
++++ b/include/hermes/IR/IRBuilder.h
+@@ -96,13 +96,15 @@ class IRBuilder {
+   /// \param OriginalName the original name specified by the user.
+   /// \param insertBefore Another function in the module where this function
+   ///   should be inserted before. If null, appends to the end of the module.
++  /// \param isAsync whether this is the outer function of an async generator.
+   GeneratorFunction *createGeneratorFunction(
+       Identifier OriginalName,
+       Function::DefinitionKind definitionKind,
+       bool strictMode,
+       CustomDirectives customDirectives,
+       SMRange sourceRange = SMRange{},
+-      Function *insertBefore = nullptr);
++      Function *insertBefore = nullptr,
++      bool isAsync = false);
+ 
+   /// Create the top level function representing the global scope.
+   Function *createTopLevelFunction(
+diff --git a/include/hermes/Runtime/Libhermes.h b/include/hermes/Runtime/Libhermes.h
+index 65dced1e..d05f29b9 100644
+--- a/include/hermes/Runtime/Libhermes.h
++++ b/include/hermes/Runtime/Libhermes.h
+@@ -18,7 +18,6 @@ const char libhermes[] =
+ "var Error;"
+ "var Function;"
+ "var HermesInternal;"
+-"var HermesAsyncIteratorsInternal;"
+ "var JSON;"
+ "var Map;"
+ "var Math;"
+diff --git a/include/hermes/VM/Callable.h b/include/hermes/VM/Callable.h
+index 86a904d8..d9af1297 100644
+--- a/include/hermes/VM/Callable.h
++++ b/include/hermes/VM/Callable.h
+@@ -209,9 +209,12 @@ class Callable : public JSObject {
+       Handle<JSObject> prototypeObjectHandle,
+       WritablePrototype writablePrototype);
+ 
+-  /// \return true if \p fn is a generator function.
++  /// \return true if \p fn is a generator or async generator function.
+   static bool isGeneratorFunction(Callable *fn);
+ 
++  /// \return true if \p fn is an async generator function.
++  static bool isAsyncGeneratorFunction(Callable *fn);
++
+   /// \return true if \p fn is an async function.
+   static bool isAsyncFunction(Callable *fn);
+ 
+diff --git a/include/hermes/VM/JSLib.h b/include/hermes/VM/JSLib.h
+index 366dc061..4fe97a41 100644
+--- a/include/hermes/VM/JSLib.h
++++ b/include/hermes/VM/JSLib.h
+@@ -38,6 +38,10 @@ class JSLibFlags {
+ 
+ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags);
+ 
++/// Define the methods of %AsyncGeneratorPrototype%, which the internal
++/// bytecode implements, once its JS builtins are registered.
++void populateAsyncGeneratorPrototypeMethods(Runtime &runtime);
++
+ /// Populate the builtin function entries in builtins using the corresponding
+ /// \c BuiltinMethod::xxx index.
+ void createHermesBuiltins(Runtime &runtime);
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index 4cb56eb2..a3db6b0c 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -435,6 +435,8 @@ STR(throwStr, "throw")
+ 
+ STR(GeneratorFunction, "GeneratorFunction")
+ STR(AsyncFunction, "AsyncFunction")
++STR(AsyncGenerator, "AsyncGenerator")
++STR(AsyncGeneratorFunction, "AsyncGeneratorFunction")
+ 
+ STR(Proxy, "Proxy")
+ STR(Reflect, "Reflect")
+@@ -489,7 +491,11 @@ STR(setPromiseRejectionTrackingHook, "setPromiseRejectionTrackingHook")
+ STR(enablePromiseRejectionTracker, "enablePromiseRejectionTracker")
+ STR(spawnAsync, "spawnAsync") /* NOLINT */
+ STR(makeAsyncIterator, "makeAsyncIterator") /* NOLINT */
+-STR(awaitAsyncGenerator, "awaitAsyncGenerator") /* NOLINT */
++STR(asyncGeneratorStart, "asyncGeneratorStart") /* NOLINT */
++STR(asyncGeneratorYield, "asyncGeneratorYield") /* NOLINT */
++STR(asyncGeneratorNext, "asyncGeneratorNext") /* NOLINT */
++STR(asyncGeneratorReturn, "asyncGeneratorReturn") /* NOLINT */
++STR(asyncGeneratorThrow, "asyncGeneratorThrow") /* NOLINT */
+ 
+ STR(SHBuiltin, "$SHBuiltin")
+ 
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index ce45f4c1..bc92b612 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -99,6 +99,10 @@ RUNTIME_HV_FIELD(regExpStringIteratorPrototype, JSObject)
+ RUNTIME_HV_FIELD(generatorPrototype, JSObject)
+ RUNTIME_HV_FIELD(generatorFunctionConstructor, NativeConstructor)
+ RUNTIME_HV_FIELD(generatorFunctionPrototype, JSObject)
++RUNTIME_HV_FIELD(asyncIteratorPrototype, JSObject)
++RUNTIME_HV_FIELD(asyncGeneratorPrototype, JSObject)
++RUNTIME_HV_FIELD(asyncGeneratorFunctionConstructor, NativeConstructor)
++RUNTIME_HV_FIELD(asyncGeneratorFunctionPrototype, JSObject)
+ RUNTIME_HV_FIELD(parseIntFunction, NativeFunction)
+ RUNTIME_HV_FIELD(parseFloatFunction, NativeFunction)
+ RUNTIME_HV_FIELD(requireFunction, NativeFunction)
+diff --git a/lib/AST/AsyncGenerator.cpp b/lib/AST/AsyncGenerator.cpp
+deleted file mode 100644
+index 73c482b7..00000000
+--- a/lib/AST/AsyncGenerator.cpp
++++ /dev/null
+@@ -1,251 +0,0 @@
+-/*
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- */
+-
+-#include "hermes/AST/AsyncGenerator.h"
+-#include "hermes/AST/TransformationsBase.h"
+-
+-namespace hermes {
+-
+-/**
+- * Transforms JS async generators to generators according to babel
+- * transformation
+- * https://babeljs.io/docs/babel-plugin-transform-async-generator-functions
+- *
+- * An async generator:
+- *
+- * async function* userFunction(arguments) {
+- *   // body containing await calls
+- * }
+- *
+- * is transformed into:
+- *
+- * let userFunction = (() => {
+- *      let _ref = _wrapAsyncGenerator(function* (arguments) { // body
+- * containing await calls }); return function userFunction() { return
+- * _ref.apply(this, arguments);
+- *      };
+- * })();
+- *
+- * and an await call inside the async generator body:
+- *  await 1;
+- *
+- * is transformed into:
+- *  yield _awaitAsyncGenerator(1);
+- *
+- * where _awaitAsyncGenerator and _wrapAsyncGenerator are helper functions
+- * defined in 04-AsyncIterator.js
+- *
+- */
+-class AsyncGenerator : public TransformationsBase {
+- public:
+-  AsyncGenerator(Context &context) : TransformationsBase(context) {}
+-
+-  void visit(ESTree::FunctionDeclarationNode *funcDecl, ESTree::Node **ppNode) {
+-    // Lazy functions are not transformed.
+-    if (llvh::cast<ESTree::BlockStatementNode>(funcDecl->_body)
+-            ->isLazyFunctionBody)
+-      return;
+-
+-    if (funcDecl->_async && funcDecl->_generator) {
+-      recurseFunctionBody(funcDecl->_body, true);
+-      auto *refFunc = transformAsyncGeneratorFunction(
+-          funcDecl, funcDecl->_params, funcDecl->_body);
+-
+-      *ppNode = createTransformedNode<ESTree::FunctionDeclarationNode>(
+-          funcDecl,
+-          funcDecl->_id,
+-          std::move(funcDecl->_params),
+-          refFunc,
+-          nullptr,
+-          nullptr,
+-          nullptr,
+-          false,
+-          false);
+-    } else {
+-      recurseFunctionBody(funcDecl->_body, false);
+-    }
+-  }
+-
+-  void visit(ESTree::FunctionExpressionNode *funcExpr, ESTree::Node **ppNode) {
+-    // Lazy functions are not transformed.
+-    if (llvh::cast<ESTree::BlockStatementNode>(funcExpr->_body)
+-            ->isLazyFunctionBody)
+-      return;
+-
+-    if (funcExpr->_async && funcExpr->_generator) {
+-      recurseFunctionBody(funcExpr->_body, true);
+-      auto *refFunc = transformAsyncGeneratorFunction(
+-          funcExpr, funcExpr->_params, funcExpr->_body);
+-
+-      *ppNode = createTransformedNode<ESTree::FunctionExpressionNode>(
+-          funcExpr,
+-          nullptr,
+-          std::move(funcExpr->_params),
+-          refFunc,
+-          nullptr,
+-          nullptr,
+-          nullptr,
+-          false,
+-          false);
+-    } else {
+-      recurseFunctionBody(funcExpr->_body, false);
+-    }
+-  }
+-
+-  void visit(ESTree::AwaitExpressionNode *awaitExpr, ESTree::Node **ppNode) {
+-    if (!insideAsyncGenerator) {
+-      return;
+-    }
+-
+-    auto *awaitCall = makeHermesInternalCall(
+-        awaitExpr, "_awaitAsyncGenerator", NodeVector{awaitExpr->_argument});
+-    *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
+-        awaitExpr, awaitCall, false);
+-  }
+-
+-  void visit(ESTree::YieldExpressionNode *yieldExpr, ESTree::Node **ppNode) {
+-    if (!insideAsyncGenerator) {
+-      return;
+-    }
+-
+-    if (yieldExpr->_delegate) {
+-      // Transform:  yield* expr
+-      //        to:  yield* _asyncGeneratorDelegate(expr)
+-      //
+-      // Problem: this async generator has been converted to a regular
+-      // generator. IRGen compiles `yield*` via genYieldStarExpr, which
+-      // calls emitGetIteratorSlow → Symbol.iterator. But the argument
+-      // is typically an async iterable that only has Symbol.asyncIterator,
+-      // so the lookup returns undefined → TypeError.
+-      //
+-      // Solution: _asyncGeneratorDelegate (04-AsyncIterator.js) wraps the
+-      // async iterable in a sync iterator facade. The wrapper's next/throw/
+-      // return methods call the corresponding method on the inner async
+-      // iterator and wrap the resulting promise in OverloadYield(promise, 1)
+-      // (kind=1 = delegate). The wrapper exposes Symbol.iterator, so IRGen's
+-      // sync yield* protocol works.
+-      //
+-      // At runtime, the outer AsyncGenerator driver (AsyncGenerator.resume)
+-      // sees the OverloadYield with kind=1, resolves the promise, and if
+-      // the inner iterator is not done, feeds the resolved {value, done}
+-      // back into the generator. The wrapper's "waiting" flag causes the
+-      // next call to return that result directly, completing the sync
+-      // iteration step. The cycle repeats until the inner iterator is done.
+-      //
+-      // Special case: yield* await expr
+-      //   The await must resolve before delegation. visit() only recurses
+-      //   into children of _argument, so a direct AwaitExpression isn't
+-      //   transformed. We handle it explicitly:
+-      //     yield* await expr
+-      //       → yield* _asyncGeneratorDelegate(yield
+-      //       _awaitAsyncGenerator(expr))
+-      //   The inner yield awaits the promise via the AsyncGenerator driver,
+-      //   then the resolved iterable is passed to _asyncGeneratorDelegate.
+-      visit(yieldExpr->_argument);
+-      ESTree::Node *delegateArg = yieldExpr->_argument;
+-      if (auto *awaitExpr = llvh::dyn_cast_or_null<ESTree::AwaitExpressionNode>(
+-              delegateArg)) {
+-        auto *awaitCall = makeHermesInternalCall(
+-            yieldExpr,
+-            "_awaitAsyncGenerator",
+-            NodeVector{awaitExpr->_argument});
+-        delegateArg = createTransformedNode<ESTree::YieldExpressionNode>(
+-            yieldExpr, awaitCall, false);
+-      }
+-      auto *delegateCall = makeHermesInternalCall(
+-          yieldExpr, "_asyncGeneratorDelegate", NodeVector{delegateArg});
+-      *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
+-          yieldExpr, delegateCall, true);
+-      return;
+-    }
+-
+-    auto awaitExpr = llvh::dyn_cast_or_null<ESTree::AwaitExpressionNode>(
+-        yieldExpr->_argument);
+-    if (awaitExpr) {
+-      visit(awaitExpr->_argument);
+-      *ppNode = createTransformedNode<ESTree::YieldExpressionNode>(
+-          yieldExpr, awaitExpr->_argument, false);
+-    }
+-  }
+-
+-  void visit(ESTree::Node *node) {
+-    visitESTreeChildren(*this, node);
+-  }
+-
+- private:
+-  void recurseFunctionBody(ESTree::Node *body, bool insideAsyncGenerator) {
+-    // recursively transforms all nested async generators and async expressions
+-    bool oldInsideAsyncGenerator = this->insideAsyncGenerator;
+-    this->insideAsyncGenerator = insideAsyncGenerator;
+-    visitESTreeChildren(*this, body);
+-    this->insideAsyncGenerator = oldInsideAsyncGenerator;
+-  }
+-
+-  ESTree::Node *transformAsyncGeneratorFunction(
+-      ESTree::Node *funcNode,
+-      ESTree::NodeList &params,
+-      ESTree::Node *body) {
+-    auto *refFunc = createTransformedNode<ESTree::FunctionExpressionNode>(
+-        funcNode,
+-        nullptr, // id is null for anonymous function
+-        std::move(params), // params
+-        body,
+-        nullptr, // typeParameters
+-        nullptr, // returnType
+-        nullptr, // predicate
+-        true, // generator
+-        false); // async
+-
+-    auto *wrappedRef = isBodyEmpty(body)
+-        ? refFunc
+-        : makeHermesInternalCall(
+-              funcNode, "_wrapAsyncGenerator", NodeVector{refFunc});
+-
+-    // Create a function body that calls apply on the wrapped function
+-    auto appliedBody = createTransformedNode<ESTree::BlockStatementNode>(
+-        funcNode,
+-        NodeVector{
+-            createTransformedNode<ESTree::ReturnStatementNode>(
+-                funcNode,
+-                createTransformedNode<ESTree::CallExpressionNode>(
+-                    funcNode,
+-                    createTransformedNode<ESTree::MemberExpressionNode>(
+-                        funcNode,
+-                        wrappedRef,
+-                        makeIdentifierNode(funcNode, "apply"),
+-                        false),
+-                    nullptr,
+-                    NodeVector{
+-                        createTransformedNode<ESTree::ThisExpressionNode>(
+-                            funcNode),
+-                        makeIdentifierNode(funcNode, "arguments")}
+-                        .toNodeList()))}
+-            .toNodeList(),
+-        /* implicit */ false);
+-
+-    return appliedBody;
+-  }
+-
+-  bool isBodyEmpty(ESTree::Node *body) {
+-    auto *blockStmt = llvh::dyn_cast<ESTree::BlockStatementNode>(body);
+-    return blockStmt && blockStmt->_body.empty();
+-  }
+-
+-  ESTree::Node *getHermesInternalIdentifier(ESTree::Node *srcNode) override {
+-    return makeIdentifierNode(srcNode, "HermesAsyncIteratorsInternal");
+-  };
+-
+-  bool insideAsyncGenerator = false;
+-};
+-
+-ESTree::Node *transformAsyncGenerators(Context &context, ESTree::Node *node) {
+-  AsyncGenerator transformer(context);
+-  visitESTreeNode(transformer, node, nullptr);
+-  return node;
+-}
+-
+-} // namespace hermes
+diff --git a/lib/AST/CMakeLists.txt b/lib/AST/CMakeLists.txt
+index a78de2e2..a631b53c 100644
+--- a/lib/AST/CMakeLists.txt
++++ b/lib/AST/CMakeLists.txt
+@@ -6,7 +6,6 @@
+ add_hermes_library(hermesAST
+     ASTBuilder.cpp
+     ASTUtils.cpp
+-    AsyncGenerator.cpp
+     ESTree.cpp
+     ESTreeJSONDumper.cpp
+     CommonJS.cpp
+diff --git a/lib/AST/TransformAST.cpp b/lib/AST/TransformAST.cpp
+index 07491c75..e70afbc1 100644
+--- a/lib/AST/TransformAST.cpp
++++ b/lib/AST/TransformAST.cpp
+@@ -6,7 +6,6 @@
+  */
+ 
+ #include "hermes/AST/TransformAST.h"
+-#include "hermes/AST/AsyncGenerator.h"
+ #if HERMES_PARSE_TS
+ #include "hermes/AST/StripTS.h"
+ #endif
+@@ -21,9 +20,6 @@ ESTree::Node *transformASTForCompilation(Context &context, ESTree::Node *root) {
+       return nullptr;
+   }
+ #endif
+-  if (context.getEnableAsyncGenerators()) {
+-    root = transformAsyncGenerators(context, root);
+-  }
+   return root;
+ }
+ 
+diff --git a/lib/BCGen/HBC/BytecodeGenerator.cpp b/lib/BCGen/HBC/BytecodeGenerator.cpp
+index 17bb1c11..113b61b7 100644
+--- a/lib/BCGen/HBC/BytecodeGenerator.cpp
++++ b/lib/BCGen/HBC/BytecodeGenerator.cpp
+@@ -133,7 +133,7 @@ BytecodeFunctionGenerator::generateBytecodeFunction(
+       funcGen.privateNameCacheSize_};
+ 
+   header.flags.setProhibitInvoke(computeProhibitInvoke(F->getProhibitInvoke()));
+-  header.flags.setKind(computeFuncKind(F->getKind()));
++  header.flags.setKind(computeFuncKind(F));
+   header.flags.setStrictMode(F->isStrictMode());
+   header.flags.setHasExceptionHandler(funcGen.exceptionHandlers_.size());
+ 
+diff --git a/lib/BCGen/SH/SH.cpp b/lib/BCGen/SH/SH.cpp
+index 1073ed7e..a53635f8 100644
+--- a/lib/BCGen/SH/SH.cpp
++++ b/lib/BCGen/SH/SH.cpp
+@@ -415,12 +415,11 @@ class SHNativeJSFunctionTable {
+     for (const Function *F : sortedKeys) {
+       uint32_t nameIdx = stringTable_.add(F->getOriginalOrInferredName().str());
+       uint32_t argCount = F->getExpectedParamCountIncludingThis() - 1;
+-      auto kindVal = F->getKind();
+       OS.indent(2);
+       OS << "{ .name_index = " << nameIdx << ", .arg_count = " << argCount
+          << ", .prohibit_invoke = "
+          << computeProhibitInvoke(F->getProhibitInvoke())
+-         << ", .kind = " << computeFuncKind(kindVal) << " },\n";
++         << ", .kind = " << computeFuncKind(F) << " },\n";
+     }
+     OS << "};\n";
+   }
+diff --git a/lib/IR/IRBuilder.cpp b/lib/IR/IRBuilder.cpp
+index 83fffbac..80a8634d 100644
+--- a/lib/IR/IRBuilder.cpp
++++ b/lib/IR/IRBuilder.cpp
+@@ -48,7 +48,8 @@ GeneratorFunction *IRBuilder::createGeneratorFunction(
+     bool strictMode,
+     CustomDirectives customDirectives,
+     SMRange sourceRange,
+-    Function *insertBefore) {
++    Function *insertBefore,
++    bool isAsync) {
+   if (!OriginalName.isValid()) {
+     // Function must have a name, even it's empty.
+     // Eventually we will give it a properly inferred name.
+@@ -61,7 +62,8 @@ GeneratorFunction *IRBuilder::createGeneratorFunction(
+       strictMode,
+       customDirectives,
+       sourceRange,
+-      insertBefore);
++      insertBefore,
++      isAsync);
+ }
+ 
+ Function *IRBuilder::createTopLevelFunction(
+diff --git a/lib/IRGen/ESTreeIRGen-expr.cpp b/lib/IRGen/ESTreeIRGen-expr.cpp
+index 0936d549..ed3a4f84 100644
+--- a/lib/IRGen/ESTreeIRGen-expr.cpp
++++ b/lib/IRGen/ESTreeIRGen-expr.cpp
+@@ -1879,6 +1879,14 @@ Value *ESTreeIRGen::genYieldExpr(ESTree::YieldExpressionNode *Y) {
+ 
+   Value *value = Y->_argument ? genExpression(Y->_argument)
+                               : Builder.getLiteralUndefined();
++  if (curFunction()->function->isAsyncGeneratorBody()) {
++    // ES2024 15.5.5: an async generator awaits the operand of yield. Tell the
++    // driver that the next suspension is a yield, so that it awaits the
++    // operand and throws a rejection back in at this yield.
++    genJSBuiltinCall(
++        BuiltinMethod::HermesBuiltin_asyncGeneratorYield,
++        {Builder.getLiteralBool(true)});
++  }
+   return genYieldOrAwaitExpr(value);
+ }
+ 
+@@ -1935,6 +1943,8 @@ Value *ESTreeIRGen::genYieldOrAwaitExpr(Value *value) {
+ /// return immediately by branching to the 'exit' block.
+ Value *ESTreeIRGen::genYieldStarExpr(ESTree::YieldExpressionNode *Y) {
+   assert(Y->_delegate && "must use genYieldExpr for yield");
++  if (curFunction()->function->isAsyncGeneratorBody())
++    return genAsyncGeneratorYieldStarExpr(Y);
+   auto *function = Builder.getInsertionBlock()->getParent();
+   auto *getNextBlock = Builder.createBasicBlock(function);
+   auto *yieldNextRes = Builder.createBasicBlock(function);
+@@ -2155,6 +2165,164 @@ Value *ESTreeIRGen::genYieldStarExpr(ESTree::YieldExpressionNode *Y) {
+   return emitIteratorValueSlow(Builder.createLoadStackInst(result));
+ }
+ 
++/// Generate the code for `yield* value` in the body of an async generator, as
++/// in ES2024 15.5.5. Every step awaits the result of the inner iterator, and a
++/// yield hands the inner value to the driver without awaiting it again. When
++/// the driver resumes a yield with a return, it has already awaited the value.
++Value *ESTreeIRGen::genAsyncGeneratorYieldStarExpr(
++    ESTree::YieldExpressionNode *Y) {
++  auto *function = Builder.getInsertionBlock()->getParent();
++  auto *getNextBB = Builder.createBasicBlock(function);
++  auto *checkResultBB = Builder.createBasicBlock(function);
++  auto *yieldBB = Builder.createBasicBlock(function);
++  auto *resumeBB = Builder.createBasicBlock(function);
++  auto *afterResumeBB = Builder.createBasicBlock(function);
++  auto *returnBB = Builder.createBasicBlock(function);
++  auto *exitBB = Builder.createBasicBlock(function);
++
++  auto *exprValue = genExpression(Y->_argument);
++  IteratorRecordSlow iteratorRecord = emitGetAsyncIteratorSlow(exprValue);
++
++  auto *received = Builder.createAllocStackInst(
++      genAnonymousLabelName("received"), Type::createAnyType());
++  Builder.createStoreStackInst(Builder.getLiteralUndefined(), received);
++  auto *resumeIsReturn = Builder.createAllocStackInst(
++      genAnonymousLabelName("isReturn"), Type::createBoolean());
++  auto *innerResult = Builder.createAllocStackInst(
++      genAnonymousLabelName("innerResult"), Type::createAnyType());
++  Builder.createBranchInst(getNextBB);
++
++  // a. If received is a normal completion, call next and await the result.
++  Builder.setInsertionBlock(getNextBB);
++  Value *nextResult = genYieldOrAwaitExpr(Builder.createCallInst(
++      iteratorRecord.nextMethod,
++      /* newTarget */ Builder.getLiteralUndefined(),
++      iteratorRecord.iterator,
++      {Builder.createLoadStackInst(received)}));
++  emitEnsureObject(nextResult, "iterator.next() did not return an object");
++  Builder.createStoreStackInst(nextResult, innerResult);
++  Builder.createBranchInst(checkResultBB);
++
++  // If done is true, the value of the inner result is the value of yield*.
++  Builder.setInsertionBlock(checkResultBB);
++  Builder.createCondBranchInst(
++      emitIteratorCompleteSlow(Builder.createLoadStackInst(innerResult)),
++      exitBB,
++      yieldBB);
++
++  // Set received to AsyncGeneratorYield(? IteratorValue(innerResult)).
++  Builder.setInsertionBlock(yieldBB);
++  auto *value =
++      emitIteratorValueSlow(Builder.createLoadStackInst(innerResult));
++  genJSBuiltinCall(
++      BuiltinMethod::HermesBuiltin_asyncGeneratorYield,
++      {Builder.getLiteralBool(false)});
++  Builder.createSaveAndYieldInst(
++      value, Builder.getLiteralBool(false), resumeBB);
++
++  Builder.setInsertionBlock(resumeBB);
++  emitTryCatchScaffolding(
++      afterResumeBB,
++      // emitBody.
++      [this, resumeIsReturn, received](BasicBlock *) {
++        Builder.createStoreStackInst(
++            Builder.createResumeGeneratorInst(resumeIsReturn), received);
++      },
++      // emitNormalCleanup.
++      []() {},
++      // emitHandler.
++      [this, Y, &iteratorRecord, innerResult, checkResultBB](BasicBlock *) {
++        // b. If received is a throw completion, pass it to the inner throw.
++        auto *catchReg = Builder.createCatchInst();
++        auto *function = Builder.getFunction();
++        auto *hasThrowBB = Builder.createBasicBlock(function);
++        auto *noThrowBB = Builder.createBasicBlock(function);
++        auto *throwMethod = genBuiltinCall(
++            BuiltinMethod::HermesBuiltin_getMethod,
++            {iteratorRecord.iterator, Builder.getLiteralString("throw")});
++        Builder.createCondBranchInst(
++            Builder.createBinaryOperatorInst(
++                throwMethod,
++                Builder.getLiteralUndefined(),
++                ValueKind::BinaryStrictlyEqualInstKind),
++            noThrowBB,
++            hasThrowBB);
++
++        Builder.setInsertionBlock(hasThrowBB);
++        Value *throwResult = genYieldOrAwaitExpr(Builder.createCallInst(
++            throwMethod,
++            /* newTarget */ Builder.getLiteralUndefined(),
++            iteratorRecord.iterator,
++            {catchReg}));
++        emitEnsureObject(
++            throwResult, "iterator.throw() did not return an object");
++        Builder.createStoreStackInst(throwResult, innerResult);
++        Builder.createBranchInst(checkResultBB);
++
++        // Without a throw method, close the inner iterator and throw.
++        Builder.setInsertionBlock(noThrowBB);
++        emitAsyncIteratorCloseSlow(Y, iteratorRecord, false);
++        Builder.createThrowTypeErrorInst(Builder.getLiteralString(
++            "yield* delegate must have a .throw() method"));
++      });
++
++  Builder.setInsertionBlock(afterResumeBB);
++  Builder.createCondBranchInst(
++      Builder.createLoadStackInst(resumeIsReturn), returnBB, getNextBB);
++
++  // c. received is a return completion.
++  Builder.setInsertionBlock(returnBB);
++  auto *haveReturnBB = Builder.createBasicBlock(function);
++  auto *noReturnBB = Builder.createBasicBlock(function);
++  auto *returnDoneBB = Builder.createBasicBlock(function);
++  auto *returnNotDoneBB = Builder.createBasicBlock(function);
++  auto *returnMethod = genBuiltinCall(
++      BuiltinMethod::HermesBuiltin_getMethod,
++      {iteratorRecord.iterator, Builder.getLiteralString("return")});
++  Builder.createCondBranchInst(
++      Builder.createBinaryOperatorInst(
++          returnMethod,
++          Builder.getLiteralUndefined(),
++          ValueKind::BinaryStrictlyEqualInstKind),
++      noReturnBB,
++      haveReturnBB);
++
++  // iii. If return is undefined, return the awaited received value.
++  Builder.setInsertionBlock(noReturnBB);
++  Value *receivedValue =
++      genYieldOrAwaitExpr(Builder.createLoadStackInst(received));
++  genFinallyBeforeControlChange(
++      curFunction()->surroundingTry, nullptr, ControlFlowChange::Break);
++  Builder.createReturnInst(receivedValue);
++
++  // iv. Call return and await its result.
++  Builder.setInsertionBlock(haveReturnBB);
++  Value *returnResult = genYieldOrAwaitExpr(Builder.createCallInst(
++      returnMethod,
++      /* newTarget */ Builder.getLiteralUndefined(),
++      iteratorRecord.iterator,
++      {Builder.createLoadStackInst(received)}));
++  emitEnsureObject(returnResult, "iterator.return() did not return an object");
++  Builder.createStoreStackInst(returnResult, innerResult);
++  Builder.createCondBranchInst(
++      emitIteratorCompleteSlow(returnResult), returnDoneBB, returnNotDoneBB);
++
++  // viii. If done is true, return the awaited value.
++  Builder.setInsertionBlock(returnDoneBB);
++  Value *returnValue = genYieldOrAwaitExpr(
++      emitIteratorValueSlow(Builder.createLoadStackInst(innerResult)));
++  genFinallyBeforeControlChange(
++      curFunction()->surroundingTry, nullptr, ControlFlowChange::Break);
++  Builder.createReturnInst(returnValue);
++
++  // ix. Otherwise, yield the inner value.
++  Builder.setInsertionBlock(returnNotDoneBB);
++  Builder.createBranchInst(yieldBB);
++
++  Builder.setInsertionBlock(exitBB);
++  return emitIteratorValueSlow(Builder.createLoadStackInst(innerResult));
++}
++
+ Value *ESTreeIRGen::genResumeGenerator(
+     GenFinally genFinally,
+     AllocStackInst *isReturn,
+diff --git a/lib/IRGen/ESTreeIRGen-func.cpp b/lib/IRGen/ESTreeIRGen-func.cpp
+index 6e848cd3..55f94034 100644
+--- a/lib/IRGen/ESTreeIRGen-func.cpp
++++ b/lib/IRGen/ESTreeIRGen-func.cpp
+@@ -101,7 +101,7 @@ void ESTreeIRGen::genFunctionDeclaration(
+   assert(funcStorage && "Function declaration storage must have been resolved");
+ 
+   auto *newFuncParentScope = curFunction()->curScope()->getVariableScope();
+-  Function *newFunc = func->_async ? genAsyncFunction(
++  Function *newFunc = func->_async && !func->_generator ? genAsyncFunction(
+                                          functionName,
+                                          func,
+                                          newFuncParentScope,
+@@ -140,7 +140,7 @@ Value *ESTreeIRGen::genFunctionExpression(
+   // Update the captured state of the async function to use the homeObject we
+   // were given.
+   capturedStateForAsync.homeObject = homeObject;
+-  Function *newFunc = FE->_async ? genAsyncFunction(
++  Function *newFunc = FE->_async && !FE->_generator ? genAsyncFunction(
+                                        originalNameIden,
+                                        FE,
+                                        parentScope,
+@@ -525,13 +525,16 @@ Function *ESTreeIRGen::genGeneratorFunction(
+ 
+   // Build the outer function which creates the generator.
+   // Does not have an associated source range.
++  bool isAsyncGenerator =
++      ESTree::isAsync(functionNode) && ESTree::isGenerator(functionNode);
+   auto *outerFn = Builder.createGeneratorFunction(
+       originalName,
+       Function::DefinitionKind::ES5Function,
+       ESTree::isStrict(functionNode->strictness),
+       functionNode->getSemInfo()->customDirectives,
+       getFunctionRange(functionNode, parentNode),
+-      /* insertBefore */ nullptr);
++      /* insertBefore */ nullptr,
++      isAsyncGenerator);
+ 
+   auto *body = ESTree::getBlockStatement(functionNode);
+   if (body->isLazyFunctionBody) {
+@@ -556,7 +559,8 @@ Function *ESTreeIRGen::genGeneratorFunction(
+                       originalName,
+                       capturedState = curFunction()->capturedState,
+                       parentScope,
+-                      homeObject]() {
++                      homeObject,
++                      isAsyncGenerator]() {
+     FunctionContext outerFnContext{this, outerFn, functionNode->getSemInfo()};
+     Function::ScopedLexicalScopeChange lexScopeChange(
+         curFunction()->function,
+@@ -613,19 +617,22 @@ Function *ESTreeIRGen::genGeneratorFunction(
+           homeObject);
+     }
+ 
+-    // If the original AST node was async, this inner generator is driven by
+-    // spawnAsync (which handles raw yields). Otherwise, if it's an async
+-    // generator, the driver is AsyncGenerator which needs OverloadYield.
+-    innerFn->setIsFromAsyncFunction(ESTree::isAsync(functionNode));
++    innerFn->setIsAsyncGeneratorBody(isAsyncGenerator);
+ 
+     // Generator functions do not create their own scope, so use the parent's
+     // scope.
+     GetParentScopeInst *parentScopeInst = Builder.createGetParentScopeInst(
+         parentScope, curFunction()->function->getParentScopeParam());
+     // Create a generator function, which will store the arguments.
+-    auto *gen = Builder.createCreateGeneratorInst(parentScopeInst, innerFn);
++    Value *gen = Builder.createCreateGeneratorInst(parentScopeInst, innerFn);
+ 
+-    if (!hasSimpleParams(functionNode)) {
++    if (isAsyncGenerator) {
++      // The async generator object drives the generator, and first steps it
++      // to initialize non-simple params.
++      gen = genJSBuiltinCall(
++          BuiltinMethod::HermesBuiltin_asyncGeneratorStart,
++          {gen, Builder.getLiteralBool(!hasSimpleParams(functionNode))});
++    } else if (!hasSimpleParams(functionNode)) {
+       // If there are non-simple params, step the inner function once to
+       // initialize them.
+       Value *next = Builder.createLoadPropertyInst(gen, "next");
+diff --git a/lib/IRGen/ESTreeIRGen-stmt.cpp b/lib/IRGen/ESTreeIRGen-stmt.cpp
+index 32e2135f..98b1115f 100644
+--- a/lib/IRGen/ESTreeIRGen-stmt.cpp
++++ b/lib/IRGen/ESTreeIRGen-stmt.cpp
+@@ -979,13 +979,6 @@ void ESTreeIRGen::genAsyncForOfStatement(
+     ESTree::ForOfStatementNode *forOfStmt) {
+   auto *outerScope = curFunction()->curScope();
+ 
+-  // In an async generator's inner generator, the driver is AsyncGenerator
+-  // which needs OverloadYield wrapping for internal awaits. In a plain async
+-  // function's inner generator, the driver is spawnAsync which handles raw
+-  // yields directly.
+-  bool needsOverloadYield = curFunction()->function->isInnerGenerator() &&
+-      !curFunction()->function->isFromAsyncFunction();
+-
+   // If block scoping is enabled, check if anything in the loop might capture,
+   // so we know whether to create inner scopes for the loop.
+   bool createInnerScopes = Mod->getContext().getEnableES6BlockScoping() &&
+@@ -1019,8 +1012,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
+   // `.next()` should not call `.return()` on the iterator.
+   Builder.setInsertionBlock(getNextBlock);
+   auto *rawNext = emitIteratorNextSlow(iteratorRecord);
+-  auto *nextResult = genYieldOrAwaitExpr(
+-      needsOverloadYield ? emitAwaitAsyncGenerator(rawNext) : rawNext);
++  auto *nextResult = genYieldOrAwaitExpr(rawNext);
+   auto *done = emitIteratorCompleteSlow(nextResult);
+   Builder.createCondBranchInst(done, exitBlock, bodyBlock);
+ 
+@@ -1184,6 +1176,9 @@ void ESTreeIRGen::genReturnStatement(ESTree::ReturnStatementNode *RetStmt) {
+   // statement.
+   if (auto *A = RetStmt->_argument) {
+     Value = genExpression(A);
++    // ES2024 14.10.1: an async generator awaits the returned value.
++    if (curFunction()->function->isAsyncGeneratorBody())
++      Value = genYieldOrAwaitExpr(Value);
+   } else {
+     Value = Builder.getLiteralUndefined();
+   }
+diff --git a/lib/IRGen/ESTreeIRGen.cpp b/lib/IRGen/ESTreeIRGen.cpp
+index b6bd29ae..d467081a 100644
+--- a/lib/IRGen/ESTreeIRGen.cpp
++++ b/lib/IRGen/ESTreeIRGen.cpp
+@@ -380,7 +380,7 @@ Function *ESTreeIRGen::doLazyFunction(Function *lazyFunc) {
+     // Generators have had their lazy scope set up without setting one up
+     // for the inner functions. This means that we will never directly generate
+     // a GeneratorInnerFunction here.
+-    compiledFunc = ESTree::isAsync(node)
++    compiledFunc = ESTree::isAsync(node) && !ESTree::isGenerator(node)
+         ? genAsyncFunction(
+               lazyFunc->getOriginalOrInferredName(),
+               node,
+@@ -593,6 +593,16 @@ Value *ESTreeIRGen::genBuiltinCall(
+   return Builder.createCallBuiltinInst(builtinIndex, args);
+ }
+ 
++Value *ESTreeIRGen::genJSBuiltinCall(
++    hermes::BuiltinMethod::Enum builtinIndex,
++    ArrayRef<Value *> args) {
++  return Builder.createCallInst(
++      Builder.createGetBuiltinClosureInst(builtinIndex),
++      /* newTarget */ Builder.getLiteralUndefined(),
++      /* thisValue */ Builder.getLiteralUndefined(),
++      args);
++}
++
+ void ESTreeIRGen::emitEnsureObject(Value *value, llvh::StringRef message) {
+   // TODO: use "thisArg" when builtins get fixed to support it.
+   genBuiltinCall(
+@@ -623,16 +633,6 @@ ESTreeIRGen::IteratorRecordSlow ESTreeIRGen::emitGetIteratorSlow(Value *obj) {
+   return {iterator, nextMethod};
+ }
+ 
+-Value *ESTreeIRGen::emitAwaitAsyncGenerator(Value *value) {
+-  auto *fn = Builder.createGetBuiltinClosureInst(
+-      BuiltinMethod::HermesBuiltin_awaitAsyncGenerator);
+-  return Builder.createCallInst(
+-      fn,
+-      Builder.getLiteralUndefined(),
+-      Builder.getLiteralUndefined(),
+-      {value});
+-}
+-
+ ESTreeIRGen::IteratorRecordSlow ESTreeIRGen::emitGetAsyncIteratorSlow(
+     Value *obj) {
+   auto *makeAsyncIterator = Builder.createGetBuiltinClosureInst(
+@@ -671,10 +671,6 @@ void ESTreeIRGen::_emitIteratorCloseImpl(
+     hermes::irgen::ESTreeIRGen::IteratorRecordSlow iteratorRecord,
+     bool ignoreInnerException,
+     bool isAsyncIterator) {
+-  bool needsOverloadYield = isAsyncIterator &&
+-      curFunction()->function->isInnerGenerator() &&
+-      !curFunction()->function->isFromAsyncFunction();
+-
+   auto *haveReturn = Builder.createBasicBlock(Builder.getFunction());
+   auto *noReturn = Builder.createBasicBlock(Builder.getFunction());
+ 
+@@ -696,8 +692,7 @@ void ESTreeIRGen::_emitIteratorCloseImpl(
+          returnMethod,
+          &iteratorRecord,
+          isAsyncIterator,
+-         astNode,
+-         needsOverloadYield](BasicBlock *catchBlock) {
++         astNode](BasicBlock *catchBlock) {
+           SurroundingTry thisTry{
+               curFunction(),
+               astNode,
+@@ -713,9 +708,7 @@ void ESTreeIRGen::_emitIteratorCloseImpl(
+               iteratorRecord.iterator,
+               {});
+           if (isAsyncIterator)
+-            genYieldOrAwaitExpr(
+-                needsOverloadYield ? emitAwaitAsyncGenerator(callResult)
+-                                   : callResult);
++            genYieldOrAwaitExpr(callResult);
+         },
+         // emitNormalCleanup.
+         []() {},
+@@ -732,11 +725,7 @@ void ESTreeIRGen::_emitIteratorCloseImpl(
+         iteratorRecord.iterator,
+         {});
+     emitEnsureObject(
+-        isAsyncIterator
+-            ? genYieldOrAwaitExpr(
+-                  needsOverloadYield ? emitAwaitAsyncGenerator(callResult)
+-                                     : callResult)
+-            : callResult,
++        isAsyncIterator ? genYieldOrAwaitExpr(callResult) : callResult,
+         "iterator.return() did not return an object");
+     Builder.createBranchInst(noReturn);
+   }
+diff --git a/lib/IRGen/ESTreeIRGen.h b/lib/IRGen/ESTreeIRGen.h
+index 3196cb99..a996d3d5 100644
+--- a/lib/IRGen/ESTreeIRGen.h
++++ b/lib/IRGen/ESTreeIRGen.h
+@@ -1088,6 +1088,8 @@ class ESTreeIRGen {
+   Value *genSequenceExpr(ESTree::SequenceExpressionNode *Sq);
+   Value *genYieldExpr(ESTree::YieldExpressionNode *Y);
+   Value *genYieldStarExpr(ESTree::YieldExpressionNode *Y);
++  /// Generate `yield* value` in the body of an async generator.
++  Value *genAsyncGeneratorYieldStarExpr(ESTree::YieldExpressionNode *Y);
+   Value *genAwaitExpr(ESTree::AwaitExpressionNode *A);
+   Value *genBinaryExpression(ESTree::BinaryExpressionNode *bin);
+   Value *genUnaryExpression(ESTree::UnaryExpressionNode *U);
+@@ -1552,6 +1554,12 @@ class ESTreeIRGen {
+       BuiltinMethod::Enum builtinIndex,
+       ArrayRef<Value *> args);
+ 
++  /// Call the JS builtin \p builtinIndex, implemented in the internal
++  /// bytecode, with \p args and an undefined this.
++  Value *genJSBuiltinCall(
++      hermes::BuiltinMethod::Enum builtinIndex,
++      ArrayRef<Value *> args);
++
+   /// Generate code to ensure that \p value is an object and it it isn't, throw
+   /// a type error with the specified message.
+   void emitEnsureObject(Value *value, llvh::StringRef message);
+@@ -1630,11 +1638,6 @@ class ESTreeIRGen {
+       IteratorRecordSlow iteratorRecord,
+       bool ignoreInnerException);
+ 
+-  /// Wrap a value with _awaitAsyncGenerator() for use in transformed async
+-  /// generators. Creates an OverloadYield object that the AsyncGenerator
+-  /// runtime recognizes as an internal await (not a user-visible yield).
+-  Value *emitAwaitAsyncGenerator(Value *value);
+-
+   /// ES2018 7.4.7 AsyncIteratorClose
+   /// https://www.ecma-international.org/ecma-262/9.0/index.html#sec-asynciteratorclose
+   ///
+diff --git a/lib/InternalJavaScript/04-AsyncIterator.js b/lib/InternalJavaScript/04-AsyncIterator.js
+index 7ca16146..cff93282 100644
+--- a/lib/InternalJavaScript/04-AsyncIterator.js
++++ b/lib/InternalJavaScript/04-AsyncIterator.js
+@@ -54,152 +54,331 @@ function initAsyncIterators() {
+     internalBytecodeResult.makeAsyncIterator = _makeAsyncIterator;
+ }
+ 
++/**
++ * Drives async generators, as in ES2024 27.6.3. The compiler turns the body of
++ * an async generator into a hidden generator that suspends at every await and
++ * every yield, and calls asyncGeneratorYield right before a yield, with true
++ * when the driver must await the yielded value first. The object that user
++ * code sees carries the request queue and the state.
++ */
+ function initAsyncGenerators() {
+     var HermesPromise = globalThis.Promise;
++    var call = Function.prototype.call;
++    var objectCreate = Object.create;
++    var getPrototypeOf = Object.getPrototypeOf;
++    var objectToString = call.bind(Object.prototype.toString);
++    var HermesTypeError = TypeError;
++    var setPrototypeOf = Object.setPrototypeOf;
++    var GeneratorPrototype = getPrototypeOf(function* () {}).prototype;
++    var BodyPrototype = objectCreate(null);
++    BodyPrototype.next = GeneratorPrototype.next;
++    BodyPrototype.throw = GeneratorPrototype.throw;
++    BodyPrototype.return = GeneratorPrototype.return;
++    var promiseThen = call.bind(HermesPromise.prototype.then);
++    var resolvePromise = call.bind(HermesPromise.resolve, HermesPromise);
+ 
+-    // https://github.com/babel/babel/blob/dcfa42b933299644c4e78168cb4678ecbfae67ed/packages/babel-runtime-corejs3/helpers/esm/wrapAsyncGenerator.js
+-    function OverloadYield(value, kind) {
+-        this.value = value, this.kind = kind;
++    var SUSPENDED_START = 0;
++    var SUSPENDED_YIELD = 1;
++    var EXECUTING = 2;
++    var AWAITING_RETURN = 3;
++    var COMPLETED = 4;
++
++    var NEXT = 0;
++    var THROW = 1;
++    var RETURN = 2;
++
++    var AWAIT_BODY = 0;
++    var AWAIT_RESUMPTION_RETURN = 1;
++    var AWAIT_RETURN = 2;
++    var AWAIT_YIELD = 3;
++
++    var NO_YIELD = 0;
++    var YIELD = 1;
++    var YIELD_AWAITED = 2;
++    var yieldNext = NO_YIELD;
++    var capabilityResolve;
++    var capabilityReject;
++    function capabilityExecutor(resolve, reject) {
++        capabilityResolve = resolve;
++        capabilityReject = reject;
+     }
+ 
+-    /**
+-     * Implements an asynchronous generator to handle async iteration.
+-     *
+-     * This function manages state transitions (next, throw, return)
+-     * through promises to mimic JavaScript's native async generator behavior.
+-     * https://github.com/babel/babel/blob/dcfa42b933299644c4e78168cb4678ecbfae67ed/packages/babel-runtime-corejs3/helpers/esm/awaitAsyncGenerator.js
+-     */
+-    function AsyncGenerator(generatorFunction) {
+-        var currentPromise, resolveQueue;
+-
+-        function resume(key, argument) {
+-            try {
+-                var nextIteration = generatorFunction[key](argument),
+-                    iterationValue = nextIteration.value,
+-                    isOverloadYield = iterationValue instanceof OverloadYield;
+-                HermesPromise.resolve(isOverloadYield ? iterationValue.value : iterationValue).then(function (resolvedValue) {
+-                    if (isOverloadYield) {
+-                        var nextKey = "return" === key ? "return" : "next";
+-                        if (!iterationValue.kind || resolvedValue.done) {
+-                            return resume(nextKey, resolvedValue);
+-                        }
+-                        resolvedValue = generatorFunction[nextKey](resolvedValue).value;
+-                    }
+-                    conclude(nextIteration.done ? "return" : "normal", resolvedValue);
+-                }, function (error) {
+-                    resume("throw", error);
+-                });
+-            } catch (error) {
+-                conclude("throw", error);
++    // ES2024 27.2.4.7.1 PromiseResolve(%Promise%, value).
++    function promiseResolve(value) {
++        if (value instanceof HermesPromise) {
++            if (value.constructor === HermesPromise) {
++                return value;
+             }
++            var promise = new HermesPromise(capabilityExecutor);
++            capabilityResolve(value);
++            return promise;
+         }
++        return resolvePromise(value);
++    }
+ 
+-        function conclude(type, result) {
+-            switch (type) {
+-                case "return":
+-                    currentPromise.resolve({ value: result, done: true });
+-                    break;
+-                case "throw":
+-                    currentPromise.reject(result);
+-                    break;
+-                default:
+-                    currentPromise.resolve({ value: result, done: false });
++    function Stamp(target) {
++        return target;
++    }
++    class AsyncGeneratorBrand extends Stamp {
++        #record;
++        constructor(target, record) {
++            super(target);
++            this.#record = record;
++        }
++        static recordOf(value) {
++            if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
++                return #record in value ? value.#record : null;
+             }
+-            (currentPromise = currentPromise.next) ? resume(currentPromise.key, currentPromise.arg) : resolveQueue = null;
+-        }
+-
+-        this._invoke = function (key, argument) {
+-            return new HermesPromise(function (resolve, reject) {
+-                var promiseCapability = {
+-                    key: key,
+-                    arg: argument,
+-                    resolve: resolve,
+-                    reject: reject,
+-                    next: null
+-                };
+-                resolveQueue ? resolveQueue = resolveQueue.next = promiseCapability : (currentPromise = resolveQueue = promiseCapability, resume(key, argument));
+-            });
+-        };
+-
+-        if (typeof generatorFunction["return"] !== "function") {
+-            this["return"] = void 0;
++            return null;
+         }
+     }
++    var recordOf = AsyncGeneratorBrand.recordOf;
+ 
+-    AsyncGenerator.prototype[Symbol.asyncIterator] = function () {
+-        return this;
+-    };
+-    AsyncGenerator.prototype.next = function (value) {
+-        return this._invoke("next", value);
+-    };
+-    AsyncGenerator.prototype["throw"] = function (error) {
+-        return this._invoke("throw", error);
+-    };
+-    AsyncGenerator.prototype["return"] = function (value) {
+-        return this._invoke("return", value);
+-    };
+-
+-    // https://github.com/babel/babel/blob/dcfa42b933299644c4e78168cb4678ecbfae67ed/packages/babel-runtime-corejs3/helpers/esm/wrapAsyncGenerator.js
+-    function _wrapAsyncGenerator(generatorFunction) {
+-        return function () {
+-            return new AsyncGenerator(generatorFunction.apply(this, arguments));
++    function start(gen, stepParams) {
++        var target = objectCreate(getPrototypeOf(gen));
++        setPrototypeOf(gen, BodyPrototype);
++        if (stepParams) {
++            gen.next();
++        }
++        var record = {
++            gen: gen,
++            state: SUSPENDED_START,
++            head: null,
++            tail: null,
++            awaitMode: AWAIT_BODY,
++            onFulfilled: null,
++            onRejected: null,
+         };
++        record.onFulfilled = function (value) {
++            settle(record, false, value);
++        };
++        record.onRejected = function (reason) {
++            settle(record, true, reason);
++        };
++        new AsyncGeneratorBrand(target, record);
++        return target;
+     }
+ 
+-    // https://github.com/babel/babel/blob/dcfa42b933299644c4e78168cb4678ecbfae67ed/packages/babel-runtime-corejs3/helpers/esm/awaitAsyncGenerator.js
+-    function _awaitAsyncGenerator(value) {
+-        return new OverloadYield(value, 0);
++    function markYield(awaitValue) {
++        yieldNext = awaitValue ? YIELD_AWAITED : YIELD;
+     }
+ 
+-    // https://github.com/babel/babel/blob/dcfa42b933299644c4e78168cb4678ecbfae67ed/packages/babel-helpers/src/helpers/asyncGeneratorDelegate.ts
+-    function _asyncGeneratorDelegate(iterable) {
+-        var inner;
+-        var asyncIteratorMethod = iterable[Symbol.asyncIterator];
+-        if (asyncIteratorMethod != null) {
+-            inner = asyncIteratorMethod.call(iterable);
++    function enqueue(record, kind, value, resolve, reject) {
++        var request = {kind: kind, value: value, resolve: resolve, reject: reject, next: null};
++        if (record.tail === null) {
++            record.head = request;
+         } else {
+-            inner = iterable[Symbol.iterator]();
++            record.tail.next = request;
+         }
+-        var iter = {}, waiting = false;
+-        function pump(key, value) {
+-            waiting = true;
+-            value = new HermesPromise(function (resolve) {
+-                resolve(inner[key](value));
+-            });
+-            return { done: false, value: new OverloadYield(value, 1) };
+-        }
+-        iter[Symbol.iterator] = function () { return this; };
+-        iter.next = function (value) {
+-            if (waiting) { waiting = false; return value; }
+-            return pump("next", value);
+-        };
+-        if (typeof inner["throw"] === "function") {
+-            iter["throw"] = function (value) {
+-                if (waiting) { waiting = false; throw value; }
+-                return pump("throw", value);
+-            };
+-        }
+-        if (typeof inner["return"] === "function") {
+-            iter["return"] = function (value) {
+-                if (waiting) { waiting = false; return value; }
+-                return pump("return", value);
+-            };
+-        }
+-        return iter;
++        record.tail = request;
+     }
+ 
+-    // Register _awaitAsyncGenerator so it can be called via GetBuiltinClosure
+-    // from IRGen for `for await...of` inside async generators.
+-    internalBytecodeResult.awaitAsyncGenerator = _awaitAsyncGenerator;
++    function completeStep(record, isThrow, value, done) {
++        var request = record.head;
++        record.head = request.next;
++        if (record.head === null) {
++            record.tail = null;
++        }
++        if (isThrow) {
++            request.reject(value);
++        } else {
++            request.resolve({value: value, done: done});
++        }
++    }
+ 
+-    // Since async generators require an AST transformation, using internalBytecodeResult is not feasible.
+-    var HermesAsyncIteratorsInternal = {
+-        _wrapAsyncGenerator,
+-        _awaitAsyncGenerator,
+-        _asyncGeneratorDelegate,
++    function drainQueue(record) {
++        while (record.head !== null) {
++            var request = record.head;
++            if (request.kind === RETURN) {
++                record.state = AWAITING_RETURN;
++                awaitReturn(record);
++                return;
++            }
++            if (request.kind === THROW) {
++                completeStep(record, true, request.value, true);
++            } else {
++                completeStep(record, false, undefined, true);
++            }
++        }
++    }
++
++    function awaitReturn(record) {
++        var promise;
++        try {
++            promise = promiseResolve(record.head.value);
++        } catch (e) {
++            record.state = COMPLETED;
++            completeStep(record, true, e, true);
++            drainQueue(record);
++            return;
++        }
++        record.awaitMode = AWAIT_RETURN;
++        promiseThen(promise, record.onFulfilled, record.onRejected);
++    }
++
++    function awaitValue(record, value, mode) {
++        var promise;
++        try {
++            promise = promiseResolve(value);
++        } catch (e) {
++            run(record, THROW, e);
++            return;
++        }
++        record.awaitMode = mode;
++        promiseThen(promise, record.onFulfilled, record.onRejected);
++    }
++
++    function settle(record, isThrow, value) {
++        var mode = record.awaitMode;
++        if (mode === AWAIT_RETURN) {
++            record.state = COMPLETED;
++            completeStep(record, isThrow, value, true);
++            drainQueue(record);
++        } else if (isThrow) {
++            run(record, THROW, value);
++        } else if (mode === AWAIT_YIELD) {
++            yielded(record, value);
++        } else {
++            run(record, mode === AWAIT_RESUMPTION_RETURN ? RETURN : NEXT, value);
++        }
++    }
++
++    function resume(record, request) {
++        record.state = EXECUTING;
++        if (request.kind === RETURN) {
++            awaitValue(record, request.value, AWAIT_RESUMPTION_RETURN);
++        } else {
++            run(record, request.kind, request.value);
++        }
++    }
++
++    function run(record, kind, value) {
++        var result;
++        try {
++            if (kind === NEXT) {
++                result = record.gen.next(value);
++            } else if (kind === THROW) {
++                result = record.gen.throw(value);
++            } else {
++                result = record.gen.return(value);
++            }
++        } catch (e) {
++            yieldNext = NO_YIELD;
++            record.state = COMPLETED;
++            completeStep(record, true, e, true);
++            drainQueue(record);
++            return;
++        }
++        if (result.done) {
++            record.state = COMPLETED;
++            completeStep(record, false, result.value, true);
++            drainQueue(record);
++        } else if (yieldNext === NO_YIELD) {
++            awaitValue(record, result.value, AWAIT_BODY);
++        } else if (yieldNext === YIELD) {
++            yieldNext = NO_YIELD;
++            yielded(record, result.value);
++        } else {
++            yieldNext = NO_YIELD;
++            awaitValue(record, result.value, AWAIT_YIELD);
++        }
++    }
++
++    function yielded(record, value) {
++        completeStep(record, false, value, false);
++        if (record.head !== null) {
++            resume(record, record.head);
++        } else {
++            record.state = SUSPENDED_YIELD;
++        }
++    }
++
++    function describe(value) {
++        if ((typeof value === 'object' && value !== null) || typeof value === 'function') {
++            var tag = objectToString(value);
++            return tag === '[object Object]' ? '#<Object>' : tag;
++        }
++        return String(value);
++    }
++
++    function incompatible(name, receiver, reject) {
++        try {
++            reject(new HermesTypeError('Method [AsyncGenerator].prototype.' + name + ' called on incompatible receiver ' + describe(receiver)));
++        } catch (e) {
++            reject(e);
++        }
++    }
++
++    var methods = {
++        next(value) {
++            var promise = new HermesPromise(capabilityExecutor);
++            var resolve = capabilityResolve;
++            var reject = capabilityReject;
++            var record = recordOf(this);
++            if (record === null) {
++                incompatible('next', this, reject);
++                return promise;
++            }
++            var state = record.state;
++            if (state === COMPLETED) {
++                resolve({value: undefined, done: true});
++                return promise;
++            }
++            enqueue(record, NEXT, value, resolve, reject);
++            if (state === SUSPENDED_START || state === SUSPENDED_YIELD) {
++                resume(record, record.head);
++            }
++            return promise;
++        },
++        return(value) {
++            var promise = new HermesPromise(capabilityExecutor);
++            var resolve = capabilityResolve;
++            var reject = capabilityReject;
++            var record = recordOf(this);
++            if (record === null) {
++                incompatible('return', this, reject);
++                return promise;
++            }
++            var state = record.state;
++            enqueue(record, RETURN, value, resolve, reject);
++            if (state === SUSPENDED_START || state === COMPLETED) {
++                record.state = AWAITING_RETURN;
++                awaitReturn(record);
++            } else if (state === SUSPENDED_YIELD) {
++                resume(record, record.head);
++            }
++            return promise;
++        },
++        throw(exception) {
++            var promise = new HermesPromise(capabilityExecutor);
++            var resolve = capabilityResolve;
++            var reject = capabilityReject;
++            var record = recordOf(this);
++            if (record === null) {
++                incompatible('throw', this, reject);
++                return promise;
++            }
++            var state = record.state;
++            if (state === SUSPENDED_START) {
++                record.state = state = COMPLETED;
++            }
++            if (state === COMPLETED) {
++                reject(exception);
++                return promise;
++            }
++            enqueue(record, THROW, exception, resolve, reject);
++            if (state === SUSPENDED_YIELD) {
++                resume(record, record.head);
++            }
++            return promise;
++        },
+     };
+-    Object.freeze(HermesAsyncIteratorsInternal);
+-    globalThis.HermesAsyncIteratorsInternal = HermesAsyncIteratorsInternal;
++
++    internalBytecodeResult.asyncGeneratorStart = start;
++    internalBytecodeResult.asyncGeneratorYield = markYield;
++    internalBytecodeResult.asyncGeneratorNext = methods.next;
++    internalBytecodeResult.asyncGeneratorReturn = methods.return;
++    internalBytecodeResult.asyncGeneratorThrow = methods.throw;
+ }
+ 
+ initAsyncIterators();
+diff --git a/lib/VM/CMakeLists.txt b/lib/VM/CMakeLists.txt
+index 663a0455..80d8e33e 100644
+--- a/lib/VM/CMakeLists.txt
++++ b/lib/VM/CMakeLists.txt
+@@ -88,6 +88,7 @@ set(source_files
+   JSLib/ArrayBuffer.cpp
+   JSLib/ArrayIterator.cpp
+   JSLib/AsyncFunction.cpp
++  JSLib/AsyncGeneratorFunction.cpp
+   JSLib/Base64.cpp
+   JSLib/Base64Util.cpp
+   JSLib/BigInt.cpp
+diff --git a/lib/VM/Callable.cpp b/lib/VM/Callable.cpp
+index 7cc77fe1..e7d478e6 100644
+--- a/lib/VM/Callable.cpp
++++ b/lib/VM/Callable.cpp
+@@ -120,12 +120,22 @@ static Handle<JSObject> inferredParent(Runtime &runtime, FuncKind kind) {
+     return runtime.generatorFunctionPrototype;
+   } else if (kind == FuncKind::Async) {
+     return runtime.asyncFunctionPrototype;
++  } else if (kind == FuncKind::AsyncGenerator) {
++    return runtime.asyncGeneratorFunctionPrototype;
+   } else {
+     assert(kind == FuncKind::Normal && "Unsupported function kind");
+     return runtime.functionPrototype;
+   }
+ }
+ 
++/// \return the prototype of the objects that the generator or async generator
++/// function \p fn creates when its own prototype isn't an object.
++static Handle<JSObject> generatorPrototypeFor(Runtime &runtime, Callable *fn) {
++  return Callable::isAsyncGeneratorFunction(fn)
++      ? Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype)
++      : Handle<JSObject>::vmcast(&runtime.generatorPrototype);
++}
++
+ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
+   // lazy functions can be Bound or JS Functions.
+   if (auto jsFun = Handle<JSFunction>::dyn_vmcast(fn)) {
+@@ -140,7 +150,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
+ 
+     // Create empty object for prototype.
+     auto prototypeParent = Callable::isGeneratorFunction(*jsFun)
+-        ? Handle<JSObject>::vmcast(&runtime.generatorPrototype)
++        ? generatorPrototypeFor(runtime, *jsFun)
+         : Handle<JSObject>::vmcast(&runtime.objectPrototype);
+ 
+     // According to ES12 26.7.4, AsyncFunction instances do not have a
+@@ -172,7 +182,7 @@ void Callable::defineLazyProperties(Handle<Callable> fn, Runtime &runtime) {
+     nativeFun->updateClassNoAllocPropStorageUnsafe(runtime, *newClass);
+ 
+     auto prototypeParent = Callable::isGeneratorFunction(*nativeFun)
+-        ? Handle<JSObject>::vmcast(&runtime.generatorPrototype)
++        ? generatorPrototypeFor(runtime, *nativeFun)
+         : Handle<JSObject>::vmcast(&runtime.objectPrototype);
+ 
+     // According to ES12 26.7.4, AsyncFunction instances do not have a
+@@ -279,10 +289,21 @@ ExecutionStatus Callable::defineNameLengthAndPrototype(
+ 
+ bool Callable::isGeneratorFunction(Callable *fn) {
+   if (auto *jsFun = dyn_vmcast<JSFunction>(fn)) {
+-    return jsFun->getCodeBlock()->getHeaderFlags().getKind() ==
+-        FuncKind::Generator;
++    auto kind = jsFun->getCodeBlock()->getHeaderFlags().getKind();
++    return kind == FuncKind::Generator || kind == FuncKind::AsyncGenerator;
+   } else if (auto *nativeFun = dyn_vmcast<NativeJSFunction>(fn)) {
+-    return nativeFun->getFunctionInfo()->kind == FuncKind::Generator;
++    auto kind = nativeFun->getFunctionInfo()->kind;
++    return kind == FuncKind::Generator || kind == FuncKind::AsyncGenerator;
++  }
++  return false;
++}
++
++bool Callable::isAsyncGeneratorFunction(Callable *fn) {
++  if (auto *jsFun = dyn_vmcast<JSFunction>(fn)) {
++    return jsFun->getCodeBlock()->getHeaderFlags().getKind() ==
++        FuncKind::AsyncGenerator;
++  } else if (auto *nativeFun = dyn_vmcast<NativeJSFunction>(fn)) {
++    return nativeFun->getFunctionInfo()->kind == FuncKind::AsyncGenerator;
+   }
+   return false;
+ }
+diff --git a/lib/VM/Interpreter.cpp b/lib/VM/Interpreter.cpp
+index bcb4d311..6996f827 100644
+--- a/lib/VM/Interpreter.cpp
++++ b/lib/VM/Interpreter.cpp
+@@ -146,6 +146,8 @@ CallResult<PseudoHandle<JSGeneratorObject>> Interpreter::createGenerator_RJS(
+   }
+   Handle<JSObject> prototype = vmisa<JSObject>(prototypeProp->get())
+       ? runtime.makeHandle<JSObject>(prototypeProp->get())
++      : Callable::isAsyncGeneratorFunction(*generatorFunction)
++      ? Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype)
+       : Handle<JSObject>::vmcast(&runtime.generatorPrototype);
+ 
+   return JSGeneratorObject::create(runtime, innerFunc, prototype);
+diff --git a/lib/VM/JSLib/AsyncGeneratorFunction.cpp b/lib/VM/JSLib/AsyncGeneratorFunction.cpp
+new file mode 100644
+index 00000000..29c3d591
+--- /dev/null
++++ b/lib/VM/JSLib/AsyncGeneratorFunction.cpp
+@@ -0,0 +1,138 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++//===----------------------------------------------------------------------===//
++/// \file
++/// ES2024 27.1.3 %AsyncIteratorPrototype%, 27.3 AsyncGeneratorFunction
++/// Objects, and 27.6 AsyncGenerator Objects. The internal bytecode implements
++/// the methods of %AsyncGeneratorPrototype%.
++//===----------------------------------------------------------------------===//
++#include "JSLibInternal.h"
++
++#include "hermes/VM/JSLib.h"
++
++namespace hermes {
++namespace vm {
++
++/// ES2024 27.3.1.1 AsyncGeneratorFunction ( ...parameterArgs, bodyArg )
++CallResult<HermesValue> asyncGeneratorFunctionConstructor(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  return createDynamicFunction(
++      runtime, args, DynamicFunctionKind::AsyncGenerator);
++}
++
++/// ES2024 27.1.3.1 %AsyncIteratorPrototype% [ @@asyncIterator ] ( )
++static CallResult<HermesValue> asyncIteratorPrototypeAsyncIterator(
++    void *,
++    Runtime &runtime) {
++  return runtime.getCurrentFrame().getNativeArgs().getThisArg();
++}
++
++HermesValue createAsyncGeneratorFunctionConstructor(Runtime &runtime) {
++  struct : public Locals {
++    PinnedValue<NativeConstructor> cons;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++
++  auto proto =
++      Handle<JSObject>::vmcast(&runtime.asyncGeneratorFunctionPrototype);
++  auto generatorProto =
++      Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype);
++
++  lv.cons = NativeConstructor::create(
++      runtime,
++      Handle<JSObject>::vmcast(&runtime.functionConstructor),
++      nullptr,
++      asyncGeneratorFunctionConstructor,
++      1);
++
++  auto st = Callable::defineNameLengthAndPrototype(
++      lv.cons,
++      runtime,
++      Predefined::getSymbolID(Predefined::AsyncGeneratorFunction),
++      1,
++      proto,
++      Callable::WritablePrototype::No);
++  (void)st;
++  assert(
++      st != ExecutionStatus::EXCEPTION && "defineLengthAndPrototype() failed");
++
++  auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
++  dpf.writable = 0;
++  dpf.enumerable = 0;
++
++  // ES2024 27.3.3 Properties of the AsyncGeneratorFunction Prototype Object.
++  defineProperty(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::constructor),
++      lv.cons,
++      dpf);
++  defineProperty(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::prototype),
++      generatorProto,
++      dpf);
++  defineProperty(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::SymbolToStringTag),
++      runtime.getPredefinedStringHandle(Predefined::AsyncGeneratorFunction),
++      dpf);
++
++  // ES2024 27.6.1 Properties of the AsyncGenerator Prototype Object.
++  defineProperty(
++      runtime,
++      generatorProto,
++      Predefined::getSymbolID(Predefined::constructor),
++      proto,
++      dpf);
++  defineProperty(
++      runtime,
++      generatorProto,
++      Predefined::getSymbolID(Predefined::SymbolToStringTag),
++      runtime.getPredefinedStringHandle(Predefined::AsyncGenerator),
++      dpf);
++
++  // ES2024 27.1.3 The %AsyncIteratorPrototype% Object.
++  defineMethod(
++      runtime,
++      Handle<JSObject>::vmcast(&runtime.asyncIteratorPrototype),
++      Predefined::getSymbolID(Predefined::SymbolAsyncIterator),
++      Predefined::getSymbolID(Predefined::squareSymbolAsyncIterator),
++      nullptr,
++      asyncIteratorPrototypeAsyncIterator,
++      0,
++      DefinePropertyFlags::getNewNonEnumerableFlags());
++
++  return lv.cons.getHermesValue();
++}
++
++void populateAsyncGeneratorPrototypeMethods(Runtime &runtime) {
++  struct : public Locals {
++    PinnedValue<Callable> method;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++
++  auto proto = Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype);
++  auto define = [&](Predefined::Str name, BuiltinMethod::Enum builtin) {
++    lv.method = runtime.getBuiltinCallable(builtin);
++    defineProperty(runtime, proto, Predefined::getSymbolID(name), lv.method);
++  };
++  // ES2024 27.6.1.2 - 27.6.1.4
++  define(Predefined::next, BuiltinMethod::HermesBuiltin_asyncGeneratorNext);
++  define(
++      Predefined::returnStr, BuiltinMethod::HermesBuiltin_asyncGeneratorReturn);
++  define(
++      Predefined::throwStr, BuiltinMethod::HermesBuiltin_asyncGeneratorThrow);
++}
++
++} // namespace vm
++} // namespace hermes
+diff --git a/lib/VM/JSLib/Function.cpp b/lib/VM/JSLib/Function.cpp
+index 52c76de3..352a6f22 100644
+--- a/lib/VM/JSLib/Function.cpp
++++ b/lib/VM/JSLib/Function.cpp
+@@ -200,6 +200,8 @@ CallResult<HermesValue> functionPrototypeToString(void *, Runtime &runtime) {
+   SmallU16String<64> strBuf{};
+   if (Callable::isAsyncFunction(*func)) {
+     strBuf.append("async function ");
++  } else if (Callable::isAsyncGeneratorFunction(*func)) {
++    strBuf.append("async function *");
+   } else if (Callable::isGeneratorFunction(*func)) {
+     strBuf.append("function *");
+   } else {
+diff --git a/lib/VM/JSLib/GlobalObject.cpp b/lib/VM/JSLib/GlobalObject.cpp
+index ce55c540..bb4e41de 100644
+--- a/lib/VM/JSLib/GlobalObject.cpp
++++ b/lib/VM/JSLib/GlobalObject.cpp
+@@ -551,6 +551,17 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
+   runtime.asyncFunctionPrototype =
+       JSObject::create(runtime, runtime.functionPrototype);
+ 
++  // "Forward declaration" of %AsyncIteratorPrototype%
++  runtime.asyncIteratorPrototype = JSObject::create(runtime);
++
++  // "Forward declaration" of %AsyncGeneratorPrototype%
++  runtime.asyncGeneratorPrototype =
++      JSObject::create(runtime, runtime.asyncIteratorPrototype);
++
++  // "Forward declaration" of %AsyncGeneratorFunction.prototype%
++  runtime.asyncGeneratorFunctionPrototype =
++      JSObject::create(runtime, runtime.functionPrototype);
++
+   // Object constructor.
+   runtime.objectConstructor.castAndSetHermesValue<NativeConstructor>(
+       createObjectConstructor(runtime));
+@@ -668,6 +679,12 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
+   // %GeneratorPrototype%.
+   populateGeneratorPrototype(runtime);
+ 
++  // AsyncGeneratorFunction constructor (not directly exposed in the global
++  // object), %AsyncGeneratorPrototype%, and %AsyncIteratorPrototype%.
++  runtime.asyncGeneratorFunctionConstructor
++      .castAndSetHermesValue<NativeConstructor>(
++          createAsyncGeneratorFunctionConstructor(runtime));
++
+   // Proxy constructor.
+   if (LLVM_UNLIKELY(runtime.hasES6Proxy())) {
+     createProxyConstructor(runtime);
+diff --git a/lib/VM/JSLib/JSLibInternal.cpp b/lib/VM/JSLib/JSLibInternal.cpp
+index 8af4182e..1b72293a 100644
+--- a/lib/VM/JSLib/JSLibInternal.cpp
++++ b/lib/VM/JSLib/JSLibInternal.cpp
+@@ -359,6 +359,11 @@ CallResult<HermesValue> createDynamicFunction(
+           Handle<JSObject>::vmcast(&runtime.asyncFunctionPrototype);
+       expectedNewTarget = &runtime.asyncFunctionConstructor;
+       break;
++    case DynamicFunctionKind::AsyncGenerator:
++      lv.fallbackProto =
++          Handle<JSObject>::vmcast(&runtime.asyncGeneratorFunctionPrototype);
++      expectedNewTarget = &runtime.asyncGeneratorFunctionConstructor;
++      break;
+     default:
+       llvm_unreachable("unknown kind for CreateDynamicFunction.");
+   }
+@@ -434,6 +439,9 @@ CallResult<HermesValue> createDynamicFunction(
+     case DynamicFunctionKind::Async:
+       functionHeader = createASCIIRef("(async function (");
+       break;
++    case DynamicFunctionKind::AsyncGenerator:
++      functionHeader = createASCIIRef("(async function*(");
++      break;
+     default:
+       llvm_unreachable("unknown kind for CreateDynamicFunction.");
+   };
+diff --git a/lib/VM/JSLib/JSLibInternal.h b/lib/VM/JSLib/JSLibInternal.h
+index 8067c995..3efd2f47 100644
+--- a/lib/VM/JSLib/JSLibInternal.h
++++ b/lib/VM/JSLib/JSLibInternal.h
+@@ -368,6 +368,11 @@ HermesValue createGeneratorFunctionConstructor(Runtime &runtime);
+ /// Create the AsyncFunction constructor and populate methods.
+ HermesValue createAsyncFunctionConstructor(Runtime &runtime);
+ 
++/// Create the AsyncGeneratorFunction constructor, and populate
++/// %AsyncGeneratorFunction.prototype%, %AsyncGeneratorPrototype%, and
++/// %AsyncIteratorPrototype%.
++HermesValue createAsyncGeneratorFunctionConstructor(Runtime &runtime);
++
+ /// Create the IteratorPrototype.
+ void populateIteratorPrototype(Runtime &runtime);
+ 
+@@ -384,7 +389,7 @@ void populateRegExpStringIteratorPrototype(Runtime &runtime);
+ void populateGeneratorPrototype(Runtime &runtime);
+ 
+ /// ES19.2.1.1.1. CreateDynamicFunction ( constructor, newTarget, kind, args )
+-enum class DynamicFunctionKind { Normal, Generator, Async };
++enum class DynamicFunctionKind { Normal, Generator, Async, AsyncGenerator };
+ 
+ /// Create a new function given arguments and a body.
+ /// \param isGeneratorFunction when true, make a generator with "function*".
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index d8328bf5..a3db4e06 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -2267,6 +2267,7 @@ void Runtime::initJSBuiltins(Handle<JSObject> jsBuiltinsObj) {
+ 
+     registerBuiltin((BuiltinMethod::Enum)builtinIndex, jsFunc);
+   }
++  populateAsyncGeneratorPrototypeMethods(*this);
+ }
+ 
+ ExecutionStatus Runtime::assertBuiltinsUnmodified() {
+diff --git a/lib/VM/StaticH.cpp b/lib/VM/StaticH.cpp
+index 8204f473..4ebe1046 100644
+--- a/lib/VM/StaticH.cpp
++++ b/lib/VM/StaticH.cpp
+@@ -641,7 +641,7 @@ extern "C" SHLegacyValue _sh_ljs_create_generator_object(
+         vmcast<NativeJSFunction>(
+             runtime.getCurrentFrame().getCalleeClosureUnsafe()));
+     assert(
+-        generatorFunction->getFunctionInfo()->kind == FuncKind::Generator &&
++        Callable::isGeneratorFunction(*generatorFunction) &&
+         "should be called from a generator function");
+ 
+     auto prototypeProp = JSObject::getNamed_RJS(
+@@ -654,6 +654,8 @@ extern "C" SHLegacyValue _sh_ljs_create_generator_object(
+ 
+     Handle<JSObject> prototype = vmisa<JSObject>(prototypeProp->get())
+         ? runtime.makeHandle<JSObject>(prototypeProp->get())
++        : Callable::isAsyncGeneratorFunction(*generatorFunction)
++        ? Handle<JSObject>::vmcast(&runtime.asyncGeneratorPrototype)
+         : Handle<JSObject>::vmcast(&runtime.generatorPrototype);
+     return JSGeneratorObject::create(runtime, innerFunc, prototype)
+         ->getHermesValue();
+diff --git a/test/Sema/flow/array-literal-infer.js b/test/Sema/flow/array-literal-infer.js
+index b8091ae2..5dadaa7d 100644
+--- a/test/Sema/flow/array-literal-infer.js
++++ b/test/Sema/flow/array-literal-infer.js
+@@ -66,86 +66,85 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:        Decl %d.5 'Error' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.6 'Function' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.7 'HermesInternal' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.8 'HermesAsyncIteratorsInternal' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.9 'JSON' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.10 'Map' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.11 'Math' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.12 'Number' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.13 'Object' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.14 'Proxy' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.15 'Reflect' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.16 'RegExp' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.17 'Set' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.18 'String' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.19 'Symbol' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.20 'WeakMap' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.21 'WeakSet' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.22 '$SHBuiltin' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.23 'Infinity' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.24 'NaN' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.25 'globalThis' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.26 'undefined' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.27 'AggregateError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.28 'EvalError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.29 'RangeError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.30 'ReferenceError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.31 'SyntaxError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.32 'TypeError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.33 'URIError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.34 'ArrayBuffer' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.35 'DataView' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.36 'TextEncoder' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.37 'Uint8Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.38 'Int8Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.39 'Uint8ClampedArray' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.40 'Uint16Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.41 'Int16Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.42 'Uint32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.43 'Int32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.44 'Float32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.45 'Float64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.46 'BigUint64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.47 'BigInt64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.48 'print' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.49 'eval' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.50 'parseInt' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.51 'parseFloat' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.52 'isNaN' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.53 'isFinite' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.54 'escape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.55 'unescape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.56 'decodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.57 'decodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.58 'encodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.59 'encodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.60 'gc' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.8 'JSON' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.9 'Map' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.10 'Math' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.11 'Number' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.12 'Object' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.13 'Proxy' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.14 'Reflect' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.15 'RegExp' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.16 'Set' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.17 'String' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.18 'Symbol' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.19 'WeakMap' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.20 'WeakSet' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.21 '$SHBuiltin' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.22 'Infinity' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.23 'NaN' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.24 'globalThis' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.25 'undefined' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.26 'AggregateError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.27 'EvalError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.28 'RangeError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.29 'ReferenceError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.30 'SyntaxError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.31 'TypeError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.32 'URIError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.33 'ArrayBuffer' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.34 'DataView' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.35 'TextEncoder' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.36 'Uint8Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.37 'Int8Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.38 'Uint8ClampedArray' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.39 'Uint16Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.40 'Int16Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.41 'Uint32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.42 'Int32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.43 'Float32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.44 'Float64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.45 'BigUint64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.46 'BigInt64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.47 'print' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.48 'eval' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.49 'parseInt' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.50 'parseFloat' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.51 'isNaN' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.52 'isFinite' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.53 'escape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.54 'unescape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.55 'decodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.56 'decodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.57 'encodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.58 'encodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.59 'gc' UndeclaredGlobalProperty
+ // CHECK-NEXT:    Func strict
+ // CHECK-NEXT:        Scope %s.2
+-// CHECK-NEXT:            Decl %d.61 'exports' Parameter : any
+-// CHECK-NEXT:            Decl %d.62 'arguments' Var Arguments
++// CHECK-NEXT:            Decl %d.60 'exports' Parameter : any
++// CHECK-NEXT:            Decl %d.61 'arguments' Var Arguments
+ // CHECK-NEXT:        Func strict
+ // CHECK-NEXT:            Scope %s.3
+-// CHECK-NEXT:                Decl %d.63 'unionArr' Var : %array.10
+-// CHECK-NEXT:                Decl %d.64 'annotatedArr' Var : %array.10
+-// CHECK-NEXT:                Decl %d.65 'Base' Class : %class_constructor.4
+-// CHECK-NEXT:                Decl %d.66 'Derived' Class : %class_constructor.8
+-// CHECK-NEXT:                Decl %d.67 'baseArr' Var : %array.11
+-// CHECK-NEXT:                Decl %d.68 'numArr' Var : %array.12
+-// CHECK-NEXT:                Decl %d.69 'strArr' Var : %array.14
+-// CHECK-NEXT:                Decl %d.70 'arguments' Var Arguments
++// CHECK-NEXT:                Decl %d.62 'unionArr' Var : %array.10
++// CHECK-NEXT:                Decl %d.63 'annotatedArr' Var : %array.10
++// CHECK-NEXT:                Decl %d.64 'Base' Class : %class_constructor.4
++// CHECK-NEXT:                Decl %d.65 'Derived' Class : %class_constructor.8
++// CHECK-NEXT:                Decl %d.66 'baseArr' Var : %array.11
++// CHECK-NEXT:                Decl %d.67 'numArr' Var : %array.12
++// CHECK-NEXT:                Decl %d.68 'strArr' Var : %array.14
++// CHECK-NEXT:                Decl %d.69 'arguments' Var Arguments
+ // CHECK-NEXT:                Scope %s.4
+ // CHECK-NEXT:                Scope %s.5
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.6
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.7
+-// CHECK-NEXT:                    Decl %d.71 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.70 'arguments' Var Arguments
+ 
+ // CHECK:Program Scope %s.1
+ // CHECK-NEXT:    ExpressionStatement
+ // CHECK-NEXT:        CallExpression : any
+ // CHECK-NEXT:            FunctionExpression : %untyped_function.1
+-// CHECK-NEXT:                Id 'exports' [D:E:%d.61 'exports']
++// CHECK-NEXT:                Id 'exports' [D:E:%d.60 'exports']
+ // CHECK-NEXT:                BlockStatement
+ // CHECK-NEXT:                    ExpressionStatement
+ // CHECK-NEXT:                        CallExpression : any
+@@ -156,24 +155,24 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:                                            ArrayExpression : %array.10
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                StringLiteral : string
+-// CHECK-NEXT:                                                Id 'undefined' [D:E:%d.26 'undefined'] : void
+-// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.63 'unionArr']
++// CHECK-NEXT:                                                Id 'undefined' [D:E:%d.25 'undefined'] : void
++// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.62 'unionArr']
+ // CHECK-NEXT:                                    VariableDeclaration
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.10
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                StringLiteral : string
+-// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.64 'annotatedArr']
++// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.63 'annotatedArr']
+ // CHECK-NEXT:                                    ExpressionStatement
+ // CHECK-NEXT:                                        AssignmentExpression : %array.10
+-// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.64 'annotatedArr'] : %array.10
+-// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.63 'unionArr'] : %array.10
++// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.63 'annotatedArr'] : %array.10
++// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.62 'unionArr'] : %array.10
+ // CHECK-NEXT:                                    ClassDeclaration Scope %s.4
+-// CHECK-NEXT:                                        Id 'Base' [D:E:%d.65 'Base']
++// CHECK-NEXT:                                        Id 'Base' [D:E:%d.64 'Base']
+ // CHECK-NEXT:                                        ClassBody
+ // CHECK-NEXT:                                    ClassDeclaration Scope %s.5
+-// CHECK-NEXT:                                        Id 'Derived' [D:E:%d.66 'Derived']
+-// CHECK-NEXT:                                        Id 'Base' [D:E:%d.65 'Base'] : %class_constructor.4
++// CHECK-NEXT:                                        Id 'Derived' [D:E:%d.65 'Derived']
++// CHECK-NEXT:                                        Id 'Base' [D:E:%d.64 'Base'] : %class_constructor.4
+ // CHECK-NEXT:                                        ClassBody
+ // CHECK-NEXT:                                            MethodDefinition : %function.6
+ // CHECK-NEXT:                                                Id 'constructor'
+@@ -186,17 +185,17 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.11
+ // CHECK-NEXT:                                                NewExpression : %class.2
+-// CHECK-NEXT:                                                    Id 'Base' [D:E:%d.65 'Base'] : %class_constructor.4
++// CHECK-NEXT:                                                    Id 'Base' [D:E:%d.64 'Base'] : %class_constructor.4
+ // CHECK-NEXT:                                                NewExpression : %class.5
+-// CHECK-NEXT:                                                    Id 'Derived' [D:E:%d.66 'Derived'] : %class_constructor.8
+-// CHECK-NEXT:                                            Id 'baseArr' [D:E:%d.67 'baseArr']
++// CHECK-NEXT:                                                    Id 'Derived' [D:E:%d.65 'Derived'] : %class_constructor.8
++// CHECK-NEXT:                                            Id 'baseArr' [D:E:%d.66 'baseArr']
+ // CHECK-NEXT:                                    VariableDeclaration
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.12
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                NumericLiteral : number
+-// CHECK-NEXT:                                            Id 'numArr' [D:E:%d.68 'numArr']
++// CHECK-NEXT:                                            Id 'numArr' [D:E:%d.67 'numArr']
+ // CHECK-NEXT:                                    VariableDeclaration
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.14
+@@ -204,6 +203,6 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:                                                StringLiteral : string
+ // CHECK-NEXT:                                                StringLiteral : string
+ // CHECK-NEXT:                                                SpreadElement
+-// CHECK-NEXT:                                                    Id 'numArr' [D:E:%d.68 'numArr'] : %array.12
+-// CHECK-NEXT:                                            Id 'strArr' [D:E:%d.69 'strArr']
++// CHECK-NEXT:                                                    Id 'numArr' [D:E:%d.67 'numArr'] : %array.12
++// CHECK-NEXT:                                            Id 'strArr' [D:E:%d.68 'strArr']
+ // CHECK-NEXT:            ObjectExpression : %object.15
+diff --git a/test/Sema/flow/xmod-builtins.js b/test/Sema/flow/xmod-builtins.js
+index 9b2b0812..98bc63e1 100644
+--- a/test/Sema/flow/xmod-builtins.js
++++ b/test/Sema/flow/xmod-builtins.js
+@@ -57,90 +57,89 @@
+ // CHECK-NEXT:        Decl %d.5 'Error' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.6 'Function' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.7 'HermesInternal' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.8 'HermesAsyncIteratorsInternal' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.9 'JSON' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.10 'Map' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.11 'Math' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.12 'Number' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.13 'Object' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.14 'Proxy' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.15 'Reflect' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.16 'RegExp' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.17 'Set' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.18 'String' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.19 'Symbol' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.20 'WeakMap' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.21 'WeakSet' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.22 '$SHBuiltin' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.23 'Infinity' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.24 'NaN' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.25 'globalThis' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.26 'undefined' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.27 'AggregateError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.28 'EvalError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.29 'RangeError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.30 'ReferenceError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.31 'SyntaxError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.32 'TypeError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.33 'URIError' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.34 'ArrayBuffer' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.35 'DataView' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.36 'TextEncoder' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.37 'Uint8Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.38 'Int8Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.39 'Uint8ClampedArray' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.40 'Uint16Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.41 'Int16Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.42 'Uint32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.43 'Int32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.44 'Float32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.45 'Float64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.46 'BigUint64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.47 'BigInt64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.48 'print' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.49 'eval' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.50 'parseInt' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.51 'parseFloat' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.52 'isNaN' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.53 'isFinite' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.54 'escape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.55 'unescape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.56 'decodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.57 'decodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.58 'encodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.59 'encodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.60 'gc' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.8 'JSON' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.9 'Map' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.10 'Math' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.11 'Number' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.12 'Object' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.13 'Proxy' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.14 'Reflect' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.15 'RegExp' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.16 'Set' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.17 'String' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.18 'Symbol' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.19 'WeakMap' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.20 'WeakSet' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.21 '$SHBuiltin' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.22 'Infinity' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.23 'NaN' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.24 'globalThis' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.25 'undefined' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.26 'AggregateError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.27 'EvalError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.28 'RangeError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.29 'ReferenceError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.30 'SyntaxError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.31 'TypeError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.32 'URIError' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.33 'ArrayBuffer' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.34 'DataView' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.35 'TextEncoder' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.36 'Uint8Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.37 'Int8Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.38 'Uint8ClampedArray' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.39 'Uint16Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.40 'Int16Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.41 'Uint32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.42 'Int32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.43 'Float32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.44 'Float64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.45 'BigUint64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.46 'BigInt64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.47 'print' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.48 'eval' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.49 'parseInt' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.50 'parseFloat' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.51 'isNaN' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.52 'isFinite' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.53 'escape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.54 'unescape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.55 'decodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.56 'decodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.57 'encodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.58 'encodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.59 'gc' UndeclaredGlobalProperty
+ // CHECK-NEXT:    Func strict
+ // CHECK-NEXT:        Scope %s.2
+-// CHECK-NEXT:            Decl %d.61 'exports' Parameter : any
+-// CHECK-NEXT:            Decl %d.62 'arguments' Var Arguments
++// CHECK-NEXT:            Decl %d.60 'exports' Parameter : any
++// CHECK-NEXT:            Decl %d.61 'arguments' Var Arguments
+ // CHECK-NEXT:        Func strict
+ // CHECK-NEXT:            Scope %s.3
+-// CHECK-NEXT:                Decl %d.63 'arguments' Var Arguments
++// CHECK-NEXT:                Decl %d.62 'arguments' Var Arguments
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.4
+-// CHECK-NEXT:                    Decl %d.64 'global' Parameter : any
+-// CHECK-NEXT:                    Decl %d.65 'require' Parameter : any
+-// CHECK-NEXT:                    Decl %d.66 's' Parameter : string
+-// CHECK-NEXT:                    Decl %d.67 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.63 'global' Parameter : any
++// CHECK-NEXT:                    Decl %d.64 'require' Parameter : any
++// CHECK-NEXT:                    Decl %d.65 's' Parameter : string
++// CHECK-NEXT:                    Decl %d.66 'arguments' Var Arguments
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.5
+-// CHECK-NEXT:                    Decl %d.68 'global' Parameter : any
+-// CHECK-NEXT:                    Decl %d.69 'require' Parameter : any
+-// CHECK-NEXT:                    Decl %d.70 'n' Var : number
+-// CHECK-NEXT:                    Decl %d.71 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.67 'global' Parameter : any
++// CHECK-NEXT:                    Decl %d.68 'require' Parameter : any
++// CHECK-NEXT:                    Decl %d.69 'n' Var : number
++// CHECK-NEXT:                    Decl %d.70 'arguments' Var Arguments
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.6
+-// CHECK-NEXT:                    Decl %d.72 'global' Parameter : any
+-// CHECK-NEXT:                    Decl %d.73 'require' Parameter : any
+-// CHECK-NEXT:                    Decl %d.74 'n2' Var : number
+-// CHECK-NEXT:                    Decl %d.75 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.71 'global' Parameter : any
++// CHECK-NEXT:                    Decl %d.72 'require' Parameter : any
++// CHECK-NEXT:                    Decl %d.73 'n2' Var : number
++// CHECK-NEXT:                    Decl %d.74 'arguments' Var Arguments
+ 
+ // CHECK:Program Scope %s.1
+ // CHECK-NEXT:    ExpressionStatement
+ // CHECK-NEXT:        CallExpression : any
+ // CHECK-NEXT:            FunctionExpression : %untyped_function.1
+-// CHECK-NEXT:                Id 'exports' [D:E:%d.61 'exports']
++// CHECK-NEXT:                Id 'exports' [D:E:%d.60 'exports']
+ // CHECK-NEXT:                BlockStatement
+ // CHECK-NEXT:                    ExpressionStatement
+ // CHECK-NEXT:                        FunctionExpression : %untyped_function.1
+@@ -152,9 +151,9 @@
+ // CHECK-NEXT:                                            Id 'moduleFactory'
+ // CHECK-NEXT:                                        NumericLiteral : number
+ // CHECK-NEXT:                                        FunctionExpression : %function.2
+-// CHECK-NEXT:                                            Id 'global' [D:E:%d.64 'global']
+-// CHECK-NEXT:                                            Id 'require' [D:E:%d.65 'require']
+-// CHECK-NEXT:                                            Id 's' [D:E:%d.66 's']
++// CHECK-NEXT:                                            Id 'global' [D:E:%d.63 'global']
++// CHECK-NEXT:                                            Id 'require' [D:E:%d.64 'require']
++// CHECK-NEXT:                                            Id 's' [D:E:%d.65 's']
+ // CHECK-NEXT:                                            BlockStatement
+ // CHECK-NEXT:                                                ReturnStatement
+ // CHECK-NEXT:                                                    ImplicitCheckedCast : number
+@@ -163,7 +162,7 @@
+ // CHECK-NEXT:                                                            BinOp +
+ // CHECK-NEXT:                                                            MemberExpression : any
+ // CHECK-NEXT:                                                                AsExpression : any
+-// CHECK-NEXT:                                                                    Id 's' [D:E:%d.66 's'] : string
++// CHECK-NEXT:                                                                    Id 's' [D:E:%d.65 's'] : string
+ // CHECK-NEXT:                                                                    AnyTypeAnnotation
+ // CHECK-NEXT:                                                                Id 'length'
+ // CHECK-NEXT:                                ExpressionStatement
+@@ -173,20 +172,20 @@
+ // CHECK-NEXT:                                            Id 'moduleFactory'
+ // CHECK-NEXT:                                        NumericLiteral : number
+ // CHECK-NEXT:                                        FunctionExpression : %function.3
+-// CHECK-NEXT:                                            Id 'global' [D:E:%d.68 'global']
+-// CHECK-NEXT:                                            Id 'require' [D:E:%d.69 'require']
++// CHECK-NEXT:                                            Id 'global' [D:E:%d.67 'global']
++// CHECK-NEXT:                                            Id 'require' [D:E:%d.68 'require']
+ // CHECK-NEXT:                                            BlockStatement
+ // CHECK-NEXT:                                                VariableDeclaration
+ // CHECK-NEXT:                                                    VariableDeclarator
+ // CHECK-NEXT:                                                        NumericLiteral : number
+-// CHECK-NEXT:                                                        Id 'n' [D:E:%d.70 'n']
++// CHECK-NEXT:                                                        Id 'n' [D:E:%d.69 'n']
+ // CHECK-NEXT:                                                ExpressionStatement
+ // CHECK-NEXT:                                                    CallExpression : void
+ // CHECK-NEXT:                                                        MemberExpression : any
+ // CHECK-NEXT:                                                            SHBuiltin
+ // CHECK-NEXT:                                                            Id 'export'
+ // CHECK-NEXT:                                                        StringLiteral : string
+-// CHECK-NEXT:                                                        Id 'n' [D:E:%d.70 'n'] : number
++// CHECK-NEXT:                                                        Id 'n' [D:E:%d.69 'n'] : number
+ // CHECK-NEXT:                                                ReturnStatement
+ // CHECK-NEXT:                                                    NumericLiteral : number
+ // CHECK-NEXT:                                ExpressionStatement
+@@ -196,8 +195,8 @@
+ // CHECK-NEXT:                                            Id 'moduleFactory'
+ // CHECK-NEXT:                                        NumericLiteral : number
+ // CHECK-NEXT:                                        FunctionExpression : %function.3
+-// CHECK-NEXT:                                            Id 'global' [D:E:%d.72 'global']
+-// CHECK-NEXT:                                            Id 'require' [D:E:%d.73 'require']
++// CHECK-NEXT:                                            Id 'global' [D:E:%d.71 'global']
++// CHECK-NEXT:                                            Id 'require' [D:E:%d.72 'require']
+ // CHECK-NEXT:                                            BlockStatement
+ // CHECK-NEXT:                                                VariableDeclaration
+ // CHECK-NEXT:                                                    VariableDeclarator
+@@ -216,7 +215,7 @@
+ // CHECK-NEXT:                                                                    Id 'length'
+ // CHECK-NEXT:                                                                BinOp +
+ // CHECK-NEXT:                                                                NumericLiteral : number
+-// CHECK-NEXT:                                                        Id 'n2' [D:E:%d.74 'n2']
++// CHECK-NEXT:                                                        Id 'n2' [D:E:%d.73 'n2']
+ // CHECK-NEXT:                                                ReturnStatement
+ // CHECK-NEXT:                                                    NumericLiteral : number
+ // CHECK-NEXT:            ObjectExpression : %object.4
+diff --git a/test/hermes/async-generator-native.js b/test/hermes/async-generator-native.js
+new file mode 100644
+index 00000000..eb752a5b
+--- /dev/null
++++ b/test/hermes/async-generator-native.js
+@@ -0,0 +1,205 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xasync-generators %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -Xasync-generators -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -Xasync-generators -lazy %s | %FileCheck --match-full-lines %s
++
++// Async generators are native: the intrinsics, the request queue, yield*
++// delegation, and return or throw while requests are queued all follow
++// ES2024 27.6, and the output matches V8.
++
++function shapes() {
++  var AsyncGeneratorFunction = Object.getPrototypeOf(async function* () {}).constructor;
++  var AGFP = AsyncGeneratorFunction.prototype;
++  var AGP = AGFP.prototype;
++  var AIP = Object.getPrototypeOf(AGP);
++  print("AGF", AsyncGeneratorFunction.name, AsyncGeneratorFunction.length, Object.getPrototypeOf(AsyncGeneratorFunction) === Function);
++  print("AGFP", Object.prototype.toString.call(AGFP), Object.getPrototypeOf(AGFP) === Function.prototype, AGFP.constructor === AsyncGeneratorFunction);
++  print("AGP", Object.prototype.toString.call(AGP), AGP.constructor === AGFP, AIP === Object.prototype ? "bad" : Object.getPrototypeOf(AIP) === Object.prototype);
++  print("AIP", Object.getOwnPropertySymbols(AIP).includes(Symbol.asyncIterator), AIP[Symbol.asyncIterator].call(AIP) === AIP);
++  print("methods", Object.getOwnPropertyNames(AGP).sort().join());
++  for (var name of ["next", "return", "throw"]) {
++    var d = Object.getOwnPropertyDescriptor(AGP, name);
++    print(name, d.value.name, d.value.length, d.writable, d.enumerable, d.configurable, "prototype" in d.value);
++    try { new d.value(); } catch (e) { print(name, "construct", e.constructor.name); }
++  }
++  var f = async function* g() {};
++  var gen = f();
++  print("instance", Object.getPrototypeOf(gen) === f.prototype, Object.getPrototypeOf(f.prototype) === AGP, Reflect.ownKeys(gen).length, Reflect.ownKeys(f.prototype).length);
++  print("fproto", JSON.stringify(Object.getOwnPropertyDescriptor(f, "prototype")));
++  f.prototype = null;
++  print("fallback", Object.getPrototypeOf(f()) === AGP);
++  try { new f(); } catch (e) { print("new", e.constructor.name); }
++  try { (function* () {})().next.call(gen); } catch (e) { print("generator next", e.constructor.name); }
++  var dyn = new AsyncGeneratorFunction("a", "yield a");
++  print("dynamic", dyn.name, dyn.length, Object.getPrototypeOf(dyn) === AGFP);
++  var dyn2 = AsyncGeneratorFunction("yield 1");
++  print("dynamic call", Object.getPrototypeOf(dyn2) === AGFP);
++  print("method", typeof ({ async *m() {} }).m, typeof (class { static async *m() {} }).m);
++}
++shapes();
++var log = [];
++function show(tag, p) {
++  return p.then(
++    function (r) { log.push(tag + " " + JSON.stringify(r)); },
++    function (e) { log.push(tag + " threw " + (e && e.message !== undefined ? e.message : String(e))); }
++  );
++}
++
++async function* counter() {
++  try {
++    log.push("start");
++    var a = yield 1;
++    log.push("got " + a);
++    var b = yield Promise.resolve(2);
++    log.push("got " + b);
++    yield 3;
++  } finally {
++    log.push("finally");
++  }
++  return "end";
++}
++
++async function* inner() {
++  try {
++    yield "i1";
++    yield "i2";
++    return "inner-done";
++  } finally {
++    log.push("inner finally");
++  }
++}
++
++async function* outer() {
++  var r = yield* inner();
++  log.push("delegate returned " + r);
++  yield* [Promise.resolve("s1"), "s2"];
++  return "outer-done";
++}
++
++async function* thrower() {
++  try {
++    yield 1;
++  } catch (e) {
++    log.push("caught " + e);
++    yield "recovered";
++  }
++}
++
++async function* awaitsReturn() {
++  return Promise.resolve("awaited-return");
++}
++
++async function* params(a = log.push("param default"), ...rest) {
++  log.push("body " + rest.length);
++  yield a;
++}
++
++async function main() {
++  var g = counter();
++  log.push("created");
++  var p1 = g.next("ignored"), p2 = g.next("A"), p3 = g.next("B"), p4 = g.return("R"), p5 = g.next("C");
++  await Promise.all([show("n1", p1), show("n2", p2), show("n3", p3), show("r4", p4), show("n5", p5)]);
++
++  var o = outer();
++  for await (var v of o) log.push("for-await " + v);
++
++  var t = thrower();
++  await show("t1", t.next());
++  await show("t2", t.throw("boom"));
++  await show("t3", t.next());
++  await show("t4", t.throw(new Error("after")));
++
++  var s = counter();
++  await show("s1", s.throw(new Error("at start")));
++  await show("s2", s.next());
++  var s2 = counter();
++  await show("sr", s2.return(Promise.resolve("early")));
++
++  await show("ar", awaitsReturn().next());
++
++  var pg = params(undefined, 1, 2);
++  log.push("params created");
++  await show("pg", pg.next());
++
++  var q = inner();
++  var qa = q.next(), qb = q.return("stop"), qc = q.next();
++  await Promise.all([show("qa", qa), show("qb", qb), show("qc", qc)]);
++
++  var d = outer();
++  await show("d1", d.next());
++  await show("d2", d.return("cut"));
++
++  var order = [];
++  async function* tick() { order.push("body"); yield 1; }
++  var tg = tick();
++  tg.next().then(function () { order.push("resolved"); });
++  Promise.resolve().then(function () { order.push("tick1"); }).then(function () { order.push("tick2"); }).then(function () { order.push("tick3"); });
++  for (var i = 0; i < 5; i++) await null;
++  log.push("order " + order.join(","));
++
++  for (var line of log) print(line);
++}
++main().catch(function (e) { print("main threw " + e); });
++
++// CHECK-LABEL: AGF AsyncGeneratorFunction 1 true
++// CHECK-NEXT: AGFP [object AsyncGeneratorFunction] true true
++// CHECK-NEXT: AGP [object AsyncGenerator] true true
++// CHECK-NEXT: AIP true true
++// CHECK-NEXT: methods constructor,next,return,throw
++// CHECK-NEXT: next next 1 true false true false
++// CHECK-NEXT: next construct TypeError
++// CHECK-NEXT: return return 1 true false true false
++// CHECK-NEXT: return construct TypeError
++// CHECK-NEXT: throw throw 1 true false true false
++// CHECK-NEXT: throw construct TypeError
++// CHECK-NEXT: instance true true 0 0
++// CHECK-NEXT: fproto {"value":{},"writable":true,"enumerable":false,"configurable":false}
++// CHECK-NEXT: fallback true
++// CHECK-NEXT: new TypeError
++// CHECK-NEXT: generator next TypeError
++// CHECK-NEXT: dynamic anonymous 1 true
++// CHECK-NEXT: dynamic call true
++// CHECK-NEXT: method function function
++// CHECK-NEXT: created
++// CHECK-NEXT: start
++// CHECK-NEXT: got A
++// CHECK-NEXT: n1 {"value":1,"done":false}
++// CHECK-NEXT: got B
++// CHECK-NEXT: n2 {"value":2,"done":false}
++// CHECK-NEXT: n3 {"value":3,"done":false}
++// CHECK-NEXT: finally
++// CHECK-NEXT: r4 {"value":"R","done":true}
++// CHECK-NEXT: n5 {"done":true}
++// CHECK-NEXT: for-await i1
++// CHECK-NEXT: for-await i2
++// CHECK-NEXT: inner finally
++// CHECK-NEXT: delegate returned inner-done
++// CHECK-NEXT: for-await s1
++// CHECK-NEXT: for-await s2
++// CHECK-NEXT: t1 {"value":1,"done":false}
++// CHECK-NEXT: caught boom
++// CHECK-NEXT: t2 {"value":"recovered","done":false}
++// CHECK-NEXT: t3 {"done":true}
++// CHECK-NEXT: t4 threw after
++// CHECK-NEXT: s1 threw at start
++// CHECK-NEXT: s2 {"done":true}
++// CHECK-NEXT: sr {"value":"early","done":true}
++// CHECK-NEXT: ar {"value":"awaited-return","done":true}
++// CHECK-NEXT: param default
++// CHECK-NEXT: params created
++// CHECK-NEXT: body 2
++// CHECK-NEXT: pg {"value":26,"done":false}
++// CHECK-NEXT: qa {"value":"i1","done":false}
++// CHECK-NEXT: inner finally
++// CHECK-NEXT: qb {"value":"stop","done":true}
++// CHECK-NEXT: qc {"done":true}
++// CHECK-NEXT: d1 {"value":"i1","done":false}
++// CHECK-NEXT: inner finally
++// CHECK-NEXT: d2 {"value":"cut","done":true}
++// CHECK-NEXT: order body,tick1,resolved,tick2,tick3
+diff --git a/utils/testsuite/hermes.py b/utils/testsuite/hermes.py
+index f23a0869..96159e36 100644
+--- a/utils/testsuite/hermes.py
++++ b/utils/testsuite/hermes.py
+@@ -25,7 +25,11 @@ COMPILE_ARGS = [
+     "-Xasync-generators",
+ ]
+ ES6_ARGS = ["-Xes6-proxy"]
+-EXTRA_RUN_ARGS = ["-Xhermes-internal-test-methods", "-Xglobal-lexical-scope"]
++EXTRA_RUN_ARGS = [
++    "-Xhermes-internal-test-methods",
++    "-Xglobal-lexical-scope",
++    "-Xasync-generators",
++]
+ USE_MICROTASK_FLAG = ["-Xmicrotask-queue"]
+ 
+ 
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index ba635a83..41477c12 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -1,11 +1,5 @@
+ {
+   "manual_skip_list": [
+-    {
+-      "paths": [
+-        "test262/test/language/expressions/optional-chaining/iteration-statement-for-await-of.js"
+-      ],
+-      "comment": "for-await-of (async-iteration)"
+-    },
+     {
+       "paths": [
+         "test262/test/intl402/DateTimeFormat/prototype/formatToParts/fractionalSecondDigits.js",
+@@ -106,6 +100,16 @@
+     }
+   ],
+   "skip_list": [
++    {
++      "paths": [
++        "test262/test/language/statements/for-await-of/async-func-decl-dstr-array-elem-init-simple-no-strict.js",
++        "test262/test/language/statements/for-await-of/async-func-decl-dstr-obj-id-init-simple-no-strict.js",
++        "test262/test/language/statements/for-await-of/async-gen-decl-dstr-array-elem-init-simple-no-strict.js",
++        "test262/test/language/statements/for-await-of/async-gen-decl-dstr-array-elem-target-simple-no-strict.js",
++        "test262/test/language/statements/for-await-of/async-gen-decl-dstr-obj-id-init-simple-no-strict.js"
++      ],
++      "comment": "The parser rejects arguments and eval as assignment targets in a sloppy-mode for await."
++    },
+     {
+       "paths": [
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/index/prop-desc.js",
+@@ -123,10 +127,7 @@
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastMatch/this-cross-realm-constructor.js",
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/lastParen/this-cross-realm-constructor.js",
+         "test262/test/annexB/built-ins/RegExp/legacy-accessors/leftContext/this-cross-realm-constructor.js",
+-        "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js",
+-        "test262/test/language/expressions/async-generator/eval-body-proto-realm.js"
++        "test262/test/annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js"
+       ],
+       "comment": "Cross-realm variants of tests that fail for reasons unrelated to realms."
+     },
+@@ -136,94 +137,6 @@
+       ],
+       "comment": "FinalizationRegistry.prototype.cleanupSome is not supported yet."
+     },
+-    {
+-      "paths": [
+-        "test262/test/language/expressions/async-generator/early-errors-expression-binding-identifier-arguments.js",
+-        "test262/test/language/expressions/async-generator/early-errors-expression-binding-identifier-eval.js",
+-        "test262/test/language/statements/for-await-of/async-func-decl-dstr-array-elem-init-simple-no-strict.js",
+-        "test262/test/language/statements/for-await-of/async-func-decl-dstr-obj-id-init-simple-no-strict.js",
+-        "test262/test/language/statements/for-await-of/async-gen-decl-dstr-array-elem-init-simple-no-strict.js",
+-        "test262/test/language/statements/for-await-of/async-gen-decl-dstr-array-elem-target-simple-no-strict.js",
+-        "test262/test/language/statements/for-await-of/async-gen-decl-dstr-obj-id-init-simple-no-strict.js",
+-        "test262/test/language/destructuring/binding/syntax/destructuring-array-parameters-function-arguments-length.js",
+-        "test262/test/language/destructuring/binding/syntax/destructuring-object-parameters-function-arguments-length.js",
+-        "test262/test/language/expressions/object/method-definition/async-gen-meth-dflt-params-trailing-comma.js",
+-        "test262/test/language/expressions/object/method-definition/async-gen-meth-eval-var-scope-syntax-err.js",
+-        "test262/test/language/expressions/object/method-definition/async-gen-meth-params-trailing-comma-multiple.js",
+-        "test262/test/language/expressions/object/method-definition/async-gen-meth-params-trailing-comma-single.js",
+-        "test262/test/language/expressions/async-generator/default-proto.js",
+-        "test262/test/language/expressions/async-generator/dflt-params-trailing-comma.js",
+-        "test262/test/language/expressions/async-generator/eval-var-scope-syntax-err.js",
+-        "test262/test/language/expressions/async-generator/name.js",
+-        "test262/test/language/expressions/async-generator/named-dflt-params-trailing-comma.js",
+-        "test262/test/language/expressions/async-generator/named-eval-var-scope-syntax-err.js",
+-        "test262/test/language/expressions/async-generator/named-params-trailing-comma-multiple.js",
+-        "test262/test/language/expressions/async-generator/named-params-trailing-comma-single.js",
+-        "test262/test/language/expressions/async-generator/params-trailing-comma-multiple.js",
+-        "test262/test/language/expressions/async-generator/params-trailing-comma-single.js",
+-        "test262/test/language/statements/async-generator/dflt-params-trailing-comma.js",
+-        "test262/test/language/statements/async-generator/eval-var-scope-syntax-err.js",
+-        "test262/test/language/statements/async-generator/params-trailing-comma-multiple.js",
+-        "test262/test/language/statements/async-generator/params-trailing-comma-single.js",
+-        "test262/test/language/statements/async-generator/return-undefined-implicit-and-explicit.js",
+-        "test262/test/language/statements/async-generator/yield-star-async-from-sync-iterator-inaccessible.js",
+-        "test262/test/language/expressions/class/async-gen-method/dflt-params-trailing-comma.js",
+-        "test262/test/language/expressions/class/async-gen-method/params-trailing-comma-multiple.js",
+-        "test262/test/language/expressions/class/async-gen-method/params-trailing-comma-single.js",
+-        "test262/test/language/expressions/class/async-gen-method-static/dflt-params-trailing-comma.js",
+-        "test262/test/language/expressions/class/async-gen-method-static/params-trailing-comma-multiple.js",
+-        "test262/test/language/expressions/class/async-gen-method-static/params-trailing-comma-single.js",
+-        "test262/test/language/statements/class/async-gen-method/dflt-params-trailing-comma.js",
+-        "test262/test/language/statements/class/async-gen-method/params-trailing-comma-multiple.js",
+-        "test262/test/language/statements/class/async-gen-method/params-trailing-comma-single.js",
+-        "test262/test/language/statements/class/async-gen-method-static/dflt-params-trailing-comma.js",
+-        "test262/test/language/statements/class/async-gen-method-static/params-trailing-comma-multiple.js",
+-        "test262/test/language/statements/class/async-gen-method-static/params-trailing-comma-single.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/invoked-as-constructor-no-arguments.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/prototype/not-callable.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/name.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/prototype/constructor.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/instance-prototype.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/instance-await-expr-in-param.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/prototype/prototype.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/invoked-as-function-multiple-arguments.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/instance-yield-expr-in-param.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/prototype/Symbol.toStringTag.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/invoked-as-function-single-argument.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/invoked-as-function-no-arguments.js",
+-        "test262/test/built-ins/AsyncGeneratorFunction/instance-construct-throws.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/Symbol.toStringTag.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/constructor.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/iterator-result-prototype.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/length.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/name.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/prop-desc.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/return-promise.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/this-val-not-async-generator.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/next/this-val-not-object.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/iterator-result-prototype.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/length.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/name.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/prop-desc.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/return-promise.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/return-state-completed.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/this-val-not-async-generator.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/return/this-val-not-object.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/length.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/name.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/prop-desc.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/return-rejected-promise.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/this-val-not-async-generator.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/this-val-not-object.js",
+-        "test262/test/built-ins/AsyncGeneratorPrototype/throw/throw-state-completed.js",
+-        "test262/test/language/statements/class/subclass/superclass-async-generator-function.js",
+-        "test262/test/built-ins/AsyncIteratorPrototype/Symbol.asyncIterator/length.js",
+-        "test262/test/built-ins/AsyncIteratorPrototype/Symbol.asyncIterator/return-val.js",
+-        "test262/test/built-ins/AsyncIteratorPrototype/Symbol.asyncIterator/name.js",
+-        "test262/test/built-ins/AsyncIteratorPrototype/Symbol.asyncIterator/prop-desc.js"
+-      ],
+-      "comment": "async generators aren't fully compliant because it's an AST transform"
+-    },
+     {
+       "paths": [
+         "test262/test/language/statements/class/syntax/escaped-static.js",
+@@ -799,6 +712,8 @@
+     "test262/test/language/expressions/function/scope-name-var-open-non-strict.js",
+     "test262/test/language/statements/generators/generator-created-after-decl-inst.js",
+     "test262/test/language/expressions/generators/generator-created-after-decl-inst.js",
++    "test262/test/language/statements/async-generator/generator-created-after-decl-inst.js",
++    "test262/test/language/expressions/async-generator/generator-created-after-decl-inst.js",
+     "mjsunit/accessors-no-prototype.js",
+     "mjsunit/es6/class-computed-property-names-super.js",
+     "mjsunit/es6/classes-maps.js",
+@@ -2358,7 +2273,6 @@
+     "test262/test/built-ins/Date/prototype/setUTCMonth/date-value-read-before-tonumber-when-date-is-invalid.js",
+     "test262/test/built-ins/Date/prototype/setDate/date-value-read-before-tonumber-when-date-is-invalid.js",
+     "test262/test/built-ins/Date/prototype/setUTCDate/date-value-read-before-tonumber-when-date-is-invalid.js",
+-    "test262/test/built-ins/AsyncGeneratorFunction/is-a-constructor.js",
+     "test262/test/built-ins/Date/prototype/setMilliseconds/date-value-read-before-tonumber-when-date-is-invalid.js",
+     "test262/test/built-ins/Date/prototype/setMinutes/date-value-read-before-tonumber-when-date-is-invalid.js",
+     "test262/test/built-ins/Date/prototype/setSeconds/date-value-read-before-tonumber-when-date-is-invalid.js",
+@@ -2659,13 +2573,13 @@
+     "test262/test/staging/sm/Promise/for-of-iterator-uses-getv.js",
+     "test262/test/staging/sm/fields/numeric-fields.js",
+     "test262/test/staging/sm/fields/bug1587574.js",
+-    "test262/test/staging/sm/AsyncGenerators/create-function-parse-before-getprototype.js",
+     "test262/test/staging/sm/String/matchAll.js",
+     "test262/test/staging/sm/String/replaceAll.js",
+     "test262/test/staging/sm/String/string-upper-lower-mapping.js",
+     "test262/test/staging/sm/String/iterator_edge_cases.js",
+     "test262/test/staging/sm/String/replace-math.js",
+     "test262/test/staging/sm/generators/create-function-parse-before-getprototype.js",
++    "test262/test/staging/sm/AsyncGenerators/create-function-parse-before-getprototype.js",
+     "test262/test/staging/sm/generators/runtime.js",
+     "test262/test/staging/sm/generators/regress-366941.js",
+     "test262/test/staging/sm/generators/gen-with-call-obj.js",
+@@ -3904,6 +3818,8 @@
+         "test262/test/built-ins/Function/internals/Construct/derived-this-uninitialized-realm.js",
+         "test262/test/built-ins/Function/internals/Construct/derived-return-val-realm.js",
+         "test262/test/built-ins/GeneratorFunction/proto-from-ctor-realm-prototype.js",
++        "test262/test/built-ins/AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js",
++        "test262/test/language/expressions/async-generator/eval-body-proto-realm.js",
+         "test262/test/built-ins/GeneratorFunction/proto-from-ctor-realm.js",
+         "test262/test/built-ins/Proxy/apply/arguments-realm.js",
+         "test262/test/built-ins/Proxy/construct/arguments-realm.js",
+@@ -3995,6 +3911,10 @@
+         "test262/test/language/statements/function/eval-var-scope-syntax-err.js",
+         "test262/test/language/statements/function/scope-body-lex-distinct.js",
+         "test262/test/language/statements/generators/eval-var-scope-syntax-err.js",
++        "test262/test/language/expressions/async-generator/eval-var-scope-syntax-err.js",
++        "test262/test/language/expressions/async-generator/named-eval-var-scope-syntax-err.js",
++        "test262/test/language/expressions/object/method-definition/async-gen-meth-eval-var-scope-syntax-err.js",
++        "test262/test/language/statements/async-generator/eval-var-scope-syntax-err.js",
+         "test262/test/language/statements/generators/scope-body-lex-distinct.js",
+         "test262/test/language/statements/if/cptn-else-false-abrupt-empty.js",
+         "test262/test/language/statements/if/cptn-else-false-nrml.js",
+-- 
+2.56.0
+

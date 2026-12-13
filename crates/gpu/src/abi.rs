@@ -50,3 +50,8 @@ pub unsafe extern "C" fn sn_gpu_poll(out: *mut c_void, out_len: usize) -> usize 
 pub extern "C" fn sn_gpu_release(id: u32) {
     crate::release(id);
 }
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_gpu_set_window(canvas: u32, window: *mut c_void) {
+    unsafe { crate::set_window(canvas, window) };
+}

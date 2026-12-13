@@ -1,6 +1,3 @@
-import type { Component } from "svelte";
-import type { Attachment } from "svelte/attachments";
-import type { HTMLAttributes } from "svelte/elements";
 import type { NativeObject } from "./object.ts";
 import type { PermissionState } from "./permissions.ts";
 import type { Reader, Writer } from "./wire.ts";
@@ -111,7 +108,11 @@ export type ModuleOptions<Spec> = {
 
 export type ViewSpec = { props: object; events?: object; methods?: object };
 
-export type ViewMethods<Spec extends ViewSpec> = NonNullable<Spec["methods"]>;
+export type ViewMethods<Spec extends ViewSpec> = Spec extends {
+  methods: infer Methods extends object;
+}
+  ? Methods
+  : object;
 
 export type ViewProps<Spec extends ViewSpec> = {
   [Key in keyof Spec["props"]]: Spec["props"][Key] extends infer Value
@@ -127,39 +128,27 @@ export type ViewProps<Spec extends ViewSpec> = {
     : never;
 };
 
-export type ViewAttachment<Spec extends ViewSpec> = ((
-  props: () => ViewProps<Spec>,
-  ref?: ViewMethods<Spec>,
-) => Attachment<HTMLElement>) & {
-  ref: () => ViewMethods<Spec>;
-  readonly supported: boolean;
+export type MountedView<Spec extends ViewSpec> = {
+  methods: ViewMethods<Spec>;
+  update: (props: ViewProps<Spec>) => void;
+  close: () => void;
 };
 
 export type NativeView<Spec extends ViewSpec> = {
-  attach: ViewAttachment<Spec>;
-  Component: Component<
-    ViewProps<Spec> &
-      Omit<HTMLAttributes<HTMLDivElement>, keyof ViewProps<Spec>>,
-    ViewMethods<Spec>,
-    {
-      [Key in keyof Spec["props"]]-?: NonNullable<
-        Spec["props"][Key]
-      > extends Bindable<unknown, string>
-        ? Key & string
-        : never;
-    }[keyof Spec["props"]]
-  >;
+  readonly supported: boolean;
+  mount: (
+    element: HTMLElement,
+    props: ViewProps<Spec>,
+  ) => MountedView<Spec> | null;
 };
 
 export type ViewOptions<Spec extends ViewSpec> = {
   web: () => Promise<{
-    default: Component<ViewProps<Spec>, ViewMethods<Spec>>;
+    default: (
+      element: HTMLElement,
+      props: ViewProps<Spec>,
+    ) => MountedView<Spec>;
   }>;
-};
-
-export type ViewComponentModule<Spec extends ViewSpec> = {
-  default: NativeView<Spec>["Component"];
-  connect$: (attach: ViewAttachment<Spec>) => void;
 };
 
 export type WireType =

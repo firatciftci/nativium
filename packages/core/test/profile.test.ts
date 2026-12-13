@@ -1,8 +1,8 @@
+import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { profile } from "#profile";
 import { nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 const apps: Array<Headless> = [];

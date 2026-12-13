@@ -6,6 +6,7 @@ import {
   canvasTexture,
   destroyTexture,
   isDevice,
+  presentTexture,
   readTexture,
   textureInfo,
   validateCanvasTexture,
@@ -17,6 +18,7 @@ export type CanvasTarget = {
   width: () => number;
   height: () => number;
   publish: (pixels: Uint8ClampedArray, width: number, height: number) => void;
+  presented: (isDirect: boolean) => void;
   changed: () => void;
 };
 
@@ -25,6 +27,7 @@ type State = {
   configuration: Dict | null;
   texture: GPUTexture | null;
   isDirty: boolean;
+  front: ReturnType<typeof textureInfo> | null;
 };
 
 const states = new WeakMap<object, State>();
@@ -155,6 +158,7 @@ export function createCanvasContext(target: CanvasTarget): GPUCanvasContext {
     configuration: null,
     texture: null,
     isDirty: false,
+    front: null,
   });
   return context;
 }
@@ -195,29 +199,54 @@ function readPixels(
   return pixels;
 }
 
-export function presentCanvas(context: GPUCanvasContext): void {
+function publish(
+  state: State,
+  info: ReturnType<typeof textureInfo>,
+  isOpaque: boolean,
+): void {
+  const pixels = readPixels(info);
+  if (pixels == null) {
+    return;
+  }
+
+  for (let at = 0; at < pixels.length; at += 4) {
+    const alpha = pixels[at + 3] ?? 0;
+    if (isOpaque) pixels[at + 3] = 255;
+    else if (alpha !== 0 && alpha !== 255)
+      for (let channel = at; channel < at + 3; channel++)
+        pixels[channel] = Math.min(
+          255,
+          Math.round(((pixels[channel] ?? 0) * 255) / alpha),
+        );
+  }
+  state.target.publish(pixels, info.width, info.height);
+}
+
+export function presentCanvas(context: GPUCanvasContext, canvas = 0): void {
   const state = stateOf(context);
   const texture = state.texture;
   const configuration = state.configuration;
   if (texture == null || configuration == null || !state.isDirty) return;
   state.isDirty = false;
   const info = textureInfo(texture);
-  const pixels = readPixels(info);
-  if (pixels != null) {
-    const isOpaque = configuration.alphaMode !== "premultiplied";
-    for (let at = 0; at < pixels.length; at += 4) {
-      const alpha = pixels[at + 3] ?? 0;
-      if (isOpaque) pixels[at + 3] = 255;
-      else if (alpha !== 0 && alpha !== 255)
-        for (let channel = at; channel < at + 3; channel++)
-          pixels[channel] = Math.min(
-            255,
-            Math.round(((pixels[channel] ?? 0) * 255) / alpha),
-          );
-    }
-    state.target.publish(pixels, info.width, info.height);
-  }
+  const isOpaque = configuration.alphaMode !== "premultiplied";
+  const front = canvas === 0 ? 0 : presentTexture(info, canvas, isOpaque);
+  state.front = front === 0 ? null : { ...info, id: front };
+  if (canvas !== 0) state.target.presented(front !== 0);
+  if (front === 0) publish(state, info, isOpaque);
   drop(state);
+}
+
+export function publishCanvas(context: GPUCanvasContext): void {
+  const state = stateOf(context);
+  if (state.isDirty) {
+    presentCanvas(context);
+    return;
+  }
+  const { front, configuration } = state;
+  if (front == null || configuration == null) return;
+  state.front = null;
+  publish(state, front, configuration.alphaMode !== "premultiplied");
 }
 
 export function resizeCanvas(context: GPUCanvasContext): void {

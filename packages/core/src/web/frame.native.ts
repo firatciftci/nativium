@@ -1,5 +1,5 @@
 import type { Event } from "#native/types";
-import { defineView } from "#native/view.svelte";
+import { defineView } from "#native/view";
 
 export interface FrameMessage {
   data: string;

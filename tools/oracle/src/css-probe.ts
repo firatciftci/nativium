@@ -1,4 +1,4 @@
-import { binding } from "@sveltenative/core/internal/binding";
+import { binding } from "@nativium/core/internal/binding";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";

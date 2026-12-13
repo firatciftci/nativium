@@ -1,4 +1,4 @@
-import { installWindow } from "@sveltenative/core/headless";
+import { installWindow } from "@nativium/core/headless";
 import { Buffer } from "node:buffer";
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";

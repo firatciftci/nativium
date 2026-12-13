@@ -2,92 +2,92 @@
 title: Command line interface
 ---
 
-Run the `sveltenative` command from your app's directory. `sveltenative dev` starts the Vite dev server and connects the devices you ask for. The other commands talk to that server, so they work while it's running:
+Run the `nativium` command from your app's directory. `nativium dev` starts the Vite dev server and connects the devices you ask for. The other commands talk to that server, so they work while it's running:
 
 ```sh
-pnpm sveltenative dev ios
+pnpm nativium dev ios
 ```
 
 <!-- generated: cli -->
 
-## sveltenative dev
+## nativium dev
 
 Starts the Vite dev server for the app in the current directory and connects a device on each platform you name (`ios`, `android`, `web`, or `headless`). For `ios` and `android`, it launches the dev app on the running simulator or emulator.
 
 ```sh
-sveltenative dev [platforms...]
+nativium dev [platforms...]
 ```
 
 Options:
 
 - `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
-- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
+- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
-## sveltenative devices
+## nativium devices
 
 Lists the devices connected to the running dev server.
 
 ```sh
-sveltenative devices
+nativium devices
 ```
 
 Options:
 
-- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
+- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
-## sveltenative drive
+## nativium drive
 
 Runs one driver operation on a connected device and prints the result.
 
 ```sh
-sveltenative drive <op> [args...]
+nativium drive <op> [args...]
 ```
 
 Options:
 
 - `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
 - `--out <file>`: Writes the screenshot to this file, which defaults to `screenshot.png`.
-- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
+- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
-## sveltenative build
+## nativium build
 
 Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.
 
 ```sh
-sveltenative build <ios|android>
+nativium build <ios|android>
 ```
 
 Options:
 
 - `--simulator`: Builds for the iOS simulator instead of a device.
 - `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.
-- `--driver`: Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-sveltenativeServer <url>` on iOS or `--es sveltenativeServer <url>` on Android.
+- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
 
-## sveltenative create
+## nativium create
 
-Creates a new app in the directory, which must be empty or missing. `pnpm create sveltenative` runs the same command.
+Creates a new app in the directory, which must be empty or missing. `pnpm create nativium` runs the same command.
 
 ```sh
-sveltenative create <directory>
+nativium create <directory>
 ```
 
 Options:
 
-- `--kit`: Creates a SvelteKit app instead of a plain Svelte app.
+- `--template <svelte|sveltekit|preact>`: Picks the framework of the app (default: `svelte`).
 - `--tailwind`: Adds Tailwind CSS.
-- `--ui`: Adds `@sveltenative/ui`, which draws Bits UI components with native controls.
+- `--ui`: Adds `@nativium/ui`, which draws Bits UI components with native controls.
 
-## sveltenative verify
+## nativium verify
 
 Checks every connected device in light mode, dark mode, and at the largest text size, and exits with an error if it finds problems.
 
 ```sh
-sveltenative verify
+nativium verify
 ```
 
 Options:
 
 - `--on <device>`: Picks one device by its simulator name or UDID, or by its emulator AVD name or `adb` serial. `dev` launches the dev app on that device, while `drive` and `verify` run against it. Repeat it in `dev` to pick one device per platform, or in `verify` to check several. `drive` and `verify` also accept a platform (`ios`, `android`, `web`, or `headless`) in place of a device.
-- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.
+- `--port <port>`: Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.
 
 <!-- end generated -->

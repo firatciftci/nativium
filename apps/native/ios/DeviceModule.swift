@@ -1,5 +1,5 @@
 import Foundation
-import SvelteNative
+import Nativium
 import UIKit
 
 final class DeviceModule: DeviceSpec {

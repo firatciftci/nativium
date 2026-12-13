@@ -1,0 +1,73 @@
+import type { Plugin } from "vite";
+import { build } from "vite";
+import { modulePath } from "./modules.ts";
+import { parseSpec } from "./native/spec.ts";
+
+export const TARGET = "es2024";
+
+const RELAY = modulePath("web/relay");
+
+export function cached<T>(load: () => Promise<T>): () => Promise<T> {
+  let value: Promise<T> | null = null;
+  return async () => {
+    value ??= load();
+    try {
+      return await value;
+    } catch (error) {
+      value = null;
+      throw error;
+    }
+  };
+}
+
+export async function buildScript(
+  input: string,
+  release: Array<Plugin> | null = null,
+): Promise<{ code: string; map: string | null }> {
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "nativium:worker-specs",
+        enforce: "pre",
+        transform(code, id) {
+          const file = id.split("?", 1)[0] ?? id;
+          if (!file.endsWith(".native.ts")) return null;
+          const spec = parseSpec(file, code);
+          return spec == null
+            ? null
+            : {
+                code: `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+                map: null,
+              };
+        },
+      },
+      ...(release ?? []),
+    ],
+    build: {
+      write: false,
+      target: TARGET,
+      minify: release != null,
+      sourcemap: release != null,
+      rolldownOptions: {
+        input,
+        output: {
+          format: "iife",
+          strict: true,
+          codeSplitting: false,
+          keepNames: true,
+        },
+      },
+    },
+  });
+  const result = Array.isArray(output) ? output[0] : output;
+  const chunk = result != null && "output" in result ? result.output[0] : null;
+  if (chunk == null) throw new Error(`${input} did not build`);
+  return { code: chunk.code, map: chunk.map?.toString() ?? null };
+}
+
+export const workerRuntime = cached(async () => {
+  const runtime = await buildScript(modulePath("web/worker-runtime"));
+  return runtime.code;
+});

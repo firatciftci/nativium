@@ -1,8 +1,8 @@
-import type { DeviceSystem } from "@sveltenative/core/internal/headless";
-import { installWindow, render } from "@sveltenative/core/headless";
-import { internals, nodeIdOf } from "@sveltenative/core/internal/headless";
-import { didHostKey, hostInput } from "@sveltenative/core/internal/renderer";
-import manifest from "@sveltenative/core/package.json" with { type: "json" };
+import type { DeviceSystem } from "@nativium/core/internal/headless";
+import { internals, nodeIdOf } from "@nativium/core/internal/headless";
+import { didHostKey, hostInput } from "@nativium/core/internal/renderer";
+import manifest from "@nativium/core/package.json" with { type: "json" };
+import { installWindow, render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it } from "vitest";
 import type { PlatformTools } from "#platform-probes";
@@ -224,7 +224,7 @@ const SYSTEM_FONT_SIZED: Record<"android" | "ios", Array<string>> = {
   ios: ["width"],
 };
 
-const TOKEN = ` SvelteNative/${manifest.version}`;
+const TOKEN = ` Nativium/${manifest.version}`;
 
 function withoutToken(value: unknown): unknown {
   if (typeof value === "string")
@@ -331,7 +331,7 @@ for (const profile of ["android", "ios"] as const) {
         }
       },
     );
-    it("ends the user agent with a SvelteNative token", async () => {
+    it("ends the user agent with a Nativium token", async () => {
       app.profile = profile;
       internals(app).web.system[profile] = systemOf(profile, capture);
       installWindow();

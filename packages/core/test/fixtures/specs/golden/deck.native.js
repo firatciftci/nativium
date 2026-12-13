@@ -1,6 +1,6 @@
 import { Session as ext$Session } from "./kitchen.native.ts";
-import type { Int } from "@sveltenative/core/native";
-import { defineModule } from "@sveltenative/core/native";
+import type { Int } from "@nativium/core/native";
+import { defineModule } from "@nativium/core/native";
 import type { Session } from "./kitchen.native.ts";
 
 export interface Shelf {

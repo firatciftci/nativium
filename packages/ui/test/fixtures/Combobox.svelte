@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Combobox } from "@sveltenative/ui/internal/bits";
+  import { Combobox } from "@nativium/ui/internal/bits";
 
   const fruits = ["Apple", "Apricot", "Banana", "Blueberry", "Cherry"];
   let value = $state("");

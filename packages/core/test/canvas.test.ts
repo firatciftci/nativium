@@ -1,8 +1,8 @@
+import { render } from "@nativium/svelte/headless";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { structuredClone } from "#web/clone";
-import { render } from "@sveltenative/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 import Offscreen from "./fixtures/workers/offscreen.ts?worker";
 

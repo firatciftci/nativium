@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -6,7 +7,7 @@ import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { internals } from "#headless-internals";
 import { nativeHost } from "#renderer";
 import { structuredClone } from "#web/clone";
@@ -14,7 +15,6 @@ import { DOMException } from "#web/events";
 import { createFetch } from "#web/fetch";
 import { Blob } from "#web/form-data";
 import { XMLHttpRequest } from "#web/xhr";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { errorProbes } from "./fixtures/error-probes.ts";
 import Echo from "./fixtures/workers/echo.ts?worker";
@@ -201,6 +201,9 @@ describe("workers", () => {
       name: "named",
       href: expect.stringMatching(/^file:.*lab-\w+\.js$/) as string,
       isScope: true,
+      isScopePrototype: true,
+      isEventTarget: true,
+      tag: "[object DedicatedWorkerGlobalScope]",
       hasDocument: false,
       hasStorage: false,
       language: "en-US",

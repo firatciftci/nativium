@@ -1,9 +1,9 @@
+use nativium_core::compositor::Track;
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::BODY;
+use nativium_core::{Core, op};
 use serde_json::{Value, json};
-use sveltenative_core::compositor::Track;
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
 
 fn core_with(css: &str) -> (Core, u32) {
     let strings: Vec<String> = ["div", "class", "a", css].map(str::to_owned).to_vec();

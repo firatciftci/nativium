@@ -1,11 +1,11 @@
 {
-  "name": "@sveltenative/cli",
+  "name": "nativium",
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
     "directory": "packages/cli"
   },
   "engines": {
@@ -20,18 +20,19 @@
     "./internal/stamp": "./src/stamp.ts"
   },
   "bin": {
-    "sveltenative": "./src/cli.ts"
+    "nativium": "./src/cli.ts"
   },
   "imports": {
     "#*": "./src/*.ts"
   },
   "dependencies": {
     "@jridgewell/remapping": "2.3.5",
-    "@sveltenative/android": "workspace:*",
-    "@sveltenative/core": "workspace:*",
-    "@sveltenative/ios": "workspace:*",
+    "@nativium/android": "workspace:*",
+    "@nativium/core": "workspace:*",
+    "@nativium/ios": "workspace:*",
+    "@nativium/vite": "workspace:*",
     "ajv": "8.20.0",
-    "create-sveltenative": "workspace:*",
+    "create-nativium": "workspace:*",
     "cross-spawn": "8.0.0",
     "hermes-compiler": "260318099.0.9",
     "playwright-core": "^1.65.2"
@@ -40,6 +41,7 @@
     "vite": "^8.4.1"
   },
   "devDependencies": {
+    "@nativium/svelte": "workspace:*",
     "vite": "^8.4.1"
   },
   "files": [

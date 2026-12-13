@@ -1,8 +1,8 @@
-use sveltenative_core::layout::Frame;
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
+use nativium_core::layout::Frame;
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::BODY;
+use nativium_core::{Core, op};
 
 struct Builder {
     words: Vec<u32>,
@@ -74,7 +74,7 @@ impl Builder {
         core
     }
 
-    fn core_with(&self, measurer: Box<dyn sveltenative_core::text::TextMeasurer>) -> Core {
+    fn core_with(&self, measurer: Box<dyn nativium_core::text::TextMeasurer>) -> Core {
         let mut core = Core::new(measurer);
         core.set_env(Env {
             width: 400.0,
@@ -85,8 +85,8 @@ impl Builder {
         core
     }
 
-    fn ffi(&self) -> *mut sveltenative_core::ffi::SnCore {
-        use sveltenative_core::ffi::{
+    fn ffi(&self) -> *mut nativium_core::ffi::SnCore {
+        use nativium_core::ffi::{
             SnFont, SnMeasured, SnStr, sn_core_apply, sn_core_changes, sn_core_new,
         };
         extern "C" fn measure(
@@ -442,10 +442,10 @@ fn assignments(core: &Core, hosts: &[(u32, u32)], batch: &mut Builder) {
             }
             for child in tree.dom_children(host) {
                 let wanted = match &tree.node(child).kind {
-                    sveltenative_core::tree::Kind::Element(element) => {
+                    nativium_core::tree::Kind::Element(element) => {
                         element.attr("slot").unwrap_or("")
                     }
-                    sveltenative_core::tree::Kind::Text(_) => "",
+                    nativium_core::tree::Kind::Text(_) => "",
                     _ => continue,
                 };
                 if wanted == name {
@@ -511,7 +511,7 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
     let mut batches = vec![(setup.words.clone(), setup.strings.clone(), None)];
     incremental.apply(&setup.words, &setup.strings).unwrap();
     let mut next = setup.next;
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     let mut patched = 0;
     let mut width = 400.0;
     let mut hosts: Vec<(u32, u32)> = Vec::new();
@@ -589,7 +589,7 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
                         .filter(|&child| {
                             matches!(
                                 incremental.tree().node(child).kind,
-                                sveltenative_core::tree::Kind::Text(_)
+                                nativium_core::tree::Kind::Text(_)
                             )
                         })
                         .collect();
@@ -671,19 +671,19 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
             ..Env::default()
         });
         full.update();
-        let normalize = |nodes: &[sveltenative_core::layout::RenderNode]| {
+        let normalize = |nodes: &[nativium_core::layout::RenderNode]| {
             nodes
                 .iter()
                 .map(|node| {
                     let pseudo = |id: u32| {
-                        if sveltenative_core::tree::is_pseudo(id) {
-                            sveltenative_core::tree::PSEUDO
+                        if nativium_core::tree::is_pseudo(id) {
+                            nativium_core::tree::PSEUDO
                         } else {
                             id
                         }
                     };
                     let mut node = node.clone();
-                    node.id = pseudo(node.id.min(sveltenative_core::layout::SYNTHETIC));
+                    node.id = pseudo(node.id.min(nativium_core::layout::SYNTHETIC));
                     node.node = pseudo(node.node);
                     node.style_of = pseudo(node.style_of);
                     node.parent = node.parent.map(pseudo);
@@ -706,7 +706,7 @@ fn incremental_round_trip(seed: u32, extra: &str, shadow: bool) -> u32 {
                 "round {round}, node {id}"
             );
         }
-        let mut fresh = sveltenative_core::ffi::Frames::default();
+        let mut fresh = nativium_core::ffi::Frames::default();
         fresh.collect(&mut incremental);
         assert_eq!(frames.known(), fresh.known(), "round {round} host views");
         let geometry = |core: &mut Core| {
@@ -853,7 +853,7 @@ fn bidi_runs_reorder_visually() {
         .map(|fragment| {
             matches!(
                 fragment.paint,
-                sveltenative_core::layout::Paint::Text { rtl: true, .. }
+                nativium_core::layout::Paint::Text { rtl: true, .. }
             )
         })
         .collect();
@@ -1098,8 +1098,8 @@ fn hidden_svg_draws_as_an_image_at_the_requested_size() {
     assert_eq!(core.drawing_key(svg), 0);
     let list = core.svg_image(svg, [48.0, 48.0]).expect("an svg");
     let [
-        sveltenative_core::vector::Command::Stroke { shape, .. },
-        sveltenative_core::vector::Command::Shape { .. },
+        nativium_core::vector::Command::Stroke { shape, .. },
+        nativium_core::vector::Command::Shape { .. },
     ] = list.commands.as_slice()
     else {
         panic!("one stroke: {:?}", list.commands);
@@ -1122,10 +1122,10 @@ fn svg_clip_paths_and_geometry_apply_from_css() {
     let list = core.drawing(svg).expect("drawing").clone();
     assert!(matches!(
         list.commands[0],
-        sveltenative_core::vector::Command::Push { clips: (_, 1), .. }
+        nativium_core::vector::Command::Push { clips: (_, 1), .. }
     ));
     let bounds = list.commands.iter().find_map(|command| match command {
-        sveltenative_core::vector::Command::Fill { node, shape, .. } if *node == dot => {
+        nativium_core::vector::Command::Fill { node, shape, .. } if *node == dot => {
             list.bounds(shape)
         }
         _ => None,
@@ -1177,7 +1177,7 @@ fn svg_filters_from_attributes_and_css_draw_as_bitmaps() {
         .commands
         .iter()
         .filter_map(|command| match command {
-            sveltenative_core::vector::Command::Image { rect, .. } => Some(*rect),
+            nativium_core::vector::Command::Image { rect, .. } => Some(*rect),
             _ => None,
         })
         .collect();
@@ -1222,12 +1222,12 @@ fn svg_text_and_images_inside_filters_draw_into_the_bitmap() {
             .collect::<Vec<_>>(),
         ["https://example.test/red.png"]
     );
-    let pixel = |core: &mut sveltenative_core::Core, x: f32, y: f32| {
+    let pixel = |core: &mut nativium_core::Core, x: f32, y: f32| {
         let list = core.drawing(svg).expect("drawing").clone();
         list.commands
             .iter()
             .find_map(|command| match command {
-                sveltenative_core::vector::Command::Image { rect, bitmap, .. } => {
+                nativium_core::vector::Command::Image { rect, bitmap, .. } => {
                     let bitmap = &list.bitmaps[*bitmap];
                     let column = ((x - rect[0]) * bitmap.width as f32 / rect[2]) as usize;
                     let row = ((y - rect[1]) * bitmap.height as f32 / rect[3]) as usize;
@@ -1274,7 +1274,7 @@ fn svg_text_collapses_spaces_and_follows_rotate_and_text_paths() {
         .commands
         .iter()
         .filter_map(|command| match command {
-            sveltenative_core::vector::Command::Text {
+            nativium_core::vector::Command::Text {
                 node,
                 run,
                 transform,
@@ -1540,7 +1540,7 @@ fn font_display_gates_web_fonts_by_period() {
     for index in 0..3 {
         core.set_font_status(index, 1);
     }
-    let used = |core: &mut sveltenative_core::Core, id: u32| {
+    let used = |core: &mut nativium_core::Core, id: u32| {
         let style = core.computed(id).expect("styled");
         (style.font_family.to_string(), style.font_blocked)
     };
@@ -1576,7 +1576,7 @@ fn font_axes_reach_the_host_settings() {
     let span = b.element(p, "span", &[]);
     let mut core = b.core();
     core.tick(0.0);
-    let settings = |core: &mut sveltenative_core::Core, id: u32| {
+    let settings = |core: &mut nativium_core::Core, id: u32| {
         core.computed(id).expect("styled").font_settings.to_string()
     };
     assert_eq!(
@@ -2108,7 +2108,7 @@ fn reference_paint_applies_node_opacity_and_transform() {
         &[("width", "20"), ("height", "20"), ("fill", "red")],
     );
     let mut core = b.core();
-    let pixmap = sveltenative_core::reference::paint(&mut core, group, [8.0, 8.0, 40.0, 20.0], 2.0)
+    let pixmap = nativium_core::reference::paint(&mut core, group, [8.0, 8.0, 40.0, 20.0], 2.0)
         .expect("painted")
         .pixmap;
     assert_eq!((pixmap.width(), pixmap.height()), (80, 40));
@@ -2123,7 +2123,7 @@ fn reference_paint_applies_node_opacity_and_transform() {
 
 #[test]
 fn foreign_objects_interleave_with_shapes_in_document_order() {
-    use sveltenative_core::{Member, Role};
+    use nativium_core::{Member, Role};
     let mut b = Builder::new();
     let svg = b.element(
         BODY,
@@ -2259,7 +2259,7 @@ fn foreign_objects_interleave_with_shapes_in_document_order() {
     assert_eq!(core.member(inner), None);
 
     let origin = core.absolute_frame(svg).expect("svg");
-    let at = |core: &mut sveltenative_core::Core, x: f32, y: f32| {
+    let at = |core: &mut nativium_core::Core, x: f32, y: f32| {
         core.hit_test(origin.x + x * 2.0, origin.y + y * 2.0)
     };
     assert_eq!(at(&mut core, 5.0, 5.0), Some(under));
@@ -2400,13 +2400,9 @@ fn css_clip_paths_clip_html_hits() {
     assert_eq!(core.hit_test(origin.x + 25.0, origin.y + 25.0), Some(child));
     assert_ne!(core.hit_test(origin.x + 2.0, origin.y + 2.0), Some(child));
     assert_ne!(core.hit_test(origin.x + 2.0, origin.y + 2.0), Some(round));
-    let painted = sveltenative_core::reference::paint(
-        &mut core,
-        round,
-        [origin.x, origin.y, 50.0, 50.0],
-        1.0,
-    )
-    .expect("painted");
+    let painted =
+        nativium_core::reference::paint(&mut core, round, [origin.x, origin.y, 50.0, 50.0], 1.0)
+            .expect("painted");
     let alpha = |x: u32, y: u32| painted.pixmap.pixel(x, y).expect("pixel").alpha();
     assert_eq!(alpha(25, 25), 255);
     assert_eq!(alpha(2, 2), 0);
@@ -2453,7 +2449,7 @@ fn css_masks_cover_html_elements() {
         core.css_value(pair, "mask-composite").as_deref(),
         Some("exclude, exclude")
     );
-    let alpha = |core: &sveltenative_core::Core, id, x: f32, y: f32| {
+    let alpha = |core: &nativium_core::Core, id, x: f32, y: f32| {
         let mask = core.svg_mask(id).expect("mask");
         let column = ((x - mask.rect[0]) / mask.rect[2] * mask.width as f32) as usize;
         let row = ((y - mask.rect[1]) / mask.rect[3] * mask.height as f32) as usize;
@@ -2506,7 +2502,7 @@ fn gradient_masks_that_vary_along_one_axis_stay_one_pixel_strips() {
 
 #[test]
 fn masked_groups_carry_their_mask_coverage() {
-    use sveltenative_core::{Member, Role};
+    use nativium_core::{Member, Role};
     let mut b = Builder::new();
     let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
     let defs = b.element(svg, "defs", &[]);
@@ -2591,7 +2587,7 @@ fn masked_groups_carry_their_mask_coverage() {
 
 #[test]
 fn clipped_groups_clip_their_foreign_objects_for_hits() {
-    use sveltenative_core::{Member, Role};
+    use nativium_core::{Member, Role};
     let mut b = Builder::new();
     let svg = b.element(BODY, "svg", &[("width", "200"), ("height", "100")]);
     let defs = b.element(svg, "defs", &[]);
@@ -2655,27 +2651,27 @@ fn clipped_groups_clip_their_foreign_objects_for_hits() {
 
 struct WidthOnly;
 
-impl sveltenative_core::text::TextMeasurer for WidthOnly {
+impl nativium_core::text::TextMeasurer for WidthOnly {
     fn measure(
         &self,
         text: &str,
-        style: &sveltenative_core::style::ComputedStyle,
-    ) -> sveltenative_core::text::Measured {
+        style: &nativium_core::style::ComputedStyle,
+    ) -> nativium_core::text::Measured {
         let size = style.font_size;
         if !text.is_empty() {
-            return sveltenative_core::text::Measured {
+            return nativium_core::text::Measured {
                 width: text.chars().count() as f32 * size,
-                ..sveltenative_core::text::Measured::default()
+                ..nativium_core::text::Measured::default()
             };
         }
-        sveltenative_core::text::Measured {
+        nativium_core::text::Measured {
             ascent: size * 0.8,
             descent: size * 0.2,
             line_height: size,
             x_height: size * 0.8,
             avg_char_width: size,
             max_char_width: size,
-            ..sveltenative_core::text::Measured::default()
+            ..nativium_core::text::Measured::default()
         }
     }
 }
@@ -2738,9 +2734,9 @@ fn svg_filters_cover_foreign_objects_and_html_elements() {
         core.css_value(box_, "filter").as_deref(),
         Some("url(\"#shifted\")")
     );
-    let paint = |core: &mut sveltenative_core::Core, id, width: f32, height: f32| {
+    let paint = |core: &mut nativium_core::Core, id, width: f32, height: f32| {
         let origin = core.absolute_frame(id).expect("frame");
-        sveltenative_core::reference::paint(core, id, [origin.x, origin.y, width, height], 1.0)
+        nativium_core::reference::paint(core, id, [origin.x, origin.y, width, height], 1.0)
             .expect("painted")
     };
     let painted = paint(&mut core, svg, 100.0, 60.0);
@@ -2755,14 +2751,14 @@ fn svg_filters_cover_foreign_objects_and_html_elements() {
     assert_eq!(alpha(25, 10), 255);
     let host = b.ffi();
     for id in [group, box_] {
-        let paint = unsafe { sveltenative_core::ffi::sn_core_paint(host, id) };
+        let paint = unsafe { nativium_core::ffi::sn_core_paint(host, id) };
         let filters = unsafe { std::slice::from_raw_parts(paint.filters, paint.filter_count) };
         assert_eq!(
             filters.iter().map(|filter| filter.kind).collect::<Vec<_>>(),
-            [sveltenative_core::ffi::SN_FILTER_SVG]
+            [nativium_core::ffi::SN_FILTER_SVG]
         );
     }
-    unsafe { sveltenative_core::ffi::sn_core_free(host) };
+    unsafe { nativium_core::ffi::sn_core_free(host) };
 }
 
 #[test]
@@ -2780,11 +2776,11 @@ fn svg_references_follow_the_first_id_in_the_document() {
     let gradient = b.element(earlier, "linearGradient", &[("id", "paint")]);
     b.element(gradient, "stop", &[("stop-color", "rgb(255 0 0)")]);
     let mut core = b.core();
-    let color = |core: &mut sveltenative_core::Core| {
+    let color = |core: &mut nativium_core::Core| {
         core.update();
         let origin = core.absolute_frame(svg).expect("frame");
         let painted =
-            sveltenative_core::reference::paint(core, svg, [origin.x, origin.y, 20.0, 20.0], 1.0)
+            nativium_core::reference::paint(core, svg, [origin.x, origin.y, 20.0, 20.0], 1.0)
                 .expect("painted");
         let pixel = painted.pixmap.pixel(10, 10).expect("pixel");
         (pixel.red(), pixel.green())
@@ -3074,7 +3070,7 @@ fn font_feature_values_resolve_for_each_family() {
 
 #[test]
 fn font_palettes_resolve_against_cpal() {
-    use sveltenative_core::palette::colors;
+    use nativium_core::palette::colors;
     let mut b = Builder::new();
     b.sheet(
         "@font-palette-values --two { font-family: P; base-palette: 2; }
@@ -3145,7 +3141,7 @@ fn font_palettes_resolve_against_cpal() {
 
 #[test]
 fn small_caps_synthesis_follows_blink() {
-    use sveltenative_core::variant::{SMCP, synthesize};
+    use nativium_core::variant::{SMCP, synthesize};
     let parts = |text, caps, allowed, support| synthesize(text, caps, allowed, support);
     assert_eq!(
         parts("aB c", 1, true, 0),
@@ -3168,12 +3164,12 @@ fn small_caps_synthesis_follows_blink() {
 
 struct HaltFont;
 
-impl sveltenative_core::text::TextMeasurer for HaltFont {
+impl nativium_core::text::TextMeasurer for HaltFont {
     fn measure(
         &self,
         text: &str,
-        style: &sveltenative_core::style::ComputedStyle,
-    ) -> sveltenative_core::text::Measured {
+        style: &nativium_core::style::ComputedStyle,
+    ) -> nativium_core::text::Measured {
         let size = style.font_size;
         let features: Vec<&str> = style.font_settings.split(',').collect();
         let halt = features.contains(&"halt=1");
@@ -3210,7 +3206,7 @@ impl sveltenative_core::text::TextMeasurer for HaltFont {
                             && matches!(kind(chars[index - 1]), 'o' | 'c' | 'm'));
             width += if kerned { full - size / 2.0 } else { full };
         }
-        sveltenative_core::text::Measured {
+        nativium_core::text::Measured {
             width,
             ascent: size * 0.88,
             descent: size * 0.12,

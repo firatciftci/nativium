@@ -63,9 +63,9 @@ function cargoSummary(output: string): string {
   return `${passed} passed, ${failed} failed, ${ignored} ignored`;
 }
 
-const scratch = mkdtempSync(path.join(os.tmpdir(), "sveltenative-generated-"));
-const generated = path.join(scratch, "sveltenative.h");
-const generatedCrypto = path.join(scratch, "sveltenative_crypto.h");
+const scratch = mkdtempSync(path.join(os.tmpdir(), "nativium-generated-"));
+const generated = path.join(scratch, "nativium.h");
+const generatedCrypto = path.join(scratch, "nativium_crypto.h");
 const schema = path.join(scratch, "schema.json");
 const started = performance.now();
 const results = await Promise.all([
@@ -77,7 +77,7 @@ const results = await Promise.all([
         "--config",
         "crates/core/cbindgen.toml",
         "--crate",
-        "sveltenative-core",
+        "nativium-core",
         "--output",
         generated,
         "crates/core",
@@ -90,7 +90,7 @@ const results = await Promise.all([
         "diff",
         "--no-index",
         "--exit-code",
-        "crates/core/include/sveltenative.h",
+        "crates/core/include/nativium.h",
         generated,
       ],
     },
@@ -101,7 +101,7 @@ const results = await Promise.all([
         "--config",
         "crates/crypto/cbindgen.toml",
         "--crate",
-        "sveltenative-crypto",
+        "nativium-crypto",
         "--output",
         generatedCrypto,
         "crates/crypto",
@@ -114,7 +114,7 @@ const results = await Promise.all([
         "diff",
         "--no-index",
         "--exit-code",
-        "crates/core/include/sveltenative_crypto.h",
+        "crates/core/include/nativium_crypto.h",
         generatedCrypto,
       ],
     },
@@ -128,7 +128,7 @@ const results = await Promise.all([
         "diff",
         "--no-index",
         "--exit-code",
-        "packages/core/schema.json",
+        "packages/vite/schema.json",
         schema,
       ],
     },
@@ -141,9 +141,9 @@ const results = await Promise.all([
   didPassInOrder([
     { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
     ...[
-      "hosts/ios/Sources/SvelteNative/Specs",
-      "hosts/ios/Sources/SvelteNativeGeolocation/Specs",
-      "hosts/android/src/main/kotlin/dev/sveltenative/specs",
+      "hosts/ios/Sources/Nativium/Specs",
+      "hosts/ios/Sources/NativiumGeolocation/Specs",
+      "hosts/android/src/main/kotlin/dev/nativium/specs",
     ].map((folder) => ({
       name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,
       command: "git",

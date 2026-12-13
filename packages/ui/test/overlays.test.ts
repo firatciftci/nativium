@@ -1,13 +1,13 @@
 import "./setup.ts";
-import type { HeadlessAXNode } from "@sveltenative/core/headless";
-import { render, walk } from "@sveltenative/core/headless";
+import type { HeadlessAXNode } from "@nativium/core/headless";
 import {
   internals,
   nodeIdOf,
   pointer,
   stats,
-} from "@sveltenative/core/internal/headless";
-import { nativeViews } from "@sveltenative/core/internal/native";
+} from "@nativium/core/internal/headless";
+import { nativeViews } from "@nativium/core/internal/native";
+import { render, walk } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import Overlays from "./fixtures/Overlays.svelte";
 
@@ -66,7 +66,7 @@ it("presents a dialog as a surface, moves focus in, and makes the page inert", a
   const content = byClass(target, "dialog");
   expect(surface?.name).toBe("dialog");
   expect(surface?.props.surface).toBe(nodeIdOf(content));
-  expect(content.dataset.sveltenativeSurface).toBe("fill");
+  expect(content.dataset.nativiumSurface).toBe("fill");
   expect(content.dataset.state).toBe("open");
   expect(content.getAttribute("role")).toBe("dialog");
   expect(target.focused().getAttribute("class")).toBe("name");
@@ -105,7 +105,7 @@ it("closes on back as Escape and ignores outside taps on an alert dialog", () =>
   const target = open();
   target.tap(byClass(target, "alert-trigger"));
   expect(target.surfaces()[0]?.name).toBe("alert");
-  expect(byClass(target, "alert").dataset.sveltenativeSurface).toBe("fit");
+  expect(byClass(target, "alert").dataset.nativiumSurface).toBe("fit");
   expect(target.dismiss("outside")).toBe(false);
   expect(state(target)[1]).toBe("true");
   expect(target.dismiss("escape")).toBe(true);
@@ -252,7 +252,7 @@ it("anchors a popover to its trigger and closes from inside", () => {
     arrow: true,
   });
   expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  expect(byClass(target, "popover").dataset.sveltenativeSurface).toBe("fit");
+  expect(byClass(target, "popover").dataset.nativiumSurface).toBe("fit");
   const content = byClass(target, "popover");
   const done = byClass(target, "popover-close");
   const box = target.rect(done);

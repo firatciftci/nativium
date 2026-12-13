@@ -1,4 +1,4 @@
-import SvelteNative
+import Nativium
 import UIKit
 
 final class MeterView: UIProgressView, MeterViewSpec {

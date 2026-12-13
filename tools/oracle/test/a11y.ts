@@ -1,7 +1,7 @@
 import "#window";
-import type { HeadlessAXNode } from "@sveltenative/core/headless";
+import type { HeadlessAXNode } from "@nativium/core/headless";
 import type { CDPSession } from "playwright-core";
-import { installWindow, render } from "@sveltenative/core/headless";
+import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
 import { fixtureNames } from "#fixtures";
 import { isolatedFixture, sharded, startOracle } from "./harness.ts";

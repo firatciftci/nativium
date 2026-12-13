@@ -1,4 +1,4 @@
-import { binding } from "@sveltenative/core/internal/binding";
+import { binding } from "@nativium/core/internal/binding";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { ChromiumSide, Item } from "./shared.ts";

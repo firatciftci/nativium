@@ -1,5 +1,5 @@
 import "./setup.ts";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import MenuItems from "./fixtures/MenuItems.svelte";
 

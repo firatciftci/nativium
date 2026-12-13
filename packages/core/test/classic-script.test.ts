@@ -6,13 +6,13 @@ import { analyzeScript } from "#web/script-parser";
 import { functionFailure, syntaxFailure } from "#web/syntax-error";
 
 const saved = {
-  host: Reflect.get(globalThis, "__sveltenative") as unknown,
+  host: Reflect.get(globalThis, "__nativium") as unknown,
   hermes: Reflect.get(globalThis, "HermesInternal") as unknown,
 };
 const evaluated: Array<string> = [];
 
 beforeAll(() => {
-  Reflect.set(globalThis, "__sveltenative", {
+  Reflect.set(globalThis, "__nativium", {
     scriptTools: {
       analyze: analyzeScript,
       transformModule,
@@ -32,7 +32,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  Reflect.set(globalThis, "__sveltenative", saved.host);
+  Reflect.set(globalThis, "__nativium", saved.host);
   Reflect.set(globalThis, "HermesInternal", saved.hermes);
 });
 

@@ -1,14 +1,14 @@
 import { createRequire } from "node:module";
 import { platform } from "./platform.ts";
 
-const name = `@sveltenative/core-${platform}`;
+const name = `@nativium/core-${platform}`;
 
 function load(): unknown {
   try {
     return createRequire(import.meta.url)(name);
   } catch (error) {
     throw new Error(
-      `${name} failed to load because Svelte Native has no prebuilt core for ${platform}`,
+      `Couldn't load ${name} because Nativium has no prebuilt core for ${platform}`,
       { cause: error },
     );
   }

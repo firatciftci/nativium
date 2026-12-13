@@ -6,7 +6,7 @@ import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
 import { profile } from "#profile";
 import {
-  beginFrame,
+  didBeginFrame,
   didRequestClose,
   document,
   elementById,
@@ -182,7 +182,7 @@ type Saved = {
   isTraversal: boolean;
 };
 
-const SESSION_HISTORY = "sveltenative:history";
+const SESSION_HISTORY = "nativium:history";
 
 function connected(): Host {
   const host = nativeHost();
@@ -662,7 +662,7 @@ export function matchMediaIn(
 
 const screenScale: { value: number | null } = { value: null };
 const lastOrientation = { angle: 0 };
-const WINDOW_EVENTS =
+export const WINDOW_EVENTS =
   "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
 
 function orientation(): number {
@@ -1263,10 +1263,13 @@ export function installWindow(): void {
   if (!framed.has(frame)) {
     const startingFrame = (callback: FrameRequestCallback): number =>
       frame((time) => {
-        beginFrame();
-        runScript("FrameRequestCallback", "user-callback", callback, [
-          relativeTime(time),
-        ]);
+        const run = (): void => {
+          runScript("FrameRequestCallback", "user-callback", callback, [
+            relativeTime(time),
+          ]);
+        };
+        if (didBeginFrame()) queueMicrotask(run);
+        else run();
       });
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);

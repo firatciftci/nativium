@@ -78,7 +78,7 @@ export function connectCanvas(call: CanvasHostCall): void {
 }
 
 function hostCall(): CanvasHostCall {
-  const host = Reflect.get(globalThis, "__sveltenative") as
+  const host = Reflect.get(globalThis, "__nativium") as
     | { canvas?: CanvasHostCall }
     | undefined;
   const call = connection.call ?? host?.canvas;

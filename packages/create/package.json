@@ -1,11 +1,11 @@
 {
-  "name": "create-sveltenative",
+  "name": "create-nativium",
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
     "directory": "packages/create"
   },
   "engines": {
@@ -15,7 +15,7 @@
     ".": "./src/create.ts"
   },
   "bin": {
-    "create-sveltenative": "./src/bin.ts"
+    "create-nativium": "./src/bin.ts"
   },
   "devDependencies": {
     "@sveltejs/adapter-node": "6.0.7",
@@ -23,6 +23,7 @@
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^26.6.11",
     "bits-ui": "2.24.0",
+    "preact": "^11.3.0",
     "svelte": "^5.60.2",
     "svelte-check": "^4.7.9",
     "tailwindcss": "4.3.5",

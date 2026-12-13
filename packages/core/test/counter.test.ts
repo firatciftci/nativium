@@ -1,5 +1,5 @@
+import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 describe("counter", () => {

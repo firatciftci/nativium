@@ -1,6 +1,6 @@
 import type { SNDocument, SNElement } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
-import { mountView } from "#native/view.svelte";
+import { mountView } from "#native/view";
 import {
   document,
   frameHooks,
@@ -26,6 +26,7 @@ import type { DOMTokenList } from "./token-list.ts";
 import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
+import { incumbentGlobal } from "./realms.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -103,18 +104,19 @@ export const postMessage = Object.defineProperties(
       transferOf(options, transfer),
       POST_PREFIX,
     );
+    const source = incumbentGlobal();
     setTimeout(() => {
       const origin = appOrigin();
       if (targetOrigin !== "*" && targetOrigin !== origin) return;
       const opened = openMessage(bytes.buffer, ports);
       const event =
         opened == null
-          ? new MessageEvent("messageerror", { origin, source: globalThis })
+          ? new MessageEvent("messageerror", { origin, source })
           : new MessageEvent("message", {
               data: opened.data,
               origin,
               ports: opened.ports,
-              source: globalThis,
+              source,
             });
       trust(event);
       dispatch(windowTarget, event);
@@ -244,13 +246,13 @@ class Frame {
       );
     if (this.view == null) return;
     this.run(
-      `__sveltenative.post(${JSON.stringify(encode(deserialize(cloned.bytes)))}, ${JSON.stringify(targetOrigin)})`,
+      `__nativium.post(${JSON.stringify(encode(deserialize(cloned.bytes)))}, ${JSON.stringify(targetOrigin)})`,
     );
   }
 
   private navigate(url: string): void {
     const next = new URL(url, document.URL).href;
-    this.run(`__sveltenative.navigate(${JSON.stringify(next)})`);
+    this.run(`__nativium.navigate(${JSON.stringify(next)})`);
   }
 
   private run(script: string): void {
@@ -348,12 +350,12 @@ class Frame {
   async read(): Promise<unknown> {
     const { view } = this;
     if (view == null || !this.isReady) return null;
-    const text = await view.methods.evaluate("__sveltenative.read()");
+    const text = await view.methods.evaluate("__nativium.read()");
     return text === "" ? null : (JSON.parse(text) as unknown);
   }
 
   get contentWindow(): object {
-    return this.local?.window ?? this.window;
+    return this.local?.window?.global ?? this.window;
   }
 
   get contentDocument(): SNDocument | null {
@@ -375,7 +377,7 @@ class Frame {
       return;
     }
     this.closeLocal();
-    if (!element.isConnected || !FrameView.attach.supported) {
+    if (!element.isConnected || !FrameView.supported) {
       this.destroy();
       return;
     }
@@ -397,7 +399,7 @@ class Frame {
       const value = next.get(name);
       if (value === this.sent.get(name)) continue;
       this.run(
-        `__sveltenative.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
+        `__nativium.set(${JSON.stringify(name)}, ${JSON.stringify(value ?? null)})`,
       );
     }
     this.sent = next;

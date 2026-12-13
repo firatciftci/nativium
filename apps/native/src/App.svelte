@@ -2,7 +2,7 @@
   import {
     openPermissionSettings,
     permissionDetails,
-  } from "@sveltenative/core/native";
+  } from "@nativium/svelte/native";
   import Contacts from "./contacts.native.ts";
   import Device, { Probe } from "./device.native.ts";
   import Hasher from "./hasher.native.ts";

@@ -108,7 +108,7 @@
       "data-side": placement,
       "data-align": align,
       [`data-${anchored.kind}-content`]: "",
-      "data-sveltenative-surface": "fit",
+      "data-nativium-surface": "fit",
       [presentation.key]: presentation.attach,
       [follow]: () => presentation.follow(anchored.open),
       [register]: (node: HTMLElement) => {

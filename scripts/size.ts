@@ -32,7 +32,7 @@ function only(directory: string, extension: string): string {
 }
 
 function zipped(bundle: string): number {
-  const archive = path.join(tmpdir(), `sveltenative-size-${process.pid}.zip`);
+  const archive = path.join(tmpdir(), `nativium-size-${process.pid}.zip`);
   execFileSync("ditto", ["-c", "-k", "--keepParent", bundle, archive]);
   const bytes = size(archive);
   rmSync(archive);

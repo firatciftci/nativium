@@ -200,15 +200,12 @@ importers:
       '@antfu/eslint-config':
         specifier: ^10.0.0
         version: 10.0.0(@typescript-eslint/typescript-estree@8.75.0(typescript@6.0.3))(@typescript-eslint/utils@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(@vue/compiler-sfc@3.5.47)(eslint-plugin-erasable-syntax-only@0.7.3(@typescript-eslint/parser@8.75.0(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.16.0(jiti@2.7.0))(typescript@6.0.3))(eslint-plugin-slop@0.1.3(eslint@10.16.0(jiti@2.7.0)))(eslint-plugin-sonarjs@4.2.3(eslint@10.16.0(jiti@2.7.0)))(eslint-plugin-svelte@3.24.1(eslint@10.16.0(jiti@2.7.0))(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(eslint@10.16.0(jiti@2.7.0))(svelte-eslint-parser@1.13.0(svelte@5.60.2(@typescript-eslint/types@8.75.0)))(typescript@6.0.3)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))
+      '@nativium/ui':
+        specifier: workspace:*
+        version: link:packages/ui
       '@sveltejs/package':
         specifier: 3.0.3
         version: 3.0.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)
-      '@sveltenative/cli':
-        specifier: workspace:*
-        version: link:packages/cli
-      '@sveltenative/ui':
-        specifier: workspace:*
-        version: link:packages/ui
       '@types/node':
         specifier: ^26.6.11
         version: 26.6.11
@@ -245,6 +242,9 @@ importers:
       mdn-data:
         specifier: 2.38.1
         version: 2.38.1
+      nativium:
+        specifier: workspace:*
+        version: link:packages/cli
       opentype.js:
         specifier: ^2.0.0
         version: 2.0.0
@@ -281,55 +281,80 @@ importers:
 
   apps/counter:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/svelte':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/svelte
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
+
+  apps/examples:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/feed:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/svelte':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/svelte
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/kit:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
+      '@nativium/sveltekit':
+        specifier: workspace:*
+        version: link:../../packages/sveltekit
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
       '@sveltejs/adapter-node':
         specifier: 6.0.7
         version: 6.0.7(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
       '@sveltejs/kit':
         specifier: 3.4.1
         version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@sveltenative/cli':
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/lab:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/svelte':
         specifier: workspace:*
-        version: link:../../packages/core
-      '@sveltenative/ui':
+        version: link:../../packages/svelte
+      '@nativium/ui':
         specifier: workspace:*
         version: link:../../packages/ui
       bits-ui:
@@ -357,39 +382,64 @@ importers:
         specifier: 1.0.0-next.7
         version: 1.0.0-next.7(svelte@5.60.2(@typescript-eslint/types@8.75.0))
     devDependencies:
-      '@sveltenative/cli':
+      '@nativium/vite':
         specifier: workspace:*
-        version: link:../../packages/cli
+        version: link:../../packages/vite
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
       tailwindcss:
         specifier: 4.3.5
         version: 4.3.5
 
   apps/native:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/svelte':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/svelte
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
+
+  apps/notes:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      preact:
+        specifier: ^11.3.0
+        version: 11.3.0
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
   apps/todo:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/svelte':
         specifier: workspace:*
-        version: link:../../packages/core
+        version: link:../../packages/svelte
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@sveltenative/cli':
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
         specifier: workspace:*
         version: link:../../packages/cli
 
@@ -418,19 +468,22 @@ importers:
       '@jridgewell/remapping':
         specifier: 2.3.5
         version: 2.3.5
-      '@sveltenative/android':
+      '@nativium/android':
         specifier: workspace:*
         version: link:../../hosts/android
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../core
-      '@sveltenative/ios':
+      '@nativium/ios':
         specifier: workspace:*
         version: link:../../hosts/ios
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../vite
       ajv:
         specifier: 8.20.0
         version: 8.20.0
-      create-sveltenative:
+      create-nativium:
         specifier: workspace:*
         version: link:../create
       cross-spawn:
@@ -443,6 +496,9 @@ importers:
         specifier: ^1.65.2
         version: 1.65.2
     devDependencies:
+      '@nativium/svelte':
+        specifier: workspace:*
+        version: link:../svelte
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
@@ -454,6 +510,231 @@ importers:
       '@acemir/cssom':
         specifier: 0.10.1
         version: 0.10.1(patch_hash=c4e285bc2d452af9cd1ae04ba559c7fd76336e1d148d5327ffdb049d5e8113dc)
+      acorn:
+        specifier: 8.19.0
+        version: 8.19.0
+      core-js:
+        specifier: 3.51.0
+        version: 3.51.0
+      eventsource:
+        specifier: 5.1.7
+        version: 5.1.7
+      fake-indexeddb:
+        specifier: 6.2.9
+        version: 6.2.9
+      magic-string:
+        specifier: ^0.30.21
+        version: 0.30.21
+      observable-polyfill:
+        specifier: 0.0.29
+        version: 0.0.29
+      parse5:
+        specifier: 8.1.1
+        version: 8.1.1
+      tough-cookie:
+        specifier: 6.1.0
+        version: 6.1.0
+      web-streams-polyfill:
+        specifier: 4.5.1
+        version: 4.5.1
+      xpath:
+        specifier: 0.1.0
+        version: 0.1.0
+    devDependencies:
+      '@awesome.me/webawesome':
+        specifier: 3.15.0
+        version: 3.15.0(@floating-ui/utils@0.2.12)(@types/node@26.6.11)
+      '@emotion/sheet':
+        specifier: 1.4.0
+        version: 1.4.0
+      '@formatjs/intl-datetimeformat':
+        specifier: 8.2.3
+        version: 8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)
+      '@nativium/svelte':
+        specifier: workspace:*
+        version: link:../svelte
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../vite
+      '@tanstack/query-async-storage-persister':
+        specifier: 5.108.7
+        version: 5.108.7
+      '@tanstack/query-core':
+        specifier: 5.108.7
+        version: 5.108.7
+      '@tanstack/query-persist-client-core':
+        specifier: 5.108.7
+        version: 5.108.7
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
+      dexie:
+        specifier: 4.4.7
+        version: 4.4.7
+      idb:
+        specifier: 8.0.4
+        version: 8.0.4
+      idb-keyval:
+        specifier: 6.3.0
+        version: 6.3.0
+      lit:
+        specifier: 3.3.3
+        version: 3.3.3
+      localforage:
+        specifier: 1.10.0
+        version: 1.10.0
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+      vite:
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
+      workbox-strategies:
+        specifier: 7.4.1
+        version: 7.4.1
+      ws:
+        specifier: ^8.23.1
+        version: 8.23.1
+    linkDirectory: false
+    optionalDependencies:
+      '@nativium/core-darwin-arm64':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/darwin-arm64
+      '@nativium/core-darwin-x64':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/darwin-x64
+      '@nativium/core-linux-arm64-gnu':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-arm64-gnu
+      '@nativium/core-linux-arm64-musl':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-arm64-musl
+      '@nativium/core-linux-x64-gnu':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-x64-gnu
+      '@nativium/core-linux-x64-musl':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/linux-x64-musl
+      '@nativium/core-win32-arm64-msvc':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/win32-arm64-msvc
+      '@nativium/core-win32-x64-msvc':
+        specifier: workspace:*
+        version: link:../../crates/node/npm/win32-x64-msvc
+    publishDirectory: dist
+
+  packages/create:
+    devDependencies:
+      '@sveltejs/adapter-node':
+        specifier: 6.0.7
+        version: 6.0.7(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      '@sveltejs/kit':
+        specifier: 3.4.1
+        version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      '@tailwindcss/vite':
+        specifier: 4.3.5
+        version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+      bits-ui:
+        specifier: 2.24.0
+        version: 2.24.0(@internationalized/date@3.12.4)(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))
+      preact:
+        specifier: ^11.3.0
+        version: 11.3.0
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+      svelte-check:
+        specifier: ^4.7.9
+        version: 4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)
+      tailwindcss:
+        specifier: 4.3.5
+        version: 4.3.5
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vite:
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
+    linkDirectory: false
+    publishDirectory: dist
+
+  packages/svelte:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../core
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../vite
+      '@sveltejs/vite-plugin-svelte':
+        specifier: ^7.3.3
+        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      vitefu:
+        specifier: ^1.1.4
+        version: 1.1.4(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+    devDependencies:
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+      vite:
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
+    linkDirectory: false
+    publishDirectory: dist
+
+  packages/sveltekit:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../core
+      '@nativium/svelte':
+        specifier: workspace:*
+        version: link:../svelte
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../vite
+    devDependencies:
+      '@sveltejs/kit':
+        specifier: 3.4.1
+        version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+      vite:
+        specifier: ^8.4.1
+        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
+    linkDirectory: false
+    publishDirectory: dist
+
+  packages/ui:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../core
+      '@nativium/svelte':
+        specifier: workspace:*
+        version: link:../svelte
+      bits-ui:
+        specifier: 2.24.0
+        version: 2.24.0(@internationalized/date@3.12.4)(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))
+      svelte:
+        specifier: ^5.60.0
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
+      vaul-svelte:
+        specifier: 1.0.0-next.7
+        version: 1.0.0-next.7(svelte@5.60.2(@typescript-eslint/types@8.75.0))
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../vite
+    linkDirectory: false
+    publishDirectory: dist
+
+  packages/vite:
+    dependencies:
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
         version: 8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)
@@ -487,179 +768,48 @@ importers:
       '@jridgewell/trace-mapping':
         specifier: 0.3.31
         version: 0.3.31
-      '@sveltejs/kit':
-        specifier: ^3.4.1
-        version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@sveltejs/vite-plugin-svelte':
-        specifier: ^7.3.3
-        version: 7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      acorn:
-        specifier: 8.19.0
-        version: 8.19.0
-      core-js:
-        specifier: 3.51.0
-        version: 3.51.0
-      eventsource:
-        specifier: 5.1.7
-        version: 5.1.7
-      fake-indexeddb:
-        specifier: 6.2.9
-        version: 6.2.9
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../core
       lightningcss:
         specifier: ^1.33.0
         version: 1.33.0
       magic-string:
         specifier: ^0.30.21
         version: 0.30.21
-      observable-polyfill:
-        specifier: 0.0.29
-        version: 0.0.29
       parse5:
         specifier: 8.1.1
         version: 8.1.1
-      svelte:
-        specifier: ^5.60.0
-        version: 5.60.2(@typescript-eslint/types@8.75.0)
-      tough-cookie:
-        specifier: 6.1.0
-        version: 6.1.0
-      vitefu:
-        specifier: ^1.1.4
-        version: 1.1.4(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      web-streams-polyfill:
-        specifier: 4.5.1
-        version: 4.5.1
+      postcss:
+        specifier: ^8.5.34
+        version: 8.5.34
+      postcss-selector-parser:
+        specifier: ^7.2.1
+        version: 7.2.1
       ws:
         specifier: ^8.23.1
         version: 8.23.1
-      xpath:
-        specifier: 0.1.0
-        version: 0.1.0
     devDependencies:
-      '@awesome.me/webawesome':
-        specifier: 3.15.0
-        version: 3.15.0(@floating-ui/utils@0.2.12)(@types/node@26.6.11)
-      '@emotion/sheet':
-        specifier: 1.4.0
-        version: 1.4.0
-      '@tanstack/query-async-storage-persister':
-        specifier: 5.108.7
-        version: 5.108.7
-      '@tanstack/query-core':
-        specifier: 5.108.7
-        version: 5.108.7
-      '@tanstack/query-persist-client-core':
-        specifier: 5.108.7
-        version: 5.108.7
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
-      dexie:
-        specifier: 4.4.7
-        version: 4.4.7
-      idb:
-        specifier: 8.0.4
-        version: 8.0.4
-      idb-keyval:
-        specifier: 6.3.0
-        version: 6.3.0
-      lit:
-        specifier: 3.3.3
-        version: 3.3.3
-      localforage:
-        specifier: 1.10.0
-        version: 1.10.0
       vite:
         specifier: ^8.4.1
         version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
-      workbox-strategies:
-        specifier: 7.4.1
-        version: 7.4.1
-    linkDirectory: false
-    optionalDependencies:
-      '@sveltenative/core-darwin-arm64':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/darwin-arm64
-      '@sveltenative/core-darwin-x64':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/darwin-x64
-      '@sveltenative/core-linux-arm64-gnu':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/linux-arm64-gnu
-      '@sveltenative/core-linux-arm64-musl':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/linux-arm64-musl
-      '@sveltenative/core-linux-x64-gnu':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/linux-x64-gnu
-      '@sveltenative/core-linux-x64-musl':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/linux-x64-musl
-      '@sveltenative/core-win32-arm64-msvc':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/win32-arm64-msvc
-      '@sveltenative/core-win32-x64-msvc':
-        specifier: workspace:*
-        version: link:../../crates/node/npm/win32-x64-msvc
-    publishDirectory: dist
-
-  packages/create:
-    devDependencies:
-      '@sveltejs/adapter-node':
-        specifier: 6.0.7
-        version: 6.0.7(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@sveltejs/kit':
-        specifier: 3.4.1
-        version: 3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@tailwindcss/vite':
-        specifier: 4.3.5
-        version: 4.3.5(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1))
-      '@types/node':
-        specifier: ^26.6.11
-        version: 26.6.11
-      bits-ui:
-        specifier: 2.24.0
-        version: 2.24.0(@internationalized/date@3.12.4)(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))
-      svelte:
-        specifier: ^5.60.2
-        version: 5.60.2(@typescript-eslint/types@8.75.0)
-      svelte-check:
-        specifier: ^4.7.9
-        version: 4.7.9(picomatch@4.0.7)(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)
-      tailwindcss:
-        specifier: 4.3.5
-        version: 4.3.5
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-      vite:
-        specifier: ^8.4.1
-        version: 8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)
-    linkDirectory: false
-    publishDirectory: dist
-
-  packages/ui:
-    dependencies:
-      '@sveltenative/core':
-        specifier: workspace:*
-        version: link:../core
-      bits-ui:
-        specifier: 2.24.0
-        version: 2.24.0(@internationalized/date@3.12.4)(@sveltejs/kit@3.4.1(@sveltejs/vite-plugin-svelte@7.3.3(svelte@5.60.2(@typescript-eslint/types@8.75.0))(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))(typescript@6.0.3)(vite@8.4.1(@types/node@26.6.11)(jiti@2.7.0)(yaml@2.9.1)))(svelte@5.60.2(@typescript-eslint/types@8.75.0))
-      svelte:
-        specifier: ^5.60.0
-        version: 5.60.2(@typescript-eslint/types@8.75.0)
-      vaul-svelte:
-        specifier: 1.0.0-next.7
-        version: 1.0.0-next.7(svelte@5.60.2(@typescript-eslint/types@8.75.0))
     linkDirectory: false
     publishDirectory: dist
 
   tools/oracle:
     dependencies:
-      '@sveltenative/core':
+      '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@nativium/svelte':
+        specifier: workspace:*
+        version: link:../../packages/svelte
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
       svelte:
         specifier: ^5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)
@@ -3189,6 +3339,14 @@ packages:
   postcss@8.5.34:
     resolution: {integrity: sha512-P1Qzj0XXZjMda74C7qiVnBG90UKNbyNUAOeQRBW8X63RsIMV57gevRqjnkELdwtZ/S2/uQFksJhmwuN8xShLPw==}
     engines: {node: ^10 || ^12 || >=14}
+
+  preact@11.3.0:
+    resolution: {integrity: sha512-wVrk8JgYg6prRFvdGssPI+ZDFNKc5sAlihtovQ/9ZiLYgqctQMGCzlXuPUeYuAO7WwjTPLhvsrD+xMrHZqdKfg==}
+    peerDependencies:
+      preact-render-to-string: '>=6.7.0'
+    peerDependenciesMeta:
+      preact-render-to-string:
+        optional: true
 
   prelude-ls@1.2.1:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
@@ -6225,6 +6383,8 @@ snapshots:
       nanoid: 3.3.20
       picocolors: 1.1.1
       source-map-js: 1.3.0
+
+  preact@11.3.0: {}
 
   prelude-ls@1.2.1: {}
 

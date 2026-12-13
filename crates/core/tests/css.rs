@@ -1,7 +1,7 @@
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::BODY;
+use nativium_core::{Core, op};
 
 struct Builder {
     words: Vec<u32>,
@@ -182,11 +182,11 @@ fn grid_tracks_placement_and_computed_values() {
 
 extern "C" fn measure(
     _context: *mut std::ffi::c_void,
-    _text: sveltenative_core::ffi::SnStr,
-    font: *const sveltenative_core::ffi::SnFont,
-) -> sveltenative_core::ffi::SnMeasured {
+    _text: nativium_core::ffi::SnStr,
+    font: *const nativium_core::ffi::SnFont,
+) -> nativium_core::ffi::SnMeasured {
     let size = unsafe { (*font).size };
-    sveltenative_core::ffi::SnMeasured {
+    nativium_core::ffi::SnMeasured {
         width: size,
         ascent: size * 0.8,
         descent: size * 0.2,
@@ -203,14 +203,14 @@ extern "C" fn measure(
     }
 }
 
-fn str_of(text: &str) -> sveltenative_core::ffi::SnStr {
-    sveltenative_core::ffi::SnStr {
+fn str_of(text: &str) -> nativium_core::ffi::SnStr {
+    nativium_core::ffi::SnStr {
         ptr: text.as_ptr(),
         len: text.len(),
     }
 }
 
-fn string_of(text: sveltenative_core::ffi::SnStr) -> String {
+fn string_of(text: nativium_core::ffi::SnStr) -> String {
     if text.ptr.is_null() {
         return String::new();
     }
@@ -220,7 +220,7 @@ fn string_of(text: sveltenative_core::ffi::SnStr) -> String {
 
 #[test]
 fn font_faces_reach_the_host() {
-    use sveltenative_core::ffi::{sn_core_apply, sn_core_font_faces, sn_core_free, sn_core_new};
+    use nativium_core::ffi::{sn_core_apply, sn_core_font_faces, sn_core_free, sn_core_new};
     let css = "@font-face { font-family: \"Inter Var\"; src: local(Inter), url(/fonts/inter.woff2) format(\"woff2\"), url('inter.ttf') format(truetype); font-weight: 100 900; font-style: oblique 0deg 10deg; font-stretch: 75% 125%; unicode-range: U+0000-00FF, U+0131, U+4??; font-display: swap; }
                @font-face { font-family: Mono; src: url(mono.ttf); }
                @font-face { src: url(missing-family.ttf); }";
@@ -326,7 +326,7 @@ fn transforms_move_rects_and_hit_testing_follows_paint_order() {
 
 #[test]
 fn paint_reaches_the_host() {
-    use sveltenative_core::ffi::{
+    use nativium_core::ffi::{
         SN_EFFECT_BACKGROUND_IMAGES, SN_EFFECT_FILTERS, SN_EFFECT_SHADOWS, sn_core_apply,
         sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
     };
@@ -411,14 +411,14 @@ fn paint_reaches_the_host() {
         assert!(close(radial.radius[0], 20.0 * extent) && close(radial.radius[1], 20.0 * extent));
         let stops = std::slice::from_raw_parts(radial.stops, radial.stop_count);
         assert!(close(stops[1].offset, 1.0 / extent) && stops[1].color.b == 1.0);
-        assert_eq!(filters[0].matrix, sveltenative_core::paint::IDENTITY_COLORS);
+        assert_eq!(filters[0].matrix, nativium_core::paint::IDENTITY_COLORS);
         sn_core_free(core);
     }
 }
 
 #[test]
 fn every_size_dependent_paint_follows_a_resize() {
-    use sveltenative_core::ffi::{
+    use nativium_core::ffi::{
         SnNode, SnPaint, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
     };
     type Read = Option<fn(&SnNode) -> Vec<u64>>;
@@ -527,7 +527,7 @@ fn every_size_dependent_paint_follows_a_resize() {
 }
 
 fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
-    use sveltenative_core::ffi::{
+    use nativium_core::ffi::{
         sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
     };
     let style = format!("width: 100px; height: 50px; background: {css}");
@@ -632,12 +632,12 @@ static GENERATION: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::
 
 extern "C" fn generational(
     _context: *mut std::ffi::c_void,
-    text: sveltenative_core::ffi::SnStr,
-    font: *const sveltenative_core::ffi::SnFont,
-) -> sveltenative_core::ffi::SnMeasured {
+    text: nativium_core::ffi::SnStr,
+    font: *const nativium_core::ffi::SnFont,
+) -> nativium_core::ffi::SnMeasured {
     let size = unsafe { (*font).size };
     let scale = GENERATION.load(std::sync::atomic::Ordering::Relaxed) as f32;
-    sveltenative_core::ffi::SnMeasured {
+    nativium_core::ffi::SnMeasured {
         width: text.len as f32 * size * scale,
         ascent: size * 0.8,
         descent: size * 0.2,
@@ -656,7 +656,7 @@ extern "C" fn generational(
 
 #[test]
 fn loaded_fonts_relayout_text() {
-    use sveltenative_core::ffi::{
+    use nativium_core::ffi::{
         sn_core_apply, sn_core_changes, sn_core_decode_font, sn_core_free,
         sn_core_invalidate_fonts, sn_core_new,
     };
@@ -714,23 +714,23 @@ fn loaded_fonts_relayout_text() {
     }
 }
 
-static REPORTING: std::sync::atomic::AtomicPtr<sveltenative_core::ffi::SnCore> =
+static REPORTING: std::sync::atomic::AtomicPtr<nativium_core::ffi::SnCore> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 extern "C" fn reporting(
     _context: *mut std::ffi::c_void,
-    _text: sveltenative_core::ffi::SnStr,
-    font: *const sveltenative_core::ffi::SnFont,
-) -> sveltenative_core::ffi::SnMeasured {
+    _text: nativium_core::ffi::SnStr,
+    font: *const nativium_core::ffi::SnFont,
+) -> nativium_core::ffi::SnMeasured {
     let size = unsafe { (*font).size };
     unsafe {
-        sveltenative_core::ffi::sn_core_set_font_status(
+        nativium_core::ffi::sn_core_set_font_status(
             REPORTING.load(std::sync::atomic::Ordering::Relaxed),
             0,
             1 + (size as u8 & 1),
         );
     }
-    sveltenative_core::ffi::SnMeasured {
+    nativium_core::ffi::SnMeasured {
         width: size,
         ascent: size * 0.8,
         descent: size * 0.2,
@@ -749,7 +749,7 @@ extern "C" fn reporting(
 
 #[test]
 fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
-    use sveltenative_core::ffi::{sn_core_apply, sn_core_changes, sn_core_free, sn_core_new};
+    use nativium_core::ffi::{sn_core_apply, sn_core_changes, sn_core_free, sn_core_new};
     let css = "@font-face { font-family: Web; src: url(web.woff2); font-display: block; }
                span { font: 10px Web; } .a { font-size: 11px } .b { font-size: 13px; font-weight: 100 }";
     let strings = [
@@ -815,15 +815,15 @@ fn transitions_animations_and_keyframes_are_stored() {
     let offsets: Vec<Vec<f32>> = pulse.frames.iter().map(|(at, _)| at.clone()).collect();
     assert_eq!(offsets, vec![vec![0.0, 0.5], vec![1.0]]);
     assert_eq!(pulse.frames[1].1[0].value.trim(), "0.5");
-    assert!(sveltenative_core::style::supports_declaration(
+    assert!(nativium_core::style::supports_declaration(
         "transition",
         "opacity 1s"
     ));
-    assert!(sveltenative_core::style::supports_declaration(
+    assert!(nativium_core::style::supports_declaration(
         "animation-timing-function",
         "linear(0, 0.5 50%, 1)"
     ));
-    assert!(!sveltenative_core::style::supports_declaration(
+    assert!(!nativium_core::style::supports_declaration(
         "animation-duration",
         "fast"
     ));
@@ -1067,7 +1067,7 @@ fn font_faces_report_declared_descriptors_and_host_load_status() {
     );
     let mut core = b.core();
     core.update();
-    let report = |core: &sveltenative_core::Core| -> serde_json::Value {
+    let report = |core: &nativium_core::Core| -> serde_json::Value {
         serde_json::from_str(&core.fonts_report()).expect("json")
     };
     let faces = report(&core);
@@ -1207,9 +1207,9 @@ fn z_index_lifts_an_element_out_of_a_parent_that_is_not_a_stacking_context() {
         [card, plain, under, next, faded, trapped, badge, later].map(layer),
         [1, 1, 2, 3, 4, 5, 6, 7]
     );
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     frames.collect(&mut core);
-    let sent = |frames: &sveltenative_core::ffi::Frames, id: u32| {
+    let sent = |frames: &nativium_core::ffi::Frames, id: u32| {
         *frames
             .nodes
             .iter()
@@ -1264,7 +1264,7 @@ fn layers_in_clippers_reach_the_host_inside_their_clipper() {
     let mut core = b.core();
     assert_eq!(core.hit_test(5.0, 25.0), Some(raised));
     assert_eq!(core.hit_test(5.0, 165.0), Some(escape));
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     frames.collect(&mut core);
     let sent = |id: u32| {
         *frames
@@ -1300,7 +1300,7 @@ fn preserve_3d_sorts_participants_by_depth_beside_the_context_root() {
     let mut core = b.core();
     assert_eq!(core.hit_test(50.0, 30.0), Some(front));
     assert_eq!(core.hit_test(5.0, 5.0), Some(stage));
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     frames.collect(&mut core);
     let sent = |id: u32| {
         *frames
@@ -1336,7 +1336,7 @@ fn wrapped_layers_reach_the_host_with_their_clip_chain() {
     let raised = b.element(scroll, "div", &[("class", "raised")]);
     let after = b.element(row, "div", &[("class", "after")]);
     let mut core = b.core();
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     frames.collect(&mut core);
     let sent = |id: u32| {
         *frames
@@ -1379,7 +1379,7 @@ fn perspective_projects_rects_and_hit_testing() {
     assert_eq!(core.hit_test(10.0, 155.0), Some(0));
     assert_eq!(value(&mut core, scene, "perspective"), "400px");
     assert_eq!(value(&mut core, scene, "perspective-origin"), "0px 50px");
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     frames.collect(&mut core);
     let node = frames
         .nodes
@@ -1392,7 +1392,7 @@ fn perspective_projects_rects_and_hit_testing() {
 
 #[test]
 fn predefined_color_spaces_convert_to_srgb() {
-    use sveltenative_core::values::{ColorValue, Rgba, color};
+    use nativium_core::values::{ColorValue, Rgba, color};
     let bytes = |css: &str| match color(css, Rgba::BLACK, false) {
         Some(ColorValue::Rgba(rgba)) => {
             [rgba.r, rgba.g, rgba.b].map(|channel| (channel * 255.0).round() as u8)
@@ -1512,7 +1512,7 @@ fn text_decorations_skip_atomic_inlines_and_out_of_flow_descendants() {
     let fixed = b.element(parent, "span", &[("style", "position: fixed")]);
     let mut core = b.core();
     core.update();
-    let lines = |core: &sveltenative_core::Core, id: u32| {
+    let lines = |core: &nativium_core::Core, id: u32| {
         core.style(id).expect("style").used_decoration().lines
     };
     assert_eq!(lines(&core, span), 1);
@@ -1541,8 +1541,7 @@ fn textareas_reserve_the_overlay_scrollbar_in_their_intrinsic_size() {
     assert_eq!(value(&mut core, plain, "width"), "271px");
     assert_eq!(value(&mut core, hidden, "width"), "267px");
     assert_eq!(value(&mut core, scroll, "width"), "271px");
-    let height =
-        |core: &mut sveltenative_core::Core, id: u32| core.frame(id).map(|frame| frame.height);
+    let height = |core: &mut nativium_core::Core, id: u32| core.frame(id).map(|frame| frame.height);
     assert_eq!(
         height(&mut core, scroll)
             .zip(height(&mut core, tall))
@@ -1588,12 +1587,12 @@ fn urls_resolve_against_the_document_base_url_when_parsed() {
 fn with_card(
     css: &str,
     check: impl FnOnce(
-        *mut sveltenative_core::ffi::SnCore,
-        &sveltenative_core::ffi::SnNode,
-        &sveltenative_core::ffi::SnPaint,
+        *mut nativium_core::ffi::SnCore,
+        &nativium_core::ffi::SnNode,
+        &nativium_core::ffi::SnPaint,
     ),
 ) {
-    use sveltenative_core::ffi::{
+    use nativium_core::ffi::{
         sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
     };
     let style = format!("body {{ margin: 0; }} .card {{ {css} }}");
@@ -1682,8 +1681,7 @@ fn corner_radii_resolve_per_axis_and_shrink_together() {
 
 #[test]
 fn beveled_border_and_outline_styles_shade_like_chromium() {
-    let byte =
-        |c: sveltenative_core::ffi::SnColor| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
+    let byte = |c: nativium_core::ffi::SnColor| [c.r, c.g, c.b].map(|v| (v * 255.0).round() as u8);
     with_card(
         "border: 10px inset rgb(200, 30, 60); outline: 4px groove rgb(128, 128, 128)",
         |_, node, _| {
@@ -1715,7 +1713,7 @@ fn beveled_border_and_outline_styles_shade_like_chromium() {
 
 #[test]
 fn space_and_round_place_background_tiles() {
-    use sveltenative_core::ffi::sn_layer_tile;
+    use nativium_core::ffi::sn_layer_tile;
     with_card(
         "width: 100px; height: 50px; background: linear-gradient(red, blue) 0 0 / 30px 20px space",
         |_, _, paint| {
@@ -1783,7 +1781,7 @@ fn space_and_round_place_background_tiles() {
 
 #[test]
 fn blend_modes_and_backdrop_filters_reach_the_host() {
-    use sveltenative_core::ffi::{SN_EFFECT_BACKDROP, SN_EFFECT_FILTERS};
+    use nativium_core::ffi::{SN_EFFECT_BACKDROP, SN_EFFECT_FILTERS};
     with_card(
         "mix-blend-mode: multiply; backdrop-filter: blur(4px) saturate(1.5); filter: grayscale(1)",
         |_, node, paint| {
@@ -1806,7 +1804,7 @@ fn blend_modes_and_backdrop_filters_reach_the_host() {
 
 #[test]
 fn pressed_controls_reach_the_host() {
-    use sveltenative_core::ffi::{
+    use nativium_core::ffi::{
         sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_press,
     };
     let strings = [
@@ -1853,7 +1851,7 @@ fn pressed_controls_reach_the_host() {
         locked,
         op::NONE,
     ];
-    let pressed = |core: *mut sveltenative_core::ffi::SnCore, id: u32| unsafe {
+    let pressed = |core: *mut nativium_core::ffi::SnCore, id: u32| unsafe {
         let changes = sn_core_changes(core);
         std::slice::from_raw_parts(changes.nodes, changes.count)
             .iter()
@@ -1898,7 +1896,7 @@ fn background_shorthand_takes_text_clip() {
 
 #[test]
 fn resolution_media_queries_follow_the_screen_scale() {
-    use sveltenative_core::style::media_matches;
+    use nativium_core::style::media_matches;
     let env = Env {
         scale: 3.0,
         ..Env::default()
@@ -1931,7 +1929,7 @@ fn resolution_media_queries_follow_the_screen_scale() {
 
 #[test]
 fn contrast_and_transparency_follow_the_system_settings() {
-    use sveltenative_core::style::media_matches;
+    use nativium_core::style::media_matches;
     let env = Env {
         more_contrast: true,
         reduced_transparency: true,
@@ -1954,7 +1952,7 @@ fn contrast_and_transparency_follow_the_system_settings() {
 
 #[test]
 fn media_features_match_chromium_on_a_phone() {
-    use sveltenative_core::style::media_matches;
+    use nativium_core::style::media_matches;
     let env = Env {
         scale: 3.0,
         ..Env::default()
@@ -2118,14 +2116,14 @@ fn fonts_default_to_times_and_controls_to_arial() {
 
 struct Proportional;
 
-impl sveltenative_core::text::TextMeasurer for Proportional {
+impl nativium_core::text::TextMeasurer for Proportional {
     fn measure(
         &self,
         text: &str,
-        style: &sveltenative_core::style::ComputedStyle,
-    ) -> sveltenative_core::text::Measured {
+        style: &nativium_core::style::ComputedStyle,
+    ) -> nativium_core::text::Measured {
         let size = style.font_size;
-        sveltenative_core::text::Measured {
+        nativium_core::text::Measured {
             width: text.chars().count() as f32 * size * 0.6,
             ascent: size * 0.8,
             descent: size * 0.2,
@@ -2201,7 +2199,7 @@ fn crossing_planes_draw_as_interleaved_fragments() {
     let first = b.element(stage, "div", &[("class", "plane first")]);
     let second = b.element(stage, "div", &[("class", "plane second")]);
     let mut core = b.core();
-    let mut frames = sveltenative_core::ffi::Frames::default();
+    let mut frames = nativium_core::ffi::Frames::default();
     frames.collect(&mut core);
     let order = |id: u32| {
         let pieces = &frames.pieces[&id];
@@ -2254,7 +2252,7 @@ fn all_resets_every_property_but_direction() {
 
 #[test]
 fn internal_media_features_match_only_in_the_user_agent_sheet() {
-    use sveltenative_core::style::media_matches;
+    use nativium_core::style::media_matches;
     let mut b = Builder::new();
     b.sheet(
         ".a { color: red; }
@@ -2348,15 +2346,15 @@ fn read_write_updates_descendants_when_contenteditable_changes() {
 
 struct Fallback;
 
-impl sveltenative_core::text::TextMeasurer for Fallback {
+impl nativium_core::text::TextMeasurer for Fallback {
     fn measure(
         &self,
         text: &str,
-        style: &sveltenative_core::style::ComputedStyle,
-    ) -> sveltenative_core::text::Measured {
+        style: &nativium_core::style::ComputedStyle,
+    ) -> nativium_core::text::Measured {
         let measured = Ahem.measure(text, style);
         if text.contains('文') {
-            sveltenative_core::text::Measured {
+            nativium_core::text::Measured {
                 used: [style.font_size * 1.25, style.font_size * 0.5],
                 ..measured
             }
@@ -2398,13 +2396,13 @@ fn normal_line_height_makes_room_for_fallback_fonts() {
 
 struct Primary;
 
-impl sveltenative_core::text::TextMeasurer for Primary {
+impl nativium_core::text::TextMeasurer for Primary {
     fn measure(
         &self,
         text: &str,
-        style: &sveltenative_core::style::ComputedStyle,
-    ) -> sveltenative_core::text::Measured {
-        sveltenative_core::text::Measured {
+        style: &nativium_core::style::ComputedStyle,
+    ) -> nativium_core::text::Measured {
+        nativium_core::text::Measured {
             used: [style.font_size * 0.8, style.font_size * 0.2],
             ..Ahem.measure(text, style)
         }
@@ -2413,7 +2411,7 @@ impl sveltenative_core::text::TextMeasurer for Primary {
 
 #[test]
 fn text_fit_scales_the_used_font_extents() {
-    let heights = |measurer: Box<dyn sveltenative_core::text::TextMeasurer>| {
+    let heights = |measurer: Box<dyn nativium_core::text::TextMeasurer>| {
         let mut b = Builder::new();
         b.sheet("div { font: 20px/normal Ahem; width: 100px; white-space: nowrap }");
         let shrink = b.element(BODY, "div", &[("style", "text-fit: shrink")]);

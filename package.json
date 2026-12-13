@@ -1,5 +1,5 @@
 {
-  "name": "sveltenative-repo",
+  "name": "nativium-repo",
   "type": "module",
   "private": true,
   "packageManager": "pnpm@12.23.0",
@@ -11,7 +11,7 @@
     "fast": "node scripts/heavy.ts --mem=14000 node scripts/fast.ts",
     "check": "svelte-check --tsconfig tsconfig.json --fail-on-warnings --compiler-warnings options_missing_custom_element:ignore && pnpm --filter kit run check",
     "specs": "node scripts/specs.ts",
-    "header": "cbindgen --config crates/core/cbindgen.toml --crate sveltenative-core --output crates/core/include/sveltenative.h crates/core && cbindgen --config crates/crypto/cbindgen.toml --crate sveltenative-crypto --output crates/core/include/sveltenative_crypto.h crates/crypto",
+    "header": "cbindgen --config crates/core/cbindgen.toml --crate nativium-core --output crates/core/include/nativium.h crates/core && cbindgen --config crates/crypto/cbindgen.toml --crate nativium-crypto --output crates/core/include/nativium_crypto.h crates/crypto",
     "build:node": "node scripts/heavy.ts node scripts/build-node.ts",
     "pack": "node scripts/heavy.ts node scripts/pack.ts",
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
@@ -41,7 +41,7 @@
     "pre-commit": "pnpm exec lint-staged"
   },
   "lint-staged": {
-    "*.{js,ts,svelte,json,yaml}": [
+    "*.{js,ts,tsx,svelte,json,yaml}": [
       "eslint --fix",
       "oxfmt --no-error-on-unmatched-pattern"
     ],
@@ -51,8 +51,8 @@
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
     "@sveltejs/package": "3.0.3",
-    "@sveltenative/cli": "workspace:*",
-    "@sveltenative/ui": "workspace:*",
+    "nativium": "workspace:*",
+    "@nativium/ui": "workspace:*",
     "@types/node": "^26.6.11",
     "@types/opentype.js": "^1.3.10",
     "acorn": "8.19.0",
@@ -80,6 +80,7 @@
   "imports": {
     "#cli/*": "./packages/cli/src/*.ts",
     "#core/*": "./packages/core/src/*.ts",
-    "#oracle/*": "./tools/oracle/src/*.ts"
+    "#oracle/*": "./tools/oracle/src/*.ts",
+    "#vite/*": "./packages/vite/src/*.ts"
   }
 }

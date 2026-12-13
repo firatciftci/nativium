@@ -907,7 +907,7 @@ svg|a:any-link {
   cursor: pointer;
 }
 
-[data-sveltenative-surface] {
+[data-nativium-surface] {
   position: relative !important;
   inset: auto !important;
   margin: 0 !important;

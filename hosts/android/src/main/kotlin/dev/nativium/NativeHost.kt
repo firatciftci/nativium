@@ -1,0 +1,515 @@
+package dev.nativium
+
+import android.content.Intent
+import android.content.res.AssetManager
+import android.graphics.Bitmap
+import android.icu.text.BreakIterator
+import android.icu.util.ULocale
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.LocaleList
+import android.os.Looper
+import com.facebook.soloader.nativeloader.NativeLoader
+import com.facebook.soloader.nativeloader.SystemDelegate
+import java.nio.ByteBuffer
+
+internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink {
+  private val handler = Handler(Looper.getMainLooper())
+  private val timers = HashMap<Int, Runnable>()
+  private val measured = FloatArray(14)
+  private val cookies = Clients.cookies(view.context)
+  private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
+  private val modules = NativeModules(view, this)
+
+  fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
+
+  fun nativeModuleOf(name: String): NativeModule? = modules.moduleOf(name)
+
+  fun nativeSignaturesOf(name: String): Array<String> = modules.moduleOf(name)?.nativeSignatures ?: emptyArray()
+
+  fun nativeScratch(buffer: java.nio.ByteBuffer) {
+    modules.scratch = buffer
+  }
+
+  fun nativeErrorName(error: Throwable): String = DOMException.nameOf(error)
+
+  fun nativeErrorMessage(error: Throwable): String = DOMException.messageOf(error)
+
+  fun nativeControl(target: Double, op: Int): Double = modules.control(target, op)
+
+  override fun settleSpec(call: Double, ok: Boolean, result: NativeResult?, name: String, message: String) =
+    deliverSpec(call, if (ok) 0 else 2, result, name, message, false)
+
+  override fun streamSpec(stream: Double, state: Int, result: NativeResult?, name: String, message: String) =
+    deliverSpec(stream, state, result, name, message, true)
+
+  private fun deliverSpec(target: Double, state: Int, result: NativeResult?, name: String, message: String, isStream: Boolean) {
+    if (handle == 0L) return
+    when (result) {
+      null, NativeResult.Void -> nativeDeliverSpec(handle, isStream, target, state, 0, 0.0, name, message, null)
+      is NativeResult.Number -> nativeDeliverSpec(handle, isStream, target, state, 1, result.value, null, null, null)
+      is NativeResult.Bool -> nativeDeliverSpec(handle, isStream, target, state, 2, if (result.value) 1.0 else 0.0, null, null, null)
+      is NativeResult.Text -> nativeDeliverSpec(handle, isStream, target, state, 3, 0.0, result.value, null, null)
+      is NativeResult.Bytes -> nativeDeliverSpec(handle, isStream, target, state, 4, 0.0, null, null, result.value)
+    }
+  }
+
+  override fun emitSpec(id: Int, data: ByteArray?, target: Double): ByteArray? =
+    if (handle == 0L) null else nativeEmitSpec(handle, id, data, target)
+
+  override fun invokeSpec(id: Double, data: ByteArray?): ByteArray? = if (handle == 0L) null else nativeInvokeSpec(handle, id, data)
+
+  override fun releaseSpec(id: Double) {
+    if (handle != 0L) nativeReleaseSpec(handle, id)
+  }
+
+  fun setEnv(
+    width: Float,
+    height: Float,
+    fontScale: Float,
+    dark: Boolean,
+    reducedMotion: Boolean,
+    highContrast: Boolean,
+    safeArea: FloatArray,
+    scale: Float,
+  ) = nativeSetEnv(handle, width, height, fontScale, dark, reducedMotion, highContrast, safeArea[0], safeArea[1], safeArea[2], safeArea[3], scale)
+
+  fun run(assets: AssetManager, path: String) = nativeRun(handle, assets, path)
+
+  fun workerScript(url: String): ByteArray? = view.workerScript(url)
+
+  fun workerNatives(link: Long): WorkerNatives = WorkerNatives(view, link)
+
+  fun subtle(op: String, args: Array<ByteArray>): Array<ByteArray> = Subtle.run(view.context, op, args)
+
+  fun evaluate(source: String, url: String) = nativeEvaluate(handle, source.toByteArray(), url)
+
+  fun receive(text: String) = nativeReceive(handle, text)
+
+  fun sync() { if (handle != 0L) nativeSync(handle) }
+
+  fun svg(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeSvg(handle, id)
+
+  fun svgPixels(id: Int): ByteArray = if (handle == 0L) ByteArray(0) else nativeSvgPixels(handle, id)
+
+  fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
+
+  fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
+
+  fun clip(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeClip(handle, id)
+
+  fun mask(id: Int): ByteArray = if (handle == 0L) ByteArray(24) else nativeMask(handle, id)
+
+  fun svgFilter(id: Int, index: Int, area: FloatArray, image: Bitmap) {
+    if (handle == 0L) return
+    val buffer = ByteBuffer.allocate(image.width * image.height * 4)
+    image.copyPixelsToBuffer(buffer)
+    if (nativeSvgFilter(handle, id, index, area[0], area[1], area[2], area[3], image.width, image.height, buffer.array())) {
+      buffer.rewind()
+      image.copyPixelsFromBuffer(buffer)
+    }
+  }
+
+  fun svgImage(id: Int, width: Float, height: Float): FloatArray =
+    if (handle == 0L) FloatArray(1) else nativeSvgImage(handle, id, width, height)
+
+  fun paint(id: Int): FloatArray = if (handle == 0L) FloatArray(4) else nativePaint(handle, id)
+
+  fun textPaint(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativeTextPaint(handle, id)
+
+  fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
+    nativeLayerTile(raw, width, height, ratio)
+
+  fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
+
+  fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
+
+  fun fontPalette(program: String, table: ByteArray): IntArray? = nativeFontPalette(program, table)
+
+  fun invalidateFonts() { if (handle != 0L) nativeInvalidateFonts(handle) }
+
+  fun fontFaces(faces: Array<String>) = view.fonts.show(faces.map(WebFace::parse))
+
+  fun loadFont(index: Int) = view.fonts.load(index)
+
+  fun fontStatus(index: Int, status: Int) { if (handle != 0L) nativeFontStatus(handle, index, status) }
+
+  fun fontsChanged() { if (handle != 0L) nativeFontsChanged(handle) }
+
+  fun hitTest(x: Float, y: Float): Int = if (handle == 0L) NodeView.NONE else nativeHitTest(handle, x, y)
+
+  fun touchAction(id: Int): Int = if (handle == 0L || id == NodeView.NONE) TOUCH_AUTO else nativeTouchAction(handle, id)
+
+  fun resizeBegin(surface: Int, x: Float, y: Float): Int =
+    if (handle == 0L) NodeView.NONE else nativeResizeBegin(handle, surface, x, y)
+
+  fun resizeMove(x: Float, y: Float): FloatArray? = if (handle == 0L) null else nativeResizeMove(handle, x, y)
+
+  fun hitTestSurface(surface: Int, x: Float, y: Float): Int =
+    if (handle == 0L) NodeView.NONE else nativeHitTestSurface(handle, surface, x, y)
+
+  fun surface(id: Int, width: Float, insets: FloatArray?) { if (handle != 0L) nativeSurface(handle, id, width, insets) }
+
+  fun event(id: Int, type: String, detail: String): String = if (handle == 0L) "" else nativeEvent(handle, id, type, detail)
+
+  fun press(id: Int) { if (handle != 0L) nativePress(handle, id) }
+
+  fun dispatch(id: Int, type: String, x: Float = Float.NaN, y: Float = Float.NaN): Boolean =
+    handle != 0L && nativeDispatch(handle, id, type, x, y)
+
+  fun attribute(id: Int, name: String): String? = if (handle == 0L) null else nativeAttribute(handle, id, name)
+
+  fun input(id: Int, value: String, start: Int, end: Int): String? =
+    if (handle == 0L) null else nativeInput(handle, id, value, start, end)
+
+  fun key(id: Int, key: String): Boolean = handle != 0L && nativeKey(handle, id, key)
+
+  fun focused(id: Int) { if (handle != 0L) nativeFocused(handle, id) }
+
+  fun a11y(full: Boolean): ByteArray = if (handle == 0L) ByteArray(0) else nativeA11y(handle, full)
+
+  fun roleName(code: Int): String = nativeRoleName(code)
+
+  fun brokenImage(): String = nativeBrokenImage()
+
+  fun action(id: Int, name: String, value: String = ""): Boolean = handle != 0L && nativeAction(handle, id, name, value)
+
+  fun hardwareKey(code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean =
+    handle != 0L && nativeHardwareKey(handle, code, key, down, modifiers, repeat)
+
+  fun reader(): String = view.accessibility.readerJSON()
+
+  fun dateFormats(): String = DateFormats.json(view.context)
+
+  fun intlData(kind: String, tag: String, request: String): String =
+    synchronized(IntlData) {
+      if (kind == "gap") IntlData.gap(view.appFiles, tag)
+      else IntlCollation.data(kind, tag, request) ?: IntlData.data(view.context, kind, tag, request)
+    }
+
+  fun back(): Boolean = handle != 0L && nativeBack(handle)
+
+  fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
+
+  fun keyboard(inset: Float) { if (handle != 0L) nativeKeyboard(handle, inset) }
+
+  fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
+
+  fun scrolled(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScrolled(handle, id, x, y) }
+
+  fun scrollEnded(id: Int) { if (handle != 0L) nativeScrollEnded(handle, id) }
+
+  fun snap(id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray? =
+    if (handle == 0L) null else nativeSnap(handle, id, x, y, dx, dy)
+
+  fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
+
+  fun loaded(id: Int, width: Int, height: Int, intrinsic: FloatArray = NO_INTRINSIC) {
+    if (handle != 0L) nativeLoaded(handle, id, width, height, intrinsic[0], intrinsic[1], intrinsic[2])
+  }
+
+  fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
+
+  fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>) {
+    if (handle != 0L) nativeResponded(handle, id, status, statusText, url, headers)
+  }
+
+  fun received(id: Int, chunk: ByteArray) { if (handle != 0L) nativeReceived(handle, id, chunk) }
+
+  fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
+
+  fun destroy() {
+    modules.reset()
+    for (runnable in timers.values) handler.removeCallbacks(runnable)
+    timers.clear()
+    nativeDestroy(handle)
+    handle = 0
+  }
+
+  fun measure(
+    text: String,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    numeric: Int,
+    features: String,
+    out: FloatArray,
+  ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
+
+  fun render(
+    frame: IntArray,
+    count: Int,
+    strings: Array<String?>,
+    removed: IntArray,
+    loads: IntArray,
+    sources: Array<String?>,
+    cancels: IntArray,
+  ) = view.apply(frame, count, strings, removed, loads, sources, cancels)
+
+  fun request(id: Int, method: String, url: String, headers: Array<String>, body: ByteArray?, credentials: Boolean) =
+    view.network.request(id, method, url, headers, body, credentials)
+
+  fun requestSync(
+    method: String,
+    url: String,
+    headers: Array<String>,
+    body: ByteArray?,
+    timeout: Double,
+    credentials: Boolean,
+  ): Array<Any?> = view.network.requestSync(method, url, headers, body, timeout, credentials)
+
+  fun cancelRequest(id: Int) = view.network.cancel(id)
+
+  fun scheduleTimer(id: Int, delay: Long) {
+    val runnable = Runnable {
+      timers.remove(id)
+      nativeFireTimer(handle, id)
+    }
+    timers[id] = runnable
+    handler.postDelayed(runnable, delay)
+  }
+
+  fun cancelTimer(id: Int) {
+    timers.remove(id)?.let(handler::removeCallbacks)
+  }
+
+  fun screenshot() = view.screenshot { png -> if (handle != 0L) nativeShot(handle, png) }
+
+  fun tap(x: Float, y: Float, surface: Int) = view.tap(x, y, surface)
+
+  fun press(spec: String, isHeld: Boolean) = view.press(spec, isHeld)
+
+  fun drag(x: Float, y: Float, toX: Float, toY: Float, duration: Double, surface: Int) =
+    view.drag(x, y, toX, toY, duration, surface)
+
+  fun overlay(id: Int, name: String, method: String, props: String): String =
+    view.overlays.call(id, name, method, props)
+
+  fun sweep(id: Int, dy: Float, duration: Double) =
+    view.sweep(id, dy, duration) { result -> if (handle != 0L) nativeSwept(handle, result) }
+
+  fun prefer(dark: Int, fontScale: Float, reducedMotion: Int) =
+    view.prefer(
+      if (dark < 0) null else dark == 1,
+      fontScale.takeUnless { it.isNaN() },
+      if (reducedMotion < 0) null else reducedMotion == 1,
+    )
+
+  fun send(text: String) {
+    view.onSend?.invoke(text)
+  }
+
+  fun reload(url: String?) {
+    if (url != null && !view.navigate(url)) return
+    val reload = view.onReload ?: return
+    handler.post(reload)
+  }
+
+  fun cookie(url: String): String = cookies.header(url)
+
+  fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
+
+  fun wantImages(urls: String) {
+    for (url in urls.split('\n')) {
+      view.images.picture(
+        url,
+        onError = {},
+        onVector = { vector -> if (handle != 0L) nativeSetImageData(handle, url, vector.data) },
+      ) { bitmap ->
+        if (handle == 0L) return@picture
+        val pixels = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        val buffer = ByteBuffer.allocate(pixels.width * pixels.height * 4)
+        pixels.copyPixelsToBuffer(buffer)
+        nativeSetImage(handle, url, pixels.width, pixels.height, buffer.array())
+      }
+    }
+  }
+
+  fun backgroundPainted(id: Int, url: String, width: Float, height: Float) {
+    if (handle != 0L) nativeBackground(handle, id, url, width, height)
+  }
+
+  fun openURL(url: String) {
+    val _ = runCatching {
+      view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
+  fun wordBreaks(text: String): IntArray {
+    if (text.isEmpty()) return IntArray(0)
+    val words = BreakIterator.getWordInstance(ULocale.getDefault())
+    words.setText(text)
+    val breaks = ArrayList<Int>()
+    var at = words.first()
+    while (at != BreakIterator.DONE) {
+      breaks.add(at)
+      at = words.next()
+    }
+    return breaks.toIntArray()
+  }
+
+  fun focus(id: Int) = view.focus(id)
+
+  fun blur(id: Int) = view.blur(id)
+
+  fun scrollTo(id: Int, x: Float, y: Float) = view.scrollTo(id, x, y)
+
+  fun scrollBy(id: Int, dx: Float, dy: Float) = view.scrollBy(id, dx, dy)
+
+  fun type(id: Int, text: String, marked: Array<String>) = view.type(id, text, marked)
+
+  fun requestFrame() = view.requestFrame()
+
+  fun storageLoad(scope: Int): String = view.storageLoad(scope)
+
+  fun storageSet(key: String, value: String?, scope: Int) = view.storageSet(key, value, scope)
+
+  fun storageClear(scope: Int) = view.storageClear(scope)
+
+  private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
+  private external fun nativeSetEnv(
+    handle: Long,
+    width: Float,
+    height: Float,
+    fontScale: Float,
+    dark: Boolean,
+    reducedMotion: Boolean,
+    highContrast: Boolean,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    left: Float,
+    scale: Float,
+  )
+  private external fun nativeRun(handle: Long, assets: AssetManager, path: String)
+  private external fun nativeEvaluate(handle: Long, source: ByteArray, url: String)
+  private external fun nativeReceive(handle: Long, text: String)
+  private external fun nativeSync(handle: Long)
+  private external fun nativeSetImage(handle: Long, url: String, width: Int, height: Int, pixels: ByteArray?)
+  private external fun nativeBackground(handle: Long, id: Int, url: String, width: Float, height: Float)
+
+  private external fun nativeSetImageData(handle: Long, url: String, data: ByteArray)
+  private external fun nativeSvg(handle: Long, id: Int): FloatArray
+
+  private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
+  private external fun nativeBackgroundColor(handle: Long, id: Int): Int
+  private external fun nativePieces(handle: Long, id: Int): FloatArray
+
+  private external fun nativeClip(handle: Long, id: Int): FloatArray
+
+  private external fun nativeMask(handle: Long, id: Int): ByteArray
+
+  private external fun nativeSvgFilter(
+    handle: Long,
+    id: Int,
+    index: Int,
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float,
+    pixelWidth: Int,
+    pixelHeight: Int,
+    pixels: ByteArray,
+  ): Boolean
+  private external fun nativeSvgImage(handle: Long, id: Int, width: Float, height: Float): FloatArray
+  private external fun nativePaint(handle: Long, id: Int): FloatArray
+
+  private external fun nativeTextPaint(handle: Long, id: Int): FloatArray
+
+  private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray
+  private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
+
+  private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
+
+  private external fun nativeFontPalette(program: String, table: ByteArray): IntArray?
+  private external fun nativeInvalidateFonts(handle: Long)
+  private external fun nativeFontStatus(handle: Long, index: Int, status: Int)
+  private external fun nativeFontsChanged(handle: Long)
+  private external fun nativeHitTest(handle: Long, x: Float, y: Float): Int
+  private external fun nativeTouchAction(handle: Long, id: Int): Int
+  private external fun nativeResizeBegin(handle: Long, surface: Int, x: Float, y: Float): Int
+  private external fun nativeResizeMove(handle: Long, x: Float, y: Float): FloatArray?
+  private external fun nativeSnap(handle: Long, id: Int, x: Float, y: Float, dx: Float, dy: Float): FloatArray?
+  private external fun nativeHitTestSurface(handle: Long, surface: Int, x: Float, y: Float): Int
+  private external fun nativeSurface(handle: Long, id: Int, width: Float, insets: FloatArray?)
+  private external fun nativeEvent(handle: Long, id: Int, type: String, detail: String): String
+  private external fun nativeDeliverSpec(
+    handle: Long,
+    isStream: Boolean,
+    target: Double,
+    state: Int,
+    kind: Int,
+    number: Double,
+    text: String?,
+    message: String?,
+    data: ByteArray?,
+  )
+  private external fun nativeEmitSpec(handle: Long, id: Int, data: ByteArray?, target: Double): ByteArray?
+  private external fun nativeInvokeSpec(handle: Long, id: Double, data: ByteArray?): ByteArray?
+  private external fun nativeReleaseSpec(handle: Long, id: Double)
+  private external fun nativePress(handle: Long, id: Int)
+  private external fun nativeDispatch(handle: Long, id: Int, type: String, x: Float, y: Float): Boolean
+  private external fun nativeAttribute(handle: Long, id: Int, name: String): String?
+  private external fun nativeInput(handle: Long, id: Int, value: String, start: Int, end: Int): String?
+  private external fun nativeKey(handle: Long, id: Int, key: String): Boolean
+  private external fun nativeFocused(handle: Long, id: Int)
+  private external fun nativeA11y(handle: Long, full: Boolean): ByteArray
+  private external fun nativeRoleName(code: Int): String
+
+  private external fun nativeBrokenImage(): String
+  private external fun nativeAction(handle: Long, id: Int, name: String, value: String): Boolean
+  private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
+  private external fun nativeBack(handle: Long): Boolean
+  private external fun nativeVisibility(handle: Long, hidden: Boolean)
+
+  private external fun nativeKeyboard(handle: Long, inset: Float)
+  private external fun nativeSwept(handle: Long, result: String)
+  private external fun nativeShot(handle: Long, png: String)
+  private external fun nativeScroll(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeScrolled(handle: Long, id: Int, x: Float, y: Float)
+  private external fun nativeScrollEnded(handle: Long, id: Int)
+  private external fun nativeFrame(handle: Long, nanos: Long)
+  private external fun nativeFireTimer(handle: Long, id: Int)
+  private external fun nativeLoaded(
+    handle: Long,
+    id: Int,
+    width: Int,
+    height: Int,
+    intrinsicWidth: Float,
+    intrinsicHeight: Float,
+    ratio: Float,
+  )
+  private external fun nativeFailed(handle: Long, id: Int)
+  private external fun nativeResponded(
+    handle: Long,
+    id: Int,
+    status: Int,
+    statusText: String,
+    url: String,
+    headers: Array<String>,
+  )
+  private external fun nativeReceived(handle: Long, id: Int, chunk: ByteArray)
+  private external fun nativeCompleted(handle: Long, id: Int, error: String?)
+  private external fun nativeDestroy(handle: Long)
+
+  companion object {
+    private val NO_INTRINSIC = floatArrayOf(-1f, -1f, -1f)
+
+    init {
+      if (!NativeLoader.isInitialized()) NativeLoader.init(SystemDelegate())
+      System.loadLibrary("hermesvm")
+      System.loadLibrary("nativium")
+    }
+
+    private val deviceName: String by lazy {
+      val avd =
+        runCatching {
+          ProcessBuilder("getprop", "ro.boot.qemu.avd_name").start().inputStream.bufferedReader().use { it.readText().trim() }
+        }.getOrDefault("")
+      avd.ifEmpty { Build.MODEL }
+    }
+  }
+}

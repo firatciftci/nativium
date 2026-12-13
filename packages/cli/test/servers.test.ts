@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-import { findServer, recordServer } from "@sveltenative/cli/internal/servers";
+import { findServer, recordServer } from "nativium/internal/servers";
 
 it("finds the dev server that is still running after another one stops", () => {
   const root = mkdtempSync(path.join(tmpdir(), "sn-servers-"));

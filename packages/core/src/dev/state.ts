@@ -16,14 +16,14 @@ export type DevState = {
   hotContext?: (url: string) => unknown;
 };
 
-type DevGlobal = typeof globalThis & { __sveltenative_dev?: DevState };
+type DevGlobal = typeof globalThis & { __nativium_dev?: DevState };
 
 export function devState(): DevState {
-  const state = (globalThis as DevGlobal).__sveltenative_dev;
+  const state = (globalThis as DevGlobal).__nativium_dev;
   if (state == null) throw new Error("the dev client is not running");
   return state;
 }
 
 export function setDevState(state: DevState): void {
-  Object.assign(globalThis, { __sveltenative_dev: state });
+  Object.assign(globalThis, { __nativium_dev: state });
 }

@@ -1,4 +1,4 @@
-import { bundleApp } from "@sveltenative/cli/internal/build";
+import { bundleApp } from "nativium/internal/build";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -47,13 +47,11 @@ it("fetches Dawn only for an app that links the GPU unit, and checks its SHA-256
     .mockResolvedValue(new Response("not Dawn"));
   await fetchDawn(iosDawn(unused.linked.units.ios));
   expect(androidProject(unused).gradle.dependencies).not.toContain(
-    "dev.sveltenative:gpu",
+    "dev.nativium:gpu",
   );
   expect(fetching).not.toHaveBeenCalled();
   expect(existsSync(path.join(home, ".cache"))).toBe(false);
-  expect(androidProject(app).gradle.dependencies).toContain(
-    "dev.sveltenative:gpu",
-  );
+  expect(androidProject(app).gradle.dependencies).toContain("dev.nativium:gpu");
   await expect(fetchDawn(iosDawn(app.linked.units.ios))).rejects.toThrow(
     /SHA-256 [\da-f]{64}, expected 0058f4ac/,
   );

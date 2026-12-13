@@ -1,5 +1,5 @@
-import { devShell } from "@sveltenative/cli/internal/build";
-import { buildIosDevApp } from "@sveltenative/cli/internal/ios";
+import { devShell } from "nativium/internal/build";
+import { buildIosDevApp } from "nativium/internal/ios";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";

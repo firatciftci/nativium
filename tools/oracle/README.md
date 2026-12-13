@@ -1,0 +1,62 @@
+# The Chromium oracle
+
+Nativium treats Chromium on a phone as the specification for layout, CSS, paint, the DOM, and events. The oracle checks that. It renders the same Svelte component twice, once in the Rust core through the headless host and once in headless Chromium, and compares every element.
+
+## What it compares
+
+- the tag of each element, so that both sides built the same tree
+- the border box, and the box of each line or fragment of an inline element
+- the box of each line of text
+- the element that a hit test at the center of the box finds
+- about 170 computed properties
+- the boxes and computed styles of `::before`, `::after`, and `::marker`
+- the bounding box and the transform matrix of SVG shapes
+
+Boxes match when they're within 1/64px (the precision of Chromium's layout). Computed values must be the same strings.
+
+Chromium runs as a phone, with a 390 by 844 viewport, touch input, a mobile user agent, and Android's editing behavior. Both sides measure text with Ahem (a font in which every character is a square as wide as the font size), so that text gives the same result on every machine.
+
+Two smaller suites use the same setup. One seeks animations to a series of times and compares the values. The other compares the accessibility tree and the order in which Tab moves the focus.
+
+## Fixtures
+
+A fixture is a Svelte component in `fixtures/`, named for what it covers (for example `Flex.svelte`). The oracle runs every component in that folder, the accessibility fixtures in `a11y/`, and the `src/App.svelte` of each app in `apps/`. `fetch` never resolves on either side, so an app renders its loading state.
+
+## Run it
+
+`pnpm test` builds the Node binding of the core and runs every test. If the binding is built, you can run only the oracle:
+
+```sh
+pnpm exec vitest run tools/oracle
+```
+
+Each difference prints on one line, with the index of the element, its tag, and the value on each side:
+
+```
+#3 <button> rect: chromium 8, 8, 82, 34; core 8, 8, 82, 33
+#3 <button> line-height: chromium normal; core 17px
+```
+
+## Platform captures
+
+Editing, selection, form controls, and the keyboard follow each platform's own browser (Chrome on Android, Safari on iOS). Because desktop Chromium can't stand in for those, the repository keeps a capture of each.
+
+A probe in `src/platform-probes.ts` builds a few elements, acts on them, and returns what it saw. This command runs every probe in both browsers and writes `platform/android.json` and `platform/ios.json`:
+
+```sh
+pnpm capture-platform
+```
+
+It needs a running Android emulator and a booted iOS simulator. `platform.test.ts` runs the same probes in the headless host and compares the results with the captures. Take new captures after a browser update or after you add a probe.
+
+Because Safari on the simulator can't take hardware keys from a script, the iOS keyboard probe runs in Playwright's WebKit instead. `platform/ios-source.json` lists each case where iOS takes another path in WebKit's code. `NOTES.md` cites the source.
+
+`PLATFORM_SHAPED` in `src/properties.ts` lists the elements that the comparison with desktop Chromium leaves out, with the reason for each.
+
+## Web gaps
+
+The oracle checks how supported features behave. To find the features that Nativium doesn't support yet, `pnpm web-gaps` reads every CSS, HTML, and web API feature from the W3C's specifications and MDN's compatibility data, and asks Chromium and Nativium which of them they have.
+
+The results are in `css-support.json`, `html-support.json`, and `api-support.json`, each with a scope file beside it that lists what Nativium leaves out on purpose and why. The reference pages in the docs and the compiler warnings are generated from these files. A test in `pnpm fast` fails when they're out of date.
+
+Run it after you upgrade Playwright, the webref packages, or MDN's data.

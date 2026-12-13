@@ -1,4 +1,158 @@
 export const methodProbes: Record<string, () => unknown> = {
+  stringConversions() {
+    const call = (
+      target: object,
+      name: string,
+      ...args: Array<unknown>
+    ): unknown =>
+      Reflect.apply(
+        Reflect.get(target, name) as (...values: Array<unknown>) => unknown,
+        target,
+        args,
+      );
+    const create = (tag: string): HTMLElement => document.createElement(tag);
+    const inside = (change: (child: Element) => void): string => {
+      const parent = create("div");
+      const child = create("b");
+      parent.append(child);
+      change(child);
+      return parent.getHTML();
+    };
+    const set = (tag: string, name: string, value: unknown): unknown => {
+      const element = create(tag);
+      Reflect.set(element, name, value);
+      return [Reflect.get(element, name), element.outerHTML];
+    };
+    const character = (change: (text: Text) => void): unknown => {
+      const text = document.createTextNode("ab");
+      change(text);
+      return [text.data, typeof text.data, text.length];
+    };
+    const cases: Record<string, (value: unknown) => unknown> = {
+      createTextNode: (value) =>
+        Reflect.get(call(document, "createTextNode", value) as Text, "data"),
+      createComment: (value) =>
+        Reflect.get(call(document, "createComment", value) as Comment, "data"),
+      data: (value) => character((text) => Reflect.set(text, "data", value)),
+      nodeValue: (value) =>
+        character((text) => Reflect.set(text, "nodeValue", value)),
+      textContent: (value) =>
+        character((text) => Reflect.set(text, "textContent", value)),
+      appendData: (value) =>
+        character((text) => call(text, "appendData", value)),
+      insertData: (value) =>
+        character((text) => call(text, "insertData", 1, value)),
+      replaceData: (value) =>
+        character((text) => call(text, "replaceData", 0, 1, value)),
+      setAttribute: (value) =>
+        inside((child) => call(child, "setAttribute", "title", value)),
+      setAttributeNS: (value) =>
+        inside((child) => call(child, "setAttributeNS", null, "title", value)),
+      attributeValue: (value) =>
+        inside((child) => {
+          child.setAttribute("title", "");
+          const attribute = child.getAttributeNode("title");
+          if (attribute != null) Reflect.set(attribute, "value", value);
+        }),
+      attributeNames: (value) => {
+        const element = create("b");
+        element.setAttribute(String(value), "found");
+        return [
+          call(element, "getAttribute", value),
+          call(element, "hasAttribute", value),
+        ];
+      },
+      append: (value) => inside((child) => call(child, "append", value, "x")),
+      prepend: (value) => inside((child) => call(child, "prepend", value, "x")),
+      before: (value) => inside((child) => call(child, "before", value)),
+      after: (value) => inside((child) => call(child, "after", value)),
+      replaceChildren: (value) =>
+        inside((child) => call(child, "replaceChildren", value)),
+      replaceWith: (value) =>
+        inside((child) => call(child, "replaceWith", value)),
+      insertAdjacentText: (value) =>
+        inside((child) =>
+          call(child, "insertAdjacentText", "beforeend", value),
+        ),
+      insertAdjacentHTML: (value) =>
+        inside((child) =>
+          call(child, "insertAdjacentHTML", "beforeend", value),
+        ),
+      classList: (value) =>
+        inside((child) => {
+          call(child.classList, "add", value, "x");
+          call(child.classList, "toggle", "x");
+        }),
+      classListReads: (value) => {
+        const element = create("b");
+        element.className = String(value);
+        return [
+          call(element.classList, "contains", value),
+          call(element.classList, "toggle", value),
+          element.className,
+        ];
+      },
+      classListValue: (value) =>
+        inside((child) => Reflect.set(child.classList, "value", value)),
+      dataset: (value) =>
+        inside((child) =>
+          Reflect.set((child as HTMLElement).dataset, "x", value),
+        ),
+      styleProperty: (value) =>
+        inside((child) =>
+          call((child as HTMLElement).style, "setProperty", "order", value),
+        ),
+      style: (value) =>
+        inside((child) =>
+          Reflect.set((child as HTMLElement).style, "zIndex", value),
+        ),
+      cssText: (value) =>
+        inside((child) =>
+          Reflect.set((child as HTMLElement).style, "cssText", value),
+        ),
+      title: (value) => set("b", "title", value),
+      lang: (value) => set("b", "lang", value),
+      hidden: (value) => set("b", "hidden", value),
+      tabIndex: (value) => set("b", "tabIndex", value),
+      innerHTML: (value) => set("b", "innerHTML", value),
+      innerText: (value) => set("b", "innerText", value),
+      elementTextContent: (value) => set("b", "textContent", value),
+      placeholder: (value) => set("input", "placeholder", value),
+      name: (value) => set("input", "name", value),
+      maxLength: (value) => set("input", "maxLength", value),
+      alt: (value) => set("img", "alt", value),
+      colSpan: (value) => set("td", "colSpan", value),
+      liValue: (value) => set("li", "value", value),
+      progress: (value) => set("progress", "value", value),
+      ariaLabel: (value) => set("b", "ariaLabel", value),
+      documentTitle: (value) => {
+        const { title } = document;
+        Reflect.set(document, "title", value);
+        const changed = document.title;
+        document.title = title;
+        return [changed, typeof changed];
+      },
+      getElementById: (value) => {
+        const element = create("b");
+        element.id = String(value);
+        document.body.append(element);
+        const isFound = call(document, "getElementById", value) === element;
+        element.remove();
+        return isFound;
+      },
+    };
+    const values = [0, 12, true, null, undefined, { toString: () => "o" }];
+    return Object.entries(cases).map(([name, run]) => [
+      name,
+      values.map((value) => {
+        try {
+          return run(value) ?? null;
+        } catch (error) {
+          return error instanceof Error ? error.name : "thrown";
+        }
+      }),
+    ]);
+  },
   collapsedWhiteSpaceRects() {
     const span =
       (from: number, to: number, child = 0) =>

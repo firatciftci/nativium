@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { scrollState } from "#headless-internals";
-import { render } from "@sveltenative/core/headless";
 import Form from "./fixtures/Form.svelte";
 import Toggles from "./fixtures/Toggles.svelte";
 
@@ -27,7 +27,7 @@ it("binds text, number, checkbox, radio, and group values through typing and tap
   app.tap(byClass(app, "s"));
   app.tap(byClass(app, "tag-b"));
   app.tap(byClass(app, "tag-a"));
-  expect(app.text(state)).toBe("milk|12|true|s|b,a|false|");
+  expect(app.text(state)).toBe("milk|12|true|s|a,b|false|");
   app.tap(byClass(app, "tag-b"));
   app.type(byClass(app, "amount"), "");
   expect(app.text(state)).toBe("milk|12|true|s|a|false|");
@@ -135,4 +135,23 @@ it("binds indeterminate and open both ways", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(app.text(state)).toBe("true|true");
   await app.destroy();
+});
+
+function assigned(tag: string, name: string, value: unknown): unknown {
+  const element = document.createElement(tag);
+  Reflect.set(element, name, value);
+  return Reflect.get(element, name);
+}
+
+it("converts what scripts assign to the members of form controls, as Web IDL does", () => {
+  for (const tag of ["input", "textarea"]) {
+    expect(assigned(tag, "value", 1)).toBe("1");
+    expect(assigned(tag, "value", null)).toBe("");
+    expect(assigned(tag, "defaultValue", null)).toBe("null");
+  }
+  expect(assigned("option", "value", 1)).toBe("1");
+  expect(assigned("option", "value", null)).toBe("null");
+  expect(assigned("option", "selected", 1)).toBe(true);
+  expect(assigned("input", "checked", undefined)).toBe(false);
+  expect(assigned("label", "htmlFor", 1)).toBe("1");
 });

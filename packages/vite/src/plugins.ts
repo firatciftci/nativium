@@ -1,0 +1,671 @@
+import type { AppConfig } from "@nativium/core/internal/build";
+import type { SourceMap } from "magic-string";
+import type { ServerResponse } from "node:http";
+import type { Logger, Plugin } from "vite";
+import {
+  cached,
+  CLIENT_PATH,
+  modulePath,
+  parseSpec,
+  RELEASE_DRIVER,
+  SOURCE_ROOT,
+  TARGET,
+  transformSpec,
+} from "@nativium/core/internal/build";
+import { Features, transform } from "lightningcss";
+import MagicString from "magic-string";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
+import {
+  build,
+  DevEnvironment,
+  normalizePath,
+  parseSync,
+  searchForWorkspaceRoot,
+  transformWithOxc,
+  Visitor,
+} from "vite";
+import type { IntlOptions } from "./intl.ts";
+import type { Unsupported } from "./web-support.ts";
+import type { WorkerFiles } from "./workers.ts";
+import { capabilitiesPlugin } from "./capabilities.ts";
+import { documentSource } from "./document-markup.ts";
+import { Hub } from "./hub.ts";
+import { INTL_MODULE, intlPolyfills } from "./intl.ts";
+import { mirrorLoopback } from "./loopback.ts";
+import { lazyParts } from "./parts.ts";
+import { buildNative, topLevelAwait } from "./top-level-await.ts";
+import {
+  UNSUPPORTED_CSS,
+  UNSUPPORTED_HTML,
+  unsupportedStylesheet,
+} from "./web-support.ts";
+import {
+  emitWorkers,
+  originalMetaURL,
+  serveWorkers,
+  workerEntryOf,
+  workerPlugins,
+} from "./workers.ts";
+
+type Environment = "client" | "native";
+export type AppOptions = {
+  name?: string;
+  id?: string;
+  origin?: string;
+  icon?: string;
+  splash?: { image?: string; background?: string };
+};
+export type NativeApi = { app: AppOptions; config: AppConfig };
+type Source = { entry: string };
+
+export const NATIVE = "native";
+const RENDERER = modulePath("renderer");
+const DRIVER = modulePath("dev/driver");
+const DEV_CLIENT = modulePath("dev/client");
+const REMOTE = modulePath("dev/remote");
+const GLOBALS = modulePath("web/globals");
+const DOM = modulePath("dom/index");
+const ELEMENT_BASE = modulePath("dom/html-element");
+const VITE_CLIENT = modulePath("dev/vite-client");
+const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
+const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
+const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
+const DOCUMENT_MODULE = "virtual:nativium/document";
+const NO_IMPORT =
+  "var __nativium_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
+const NATIVE_CONDITIONS = [
+  "nativium",
+  "browser",
+  "module",
+  "import",
+  "development|production",
+  "default",
+];
+
+export function lowerCss(code: string, filename: string): string {
+  const print = (include: number): string =>
+    new TextDecoder().decode(
+      transform({
+        filename,
+        code: new TextEncoder().encode(code),
+        include,
+        minify: false,
+      }).code,
+    );
+  const lowered = print(Features.Nesting | Features.MediaQueries);
+  return lowered === print(0) ? code : lowered;
+}
+
+export function sheetSource(css: string): string {
+  return [
+    `import { addStyle as __sn_add, removeStyle as __sn_remove } from ${JSON.stringify(RENDERER)};`,
+    `const __sn_sheet = __sn_add(${css});`,
+    "if (import.meta.hot) { const previous = import.meta.hot.data.sheet; if (previous != null && previous !== __sn_sheet) __sn_remove(previous); import.meta.hot.data.sheet = __sn_sheet; import.meta.hot.prune(() => __sn_remove(__sn_sheet)); }",
+  ].join(" ");
+}
+
+type Applies = ReturnType<NonNullable<Plugin["applyToEnvironment"]>>;
+type ConfigEnvironment = Extract<
+  NonNullable<Plugin["configEnvironment"]>,
+  (...args: Array<never>) => unknown
+>;
+
+function isInScope(
+  environment: Environment | "web",
+  name: string,
+  mode: string,
+): boolean {
+  if (mode === "test") return environment === NATIVE;
+  return environment === "web" ? name !== NATIVE : name === environment;
+}
+
+function scopedConfigEnvironment(
+  hook: NonNullable<Plugin["configEnvironment"]>,
+  environment: Environment | "web",
+): NonNullable<Plugin["configEnvironment"]> {
+  const handler: ConfigEnvironment =
+    typeof hook === "function" ? hook : hook.handler;
+  const wrapped: ConfigEnvironment = function (
+    this,
+    name,
+    config,
+    env,
+  ): ReturnType<ConfigEnvironment> {
+    if (!isInScope(environment, name, env.mode)) return null;
+    return handler.call(this, name, config, env);
+  };
+  return typeof hook === "function" ? wrapped : { ...hook, handler: wrapped };
+}
+
+export function scoped(
+  plugins: Array<Plugin>,
+  environment: Environment | "web",
+): Array<Plugin> {
+  return plugins.map((plugin) => ({
+    ...plugin,
+    ...(plugin.configEnvironment != null && {
+      configEnvironment: scopedConfigEnvironment(
+        plugin.configEnvironment,
+        environment,
+      ),
+    }),
+    applyToEnvironment(env): Applies {
+      if (!isInScope(environment, env.name, env.config.mode)) return false;
+      return plugin.applyToEnvironment?.(env) ?? true;
+    },
+  }));
+}
+
+const WEB_VIEW_TARGET = "chrome66";
+const WEB_VIEW_QUERY = "?web-view";
+
+function webViewScripts(): Plugin {
+  return {
+    name: "nativium:web-view-scripts",
+    enforce: "pre",
+    async load(id) {
+      if (!id.endsWith(WEB_VIEW_QUERY)) return null;
+      const file = id.slice(0, -WEB_VIEW_QUERY.length);
+      const { code } = await transformWithOxc(
+        await readFile(file, "utf8"),
+        file,
+        { target: WEB_VIEW_TARGET, lang: "js" },
+      );
+      return `export default ${JSON.stringify(code)};`;
+    },
+  };
+}
+
+function lowerSyntax(): Plugin {
+  return {
+    name: "nativium:lower",
+    apply: "serve",
+    enforce: "post",
+    async transform(code, id) {
+      const result = await transformWithOxc(
+        code,
+        `${id.split("?", 1)[0] ?? id}.js`,
+        { target: TARGET, lang: "js", sourcemap: true },
+      );
+      return result.map == null
+        ? { code: result.code }
+        : { code: result.code, map: result.map };
+    },
+  };
+}
+
+export function warnUnsupported(
+  context: { warn: (message: string, position?: number) => void },
+  found: Array<Unsupported>,
+): void {
+  for (const { kind, feature, start } of found)
+    context.warn(
+      (kind === "css" ? UNSUPPORTED_CSS : UNSUPPORTED_HTML).replaceAll(
+        "{feature}",
+        () => feature,
+      ),
+      start,
+    );
+}
+
+function imports(modules: Array<string>): string {
+  return modules
+    .map((module) => `import ${JSON.stringify(module)};\n`)
+    .join("");
+}
+
+function wrapped(
+  code: string,
+  id: string,
+  { before, after = "" }: { before: string; after?: string },
+): { code: string; map: SourceMap } {
+  const out = new MagicString(code).prepend(before).append(after);
+  return {
+    code: out.toString(),
+    map: out.generateMap({ hires: true, source: id }),
+  };
+}
+
+const RUNTIME_SHIMS: Array<[string, string | RegExp, string]> = [
+  [
+    "/entities/dist/decode.js",
+    "const htmlDecode = /* #__PURE__ */ initDecodeData(htmlDecodeData);",
+    `let htmlDecode, htmlKeys, htmlBuckets, htmlSlotMidOff, htmlLengthBits, htmlMiddles, htmlSlotValue, htmlValues;
+function loadHtmlDecode() {
+  if (htmlDecode !== undefined) return;
+  htmlDecode = initDecodeData(htmlDecodeData);
+  ({ keys: htmlKeys, buckets: htmlBuckets, slotMidOff: htmlSlotMidOff, lengthBits: htmlLengthBits, middles: htmlMiddles, slotValue: htmlSlotValue, values: htmlValues } = htmlDecode);
+}`,
+  ],
+  [
+    "/entities/dist/decode.js",
+    "function decodeHtmlText(input, mode) {",
+    "function decodeHtmlText(input, mode) {\n    loadHtmlDecode();",
+  ],
+  [
+    "/entities/dist/decode.js",
+    "nameBuffer = new Uint8Array(32);",
+    "nameBuffer = (loadHtmlDecode(), new Uint8Array(32));",
+  ],
+  [
+    "/entities/dist/decode.js",
+    /^const html(?:Keys|Buckets|SlotMidOff|LengthBits|Middles|SlotValue|Values) = .*$/gm,
+    "",
+  ],
+];
+
+export function shimRuntime(file: string, code: string): string {
+  let out = code;
+  for (const [suffix, from, to] of RUNTIME_SHIMS)
+    if (file.endsWith(suffix)) out = out.replace(from, () => to);
+  return out;
+}
+
+function nativeSource(source: Source): Plugin {
+  let entryFile = "";
+  let page = "";
+  let isBuild = false;
+  let isTest = false;
+  let hasDriver = false;
+  return {
+    name: "nativium:native-source",
+    enforce: "pre",
+    configResolved(config) {
+      entryFile = normalizePath(path.join(config.root, source.entry));
+      page = path.join(config.root, "index.html");
+      isBuild = config.command === "build";
+      isTest = config.mode === "test";
+      hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
+    },
+    resolveId: (id) => (id === DOCUMENT_MODULE ? `\0${DOCUMENT_MODULE}` : null),
+    load(id) {
+      if (id !== `\0${DOCUMENT_MODULE}`) return null;
+      if (!existsSync(page)) return "";
+      this.addWatchFile(page);
+      return documentSource(readFileSync(page, "utf8"), RENDERER);
+    },
+    transform(code, id) {
+      const file = id.split("?", 1)[0] ?? id;
+      const shimmed = shimRuntime(file, code);
+      if (shimmed !== code) return { code: shimmed, map: null };
+      if (isTest) return null;
+      if (file === entryFile || id === `\0${source.entry}`) {
+        const modules = [
+          ELEMENT_BASE,
+          ...(isBuild ? [GLOBALS] : []),
+          ...(hasDriver ? [REMOTE] : []),
+          INTL_MODULE,
+          DOM,
+          DOCUMENT_MODULE,
+        ];
+        return wrapped(code, id, {
+          before: imports(modules),
+          after: `\nimport { settle as __nativium_settle } from ${JSON.stringify(DOM)};\n__nativium_settle();\n`,
+        });
+      }
+      return null;
+    },
+  };
+}
+
+function nativeSpecs(): Plugin {
+  let isTest = false;
+  let isDev = true;
+  return {
+    name: "nativium:native-specs",
+    enforce: "pre",
+    config(_, env) {
+      isTest = env.mode === "test";
+      isDev = env.command === "serve" || isTest || env.mode === "development";
+    },
+    transform(code, id) {
+      const file = id.split("?", 1)[0] ?? id;
+      if (!file.endsWith(".native.ts")) return null;
+      const spec = parseSpec(file, code);
+      if (spec == null) return null;
+      for (const { source } of spec.externals)
+        this.addWatchFile(
+          path.resolve(
+            path.dirname(file),
+            source.endsWith(".ts") ? source : `${source}.ts`,
+          ),
+        );
+      const isWeb = this.environment.name !== NATIVE && !isTest;
+      return {
+        code: transformSpec(code, spec, isWeb ? "web" : "native", isDev),
+        map: null,
+      };
+    },
+  };
+}
+
+function nativeModules(): Plugin {
+  return {
+    name: "nativium:native-modules",
+    enforce: "pre",
+    async resolveId(id, importer, options) {
+      if (
+        importer == null ||
+        !CSS_FILE.test(id) ||
+        id.includes("?") ||
+        importer.includes("?")
+      )
+        return null;
+      const resolved = await this.resolve(id, importer, {
+        ...options,
+        skipSelf: true,
+      });
+      if (resolved == null) return null;
+      return `\0nativium-css:${resolved.id}.js`;
+    },
+    load(id) {
+      if (id.endsWith("/vite/dist/client/client.mjs")) {
+        const defines = Object.entries(this.environment.config.define ?? {})
+          .filter(([key]) => !key.startsWith("import.meta.env."))
+          .map(([key, value]) => `${JSON.stringify(key)}: ${String(value)}`);
+        return `Object.assign(globalThis, { ${defines.join(", ")} });\nexport * from ${JSON.stringify(VITE_CLIENT)};`;
+      }
+      if (!id.startsWith("\0nativium-css:")) return null;
+      const file = id.slice("\0nativium-css:".length, -".js".length);
+      return [
+        `import css from ${JSON.stringify(`${file}?inline`)};`,
+        "if (import.meta.hot) import.meta.hot.accept();",
+        sheetSource("css"),
+      ].join("\n");
+    },
+  };
+}
+
+function inlineCss(): Plugin {
+  return {
+    name: "nativium:inline-css",
+    enforce: "post",
+    transform(code, id) {
+      const [file = id, query = ""] = id.split("?", 2);
+      if (!CSS_FILE.test(file) || !query.split("&").includes("inline"))
+        return null;
+      const match = INLINE_CSS.exec(code);
+      if (match?.[1] == null) return null;
+      const source = JSON.parse(match[1]) as string;
+      if (!file.includes("/node_modules/"))
+        warnUnsupported(this, unsupportedStylesheet(source));
+      const css = lowerCss(source, file);
+      return { code: `export default ${JSON.stringify(css)};`, map: null };
+    },
+  };
+}
+
+function withoutDynamicImports(code: string): string {
+  const starts: Array<number> = [];
+  new Visitor({
+    ImportExpression(node) {
+      starts.push(node.start);
+    },
+  }).visit(parseSync("client.js", code).program);
+  const descending = starts.toSorted((a, b) => b - a);
+  let out = code;
+  for (const start of descending)
+    out = `${out.slice(0, start)}__nativium_import${out.slice(start + "import".length)}`;
+  return out;
+}
+
+async function buildDevClient(): Promise<string> {
+  const output = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: {
+      write: false,
+      target: TARGET,
+      minify: false,
+      rolldownOptions: {
+        input: DEV_CLIENT,
+        output: { format: "iife", codeSplitting: false },
+      },
+    },
+  });
+  const result = Array.isArray(output) ? output[0] : output;
+  if (result == null || !("output" in result))
+    throw new Error("the dev client did not build");
+  return `"use strict";\n${NO_IMPORT}\n${withoutDynamicImports(result.output[0].code)}`;
+}
+
+const devClient = cached(buildDevClient);
+
+async function serveDevClient(
+  response: ServerResponse,
+  next: (error: unknown) => void,
+): Promise<void> {
+  try {
+    const code = await devClient();
+    response.setHeader("content-type", "text/javascript");
+    response.end(code);
+  } catch (error) {
+    next(error);
+  }
+}
+
+const ABSENT_CSSSTYLE = "\0nativium:absent-cssstyle";
+
+function native(
+  source: Source,
+  api: NativeApi,
+  workers: WorkerFiles,
+  detected: () => ReadonlySet<string>,
+): Plugin {
+  let logger: Logger | null = null;
+  const project = { root: "" };
+  const hub = new Hub(
+    () => ({
+      channel: "start",
+      entry: source.entry,
+      root: project.root,
+      driver: path.posix.join("/@fs", DRIVER),
+      globals: path.posix.join("/@fs", GLOBALS),
+    }),
+    () => {
+      if (logger == null) throw new Error("the dev server has not started");
+      return logger;
+    },
+    detected,
+  );
+  return {
+    name: "nativium:native",
+    api,
+    config(userConfig, env) {
+      if (env.mode === "test") {
+        const conditions = NATIVE_CONDITIONS.filter(
+          (condition) => condition !== "browser",
+        );
+        return {
+          resolve: { conditions },
+          ssr: { resolve: { conditions: [...conditions, "node"] } },
+        };
+      }
+      const workerEntry = workerEntryOf(userConfig);
+      const framework = userConfig.environments?.[NATIVE];
+      const input = framework?.build?.rolldownOptions?.input;
+      if (typeof input === "string") source.entry = input;
+      const consumer = framework?.consumer ?? "server";
+      const isBuildsWeb = userConfig.builder?.buildApp == null;
+      return {
+        server: {
+          fs: {
+            allow: [
+              searchForWorkspaceRoot(
+                path.resolve(userConfig.root ?? process.cwd()),
+              ),
+              PACKAGE_ROOT,
+            ],
+          },
+        },
+        optimizeDeps: { rolldownOptions: { plugins: [originalMetaURL] } },
+        ...(userConfig.worker?.format == null && { worker: { format: "es" } }),
+        ...(isBuildsWeb && {
+          builder: {
+            async buildApp(builder) {
+              const { client } = builder.environments;
+              if (client != null) await builder.build(client);
+            },
+          },
+        }),
+        environments: {
+          ...(isBuildsWeb && { client: { build: { outDir: "dist/web" } } }),
+          [NATIVE]: {
+            consumer,
+            resolve: {
+              conditions: NATIVE_CONDITIONS,
+              ...(consumer === "server" && { noExternal: true }),
+            },
+            optimizeDeps:
+              env.command === "serve"
+                ? {
+                    exclude: ["@nativium/core"],
+                    noDiscovery: false,
+                    entries: [
+                      normalizePath(
+                        path.join(
+                          userConfig.root ?? process.cwd(),
+                          source.entry,
+                        ),
+                      ),
+                      GLOBALS,
+                      DRIVER,
+                      ELEMENT_BASE,
+                      DOM,
+                    ],
+                    rolldownOptions: {
+                      plugins: [
+                        {
+                          name: "nativium:without-cssstyle",
+                          resolveId: (id) =>
+                            id === "cssstyle" ? ABSENT_CSSSTYLE : null,
+                          load: (id) =>
+                            id === ABSENT_CSSSTYLE
+                              ? "module.exports = {};"
+                              : null,
+                        },
+                        originalMetaURL,
+                        {
+                          name: "nativium:runtime-shims",
+                          transform: (code, id) => {
+                            const shimmed = shimRuntime(id, code);
+                            return shimmed === code ? null : shimmed;
+                          },
+                        },
+                      ],
+                    },
+                  }
+                : { noDiscovery: true, include: [] },
+            define: {
+              "process.env.NODE_ENV": JSON.stringify(
+                env.command === "build" ? "production" : "development",
+              ),
+            },
+            dev: {
+              moduleRunnerTransform: true,
+              createEnvironment: (name, config) =>
+                new DevEnvironment(name, config, {
+                  hot: true,
+                  transport: hub.channel,
+                }),
+            },
+            build: {
+              outDir: "dist/native",
+              target: TARGET,
+              emptyOutDir: true,
+              minify: true,
+              sourcemap: true,
+              ...(workerEntry != null && { emptyOutDir: false }),
+              rolldownOptions: {
+                input: workerEntry ?? source.entry.replace(/^\//, ""),
+                checks: { toleratedTransform: false },
+                onLog(level, log, handler) {
+                  if (log.code === "EVAL" && log.id?.includes("@acemir/cssom"))
+                    return;
+                  handler(level, log);
+                },
+                output: {
+                  format: "iife",
+                  strict: true,
+                  entryFileNames: workerEntry == null ? "main.js" : "worker.js",
+                  codeSplitting: false,
+                  keepNames: true,
+                },
+              },
+            },
+          },
+        },
+      };
+    },
+    buildApp: {
+      order: "post",
+      async handler(builder) {
+        const environment = builder.environments[NATIVE];
+        if (environment != null && !environment.isBuilt)
+          await buildNative(builder, environment);
+      },
+    },
+    buildStart() {
+      if (this.environment.name !== NATIVE) return;
+      workers.assets.clear();
+      workers.workers.clear();
+    },
+    async generateBundle() {
+      if (this.environment.name === NATIVE) await emitWorkers(this, workers);
+    },
+    configureServer(server) {
+      logger = server.config.logger;
+      project.root = normalizePath(server.config.root);
+      workers.serve = serveWorkers(
+        server,
+        searchForWorkspaceRoot(server.config.root),
+      );
+      if (server.httpServer != null) hub.attach(server.httpServer);
+      mirrorLoopback(server);
+      server.middlewares.use(CLIENT_PATH, (_, response, next) => {
+        void serveDevClient(response, next);
+      });
+    },
+  };
+}
+
+export function nativium({
+  entry = "/src/main.ts",
+  intl = {},
+  app = {},
+  ...config
+}: AppConfig & {
+  entry?: string;
+  intl?: IntlOptions;
+  app?: AppOptions;
+} = {}): Array<Plugin> {
+  const source: Source = { entry };
+  const capabilities = capabilitiesPlugin(config.capabilities);
+  const workers: WorkerFiles = {
+    assets: new Map(),
+    workers: new Set(),
+    serve: (file) => file,
+  };
+  return [
+    webViewScripts(),
+    nativeSpecs(),
+    ...scoped(
+      [
+        intlPolyfills(intl, TARGET),
+        lazyParts(TARGET),
+        nativeModules(),
+        nativeSource(source),
+        ...workerPlugins(workers),
+        inlineCss(),
+        lowerSyntax(),
+        topLevelAwait(),
+        capabilities.plugin,
+      ],
+      NATIVE,
+    ),
+    native(source, { app, config }, workers, capabilities.detected),
+  ];
+}

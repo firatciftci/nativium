@@ -1,10 +1,10 @@
+import { intlSource } from "@nativium/vite/internal/intl";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { defaultLocale } from "#intl";
-import { intlSource } from "#vite-intl";
 
 const MISSING = [
   "Locale",

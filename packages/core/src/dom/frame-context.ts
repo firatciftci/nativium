@@ -9,13 +9,35 @@ import {
   ownerOf,
   pointArguments,
   retarget,
+  scriptable,
+  scriptHooks,
   setDocumentMode,
   setFrameWindow,
+  setReadyState,
 } from "#renderer";
-import { dispatch, Event, EventTarget, MessageEvent, trust } from "#web/events";
+import { realmHost } from "#web/classic-script";
+import {
+  dispatch,
+  Event,
+  EVENT_OWNER,
+  EventTarget,
+  getHandler,
+  handlerTarget,
+  MessageEvent,
+  setHandler,
+  trust,
+} from "#web/events";
+import { installDynamicImport, modulesOf } from "#web/modules";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
-import { matchMediaIn } from "./window.ts";
+import {
+  addRealm,
+  documentLoads,
+  documentRealms,
+  incumbentGlobal,
+  schedulers,
+} from "./realms.ts";
+import { matchMediaIn, WINDOW_EVENTS } from "./window.ts";
 
 const OWN = new Set([
   "window",
@@ -51,13 +73,22 @@ const OWN = new Set([
   "print",
 ]);
 
-const SCRIPTED = /<script[\s/>]|\son[a-z]+\s*=|javascript:/i;
+const EVENT_TARGET = [
+  "addEventListener",
+  "removeEventListener",
+  "dispatchEvent",
+];
+const RUNTIME_GLOBALS = new Set([
+  "clearTimeout",
+  "clearInterval",
+  "clearImmediate",
+  "print",
+]);
 
 const contexts = new WeakMap<SNDocument, FrameContext>();
 
 export function isLocalFrame(element: SNElement): boolean {
-  const srcdoc = element.getAttribute("srcdoc");
-  if (srcdoc != null) return !SCRIPTED.test(srcdoc);
+  if (element.hasAttribute("srcdoc")) return true;
   const src = element.getAttribute("src")?.trim() ?? "";
   return src === "" || src.toLowerCase() === "about:blank";
 }
@@ -74,12 +105,80 @@ function windowOf(owner: SNDocument): unknown {
   return owner === document ? globalThis : owner.defaultView;
 }
 
+function forwarded(frame: FrameWindow, name: string): PropertyDescriptor {
+  const own = Object.getOwnPropertyDescriptor(FrameWindow.prototype, name);
+  const method: unknown =
+    own?.value ?? Reflect.get(EventTarget.prototype, name);
+  if (typeof method === "function" && own?.get == null)
+    return {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: (...args: Array<unknown>): unknown =>
+        Reflect.apply(method, frame, args),
+    };
+  return {
+    configurable: true,
+    enumerable: true,
+    get: (): unknown => Reflect.get(frame, name),
+  };
+}
+
+function readThrough(global: object, name: string): PropertyDescriptor {
+  return {
+    configurable: true,
+    get: (): unknown => Reflect.get(globalThis, name),
+    set: (value: unknown) => {
+      Object.defineProperty(global, name, {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value,
+      });
+    },
+  };
+}
+
+function realmWindow(frame: FrameWindow): object | null {
+  const global = realmHost()?.create() ?? null;
+  if (global == null) return null;
+  addRealm(global);
+  const descriptors: PropertyDescriptorMap = {};
+  for (const event of WINDOW_EVENTS.split(" "))
+    descriptors[`on${event}`] = {
+      configurable: true,
+      enumerable: true,
+      get: (): unknown => getHandler(global, `on${event}`),
+      set: (value: unknown) => {
+        setHandler(global, `on${event}`, value);
+      },
+    };
+  for (const name of Object.getOwnPropertyNames(globalThis))
+    if (
+      !name.startsWith("on") &&
+      (RUNTIME_GLOBALS.has(name) || !Reflect.has(global, name))
+    )
+      descriptors[name] = readThrough(global, name);
+  Object.assign(descriptors, schedulers(global));
+  for (const name of [...OWN, ...EVENT_TARGET])
+    descriptors[name] = forwarded(frame, name);
+  Object.defineProperties(global, descriptors);
+  installDynamicImport(global, modulesOf(global), () =>
+    Reflect.get(Reflect.get(frame, "document"), "baseURI"),
+  );
+  handlerTarget(global, frame);
+  return global;
+}
+
 export class FrameWindow extends EventTarget {
   #context: FrameContext;
+  readonly global: object;
 
   constructor(context: FrameContext) {
     super();
     this.#context = context;
+    this.global = realmWindow(this) ?? this;
+    if (this.global !== this) return;
     for (const name of Object.getOwnPropertyNames(globalThis)) {
       if (OWN.has(name) || name.startsWith("on") || Reflect.has(this, name))
         continue;
@@ -94,16 +193,20 @@ export class FrameWindow extends EventTarget {
     return this.#context.document.scrollingElement;
   }
 
-  get window(): this {
-    return this;
+  override [EVENT_OWNER](): object {
+    return this.global;
   }
 
-  get self(): this {
-    return this;
+  get window(): object {
+    return this.global;
   }
 
-  get frames(): this {
-    return this;
+  get self(): object {
+    return this.global;
+  }
+
+  get frames(): object {
+    return this.global;
   }
 
   get parent(): unknown {
@@ -224,12 +327,9 @@ export class FrameWindow extends EventTarget {
     if (target != null && target !== "*" && target !== "/" && target !== origin)
       return;
     const data: unknown = structuredClone(message);
+    const source = incumbentGlobal();
     setTimeout(() => {
-      const event = new MessageEvent("message", {
-        data,
-        origin,
-        source: globalThis,
-      });
+      const event = new MessageEvent("message", { data, origin, source });
       trust(event);
       dispatch(this, event);
     }, 0);
@@ -272,13 +372,24 @@ export class FrameContext {
   private attach(owner: SNDocument): void {
     contexts.set(owner, this);
     attachFrame(this.element, owner);
-    if (this.window != null) setFrameWindow(owner, this.window);
+    if (this.window == null) return;
+    setFrameWindow(owner, this.window);
+    if (this.window.global !== this.window)
+      documentRealms.set(owner, this.window.global);
+  }
+
+  private advance(owner: SNDocument, state: DocumentReadyState): void {
+    setReadyState(owner, state);
+    fireAt(owner, "readystatechange", false);
   }
 
   private load(): void {
-    const event = new Event("load");
-    trust(event);
-    dispatch(this.element, event);
+    for (const target of [this.window, this.element]) {
+      if (target == null) continue;
+      const event = new Event("load");
+      trust(event);
+      dispatch(target, event);
+    }
   }
 
   start(): void {
@@ -299,10 +410,20 @@ export class FrameContext {
         srcdoc == null ? "about:blank" : "about:srcdoc",
       );
       this.attach(next);
-      renderDocument(next, srcdoc ?? "");
-      if (srcdoc != null) setDocumentMode(next, "no-quirks");
       this.document = next;
-      this.load();
+      setReadyState(next, "loading");
+      scriptable(() => {
+        renderDocument(next, srcdoc ?? "");
+      });
+      if (srcdoc != null) setDocumentMode(next, "no-quirks");
+      scriptHooks.inserted();
+      this.advance(next, "interactive");
+      void Promise.allSettled(documentLoads.get(next) ?? []).then(() => {
+        if (this.window !== window || this.document !== next) return;
+        fireAt(next, "DOMContentLoaded", true);
+        this.advance(next, "complete");
+        this.load();
+      });
     }, 0);
   }
 
@@ -310,6 +431,12 @@ export class FrameContext {
     this.window = null;
     attachFrame(this.element, null);
   }
+}
+
+function fireAt(target: EventTarget, type: string, isBubbling: boolean): void {
+  const event = new Event(type, { bubbles: isBubbling });
+  trust(event);
+  dispatch(target, event);
 }
 
 function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
@@ -327,7 +454,9 @@ function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
 frameMembers.defaultView = {
   get: (owner) => {
     const context = contexts.get(owner);
-    return context?.document === owner ? context.window : null;
+    return context?.document === owner
+      ? (context.window?.global ?? null)
+      : null;
   },
 };
 frameMembers.elementFromPoint = {

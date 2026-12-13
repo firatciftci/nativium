@@ -1,9 +1,9 @@
-use sveltenative_core::layout::Paint;
-use sveltenative_core::style::{Env, Profile};
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::{BODY, Pseudo};
-use sveltenative_core::vector::Command;
-use sveltenative_core::{Core, op};
+use nativium_core::layout::Paint;
+use nativium_core::style::{Env, Profile};
+use nativium_core::text::Ahem;
+use nativium_core::tree::{BODY, Pseudo};
+use nativium_core::vector::Command;
+use nativium_core::{Core, op};
 
 struct Builder {
     words: Vec<u32>,

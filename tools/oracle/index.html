@@ -2,7 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, minimum-scale=1"
+    />
     <style>
       @font-face {
         font-family: Ahem;
@@ -13,7 +16,15 @@
         font-family: Ahem !important;
       }
 
-      :where(input:is([type="date" i], [type="datetime-local" i], [type="month" i], [type="time" i], [type="week" i])) {
+      :where(
+        input:is(
+          [type="date" i],
+          [type="datetime-local" i],
+          [type="month" i],
+          [type="time" i],
+          [type="week" i]
+        )
+      ) {
         align-items: center;
         background-color: buttonface;
         border: 1px solid #a9a9a9;
@@ -27,7 +38,15 @@
         width: 15em;
       }
 
-      :where(input:is([type="date" i], [type="datetime-local" i], [type="month" i], [type="time" i], [type="week" i]):is(:disabled, :read-only)) {
+      :where(
+        input:is(
+            [type="date" i],
+            [type="datetime-local" i],
+            [type="month" i],
+            [type="time" i],
+            [type="week" i]
+          ):is(:disabled, :read-only)
+      ) {
         background-color: buttonface;
         color: graytext;
       }

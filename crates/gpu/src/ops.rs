@@ -80,6 +80,7 @@ pub const SET_IMMEDIATES: u32 = 73;
 pub const IMPORT_EXTERNAL_TEXTURE: u32 = 74;
 pub const EXPIRE_EXTERNAL_TEXTURE: u32 = 75;
 pub const VALIDATE_TEXTURE: u32 = 76;
+pub const PRESENT: u32 = 77;
 
 pub const EVENT_ADAPTER: f64 = 1.0;
 pub const EVENT_DEVICE: f64 = 2.0;
@@ -199,7 +200,7 @@ unsafe extern "C" fn work_done(
     });
 }
 
-unsafe extern "C" fn scope_ignored(
+pub(crate) unsafe extern "C" fn scope_ignored(
     _: WGPUPopErrorScopeStatus,
     _: WGPUErrorType,
     _: WGPUStringView,
@@ -925,7 +926,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                         next: core::ptr::null_mut(),
                         sType: WGPUSType_DawnTextureInternalUsageDescriptor,
                     },
-                    internalUsage: WGPUTextureUsage_CopySrc,
+                    internalUsage: WGPUTextureUsage_CopySrc | WGPUTextureUsage_TextureBinding,
                 };
                 let descriptor = WGPUTextureDescriptor {
                     nextInChain: if is_canvas && op == CREATE_TEXTURE {
@@ -1919,6 +1920,7 @@ pub fn call(op: u32, args: &[u8], out: &mut [u8], data: &mut [u8]) -> f64 {
                 0.0
             }
             COPY_EXTERNAL_IMAGE => copy_external_image(shared, &mut r, data),
+            PRESENT => crate::present::present(&mut r),
             _ => 0.0,
         }
     };

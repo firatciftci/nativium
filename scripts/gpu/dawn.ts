@@ -35,11 +35,11 @@ const PREBUILT: Record<string, { archive: string; slice: string }> = {
 };
 
 export function dawnCache(): string {
-  return path.join(os.homedir(), ".cache", "sveltenative", "gpu-dawn");
+  return path.join(os.homedir(), ".cache", "nativium", "gpu-dawn");
 }
 
 export function iosDawn(units: ReadonlyArray<string>): Array<string> {
-  return units.includes("SvelteNativeGPU") ? ["ios-arm64", "iossim-arm64"] : [];
+  return units.includes("NativiumGPU") ? ["ios-arm64", "iossim-arm64"] : [];
 }
 
 function isCached(name: string): boolean {

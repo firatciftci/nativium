@@ -22,7 +22,7 @@
 <table>
   <caption
     ><div>block</div>
-     tail</caption
+    tail</caption
   ><tbody><tr><td>c</td></tr></tbody>
 </table>
 <p>before <span><span style="display: table-cell">cell</span></span> after</p>

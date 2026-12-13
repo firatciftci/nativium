@@ -1,17 +1,12 @@
-import type { AXNode, Rect } from "@sveltenative/core/internal/a11y";
-import type {
-  HostEnv,
-  Log,
-  Message,
-  Op,
-} from "@sveltenative/core/internal/dev";
+import type { AXNode, Rect } from "@nativium/core/internal/a11y";
+import type { HostEnv, Log, Message, Op } from "@nativium/core/internal/dev";
 import type { Browser, CDPSession, FileChooser, Page } from "playwright-core";
 import {
   dragOf,
   HUB_PATH,
   pointOf,
   preferences,
-} from "@sveltenative/core/internal/dev";
+} from "@nativium/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";

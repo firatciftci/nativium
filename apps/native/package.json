@@ -3,17 +3,18 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "sveltenative dev",
+    "dev": "nativium dev",
     "build": "vite build"
   },
   "dependencies": {
-    "@sveltenative/core": "workspace:*",
+    "@nativium/svelte": "workspace:*",
     "svelte": "^5.60.2"
   },
   "devDependencies": {
-    "@sveltenative/cli": "workspace:*"
+    "@nativium/vite": "workspace:*",
+    "nativium": "workspace:*"
   },
-  "sveltenative": {
+  "nativium": {
     "ios": {
       "purposes": {
         "contacts": "NSContactsUsageDescription"

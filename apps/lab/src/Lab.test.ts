@@ -1,8 +1,4 @@
-import {
-  HeadlessData,
-  installWindow,
-  render,
-} from "@sveltenative/core/headless";
+import { HeadlessData, installWindow, render } from "@nativium/svelte/headless";
 import { afterEach, expect, it, vi } from "vitest";
 
 installWindow();
@@ -173,19 +169,25 @@ it("keeps notes in IndexedDB across launches", async () => {
 });
 
 it("trades messages with the srcdoc frame", async () => {
+  const { origin } = location;
   const app = open();
-  const element = byClass(app, "message-frame");
-  const frame = app.natives.frame(element);
-  expect(frame.attributes.get("srcdoc")).toContain("Say hello");
+  const frame = byClass(app, "message-frame");
+  if (!(frame instanceof HTMLIFrameElement))
+    throw new TypeError("not an iframe");
+  const messages = byClass(app, "frame-messages");
   await vi.waitFor(() => {
-    expect(frame.loads).toBe(1);
+    app.settle();
+    expect(text(app, messages)).toBe(`From the frame: ready (${origin})`);
   });
   app.tap(byClass(app, "ping"));
-  expect(frame.messages).toEqual([{ data: "ping", targetOrigin: "*" }]);
-  frame.reply("pong");
-  app.settle();
-  expect(text(app, byClass(app, "frame-messages"))).toBe(
-    `From the frame: pong (${frame.origin})`,
+  await vi.waitFor(() => {
+    app.settle();
+    expect(text(app, messages)).toBe(
+      `From the frame: ready (${origin}), pong (${origin})`,
+    );
+  });
+  expect(frame.contentDocument?.getElementById("out")?.textContent).toBe(
+    `Got ping from ${origin}`,
   );
 });
 

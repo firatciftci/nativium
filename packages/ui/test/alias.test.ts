@@ -1,5 +1,5 @@
 import "./setup.ts";
-import { render } from "@sveltenative/core/headless";
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import Aliased from "./fixtures/Aliased.svelte";
 
@@ -8,7 +8,7 @@ it("resolves bits-ui and vaul-svelte to the native components on native and keep
   const content = app.find(
     (element) => element.getAttribute("class") === "aliased",
   );
-  expect(content.dataset.sveltenativeSurface).toBe("fill");
+  expect(content.dataset.nativiumSurface).toBe("fill");
   expect(app.surfaces()[0]?.name).toBe("dialog");
   expect(
     app.find((element) => element.getAttribute("class") === "drawer").localName,

@@ -1,10 +1,10 @@
-use sveltenative_core::layout::Frame;
-use sveltenative_core::paint::{Image, Size};
-use sveltenative_core::style::{ComputedStyle, Env};
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::{BODY, Pseudo};
-use sveltenative_core::values::{ColorValue, Rgba};
-use sveltenative_core::{Core, op};
+use nativium_core::layout::Frame;
+use nativium_core::paint::{Image, Size};
+use nativium_core::style::{ComputedStyle, Env};
+use nativium_core::text::Ahem;
+use nativium_core::tree::{BODY, Pseudo};
+use nativium_core::values::{ColorValue, Rgba};
+use nativium_core::{Core, op};
 
 struct Builder {
     words: Vec<u32>,
@@ -357,19 +357,19 @@ fn image_input_shows_alt_text_until_its_image_loads() {
     let text = core.tree().children(alt).next().expect("alt text");
     assert!(matches!(
         &core.tree().node(text).kind,
-        sveltenative_core::tree::Kind::Text(text) if text == "Go"
+        nativium_core::tree::Kind::Text(text) if text == "Go"
     ));
     let unnamed_alt = part(&mut core, unnamed, Pseudo::After).expect("alt");
     let text = core.tree().children(unnamed_alt).next().expect("alt text");
     assert!(matches!(
         &core.tree().node(text).kind,
-        sveltenative_core::tree::Kind::Text(text) if text == "Submit"
+        nativium_core::tree::Kind::Text(text) if text == "Submit"
     ));
     let titled_alt = part(&mut core, titled, Pseudo::After).expect("alt");
     let text = core.tree().children(titled_alt).next().expect("alt text");
     assert!(matches!(
         &core.tree().node(text).kind,
-        sveltenative_core::tree::Kind::Text(text) if text == "Titled"
+        nativium_core::tree::Kind::Text(text) if text == "Titled"
     ));
     let frame = core.absolute_frame(empty).expect("frame");
     assert_eq!((frame.width, frame.height), (0.0, 0.0));

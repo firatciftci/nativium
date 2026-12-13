@@ -271,6 +271,7 @@ const NUMERIC: Record<string, Record<string, Numeric>> = {
         `The value provided is ${value}, which is an invalid size.`,
     },
   },
+  HTMLLIElement: { value: { type: "long", fallback: 0 } },
   HTMLMarqueeElement: {
     hspace: UNSIGNED,
     vspace: UNSIGNED,

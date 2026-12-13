@@ -1,8 +1,8 @@
-import { sveltenative } from "@sveltenative/core/vite";
+import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
-  plugins: sveltenative({
+  plugins: nativium({
     permissions: {
       geolocation: {
         en: "Show nearby stores",

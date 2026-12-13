@@ -9,6 +9,7 @@ export type Entry = {
   specifier: string;
   page: string;
   builds: Array<string>;
+  extends?: string;
 };
 
 export type Export = { name: string; signature: string };
@@ -24,34 +25,54 @@ const {
 
 export const ENTRIES: Array<Entry> = [
   {
-    key: "core",
-    specifier: "@sveltenative/core",
-    page: "11-sveltenative-core.md",
-    builds: [
-      "packages/core/src/start-native.ts",
-      "packages/core/src/start-web.ts",
-    ],
-  },
-  {
     key: "vite",
-    specifier: "@sveltenative/core/vite",
-    page: "10-sveltenative-core-vite.md",
-    builds: ["packages/core/src/vite.ts"],
+    specifier: "@nativium/vite",
+    page: "10-nativium-vite.md",
+    builds: ["packages/vite/src/index.ts"],
   },
   {
     key: "native",
-    specifier: "@sveltenative/core/native",
-    page: "12-sveltenative-core-native.md",
-    builds: [
-      "packages/core/src/native.svelte.ts",
-      "packages/core/src/native-web.ts",
-    ],
+    specifier: "@nativium/core/native",
+    page: "11-nativium-core-native.md",
+    builds: ["packages/core/src/native.ts", "packages/core/src/native-web.ts"],
   },
   {
     key: "headless",
-    specifier: "@sveltenative/core/headless",
-    page: "13-sveltenative-core-headless.md",
+    specifier: "@nativium/core/headless",
+    page: "12-nativium-core-headless.md",
     builds: ["packages/core/src/headless.ts"],
+  },
+  {
+    key: "integration",
+    specifier: "@nativium/core/integration",
+    page: "13-nativium-core-integration.md",
+    builds: ["packages/core/src/integration.ts"],
+  },
+  {
+    key: "svelte-vite",
+    specifier: "@nativium/svelte/vite",
+    page: "14-nativium-svelte.md",
+    builds: ["packages/svelte/src/vite.ts"],
+  },
+  {
+    key: "svelte-native",
+    specifier: "@nativium/svelte/native",
+    page: "14-nativium-svelte.md",
+    builds: ["packages/svelte/src/native.ts"],
+    extends: "native",
+  },
+  {
+    key: "svelte-headless",
+    specifier: "@nativium/svelte/headless",
+    page: "14-nativium-svelte.md",
+    builds: ["packages/svelte/src/headless.ts"],
+    extends: "headless",
+  },
+  {
+    key: "sveltekit",
+    specifier: "@nativium/sveltekit/vite",
+    page: "15-nativium-sveltekit.md",
+    builds: ["packages/sveltekit/src/vite.ts"],
   },
 ];
 
@@ -506,7 +527,17 @@ export async function apiSections(): Promise<Record<string, string>> {
   const sections: Record<string, string> = {};
   for (const entry of ENTRIES) {
     const [first = ""] = entry.builds;
-    const exports = exportsOf(first);
+    const base = ENTRIES.find(({ key }) => key === entry.extends);
+    const inherited = new Map(
+      exportsOf(base?.builds[0] ?? first).map((item) => [
+        item.name,
+        item.signature,
+      ]),
+    );
+    const exports = exportsOf(first).filter(
+      ({ name, signature }) =>
+        base == null || inherited.get(name) !== signature,
+    );
     const values = exports
       .filter(({ signature }) => /^export (?:function|class) /.test(signature))
       .map(({ name }) => name);

@@ -1,9 +1,9 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
 import { decode, encode } from "#dom/frame-wire";
 import { installWindow } from "#dom/window";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { html, nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Frames from "./fixtures/frame/Frames.svelte";
 
 type App = ReturnType<typeof render>;

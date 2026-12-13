@@ -1,4 +1,4 @@
-use sveltenative_core::generated::{
+use nativium_core::generated::{
     Content, Item, ListStyle, expand, format, marker_text, parse_content,
 };
 

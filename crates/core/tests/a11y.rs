@@ -1,7 +1,7 @@
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::{BODY, HTML};
-use sveltenative_core::{Core, op};
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::{BODY, HTML};
+use nativium_core::{Core, op};
 
 #[derive(Default)]
 struct Ops {
@@ -448,7 +448,7 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
             ("role", "dialog"),
             ("aria-modal", "true"),
             ("aria-labelledby", "title"),
-            ("data-sveltenative-surface", "fit"),
+            ("data-nativium-surface", "fit"),
             (
                 "style",
                 "position: fixed; top: 100px; left: 50px; width: 200px; height: 100px",
@@ -470,7 +470,7 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
         )],
     );
     ops.text(button, "Save");
-    let sheet = ops.element(BODY, "div", &[("data-sveltenative-surface", "")]);
+    let sheet = ops.element(BODY, "div", &[("data-nativium-surface", "")]);
     let inside = ops.element(sheet, "p", &[]);
     ops.text(inside, "Done");
     let mut core = ops.core();
@@ -501,7 +501,7 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
     assert_eq!(children(&mut core, sheet), vec![inside]);
     core.accessibility_changes();
 
-    ops.remove_attr(sheet, "data-sveltenative-surface");
+    ops.remove_attr(sheet, "data-nativium-surface");
     ops.remove_attr(main, "inert");
     ops.flush(&mut core);
     let diff = core.accessibility_changes();
@@ -509,11 +509,11 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
     assert!(diff.removed.contains(&sheet));
     assert!(included(&mut core, behind));
 
-    ops.remove_attr(dialog, "data-sveltenative-surface");
+    ops.remove_attr(dialog, "data-nativium-surface");
     ops.flush(&mut core);
     assert!(core.accessibility_changes().nodes.contains(&dialog));
     assert!(!core.accessibility().is_surface(dialog));
-    ops.attr(dialog, "data-sveltenative-surface", "fill");
+    ops.attr(dialog, "data-nativium-surface", "fill");
     ops.flush(&mut core);
     assert!(core.accessibility_changes().nodes.contains(&dialog));
     assert!(core.accessibility().is_surface(dialog));

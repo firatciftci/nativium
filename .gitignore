@@ -7,7 +7,7 @@ dist/
 *.node
 .claude/settings.local.json
 .claude/worktrees/
-.sveltenative/
+.nativium/
 build/
 .svelte-kit/
 packages/core/test/fixtures/.dev-*/

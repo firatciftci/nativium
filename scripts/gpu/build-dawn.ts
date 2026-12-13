@@ -14,7 +14,7 @@ import process from "node:process";
 import { platform } from "#core/platform";
 import { DAWN_REVISION } from "./dawn.ts";
 
-const CACHE = path.join(os.homedir(), ".cache", "sveltenative");
+const CACHE = path.join(os.homedir(), ".cache", "nativium");
 const SOURCE = path.join(CACHE, "gpu-src");
 const DAWN = path.join(SOURCE, "dawn");
 const TOOLS = path.join(SOURCE, "depot_tools");

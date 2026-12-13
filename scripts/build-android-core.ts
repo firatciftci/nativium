@@ -9,7 +9,7 @@ const argv = process.argv.slice(2);
 const crate =
   argv
     .find((arg) => arg.startsWith(PACKAGE_FLAG))
-    ?.slice(PACKAGE_FLAG.length) ?? "sveltenative-core";
+    ?.slice(PACKAGE_FLAG.length) ?? "nativium-core";
 const [outDir, hermesVersion, ...abis] = argv.filter(
   (arg) => !arg.startsWith(PACKAGE_FLAG),
 );

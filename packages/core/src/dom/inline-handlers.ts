@@ -24,6 +24,7 @@ import {
   MATHML_NAMESPACE,
   SVG_NAMESPACE,
 } from "./interfaces.ts";
+import { documentRealms } from "./realms.ts";
 import { WINDOW_HANDLERS } from "./reflection.ts";
 
 type Resolve = (name: string, mode: number) => object;
@@ -47,18 +48,37 @@ const WINDOW_NAMES = new Set(
   WINDOW_HANDLERS.split(" ").map((event) => `on${event}`),
 );
 const ERROR_PARAMETERS = ["event", "source", "lineno", "colno", "error"];
+const handlerCount = { value: 0 };
 
-const factories = new Map<string, Factory>();
-const globalHolders = new Map<string, GlobalHolder>();
+const factories = new WeakMap<object, Map<string, Factory>>();
+const globalHolders = new WeakMap<object, Map<string, GlobalHolder>>();
 
-function globalHolder(name: string): GlobalHolder {
-  const known = globalHolders.get(name);
+function perRealm<T>(
+  maps: WeakMap<object, Map<string, T>>,
+  realm: object,
+): Map<string, T> {
+  const known = maps.get(realm);
   if (known != null) return known;
-  const run = Reflect.get(globalThis, "eval") as (code: string) => GlobalHolder;
+  const created = new Map<string, T>();
+  maps.set(realm, created);
+  return created;
+}
+
+function realmOf(element: SNElement): object | null {
+  const owner = element.ownerDocument;
+  if (owner === document) return globalThis;
+  return owner == null ? null : (documentRealms.get(owner) ?? null);
+}
+
+function globalHolder(realm: object, name: string): GlobalHolder {
+  const holders = perRealm(globalHolders, realm);
+  const known = holders.get(name);
+  if (known != null) return known;
+  const run = Reflect.get(realm, "eval") as (code: string) => GlobalHolder;
   const created = run(
     `({v:{get ${name}(){return ${name}},set ${name}(__sn_v){${name}=__sn_v}},c:{${name}(...__sn_a){return ${name}(...__sn_a)}},t:{get ${name}(){return typeof ${name}==="undefined"?void 0:${name}}},h(){try{${name};return true}catch(__sn_e){return !(__sn_e instanceof ReferenceError)}}})`,
   );
-  globalHolders.set(name, created);
+  holders.set(name, created);
   return created;
 }
 
@@ -73,22 +93,23 @@ function isInScope(holder: object, name: string): boolean {
 }
 
 function scopeOf(element: SNElement): Array<object> {
+  const owner = element.ownerDocument ?? document;
   const form =
     element.namespaceURI === HTML_NAMESPACE &&
     FORM_ASSOCIATED.has(element.localName)
       ? (Reflect.get(element, "form") as object | null)
       : null;
-  return form == null ? [element, document] : [element, form, document];
+  return form == null ? [element, owner] : [element, form, owner];
 }
 
-function resolver(element: SNElement): Resolve {
+function resolver(element: SNElement, realm: object): Resolve {
   const objects = scopeOf(element);
   const resolve = (name: string, mode: number): object => {
     for (const holder of objects) if (isInScope(holder, name)) return holder;
-    const holder = globalHolder(name);
+    const holder = globalHolder(realm, name);
     if (mode === TYPEOF) return holder.t;
     if (mode === WRITE) return holder.v;
-    if (!Reflect.has(globalThis, name) && !holder.h())
+    if (!Reflect.has(realm, name) && !holder.h())
       throw thrownFrom(new ReferenceError(`${name} is not defined`), resolve);
     return mode === CALL ? holder.c : holder.v;
   };
@@ -96,13 +117,16 @@ function resolver(element: SNElement): Resolve {
 }
 
 function factoryOf(
+  realm: object,
+  url: string,
   name: string,
   parameters: Array<string>,
   body: string,
 ): Factory | null {
+  const known = perRealm(factories, realm);
   const key = `${name}(${parameters.join(",")})${body}`;
-  const known = factories.get(key);
-  if (known != null) return known;
+  const cached = known.get(key);
+  if (cached != null) return cached;
   const tools = loadScriptTools();
   if (tools == null) return null;
   const result = tools.transformHandler(name, parameters, body);
@@ -110,22 +134,26 @@ function factoryOf(
     report(
       syntaxError(
         `${scriptContext()}${result.error}`,
-        document.URL,
+        url,
         result.line,
         result.column,
       ),
     );
     return null;
   }
-  const evaluatedAs = `inline-handler-${factories.size + 1}`;
-  registerSource(evaluatedAs, document.URL, result.mappings);
-  const factory = evaluator()(result.code, evaluatedAs) as Factory;
-  factories.set(key, factory);
+  const evaluatedAs = `inline-handler-${(handlerCount.value += 1)}`;
+  registerSource(evaluatedAs, url, result.mappings);
+  const factory = evaluator(realm === globalThis ? null : realm)(
+    result.code,
+    evaluatedAs,
+  ) as Factory;
+  known.set(key, factory);
   return factory;
 }
 
 function compile(
   element: SNElement,
+  realm: object,
   name: string,
   body: string,
   isWindow: boolean,
@@ -134,9 +162,10 @@ function compile(
     isWindow && name === "onerror"
       ? ERROR_PARAMETERS
       : [element.namespaceURI === SVG_NAMESPACE ? "evt" : "event"];
-  const factory = factoryOf(name, parameters, body);
+  const url = element.ownerDocument?.URL ?? document.URL;
+  const factory = factoryOf(realm, url, name, parameters, body);
   if (factory == null) return null;
-  const handler = factory(resolver(element));
+  const handler = factory(resolver(element, realm));
   withSourceText(
     handler,
     `function ${name}(${parameters.join(", ")}) {\n${body}\n}`,
@@ -151,16 +180,18 @@ function changed(element: SNElement, name: string, text: string | null): void {
     (element.localName === "body" || element.localName === "frameset") &&
     WINDOW_NAMES.has(name);
   if (!isWindow && !isHandlerProperty(element, name)) return;
-  if (isWindow && element.ownerDocument !== document) return;
-  const owner = isWindow ? globalThis : element;
+  const windowRealm = isWindow ? realmOf(element) : null;
+  if (isWindow && windowRealm == null) return;
   setHandler(
-    owner,
+    windowRealm ?? element,
     name,
     text == null
       ? null
       : new LazyHandler((context) => {
-          if (element.ownerDocument !== document) return null;
-          const run = (): unknown => compile(element, name, text, isWindow);
+          const realm = realmOf(element);
+          if (realm == null) return null;
+          const run = (): unknown =>
+            compile(element, realm, name, text, isWindow);
           return context === "" ? run() : during(context, run);
         }),
   );

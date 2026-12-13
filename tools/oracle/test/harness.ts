@@ -5,8 +5,9 @@ import {
   addStyle,
   removeStyle,
   styles,
-} from "@sveltenative/core/internal/renderer";
-import { sveltenative } from "@sveltenative/core/vite";
+} from "@nativium/core/internal/renderer";
+import { svelte } from "@nativium/svelte/vite";
+import { nativium } from "@nativium/vite";
 import { Buffer } from "node:buffer";
 import {
   mkdirSync,
@@ -110,7 +111,7 @@ export function sharded(): {
 }
 
 export async function withClipboard<T>(run: () => Promise<T>): Promise<T> {
-  const lock = path.join(os.tmpdir(), "sveltenative-clipboard");
+  const lock = path.join(os.tmpdir(), "nativium-clipboard");
   for (;;) {
     try {
       mkdirSync(lock);
@@ -154,7 +155,8 @@ export async function startOracle({
     logLevel: "error",
     mode: "development",
     plugins: [
-      sveltenative(),
+      svelte(),
+      nativium(),
       {
         name: "oracle",
         configureServer: ({ middlewares }) => {

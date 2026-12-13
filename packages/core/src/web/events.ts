@@ -450,6 +450,10 @@ const handlerCallbacks = new WeakSet<object>();
 
 export const currentEvent: { value: Event | undefined } = { value: undefined };
 
+export const callbackRealms = {
+  run: <T>(_callback: object, run: () => T): T => run(),
+};
+
 function call(callback: Callback, owner: object, event: Event): void {
   const previous = currentEvent.value;
   currentEvent.value = event;
@@ -458,8 +462,10 @@ function call(callback: Callback, owner: object, event: Event): void {
       callback.call(owner, event);
     else
       operations.during("", () => {
-        if (typeof callback === "function") callback.call(owner, event);
-        else callback.handleEvent(event);
+        callbackRealms.run(callback, () => {
+          if (typeof callback === "function") callback.call(owner, event);
+          else callback.handleEvent(event);
+        });
       });
   } catch (error) {
     listenerFailures.count += 1;
@@ -533,13 +539,21 @@ function runHandler(owner: object, name: string, event: Event): void {
   ) {
     const { message, filename, lineno, colno, error } = event;
     const result = operations.during("", () =>
-      Reflect.apply(handler, owner, [message, filename, lineno, colno, error]),
+      callbackRealms.run(handler, () =>
+        Reflect.apply(handler, owner, [
+          message,
+          filename,
+          lineno,
+          colno,
+          error,
+        ]),
+      ),
     );
     if (result === true) event.preventDefault();
     return;
   }
   const result = operations.during("", () =>
-    Reflect.apply(handler, owner, [event]),
+    callbackRealms.run(handler, () => Reflect.apply(handler, owner, [event])),
   );
   if (result === false) event.preventDefault();
 }
@@ -760,7 +774,7 @@ function eventPath(
 }
 
 const ACTIVATION_LIFESPAN = 5000;
-const ACTIVATION = Symbol.for("sveltenative.activation");
+const ACTIVATION = Symbol.for("nativium.activation");
 
 type Activation = {
   last: number;

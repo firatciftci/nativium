@@ -3,7 +3,7 @@ import type {
   MediaPoster,
   Media as MediaSpec,
 } from "#web/media.native";
-import { mountView } from "#native/view.svelte";
+import { mountView } from "#native/view";
 import {
   childElements,
   document,

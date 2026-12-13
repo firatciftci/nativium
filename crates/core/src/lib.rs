@@ -1,4 +1,4 @@
-pub use sveltenative_crypto as crypto;
+pub use nativium_crypto as crypto;
 pub mod a11y;
 mod anchor;
 pub mod animation;
@@ -92,8 +92,8 @@ pub mod op {
     pub const NONE: u32 = u32::MAX;
 }
 
-pub const SURFACE: &str = "data-sveltenative-surface";
-pub const NATIVE_VIEW: &str = "data-sveltenative-view";
+pub const SURFACE: &str = "data-nativium-surface";
+pub const NATIVE_VIEW: &str = "data-nativium-view";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Surface {
@@ -129,7 +129,7 @@ const STATE_ATTRIBUTES: &[&str] = &[
 
 fn stale(code: u32, id: NodeId) {
     if cfg!(debug_assertions) {
-        eprintln!("sveltenative: skipped op {code} on unknown node {id}");
+        eprintln!("nativium: skipped op {code} on unknown node {id}");
     }
 }
 

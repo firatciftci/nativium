@@ -2,6 +2,7 @@
 mod abi;
 mod ffi;
 mod ops;
+mod present;
 mod wire;
 
 use core::cell::RefCell;
@@ -10,6 +11,7 @@ use std::sync::OnceLock;
 
 use ffi::*;
 pub use ops::call;
+pub use present::set_window;
 use wire::Writer;
 
 macro_rules! procs {
@@ -163,6 +165,16 @@ procs! {
     shader_module_release: WGPUProcShaderModuleRelease = "wgpuShaderModuleRelease",
     texture_release: WGPUProcTextureRelease = "wgpuTextureRelease",
     texture_view_release: WGPUProcTextureViewRelease = "wgpuTextureViewRelease",
+    instance_create_surface: WGPUProcInstanceCreateSurface = "wgpuInstanceCreateSurface",
+    surface_configure: WGPUProcSurfaceConfigure = "wgpuSurfaceConfigure",
+    surface_get_capabilities: WGPUProcSurfaceGetCapabilities = "wgpuSurfaceGetCapabilities",
+    surface_get_current_texture: WGPUProcSurfaceGetCurrentTexture = "wgpuSurfaceGetCurrentTexture",
+    surface_present: WGPUProcSurfacePresent = "wgpuSurfacePresent",
+    surface_unconfigure: WGPUProcSurfaceUnconfigure = "wgpuSurfaceUnconfigure",
+    surface_release: WGPUProcSurfaceRelease = "wgpuSurfaceRelease",
+    surface_capabilities_free_members: WGPUProcSurfaceCapabilitiesFreeMembers =
+        "wgpuSurfaceCapabilitiesFreeMembers",
+    device_get_adapter: WGPUProcDeviceGetAdapter = "wgpuDeviceGetAdapter",
 }
 
 pub(crate) fn view(text: &str) -> WGPUStringView {

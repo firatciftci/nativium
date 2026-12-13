@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import type { HeadlessAXNode as AXNode } from "@sveltenative/core/headless";
-import { render } from "@sveltenative/core/headless";
+import type { HeadlessAXNode as AXNode } from "@nativium/core/headless";
 import Select from "./fixtures/Select.svelte";
 
 function findRole(node: AXNode, role: string): AXNode | null {

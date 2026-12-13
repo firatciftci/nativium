@@ -1,7 +1,7 @@
-// Generated from hasher.native.ts by Svelte Native. Edits are overwritten.
+// Generated from hasher.native.ts by Nativium. Edits are overwritten.
 
 import Foundation
-import SvelteNative
+import Nativium
 
 struct Digest: Sendable, Equatable {
   var hex: String

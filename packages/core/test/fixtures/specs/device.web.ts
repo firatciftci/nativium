@@ -1,4 +1,4 @@
-import type { WebModule } from "@sveltenative/core/native";
+import type { WebModule } from "@nativium/core/native";
 import type { Device } from "./device.native.ts";
 
 export default {

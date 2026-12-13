@@ -1,5 +1,5 @@
+import { scanCapabilities } from "@nativium/vite/internal/capabilities";
 import { afterEach, expect, it } from "vitest";
-import { scanCapabilities } from "#native/capabilities";
 import {
   FAMILY_REPORTER,
   hasFamily,
@@ -78,7 +78,7 @@ it("throws NotSupportedError for a family a release build didn't link", () => {
   expect(hasFamily("notifications")).toBe(true);
   expect(() => useFamily("notifications")).not.toThrow();
   expect(() => useFamily("geolocation")).toThrow(
-    /add "geolocation" to capabilities\.include in sveltenative\(\)/,
+    /add "geolocation" to capabilities\.include in nativium\(\)/,
   );
   try {
     useFamily("geolocation");

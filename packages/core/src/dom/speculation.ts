@@ -24,7 +24,7 @@ type Stored = {
 type Started = { eagerness: Eagerness; abort: AbortController };
 type Target = { url: (page: URL) => URL; fetch: typeof fetch };
 
-const NAMESPACE = "sveltenative:speculation";
+const NAMESPACE = "nativium:speculation";
 const LIFETIME = 600_000;
 const EAGERNESS = new Set(["immediate", "eager", "moderate", "conservative"]);
 const RULE_KEYS = new Set([

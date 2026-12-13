@@ -1,5 +1,5 @@
-import { start } from "@sveltenative/core";
+import { mount } from "svelte";
 import App from "./App.svelte";
 import "./workers.ts";
 
-start(App);
+mount(App, { target: document.body });

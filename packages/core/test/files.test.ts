@@ -1,10 +1,10 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
 import type { AXNode } from "#a11y";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document } from "#renderer";
 import { userActivation } from "#web/events";
 import { FormData } from "#web/form-data";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 it("picks files through the native picker and submits them with the form", async () => {

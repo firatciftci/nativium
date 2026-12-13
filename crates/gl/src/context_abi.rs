@@ -51,8 +51,8 @@ pub extern "C" fn sn_gl_resolve(ctx: u32) -> u32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sn_gl_present(ctx: u32) -> u8 {
-    u8::from(crate::present(ctx))
+pub extern "C" fn sn_gl_present(ctx: u32, canvas: u32) -> u8 {
+    u8::from(crate::present(ctx, canvas))
 }
 
 #[unsafe(no_mangle)]
@@ -61,8 +61,8 @@ pub extern "C" fn sn_gl_clear_drawing_buffer(ctx: u32) {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_gl_attach(ctx: u32, window: *mut c_void) -> u8 {
-    u8::from(unsafe { crate::attach(ctx, window) })
+pub unsafe extern "C" fn sn_gl_set_window(canvas: u32, window: *mut c_void) {
+    unsafe { crate::set_window(canvas, window) };
 }
 
 #[unsafe(no_mangle)]

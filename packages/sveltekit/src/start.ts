@@ -1,0 +1,211 @@
+import type { FormPost } from "@nativium/core/internal/navigation";
+import {
+  dropPrefetches,
+  handleFormPosts,
+} from "@nativium/core/internal/navigation";
+import type { Attributes, Template } from "./template.ts";
+import { cacheData, servePrefetches } from "./data.ts";
+
+type Payload = {
+  base: string;
+  assets?: string;
+  version: string;
+  appDir: string;
+  template: Template;
+};
+type Env = Record<string, string>;
+type ActionResult =
+  | {
+      type: "success" | "failure";
+      status: number;
+      data?: unknown;
+      location?: string;
+    }
+  | { type: "redirect"; status: number; location: string }
+  | { type: "error"; status?: number; error: unknown; location?: string };
+type Client = {
+  goto: (url: string) => Promise<void>;
+  invalidateAll: () => Promise<void>;
+  applyAction: (result: ActionResult) => Promise<void>;
+  apply_action_navigation: (
+    location: string,
+    result: ActionResult,
+    shouldRefreshAll: boolean,
+  ) => Promise<void>;
+  handle_error: (
+    error: unknown,
+    event: { params: Record<string, string>; route: { id: null }; url: URL },
+  ) => Promise<unknown>;
+};
+type State = { notify_version: (version: string | null) => void };
+type Forms = { deserialize: (text: string) => unknown };
+export type Kit = {
+  init: (payload: Payload) => void;
+  start: (app: unknown, target: unknown) => Promise<void>;
+  app: () => Promise<unknown>;
+  client: () => Promise<Client>;
+  state: () => Promise<State>;
+  forms: () => Promise<Forms>;
+};
+
+const ROUTE_MISSING = "navigation_route_missing";
+const RESULTS = new Set(["success", "failure", "redirect", "error"]);
+
+const ENTRY = /(?:([A-Z_$][\w$]*)|("(?:[^"\\]|\\.)*")):("(?:[^"\\]|\\.)*")/gi;
+
+function assign(element: HTMLElement, attributes: Attributes): HTMLElement {
+  for (const [name, value] of Object.entries(attributes))
+    element.setAttribute(name, value);
+  return element;
+}
+
+async function publicEnv({ base, appDir }: Payload): Promise<Env> {
+  const env: Env = {};
+  try {
+    const response = await fetch(`${base}/${appDir}/env.js`);
+    if (!response.ok) return env;
+    const source = await response.text();
+    for (const [, name, quoted = '""', value = '""'] of source.matchAll(ENTRY))
+      env[name ?? (JSON.parse(quoted) as string)] = JSON.parse(value) as string;
+  } catch {}
+  return env;
+}
+
+function isActionResult(value: unknown): value is ActionResult {
+  return (
+    value != null &&
+    typeof value === "object" &&
+    "type" in value &&
+    RESULTS.has(String(value.type))
+  );
+}
+
+function actionLocation(action: URL): string {
+  const location = new URL(action);
+  for (const key of location.searchParams.keys())
+    if (key.startsWith("/")) location.searchParams.delete(key);
+  return location.href;
+}
+
+async function post(
+  { action, enctype, body: data }: FormPost,
+  forms: Forms,
+  state: State,
+): Promise<ActionResult | string> {
+  const headers = new Headers({
+    accept: "application/json",
+    "x-sveltekit-action": "true",
+  });
+  if (enctype !== "multipart/form-data")
+    headers.set(
+      "content-type",
+      enctype === "text/plain" ? enctype : "application/x-www-form-urlencoded",
+    );
+  const response = await fetch(action, {
+    method: "POST",
+    headers,
+    body: data,
+    cache: "no-store",
+  });
+  state.notify_version(response.headers.get("x-sveltekit-version"));
+  const text = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = forms.deserialize(text);
+  } catch {}
+  if (isActionResult(parsed)) {
+    if (parsed.type === "error" || parsed.type === "failure")
+      parsed.status = response.status;
+    return parsed;
+  }
+  if (response.redirected)
+    return { type: "redirect", status: 303, location: response.url };
+  if (response.ok) return response.url;
+  const isMessage =
+    parsed != null &&
+    typeof parsed === "object" &&
+    "message" in parsed &&
+    typeof parsed.message === "string";
+  return {
+    type: "error",
+    status: response.status,
+    error: isMessage ? parsed : { message: response.statusText },
+  };
+}
+
+async function submit(form: FormPost, kit: Kit): Promise<void> {
+  const [client, state, forms] = await Promise.all([
+    kit.client(),
+    kit.state(),
+    kit.forms(),
+  ]);
+  let result: ActionResult | string;
+  try {
+    result = await post(form, forms, state);
+  } catch (error) {
+    result = {
+      type: "error",
+      error: await client.handle_error(error, {
+        params: {},
+        route: { id: null },
+        url: new URL(location.href),
+      }),
+    };
+  }
+  if (typeof result === "string") {
+    location.assign(result);
+    return;
+  }
+  if (result.type === "redirect") {
+    await client.applyAction(result);
+    return;
+  }
+  if (result.type === "success") form.form.reset();
+  await client.apply_action_navigation(
+    new URL(result.location ?? actionLocation(form.action), location.href).href,
+    result,
+    result.type === "success",
+  );
+}
+
+export async function startKit(kit: Kit, payload: Payload): Promise<void> {
+  const env = { ...payload, env: await publicEnv(payload) };
+  Object.assign(globalThis, { __nativium_kit: env });
+  servePrefetches();
+  const started = cacheData(payload.version, async () => {
+    const client = await kit.client();
+    await client.invalidateAll();
+  });
+  kit.init(env);
+  const { template } = payload;
+  assign(document.documentElement, template.html);
+  assign(document.body, template.body);
+  const target = assign(
+    document.createElement(template.target?.tag ?? "div"),
+    template.target?.attributes ?? { style: "display: contents" },
+  );
+  document.body.append(target);
+  handleFormPosts((form) => {
+    if (form.action.origin !== location.origin) return false;
+    void submit(form, kit);
+    return true;
+  });
+  await kit.start(await kit.app(), target);
+  dropPrefetches();
+  started();
+  const { goto } = await kit.client();
+  Object.assign(globalThis, {
+    __nativium_router: {
+      goto: async (url: string): Promise<boolean> => {
+        try {
+          await goto(url);
+          return true;
+        } catch (error) {
+          if (error instanceof Error && error.message.startsWith(ROUTE_MISSING))
+            return false;
+          throw error;
+        }
+      },
+    },
+  });
+}

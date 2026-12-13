@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { DropdownMenu } from "@sveltenative/ui/internal/bits";
+  import { DropdownMenu } from "@nativium/ui/internal/bits";
 
   let wrap = $state(false);
   let grid = $state(true);

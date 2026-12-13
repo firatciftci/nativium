@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { kotlinSpecs, link, swiftSpecs } from "#link";
 
-const SPEC = `import { defineModule } from "@sveltenative/core/native";
+const SPEC = `import { defineModule } from "@nativium/core/native";
 export interface Clock { now(): number }
 export default defineModule<Clock>("Clock", {});
 `;
@@ -44,7 +44,7 @@ it("finds specs and the classes that implement them", () => {
     type: "SystemClock",
   });
   expect(kotlinSpecs(linked)[0]).toMatchObject({
-    name: "dev/sveltenative/specs/ClockSpec.kt",
+    name: "dev/nativium/specs/ClockSpec.kt",
     type: "dev.example.SystemClock",
   });
   expect(linked.files.some((file) => file.endsWith("clock.native.ts"))).toBe(
@@ -92,7 +92,7 @@ it("rejects two modules with one name", () => {
   ).toThrow(/two native modules are named Clock/);
 });
 
-const VIEW = `import { defineView, type Event } from "@sveltenative/core/native";
+const VIEW = `import { defineView, type Event } from "@nativium/core/native";
 export interface Dial { props: { level: number }; events: { turn: Event<{ level: number }> } }
 export const { Component } = defineView<Dial>("Dial", { web: async () => import("./Dial.svelte") });
 `;
@@ -108,7 +108,7 @@ it("finds the kind of each view's implementation", () => {
   );
   expect(swiftui.specs[0]).toMatchObject({
     ios: "DialViewModule",
-    android: "dev.sveltenative.specs.DialViewModule",
+    android: "dev.nativium.specs.DialViewModule",
     views: {
       ios: { kind: "swiftui", type: "DialContent" },
       android: {
@@ -164,7 +164,7 @@ function library(
 ): Record<string, string> {
   const base = `node_modules/${name}`;
   return {
-    [`${base}/package.json`]: JSON.stringify({ name, sveltenative: config }),
+    [`${base}/package.json`]: JSON.stringify({ name, nativium: config }),
     ...(spec != null && {
       [`${base}/src/clock.native.ts`]: spec,
       [`${base}/ios/Clock.swift`]: "final class SystemClock: ClockSpec {}\n",

@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import type { Rect } from "@sveltenative/core/internal/a11y";
+import type { Rect } from "@nativium/core/internal/a11y";
 import {
   Controller,
   HeadlessHost,
   isOp,
   OPS,
-} from "@sveltenative/core/internal/dev";
-import { create } from "create-sveltenative";
+} from "@nativium/core/internal/dev";
+import { create } from "create-nativium";
 import { execFile } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -138,7 +138,7 @@ async function iosStamp(udid: string, id: string): Promise<string> {
   if (container === "") return "";
   return output("plutil", [
     "-extract",
-    "sveltenativeSourceStamp",
+    "nativiumSourceStamp",
     "raw",
     path.join(container, "Info.plist"),
   ]);
@@ -172,7 +172,7 @@ async function launchIos(url: string, device: NativeDevice): Promise<void> {
     "--terminate-running-process",
     device.id,
     shell.id,
-    "-sveltenativeServer",
+    "-nativiumServer",
     url,
   ]);
 }
@@ -199,7 +199,7 @@ async function launchAndroid(url: string, device: NativeDevice): Promise<void> {
     "-n",
     `${shell.id}/${DEV_APP}.DevActivity`,
     "--es",
-    "sveltenativeServer",
+    "nativiumServer",
     url,
   ]);
 }
@@ -358,10 +358,10 @@ async function main(): Promise<number> {
     case "create": {
       const [directory] = rest;
       if (directory == null)
-        throw new Error("usage: sveltenative create <directory>");
+        throw new Error("usage: nativium create <directory>");
       process.stdout.write(
         create(directory, {
-          kit: values.kit,
+          template: values.template,
           tailwind: values.tailwind,
           ui: values.ui,
         }),

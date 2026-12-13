@@ -7,42 +7,42 @@ let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/
   ? ["libEGL", "libGLESv2"]
   : []
 
-let gpu = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/SvelteNativeGPU.xcframework")
-  ? ["SvelteNativeGPU"]
+let gpu = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/NativiumGPU.xcframework")
+  ? ["NativiumGPU"]
   : []
 
 let package = Package(
-  name: "SvelteNative",
+  name: "Nativium",
   platforms: [.iOS(.v26)],
   products: [
-    .library(name: "SvelteNative", targets: ["SvelteNative"]),
-    .library(name: "SvelteNativeGeolocation", targets: ["SvelteNativeGeolocation"]),
-    .library(name: "SvelteNativeGL", targets: ["SvelteNativeGL"] + angle),
+    .library(name: "Nativium", targets: ["Nativium"]),
+    .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
+    .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
   ] + gpu.map { .library(name: $0, targets: [$0]) },
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
   ],
   targets: [
-    .binaryTarget(name: "SvelteNativeCore", path: "Frameworks/SvelteNativeCore.xcframework"),
+    .binaryTarget(name: "NativiumCore", path: "Frameworks/NativiumCore.xcframework"),
     .binaryTarget(name: "hermesvm", path: "Frameworks/hermesvm.xcframework"),
-    .binaryTarget(name: "SvelteNativeGL", path: "Frameworks/SvelteNativeGL.xcframework"),
-    .target(name: "SvelteNativeCrypto"),
+    .binaryTarget(name: "NativiumGL", path: "Frameworks/NativiumGL.xcframework"),
+    .target(name: "NativiumCrypto"),
     .target(
-      name: "SvelteNativeEngine",
-      dependencies: ["SvelteNativeCore", "SvelteNativeCrypto", "hermesvm"],
+      name: "NativiumEngine",
+      dependencies: ["NativiumCore", "NativiumCrypto", "hermesvm"],
       cSettings: [.define("SN_TOUCHES", .when(configuration: .debug))],
       cxxSettings: [.headerSearchPath("../../Frameworks/hermes/include")],
       linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
     ),
     .target(
-      name: "SvelteNative",
-      dependencies: ["SvelteNativeEngine", "SvelteNativeCore", .product(name: "Nuke", package: "Nuke")],
+      name: "Nativium",
+      dependencies: ["NativiumEngine", "NativiumCore", .product(name: "Nuke", package: "Nuke")],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3")]
     ),
     .target(
-      name: "SvelteNativeGeolocation",
-      dependencies: ["SvelteNative"],
+      name: "NativiumGeolocation",
+      dependencies: ["Nativium"],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("CoreLocation")]
     ),

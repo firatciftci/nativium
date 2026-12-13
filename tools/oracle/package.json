@@ -1,12 +1,14 @@
 {
-  "name": "@sveltenative/oracle",
+  "name": "@nativium/oracle",
   "type": "module",
   "private": true,
   "imports": {
     "#*": "./src/*.ts"
   },
   "dependencies": {
-    "@sveltenative/core": "workspace:*",
+    "@nativium/core": "workspace:*",
+    "@nativium/svelte": "workspace:*",
+    "@nativium/vite": "workspace:*",
     "svelte": "^5.60.2"
   },
   "devDependencies": {

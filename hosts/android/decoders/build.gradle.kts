@@ -3,15 +3,15 @@ plugins {
   `maven-publish`
 }
 
-group = "dev.sveltenative"
+group = "dev.nativium"
 version = rootProject.version
 
-val abis = providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")
+val abis = providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
-val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
+val nativeDir: File = layout.buildDirectory.dir("nativium-native").get().asFile
 
 android {
-  namespace = "dev.sveltenative.decoders"
+  namespace = "dev.nativium.decoders"
   compileSdk = 37
   ndkVersion = "29.0.14206865"
 
@@ -85,7 +85,7 @@ dependencies {
   compileOnly("androidx.annotation:annotation:1.11.0")
 }
 
-val buildDecoders = tasks.register<Exec>("buildSvelteNativeDecoders") {
+val buildDecoders = tasks.register<Exec>("buildNativiumDecoders") {
   workingDir = repoRoot
   executable = "node"
   args("scripts/build-android-decoders.ts", nativeDir.path, *abis.toTypedArray())

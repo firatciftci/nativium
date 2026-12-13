@@ -58,6 +58,7 @@ export type GLHost = GLNative & {
     offset: number,
     length: number,
   ) => boolean;
+  present?: (ctx: number, canvas: number) => boolean;
   getString: (
     ctx: number,
     name: number,
@@ -84,6 +85,7 @@ export type GLTarget = {
     width: number,
     height: number,
   ) => void;
+  presented: (isDirect: boolean) => void;
   changed: () => void;
 };
 
@@ -146,6 +148,7 @@ type State = {
   supported: Array<string> | null;
   changed: boolean;
   isComposited: boolean;
+  isStale: boolean;
   token: object;
   elementBinding: () => Binding;
   setElementBinding: (value: Binding) => void;
@@ -3481,7 +3484,7 @@ const SAFARI_ONLY = new Set([
 ]);
 
 function isSafari(): boolean {
-  const host = Reflect.get(globalThis, "__sveltenative") as
+  const host = Reflect.get(globalThis, "__nativium") as
     | { platform?: string }
     | undefined;
   return host?.platform === "ios";
@@ -4256,6 +4259,7 @@ function freshState(
     supported: null,
     changed: false,
     isComposited: false,
+    isStale: false,
     token: {},
     elementBinding() {
       return state.vertexArray == null
@@ -4545,20 +4549,33 @@ export function snapshot(
   return { pixels: out, width: s.width, height: s.height };
 }
 
-export function present(context: object): void {
+export function present(context: object, canvas = 0): void {
   const s = states.get(context);
   if (s == null || s.isLost || !s.changed) return;
   s.changed = false;
+  s.isComposited = true;
+  const { alpha, premultipliedAlpha } = s.attributes;
+  if (
+    canvas !== 0 &&
+    (!alpha || premultipliedAlpha) &&
+    s.host.present?.(s.ctx, canvas) === true
+  ) {
+    s.isStale = true;
+    s.target.presented(true);
+    return;
+  }
+  s.isStale = false;
+  s.target.presented(false);
   const shot = snapshot(context);
   if (shot != null) s.target.publish(shot.pixels, shot.width, shot.height);
   if (!s.attributes.preserveDrawingBuffer) s.host.clearDrawingBuffer(s.ctx);
-  s.isComposited = true;
 }
 
 export function publishIfChanged(context: object): void {
   const s = states.get(context);
-  if (s == null || s.isLost || !s.changed) return;
+  if (s == null || s.isLost || !(s.changed || s.isStale)) return;
   const shot = snapshot(context);
+  s.isStale = false;
   if (shot != null) s.target.publish(shot.pixels, shot.width, shot.height);
 }
 

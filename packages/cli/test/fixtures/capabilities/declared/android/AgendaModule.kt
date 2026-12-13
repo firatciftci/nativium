@@ -1,8 +1,8 @@
-package dev.sveltenative.declared
+package dev.nativium.declared
 
-import dev.sveltenative.specs.AgendaPermission
-import dev.sveltenative.specs.AgendaPermissionState
-import dev.sveltenative.specs.AgendaSpec
+import dev.nativium.specs.AgendaPermission
+import dev.nativium.specs.AgendaPermissionState
+import dev.nativium.specs.AgendaSpec
 
 class AgendaModule : AgendaSpec() {
   override suspend fun people(): Double = 0.0

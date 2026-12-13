@@ -1,4 +1,4 @@
-import SvelteNative
+import Nativium
 
 final class LabModule: LabSpec {
   func spawn(label: String) -> Probe {

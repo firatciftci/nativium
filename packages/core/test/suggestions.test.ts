@@ -1,7 +1,7 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Suggestions from "./fixtures/Suggestions.svelte";
 
 it("offers datalist suggestions while a listed field has focus, as Chromium does", async () => {

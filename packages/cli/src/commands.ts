@@ -1,8 +1,8 @@
-import { OPERATIONS } from "@sveltenative/core/internal/dev";
+import { OPERATIONS } from "@nativium/core/internal/dev";
 import {
   FLAGS as CREATE_FLAGS,
   OPTIONS as CREATE_OPTIONS,
-} from "create-sveltenative";
+} from "create-nativium";
 
 export const OPTIONS = {
   ...CREATE_OPTIONS,
@@ -22,7 +22,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   simulator: { summary: "Builds for the iOS simulator instead of a device." },
   driver: {
     summary:
-      "Includes the driver so that `sveltenative drive` can test the release app. While `sveltenative dev` runs, launch the app with `-sveltenativeServer <url>` on iOS or `--es sveltenativeServer <url>` on Android.",
+      "Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.",
   },
   team: {
     value: "<id>",
@@ -42,7 +42,7 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
   port: {
     value: "<port>",
     summary:
-      "Uses the dev server on this port instead of the one recorded in `.sveltenative/dev.json`.",
+      "Uses the dev server on this port instead of the one recorded in `.nativium/dev.json`.",
   },
   help: { summary: "Prints this help." },
 };
@@ -76,9 +76,9 @@ export const COMMANDS: Record<
   },
   create: {
     args: "<directory>",
-    flags: ["kit", "tailwind", "ui"],
+    flags: ["template", "tailwind", "ui"],
     summary:
-      "Creates a new app in the directory, which must be empty or missing. `pnpm create sveltenative` runs the same command.",
+      "Creates a new app in the directory, which must be empty or missing. `pnpm create nativium` runs the same command.",
   },
   verify: {
     args: "",
@@ -97,7 +97,7 @@ export function usage(): string {
   const lines = ["Usage:"];
   for (const [name, command] of Object.entries(COMMANDS))
     lines.push(
-      `  ${["sveltenative", name, command.args, ...command.flags.map((flag) => flagUsage(flag))].filter((part) => part !== "").join(" ")}`,
+      `  ${["nativium", name, command.args, ...command.flags.map((flag) => flagUsage(flag))].filter((part) => part !== "").join(" ")}`,
       `      ${command.summary}`,
     );
   lines.push("", "Options:");

@@ -37,9 +37,8 @@ import {
   XMLHttpRequestUpload,
 } from "./xhr.ts";
 
-export const native = (
-  globalThis as typeof globalThis & { __sveltenative?: Host }
-).__sveltenative;
+export const native = (globalThis as typeof globalThis & { __nativium?: Host })
+  .__nativium;
 
 installConsole();
 installTransfer();

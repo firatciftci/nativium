@@ -1,9 +1,9 @@
 import type { CDPSession } from "playwright-core";
+import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { document as root } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 type Step = ["mark", string] | ["commit", string];

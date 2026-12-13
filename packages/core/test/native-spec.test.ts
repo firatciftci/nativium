@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { descriptor, transformSpec, viewComponent } from "#native/generate-js";
+import { descriptor, transformSpec } from "#native/generate-js";
 import { generateKotlin } from "#native/generate-kotlin";
 import { generateSwift } from "#native/generate-swift";
 import { parseSpec, SpecError } from "#native/spec";
@@ -23,14 +23,14 @@ function load(name: string): NonNullable<ReturnType<typeof parseSpec>> {
 function parse(code: string): ReturnType<typeof parseSpec> {
   return parseSpec(
     "inline.native.ts",
-    `import { defineModule, type Event, type Int } from "@sveltenative/core/native";\n${code}`,
+    `import { defineModule, type Event, type Int } from "@nativium/core/native";\n${code}`,
   );
 }
 
 function view(body: string): ReturnType<typeof parseSpec> {
   return parseSpec(
     "inline.native.ts",
-    `import { defineView, type Bindable, type Event } from "@sveltenative/core/native";\nexport interface V { ${body} }\nexport const { Component } = defineView<V>("V", { web: async () => import("./V.svelte") });`,
+    `import { defineView, type Bindable, type Event } from "@nativium/core/native";\nexport interface V { ${body} }\nexport default defineView<V>("V", { web: async () => import("./v.ts") });`,
   );
 }
 
@@ -98,9 +98,6 @@ describe("the generators", () => {
     await expect(transformSpec(code, spec, "web")).toMatchFileSnapshot(
       golden$("gauge.web.js"),
     );
-    await expect(viewComponent(spec)).toMatchFileSnapshot(
-      golden$("gauge.view.svelte"),
-    );
   });
 
   it("rejects a requirement that the spec doesn't declare or that runs synchronously", () => {
@@ -154,8 +151,8 @@ describe("the generators", () => {
     const name = "gauge.native.ts";
     const code = readFileSync(path.join(fixtures, name), "utf8");
     const release = transformSpec(code, load(name), "native", false);
-    expect(release).toContain("{ web: undefined }");
-    expect(release).not.toContain("WebGauge.svelte");
+    expect(release).toContain("web: undefined");
+    expect(release).not.toContain("web-gauge.ts");
   });
 
   it("rejects views that can't be generated", () => {

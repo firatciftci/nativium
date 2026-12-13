@@ -290,7 +290,7 @@ function uinputKeyboard(serial: string): Keyboard {
         send({
           id: 1,
           command: "register",
-          name: "Svelte Native Keyboard",
+          name: "Nativium Keyboard",
           vid: 6353,
           pid: 11_330,
           bus: "usb",

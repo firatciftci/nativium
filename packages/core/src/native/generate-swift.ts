@@ -630,10 +630,10 @@ export function generateSwift(
   const type = pascal(spec.name);
   const slots = allSlots(spec).map((slot, index) => ({ slot, index }));
   const parts = [
-    `// Generated from ${source} by Svelte Native. Edits are overwritten.`,
+    `// Generated from ${source} by Nativium. Edits are overwritten.`,
     spec.view == null
-      ? "import Foundation\nimport SvelteNative"
-      : "import Foundation\nimport SvelteNative\nimport SwiftUI\nimport UIKit",
+      ? "import Foundation\nimport Nativium"
+      : "import Foundation\nimport Nativium\nimport SwiftUI\nimport UIKit",
     ...records(spec),
     ...protocol(
       type,

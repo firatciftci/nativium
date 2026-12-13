@@ -93,6 +93,11 @@ async function launch(
     `--user-data-dir=${profile}`,
     "--no-first-run",
     "--no-default-browser-check",
+    "--no-startup-window",
+    "--use-mock-keychain",
+    "--password-store=basic",
+    "--disable-background-networking",
+    "--disable-component-update",
     `--lang=${language}`,
     ...PHONE_ARGS,
   ];
@@ -101,6 +106,11 @@ async function launch(
   const child = spawn(chromium.executablePath(), args, {
     stdio: ["ignore", "ignore", "pipe"],
     env: { ...process.env, LANGUAGE: language.replace("-", "_") },
+  });
+  const exited = new Promise<void>((resolve) => {
+    child.once("exit", () => {
+      resolve();
+    });
   });
   const endpoint = await new Promise<string>((resolve, reject) => {
     let output = "";
@@ -118,8 +128,7 @@ async function launch(
     browser,
     close: async () => {
       await browser.close();
-      const exited = new Promise((resolve) => child.once("exit", resolve));
-      child.kill();
+      child.kill("SIGKILL");
       await exited;
       rmSync(profile, {
         recursive: true,

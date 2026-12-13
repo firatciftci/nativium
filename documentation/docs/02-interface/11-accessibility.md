@@ -1,0 +1,52 @@
+---
+title: Accessibility
+---
+
+The HTML and ARIA that make a page accessible on the web make the app accessible too. The core builds an accessibility tree by Chromium's rules, which VoiceOver and TalkBack read:
+
+```html
+<button aria-pressed="false" aria-label="Like">♡ 12</button>
+<img src="/avatar.webp" alt="" width="40" height="40" />
+```
+
+A screen reader says "Like, button" and skips the image because its `alt` is empty.
+
+## What carries over
+
+- Roles, names, states, and the reading order come from your elements, as they do in a browser.
+- Headings, lists, links, and form controls get the platform's own navigation.
+- The screen reader announces `aria-live` regions and skips `inert` and `aria-hidden` elements.
+- `document.title` names the screen.
+- A double tap clicks an element. A swipe up or down steps a slider and fires `input` and `change`.
+- Text in `rem` grows with [the user's text size](units-and-safe-areas#text-that-scales).
+
+## Custom actions
+
+VoiceOver and TalkBack have a menu of actions for the current element. `aria-actions` fills it so that people don't have to swipe to each button:
+
+```html
+<p aria-actions="reply archive">Are you coming on Friday?</p>
+<button id="reply">Reply</button>
+<button id="archive">Archive</button>
+```
+
+## Focus
+
+With a hardware keyboard, Tab moves through the page in Chromium's order. Keep a visible focus ring for it:
+
+```css
+:focus-visible {
+  outline: 2px solid;
+  outline-offset: 2px;
+}
+```
+
+## Checking it
+
+[`nativium verify`](verifying-an-app) finds controls without a name and flags places where the screen reader sees something other than what you wrote. To look for yourself, print what the screen reader gets:
+
+```sh
+pnpm nativium drive reader --on ios
+```
+
+Nativium's own tests can't swipe through an app with a real screen reader, so try that on a phone before you release.

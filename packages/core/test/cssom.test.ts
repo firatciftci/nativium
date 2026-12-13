@@ -1,8 +1,8 @@
 import { StyleSheet } from "@emotion/sheet";
+import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it, vi } from "vitest";
 import { installWindow } from "#dom/window";
 import { flush, nativeHost, onFlush } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 
 render(Counter);

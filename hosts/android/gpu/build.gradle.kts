@@ -3,17 +3,17 @@ plugins {
   `maven-publish`
 }
 
-group = "dev.sveltenative"
+group = "dev.nativium"
 version = rootProject.version
 
 val hermesVersion = providers.gradleProperty("hermesVersion").get()
-val abis = providers.gradleProperty("sveltenativeAbis").getOrElse("arm64-v8a,x86_64").split(",")
+val abis = providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
-val nativeDir: File = layout.buildDirectory.dir("sveltenative-native").get().asFile
-val dawnDir: File = File(System.getProperty("user.home"), ".cache/sveltenative/gpu-dawn")
+val nativeDir: File = layout.buildDirectory.dir("nativium-native").get().asFile
+val dawnDir: File = File(System.getProperty("user.home"), ".cache/nativium/gpu-dawn")
 
 android {
-  namespace = "dev.sveltenative.gpu"
+  namespace = "dev.nativium.gpu"
   compileSdk = 37
   ndkVersion = "29.0.14206865"
 
@@ -67,10 +67,10 @@ publishing {
   }
 }
 
-val buildGPU = tasks.register<Exec>("buildSvelteNativeGPU") {
+val buildGPU = tasks.register<Exec>("buildNativiumGPU") {
   workingDir = repoRoot
   executable = "node"
-  args("scripts/build-android-core.ts", "--package=sveltenative-gpu", nativeDir.path, hermesVersion, *abis.toTypedArray())
+  args("scripts/build-android-core.ts", "--package=nativium-gpu", nativeDir.path, hermesVersion, *abis.toTypedArray())
   environment("ANDROID_NDK_ROOT", androidComponents.sdkComponents.sdkDirectory.get().dir("ndk/${android.ndkVersion}").asFile.path)
 }
 

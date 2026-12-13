@@ -1,8 +1,8 @@
+use nativium_core::style::Env;
+use nativium_core::text::Ahem;
+use nativium_core::tree::BODY;
+use nativium_core::{Core, op};
 use std::time::Instant;
-use sveltenative_core::style::Env;
-use sveltenative_core::text::Ahem;
-use sveltenative_core::tree::BODY;
-use sveltenative_core::{Core, op};
 
 const TAILWIND: &str = include_str!("fixtures/tailwind.css");
 const CONTAINERS: &str = "@container (min-width: 10px) { .never { color: red } }";
@@ -232,12 +232,7 @@ fn a_custom_property_change_recascades_only_the_elements_that_read_it() {
          p { --w: 2px; --size: 3px } \
          span { display: block; width: var(--w); --size: 3px }",
     );
-    set_attribute(
-        &mut core,
-        sveltenative_core::tree::HTML,
-        "style",
-        "--w: 7px",
-    );
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--w: 7px");
     assert_eq!(restyled(&mut core), 3);
     assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(2.0));
@@ -330,7 +325,7 @@ fn root_custom_property_benchmark() {
     for run in 0..runs {
         set_attribute(
             &mut core,
-            sveltenative_core::tree::HTML,
+            nativium_core::tree::HTML,
             "style",
             &format!("--header-height: {run}px"),
         );
@@ -353,12 +348,7 @@ fn a_selection_rule_keeps_custom_property_changes_to_their_readers() {
          p { --w: 2px } \
          span { display: block; width: var(--w) }",
     );
-    set_attribute(
-        &mut core,
-        sveltenative_core::tree::HTML,
-        "style",
-        "--w: 7px",
-    );
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--w: 7px");
     assert_eq!(restyled(&mut core), 3);
     assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
     let background = |core: &mut Core| {
@@ -370,7 +360,7 @@ fn a_selection_rule_keeps_custom_property_changes_to_their_readers() {
     assert_eq!(background(&mut core).as_deref(), Some("rgb(0, 0, 255)"));
     set_attribute(
         &mut core,
-        sveltenative_core::tree::HTML,
+        nativium_core::tree::HTML,
         "style",
         "--w: 7px; --c: red",
     );
@@ -390,12 +380,7 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
     core.tick(16.0);
     core.update();
     core.take_stats();
-    set_attribute(
-        &mut core,
-        sveltenative_core::tree::HTML,
-        "style",
-        "--w: 7px",
-    );
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--w: 7px");
     assert_eq!(restyled(&mut core), 3);
     assert_eq!(core.frame(first).map(|frame| frame.width), Some(7.0));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));

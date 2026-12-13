@@ -1,8 +1,8 @@
+import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
 import { CloseWatcher } from "#dom/close-watchers";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Dialogs from "./fixtures/Dialogs.svelte";
 
 const viewport = { width: 390, height: 844 };
@@ -74,6 +74,34 @@ describe("element fullscreen", () => {
     await expect(document.exitFullscreen()).rejects.toThrow(
       new TypeError("Document not active"),
     );
+    await app.destroy();
+  });
+
+  it("resolves the request before it fires fullscreenchange, as Chromium does", async () => {
+    const { app, activate } = setup();
+    const element = box("a");
+    const order: Array<string> = [];
+    document.addEventListener("fullscreenchange", () => {
+      order.push("change");
+      queueMicrotask(() => {
+        order.push("change microtask");
+      });
+    });
+    activate();
+    const request = element.requestFullscreen();
+    requestAnimationFrame(() => {
+      order.push("frame");
+      requestAnimationFrame(() => {
+        order.push("frame");
+      });
+    });
+    await request;
+    order.push("resolved");
+    await frame();
+    await frame();
+    const change = order.indexOf("change");
+    expect(order.indexOf("resolved")).toBeLessThan(change);
+    expect(order[change + 1]).toBe("change microtask");
     await app.destroy();
   });
 

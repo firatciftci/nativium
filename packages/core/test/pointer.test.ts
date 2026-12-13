@@ -1,6 +1,6 @@
+import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { document } from "#renderer";
-import { render } from "@sveltenative/core/headless";
 import Pointer from "./fixtures/Pointer.svelte";
 
 function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {

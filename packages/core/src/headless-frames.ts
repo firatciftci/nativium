@@ -86,7 +86,7 @@ export class FrameStub implements HeadlessFrame {
 
   run(script: string): void {
     runInNewContext(script, {
-      __sveltenative: {
+      __nativium: {
         post: (data: string, targetOrigin: string) => {
           if (targetOrigin !== "*" && targetOrigin !== this.origin) return;
           this.messages.push({ data: decode(data), targetOrigin });

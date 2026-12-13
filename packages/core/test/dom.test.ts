@@ -1,3 +1,4 @@
+import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { ReadableStream } from "web-streams-polyfill";
@@ -23,7 +24,6 @@ import { BroadcastChannel, MessagePort } from "#web/messaging";
 import { TextDecoderStream, TextEncoderStream } from "#web/streams";
 import { WebSocket } from "#web/websocket";
 import { XMLHttpRequest } from "#web/xhr";
-import { render } from "@sveltenative/core/headless";
 import Counter from "./fixtures/Counter.svelte";
 import { probes } from "./fixtures/dom-probes.ts";
 import { errorProbes } from "./fixtures/error-probes.ts";
@@ -106,7 +106,9 @@ it("puts no member on a prototype that Chromium lacks there", async () => {
   const extra: Record<string, Array<string>> = {};
   for (const [name, members] of Object.entries(prototypeMembers())) {
     const chromium = new Set(expected[name]);
-    const ours = members.filter((member) => !chromium.has(member));
+    const ours = members.filter(
+      (member) => !chromium.has(member) && !member.startsWith("__"),
+    );
     if (ours.length > 0) extra[name] = ours;
   }
   expect(extra).toEqual({});

@@ -1,6 +1,6 @@
 import "./setup.ts";
-import { render } from "@sveltenative/core/headless";
-import { nodeIdOf } from "@sveltenative/core/internal/headless";
+import { nodeIdOf } from "@nativium/core/internal/headless";
+import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import Select from "./fixtures/Select.svelte";
 
@@ -57,7 +57,7 @@ it("presents a single select as a native radio menu anchored to its trigger", ()
     (element) =>
       element.localName === "input" && element.getAttribute("name") === "fruit",
   );
-  expect(input.getAttribute("value")).toBe("banana");
+  expect((input as HTMLInputElement).value).toBe("banana");
 });
 
 it("does not deselect the chosen value of a single select", () => {

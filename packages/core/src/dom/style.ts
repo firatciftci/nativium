@@ -141,7 +141,8 @@ const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   .trim()
   .split(/\s+/);
 
-function normalizeName(name: string): string {
+function normalizeName(given: unknown): string {
+  const name = String(given);
   return name.startsWith("--") ? name : name.toLowerCase();
 }
 
@@ -590,12 +591,12 @@ export class CSSStyleDeclaration {
       : "";
   }
 
-  setProperty(name: string, value: string | null, priority = ""): void {
+  setProperty(name: string, value: unknown, priority = ""): void {
     if (stateOf(this).computed != null)
       throw readOnly(executing("setProperty"), name);
     const key = nameOf(this, name);
     if (key == null) return;
-    const text = value ?? "";
+    const text = value === null ? "" : String(value);
     if (text.trim() === "") {
       this.removeProperty(key);
       return;

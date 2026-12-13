@@ -1,11 +1,11 @@
 {
-  "name": "@sveltenative/ui",
+  "name": "@nativium/ui",
   "type": "module",
   "version": "0.0.0",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/sveltenative/sveltenative.git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
     "directory": "packages/ui"
   },
   "engines": {
@@ -13,17 +13,17 @@
   },
   "exports": {
     ".": {
-      "sveltenative": "./src/native/index.ts",
+      "nativium": "./src/native/index.ts",
       "svelte": "./src/web/index.ts",
       "default": "./src/web/index.ts"
     },
     "./internal/bits": {
-      "sveltenative": "./src/native/bits.ts",
+      "nativium": "./src/native/bits.ts",
       "svelte": "./src/web/bits.ts",
       "default": "./src/web/bits.ts"
     },
     "./internal/vaul": {
-      "sveltenative": "./src/native/vaul.ts",
+      "nativium": "./src/native/vaul.ts",
       "svelte": "./src/web/vaul.ts",
       "default": "./src/web/vaul.ts"
     },
@@ -33,7 +33,8 @@
     "svelte": "^5.60.0"
   },
   "dependencies": {
-    "@sveltenative/core": "workspace:*",
+    "@nativium/core": "workspace:*",
+    "@nativium/svelte": "workspace:*",
     "bits-ui": "2.24.0",
     "vaul-svelte": "1.0.0-next.7"
   },
@@ -49,5 +50,8 @@
   "publishConfig": {
     "directory": "dist",
     "linkDirectory": false
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*"
   }
 }

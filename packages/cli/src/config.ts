@@ -1,14 +1,14 @@
 import type {
   AndroidConfig,
   AppConfig,
-  Capabilities,
   IosConfig,
   NativeConfig,
   PlistValue,
-} from "@sveltenative/core/internal/specs";
+} from "@nativium/core/internal/specs";
+import type { Capabilities } from "@nativium/vite/integration";
 import type { ErrorObject } from "ajv";
-import { FAMILIES } from "@sveltenative/core/internal/specs";
-import schema from "@sveltenative/core/schema.json" with { type: "json" };
+import { FAMILIES } from "@nativium/core/internal/specs";
+import schema from "@nativium/vite/schema.json" with { type: "json" };
 import { Ajv } from "ajv";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -23,7 +23,7 @@ function problem({
   params,
   message = "is invalid",
 }: ErrorObject): string {
-  const at = `sveltenative${instancePath.replaceAll("/", ".")}`;
+  const at = `nativium${instancePath.replaceAll("/", ".")}`;
   if (keyword === "additionalProperties")
     return `${at}.${String(params.additionalProperty)} isn't a setting`;
   return `${at} ${message}`;
@@ -33,7 +33,7 @@ export function nativeConfig(value: unknown, file: string): NativeConfig {
   if (isNativeConfig(value)) return value;
   const problems = (isNativeConfig.errors ?? []).map((error) => problem(error));
   throw new Error(
-    `${file} has an invalid sveltenative config:\n  ${problems.join("\n  ")}`,
+    `${file} has an invalid nativium config:\n  ${problems.join("\n  ")}`,
   );
 }
 
@@ -147,7 +147,7 @@ function purposeError(
       ? "capabilities.include links it"
       : `the app uses it at ${sites.join(", ")}`;
   return new Error(
-    `${family} needs a purpose string on iOS; add permissions: { ${JSON.stringify(permission)}: "Why the app needs it" } to sveltenative() in vite.config.ts (${where})`,
+    `${family} needs a purpose string on iOS; add permissions: { ${JSON.stringify(permission)}: "Why the app needs it" } to nativium() in vite.config.ts (${where})`,
   );
 }
 

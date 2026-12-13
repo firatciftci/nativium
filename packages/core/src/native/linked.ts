@@ -1,5 +1,5 @@
-export const FAMILY_REPORTER = Symbol.for("sveltenative.family");
-export const LINKED_FAMILIES = Symbol.for("sveltenative.families");
+export const FAMILY_REPORTER = Symbol.for("nativium.family");
+export const LINKED_FAMILIES = Symbol.for("nativium.families");
 
 const reported = new Set<string>();
 
@@ -25,7 +25,7 @@ export function useFamily(name: string): void {
   }
   if (!families.has(name))
     throw new DOMException(
-      `this build doesn't link ${name}, because the build found no use of it; add "${name}" to capabilities.include in sveltenative()`,
+      `this build doesn't link ${name}, because the build found no use of it; add "${name}" to capabilities.include in nativium()`,
       "NotSupportedError",
     );
 }

@@ -32,12 +32,12 @@ const loaded: {
 
 function addon(): Addon {
   return createRequire(import.meta.url)(
-    `@sveltenative/core-${platform}/sveltenative-gpu.node`,
+    `@nativium/core-${platform}/nativium-gpu.node`,
   ) as Addon;
 }
 
 export function gpuFolder(): string {
-  return path.join(os.homedir(), ".cache", "sveltenative", "gpu", platform);
+  return path.join(os.homedir(), ".cache", "nativium", "gpu", platform);
 }
 
 export function headlessGL(): GLHost | null {
@@ -55,13 +55,7 @@ export function headlessGL(): GLHost | null {
 }
 
 export function dawnFolder(): string {
-  return path.join(
-    os.homedir(),
-    ".cache",
-    "sveltenative",
-    "gpu-dawn",
-    platform,
-  );
+  return path.join(os.homedir(), ".cache", "nativium", "gpu-dawn", platform);
 }
 
 export function headlessWebGPU(): WebGPUHost | null {

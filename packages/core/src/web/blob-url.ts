@@ -4,8 +4,7 @@ import { Blob, blobBytes } from "./form-data.ts";
 const local = new Map<string, Blob>();
 
 function host(): Host | undefined {
-  return (globalThis as typeof globalThis & { __sveltenative?: Host })
-    .__sveltenative;
+  return (globalThis as typeof globalThis & { __nativium?: Host }).__nativium;
 }
 
 function keyOf(url: string): string {

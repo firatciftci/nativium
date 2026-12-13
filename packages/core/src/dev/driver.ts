@@ -1,4 +1,3 @@
-import { flushSync } from "svelte";
 import type { Rect } from "#a11y";
 import type { Flushed, SNParent } from "#renderer";
 import { tree as axTree, decode } from "#a11y";
@@ -6,6 +5,7 @@ import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
 import { hasHistoryEntry } from "#dom/window";
+import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
 import {
@@ -80,7 +80,7 @@ function timeline(action: () => void): void {
 }
 
 function settle(): void {
-  flushSync();
+  flushFrameworks();
   flush();
 }
 
@@ -191,8 +191,7 @@ function labelOf(element: SNElement): string | null {
 function surfaceOf(element: SNElement): SNElement | null {
   let current: SNParent | null = element;
   while (current instanceof SNElement) {
-    if (slots(current).attributes.has("data-sveltenative-surface"))
-      return current;
+    if (slots(current).attributes.has("data-nativium-surface")) return current;
     current = slots(current).parent;
   }
   return null;
@@ -626,8 +625,7 @@ type Router = { goto: (url: string) => Promise<boolean> };
 
 function router(): Router | null {
   return (
-    (Reflect.get(globalThis, "__sveltenative_router") as Router | undefined) ??
-    null
+    (Reflect.get(globalThis, "__nativium_router") as Router | undefined) ?? null
   );
 }
 

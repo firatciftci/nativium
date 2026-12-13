@@ -1,5 +1,5 @@
-import { installWindow, render } from "@sveltenative/core/headless";
-import { nativeHost } from "@sveltenative/core/internal/renderer";
+import { nativeHost } from "@nativium/core/internal/renderer";
+import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtureNames } from "#fixtures";
 import {

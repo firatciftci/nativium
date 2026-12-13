@@ -1,4 +1,4 @@
-@_spi(Dev) import SvelteNative
+@_spi(Dev) import Nativium
 import UIKit
 
 @main
@@ -28,7 +28,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
     let server =
-      UserDefaults.standard.string(forKey: "sveltenativeServer").flatMap(URL.init(string:))
+      UserDefaults.standard.string(forKey: "nativiumServer").flatMap(URL.init(string:))
       ?? URL(string: "http://localhost:5173")!
     var origin = URLComponents()
     origin.scheme = server.scheme
@@ -36,13 +36,13 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     origin.port = server.port
     let name = origin.string ?? server.absoluteString
     origin.path = "/"
-    let view = SvelteNativeView(origin: name, baseURL: origin.url, url: server)
+    let view = NativiumView(origin: name, baseURL: origin.url, url: server)
     let dev = HubSession(server: server, view: view) { session in
-      let (client, response) = try await session.data(from: server.appending(path: "__sveltenative/client.js"))
+      let (client, response) = try await session.data(from: server.appending(path: "__nativium/client.js"))
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-      return (client, "sveltenative-client.js")
+      return (client, "nativium-client.js")
     }
-    let controller = SvelteNativeHostController()
+    let controller = NativiumHostController()
     controller.view = dev.view
     let window = UIWindow(windowScene: scene)
     window.rootViewController = controller

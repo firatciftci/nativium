@@ -1,15 +1,19 @@
 import type { Int } from "#native/types";
-import { defineView } from "#native/view.svelte";
+import { defineView } from "#native/view";
 
 export interface Canvas {
   props: {
     canvas: Int;
     live: boolean;
+    gpu: boolean;
+    direct: boolean;
+    width: Int;
+    height: Int;
     fit: string;
     position: Array<number>;
     rendering: string;
   };
-  methods: { draw(): void };
+  methods: { draw(): void; presented(): void };
 }
 
 export default defineView<Canvas>("sn.canvas", {

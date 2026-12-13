@@ -2,7 +2,7 @@ import type { Event } from "./types.ts";
 
 type Listener = (detail: unknown) => unknown;
 
-export const LISTEN: unique symbol = Symbol("sveltenative.listen");
+export const LISTEN: unique symbol = Symbol("nativium.listen");
 
 const observed = new WeakMap<
   object,

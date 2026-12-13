@@ -11,7 +11,7 @@ const DAWN_HEADERS =
 const include = path.join(
   os.homedir(),
   ".cache",
-  "sveltenative",
+  "nativium",
   "gpu-downloads",
   DAWN_HEADERS,
 );

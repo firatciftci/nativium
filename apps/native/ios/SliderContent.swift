@@ -1,4 +1,4 @@
-import SvelteNative
+import Nativium
 import SwiftUI
 
 struct SliderContent: SliderContentSpec {

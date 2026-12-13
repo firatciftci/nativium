@@ -1,3 +1,3 @@
-import { installWindow } from "@sveltenative/core/headless";
+import { installWindow } from "@nativium/core/headless";
 
 installWindow();

@@ -1,5 +1,5 @@
 import Foundation
-import SvelteNative
+import Nativium
 
 final class HasherModule: HasherSpec {
   var thread: String { Thread.isMainThread ? "main" : "worker" }

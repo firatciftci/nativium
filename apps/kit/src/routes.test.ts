@@ -1,6 +1,6 @@
-import type { Op } from "@sveltenative/core/internal/dev";
+import type { Op } from "@nativium/core/internal/dev";
 import type { ViteDevServer } from "vite";
-import { Controller, HeadlessHost } from "@sveltenative/core/internal/dev";
+import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
 import process from "node:process";
 import { createServer } from "vite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -108,8 +108,15 @@ async function goto(target: string): Promise<void> {
 }
 
 async function reload(): Promise<void> {
-  await drive("eval", ["setTimeout(() => location.reload(), 0)"]);
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await drive("eval", [
+    "globalThis.reloading = true; setTimeout(() => location.reload(), 0)",
+  ]);
+  await until(
+    async () =>
+      (await drive("eval", [
+        'document.readyState === "complete" && globalThis.reloading !== true',
+      ])) === true,
+  );
 }
 
 function count(fragment: string): number {
@@ -118,7 +125,7 @@ function count(fragment: string): number {
 
 async function touchSlowLink(type: string): Promise<void> {
   await drive("eval", [
-    `(() => { const selector = "a[href='/slow']"; const box = document.querySelector(selector).getBoundingClientRect(); const [id] = __sveltenative.query(0, selector); return __sveltenative.dispatch(id, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
+    `(() => { const selector = "a[href='/slow']"; const box = document.querySelector(selector).getBoundingClientRect(); const [id] = __nativium.query(0, selector); return __nativium.dispatch(id, ${JSON.stringify(type)}, box.x + 2, box.y + 2); })()`,
   ]);
 }
 
@@ -291,7 +298,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     );
     expect(
       await drive("eval", [
-        'Object.keys(sessionStorage).some((key) => key.startsWith("sveltenative:"))',
+        'Object.keys(sessionStorage).some((key) => key.startsWith("nativium:"))',
       ]),
     ).toBe(false);
   });
@@ -319,7 +326,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(count("/form/__data.json prefetch")).toBe(0);
     await drive("eval", [
-      `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __sveltenative.query(0, ".spec"); return __sveltenative.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
+      `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __nativium.query(0, ".spec"); return __nativium.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
     ]);
     await until(async () => count("/form/__data.json prefetch") === 1);
   });

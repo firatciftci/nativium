@@ -1,4 +1,4 @@
-use sveltenative_core::canvas::{op, run};
+use nativium_core::canvas::{op, run};
 
 fn numbers(bytes: &[u8]) -> Vec<f64> {
     bytes

@@ -1,4 +1,4 @@
-import { start } from "@sveltenative/core";
+import { mount } from "svelte";
 import App from "./App.svelte";
 
-start(App);
+mount(App, { target: document.body });

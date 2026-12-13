@@ -17,6 +17,7 @@ export default antfu(
       "packages/core/src/web/parts/webgl/idl.ts",
       "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
+      "packages/svelte/test/fixtures/golden/**",
     ],
     stylistic: false,
     markdown: false,
@@ -113,11 +114,9 @@ export default antfu(
   {
     files: [
       "**/vite.ts",
-      "packages/core/src/plugins.ts",
-      "packages/core/src/native/capabilities.ts",
-      "packages/core/src/vite-intl.ts",
-      "packages/core/src/vite-parts.ts",
-      "packages/core/src/vite-workers.ts",
+      "packages/svelte/src/plugins.ts",
+      "packages/core/src/script-build.ts",
+      "packages/vite/src/*.ts",
       "packages/core/src/web/indexeddb.ts",
       "apps/*/api.ts",
     ],
@@ -228,7 +227,7 @@ export default antfu(
     rules: { "no-restricted-imports": "off" },
   },
   {
-    files: ["packages/core/test/fixtures/*.svelte"],
+    files: ["packages/{core,svelte}/test/fixtures/*.svelte"],
     rules: {
       "svelte/no-at-html-tags": "off",
       "svelte/no-navigation-without-resolve": "off",
@@ -294,6 +293,10 @@ export default antfu(
       "unicorn/prefer-module": "off",
       "unicorn/prefer-query-selector": "off",
     },
+  },
+  {
+    files: ["documentation/docs/*/examples/**/*.ts"],
+    rules: { "ts/restrict-template-expressions": "off" },
   },
   {
     files: ["packages/cli/src/web.ts"],

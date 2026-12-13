@@ -1,6 +1,6 @@
-import { buildAndroidDevApp } from "@sveltenative/cli/internal/android";
-import { devShell } from "@sveltenative/cli/internal/build";
-import { buildIosDevApp } from "@sveltenative/cli/internal/ios";
+import { buildAndroidDevApp } from "nativium/internal/android";
+import { devShell } from "nativium/internal/build";
+import { buildIosDevApp } from "nativium/internal/ios";
 import path from "node:path";
 import process from "node:process";
 

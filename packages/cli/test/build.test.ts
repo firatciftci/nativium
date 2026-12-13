@@ -1,4 +1,4 @@
-import { HeadlessHost } from "@sveltenative/core/internal/dev";
+import { HeadlessHost } from "@nativium/core/internal/dev";
 import { execFileSync } from "node:child_process";
 import {
   existsSync,
@@ -14,37 +14,32 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   bundleApp,
   compile,
   hermesc,
   idSegment,
-} from "@sveltenative/cli/internal/build";
+} from "nativium/internal/build";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
 const counter = fileURLToPath(
   new URL("../../../apps/counter", import.meta.url),
 );
+const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
-
-async function until(isReady: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if (isReady()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new Error("timed out");
-}
 
 async function serve(
   bundle: string,
   requests: Array<string> = [],
+  onRequest: (pathname: string) => void = () => {},
 ): Promise<{ server: ReturnType<typeof createServer>; port: number }> {
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     requests.push(url.pathname);
+    onRequest(url.pathname);
     const file = path.join(bundle, url.pathname);
     if (existsSync(file) && statSync(file).isFile()) {
       response.end(readFileSync(file));
@@ -71,7 +66,10 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
     true,
   );
   const requests: Array<string> = [];
-  const { server, port } = await serve(app.bundle, requests);
+  const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
+  const { server, port } = await serve(app.bundle, requests, (pathname) => {
+    if (pathname.startsWith("/images/")) resolve();
+  });
   const probe = path.join(app.bundle, "strict-probe.js");
   writeFileSync(
     probe,
@@ -80,16 +78,59 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
   try {
     await host.start();
-    await until(
-      () =>
-        Number(host.evaluate('document.querySelectorAll("article").length')) >=
-        20,
-    );
-    await until(() =>
-      requests.some((request) => request.startsWith("/images/")),
-    );
+    await imageRequested;
+    expect(
+      Number(host.evaluate('document.querySelectorAll("article").length')),
+    ).toBeGreaterThanOrEqual(20);
     expect(requests).toContain("/api/posts/0.json");
     expect(host.evaluate("globalThis.strictProbe")).toBe(true);
+  } finally {
+    host.close();
+    server.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 180_000);
+
+it("runs top-level await in Chromium's module order and compiles a worker that awaits", async () => {
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  const app = await bundleApp(tla, { outDir: out });
+  const { server, port } = await serve(app.bundle);
+  const probe = path.join(app.bundle, "strict-probe.js");
+  writeFileSync(
+    probe,
+    `${readFileSync(path.join(app.bundle, "main.js"), "utf8")}${STRICT_PROBE}`,
+  );
+  const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
+  try {
+    await host.start();
+    await vi.waitFor(
+      () => {
+        expect(
+          String(host.evaluate("JSON.stringify(globalThis.tlaOrder)")),
+        ).toContain("lazy 4");
+      },
+      { timeout: 60_000, interval: 25 },
+    );
+    expect(
+      JSON.parse(String(host.evaluate("JSON.stringify(globalThis.tlaOrder)"))),
+    ).toEqual([
+      "slow start",
+      "sibling",
+      "slow end",
+      "main",
+      "lazy start",
+      "lazy end",
+      "lazy 4",
+    ]);
+    expect(host.evaluate("globalThis.strictProbe")).toBe(true);
+    expect(
+      readdirSync(app.bundle, { recursive: true, encoding: "utf8" }),
+    ).toEqual(
+      expect.arrayContaining([
+        "main.hbc",
+        expect.stringMatching(/worker-\w+\.hbc$/),
+      ]),
+    );
   } finally {
     host.close();
     server.close();
@@ -142,7 +183,7 @@ it("compiles the main, Intl, worker runtime, and worker scripts as strict byteco
       expect.arrayContaining([
         "main.hbc",
         "intl.hbc",
-        path.join("__sveltenative", "worker-runtime.hbc"),
+        path.join("__nativium", "worker-runtime.hbc"),
         expect.stringMatching(/items-worker-\w+\.hbc$/),
       ]),
     );
@@ -220,21 +261,21 @@ it("compiles listed workers with async break checks", () => {
   const bundle = mkdtempSync(path.join(tmpdir(), "sn-hbc-"));
   try {
     writeFileSync(path.join(bundle, "main.js"), "globalThis.main = 1;\n");
-    mkdirSync(path.join(bundle, "__sveltenative"));
+    mkdirSync(path.join(bundle, "__nativium"));
     mkdirSync(path.join(bundle, "assets"));
     writeFileSync(
       path.join(bundle, "assets", "spin.js"),
       "for (;;) globalThis.count = (globalThis.count ?? 0) + 1;\n",
     );
     writeFileSync(
-      path.join(bundle, "__sveltenative", "workers.json"),
+      path.join(bundle, "__nativium", "workers.json"),
       JSON.stringify(["assets/spin.js"]),
     );
     compile(bundle);
     expect(existsSync(path.join(bundle, "assets", "spin.js"))).toBe(false);
-    expect(
-      existsSync(path.join(bundle, "__sveltenative", "workers.json")),
-    ).toBe(false);
+    expect(existsSync(path.join(bundle, "__nativium", "workers.json"))).toBe(
+      false,
+    );
     const dump = (file: string): string =>
       execFileSync(hermesc(), ["-dump-bytecode", file], { encoding: "utf8" });
     expect(dump(path.join(bundle, "assets", "spin.hbc"))).toContain(

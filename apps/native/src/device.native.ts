@@ -1,5 +1,5 @@
-import type { Event, Int, Observed } from "@sveltenative/core/native";
-import { defineModule, NativeObject } from "@sveltenative/core/native";
+import type { Event, Int, Observed } from "@nativium/svelte/native";
+import { defineModule, NativeObject } from "@nativium/svelte/native";
 
 export type ImpactStyle = "light" | "medium" | "heavy";
 

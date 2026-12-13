@@ -1,7 +1,7 @@
-#include "sveltenative_gl_glue.hpp"
-#include "sveltenative_gl_abi.h"
+#include "nativium_gl_glue.hpp"
+#include "nativium_gl_abi.h"
 
-namespace sveltenative::gl {
+namespace nativium::gl {
 
 void installGenerated(jsi::Runtime &rt, jsi::Object &target) {
   define(rt, target, "activeTexture", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {

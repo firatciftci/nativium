@@ -836,6 +836,92 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativium-core"
+version = "0.0.0"
+dependencies = [
+ "accesskit",
+ "color",
+ "cssparser",
+ "cssparser-color",
+ "filtra",
+ "flate2",
+ "gif",
+ "idna_adapter",
+ "image-webp",
+ "jpeg-encoder",
+ "kurbo",
+ "libwebp-sys",
+ "nativium-crypto",
+ "precomputed-hash",
+ "resvg",
+ "rustc-hash",
+ "selectors",
+ "serde_json",
+ "svgtypes",
+ "taffy",
+ "tiny-skia",
+ "ttf-parser",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "unicode-vo",
+ "url",
+ "usvg",
+ "wuff",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "nativium-crypto"
+version = "0.0.0"
+dependencies = [
+ "aes",
+ "chacha20poly1305",
+ "ed25519-dalek",
+ "getrandom",
+ "ghash",
+ "x25519-dalek",
+ "zeroize",
+]
+
+[[package]]
+name = "nativium-gl"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
+name = "nativium-gpu"
+version = "0.0.0"
+dependencies = [
+ "libloading",
+]
+
+[[package]]
+name = "nativium-gpu-node"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "nativium-gl",
+ "nativium-gpu",
+]
+
+[[package]]
+name = "nativium-node"
+version = "0.0.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "nativium-core",
+ "zeroize",
+]
+
+[[package]]
 name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1221,92 +1307,6 @@ name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
-
-[[package]]
-name = "sveltenative-core"
-version = "0.0.0"
-dependencies = [
- "accesskit",
- "color",
- "cssparser",
- "cssparser-color",
- "filtra",
- "flate2",
- "gif",
- "idna_adapter",
- "image-webp",
- "jpeg-encoder",
- "kurbo",
- "libwebp-sys",
- "precomputed-hash",
- "resvg",
- "rustc-hash",
- "selectors",
- "serde_json",
- "sveltenative-crypto",
- "svgtypes",
- "taffy",
- "tiny-skia",
- "ttf-parser",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-segmentation",
- "unicode-vo",
- "url",
- "usvg",
- "wuff",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
-name = "sveltenative-crypto"
-version = "0.0.0"
-dependencies = [
- "aes",
- "chacha20poly1305",
- "ed25519-dalek",
- "getrandom",
- "ghash",
- "x25519-dalek",
- "zeroize",
-]
-
-[[package]]
-name = "sveltenative-gl"
-version = "0.0.0"
-dependencies = [
- "libloading",
-]
-
-[[package]]
-name = "sveltenative-gpu"
-version = "0.0.0"
-dependencies = [
- "libloading",
-]
-
-[[package]]
-name = "sveltenative-gpu-node"
-version = "0.0.0"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "sveltenative-gl",
- "sveltenative-gpu",
-]
-
-[[package]]
-name = "sveltenative-node"
-version = "0.0.0"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "sveltenative-core",
- "zeroize",
-]
 
 [[package]]
 name = "svgtypes"

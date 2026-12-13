@@ -1,7 +1,6 @@
 import "./web/ui-events.ts";
 import type { DefaultTreeAdapterMap, html as parse5 } from "parse5";
 import { defaultTreeAdapter, parseFragment } from "parse5";
-import { createRenderer } from "svelte/renderer";
 import type { NamedNodeMap } from "./dom/attributes.ts";
 import type { FontFaceSet } from "./dom/fonts.ts";
 import type {
@@ -138,6 +137,7 @@ import {
   handlerAccessor,
   HashChangeEvent,
   InputEvent,
+  int32,
   KeyboardEvent,
   LISTENER_CHANGED,
   MessageEvent,
@@ -246,6 +246,7 @@ const FULLSCREEN_STATE = 2_097_152;
 
 export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
 const documentModes = new WeakMap<SNDocument, DocumentMode>();
+const readyStates = new WeakMap<SNDocument, DocumentReadyState>();
 const MODE_STATES: Record<DocumentMode, number> = {
   "no-quirks": 0,
   quirks: QUIRKS_STATE,
@@ -254,6 +255,13 @@ const MODE_STATES: Record<DocumentMode, number> = {
 
 export function documentMode(owner: SNDocument): DocumentMode {
   return documentModes.get(owner) ?? "no-quirks";
+}
+
+export function setReadyState(
+  owner: SNDocument,
+  state: DocumentReadyState,
+): void {
+  readyStates.set(owner, state);
 }
 
 export function setDocumentMode(owner: SNDocument, mode: DocumentMode): void {
@@ -679,22 +687,6 @@ export function addStyle(css: string, scope?: number): number {
   return bridge.addSheet(css, scope);
 }
 
-export function appendStyles(
-  effect: (run: () => void) => void,
-  anchor: SNNode,
-  css: { hash: string; code: string },
-): void {
-  effect(() => {
-    const root = anchor.getRootNode();
-    const target = root instanceof SNShadowRoot ? root : roots().document.head;
-    if (target.querySelector(`#${css.hash}`) != null) return;
-    const style = createElement("style");
-    writeAttribute(style, "id", css.hash);
-    insertNode(style, createText(css.code), null);
-    insertNode(target, style, null);
-  });
-}
-
 export function styles(): ReadonlyMap<
   number,
   { css: string; scope: number | undefined }
@@ -826,8 +818,14 @@ export function textOf(node: SNNode): string {
   return text;
 }
 
-function toNode(item: NodeLike): SNChild | SNFragment {
-  return typeof item === "string" ? createText(item) : item;
+function toNode(item: unknown): SNChild | SNFragment {
+  return item instanceof SNNode || item instanceof SNDocument
+    ? linked(item)
+    : createText(String(item));
+}
+
+function emptyIfNull(value: unknown): string {
+  return value === null ? "" : String(value);
 }
 
 export function convertNodes(
@@ -1693,8 +1691,11 @@ function reflect(
         return value ?? "";
       },
       set(this: SNElement, value: unknown) {
+        const isSet = Boolean(value);
         if (kind === "boolean")
-          writeAttribute(this, attribute, value === true ? "" : null);
+          writeAttribute(this, attribute, isSet ? "" : null);
+        else if (kind === "length")
+          writeAttribute(this, attribute, String(int32(value)));
         else writeAttribute(this, attribute, String(value));
       },
     });
@@ -2023,8 +2024,8 @@ export class SNElement extends SNNode {
     return slots(this).attributes.get("id") ?? "";
   }
 
-  set id(value: string) {
-    writeAttribute(this, "id", value);
+  set id(value: unknown) {
+    writeAttribute(this, "id", String(value));
   }
 
   get className(): string | SVGAnimatedString {
@@ -2032,9 +2033,9 @@ export class SNElement extends SNNode {
     return slots(this).attributes.get("class") ?? "";
   }
 
-  set className(value: string) {
+  set className(value: unknown) {
     if (this.namespaceURI !== SVG_NAMESPACE)
-      writeAttribute(this, "class", value);
+      writeAttribute(this, "class", String(value));
   }
 
   get classList(): DOMTokenList {
@@ -2063,8 +2064,8 @@ export class SNElement extends SNNode {
     return state.styleDeclaration;
   }
 
-  set style(value: string) {
-    writeAttribute(this, "style", value);
+  set style(value: unknown) {
+    writeAttribute(this, "style", String(value));
   }
 
   get dataset(): DOMStringMap {
@@ -2077,9 +2078,9 @@ export class SNElement extends SNNode {
     return renderedText(this);
   }
 
-  set innerText(value: string) {
+  set innerText(value: unknown) {
     during(setting("innerText", "HTMLScriptElement"), () => {
-      replaceAll(this, textWithBreaks(value));
+      replaceAll(this, textWithBreaks(emptyIfNull(value)));
     });
   }
 
@@ -2091,9 +2092,9 @@ export class SNElement extends SNNode {
     return childrenHTML(templateContent(this) ?? this);
   }
 
-  set innerHTML(value: string) {
+  set innerHTML(value: unknown) {
     const context = setting("innerHTML", "Element");
-    const fragment = markupFragment(this, this, value, context);
+    const fragment = markupFragment(this, this, emptyIfNull(value), context);
     during(context, () => {
       replaceAll(templateContent(this) ?? this, [fragment]);
     });
@@ -2103,9 +2104,9 @@ export class SNElement extends SNNode {
     return `${shadowHTML(this, options)}${childrenHTML(templateContent(this) ?? this, options)}`;
   }
 
-  setHTMLUnsafe(value: string): void {
+  setHTMLUnsafe(value: unknown): void {
     replaceAll(templateContent(this) ?? this, [
-      parseHTML(this, value, "body", true),
+      parseHTML(this, String(value), "body", true),
     ]);
   }
 
@@ -2157,7 +2158,7 @@ export class SNElement extends SNNode {
     return serialize(this);
   }
 
-  set outerHTML(value: string) {
+  set outerHTML(value: unknown) {
     const failure = setting("outerHTML", "Element");
     if (this.parentNode instanceof SNDocument)
       throw new DOMException(
@@ -2172,7 +2173,7 @@ export class SNElement extends SNNode {
         markupFragment(
           this,
           parent instanceof SNElement ? parent : null,
-          value,
+          emptyIfNull(value),
           failure,
         ),
       ],
@@ -2180,7 +2181,7 @@ export class SNElement extends SNNode {
     );
   }
 
-  insertAdjacentHTML(position: string, value: string): void {
+  insertAdjacentHTML(position: string, value: unknown): void {
     const place = adjacentPlace(this, position, "insertAdjacentHTML");
     if (place == null)
       throw new DOMException(
@@ -2193,7 +2194,7 @@ export class SNElement extends SNNode {
       markupFragment(
         this,
         parent instanceof SNElement ? parent : null,
-        value,
+        String(value),
         executing("insertAdjacentHTML", "Element"),
       ),
       anchor,
@@ -2283,8 +2284,8 @@ export class SNElement extends SNNode {
     return slots(this).sourceURL;
   }
 
-  set src(next: string) {
-    writeAttribute(this, "src", next);
+  set src(next: unknown) {
+    writeAttribute(this, "src", String(next));
   }
 
   get href(): string | SVGAnimatedString | undefined {
@@ -2297,9 +2298,9 @@ export class SNElement extends SNNode {
     return urlPart(this)?.href ?? slots(this).attributes.get("href") ?? "";
   }
 
-  set href(value: string) {
+  set href(value: unknown) {
     if (this.namespaceURI !== SVG_NAMESPACE)
-      writeAttribute(this, "href", value);
+      writeAttribute(this, "href", String(value));
   }
 
   get origin(): string {
@@ -2341,16 +2342,16 @@ export class SNElement extends SNNode {
       : resolveURL(action, this);
   }
 
-  set action(value: string) {
-    writeAttribute(this, "action", value);
+  set action(value: unknown) {
+    writeAttribute(this, "action", String(value));
   }
 
   get method(): string {
     return formMethod(slots(this).attributes.get("method") ?? "get");
   }
 
-  set method(value: string) {
-    writeAttribute(this, "method", value);
+  set method(value: unknown) {
+    writeAttribute(this, "method", String(value));
   }
 
   get enctype(): string {
@@ -2364,8 +2365,8 @@ export class SNElement extends SNNode {
       : resolveURL(action, this);
   }
 
-  set formAction(value: string) {
-    writeAttribute(this, "formaction", value);
+  set formAction(value: unknown) {
+    writeAttribute(this, "formaction", String(value));
   }
 
   get formMethod(): string {
@@ -2457,8 +2458,8 @@ export class SNElement extends SNNode {
     return state.forTokens;
   }
 
-  set htmlFor(value: string) {
-    writeAttribute(this, "for", value);
+  set htmlFor(value: unknown) {
+    writeAttribute(this, "for", String(value));
   }
 
   get list(): SNElement | null {
@@ -2508,8 +2509,8 @@ export class SNElement extends SNNode {
     }
   }
 
-  set type(value: string) {
-    writeAttribute(this, "type", value);
+  set type(value: unknown) {
+    writeAttribute(this, "type", String(value));
   }
 
   get value(): string {
@@ -2531,13 +2532,16 @@ export class SNElement extends SNNode {
     return sanitizeValue(this.type, rawValueOf(this), slots(this).attributes);
   }
 
-  set value(next: string) {
+  set value(next: unknown) {
+    const isNullEmpty =
+      slots(this).tag === "input" || slots(this).tag === "textarea";
+    const text = isNullEmpty ? emptyIfNull(next) : String(next);
     if (slots(this).tag === "select") {
-      selectByValue(this, next);
+      selectByValue(this, text);
       return;
     }
     if (slots(this).tag === "input" && this.type === "file") {
-      if (next !== "")
+      if (text !== "")
         throw new DOMException(
           "Failed to set the 'value' property on 'HTMLInputElement': This input element accepts a filename, which may only be programmatically set to the empty string.",
           "InvalidStateError",
@@ -2548,11 +2552,11 @@ export class SNElement extends SNNode {
     if (slots(this).tag === "output") {
       if (!slots(this).isValueDirty) slots(this).dirtyValue = textOf(this);
       slots(this).isValueDirty = true;
-      this.textContent = next;
+      this.textContent = text;
       return;
     }
     if (!hasLiveValue(this)) {
-      writeAttribute(this, "value", next);
+      writeAttribute(this, "value", text);
       return;
     }
     const previous = this.value;
@@ -2560,8 +2564,8 @@ export class SNElement extends SNNode {
     setLiveValue(
       this,
       slots(this).tag === "input"
-        ? sanitizeValue(this.type, next, slots(this).attributes)
-        : next,
+        ? sanitizeValue(this.type, text, slots(this).attributes)
+        : text,
     );
     if (isSelectable(this) && this.value !== previous) moveCaretToEnd(this);
   }
@@ -2574,12 +2578,13 @@ export class SNElement extends SNNode {
     return slots(this).attributes.get("value") ?? "";
   }
 
-  set defaultValue(next: string) {
+  set defaultValue(next: unknown) {
+    const text = String(next);
     if (slots(this).tag === "output" && slots(this).isValueDirty)
-      slots(this).dirtyValue = next;
+      slots(this).dirtyValue = text;
     else if (slots(this).tag === "textarea" || slots(this).tag === "output")
-      this.textContent = next;
-    else writeAttribute(this, "value", next);
+      this.textContent = text;
+    else writeAttribute(this, "value", text);
   }
 
   get valueAsNumber(): number {
@@ -2693,8 +2698,8 @@ export class SNElement extends SNNode {
     return slots(this).selectedState !== 0;
   }
 
-  set selected(next: boolean) {
-    const isSelected = next;
+  set selected(next: unknown) {
+    const isSelected = Boolean(next);
     const select = ownerSelect(this);
     const wasSelected = this.selected;
     slots(this).isSelectednessDirty = true;
@@ -2711,8 +2716,8 @@ export class SNElement extends SNNode {
       : text;
   }
 
-  set text(next: string) {
-    this.textContent = next;
+  set text(next: unknown) {
+    this.textContent = String(next);
   }
 
   get label(): string {
@@ -2721,17 +2726,17 @@ export class SNElement extends SNNode {
     return label ?? "";
   }
 
-  set label(next: string) {
-    writeAttribute(this, "label", next);
+  set label(next: unknown) {
+    writeAttribute(this, "label", String(next));
   }
 
   get checked(): boolean {
     return slots(this).checkedness;
   }
 
-  set checked(next: boolean) {
+  set checked(next: unknown) {
     slots(this).isCheckedDirty = true;
-    setCheckedness(this, next);
+    setCheckedness(this, Boolean(next));
   }
 
   get defaultChecked(): boolean {
@@ -2742,8 +2747,8 @@ export class SNElement extends SNNode {
     return slots(this).isIndeterminate;
   }
 
-  set indeterminate(next: boolean) {
-    slots(this).isIndeterminate = next;
+  set indeterminate(next: unknown) {
+    slots(this).isIndeterminate = Boolean(next);
     validation.isStale = true;
   }
 
@@ -2893,8 +2898,8 @@ export class SNElement extends SNNode {
     return isFocusable(this) && !isEditingHost(this) ? 0 : -1;
   }
 
-  set tabIndex(value: number) {
-    writeAttribute(this, "tabindex", String(value));
+  set tabIndex(value: unknown) {
+    writeAttribute(this, "tabindex", String(int32(value)));
   }
 
   get currentCSSZoom(): number {
@@ -3184,7 +3189,8 @@ export const VOID_TAGS = new Set([
   "wbr",
 ]);
 
-export function attributeName(element: SNElement, name: string): string {
+export function attributeName(element: SNElement, given: unknown): string {
+  const name = String(given);
   if (element.namespaceURI !== HTML_NAMESPACE) return name;
   const lowered = name.toLowerCase();
   if (lowered === name || !name.includes(":")) return lowered;
@@ -3288,8 +3294,8 @@ export class SNFragment extends SNNode {
     super(create);
   }
 
-  getElementById(id: string): SNElement | null {
-    return elementWithId(this, id);
+  getElementById(id: unknown): SNElement | null {
+    return elementWithId(this, String(id));
   }
 }
 
@@ -3340,12 +3346,12 @@ export class SNShadowRoot extends SNFragment {
     return childrenHTML(this);
   }
 
-  set innerHTML(value: string) {
+  set innerHTML(value: unknown) {
     replaceAll(this, [
       markupFragment(
         this,
         this.host,
-        value,
+        emptyIfNull(value),
         setting("innerHTML", "ShadowRoot"),
       ),
     ]);
@@ -3355,8 +3361,8 @@ export class SNShadowRoot extends SNFragment {
     return childrenHTML(this, options);
   }
 
-  setHTMLUnsafe(value: string): void {
-    replaceAll(this, [parseHTML(this.host, value, "body", true)]);
+  setHTMLUnsafe(value: unknown): void {
+    replaceAll(this, [parseHTML(this.host, String(value), "body", true)]);
   }
 
   get activeElement(): SNElement | null {
@@ -3828,8 +3834,7 @@ export abstract class SNCharacterData extends SNNode {
   }
 
   set data(text: unknown) {
-    const next = text === null ? "" : String(text);
-    replaceData(this, 0, slots(this).characters.length, next);
+    replaceData(this, 0, slots(this).characters.length, emptyIfNull(text));
   }
 
   get length(): number {
@@ -4396,7 +4401,7 @@ export class SNDocument extends EventTarget {
   }
 
   get readyState(): string {
-    return "complete";
+    return readyStates.get(this) ?? "complete";
   }
 
   get compatMode(): string {
@@ -4480,8 +4485,8 @@ export class SNDocument extends EventTarget {
       .trim();
   }
 
-  set title(value: string) {
-    slots(this).titleText = value;
+  set title(value: unknown) {
+    slots(this).titleText = String(value);
     const element = titleElement();
     if (element != null) element.textContent = slots(this).titleText;
     scheduleFlush();
@@ -4491,8 +4496,8 @@ export class SNDocument extends EventTarget {
     return nativeHost()?.cookie?.(this.URL) ?? "";
   }
 
-  set cookie(value: string) {
-    nativeHost()?.setCookie?.(this.URL, value);
+  set cookie(value: unknown) {
+    nativeHost()?.setCookie?.(this.URL, String(value));
   }
 
   hasFocus(): boolean {
@@ -4540,7 +4545,8 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  createElement(name: string, options?: string | { is?: string }): SNElement {
+  createElement(given: unknown, options?: string | { is?: string }): SNElement {
+    const name = String(given);
     const customName =
       typeof options === "object" ? (options.is ?? null) : null;
     const { contentType } = slots(this);
@@ -4577,14 +4583,14 @@ export class SNDocument extends EventTarget {
     return element;
   }
 
-  createTextNode(data: string): SNText {
-    const text = createText(data);
+  createTextNode(data: unknown): SNText {
+    const text = createText(String(data));
     setOwner(text, this);
     return text;
   }
 
-  createComment(data: string): SNComment {
-    const comment = createComment(data);
+  createComment(data: unknown): SNComment {
+    const comment = createComment(String(data));
     setOwner(comment, this);
     return comment;
   }
@@ -4620,8 +4626,8 @@ export class SNDocument extends EventTarget {
     return clone;
   }
 
-  getElementById(id: string): SNElement | null {
-    return byId(id);
+  getElementById(id: unknown): SNElement | null {
+    return byId(String(id));
   }
 
   querySelector(selector: string): SNElement | null {
@@ -4755,7 +4761,12 @@ function baseURL(): string {
 const bases = watchElements("base");
 
 export function documentBaseURI(owner = roots().document): string {
-  const { URL: address } = owner;
+  const host = frameHosts.get(owner);
+  const address =
+    host != null &&
+    (owner.URL === "about:srcdoc" || owner.URL === "about:blank")
+      ? documentBaseURI(ownerOf(host))
+      : owner.URL;
   let first: SNElement | null = null;
   for (const base of bases)
     if (
@@ -4801,6 +4812,16 @@ export function createdIn<T>(owner: SNDocument | null, run: () => T): T {
     return run();
   } finally {
     creating.owner = previous;
+  }
+}
+
+export function scriptable<T>(run: () => T): T {
+  const previous = insertion.isScriptable;
+  insertion.isScriptable = true;
+  try {
+    return run();
+  } finally {
+    insertion.isScriptable = previous;
   }
 }
 
@@ -4897,14 +4918,8 @@ selectionHooks.fragment = (start, markup) => {
           reacting(() => createElement("body", true, null, HTML_NAMESPACE)),
         )
       : element;
-  if (slots(owner).contentType === "text/html") {
-    insertion.isScriptable = true;
-    try {
-      return parseHTML(context, markup);
-    } finally {
-      insertion.isScriptable = false;
-    }
-  }
+  if (slots(owner).contentType === "text/html")
+    return scriptable(() => parseHTML(context, markup));
   return parseXMLFragment(
     context,
     markup,
@@ -4983,6 +4998,12 @@ function parsedAttributes(
   }
 }
 
+function parsedTag(name: string, namespace: string): string {
+  return namespace === SVG_NAMESPACE && name === "fedropshadow"
+    ? "feDropShadow"
+    : name;
+}
+
 function fromParsed(
   node: DefaultTreeAdapterMap["childNode"],
   isDeclarative = false,
@@ -4994,7 +5015,7 @@ function fromParsed(
     node.attrs.find((attribute) => attribute.name === "is")?.value ?? null;
   const namespace: string = node.namespaceURI;
   const element = createElement(
-    node.tagName,
+    parsedTag(node.tagName, namespace),
     false,
     customName,
     namespace === "" ? null : namespace,
@@ -5549,12 +5570,21 @@ function layoutRead(): void {
 }
 
 const frameTasks: Array<() => void> = [];
+const laterTasks: Array<() => void> = [];
 
 export function beginFrame(): void {
+  didBeginFrame();
+}
+
+export function didBeginFrame(): boolean {
+  let hasRun = fixup.isPending;
   if (fixup.isPending) fixFocus();
   if (frames.isWatchingSkips) {
     const skips = askCore({ op: "skips" }) as Skips | null;
-    if (skips != null) dispatchSkips(skips);
+    if (skips != null) {
+      hasRun ||= skips.changes.length > 0;
+      dispatchSkips(skips);
+    }
   }
   if (!frames.isInside) {
     frames.isInside = true;
@@ -5564,12 +5594,14 @@ export function beginFrame(): void {
   const due = frames.queue.filter(({ at }) => at <= frames.index);
   frames.queue = frames.queue.filter(({ at }) => at > frames.index);
   for (const { target, event } of due) dispatch(target, event);
-  for (const task of frameTasks.splice(0)) task();
+  const tasks = frameTasks.splice(0);
+  for (const task of tasks) task();
   if (frames.queue.length > 0) requestFrame();
+  return hasRun || due.length > 0 || tasks.length > 0;
 }
 
 export function inNextFrame(task: () => void): void {
-  frameTasks.push(task);
+  (frames.isInside ? laterTasks : frameTasks).push(task);
   requestFrame();
 }
 
@@ -5582,6 +5614,10 @@ export function afterFrame(callback: () => void): void {
 
 export function endFrame(): void {
   frames.isInside = false;
+  if (laterTasks.length > 0) {
+    frameTasks.push(...laterTasks.splice(0));
+    requestFrame();
+  }
   for (const callback of frameEnd.splice(0)) callback();
 }
 
@@ -5984,7 +6020,7 @@ export function scrollports(
   const out: Array<[SNElement, DOMRectLike]> = [];
   let current = slots(element).parent;
   while (current !== body && current !== html && current instanceof SNElement) {
-    if (slots(current).attributes.has("data-sveltenative-surface")) return out;
+    if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
       SCROLLING.has(computedOf(current, "overflow-x")) ||
       SCROLLING.has(computedOf(current, "overflow-y"))
@@ -6717,46 +6753,6 @@ function cleanControl(element: SNElement): void {
     setCheckedness(element, slots(element).attributes.has("checked"));
 }
 
-const setterCache = new WeakMap<object, Set<string>>();
-
-function settersOf(element: SNElement): Set<string> {
-  const prototype: unknown = Object.getPrototypeOf(element);
-  if (typeof prototype !== "object" || prototype == null) return new Set();
-  const cached = setterCache.get(prototype);
-  if (cached != null) return cached;
-  const found = new Set<string>();
-  let current: unknown = element;
-  while (
-    typeof current === "object" &&
-    current != null &&
-    !interfaces.isBuiltin(current)
-  ) {
-    const descriptors = Object.entries(
-      Object.getOwnPropertyDescriptors(current),
-    );
-    for (const [key, descriptor] of descriptors)
-      if (descriptor.set != null) found.add(key);
-    current = Object.getPrototypeOf(current);
-  }
-  setterCache.set(prototype, found);
-  return found;
-}
-
-function isCustomProperty(
-  element: SNElement,
-  name: string,
-  value: unknown,
-): boolean {
-  if (
-    name === "style" ||
-    (slots(element).customName == null && !slots(element).tag.includes("-"))
-  )
-    return false;
-  return custom.hooks?.isDefined(element) === true
-    ? settersOf(element).has(name)
-    : typeof value === "object" && value != null;
-}
-
 function slotAttributeChanged(element: SNElement, name: string): void {
   if (shadows.count === 0) return;
   const { parent } = slots(element);
@@ -6816,13 +6812,6 @@ function labelsOf(control: SNElement): Array<SNElement> {
     (element) =>
       slots(element).tag === "label" && labeledControl(element) === control,
   );
-}
-
-function isPropertyBacked(element: SNElement, name: string): boolean {
-  const { tag } = slots(element);
-  if (name === "value") return tag === "input" || tag === "textarea";
-  if (name === "checked") return tag === "input";
-  return name === "selected" && tag === "option";
 }
 
 function isEmptied(emptied: Set<SNParent>, parent: SNParent | null): boolean {
@@ -7111,7 +7100,11 @@ export function listedControls(form: SNElement): Array<SNElement> {
 function formControls(form: SNElement): Array<SNElement> {
   const root = rootOf(form);
   const scope =
-    root instanceof SNElement || root instanceof SNFragment ? root : html;
+    root instanceof SNElement || root instanceof SNFragment
+      ? root
+      : root instanceof SNDocument
+        ? root.documentElement
+        : html;
   return [...descendants(scope)].filter(
     (element) => formOwner(element) === form && isListed(element),
   );
@@ -7443,52 +7436,6 @@ function documentQuery(selector: string, method: string): Array<SNElement> {
   return doesMatch(html, selector, method, "Document")
     ? [html, ...found]
     : found;
-}
-
-const BOOLEAN_ATTRIBUTES = new Set([
-  "allowfullscreen",
-  "async",
-  "autofocus",
-  "autoplay",
-  "checked",
-  "controls",
-  "default",
-  "defer",
-  "disabled",
-  "formnovalidate",
-  "hidden",
-  "inert",
-  "ismap",
-  "loop",
-  "multiple",
-  "muted",
-  "nomodule",
-  "novalidate",
-  "open",
-  "playsinline",
-  "readonly",
-  "required",
-  "reversed",
-  "selected",
-]);
-
-function attributeText(name: string, value: unknown): string | null {
-  switch (typeof value) {
-    case "string": {
-      return value;
-    }
-    case "number":
-    case "bigint": {
-      return String(value);
-    }
-    case "boolean": {
-      if (!BOOLEAN_ATTRIBUTES.has(name)) return String(value);
-      return value ? "" : null;
-    }
-    default: {
-      return null;
-    }
-  }
 }
 
 const FOCUS = 4;
@@ -9938,11 +9885,7 @@ function didStepRange(element: SNElement, direction: number): boolean {
     attributeNumber(element, "max", isRange ? 100 : Infinity),
   );
   const step = attributeNumber(element, "step", 1);
-  const current = attributeNumber(
-    element,
-    "value",
-    isRange ? min + (max - min) / 2 : 0,
-  );
+  const current = Number(element.value);
   const next = Math.min(max, Math.max(min, current + direction * step));
   if (next === current) return false;
   setControlValue(element, String(next));
@@ -10713,95 +10656,6 @@ export function hostScrollEnded(id: number): void {
   queueScroll(element, "scrollend", frames.index);
   beginFrame();
 }
-
-export default createRenderer<{
-  fragment: SNFragment;
-  element: SNElement;
-  text: SNText;
-  comment: SNComment;
-}>({
-  createFragment,
-  createElement: (name: string, namespace?: string) =>
-    createElement(name, true, null, namespace ?? HTML_NAMESPACE),
-  createText,
-  createComment,
-  getNodeType(node) {
-    return slots(node).kind as "element" | "text" | "comment" | "fragment";
-  },
-  getText(node) {
-    return node.data;
-  },
-  setText(node, text) {
-    node.data = text;
-  },
-  getAttribute(element, name) {
-    return slots(element).attributes.get(name) ?? null;
-  },
-  setAttribute(element, name, value: unknown) {
-    if (isCustomProperty(element, name, value)) {
-      Reflect.set(element, name, value);
-      return;
-    }
-    const text = attributeText(name, value);
-    if (!isPropertyBacked(element, name)) {
-      writeAttribute(element, name, text);
-      return;
-    }
-    if (slots(element).tag !== "textarea")
-      writeAttribute(element, name, text, false);
-    if (name === "checked" && slots(element).isCheckedDirty)
-      setCheckedness(element, text != null);
-    else if (
-      name === "value" &&
-      (slots(element).isValueDirty || slots(element).tag === "textarea") &&
-      hasLiveValue(element)
-    )
-      setLiveValue(element, text ?? "");
-  },
-  removeAttribute(element, name) {
-    writeAttribute(element, name, null);
-  },
-  hasAttribute(element, name) {
-    return slots(element).attributes.has(name);
-  },
-  getFirstChild(node) {
-    return slots(node).first;
-  },
-  getLastChild(node) {
-    return slots(node).last;
-  },
-  getNextSibling(node) {
-    return slots(node).next;
-  },
-  getParent(node) {
-    return slots(node).parent;
-  },
-  insert(parent, node, anchor) {
-    insertNode(parent, node, anchor);
-  },
-  remove(node) {
-    removeNode(node);
-  },
-  addEventListener(element, type, handler: unknown, options: unknown) {
-    element.addEventListener(
-      type,
-      handler as (event: Event) => void,
-      options as boolean | { capture?: boolean },
-    );
-  },
-  removeEventListener(element, type, handler: unknown, options: unknown) {
-    element.removeEventListener(
-      type,
-      handler as (event: Event) => void,
-      options as boolean | { capture?: boolean },
-    );
-  },
-  embed({ parent }) {
-    if (parent instanceof SNElement || parent instanceof SNFragment)
-      return { container: parent };
-    throw new TypeError("content can only mount into Svelte Native nodes");
-  },
-});
 
 installTextSelection();
 installNodeMembers();

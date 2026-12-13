@@ -107,7 +107,8 @@ export class Attr {
       : binding.value;
   }
 
-  set value(next: string) {
+  set value(given: unknown) {
+    const next = String(given);
     const binding = bindingOf(this);
     if ("owner" in binding)
       attributeHooks.write(binding.owner, nameOf(this), next);

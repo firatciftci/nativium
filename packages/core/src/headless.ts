@@ -1,8 +1,6 @@
 import "./dom/html-element.ts";
-import type { Component } from "svelte";
 import { Buffer } from "node:buffer";
 import vm from "node:vm";
-import { flushSync, mount, unmount } from "svelte";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
@@ -19,6 +17,7 @@ import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
+import type { Realms } from "./web/classic-script.ts";
 import { decode, tree } from "./a11y.ts";
 import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
@@ -47,8 +46,9 @@ import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
+import { flushFrameworks } from "./hooks.ts";
 import { imageSize } from "./image-size.ts";
-import renderer, {
+import {
   activate,
   activeElement,
   beginFrame,
@@ -183,6 +183,23 @@ function isOwnFetch(current: unknown): boolean {
   );
 }
 
+function nodeRealms(): Realms {
+  const contexts = new WeakMap<object, vm.Context>();
+  return {
+    create: () => {
+      const context = vm.createContext();
+      const global = vm.runInContext("globalThis", context) as object;
+      contexts.set(global, context);
+      return global;
+    },
+    evaluate: (global, source, url) => {
+      const context = contexts.get(global);
+      if (context == null) throw new TypeError("not the global of a realm");
+      return vm.runInContext(source, context, { filename: url }) as unknown;
+    },
+  };
+}
+
 function pageFetch(host: Parameters<typeof createFetch>[0]): unknown {
   const fetch = createFetch(host);
   pageFetches.add(fetch);
@@ -302,7 +319,7 @@ function memoryStorage(map: Map<string, string>): HostStorage {
 }
 
 class Headless {
-  private readonly instance: Record<string, unknown>;
+  private readonly stop: unknown;
   private readonly images: (src: string) => LoadedImage;
   private readonly cssImages:
     | ((url: string) => Uint8Array | null | undefined)
@@ -325,7 +342,7 @@ class Headless {
   readonly gamepads: HeadlessGamepads;
 
   constructor(
-    component: Component,
+    start: HeadlessStart,
     {
       url,
       viewport,
@@ -451,6 +468,7 @@ class Headless {
     Object.assign(host, workers.host());
     scriptHost.evaluate = (source, url) =>
       vm.runInThisContext(source, { filename: url });
+    scriptHost.realms = nodeRealms();
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
@@ -515,7 +533,7 @@ class Headless {
     installWindow();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
-    this.instance = mount(component, { target: body, renderer });
+    this.stop = start(dom(body));
     this.settle();
   }
 
@@ -637,7 +655,7 @@ class Headless {
     beginFrame();
     let rounds = 0;
     do {
-      flushSync();
+      flushFrameworks();
       flush();
       rounds += 1;
     } while (
@@ -1087,12 +1105,14 @@ class Headless {
 
   async destroy(): Promise<void> {
     this.internal.workers.close();
-    await unmount(this.instance);
+    if (typeof this.stop === "function") await (this.stop as () => unknown)();
     this.settle();
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
   }
 }
+
+export type HeadlessStart = (body: HTMLElement) => unknown;
 
 function elementAt(id: number | null): SNElement | null {
   for (const element of elements(html))
@@ -1100,11 +1120,11 @@ function elementAt(id: number | null): SNElement | null {
   return null;
 }
 
-export function render(
-  component: Component,
+export function launch(
+  start: HeadlessStart,
   options?: HeadlessOptions,
 ): Headless {
-  return new Headless(component, options);
+  return new Headless(start, options);
 }
 
 export type { Headless };

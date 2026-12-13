@@ -1,8 +1,9 @@
 import type { Canvas } from "#web/canvas.native";
-import { mountView } from "#native/view.svelte";
+import { mountView } from "#native/view";
 import {
   afterFrame,
   document,
+  endFrame,
   flush,
   hostFailed,
   hostLoaded,
@@ -56,6 +57,10 @@ class CanvasElement {
         direction: () =>
           computed(element, "direction") === "rtl" ? "rtl" : "ltr",
         color: () => computed(element, "color") || "black",
+        presented: (isChanged) => {
+          if (isChanged) this.sync();
+          if (this.surface.isDirect) this.view?.methods.presented();
+        },
       },
     );
     this.surface.element = element;
@@ -64,7 +69,7 @@ class CanvasElement {
   sync(): void {
     const { element } = this;
     const id = this.surface.id;
-    if (id === 0 || !element.isConnected || !CanvasView.attach.supported) {
+    if (id === 0 || !element.isConnected || !CanvasView.supported) {
       this.view?.close();
       this.view = null;
       byId.delete(id);
@@ -73,6 +78,12 @@ class CanvasElement {
     const props = {
       canvas: id,
       live: this.isTransferred,
+      gpu:
+        this.surface.context != null &&
+        !(this.surface.context instanceof CanvasRenderingContext2D),
+      direct: this.surface.isDirect,
+      width: this.surface.width,
+      height: this.surface.height,
       ...presentation(element),
     };
     if (this.view != null) {
@@ -143,6 +154,7 @@ function resized(element: SNElement): void {
     dimension(element, "width"),
     dimension(element, "height"),
   );
+  canvas.sync();
 }
 
 function syncCanvases(): void {
@@ -236,6 +248,8 @@ function reflectDimension(name: "width" | "height"): PropertyDescriptor {
 export function installCanvas(): void {
   if (installed.isDone) return;
   installed.isDone = true;
+  const host = nativeHost();
+  if (host != null) host.frameEnd = endFrame;
   addImageSource((value) => {
     if (!(value instanceof SNElement)) return;
     if (slots(value).tag === "canvas") {

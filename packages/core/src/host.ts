@@ -210,6 +210,7 @@ export type Host = Backend & {
   animations?: (request: string) => string;
   text?: (request: string) => string;
   animationEvents?: () => void;
+  frameEnd?: () => void;
   fonts?: () => string;
   loadFont?: (index: number) => void;
   fontsChanged?: () => void;
@@ -242,15 +243,17 @@ export type Host = Backend & {
   scriptBase?: string;
   read?: (url: string) => string | null;
   evaluate?: (source: string, url: string) => unknown;
+  createRealm?: () => object | null;
+  evaluateInRealm?: (global: object, source: string, url: string) => unknown;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;
 };
 
 export function host(): Host {
-  const found = (globalThis as typeof globalThis & { __sveltenative?: Host })
-    .__sveltenative;
+  const found = (globalThis as typeof globalThis & { __nativium?: Host })
+    .__nativium;
   if (found == null)
-    throw new Error("no native host: globalThis.__sveltenative is missing");
+    throw new Error("no native host: globalThis.__nativium is missing");
   return found;
 }

@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
-import type { App } from "@sveltenative/cli/internal/build";
+import type { App } from "nativium/internal/build";
 import { androidProject, manifestOverlay } from "#android";
 import { iosProject, plist, privacyManifest } from "#ios";
-import { bundleApp } from "@sveltenative/cli/internal/build";
+import { bundleApp } from "nativium/internal/build";
 
 const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
 
@@ -50,7 +50,7 @@ it("links a family the app uses, with its purpose string and permissions", async
   expect(app.linked.families).toEqual(["geolocation"]);
   const capabilities = JSON.parse(
     readFileSync(
-      path.join(fixture("used"), ".sveltenative/capabilities.json"),
+      path.join(fixture("used"), ".nativium/capabilities.json"),
       "utf8",
     ),
   ) as { families: Record<string, Array<{ file: string; line: number }>> };
@@ -59,7 +59,7 @@ it("links a family the app uses, with its purpose string and permissions", async
   ]);
   const { info, manifest, dependencies } = declarations(app);
   expect(dependencies).toContain(
-    '{"package":"SvelteNative","product":"SvelteNativeGeolocation"}',
+    '{"package":"Nativium","product":"NativiumGeolocation"}',
   );
   expect(info).toContain(
     '"NSLocationWhenInUseUsageDescription":"Show nearby stores"',
@@ -82,13 +82,13 @@ it("links a family the app uses, with its purpose string and permissions", async
   );
   const main = readFileSync(path.join(app.bundle, "main.js"), "utf8");
   expect(main.split("\n", 1)[0]).toBe(
-    '"use strict";globalThis[Symbol.for("sveltenative.families")] = ["geolocation"];',
+    '"use strict";globalThis[Symbol.for("nativium.families")] = ["geolocation"];',
   );
 }, 60_000);
 
 it("fails a build whose family has no purpose string, naming the call site", async () => {
   await expect(build("missing")).rejects.toThrow(
-    'geolocation needs a purpose string on iOS; add permissions: { "geolocation": "Why the app needs it" } to sveltenative() in vite.config.ts (the app uses it at src/main.ts:1:1)',
+    'geolocation needs a purpose string on iOS; add permissions: { "geolocation": "Why the app needs it" } to nativium() in vite.config.ts (the app uses it at src/main.ts:1:1)',
   );
 }, 60_000);
 
@@ -96,7 +96,7 @@ it("links nothing for an app that uses no family", async () => {
   const app = await build("unused");
   expect(app.linked.families).toEqual([]);
   const { info, manifest, dependencies } = declarations(app);
-  expect(dependencies).not.toContain("SvelteNativeGeolocation");
+  expect(dependencies).not.toContain("NativiumGeolocation");
   expect(info).not.toContain("UsageDescription");
   expect(manifest).not.toContain("uses-permission");
 }, 60_000);
@@ -105,7 +105,7 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
   const app = await build("webgl");
   expect(app.linked.families).toEqual(["gl"]);
   expect(app.linked.units).toEqual({
-    ios: ["SvelteNativeGL"],
+    ios: ["NativiumGL"],
     android: ["gl"],
     modules: [],
   });
@@ -114,7 +114,7 @@ it("links the GL unit only for an app that asks for a WebGL context", async () =
     specs: null,
   });
   expect(JSON.stringify(project.targets[app.product]?.dependencies)).toContain(
-    '"product":"SvelteNativeGL"',
+    '"product":"NativiumGL"',
   );
   const unused = await build("unused");
   expect(unused.linked.units).toEqual({ ios: [], android: [], modules: [] });
@@ -124,7 +124,7 @@ it("links the GPU unit only for an app that uses navigator.gpu", async () => {
   const app = await build("webgpu");
   expect(app.linked.families).toEqual(["webgpu"]);
   expect(app.linked.units).toEqual({
-    ios: ["SvelteNativeGPU"],
+    ios: ["NativiumGPU"],
     android: ["gpu"],
     modules: [],
   });
@@ -133,7 +133,7 @@ it("links the GPU unit only for an app that uses navigator.gpu", async () => {
 it("links the GPU unit for an app that uses navigator.gpu only in a worker", async () => {
   const app = await build("webgpu-worker");
   expect(app.linked.families).toEqual(["webgpu"]);
-  expect(app.linked.units.ios).toEqual(["SvelteNativeGPU"]);
+  expect(app.linked.units.ios).toEqual(["NativiumGPU"]);
 }, 60_000);
 
 it("links the Android video decoders only for an app that uses media elements", async () => {
@@ -145,11 +145,11 @@ it("links the Android video decoders only for an app that uses media elements", 
     modules: [],
   });
   expect(androidProject(app).gradle.dependencies).toContain(
-    "dev.sveltenative:decoders",
+    "dev.nativium:decoders",
   );
   const unused = await build("unused");
   expect(androidProject(unused).gradle.dependencies).not.toContain(
-    "dev.sveltenative:decoders",
+    "dev.nativium:decoders",
   );
 }, 60_000);
 

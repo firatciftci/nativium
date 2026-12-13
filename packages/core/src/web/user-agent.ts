@@ -1,4 +1,4 @@
-import manifest from "@sveltenative/core/package.json" with { type: "json" };
+import manifest from "@nativium/core/package.json" with { type: "json" };
 import { idl, slotted } from "./idl.ts";
 
 export type DeviceSystem = { os: string; browser: string; model: string };
@@ -104,7 +104,7 @@ export function browserIdentity(
   profile: "android" | "ios",
   system: DeviceSystem,
 ): BrowserIdentity {
-  const suffix = ` SvelteNative/${manifest.version}`;
+  const suffix = ` Nativium/${manifest.version}`;
   if (profile === "ios") {
     const userAgent = `Mozilla/5.0 (iPhone; CPU iPhone OS ${system.os} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${system.browser} Mobile/15E148 Safari/604.1${suffix}`;
     return {

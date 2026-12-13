@@ -1,13 +1,13 @@
-import { flushSync } from "svelte";
 import type { Host } from "./host.ts";
 import type { NativeDetail, NativeListener } from "./native-types.ts";
+import { flushFrameworks } from "./hooks.ts";
 import { flush, nativeHost, slots, SNElement } from "./renderer.ts";
 
 export function nodeIdOf(element: object | null): number | null {
   return element instanceof SNElement ? slots(element).nodeId : null;
 }
 
-export const VIEW_ATTRIBUTE = "data-sveltenative-view";
+export const VIEW_ATTRIBUTE = "data-nativium-view";
 
 const listeners = new Map<number, NativeListener>();
 const views = new Map<number, NativeView>();
@@ -15,7 +15,7 @@ const connected = new WeakSet<Host>();
 const handles = { next: 0 };
 
 function settle(): void {
-  flushSync();
+  flushFrameworks();
   flush();
 }
 

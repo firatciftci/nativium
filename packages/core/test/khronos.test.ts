@@ -1,11 +1,11 @@
 import type { Browser, Page } from "playwright-core";
+import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { runInThisContext } from "node:vm";
 import { chromium } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import * as webgl from "#web/parts/webgl";
-import { render } from "@sveltenative/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 import { khronosCase, khronosPages } from "./khronos.ts";
 

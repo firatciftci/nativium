@@ -1,11 +1,11 @@
+import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
-import type { Headless } from "@sveltenative/core/headless";
+import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { headlessGL } from "#headless-gl";
 import * as webgl from "#web/parts/webgl";
-import { render } from "@sveltenative/core/headless";
 import Canvas from "./fixtures/canvas/Canvas.svelte";
 
 installWindow();
@@ -603,7 +603,7 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
     session.app = render(Canvas);
     const canvas = document.createElement("canvas");
     const gl = canvas.getContext("webgl2")!;
-    Reflect.set(globalThis, "__sveltenative", { platform: "ios" });
+    Reflect.set(globalThis, "__nativium", { platform: "ios" });
     try {
       expect(gl.getParameter(gl.VERSION)).toBe("WebGL 2.0");
       expect(gl.getParameter(gl.SHADING_LANGUAGE_VERSION)).toBe(
@@ -613,7 +613,7 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
         "WEBGL_shader_pixel_local_storage",
       );
     } finally {
-      Reflect.deleteProperty(globalThis, "__sveltenative");
+      Reflect.deleteProperty(globalThis, "__nativium");
     }
   });
 

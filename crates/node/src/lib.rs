@@ -1,9 +1,9 @@
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
-use sveltenative_core::ports;
-use sveltenative_core::style::{Env, Profile, supports_declaration};
-use sveltenative_core::text::Ahem;
+use nativium_core::ports;
+use nativium_core::style::{Env, Profile, supports_declaration};
+use nativium_core::text::Ahem;
 
 #[napi(object)]
 pub struct RenderNode {
@@ -71,10 +71,10 @@ pub struct Svg {
 }
 
 fn svg_command(
-    list: &sveltenative_core::vector::DisplayList,
-    command: &sveltenative_core::vector::Command,
+    list: &nativium_core::vector::DisplayList,
+    command: &nativium_core::vector::Command,
 ) -> SvgCommand {
-    use sveltenative_core::vector::{Command, span};
+    use nativium_core::vector::{Command, span};
     let floats = |values: &[f32]| values.iter().copied().map(f64::from).collect::<Vec<f64>>();
     let mut out = SvgCommand {
         kind: "pop".to_owned(),
@@ -172,8 +172,8 @@ fn svg_command(
     out
 }
 
-fn css(paint: &sveltenative_core::vector::Paint) -> String {
-    use sveltenative_core::vector::Paint;
+fn css(paint: &nativium_core::vector::Paint) -> String {
+    use nativium_core::vector::Paint;
     match paint {
         Paint::Color(color) => color.to_css(),
         Paint::Linear { .. } => "linear-gradient".to_owned(),
@@ -203,8 +203,8 @@ pub struct Stats {
 
 #[napi]
 pub struct Core {
-    inner: sveltenative_core::Core,
-    frames: sveltenative_core::ffi::Frames,
+    inner: nativium_core::Core,
+    frames: nativium_core::ffi::Frames,
 }
 
 #[napi]
@@ -212,8 +212,8 @@ impl Core {
     #[napi(constructor)]
     pub fn new() -> Self {
         Self {
-            inner: sveltenative_core::Core::new(Box::new(Ahem)),
-            frames: sveltenative_core::ffi::Frames::default(),
+            inner: nativium_core::Core::new(Box::new(Ahem)),
+            frames: nativium_core::ffi::Frames::default(),
         }
     }
 
@@ -300,7 +300,7 @@ impl Core {
 
     #[napi]
     pub fn set_image_data(&mut self, url: String, data: Option<Buffer>) {
-        let picture = data.and_then(|data| sveltenative_core::mask::Picture::decode(&data));
+        let picture = data.and_then(|data| nativium_core::mask::Picture::decode(&data));
         self.inner.set_picture(&url, picture);
     }
 
@@ -453,7 +453,7 @@ impl Core {
         });
         self.inner.set_surface(
             id,
-            width.map(|width| sveltenative_core::Surface {
+            width.map(|width| nativium_core::Surface {
                 width: width as f32,
                 insets,
             }),
@@ -490,7 +490,7 @@ impl Core {
                 .filter(|command| {
                     !matches!(
                         command,
-                        sveltenative_core::vector::Command::Shape { painted: true, .. }
+                        nativium_core::vector::Command::Shape { painted: true, .. }
                     )
                 })
                 .map(|command| svg_command(&list, command))
@@ -501,7 +501,7 @@ impl Core {
     #[napi]
     pub fn paint(&mut self, id: u32, rect: Vec<f64>, scale: f64) -> Option<Painted> {
         let rect = std::array::from_fn(|i| rect.get(i).copied().unwrap_or(0.0) as f32);
-        let painted = sveltenative_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
+        let painted = nativium_core::reference::paint(&mut self.inner, id, rect, scale as f32)?;
         Some(Painted {
             pixels: painted.pixmap.take().into(),
             glyph_edges: painted.glyph_edges.take().into(),
@@ -534,7 +534,7 @@ impl Core {
     #[napi(js_name = "a11yTree")]
     pub fn a11y_tree(&mut self) -> Buffer {
         let mut out = Vec::new();
-        sveltenative_core::a11y::wire::tree(self.inner.accessibility(), &mut out);
+        nativium_core::a11y::wire::tree(self.inner.accessibility(), &mut out);
         out.into()
     }
 
@@ -542,7 +542,7 @@ impl Core {
     pub fn a11y_changes(&mut self) -> Buffer {
         let diff = self.inner.accessibility_changes();
         let mut out = Vec::new();
-        sveltenative_core::a11y::wire::diff(self.inner.accessibility(), &diff, &mut out);
+        nativium_core::a11y::wire::diff(self.inner.accessibility(), &diff, &mut out);
         out.into()
     }
 
@@ -604,8 +604,8 @@ impl Default for Core {
 
 #[napi(js_name = "a11yRoles")]
 pub fn a11y_roles() -> Vec<String> {
-    (0..sveltenative_core::a11y::wire::ROLE_COUNT)
-        .map(|code| sveltenative_core::a11y::wire::role_name(code).to_owned())
+    (0..nativium_core::a11y::wire::ROLE_COUNT)
+        .map(|code| nativium_core::a11y::wire::role_name(code).to_owned())
         .collect()
 }
 
@@ -731,7 +731,7 @@ pub fn blobs_read(url: String) -> Option<StoredBlob> {
 
 #[napi]
 pub fn svg_size(data: Buffer) -> Option<Vec<f64>> {
-    let intrinsic = sveltenative_core::svg_image::intrinsic(&data)?;
+    let intrinsic = nativium_core::svg_image::intrinsic(&data)?;
     let [natural_width, natural_height] = intrinsic.natural();
     Some(
         [
@@ -750,13 +750,13 @@ pub fn svg_size(data: Buffer) -> Option<Vec<f64>> {
 pub fn canvas_run(commands: Float64Array, strings: Vec<String>, data: Option<Buffer>) -> Buffer {
     let borrowed: Vec<&str> = strings.iter().map(String::as_str).collect();
     let data = data.as_deref().unwrap_or(&[]);
-    Buffer::from(sveltenative_core::canvas::run(&commands, &borrowed, data))
+    Buffer::from(nativium_core::canvas::run(&commands, &borrowed, data))
 }
 
 pub mod crypto {
     use napi::bindgen_prelude::Buffer;
     use napi_derive::napi;
-    use sveltenative_core::crypto;
+    use nativium_core::crypto;
     use zeroize::Zeroizing;
 
     fn handle(value: f64) -> u64 {
@@ -842,18 +842,18 @@ pub mod crypto {
 }
 
 #[napi(js_name = "Codec")]
-pub struct NodeCodec(sveltenative_core::codec::Codec);
+pub struct NodeCodec(nativium_core::codec::Codec);
 
 #[napi]
 impl NodeCodec {
     #[napi(constructor)]
     pub fn new(format: u32, decompress: bool) -> Self {
         let format = match format {
-            0 => sveltenative_core::codec::Format::Gzip,
-            1 => sveltenative_core::codec::Format::Deflate,
-            _ => sveltenative_core::codec::Format::DeflateRaw,
+            0 => nativium_core::codec::Format::Gzip,
+            1 => nativium_core::codec::Format::Deflate,
+            _ => nativium_core::codec::Format::DeflateRaw,
         };
-        Self(sveltenative_core::codec::Codec::new(format, decompress))
+        Self(nativium_core::codec::Codec::new(format, decompress))
     }
 
     #[napi]

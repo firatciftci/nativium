@@ -15,9 +15,8 @@ export type WorkerSettings = {
   platform: string;
 };
 
-export const native = (
-  globalThis as typeof globalThis & { __sveltenative: Host }
-).__sveltenative;
+export const native = (globalThis as typeof globalThis & { __nativium: Host })
+  .__nativium;
 export const settings = JSON.parse(native.worker ?? "{}") as WorkerSettings;
 
 function send(event: Array<unknown>): void {

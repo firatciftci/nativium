@@ -1,8 +1,9 @@
 import { defineConfig } from "vitest/config";
-import { sveltenative } from "./packages/core/src/vite.ts";
+import { svelte } from "./packages/svelte/src/vite.ts";
+import { nativium } from "./packages/vite/src/index.ts";
 
 export default defineConfig({
-  plugins: [sveltenative()],
+  plugins: [svelte(), nativium()],
   test: {
     globalSetup: ["scripts/test-binding.ts", "scripts/test-chromium.ts"],
     setupFiles: ["scripts/test-watchdog.ts"],
@@ -13,7 +14,7 @@ export default defineConfig({
     include: [
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",
-      "apps/*/src/**/*.test.ts",
+      "apps/*/src/**/*.test.{ts,tsx}",
       "scripts/*.test.ts",
     ],
   },

@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <style name="SvelteNative.Sheet" parent="Theme.Material3.Light.BottomSheetDialog">
+  <style name="Nativium.Sheet" parent="Theme.Material3.Light.BottomSheetDialog">
     <item name="enableEdgeToEdge">true</item>
     <item name="android:windowLightStatusBar">true</item>
     <item name="android:windowLightNavigationBar">true</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
-    <item name="bottomSheetStyle">@style/SvelteNative.Sheet.Modal</item>
+    <item name="bottomSheetStyle">@style/Nativium.Sheet.Modal</item>
   </style>
 
-  <style name="SvelteNative.Sheet.Dark" parent="Theme.Material3.Dark.BottomSheetDialog">
+  <style name="Nativium.Sheet.Dark" parent="Theme.Material3.Dark.BottomSheetDialog">
     <item name="enableEdgeToEdge">true</item>
     <item name="android:windowLightStatusBar">false</item>
     <item name="android:windowLightNavigationBar">false</item>
     <item name="android:navigationBarColor">@android:color/transparent</item>
     <item name="android:statusBarColor">@android:color/transparent</item>
-    <item name="bottomSheetStyle">@style/SvelteNative.Sheet.Modal</item>
+    <item name="bottomSheetStyle">@style/Nativium.Sheet.Modal</item>
   </style>
 
-  <style name="SvelteNative.Sheet.Modal" parent="Widget.Material3.BottomSheet.Modal">
+  <style name="Nativium.Sheet.Modal" parent="Widget.Material3.BottomSheet.Modal">
     <item name="paddingBottomSystemWindowInsets">false</item>
   </style>
 </resources>
