@@ -169,8 +169,7 @@ function limits(
   upper: number,
 ): { initial: number; maximum: number; isIndex64: boolean } {
   const isIndex64 = Reflect.get(descriptor, "address") === "i64";
-  const initial: unknown =
-    Reflect.get(descriptor, "initial") ?? Reflect.get(descriptor, "minimum");
+  const initial: unknown = Reflect.get(descriptor, "initial");
   if (initial === undefined)
     throw new TypeError(`${context}: Property 'initial' is required`);
   const minimum = enforceRange(initial, context, "initial", upper);

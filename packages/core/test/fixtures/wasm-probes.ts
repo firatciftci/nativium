@@ -318,6 +318,11 @@ export const SCENARIOS: Record<string, Entry> = {
         settle(construct("Memory", {})),
         settle(construct("Memory", { initial: 70_000 })),
         settle(construct("Memory", { initial: 2, maximum: 1 })),
+        settle(construct("Memory", { minimum: 1 })),
+        settle(construct("Table", { element: "anyfunc", minimum: 1 })),
+        settle(construct("Memory", { initial: 2 ** 32 })),
+        settle(construct("Global", { value: "i64" }, 1)),
+        settle(() => W.validate?.(ArrayBuffer.prototype)),
         settle(construct("Global")),
         settle(construct("Global", { value: "x" })),
         settle(construct("Global", { value: "v128" })),
@@ -865,6 +870,70 @@ export const SCENARIOS: Record<string, Entry> = {
         Reflect.apply(method("toResizableBuffer"), {}, []),
       );
       return result;
+    },
+  },
+  gc: {
+    title: "passes GC objects and i31 values to JavaScript like Chromium",
+    isolation: [false],
+    run: async () => {
+      const settle = (run: () => unknown): unknown => {
+        try {
+          return ["ok", run()];
+        } catch (error) {
+          return error instanceof Error
+            ? [error.constructor.name, error.message]
+            : ["thrown"];
+        }
+      };
+      const bytes = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 25, 5, 95, 1, 127, 1, 96, 0, 1, 100, 0,
+        96, 1, 110, 1, 110, 96, 1, 110, 1, 127, 96, 1, 127, 1, 110, 3, 5, 4, 1,
+        2, 3, 4, 7, 30, 4, 4, 109, 97, 107, 101, 0, 0, 2, 105, 100, 0, 1, 8,
+        105, 115, 83, 116, 114, 117, 99, 116, 0, 2, 3, 105, 51, 49, 0, 3, 10,
+        29, 4, 7, 0, 65, 42, 251, 0, 0, 11, 4, 0, 32, 0, 11, 7, 0, 32, 0, 251,
+        20, 0, 11, 6, 0, 32, 0, 251, 28, 11,
+      ]);
+      const exports = new WebAssembly.Instance(new WebAssembly.Module(bytes))
+        .exports as Record<string, (...args: Array<unknown>) => unknown>;
+      const call = (name: string, ...args: Array<unknown>): unknown =>
+        exports[name]?.(...args);
+      const struct = call("make") as object;
+      const marker = {};
+      return {
+        type: typeof struct,
+        prototype: Object.getPrototypeOf(struct) as unknown,
+        same: call("id", struct) === struct,
+        mapKey: new Map([[struct, 1]]).get(call("id", struct) as object),
+        isStruct: [struct, 5, marker, null].map((value) =>
+          call("isStruct", value),
+        ),
+        i31: [7, -1, 2 ** 30, -(2 ** 30)].map((value) => call("i31", value)),
+        roundTrip: [7, 2 ** 30, -0, 1.5, "x", true, undefined].map((value) =>
+          Object.is(call("id", value), value),
+        ),
+        marker: call("id", marker) === marker,
+        foo: Reflect.get(struct, "foo") as unknown,
+        has: "foo" in struct,
+        keys: Object.keys(struct),
+        set: settle(() => Reflect.set(struct, "foo", 1)),
+        receiver: settle(() => {
+          const target = {};
+          return [Reflect.set(struct, "foo", 1, target), target];
+        }),
+        child: settle(() => {
+          const child = Object.create(struct) as Record<string, unknown>;
+          child.foo = 1;
+          return child.foo;
+        }),
+        define: settle(() => Object.defineProperty(struct, "foo", {})),
+        remove: settle(() => Reflect.deleteProperty(struct, "foo")),
+        setPrototype: settle(() => Reflect.setPrototypeOf(struct, {})),
+        extensible: Object.isExtensible(struct),
+        frozen: Object.isFrozen(struct),
+        freeze: settle(() => Object.freeze(struct)),
+        json: JSON.stringify([struct]),
+        tag: Object.prototype.toString.call(struct),
+      };
     },
   },
   sharing: {
