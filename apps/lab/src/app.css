@@ -121,3 +121,31 @@ nv-menu kbd {
   letter-spacing: 0.1em;
   color: var(--muted-foreground);
 }
+
+nv-select option {
+  position: relative;
+  padding: 0.375rem 0.5rem 0.375rem 2rem;
+  border-radius: 0.125rem;
+  font-size: 0.875rem;
+  outline: none;
+
+  &:focus {
+    background: var(--accent);
+  }
+
+  &[aria-selected="true"]::before {
+    content: "✓";
+    position: absolute;
+    inset-inline-start: 0.5rem;
+    width: 1rem;
+    text-align: center;
+  }
+}
+
+nv-select optgroup::before {
+  content: attr(label);
+  display: block;
+  padding: 0.375rem 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}

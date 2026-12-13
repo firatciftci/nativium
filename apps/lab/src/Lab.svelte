@@ -3,13 +3,13 @@
   import "@nativium/ui/dialog";
   import "@nativium/ui/link-preview";
   import "@nativium/ui/menu";
+  import "@nativium/ui/select";
   import "@nativium/ui/popover";
   import "@nativium/ui/sheet";
   import "@nativium/ui/tooltip";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
   import * as Combobox from "#ui/combobox";
-  import * as Select from "#ui/select";
   import Busy from "./Busy.svelte";
   import Editing from "./Editing.svelte";
   import Frames from "./Frames.svelte";
@@ -485,21 +485,33 @@
 
   <section class="flex flex-col gap-3 rounded-lg border border-border p-4">
     <h2 class="font-medium">Pickers</h2>
-    <Select.Root type="single" bind:value={city}>
-      <Select.Trigger class="select-trigger" aria-label="City">
-        <Select.Value placeholder="Pick a city" />
-      </Select.Trigger>
-      <Select.Content>
-        <Select.Group>
-          <Select.GroupHeading class="px-2 py-1.5 text-xs text-muted-foreground"
-            >Cities</Select.GroupHeading
-          >
-          {#each cities as name (name)}
-            <Select.Item value={name} label={name} />
-          {/each}
-        </Select.Group>
-      </Select.Content>
-    </Select.Root>
+    <button
+      type="button"
+      id="city"
+      class={[
+        "select-trigger flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-left text-sm",
+        { "text-muted-foreground": city === "" },
+      ]}
+      aria-label="City"
+      >{city || "Pick a city"}<span
+        aria-hidden="true"
+        class="text-muted-foreground">⌄</span
+      ></button
+    >
+    <nv-select
+      for="city"
+      value={city}
+      onchange={(event) => {
+        city = event.currentTarget.value;
+      }}
+      class="max-h-72 min-w-[8rem] overflow-y-auto rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
+    >
+      <optgroup label="Cities">
+        {#each cities as name (name)}
+          <option value={name}>{name}</option>
+        {/each}
+      </optgroup>
+    </nv-select>
     <Combobox.Root
       type="single"
       bind:value={country}
