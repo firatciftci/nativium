@@ -327,3 +327,35 @@ it("gives the frame realm's built-ins the runtime's fixes", async () => {
     return result;
   });
 });
+
+it("gives each frame window its own Window, named properties, and child frames", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.name = "outer";
+    frame.srcdoc =
+      "<!doctype html><div id=box></div><iframe name=inner srcdoc='<!doctype html><p id=deep>'></iframe>";
+    await new Promise((resolve) => {
+      frame.addEventListener("load", resolve, { once: true });
+      document.body.append(frame);
+    });
+    const view = frame.contentWindow as (Window & typeof globalThis) | null;
+    const box = frame.contentDocument?.getElementById("box");
+    if (view == null || box == null) return "missing";
+    const inner = view.eval(
+      "new Promise((resolve) => document.querySelector('iframe').contentDocument.readyState === 'complete' ? resolve() : document.querySelector('iframe').addEventListener('load', resolve))",
+    ) as Promise<void>;
+    await inner;
+    const result: Array<unknown> = [
+      view.eval(
+        "[Object.prototype.toString.call(window), String(window), Object.getPrototypeOf(window) === Window.prototype, window instanceof Window, window instanceof parent.Window, Window === parent.Window, Object.prototype.toString.call(Object.getPrototypeOf(Window.prototype)), Object.getPrototypeOf(Object.getPrototypeOf(Window.prototype)) === EventTarget.prototype, Object.getPrototypeOf(Window) === EventTarget, Window.TEMPORARY, box === document.getElementById('box'), Object.hasOwn(window, 'box'), typeof parent.box, frames.length, length, inner === frames[0], inner === window[0], inner.deep === inner.document.getElementById('deep'), inner.parent === window, inner.top === top, typeof addEventListener]",
+      ),
+      Reflect.get(view, "box") === box,
+      view.length,
+      Object.keys(view).includes("0"),
+      Reflect.get(globalThis, "outer") === view,
+      typeof Reflect.get(globalThis, "inner"),
+    ];
+    frame.remove();
+    return JSON.stringify(result);
+  });
+});

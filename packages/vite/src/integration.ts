@@ -1,5 +1,6 @@
 export { CAPABILITIES_FILE } from "./capabilities.ts";
 export type { Capabilities, Location } from "./capabilities.ts";
+export type { IntegrationApi } from "./isolation.ts";
 export {
   lowerCss,
   NATIVE,

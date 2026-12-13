@@ -5,6 +5,12 @@ import { JobVariable } from "#web/job-context";
 export const documentRealms = new WeakMap<SNDocument, object>();
 export const documentLoads = new WeakMap<SNDocument, Array<Promise<void>>>();
 
+export function delayLoad(owner: SNDocument, run: Promise<void>): void {
+  const delays = documentLoads.get(owner);
+  if (delays == null) documentLoads.set(owner, [run]);
+  else delays.push(run);
+}
+
 const SCHEDULERS = [
   "setTimeout",
   "setInterval",
