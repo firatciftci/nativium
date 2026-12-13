@@ -749,9 +749,11 @@ export class WebDevice {
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );
     this.socket = socket;
+    const started = Promise.withResolvers<void>();
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as Message;
-      if (message.channel === "drive")
+      if (message.channel === "start") started.resolve();
+      else if (message.channel === "drive")
         void this.answer(message.id, message.op, message.args);
     });
     socket.addEventListener("open", () => {
@@ -761,6 +763,7 @@ export class WebDevice {
         device: { name: "chromium", platform: "web" },
       });
     });
+    await started.promise;
   }
 
   async close(): Promise<void> {
