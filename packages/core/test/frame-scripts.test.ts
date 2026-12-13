@@ -119,15 +119,17 @@ it("gives each side of a frame's messages the other side's window as their sourc
       "setTimeout(() => parent.postMessage(['later'], '*'));",
       "});",
       "parent.postMessage('ready', '*');",
+      "(async () => { await null; await new Promise((resolve) => setTimeout(resolve)); parent.postMessage(['after await'], '*'); })();",
+      "Promise.resolve().then(() => parent.postMessage(['then'], '*'));",
       "</script>",
     ].join("");
     const received: Array<unknown> = [];
     const done = new Promise((resolve) => {
       addEventListener("message", function listen(event) {
         received.push([event.data, event.source === frame.contentWindow]);
-        if (received.length === 1)
+        if (event.data === "ready")
           frame.contentWindow?.postMessage("ping", "*");
-        else if (received.length === 3) {
+        else if (received.length === 5) {
           removeEventListener("message", listen);
           resolve(null);
         }
