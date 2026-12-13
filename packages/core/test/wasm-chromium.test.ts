@@ -42,13 +42,28 @@ const MODULES: Record<string, string> = {
     (export "glob" (global 0))
     (export "add" (func 0))
   )`,
+  exceptions: `(module
+    (import "env" "tag" (tag $imported (param i32)))
+    (import "env" "js" (tag $js (param externref)))
+    (import "env" "call" (func $call))
+    (tag $own (export "own") (param i32 f64))
+    (func (export "throwOwn") (param i32) local.get 0 f64.const 2.5 throw $own)
+    (func (export "throwImported") (param i32) local.get 0 throw $imported)
+    (func (export "catchJS") (result externref)
+      (block $h (result externref) (try_table (catch $js $h) call $call) ref.null extern))
+    (func (export "catchAll") (result i32)
+      (block $h (try_table (catch_all $h) call $call) i32.const 0 return) i32.const 1)
+    (func (export "passThrough") call $call)
+    (func (export "trap") unreachable)
+  )`,
 };
 const modules = Object.fromEntries(
   Object.entries(MODULES).map(([name, text]) => [
     name,
     [
-      ...wabt.parseWat(`${name}.wat`, text, { annotations: true }).toBinary({})
-        .buffer,
+      ...wabt
+        .parseWat(`${name}.wat`, text, { annotations: true, exceptions: true })
+        .toBinary({}).buffer,
     ],
   ]),
 );
@@ -308,7 +323,13 @@ it("reports errors with Chromium's messages", async () => {
 
 it("exposes the interfaces like Chromium", async () => {
   await compare(async () => {
-    const pending = new Set(["toFixedLengthBuffer", "toResizableBuffer"]);
+    const pending = new Set([
+      "toFixedLengthBuffer",
+      "toResizableBuffer",
+      "promising",
+      "Suspending",
+      "SuspendError",
+    ]);
     const describe = (value: object): unknown =>
       Object.getOwnPropertyNames(value)
         .filter((key) => !pending.has(key))
@@ -329,6 +350,8 @@ it("exposes the interfaces like Chromium", async () => {
       "Memory",
       "Table",
       "Global",
+      "Tag",
+      "Exception",
       "CompileError",
       "LinkError",
       "RuntimeError",
@@ -338,6 +361,7 @@ it("exposes the interfaces like Chromium", async () => {
       { prototype: object; length: number; name: string }
     >;
     return {
+      namespace: describe(WebAssembly),
       interfaces: names.map((name) => {
         const type = W[name];
         if (type == null) return [name, null];
@@ -439,6 +463,240 @@ it("keeps the identity of shared memories, tables, and globals like Chromium", a
             },
           ),
       ),
+    };
+  });
+});
+
+it("throws and catches exceptions across the boundary like Chromium", async () => {
+  await compare(async ({ exceptions }) => {
+    const bytes = new Uint8Array(exceptions ?? []);
+    const settle = (run: () => unknown): Array<unknown> => {
+      try {
+        return ["ok", run()];
+      } catch (error) {
+        return [
+          (error as { constructor: { name: string } }).constructor.name,
+          (error as { message?: string }).message,
+        ];
+      }
+    };
+    const Tag = WebAssembly.Tag;
+    const Exception = WebAssembly.Exception;
+    const method = (name: string): ((...args: Array<unknown>) => unknown) =>
+      Reflect.get(Exception.prototype, name) as (
+        ...args: Array<unknown>
+      ) => unknown;
+    const make = (...args: Array<unknown>): unknown =>
+      Reflect.construct(Exception, args);
+    const tag = new Tag({ parameters: ["i32", "f64"] });
+    const imported = new Tag({ parameters: ["i32"] });
+    const imports = (env: Record<string, unknown>): WebAssembly.Imports =>
+      ({ env }) as unknown as WebAssembly.Imports;
+    let behavior = (): void => {};
+    const { instance } = await WebAssembly.instantiate(
+      bytes,
+      imports({
+        tag: imported,
+        js: WebAssembly.JSTag,
+        call: () => {
+          behavior();
+        },
+      }),
+    );
+    const exports = instance.exports as Record<string, unknown>;
+    const call = (name: string, ...args: Array<unknown>): unknown =>
+      (exports[name] as (...values: Array<unknown>) => unknown)(...args);
+    const caught = (run: () => unknown): unknown => {
+      try {
+        run();
+        return "none";
+      } catch (error) {
+        return error;
+      }
+    };
+    const exception = new Exception(tag, [7, 1.5]);
+    const own = exports.own as WebAssembly.Tag;
+    const thrownOwn = caught(() =>
+      call("throwOwn", 3),
+    ) as WebAssembly.Exception;
+    const thrownImported = caught(() =>
+      call("throwImported", 4),
+    ) as WebAssembly.Exception;
+    const marker = { marker: true };
+    behavior = () => {
+      throw marker;
+    };
+    const js = [
+      call("catchJS") === marker,
+      call("catchAll"),
+      caught(() => call("passThrough")) === marker,
+    ];
+    const fromJS = new Exception(imported, [9]);
+    behavior = () => {
+      throw fromJS;
+    };
+    const wasm = [
+      caught(() => call("passThrough")) === fromJS,
+      caught(() => call("catchJS")) === fromJS,
+      call("catchAll"),
+    ];
+    const five: unknown = 5;
+    behavior = () => {
+      throw five;
+    };
+    const number = call("catchJS");
+    const trap = caught(() => call("trap"));
+    behavior = () => {
+      throw trap;
+    };
+    const isUncatchable = caught(() => call("catchAll")) === trap;
+    const traced = new Exception(tag, [1, 2], { traceStack: true });
+    return {
+      args: [exception.getArg(tag, 0), exception.getArg(tag, 1)],
+      is: [
+        exception.is(tag),
+        exception.is(new Tag({ parameters: ["i32", "f64"] })),
+      ],
+      own: Object.getOwnPropertyNames(exception),
+      string: String(exception),
+      stack: exception.stack,
+      error: exception instanceof Error,
+      traced: [Object.getOwnPropertyNames(traced), typeof traced.stack],
+      ownTag: [Object.prototype.toString.call(own), own instanceof Tag],
+      thrownOwn: [
+        thrownOwn instanceof Exception,
+        thrownOwn.is(own),
+        thrownOwn.getArg(own, 0),
+        thrownOwn.getArg(own, 1),
+        Object.getOwnPropertyNames(thrownOwn),
+      ],
+      thrownImported: [
+        thrownImported.is(imported),
+        thrownImported.getArg(imported, 0),
+      ],
+      js,
+      wasm,
+      number,
+      uncatchable: isUncatchable,
+      jsTag: [
+        Object.prototype.toString.call(WebAssembly.JSTag),
+        WebAssembly.JSTag instanceof Tag,
+      ],
+      errors: [
+        settle(() => new Tag(undefined as unknown as WebAssembly.TagType)),
+        settle(() => new Tag({} as WebAssembly.TagType)),
+        settle(() => new Tag({ parameters: ["x" as WebAssembly.ValueType] })),
+        settle(() => Reflect.apply(Tag, undefined, [{ parameters: [] }])),
+        settle(() => make()),
+        settle(() => make(1)),
+        settle(() => make(tag)),
+        settle(() => make(tag, [1])),
+        settle(() => make(tag, 1)),
+        settle(() => make(WebAssembly.JSTag, [1])),
+        settle(() => exception.getArg(new Tag({ parameters: [] }), 0)),
+        settle(() => exception.getArg(tag, 2)),
+        settle(() => Reflect.apply(method("getArg"), exception, [])),
+        settle(() => Reflect.apply(method("is"), exception, [])),
+        settle(() => Reflect.apply(method("getArg"), {}, [tag, 0])),
+        settle(
+          () =>
+            new WebAssembly.Instance(
+              new WebAssembly.Module(bytes),
+              imports({ tag, js: WebAssembly.JSTag, call() {} }),
+            ),
+        ),
+        settle(
+          () =>
+            new WebAssembly.Instance(
+              new WebAssembly.Module(bytes),
+              imports({ tag: 1, js: WebAssembly.JSTag, call() {} }),
+            ),
+        ),
+      ],
+    };
+  });
+});
+
+it("compiles and instantiates responses like Chromium", async () => {
+  await compare(async ({ add }) => {
+    const bytes = new Uint8Array(add ?? []);
+    const respond = (
+      body: BodyInit | null,
+      type = "application/wasm",
+      status = 200,
+    ): Response =>
+      new Response(body, { status, headers: { "content-type": type } });
+    const settle = async (run: () => Promise<unknown>): Promise<unknown> => {
+      try {
+        const value = await run();
+        return ["ok", Object.prototype.toString.call(value)];
+      } catch (error) {
+        return [
+          (error as { constructor: { name: string } }).constructor.name,
+          (error as { message?: string }).message,
+        ];
+      }
+    };
+    const used = respond(bytes);
+    await used.arrayBuffer();
+    const locked = respond(bytes);
+    locked.body?.getReader();
+    const { instance } = await WebAssembly.instantiateStreaming(
+      Promise.resolve(respond(bytes)),
+    );
+    return {
+      sum: (instance.exports.add as (a: number, b: number) => number)(2, 3),
+      lengths: [
+        WebAssembly.compileStreaming.length,
+        WebAssembly.instantiateStreaming.length,
+      ],
+      results: [
+        await settle(async () => WebAssembly.compileStreaming(respond(bytes))),
+        await settle(async () =>
+          WebAssembly.compileStreaming(respond(bytes, " APPLICATION/WASM ")),
+        ),
+        await settle(async () =>
+          WebAssembly.compileStreaming(
+            respond(bytes, "application/wasm; charset=utf-8"),
+          ),
+        ),
+        await settle(async () =>
+          WebAssembly.compileStreaming(respond(bytes, "text/plain")),
+        ),
+        await settle(async () =>
+          WebAssembly.compileStreaming(respond(bytes, "text/plain", 404)),
+        ),
+        await settle(async () => WebAssembly.compileStreaming(used)),
+        await settle(async () => WebAssembly.compileStreaming(locked)),
+        await settle(async () => WebAssembly.compileStreaming(respond(null))),
+        await settle(async () =>
+          WebAssembly.compileStreaming(respond(new Uint8Array([1, 2, 3, 4]))),
+        ),
+        await settle(async () =>
+          WebAssembly.compileStreaming(1 as unknown as Response),
+        ),
+        await settle(async () =>
+          WebAssembly.compileStreaming(Promise.reject(new Error("nope"))),
+        ),
+        await settle(async () =>
+          WebAssembly.compileStreaming({
+            then(resolve: (value: Response) => void) {
+              resolve(respond(bytes));
+            },
+          } as unknown as Response),
+        ),
+        await settle(async () =>
+          WebAssembly.instantiateStreaming(
+            respond(bytes),
+            1 as unknown as WebAssembly.Imports,
+          ),
+        ),
+        await settle(async () =>
+          WebAssembly.instantiateStreaming(
+            respond(new Uint8Array([1, 2, 3, 4])),
+          ),
+        ),
+      ],
     };
   });
 });

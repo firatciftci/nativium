@@ -7,9 +7,10 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
 use wasmtime::{
-    AsContextMut, Caller, Error, Extern, ExternRef, ExternType, Func, FuncType, Global, GlobalType,
-    HeapTopType, Instance, Memory, MemoryType, Module, Mutability, Ref, RefType, ResourceLimiter,
-    Rooted, Store, StoreContextMut, Table, TableType, Trap, Val, ValType,
+    AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
+    ExternType, Func, FuncType, Global, GlobalType, HeapTopType, Instance, Memory, MemoryType,
+    Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted, Store,
+    StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap, Val, ValType,
 };
 
 pub use ffi::*;
@@ -20,6 +21,8 @@ pub const STATUS_TRAP: u32 = 2;
 pub const STATUS_ERROR: u32 = 3;
 pub const STATUS_STACK: u32 = 4;
 pub const STATUS_TYPE: u32 = 5;
+pub const STATUS_EXCEPTION: u32 = 6;
+pub const STATUS_JS: u32 = 7;
 
 pub const SLOTS: usize = 8192;
 pub const EPOCH_SLOT: usize = 0;
@@ -60,6 +63,21 @@ enum Object {
     Memory(Memory),
     Table(Table),
     Global(Global),
+    Tag(Tag),
+    Exception(OwnedRooted<ExnRef>, u32),
+}
+
+impl Object {
+    fn key(&self) -> Option<String> {
+        match self {
+            Object::Memory(memory) => Some(format!("{memory:?}")),
+            Object::Table(table) => Some(format!("{table:?}")),
+            Object::Global(global) => Some(format!("{global:?}")),
+            Object::Tag(tag) => Some(format!("{tag:?}")),
+            Object::Exception(_, raw) => Some(format!("exception {raw}")),
+            Object::Module(..) | Object::Func(_) => None,
+        }
+    }
 }
 
 struct State {
@@ -73,6 +91,7 @@ struct State {
     funcs: HashMap<usize, u32>,
     externs: HashMap<String, u32>,
     active: *mut *mut c_void,
+    js_tag: Option<Tag>,
 }
 
 unsafe impl Send for State {}
@@ -109,11 +128,8 @@ impl State {
     }
 
     fn shared(&mut self, object: Object) -> u32 {
-        let key = match &object {
-            Object::Memory(memory) => format!("{memory:?}"),
-            Object::Table(table) => format!("{table:?}"),
-            Object::Global(global) => format!("{global:?}"),
-            _ => return self.add(object),
+        let Some(key) = object.key() else {
+            return self.add(object);
         };
         if let Some(handle) = self.externs.get(&key) {
             return *handle;
@@ -241,6 +257,7 @@ impl Context {
             funcs: HashMap::new(),
             externs: HashMap::new(),
             active: std::ptr::null_mut(),
+            js_tag: None,
         };
         let mut store = Store::new(engine::engine(), state);
         store.limiter(|state| state);
@@ -273,6 +290,8 @@ impl Context {
                 Object::Memory(memory) => Object::Memory(*memory),
                 Object::Table(table) => Object::Table(*table),
                 Object::Global(global) => Object::Global(*global),
+                Object::Tag(tag) => Object::Tag(*tag),
+                Object::Exception(exception, raw) => Object::Exception(exception.clone(), *raw),
             })
     }
 
@@ -285,10 +304,7 @@ impl Context {
         let state = store.data_mut();
         let key = match state.object(handle) {
             None | Some(Object::Func(_)) => return,
-            Some(Object::Memory(memory)) => Some(format!("{memory:?}")),
-            Some(Object::Table(table)) => Some(format!("{table:?}")),
-            Some(Object::Global(global)) => Some(format!("{global:?}")),
-            Some(Object::Module(..)) => None,
+            Some(object) => object.key(),
         };
         if let Some(key) = key {
             state.externs.remove(&key);
@@ -348,6 +364,7 @@ impl Context {
                     Some(Object::Memory(memory)) => Extern::Memory(memory),
                     Some(Object::Table(table)) => Extern::Table(table),
                     Some(Object::Global(global)) => Extern::Global(global),
+                    Some(Object::Tag(tag)) => Extern::Tag(tag),
                     _ => {
                         return self.fail(STATUS_ERROR, format!("import #{index} has no value"))
                             != 0;
@@ -364,7 +381,7 @@ impl Context {
         let instance = match instance {
             Ok(instance) => instance,
             Err(error) => {
-                let status = self.status(error);
+                let status = self.status(error, base);
                 self.scratch[STATUS_SLOT] = u64::from(status);
                 return false;
             }
@@ -380,6 +397,7 @@ impl Context {
                 Extern::Memory(memory) => store.data_mut().shared(Object::Memory(memory)),
                 Extern::Table(table) => store.data_mut().shared(Object::Table(table)),
                 Extern::Global(global) => store.data_mut().shared(Object::Global(global)),
+                Extern::Tag(tag) => store.data_mut().shared(Object::Tag(tag)),
                 _ => 0,
             });
         }
@@ -404,46 +422,53 @@ impl Context {
             self.text = "not a function".into();
             return STATUS_ERROR;
         };
-        let mut store = store!(self);
-        let ty = func.ty(&store);
-        let width = ty.params().len().max(ty.results().len()) as u32;
-        if (base + width) as usize >= SLOTS {
-            self.text = "Maximum call stack size exceeded".into();
-            return STATUS_STACK;
-        }
-        let mut params = Vec::with_capacity(ty.params().len());
-        for (index, param) in ty.params().enumerate() {
-            match read_val(&mut store, &param, self.scratch[base as usize + index]) {
-                Ok(val) => params.push(val),
-                Err(error) => {
-                    self.text = error.to_string();
-                    return STATUS_TYPE;
+        let outcome = {
+            let mut store = RootScope::new(store!(self));
+            let ty = func.ty(&store);
+            let width = ty.params().len().max(ty.results().len()) as u32;
+            if (base + width) as usize >= SLOTS {
+                self.text = "Maximum call stack size exceeded".into();
+                return STATUS_STACK;
+            }
+            let mut params = Vec::with_capacity(ty.params().len());
+            for (index, param) in ty.params().enumerate() {
+                match read_val(&mut store, &param, self.scratch[base as usize + index]) {
+                    Ok(val) => params.push(val),
+                    Err(error) => {
+                        self.text = error.to_string();
+                        return STATUS_TYPE;
+                    }
                 }
             }
-        }
-        let mut results = vec![Val::I32(0); ty.results().len()];
-        let previous = store.data().top;
-        store.data_mut().top = base + width;
-        let outcome = func.call(&mut store, &params, &mut results);
-        store.data_mut().top = previous;
-        if let Err(error) = outcome {
-            return self.status(error);
-        }
-        for (index, result) in results.iter().enumerate() {
-            match write_val(&mut store, result) {
-                Ok(bits) => self.scratch[base as usize + index] = bits,
-                Err(error) => {
-                    self.text = error.to_string();
-                    return STATUS_ERROR;
+            let mut results = vec![Val::I32(0); ty.results().len()];
+            let previous = store.as_context().data().top;
+            store.as_context_mut().data_mut().top = base + width;
+            let outcome = func.call(&mut store, &params, &mut results);
+            store.as_context_mut().data_mut().top = previous;
+            outcome.map(|()| {
+                for (index, result) in results.iter().enumerate() {
+                    match write_val(&mut store, result) {
+                        Ok(bits) => self.scratch[base as usize + index] = bits,
+                        Err(error) => {
+                            self.text = error.to_string();
+                            return STATUS_ERROR;
+                        }
+                    }
                 }
-            }
-        }
-        STATUS_OK
+                STATUS_OK
+            })
+        };
+        outcome.unwrap_or_else(|error| self.status(error, base))
     }
 
-    fn status(&mut self, error: Error) -> u32 {
+    fn status(&mut self, error: Error, base: u32) -> u32 {
         if error.downcast_ref::<Thrown>().is_some() {
             return STATUS_THROWN;
+        }
+        if error.is::<ThrownException>() {
+            let (status, value) = self.take_exception();
+            self.scratch[base as usize] = value;
+            return status;
         }
         if let Some(trap) = error.downcast_ref::<Trap>() {
             if *trap == Trap::StackOverflow {
@@ -661,6 +686,178 @@ impl Context {
     }
 }
 
+impl Context {
+    fn take_exception(&mut self) -> (u32, u64) {
+        let mut store = RootScope::new(store!(self));
+        let Some(exception) = store.as_context_mut().take_pending_exception() else {
+            return (STATUS_THROWN, 0);
+        };
+        let tag = exception.tag(&mut store).ok();
+        let js_tag = store.as_context().data().js_tag;
+        if let (Some(tag), Some(js_tag)) = (tag, js_tag)
+            && Tag::eq(&tag, &js_tag, &store)
+        {
+            let id = match exception.field(&mut store, 0) {
+                Ok(Val::ExternRef(Some(reference))) => {
+                    extern_id(&mut store, &reference).unwrap_or(0)
+                }
+                _ => 0,
+            };
+            return (STATUS_JS, id);
+        }
+        (
+            STATUS_EXCEPTION,
+            u64::from(exception_handle(&mut store, &exception)),
+        )
+    }
+
+    pub fn js_tag(&mut self) -> u32 {
+        let mut store = store!(self);
+        let tag = match store.data().js_tag {
+            Some(tag) => tag,
+            None => {
+                let Ok(tag) = js_tag(&mut store) else {
+                    return 0;
+                };
+                tag
+            }
+        };
+        store.data_mut().shared(Object::Tag(tag))
+    }
+
+    pub fn tag_new(&mut self, params: &str) -> u32 {
+        let mut types = Vec::new();
+        for name in params.split(',').filter(|name| !name.is_empty()) {
+            let Some(ty) = describe::parse_val_type(name) else {
+                return self.fail(STATUS_TYPE, "type".into());
+            };
+            types.push(ty);
+        }
+        let mut store = store!(self);
+        let ty = TagType::new(FuncType::new(store.engine(), types, []));
+        match Tag::new(&mut store, &ty) {
+            Ok(tag) => store.data_mut().shared(Object::Tag(tag)),
+            Err(error) => self.fail(STATUS_ERROR, error.to_string()),
+        }
+    }
+
+    pub fn tag_type(&mut self, handle: u32) -> bool {
+        let Some(Object::Tag(tag)) = self.object(handle) else {
+            return false;
+        };
+        self.text = describe::func_type(tag.ty(store!(self)).ty());
+        true
+    }
+
+    pub fn exception_new(&mut self, handle: u32, base: u32) -> u32 {
+        let Some(Object::Tag(tag)) = self.object(handle) else {
+            return self.fail(STATUS_ERROR, "not a tag".into());
+        };
+        let created = {
+            let mut store = RootScope::new(store!(self));
+            new_exception(&mut store, &tag, &self.scratch[base as usize..])
+                .map(|exception| exception_handle(&mut store, &exception))
+        };
+        created.unwrap_or_else(|error| self.fail(STATUS_TYPE, error.to_string()))
+    }
+
+    pub fn exception_tag(&mut self, handle: u32) -> u32 {
+        let Some(Object::Exception(exception, _)) = self.object(handle) else {
+            return 0;
+        };
+        let mut store = RootScope::new(store!(self));
+        let rooted = exception.to_rooted(&mut store);
+        match rooted.tag(&mut store) {
+            Ok(tag) => store.as_context_mut().data_mut().shared(Object::Tag(tag)),
+            Err(_) => 0,
+        }
+    }
+
+    pub fn exception_get(&mut self, handle: u32, index: u32, base: u32) -> u32 {
+        let Some(Object::Exception(exception, _)) = self.object(handle) else {
+            return STATUS_ERROR;
+        };
+        let value = {
+            let mut store = RootScope::new(store!(self));
+            let rooted = exception.to_rooted(&mut store);
+            rooted
+                .field(&mut store, index as usize)
+                .and_then(|value| write_val(&mut store, &value))
+        };
+        match value {
+            Ok(bits) => {
+                self.scratch[base as usize] = bits;
+                STATUS_OK
+            }
+            Err(error) => {
+                self.text = error.to_string();
+                STATUS_ERROR
+            }
+        }
+    }
+}
+
+fn js_tag(mut store: impl AsContextMut<Data = State>) -> wasmtime::Result<Tag> {
+    let ty = TagType::new(FuncType::new(
+        store.as_context().engine(),
+        [ValType::EXTERNREF],
+        [],
+    ));
+    let tag = Tag::new(&mut store, &ty)?;
+    store.as_context_mut().data_mut().js_tag = Some(tag);
+    Ok(tag)
+}
+
+fn new_exception(
+    mut store: impl AsContextMut<Data = State>,
+    tag: &Tag,
+    slots: &[u64],
+) -> wasmtime::Result<Rooted<ExnRef>> {
+    let ty = tag.ty(&store);
+    let mut fields = Vec::new();
+    for (index, param) in ty.ty().params().enumerate() {
+        let bits = slots.get(index).copied().unwrap_or(0);
+        fields.push(read_val(&mut store, &param, bits)?);
+    }
+    let allocator = ExnRefPre::new(&mut store, ExnType::from_tag_type(&ty)?);
+    ExnRef::new(&mut store, &allocator, tag, &fields)
+}
+
+fn exception_handle(mut store: impl AsContextMut<Data = State>, exception: &Rooted<ExnRef>) -> u32 {
+    let Ok(raw) = exception.to_raw(&mut store) else {
+        return 0;
+    };
+    let key = format!("exception {raw}");
+    if let Some(handle) = store.as_context().data().externs.get(&key) {
+        return *handle;
+    }
+    let Ok(owned) = exception.to_owned_rooted(&mut store) else {
+        return 0;
+    };
+    store
+        .as_context_mut()
+        .data_mut()
+        .shared(Object::Exception(owned, raw))
+}
+
+fn throw_value(caller: &mut Caller<'_, State>, status: u32, bits: u64) -> wasmtime::Result<()> {
+    let exception = match status {
+        STATUS_EXCEPTION => match caller.data().object(bits as u32) {
+            Some(Object::Exception(exception, _)) => exception.clone().to_rooted(&mut *caller),
+            _ => return Err(Error::new(Thrown)),
+        },
+        STATUS_JS => {
+            let tag = match caller.data().js_tag {
+                Some(tag) => tag,
+                None => js_tag(&mut *caller)?,
+            };
+            new_exception(&mut *caller, &tag, &[bits])?
+        }
+        _ => return Err(Error::new(Thrown)),
+    };
+    caller.as_context_mut().throw(exception)
+}
+
 fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) -> Func {
     let results_types: Vec<ValType> = ty.results().collect();
     Func::new(store, ty, move |mut caller, params, results| {
@@ -685,7 +882,8 @@ fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) 
         unsafe { *active = previous };
         caller.data_mut().top = base;
         if status != STATUS_OK {
-            return Err(Error::new(Thrown));
+            let bits = caller.data().slot(base);
+            return throw_value(&mut caller, status, bits);
         }
         for (index, ty) in results_types.iter().enumerate() {
             let bits = caller.data().slot(base + index as u32);

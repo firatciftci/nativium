@@ -11,7 +11,8 @@ import {
   toIndex,
   valueTypeName,
 } from "./wasm/convert.ts";
-import { detach, IMPORT_JS, STATUS } from "./wasm/host.ts";
+import { createExceptions } from "./wasm/exceptions.ts";
+import { CREATE, detach, IMPORT_JS, STATUS } from "./wasm/host.ts";
 import { Runtime } from "./wasm/runtime.ts";
 
 export type { WasmFactory, WasmHost } from "./wasm/host.ts";
@@ -35,7 +36,7 @@ type Exports = Record<string, unknown>;
 const MAX_PAGES = 65_536;
 const MAX_TABLE = 10_000_000;
 const MAIN_THREAD_LIMIT = 8 * 1024 * 1024;
-const CREATE = Symbol("create");
+const STREAMING = "Failed to execute 'compile' on 'WebAssembly': ";
 
 function named<T>(name: string, value: T): T {
   Object.defineProperty(value, "name", { value: name });
@@ -87,7 +88,7 @@ function exposeMembers(prototype: object): void {
   }
 }
 
-function expose(raw: Raw, name: string): Raw {
+function expose(raw: Raw, name: string, length = 1): Raw {
   const label = `WebAssembly.${name}`;
   const holder: { type?: unknown } = {};
   const type = named(
@@ -107,7 +108,7 @@ function expose(raw: Raw, name: string): Raw {
   const prototype = raw.prototype as object;
   Object.defineProperties(type, {
     prototype: { value: prototype, writable: false },
-    length: { value: 1 },
+    length: { value: length },
   });
   Object.defineProperty(prototype, "constructor", {
     value: type,
@@ -535,6 +536,8 @@ export function createWebAssembly(
     }
   }
 
+  const { RawTag, RawException, jsTag } = createExceptions(runtime);
+
   const importGlobal = (entry: ImportEntry, value: unknown): number => {
     const handle = RawGlobal.handle(value);
     if (handle != null) return handle;
@@ -591,7 +594,13 @@ export function createWebAssembly(
         ? "imported mutable global must be a WebAssembly.Global object"
         : "global import must be a number, valid Wasm reference, or WebAssembly.Global object";
     },
-    tag: () => "tag import requires a WebAssembly.Tag",
+    tag: (entry, value) => {
+      const handle = RawTag.handle(value);
+      if (handle == null) return "tag import requires a WebAssembly.Tag";
+      return JSON.stringify(RawTag.type(handle)) === JSON.stringify(entry.type)
+        ? [0, handle]
+        : "imported tag does not match the expected type";
+    },
   };
 
   const exporters: Record<
@@ -603,7 +612,7 @@ export function createWebAssembly(
     memory: (handle) => RawMemory.of(handle),
     table: (handle) => RawTable.of(handle),
     global: (handle) => RawGlobal.of(handle),
-    tag: () => {},
+    tag: (handle) => RawTag.of(handle),
   };
 
   const link = (
@@ -650,7 +659,7 @@ export function createWebAssembly(
       runtime.drain();
       if (!isInstantiated && runtime.status() === STATUS.error)
         throw new LinkError(`${context}: ${host.text()}`);
-      if (!isInstantiated) runtime.fail(runtime.status());
+      if (!isInstantiated) runtime.fail(runtime.status(), base);
     } finally {
       runtime.restore(base);
     }
@@ -760,6 +769,31 @@ export function createWebAssembly(
     return { module, instance: new RawInstance(CREATE, exports) };
   };
 
+  const responseBytes = async (source: unknown): Promise<Uint8Array> => {
+    const response: unknown = await source;
+    const type: unknown = Reflect.get(globalThis, "Response");
+    if (typeof type !== "function" || !(response instanceof type))
+      throw new TypeError(
+        `${STREAMING}An argument must be provided, which must be a Response or Promise<Response> object`,
+      );
+    const { ok, headers, bodyUsed, body } = response as Response;
+    if (!ok) throw new TypeError(`${STREAMING}HTTP status code is not ok`);
+    if (
+      headers.get("content-type")?.trim().toLowerCase() !== "application/wasm"
+    )
+      throw new TypeError(
+        `${STREAMING}Incorrect response MIME type. Expected 'application/wasm'.`,
+      );
+    if (bodyUsed || body?.locked === true)
+      throw new TypeError(
+        `${STREAMING}Cannot compile WebAssembly.Module from an already read Response`,
+      );
+    const bytes = new Uint8Array(await (response as Response).arrayBuffer());
+    if (bytes.length === 0)
+      throw new CompileError(`${STREAMING}Empty WebAssembly module`);
+    return bytes;
+  };
+
   const namespace = {};
   defineMethods(namespace, {
     async compile(source: unknown): Promise<unknown> {
@@ -786,6 +820,26 @@ export function createWebAssembly(
         ? instantiateModule(source as object, importObject, context)
         : instantiateBytes(source, importObject, context);
     },
+    async compileStreaming(source: unknown): Promise<unknown> {
+      const bytes = await responseBytes(source);
+      const compiled = compile(bytes, "WebAssembly.compileStreaming()");
+      return new RawModule(CREATE, compiled);
+    },
+    async instantiateStreaming(
+      source: unknown,
+      ...rest: Array<unknown>
+    ): Promise<unknown> {
+      const [importObject] = rest;
+      const context = "WebAssembly.instantiateStreaming()";
+      if (importObject !== undefined && !isObject(importObject))
+        throw new TypeError(`${context}: Argument 1 must be an object`);
+      const compiled = compile(await responseBytes(source), context);
+      const module = new RawModule(CREATE, compiled);
+      const exports = await later(() =>
+        instantiate(compiled, importObject, context),
+      );
+      return { module, instance: new RawInstance(CREATE, exports) };
+    },
   });
   const members = {
     Module,
@@ -793,6 +847,8 @@ export function createWebAssembly(
     Memory: expose(RawMemory, "Memory"),
     Table: expose(RawTable, "Table"),
     Global: expose(RawGlobal, "Global"),
+    Tag: expose(RawTag, "Tag"),
+    Exception: expose(RawException, "Exception", 2),
     CompileError,
     LinkError,
     RuntimeError,
@@ -803,9 +859,9 @@ export function createWebAssembly(
       writable: true,
       configurable: true,
     });
-  Object.defineProperty(namespace, Symbol.toStringTag, {
-    value: "WebAssembly",
-    configurable: true,
+  Object.defineProperties(namespace, {
+    JSTag: { value: jsTag, configurable: true },
+    [Symbol.toStringTag]: { value: "WebAssembly", configurable: true },
   });
   return namespace;
 }

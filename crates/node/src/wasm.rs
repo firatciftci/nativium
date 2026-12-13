@@ -180,6 +180,36 @@ impl WasmContext {
     }
 
     #[napi]
+    pub fn js_tag(&self, env: Env) -> u32 {
+        self.inner(&env).js_tag()
+    }
+
+    #[napi]
+    pub fn tag_new(&self, env: Env, params: String) -> u32 {
+        self.inner(&env).tag_new(&params)
+    }
+
+    #[napi]
+    pub fn tag_type(&self, env: Env, tag: u32) -> bool {
+        self.inner(&env).tag_type(tag)
+    }
+
+    #[napi]
+    pub fn exception_new(&self, env: Env, tag: u32, base: u32) -> u32 {
+        self.inner(&env).exception_new(tag, base)
+    }
+
+    #[napi]
+    pub fn exception_tag(&self, env: Env, exception: u32) -> u32 {
+        self.inner(&env).exception_tag(exception)
+    }
+
+    #[napi]
+    pub fn exception_get(&self, env: Env, exception: u32, index: u32, base: u32) -> u32 {
+        self.inner(&env).exception_get(exception, index, base)
+    }
+
+    #[napi]
     pub fn global_new(&self, env: Env, ty: String, mutable: bool, base: u32) -> u32 {
         self.inner(&env).global_new(&ty, mutable, base)
     }

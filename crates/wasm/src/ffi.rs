@@ -287,3 +287,54 @@ pub unsafe extern "C" fn sn_wasm_table_grow(
 ) -> f64 {
     unsafe { self::context(context) }.table_grow(table, delta as u64, base) as f64
 }
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_js_tag(context: *mut Context) -> u32 {
+    unsafe { self::context(context) }.js_tag()
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`; `params` points to `params_len` bytes of UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_tag_new(
+    context: *mut Context,
+    params: *const u8,
+    params_len: usize,
+) -> u32 {
+    unsafe { self::context(context).tag_new(text(params, params_len)) }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_tag_type(context: *mut Context, tag: u32) -> bool {
+    unsafe { self::context(context) }.tag_type(tag)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_exception_new(context: *mut Context, tag: u32, base: u32) -> u32 {
+    unsafe { self::context(context) }.exception_new(tag, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_exception_tag(context: *mut Context, exception: u32) -> u32 {
+    unsafe { self::context(context) }.exception_tag(exception)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_exception_get(
+    context: *mut Context,
+    exception: u32,
+    index: u32,
+    base: u32,
+) -> u32 {
+    unsafe { self::context(context) }.exception_get(exception, index, base)
+}

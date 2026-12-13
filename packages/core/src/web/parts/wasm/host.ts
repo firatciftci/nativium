@@ -29,6 +29,12 @@ export type WasmHost = {
   tableGet: (table: number, index: number, base: number) => number;
   tableSet: (table: number, index: number, base: number) => number;
   tableGrow: (table: number, delta: number, base: number) => number;
+  jsTag: () => number;
+  tagNew: (params: string) => number;
+  tagType: (tag: number) => boolean;
+  exceptionNew: (tag: number, base: number) => number;
+  exceptionTag: (exception: number) => number;
+  exceptionGet: (exception: number, index: number, base: number) => number;
 };
 
 export type ImportCallback = (index: number, base: number) => number;
@@ -45,12 +51,15 @@ export const STATUS = {
   error: 3,
   stack: 4,
   type: 5,
+  exception: 6,
+  js: 7,
 } as const;
 
 export const EPOCH_SLOT = 0;
 export const STATUS_SLOT = 1;
 export const FIRST_SLOT = 2;
 export const IMPORT_JS = 1;
+export const CREATE = Symbol("create");
 
 export function detach(buffer: ArrayBuffer): void {
   if (!buffer.detached) buffer.transfer(0);

@@ -156,6 +156,27 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
   define(rt, host, "memoryType", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     return jsi::Value(sn_wasm_memory_type(wasm, whole(args, count, 0)));
   });
+  define(rt, host, "jsTag", 0, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *, size_t) {
+    return jsi::Value(static_cast<double>(sn_wasm_js_tag(wasm)));
+  });
+  define(rt, host, "tagNew", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    std::string params = utf8(rt, args, count, 0);
+    return jsi::Value(static_cast<double>(
+        sn_wasm_tag_new(wasm, reinterpret_cast<const uint8_t *>(params.data()), params.size())));
+  });
+  define(rt, host, "tagType", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_tag_type(wasm, whole(args, count, 0)));
+  });
+  define(rt, host, "exceptionNew", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_exception_new(wasm, whole(args, count, 0), whole(args, count, 1))));
+  });
+  define(rt, host, "exceptionTag", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(sn_wasm_exception_tag(wasm, whole(args, count, 0))));
+  });
+  define(rt, host, "exceptionGet", 3, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(static_cast<double>(
+        sn_wasm_exception_get(wasm, whole(args, count, 0), whole(args, count, 1), whole(args, count, 2))));
+  });
   define(rt, host, "globalNew", 3, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     std::string type = utf8(rt, args, count, 0);
     return jsi::Value(static_cast<double>(sn_wasm_global_new(wasm, reinterpret_cast<const uint8_t *>(type.data()),

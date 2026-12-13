@@ -38,6 +38,13 @@ uint32_t sn_wasm_table_get(SnWasmContext *context, uint32_t table, double index,
 uint32_t sn_wasm_table_set(SnWasmContext *context, uint32_t table, double index, uint32_t base);
 double sn_wasm_table_grow(SnWasmContext *context, uint32_t table, double delta, uint32_t base);
 
+uint32_t sn_wasm_js_tag(SnWasmContext *context);
+uint32_t sn_wasm_tag_new(SnWasmContext *context, const uint8_t *params, size_t params_len);
+bool sn_wasm_tag_type(SnWasmContext *context, uint32_t tag);
+uint32_t sn_wasm_exception_new(SnWasmContext *context, uint32_t tag, uint32_t base);
+uint32_t sn_wasm_exception_tag(SnWasmContext *context, uint32_t exception);
+uint32_t sn_wasm_exception_get(SnWasmContext *context, uint32_t exception, uint32_t index, uint32_t base);
+
 #ifdef __cplusplus
 }
 #endif

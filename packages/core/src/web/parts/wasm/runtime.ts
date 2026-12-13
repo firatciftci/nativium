@@ -18,6 +18,7 @@ export class Runtime {
   #nextExtern = 1;
   #nextImport = 1;
   #pending: unknown;
+  readonly #uncatchable = new WeakSet<object>();
   readonly #runtimeError: ErrorType;
   readonly #externs = new Map<number, unknown>();
   readonly #imports = new Map<number, { target: Callable; type: FuncType }>();
@@ -30,6 +31,8 @@ export class Runtime {
   readonly #i64: BigInt64Array;
   readonly host: WasmHost;
   onGrow: () => void = () => {};
+  exceptionHandle: (value: unknown) => number | undefined = () => {};
+  exceptionOf: (handle: number) => unknown = () => {};
 
   constructor(factory: WasmFactory, runtimeError: ErrorType) {
     this.#runtimeError = runtimeError;
@@ -95,11 +98,25 @@ export class Runtime {
       this.#writeResults(base, results, result);
       return STATUS.ok;
     } catch (error) {
-      this.#pending = error;
-      return STATUS.thrown;
+      return this.#throwInto(base, error);
     } finally {
       this.#top = saved;
     }
+  }
+
+  #throwInto(base: number, error: unknown): number {
+    if (isObject(error) && this.#uncatchable.has(error)) {
+      this.#pending = error;
+      return STATUS.thrown;
+    }
+    this.#f64[base] = 0;
+    const handle = this.exceptionHandle(error);
+    if (handle != null) {
+      this.#u32[base * 2] = handle;
+      return STATUS.exception;
+    }
+    this.#u32[base * 2] = this.#externId(error);
+    return STATUS.js;
   }
 
   #writeResults(base: number, results: Array<string>, value: unknown): void {
@@ -202,17 +219,36 @@ export class Runtime {
     }
   }
 
-  fail(status: number): never {
-    if (status === STATUS.thrown) {
-      const error = this.#pending;
-      this.#pending = undefined;
-      throw error;
+  error(status: number, base = 0): unknown {
+    const value = this.#u32[base * 2] ?? 0;
+    switch (status) {
+      case STATUS.thrown: {
+        const error = this.#pending;
+        this.#pending = undefined;
+        return error;
+      }
+      case STATUS.exception: {
+        return this.exceptionOf(value);
+      }
+      case STATUS.js: {
+        return value === 0 ? null : this.#externs.get(value);
+      }
+      case STATUS.stack: {
+        return new RangeError("Maximum call stack size exceeded");
+      }
+      case STATUS.type: {
+        return new TypeError(this.host.text());
+      }
+      default: {
+        const error = new this.#runtimeError(this.host.text());
+        this.#uncatchable.add(error);
+        return error;
+      }
     }
-    if (status === STATUS.stack)
-      throw new RangeError("Maximum call stack size exceeded");
-    const text = this.host.text();
-    if (status === STATUS.type) throw new TypeError(text);
-    throw new this.#runtimeError(text);
+  }
+
+  fail(status: number, base = 0): never {
+    throw this.error(status, base);
   }
 
   call(handle: number, type: FuncType, args: Array<unknown>): unknown {
@@ -222,8 +258,9 @@ export class Runtime {
       for (const [index, param] of params.entries())
         this.write(base + index, param, args[index]);
       const status = this.host.invoke(handle, base);
+      const error = status === STATUS.ok ? undefined : this.error(status, base);
       this.drain();
-      if (status !== STATUS.ok) this.fail(status);
+      if (status !== STATUS.ok) throw error;
       if (results.length === 1) return this.read(base, results[0] ?? "");
       if (results.length === 0) return undefined;
       return results.map((result, index) => this.read(base + index, result));
