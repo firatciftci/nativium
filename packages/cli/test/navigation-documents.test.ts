@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { expect, inject, it } from "vitest";
-import { bundleApp } from "nativium/internal/build";
+import { releaseCopy } from "./release.ts";
 
 const counter = fileURLToPath(
   new URL("../../../apps/counter", import.meta.url),
@@ -51,11 +51,11 @@ it("activates documents after reloads, traversals, pushes, and replaces like Chr
   const expected = await until(async () => page.evaluate(COLLECT));
   await browser.close();
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
-  const app = await bundleApp(counter, { hasBytecode: false, outDir: out });
-  appendFileSync(path.join(app.bundle, "main.js"), `\n${SOURCE}`);
+  const bundle = await releaseCopy(counter, out);
+  appendFileSync(path.join(bundle, "main.js"), `\n${SOURCE}`);
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
-    const file = path.join(app.bundle, url.pathname);
+    const file = path.join(bundle, url.pathname);
     if (existsSync(file) && statSync(file).isFile()) {
       response.end(readFileSync(file));
       return;
@@ -66,7 +66,7 @@ it("activates documents after reloads, traversals, pushes, and replaces like Chr
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const { port } = server.address() as { port: number };
   const host = new HeadlessHost(`http://localhost:${port}/`, {
-    script: path.join(app.bundle, "main.js"),
+    script: path.join(bundle, "main.js"),
   });
   try {
     await host.start();
