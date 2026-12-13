@@ -21,6 +21,7 @@ import {
   hermesc,
   idSegment,
 } from "nativium/internal/build";
+import { releaseBuild, releaseCopy } from "./release.ts";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));
@@ -57,23 +58,24 @@ async function serve(
 
 it("compiles the feed to bytecode and runs its release bundle strict from the bundled files", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
-  const app = await bundleApp(feed, { outDir: out });
-  expect(existsSync(path.join(app.bundle, "main.hbc"))).toBe(true);
+  const bundle = await releaseCopy(feed, out);
+  compile(bundle);
+  expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
   const map = JSON.parse(
-    readFileSync(path.join(app.bundle, "main.hbc.map"), "utf8"),
+    readFileSync(path.join(bundle, "main.hbc.map"), "utf8"),
   ) as { sources: Array<string> };
   expect(map.sources.some((source) => source.endsWith("Post.svelte"))).toBe(
     true,
   );
   const requests: Array<string> = [];
   const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
-  const { server, port } = await serve(app.bundle, requests, (pathname) => {
+  const { server, port } = await serve(bundle, requests, (pathname) => {
     if (pathname.startsWith("/images/")) resolve();
   });
-  const probe = path.join(app.bundle, "strict-probe.js");
+  const probe = path.join(bundle, "strict-probe.js");
   writeFileSync(
     probe,
-    `${readFileSync(path.join(app.bundle, "main.js"), "utf8")}${STRICT_PROBE}`,
+    `${readFileSync(path.join(bundle, "main.js"), "utf8")}${STRICT_PROBE}`,
   );
   const host = new HeadlessHost(`http://localhost:${port}/`, { script: probe });
   try {
@@ -139,11 +141,10 @@ it("runs top-level await in Chromium's module order and compiles a worker that a
 }, 180_000);
 
 it("keeps every global interface's Chromium name in a release bundle", async () => {
-  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
-  const app = await bundleApp(counter, { outDir: out });
-  const { server, port } = await serve(app.bundle);
+  const bundle = path.join(await releaseBuild(counter), "native");
+  const { server, port } = await serve(bundle);
   const host = new HeadlessHost(`http://localhost:${port}/`, {
-    script: path.join(app.bundle, "main.js"),
+    script: path.join(bundle, "main.js"),
   });
   const aliases = new Map([
     ["WebKitMutationObserver", "MutationObserver"],
@@ -167,7 +168,6 @@ it("keeps every global interface's Chromium name in a release bundle", async () 
   } finally {
     host.close();
     server.close();
-    rmSync(out, { recursive: true, force: true });
   }
 }, 120_000);
 

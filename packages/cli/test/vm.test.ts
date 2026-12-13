@@ -1,28 +1,31 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  cpSync,
   existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { compile } from "nativium/internal/build";
+import { env, hermesKey, releaseBuild, root, withLock } from "./release.ts";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
-const stamp = path.join(root, "packages/cli/hermesc/KEY");
+const run = promisify(execFile);
 const vm =
-  process.platform === "darwin" && existsSync(stamp)
+  hermesKey !== "" && process.platform === "darwin"
     ? path.join(
         homedir(),
         ".cache/nativium/hermes",
-        readFileSync(stamp, "utf8").trim(),
+        hermesKey,
         "macos/bin/hermes",
       )
     : null;
@@ -30,10 +33,12 @@ const host = readFileSync(
   fileURLToPath(new URL("fixtures/vm/host.js", import.meta.url)),
   "utf8",
 );
-const bundler = fileURLToPath(
-  new URL("fixtures/vm/bundle.ts", import.meta.url),
-);
 const server = fileURLToPath(new URL("fixtures/vm/serve.ts", import.meta.url));
+const stub = createHash("sha256")
+  .update(host)
+  .update(readFileSync(server))
+  .digest("hex")
+  .slice(0, 16);
 const frameworks = path.join(root, "frameworks");
 const apps = [
   ...["counter", "todo", "feed", "notes", "kit"].map((name) => `apps/${name}`),
@@ -45,11 +50,6 @@ const apps = [
         .map((name) => `frameworks/${name}`)
     : []),
 ];
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([name]) => !/^(?:VITEST|NODE_ENV$|TEST$|MODE$)/.test(name),
-  ),
-);
 const BODY = "vm body ";
 const MISSING = /^fetch GET (?<path>\S+) 404 (?<headers>.+)$/;
 
@@ -72,19 +72,8 @@ function served(folder: string): Served {
   return files;
 }
 
-function runOnVm(bundle: string, source: string, files: Served): Array<string> {
-  const [directive, ...rest] = source.split("\n");
-  writeFileSync(
-    path.join(bundle, "main.js"),
-    [
-      directive,
-      `globalThis.__vmFiles = ${JSON.stringify(files)};`,
-      host,
-      ...rest,
-    ].join("\n"),
-  );
-  compile(bundle);
-  return execFileSync(
+async function runOnVm(bundle: string): Promise<Array<string>> {
+  const { stdout } = await run(
     vm ?? "",
     [
       "-Xmicrotask-queue",
@@ -96,15 +85,35 @@ function runOnVm(bundle: string, source: string, files: Served): Array<string> {
       "-Xhermes-internal-test-methods",
       path.join(bundle, "main.hbc"),
     ],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-  ).split("\n");
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  return stdout.split("\n");
+}
+
+async function compileWith(
+  bundle: string,
+  source: string,
+  files: Served,
+): Promise<Array<string>> {
+  const [directive, ...rest] = source.split("\n");
+  writeFileSync(
+    path.join(bundle, "main.js"),
+    [
+      directive,
+      `globalThis.__vmFiles = ${JSON.stringify(files)};`,
+      host,
+      ...rest,
+    ].join("\n"),
+  );
+  compile(bundle);
+  return runOnVm(bundle);
 }
 
 async function fromServer(
   app: string,
   requests: Array<{ pathname: string; headers: Array<[string, string]> }>,
 ): Promise<Served> {
-  const { stdout } = await promisify(execFile)(
+  const { stdout } = await run(
     process.execPath,
     [server, JSON.stringify(requests)],
     { cwd: app, env, maxBuffer: 256 * 1024 * 1024 },
@@ -113,40 +122,14 @@ async function fromServer(
   return files == null ? {} : (JSON.parse(files) as Served);
 }
 
-const slots = { free: 2, waiting: new Array<() => void>() };
-
-async function rendersOnVm(name: string): Promise<void> {
-  if (slots.free === 0) {
-    await new Promise<void>((resolve) => {
-      slots.waiting.push(resolve);
-    });
-  } else {
-    slots.free -= 1;
-  }
+async function prepare(out: string, target: string): Promise<void> {
+  const staging = mkdtempSync(`${target}.tmp-`);
   try {
-    await rendersAppOnVm(name);
-  } finally {
-    const next = slots.waiting.shift();
-    if (next == null) slots.free += 1;
-    else next();
-  }
-}
-
-async function rendersAppOnVm(name: string): Promise<void> {
-  const app = path.join(root, name);
-  const out = mkdtempSync(path.join(tmpdir(), "sn-vm-"));
-  try {
-    const { stdout } = await promisify(execFile)(
-      process.execPath,
-      [bundler, app, out],
-      { cwd: app, env, maxBuffer: 64 * 1024 * 1024 },
-    );
-    const bundle = /^vm bundle (?<path>.+)$/m.exec(stdout)?.groups?.path;
-    if (bundle == null) throw new Error(`no bundle for ${name}:\n${stdout}`);
-    const source = readFileSync(path.join(bundle, "main.js"), "utf8");
-    const files = { ...served(path.join(out, "web")), ...served(bundle) };
+    cpSync(path.join(out, "native"), staging, { recursive: true });
+    const source = readFileSync(path.join(staging, "main.js"), "utf8");
+    const files = { ...served(path.join(out, "web")), ...served(staging) };
     const asked = new Set<string>();
-    let lines = runOnVm(bundle, source, files);
+    let lines = await compileWith(staging, source, files);
     for (let pass = 0; pass < 3; pass++) {
       const missing = [];
       for (const line of lines) {
@@ -165,20 +148,31 @@ async function rendersAppOnVm(name: string): Promise<void> {
         });
       }
       if (missing.length === 0) break;
-      Object.assign(files, await fromServer(app, missing));
-      lines = runOnVm(bundle, source, files);
+      Object.assign(files, await fromServer(path.join(out, "app"), missing));
+      lines = await compileWith(staging, source, files);
     }
-    expect(
-      lines.filter((line) => /^(?:Uncaught|console\.error)/.test(line)),
-      lines.join("\n"),
-    ).toEqual([]);
-    const body = lines.findLast((line) => line.startsWith(BODY));
-    expect(JSON.parse(body?.slice(BODY.length) ?? '""') as string).toMatch(
-      /<\w/,
-    );
+    renameSync(staging, target);
   } finally {
-    rmSync(out, { recursive: true, force: true });
+    rmSync(staging, { recursive: true, force: true });
   }
+}
+
+async function rendersOnVm(name: string): Promise<void> {
+  const app = path.join(root, name);
+  const out = await releaseBuild(app);
+  const bundle = path.join(out, `vm-${stub}`);
+  if (!existsSync(bundle)) {
+    await withLock(bundle, async () => {
+      if (!existsSync(bundle)) await prepare(out, bundle);
+    });
+  }
+  const lines = await runOnVm(bundle);
+  expect(
+    lines.filter((line) => /^(?:Uncaught|console\.error)/.test(line)),
+    lines.join("\n"),
+  ).toEqual([]);
+  const body = lines.findLast((line) => line.startsWith(BODY));
+  expect(JSON.parse(body?.slice(BODY.length) ?? '""') as string).toMatch(/<\w/);
 }
 
 (vm != null && existsSync(vm) ? describe.concurrent : describe.skip)(

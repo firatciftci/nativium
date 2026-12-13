@@ -857,6 +857,13 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     jobs->setPromiseJobCallbacks(args[0], args[1], args[2]);
     return jsi::Value(true);
   }));
+  host.setProperty(rt, "setCodeGenerationCallback", detail::hostFunction(rt, "setCodeGenerationCallback", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto *generation = jsi::castInterface<facebook::hermes::IHermesCodeGeneration>(&rt);
+    if (generation == nullptr) return jsi::Value(false);
+    if (count >= 1) generation->setCodeGenerationCallback(args[0]);
+    else generation->setCodeGenerationCallback(jsi::Value::undefined());
+    return jsi::Value(true);
+  }));
   host.setProperty(rt, "setIsHTMLDDA", detail::hostFunction(rt, "setIsHTMLDDA", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     auto *dda = jsi::castInterface<facebook::hermes::IHermesHTMLDDA>(&rt);
     if (dda != nullptr && count >= 1 && args[0].isObject()) dda->setIsHTMLDDA(args[0].getObject(rt));
