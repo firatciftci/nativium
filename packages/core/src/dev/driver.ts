@@ -228,8 +228,12 @@ function isInside(
   element: SNElement,
   { x, y }: { x: number; y: number },
 ): boolean {
-  return scrollports(element).every(
-    ([, port]) =>
+  const [width = 0, height = 0] = host().viewport?.() ?? [];
+  return [
+    ...scrollports(element).map(([, port]) => port),
+    { left: 0, top: 0, right: width, bottom: height },
+  ].every(
+    (port) =>
       x >= port.left && x < port.right && y >= port.top && y < port.bottom,
   );
 }

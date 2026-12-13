@@ -6252,10 +6252,12 @@ export function scrollports(
   while (current != null && current !== body && current !== html) {
     if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
-      SCROLLING.has(computedOf(current, "overflow-x")) ||
-      SCROLLING.has(computedOf(current, "overflow-y"))
+      computedOf(current, "display") !== "contents" &&
+      (SCROLLING.has(computedOf(current, "overflow-x")) ||
+        SCROLLING.has(computedOf(current, "overflow-y")))
     )
       out.push([current, scrollport(current)]);
+    if (dialogs.layer.includes(current)) return out;
     current = flatParentElement(current);
   }
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
