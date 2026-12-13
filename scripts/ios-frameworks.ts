@@ -1,9 +1,11 @@
+import { plist, privacyManifest, requiredReasons } from "nativium/internal/ios";
 import { execFileSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -154,6 +156,18 @@ function xcframework(name: string, slices: Array<string>): void {
     "-output",
     output,
   ]);
+  const built = readdirSync(output, { withFileTypes: true });
+  for (const slice of built) {
+    if (!slice.isDirectory()) continue;
+    const framework = path.join(output, slice.name, `${name}.framework`);
+    const imported = execFileSync("nm", ["-u", path.join(framework, name)], {
+      encoding: "utf8",
+    }).split("\n");
+    writeFileSync(
+      path.join(framework, "PrivacyInfo.xcprivacy"),
+      plist(privacyManifest({}, requiredReasons(imported))),
+    );
+  }
 }
 
 function buildGL(): void {

@@ -9,6 +9,7 @@ export const OPTIONS = {
   simulator: { type: "boolean", default: false },
   driver: { type: "boolean", default: false },
   team: { type: "string" },
+  key: { type: "string" },
   on: { type: "string", multiple: true },
   out: { type: "string" },
   port: { type: "string" },
@@ -28,6 +29,11 @@ export const FLAGS: Record<Flag, { value?: string; summary: string }> = {
     value: "<id>",
     summary:
       "Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.",
+  },
+  key: {
+    value: "<file>",
+    summary:
+      "Signs the update with the ECDSA P-256 private key in this PEM file (its public key must match `updates.publicKey`).",
   },
   on: {
     value: "<device>",
@@ -73,6 +79,12 @@ export const COMMANDS: Record<
     flags: ["simulator", "team", "driver"],
     summary:
       "Builds a release app from the app in the current directory, with its code compiled to Hermes bytecode: an `.app` or `.ipa` in `dist/ios`, or an `.apk` and an `.aab` in `dist/android`.",
+  },
+  update: {
+    args: "",
+    flags: ["key", "driver"],
+    summary:
+      "Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. If an app's native code differs, it refuses the update.",
   },
   create: {
     args: "<directory>",

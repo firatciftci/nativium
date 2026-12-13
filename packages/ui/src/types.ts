@@ -1,4 +1,5 @@
 import type { NvAlertDialog } from "./alert-dialog.ts";
+import type { NvCombobox } from "./combobox.ts";
 import type { NvDialog } from "./dialog.ts";
 import type { NvLinkPreview } from "./link-preview.ts";
 import type {
@@ -65,6 +66,22 @@ type Item<Element> = {
 };
 
 export type Elements = {
+  "nv-combobox": {
+    element: NvCombobox;
+    properties: {
+      open: boolean;
+      for: string;
+      name: string;
+      value: string;
+      required: boolean;
+    };
+    events: {
+      beforetoggle: ToggleEvent;
+      toggle: ToggleEvent;
+      input: Event;
+      change: Event;
+    };
+  };
   "nv-select": {
     element: NvSelect;
     properties: {

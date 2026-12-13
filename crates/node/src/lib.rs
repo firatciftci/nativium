@@ -5,6 +5,9 @@ use nativium_core::ports;
 use nativium_core::style::{Env, Profile, supports_declaration};
 use nativium_core::text::Ahem;
 
+#[cfg(not(windows))]
+pub mod v8;
+
 #[napi(object)]
 pub struct RenderNode {
     pub id: u32,
@@ -248,11 +251,15 @@ impl Core {
     }
 
     #[napi]
-    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>) -> Vec<f64> {
+    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>) {
         self.inner.begin_print(nativium_core::page::Paper {
             size: [width as f32, height as f32],
             margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
         });
+    }
+
+    #[napi]
+    pub fn page_geometry(&self) -> Vec<f64> {
         self.inner
             .page_geometry()
             .iter()
@@ -1157,5 +1164,107 @@ mod tracks {
     #[napi]
     pub fn track_stopped_sources() -> Vec<u32> {
         probes().stopped.clone()
+    }
+}
+
+#[cfg(not(windows))]
+pub mod buffers {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use napi::bindgen_prelude::Result;
+    use napi::{Env, JsValue, Unknown};
+    use napi_derive::napi;
+
+    use crate::v8;
+
+    static RELEASED_SHARED_BLOCKS: AtomicU32 = AtomicU32::new(0);
+
+    struct SharedBlock(Box<[u8]>);
+
+    impl Drop for SharedBlock {
+        fn drop(&mut self) {
+            RELEASED_SHARED_BLOCKS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[napi]
+    pub fn external_shared_array_buffer(env: &Env, length: u32) -> Unknown<'_> {
+        let mut block = SharedBlock(vec![0; length as usize].into_boxed_slice());
+        let data = block.0.as_mut_ptr();
+        unsafe {
+            Unknown::from_raw_unchecked(
+                env.raw(),
+                v8::external_shared_array_buffer(data, length as usize, block),
+            )
+        }
+    }
+
+    #[napi]
+    pub fn set_detachable(buffer: Unknown<'_>, detachable: bool) -> bool {
+        unsafe { v8::set_detachable(buffer.raw(), detachable) }
+    }
+
+    #[napi]
+    pub fn is_detachable(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::is_detachable(buffer.raw()) }
+    }
+
+    #[napi]
+    pub fn detach_buffer(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::detach(buffer.raw()) }
+    }
+
+    #[napi]
+    pub fn released_shared_blocks() -> u32 {
+        RELEASED_SHARED_BLOCKS.load(Ordering::SeqCst)
+    }
+
+    #[napi(js_name = "ResizableArrayBuffer")]
+    pub struct NodeResizableBuffer(v8::ResizableBuffer);
+
+    #[napi]
+    impl NodeResizableBuffer {
+        #[napi(constructor)]
+        pub fn new(length: u32, max_length: u32) -> Result<Self> {
+            unsafe { v8::ResizableBuffer::new(length as usize, max_length as usize) }
+                .map(Self)
+                .ok_or_else(|| napi::Error::from_reason("Invalid array buffer length"))
+        }
+
+        #[napi(getter)]
+        pub fn buffer<'env>(&self, env: &'env Env) -> Unknown<'env> {
+            unsafe { Unknown::from_raw_unchecked(env.raw(), self.0.value()) }
+        }
+
+        #[napi(getter)]
+        pub fn address(&self) -> f64 {
+            self.0.data() as usize as f64
+        }
+
+        #[napi(getter)]
+        pub fn byte_length(&self) -> f64 {
+            self.0.len() as f64
+        }
+
+        #[napi]
+        pub fn resize(&mut self, length: u32) -> bool {
+            self.0.resize(length as usize)
+        }
+
+        #[napi]
+        pub fn byte(&self, offset: u32) -> Option<u32> {
+            let offset = offset as usize;
+            (offset < self.0.len()).then(|| u32::from(unsafe { *self.0.data().add(offset) }))
+        }
+
+        #[napi]
+        pub fn set_byte(&mut self, offset: u32, value: u8) -> bool {
+            let offset = offset as usize;
+            let inside = offset < self.0.len();
+            if inside {
+                unsafe { *self.0.data().add(offset) = value };
+            }
+            inside
+        }
     }
 }

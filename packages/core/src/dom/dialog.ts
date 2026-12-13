@@ -45,6 +45,7 @@ const watchers = new ElementSet();
 const elementWatchers = new WeakMap<SNElement, Watcher>();
 const requestResults = new WeakMap<SNElement, string | null>();
 const previous = new WeakMap<SNElement, SNElement | null>();
+const invokers = new WeakMap<SNElement, SNElement | null>();
 const returnValues = new WeakMap<SNElement, string>();
 const POPOVER_COMMANDS = new Set([
   "toggle-popover",
@@ -87,6 +88,7 @@ function publish(): void {
       isModal: modals.has(element),
       isPopover: popovers.has(element),
       isFullscreen: fullscreens.has(element),
+      anchor: invokers.get(element) ?? null,
     })),
   );
 }
@@ -406,6 +408,7 @@ function showPopover(
     hideAutoPopoversUntil(popoverAncestor(element, invoker));
   if (popovers.has(element) || popoverOf(element) !== state) return;
   popovers.add(element);
+  invokers.set(element, invoker);
   addToLayer(element);
   if (state !== "manual") addWatcher(element);
   previous.set(element, activeElement());
@@ -427,6 +430,7 @@ function hidePopover(
   if (isEventFired) didAllowToggle(element, "open", "closed");
   if (!popovers.has(element)) return;
   popovers.delete(element);
+  invokers.delete(element);
   layer.delete(element);
   removeWatcher(element);
   publish();

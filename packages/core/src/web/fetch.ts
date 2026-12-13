@@ -664,6 +664,11 @@ export class Request {
     return requests.slot(this).mode;
   }
 
+  get destination(): string {
+    requests.slot(this);
+    return "";
+  }
+
   get credentials(): string {
     return requests.slot(this).credentials;
   }
@@ -1610,6 +1615,25 @@ type Pending = {
   resource: ResourceRecord;
 };
 
+export const serviceFetch: {
+  handle: ((request: Request) => Promise<Response | null>) | null;
+  bypassed: WeakSet<object>;
+} = { handle: null, bypassed: new WeakSet() };
+
+function answeredLocally(
+  input: unknown,
+  request: Request,
+): Response | Promise<Response | null> | null {
+  if (blobs.has(request)) return blobResponse(request, true).response;
+  if (request.url.startsWith("data:"))
+    return dataResponse(request, true).response;
+  const { handle, bypassed } = serviceFetch;
+  if (handle == null || !/^https?:/u.test(request.url)) return null;
+  if (typeof input === "object" && input != null && bypassed.has(input))
+    return null;
+  return handle(request);
+}
+
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
@@ -1718,9 +1742,9 @@ export function createFetch(
       throw failed(
         `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
       );
-    if (blobs.has(request)) return blobResponse(request, true).response;
-    if (request.url.startsWith("data:"))
-      return dataResponse(request, true).response;
+    const local = answeredLocally(input, request);
+    const answered = local == null ? null : await local;
+    if (answered != null) return answered;
     const stream =
       Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =

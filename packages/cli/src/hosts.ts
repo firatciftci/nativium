@@ -12,7 +12,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 
-const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
+export const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
 
 export const DEV_APP = "dev.nativium.devapp";
 

@@ -11,6 +11,7 @@ import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
 import {
+  appendFileSync,
   existsSync,
   readdirSync,
   readFileSync,
@@ -24,12 +25,20 @@ import { fileURLToPath } from "node:url";
 import { createBuilder, loadConfigFromFile } from "vite";
 import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
+import type { WebApp } from "./manifest.ts";
+import type { Updates } from "./updates.ts";
 import { buildAndroid } from "./android.ts";
 import { DEV_APP, host, installHermes, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
+import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
 import { devStamp } from "./stamp.ts";
+import {
+  publishUpdate,
+  runtimeVersion,
+  writeBundleManifest,
+} from "./updates.ts";
 
 export type Shell = {
   root: string;
@@ -45,6 +54,8 @@ export type Shell = {
   driver: boolean;
   linked: Linked;
   hooks: AppConfig["hooks"];
+  web: WebApp | null;
+  updates: Updates | null;
 };
 export type App = Shell & { bundle: string };
 
@@ -104,7 +115,7 @@ export function hermesc(): string {
 const WORKERS = "__nativium/workers.json";
 
 function compileFile(source: string, flags: Array<string>): void {
-  const output = source.replace(/\.js$/, ".hbc");
+  const output = source.replace(/\.m?js$/, ".hbc");
   run(
     hermesc(),
     [
@@ -124,8 +135,12 @@ function compileFile(source: string, flags: Array<string>): void {
   );
   if (!existsSync(`${source}.map`)) return;
   const jsMap = readFileSync(`${source}.map`, "utf8");
-  const composed = remapping(readFileSync(`${output}.map`, "utf8"), (file) =>
-    path.basename(file) === path.basename(source) ? jsMap : null,
+  const composed = remapping(
+    readFileSync(`${output}.map`, "utf8"),
+    (file, { depth }) =>
+      depth === 1 && path.basename(file) === path.basename(source)
+        ? jsMap
+        : null,
   );
   writeFileSync(`${output}.map`, composed.toString());
 }
@@ -223,6 +238,8 @@ export async function devShell(
     driver: false,
     linked,
     hooks: config.hooks,
+    web: null,
+    updates: null,
   };
 }
 
@@ -280,7 +297,23 @@ export async function bundleApp(
   const capabilities = JSON.parse(
     readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
-  const linked = link(root, { config: api.config, capabilities });
+  const origin = (options.origin ?? "https://localhost").replace(/\/+$/, "");
+  const manifestFile = findManifest(root);
+  const web = manifestFile == null ? null : webApp(manifestFile, origin);
+  const linked = link(root, {
+    config: api.config,
+    capabilities,
+    extra:
+      web == null
+        ? []
+        : [
+            {
+              origin: path.relative(root, web.file),
+              directory: root,
+              config: web.native,
+            },
+          ],
+  });
   prepend(
     bundle,
     `globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(linked.families)};`,
@@ -290,20 +323,29 @@ export async function bundleApp(
       bundle,
       `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start))};`,
     );
+  appendFileSync(
+    path.join(bundle, "main.js"),
+    '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
+  );
   if (hasBytecode) compile(bundle);
+  writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string; version?: string };
-  const name = options.name ?? manifest.name ?? path.basename(root);
+  const name =
+    options.name ?? web?.label ?? manifest.name ?? path.basename(root);
   const product = slug(name) === "" ? "App" : slug(name);
   const version = manifest.version ?? "1.0.0";
-  const icon = options.icon == null ? ICON : path.resolve(root, options.icon);
+  const icon =
+    options.icon == null
+      ? (web?.icon ?? ICON)
+      : path.resolve(root, options.icon);
   return {
     root,
     name,
     product,
     id: options.id ?? `com.example.${idSegment(product)}`,
-    origin: (options.origin ?? "https://localhost").replace(/\/+$/, ""),
+    origin,
     version,
     build: buildNumber(version),
     bundle,
@@ -311,17 +353,30 @@ export async function bundleApp(
     splash: {
       image:
         options.splash?.image == null
-          ? options.icon == null
+          ? icon === ICON
             ? SPLASH
             : icon
           : path.resolve(root, options.splash.image),
-      background: options.splash?.background ?? "#ffffff",
+      background: options.splash?.background ?? web?.background ?? "#ffffff",
     },
     stamp: null,
     driver: hasDriver,
     linked,
     hooks: api.config.hooks,
+    web,
+    updates: options.updates ?? null,
   };
+}
+
+export async function update(
+  privateKey: string,
+  hasDriver: boolean,
+): Promise<string> {
+  const root = process.cwd();
+  const app = await bundleApp(root, { hasDriver });
+  const out = path.join(root, "dist", "update");
+  publishUpdate(app.bundle, app.updates, privateKey, out);
+  return out;
 }
 
 export async function build(

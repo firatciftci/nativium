@@ -221,6 +221,7 @@ const DESCRIPTOR_RULES = new Set([
   "CSSFontFaceRule",
   "CSSPropertyRule",
   "CSSCounterStyleRule",
+  "CSSPositionTryRule",
   "CSSFontPaletteValuesRule",
   "CSSFontFeatureValuesRule",
 ]);

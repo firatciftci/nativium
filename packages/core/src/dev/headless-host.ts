@@ -91,6 +91,7 @@ export class HeadlessHost {
   private ticker: ReturnType<typeof setInterval> | null = null;
   private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private generation = 0;
+  private isDiscarded = false;
   web: HeadlessWeb | null = null;
 
   latency = 0;
@@ -235,6 +236,8 @@ export class HeadlessHost {
       modules: web.stubs(),
     });
     web.scale = this.env.scale ?? 3;
+    web.wasDiscarded = this.isDiscarded;
+    this.isDiscarded = false;
     this.web = web;
     let isStepping = false;
     const step = (): void => {
@@ -336,9 +339,11 @@ export class HeadlessHost {
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query, scope) => core.mediaMatches(query, scope),
-      print: () => {
+      beginPrint: () => {
         const margin = 96 / 2.54;
         core.beginPrint(816, 1056, [margin, margin, margin, margin]);
+      },
+      endPrint: () => {
         core.endPrint();
       },
       drag: (x, y, toX, toY, duration) => {
@@ -454,6 +459,11 @@ export class HeadlessHost {
     process.on("unhandledRejection", this.onRejection);
     this.context = context;
     runScript(source, context, this.script ?? "nativium-client.js");
+  }
+
+  async discard(): Promise<void> {
+    this.isDiscarded = true;
+    await this.restart();
   }
 
   evaluate(code: string): unknown {

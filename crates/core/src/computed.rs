@@ -486,6 +486,7 @@ pub fn is_shorthand(name: &str) -> bool {
                 | "-webkit-text-stroke"
                 | "text-box"
                 | "font"
+                | "position-try"
                 | "font-variant"
                 | "font-synthesis"
                 | "container"
@@ -603,6 +604,9 @@ pub fn shorthand(
     style: &ComputedStyle,
     mut get: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
+    if name == "position-try" {
+        return Some(crate::anchored::try_css(&style.anchoring));
+    }
     let mut read =
         |names: &[&str]| -> Option<Vec<String>> { names.iter().map(|name| get(name)).collect() };
     if let Some((shape, names)) = longhands(name) {

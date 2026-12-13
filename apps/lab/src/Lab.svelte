@@ -1,5 +1,6 @@
 <script lang="ts">
   import "@nativium/ui/alert-dialog";
+  import "@nativium/ui/combobox";
   import "@nativium/ui/dialog";
   import "@nativium/ui/link-preview";
   import "@nativium/ui/menu";
@@ -9,7 +10,6 @@
   import "@nativium/ui/tooltip";
   import Button from "#lib/components/ui/button.svelte";
   import NotesCard from "#lib/NotesCard.svelte";
-  import * as Combobox from "#ui/combobox";
   import Busy from "./Busy.svelte";
   import Editing from "./Editing.svelte";
   import Frames from "./Frames.svelte";
@@ -513,26 +513,27 @@
         {/each}
       </optgroup>
     </nv-select>
-    <Combobox.Root
-      type="single"
-      bind:value={country}
-      onOpenChange={(open) => {
-        if (!open) query = "";
+    <input
+      id="country"
+      class="combobox-input h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+      placeholder="Search countries"
+      oninput={(event) => (query = event.currentTarget.value)}
+    />
+    <nv-combobox
+      for="country"
+      value={country}
+      onchange={(event) => {
+        country = event.currentTarget.value;
+        query = "";
       }}
+      class="max-h-60 overflow-y-auto rounded-md border border-border bg-popover p-1 text-foreground shadow-md"
     >
-      <Combobox.Input
-        class="combobox-input"
-        placeholder="Search countries"
-        oninput={(event) => (query = event.currentTarget.value)}
-      />
-      <Combobox.Content>
-        {#each matches as name (name)}
-          <Combobox.Item class="country-option" value={name} label={name} />
-        {:else}
-          <p class="px-2 py-2 text-sm text-muted-foreground">No matches</p>
-        {/each}
-      </Combobox.Content>
-    </Combobox.Root>
+      {#each matches as name (name)}
+        <option class="country-option" value={name}>{name}</option>
+      {:else}
+        <p class="px-2 py-2 text-sm text-muted-foreground">No matches</p>
+      {/each}
+    </nv-combobox>
     <p class="picked text-sm text-muted-foreground">
       City: {city || "none"}, country: {country || "none"}
     </p>

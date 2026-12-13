@@ -1,6 +1,7 @@
 pub use nativium_crypto as crypto;
 pub mod a11y;
 mod anchor;
+pub mod anchored;
 pub mod animation;
 mod bsp;
 pub mod canvas;
@@ -453,6 +454,7 @@ pub struct Core {
     pub(crate) trees_built: std::cell::Cell<u32>,
     pins: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
     pins_stale: bool,
+    veiled: bool,
     synced: Synced,
     measurer: Box<dyn TextMeasurer>,
     rlh: f32,
@@ -547,6 +549,7 @@ impl Core {
             trees_built: std::cell::Cell::default(),
             pins: rustc_hash::FxHashMap::default(),
             pins_stale: true,
+            veiled: false,
             synced: Synced::default(),
             measurer,
             rlh: 16.0,
@@ -1671,10 +1674,30 @@ impl Core {
                     self.state_changed(args[0]);
                 }
                 op::SET_TOP_LAYER => {
-                    let top_layer: Vec<NodeId> = text(args[0])?
-                        .split_ascii_whitespace()
-                        .filter_map(|id| id.parse().ok())
-                        .collect();
+                    let mut top_layer: Vec<NodeId> = Vec::new();
+                    let mut anchors: Vec<(NodeId, Option<NodeId>)> = Vec::new();
+                    for token in text(args[0])?.split_ascii_whitespace() {
+                        let (id, anchor) = token.split_once(':').unwrap_or((token, ""));
+                        let Ok(id) = id.parse() else {
+                            continue;
+                        };
+                        top_layer.push(id);
+                        anchors.push((id, anchor.parse().ok()));
+                    }
+                    let mut changed: Vec<NodeId> = Vec::new();
+                    for id in self.layout.top_layer.clone() {
+                        if !top_layer.contains(&id) && self.layout.set_implicit_anchor(id, None) {
+                            changed.push(id);
+                        }
+                    }
+                    for (id, anchor) in anchors {
+                        if self.layout.set_implicit_anchor(id, anchor) {
+                            changed.push(id);
+                        }
+                    }
+                    for id in changed {
+                        self.layout.invalidate(&self.tree, id);
+                    }
                     if top_layer != self.layout.top_layer {
                         let moved: Vec<NodeId> = self
                             .layout
@@ -2401,8 +2424,14 @@ impl Core {
         if !self.dirty {
             if std::mem::take(&mut self.pins_scrolled) {
                 self.sync_pins();
+                if !self.refit_anchored() {
+                    self.veil_anchored();
+                    return;
+                }
+                self.dirty = true;
+            } else {
+                return;
             }
-            return;
         }
         self.pins_scrolled = false;
         self.sync_timelines();
@@ -2543,7 +2572,14 @@ impl Core {
             let relevance = self.sync_relevance();
             let states = self.sync_scroll_states();
             let columns = self.sync_column_markers();
-            if !self.sync_timelines() && !containers && !frames && !relevance && !states && !columns
+            let refit = self.refit_anchored();
+            if !self.sync_timelines()
+                && !containers
+                && !frames
+                && !relevance
+                && !states
+                && !columns
+                && !refit
             {
                 break;
             }
@@ -2553,6 +2589,7 @@ impl Core {
         }
         self.hide_skipped();
         self.sync_pins();
+        self.veil_anchored();
         self.sync_drawings();
         self.sync_clips();
         self.sync_filters();
@@ -2589,12 +2626,15 @@ impl Core {
             let mut pins = rustc_hash::FxHashMap::default();
             for node in &self.render[..self.main_len] {
                 if node.id == node.style_of
-                    && self.style(node.id).is_some_and(|style| {
+                    && (self.style(node.id).is_some_and(|style| {
                         matches!(
                             style.position,
                             style::Position::Fixed | style::Position::Sticky
                         )
-                    })
+                    }) || self
+                        .layout
+                        .anchored(node.id)
+                        .is_some_and(|anchored| anchored.anchor.is_some()))
                 {
                     pins.insert(
                         node.id,
@@ -2620,6 +2660,123 @@ impl Core {
         self.timelines_moved |= moved;
     }
 
+    fn refit_anchored(&mut self) -> bool {
+        let mut stale = Vec::new();
+        for (id, anchored) in self.layout.anchored_all() {
+            if !anchored.checks {
+                continue;
+            }
+            let Some((delta, _)) = self.anchor_scroll(id) else {
+                continue;
+            };
+            if delta == [0.0, 0.0] {
+                continue;
+            }
+            let fits = (0..2).all(|axis| {
+                let [low, high, start, end] = anchored.bounds[axis];
+                start - delta[axis] >= low - 0.01 && end - delta[axis] <= high + 0.01
+            });
+            if !anchored.fits || !fits {
+                stale.push(id);
+            }
+        }
+        for &id in &stale {
+            self.layout.invalidate(&self.tree, id);
+        }
+        !stale.is_empty()
+    }
+
+    fn veil_anchored(&mut self) {
+        let mut roots = rustc_hash::FxHashSet::default();
+        for (id, anchored) in self.layout.anchored_all() {
+            if anchored.hidden
+                || self.style(id).is_some_and(|style| {
+                    style.anchoring.visibility() & anchored::ANCHORS_VISIBLE != 0
+                }) && self.anchor_scroll(id).is_some_and(|(_, clipped)| clipped)
+            {
+                roots.insert(id);
+            }
+        }
+        if roots.is_empty() && !self.veiled {
+            return;
+        }
+        let mut changed = false;
+        self.veiled = false;
+        for index in 0..self.main_len {
+            let mut current = Some(self.render[index].node);
+            let mut veil = false;
+            while let Some(id) = current.filter(|_| !roots.is_empty()) {
+                if roots.contains(&id) {
+                    veil = true;
+                    break;
+                }
+                current = self.tree.flat_parent(id);
+            }
+            let node = &mut self.render[index];
+            if veil && !node.hidden {
+                node.hidden = true;
+                node.veiled = true;
+            } else if !veil && node.veiled {
+                node.hidden = false;
+                node.veiled = false;
+            } else {
+                self.veiled |= node.veiled;
+                continue;
+            }
+            self.veiled |= node.veiled;
+            self.changes.touched.push(node.node);
+            changed = true;
+        }
+        if changed {
+            self.hits.get_mut().clear();
+        }
+    }
+
+    fn anchor_scroll(&self, id: NodeId) -> Option<([f32; 2], bool)> {
+        let anchored = self.layout.anchored(id)?;
+        let anchor = anchored.anchor?;
+        let fixed = self
+            .style(id)
+            .is_some_and(|style| style.position == style::Position::Fixed);
+        let origin = self.layout_origin(anchor)?;
+        let frame = self.render_node(anchor)?.frame;
+        let mut shift = [0.0, 0.0];
+        let mut hidden = false;
+        let mut current = self.tree.flat_parent(anchor);
+        while let Some(ancestor) = current {
+            if Some(ancestor) == anchored.container || ancestor == HTML && !fixed {
+                break;
+            }
+            let (sx, sy) = self.scroll_offset(ancestor);
+            if ancestor != HTML
+                && self.style(ancestor).is_some_and(|style| {
+                    style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible
+                })
+                && let Some([x, y, width, height]) = self.padding_box(ancestor)
+            {
+                let left = origin[0] - shift[0] - sx;
+                let top = origin[1] - shift[1] - sy;
+                if left + frame.width <= x
+                    || left >= x + width
+                    || top + frame.height <= y
+                    || top >= y + height
+                {
+                    hidden = true;
+                }
+            }
+            shift = [shift[0] + sx, shift[1] + sy];
+            current = self.tree.flat_parent(ancestor);
+        }
+        let delta: [f32; 2] = std::array::from_fn(|axis| {
+            if anchored.follows[axis] {
+                shift[axis] - anchored.shift[axis]
+            } else {
+                0.0
+            }
+        });
+        Some((delta, hidden))
+    }
+
     pub(crate) fn pin(&self, index: usize, painted: bool) -> [f32; 2] {
         let Some(node) = self.render[..self.main_len].get(index) else {
             return [0.0, 0.0];
@@ -2627,10 +2784,14 @@ impl Core {
         if node.id != node.style_of {
             return [0.0, 0.0];
         }
-        match self.style(node.id).map(|style| style.position) {
+        let [x, y] = match self.style(node.id).map(|style| style.position) {
             Some(style::Position::Fixed) => self.fixed_pin(node, painted),
             Some(style::Position::Sticky) => self.sticky_pin(node),
             _ => [0.0, 0.0],
+        };
+        match self.anchor_scroll(node.id) {
+            Some(([sx, sy], _)) => [x - sx, y - sy],
+            None => [x, y],
         }
     }
 
@@ -3081,6 +3242,7 @@ impl Core {
                             origin: [0.0; 2],
                             paint: layout::Paint::Box,
                             hidden: svg.hidden,
+                            veiled: false,
                         });
                     }
                 }
@@ -4188,6 +4350,36 @@ impl Core {
         }
         let style = self.styles.get(id).and_then(Option::as_ref)?;
         let px = |value: f32| format!("{}px", values::serialize_number(value));
+        if let Some(anchored) = self.layout.anchored(id) {
+            if let Some(placement) = &anchored.placement
+                && matches!(name, "position-area" | "position-anchor")
+            {
+                let anchoring = anchored::Anchoring {
+                    anchor: placement.anchor.clone(),
+                    area: placement.area.clone(),
+                    ..anchored::Anchoring::default()
+                };
+                return anchored::css_value(&anchoring, name);
+            }
+            if let Some(side) = ["margin-top", "margin-right", "margin-bottom", "margin-left"]
+                .iter()
+                .position(|known| *known == name)
+                && let Some(node) = self.render_node(id)
+            {
+                return Some(px(node.margin[side]));
+            }
+        }
+        if let Some(anchored) = self.layout.anchored(id)
+            && let Some(value) = match name {
+                "min-width" => anchored.min[0],
+                "min-height" => anchored.min[1],
+                "max-width" => anchored.max[0],
+                "max-height" => anchored.max[1],
+                _ => None,
+            }
+        {
+            return Some(px(value));
+        }
         if let Some(vertical) = match name {
             "min-width" => Some(false),
             "min-height" => Some(true),
@@ -4526,6 +4718,9 @@ impl Core {
                 Some(len.resolve(scrollport[2 + axis]))
             }
             _ => {
+                if let Some(anchored) = self.layout.anchored(id) {
+                    return Some(anchored.inset[side]);
+                }
                 let fixed = style.position == Position::Fixed;
                 let lifted = self.layout.is_lifted(&self.tree, id);
                 let block = self
@@ -4725,8 +4920,10 @@ impl Core {
         let moves = restyles || pins;
         if x == 0.0 && y == 0.0 {
             self.scroll.remove(&id);
+            self.layout.scrolled.remove(&id);
         } else {
             self.scroll.insert(id, (x, y));
+            self.layout.scrolled.insert(id, (x, y));
         }
         moves
     }

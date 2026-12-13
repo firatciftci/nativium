@@ -1,6 +1,11 @@
 import type { PolicyList } from "./csp.ts";
 import type { ModuleRecord } from "./modules.ts";
 import "./common.ts";
+import type {
+  RegistrationInfo,
+  VersionInfo,
+} from "./service-worker-objects.ts";
+import type { ServiceScope } from "./service-worker-scope.ts";
 import { runClassicScript, setParserURL } from "./classic-script.ts";
 import { transferList } from "./clone.ts";
 import {
@@ -15,6 +20,7 @@ import {
   DOMException,
   EVENT_OWNER,
   EventTarget,
+  hasListeners,
   uncaughtEvent,
 } from "./events.ts";
 import { FileReaderSync } from "./file-reader.ts";
@@ -35,6 +41,7 @@ import {
   NETWORK,
   open,
   post,
+  SERVICE,
   setRuntimeURL,
   STORAGE,
 } from "./messaging.ts";
@@ -46,6 +53,12 @@ import {
 } from "./modules.ts";
 import { part } from "./parts.ts";
 import { relayEvent } from "./relay.ts";
+import { serviceObjects } from "./service-worker-objects.ts";
+import {
+  serviceEvents,
+  serviceScope,
+  serviceScopeInterfaces,
+} from "./service-worker-scope.ts";
 import { URL } from "./url/url.ts";
 import {
   NavigatorUAData,
@@ -67,12 +80,22 @@ class WorkerGlobalScope extends EventTarget {
   }
 }
 class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
+class ServiceWorkerGlobalScope extends WorkerGlobalScope {}
 idl(WorkerGlobalScope, {}, "WorkerGlobalScope");
 idl(DedicatedWorkerGlobalScope, {}, "DedicatedWorkerGlobalScope");
+idl(ServiceWorkerGlobalScope, {}, "ServiceWorkerGlobalScope");
 
-const scope = new DedicatedWorkerGlobalScope();
+const { service } = settings;
+const GlobalScope =
+  service == null ? DedicatedWorkerGlobalScope : ServiceWorkerGlobalScope;
+const scope = new GlobalScope();
 const href = new URL(settings.url);
-const state = { isClosing: false, isReporting: false };
+const state = {
+  isClosing: false,
+  isReporting: false,
+  isEvaluating: false,
+  didFail: false,
+};
 
 function handler(name: string): Handler | null {
   const value: unknown = Reflect.get(globalThis, name);
@@ -80,6 +103,7 @@ function handler(name: string): Handler | null {
 }
 
 function reportError(error: unknown): void {
+  if (state.isEvaluating) state.didFail = true;
   const event = uncaughtEvent(error, settings.url);
   const { message, filename, lineno, colno } = event;
   if (state.isReporting) {
@@ -95,7 +119,7 @@ function reportError(error: unknown): void {
       true
     )
       event.preventDefault();
-    if (!event.defaultPrevented)
+    if (service == null && !event.defaultPrevented)
       post(settings.port, ERROR, { message, filename, lineno, colno }, "");
   } finally {
     state.isReporting = false;
@@ -111,10 +135,13 @@ async function runModule(load: () => Promise<ModuleRecord>): Promise<void> {
     await linkModule(record);
     try {
       await evaluateModule(record);
+      evaluated(true);
     } catch (error) {
       reportError(error);
+      evaluated(false);
     }
   } catch {
+    evaluated(false);
     post(settings.port, FAILED, null, "");
     native.close?.();
   } finally {
@@ -171,40 +198,81 @@ function importScripts(...urls: Array<unknown>): void {
       );
 }
 
+function evaluated(isOk: boolean): void {
+  if (service == null) return;
+  const hasFetch =
+    hasListeners(scope, "fetch") || typeof handler("onfetch") === "function";
+  post(settings.port, SERVICE, ["evaluated", isOk, hasFetch], "");
+}
+
 const languages = Object.freeze(
   settings.languages.length > 0 ? [...settings.languages] : ["en-US"],
 );
 
-Object.setPrototypeOf(globalThis, DedicatedWorkerGlobalScope.prototype);
+Object.setPrototypeOf(globalThis, GlobalScope.prototype);
+
+const services: { scope: ServiceScope | null } = { scope: null };
+if (service != null) {
+  const active = serviceScope({
+    scope,
+    info: service.client as RegistrationInfo,
+    worker: service.worker as VersionInfo,
+    permission: service.permission,
+    send: (value, prefix = "", transfer = []) => {
+      post(settings.port, SERVICE, value, prefix, transfer);
+    },
+    reportError,
+    events: serviceEvents(),
+  });
+  services.scope = active;
+  Object.assign(globalThis, {
+    clients: active.clients,
+    registration: active.registration,
+    serviceWorker: active.serviceWorker,
+    skipWaiting: active.skipWaiting,
+    oninstall: null,
+    onactivate: null,
+    onfetch: null,
+    onnotificationclick: null,
+    onnotificationclose: null,
+    onpush: null,
+    onpushsubscriptionchange: null,
+  });
+  const interfaces = { ...serviceObjects(), ...serviceScopeInterfaces };
+  for (const [name, value] of Object.entries(interfaces)) define(name, value);
+}
 
 Object.assign(globalThis, {
   self: globalThis,
-  name: settings.name,
   onmessage: null,
   onmessageerror: null,
   onerror: null,
   addEventListener: scope.addEventListener.bind(scope),
   removeEventListener: scope.removeEventListener.bind(scope),
   dispatchEvent: scope.dispatchEvent.bind(scope),
-  postMessage(message: unknown, options?: unknown) {
-    const prefix =
-      "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': ";
-    post(
-      settings.port,
-      MESSAGE,
-      message,
-      prefix,
-      transferList(options, prefix),
-    );
-  },
-  close() {
-    state.isClosing = true;
-    shutdownStorage();
-    native.close?.();
-  },
   importScripts,
   reportError,
 });
+if (service == null)
+  Object.assign(globalThis, {
+    name: settings.name,
+    postMessage(message: unknown, options?: unknown) {
+      const prefix =
+        "Failed to execute 'postMessage' on 'DedicatedWorkerGlobalScope': ";
+      post(
+        settings.port,
+        MESSAGE,
+        message,
+        prefix,
+        transferList(options, prefix),
+      );
+    },
+    close() {
+      state.isClosing = true;
+      shutdownStorage();
+      native.close?.();
+    },
+  });
 for (const [name, value] of Object.entries(storageGlobals)) define(name, value);
 installCrossOriginIsolated(WorkerGlobalScope.prototype);
 setCrossOriginIsolated(settings.crossOriginIsolated);
@@ -223,7 +291,10 @@ policyState.response = settings.responsePolicies ?? [];
 define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
 define("FileReaderSync", FileReaderSync);
 define("WorkerGlobalScope", WorkerGlobalScope);
-define("DedicatedWorkerGlobalScope", DedicatedWorkerGlobalScope);
+define(
+  service == null ? "DedicatedWorkerGlobalScope" : "ServiceWorkerGlobalScope",
+  GlobalScope,
+);
 define(
   "location",
   Object.freeze({
@@ -359,13 +430,19 @@ listen(settings.port, (kind, data, ports) => {
     else receiveStorage(opened.data as Array<unknown>);
     return;
   }
-  if (kind !== MESSAGE) return;
-  if (held.messages != null) {
-    held.messages.push(() => receive(data, ports));
-    return;
-  }
-  receive(data, ports);
+  if (kind === SERVICE) hold(() => receiveService(data, ports));
+  else if (kind === MESSAGE) hold(() => receive(data, ports));
 });
+
+function hold(run: () => void): void {
+  if (held.messages == null) run();
+  else held.messages.push(run);
+}
+
+function receiveService(data: ArrayBuffer | null, ports: Array<number>): void {
+  const opened = open(data, ports);
+  if (opened != null) services.scope?.receive(opened);
+}
 
 function receive(data: ArrayBuffer | null, ports: Array<number>): void {
   const event = deliver(scope, data, ports);
@@ -379,12 +456,16 @@ function receive(data: ArrayBuffer | null, ports: Array<number>): void {
 
 exposeInterfaces();
 let isLoaded = true;
+state.isEvaluating = true;
 try {
   isLoaded = didRunScript(settings.url);
 } catch (error) {
   reportError(error);
 }
+state.isEvaluating = false;
+if (isLoaded && held.messages == null) evaluated(!state.didFail);
 if (!isLoaded) {
+  evaluated(false);
   post(settings.port, FAILED, null, "");
   native.close?.();
 }

@@ -1,0 +1,134 @@
+#include "nativium_v8.h"
+
+#include <cstring>
+#include <memory>
+#include <v8.h>
+
+namespace {
+
+napi_value toNapi(v8::Local<v8::Value> value) {
+  napi_value result;
+  static_assert(sizeof(result) == sizeof(value));
+  std::memcpy(static_cast<void *>(&result), &value, sizeof(value));
+  return result;
+}
+
+v8::Local<v8::Value> fromNapi(napi_value value) {
+  v8::Local<v8::Value> local;
+  std::memcpy(static_cast<void *>(&local), &value, sizeof(value));
+  return local;
+}
+
+v8::Local<v8::Value> detachKey(v8::Isolate *isolate) {
+  return v8::Symbol::ForApi(isolate, v8::String::NewFromUtf8Literal(isolate, "nativium.detachKey"));
+}
+
+v8::Local<v8::Private> nonDetachable(v8::Isolate *isolate) {
+  return v8::Private::ForApi(isolate, v8::String::NewFromUtf8Literal(isolate, "nativium.nonDetachable"));
+}
+
+bool isMarked(v8::Isolate *isolate, v8::Local<v8::ArrayBuffer> buffer) {
+  return buffer->HasPrivate(isolate->GetCurrentContext(), nonDetachable(isolate)).FromMaybe(false);
+}
+
+struct Release {
+  NativiumRelease release;
+  void *context;
+};
+
+} // namespace
+
+struct NativiumResizableBuffer {
+  std::shared_ptr<v8::BackingStore> store;
+  v8::Global<v8::Context> context;
+  v8::Global<v8::ArrayBuffer> buffer;
+  v8::Global<v8::Function> resize;
+};
+
+extern "C" napi_value nativium_v8_external_shared_array_buffer(uint8_t *data, size_t length, NativiumRelease release,
+                                                               void *context) {
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  std::unique_ptr<v8::BackingStore> store = v8::SharedArrayBuffer::NewBackingStore(
+      data, length,
+      [](void *, size_t, void *owner) {
+        std::unique_ptr<Release> handle(static_cast<Release *>(owner));
+        handle->release(handle->context);
+      },
+      new Release{release, context});
+  return toNapi(v8::SharedArrayBuffer::New(isolate, std::move(store)));
+}
+
+extern "C" bool nativium_v8_set_detachable(napi_value value, bool detachable) {
+  v8::Local<v8::Value> local = fromNapi(value);
+  if (!local->IsArrayBuffer()) return false;
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::ArrayBuffer> buffer = local.As<v8::ArrayBuffer>();
+  if (detachable) {
+    buffer->SetDetachKey(v8::Undefined(isolate));
+    return buffer->DeletePrivate(context, nonDetachable(isolate)).FromMaybe(false);
+  }
+  buffer->SetDetachKey(detachKey(isolate));
+  return buffer->SetPrivate(context, nonDetachable(isolate), v8::True(isolate)).FromMaybe(false);
+}
+
+extern "C" bool nativium_v8_is_detachable(napi_value value) {
+  v8::Local<v8::Value> local = fromNapi(value);
+  return !local->IsArrayBuffer() || !isMarked(v8::Isolate::GetCurrent(), local.As<v8::ArrayBuffer>());
+}
+
+extern "C" bool nativium_v8_detach(napi_value value) {
+  v8::Local<v8::Value> local = fromNapi(value);
+  if (!local->IsArrayBuffer()) return false;
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  v8::Local<v8::ArrayBuffer> buffer = local.As<v8::ArrayBuffer>();
+  v8::Local<v8::Value> key = isMarked(isolate, buffer) ? detachKey(isolate) : v8::Undefined(isolate).As<v8::Value>();
+  return buffer->Detach(key).FromMaybe(false);
+}
+
+extern "C" NativiumResizableBuffer *nativium_v8_resizable_buffer_new(size_t length, size_t max_length) {
+  if (length > max_length || max_length > v8::ArrayBuffer::kMaxByteLength) return nullptr;
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  std::shared_ptr<v8::BackingStore> store = v8::ArrayBuffer::NewResizableBackingStore(length, max_length);
+  v8::Local<v8::ArrayBuffer> buffer = v8::ArrayBuffer::New(isolate, store);
+  v8::Local<v8::Value> resize;
+  if (!buffer->Get(context, v8::String::NewFromUtf8Literal(isolate, "resize")).ToLocal(&resize) ||
+      !resize->IsFunction())
+    return nullptr;
+  auto *result = new NativiumResizableBuffer;
+  result->store = std::move(store);
+  result->context.Reset(isolate, context);
+  result->buffer.Reset(isolate, buffer);
+  result->resize.Reset(isolate, resize.As<v8::Function>());
+  return result;
+}
+
+extern "C" napi_value nativium_v8_resizable_buffer_value(const NativiumResizableBuffer *buffer) {
+  return toNapi(buffer->buffer.Get(v8::Isolate::GetCurrent()));
+}
+
+extern "C" uint8_t *nativium_v8_resizable_buffer_data(const NativiumResizableBuffer *buffer) {
+  return static_cast<uint8_t *>(buffer->store->Data());
+}
+
+extern "C" size_t nativium_v8_resizable_buffer_length(const NativiumResizableBuffer *buffer) {
+  return buffer->store->ByteLength();
+}
+
+extern "C" bool nativium_v8_resizable_buffer_resize(NativiumResizableBuffer *buffer, size_t length) {
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  v8::HandleScope scope(isolate);
+  v8::Local<v8::Context> context = buffer->context.Get(isolate);
+  v8::Context::Scope contextScope(context);
+  v8::TryCatch tryCatch(isolate);
+  v8::Local<v8::Value> argument = v8::Number::New(isolate, static_cast<double>(length));
+  return !buffer->resize.Get(isolate)
+              ->Call(context, buffer->buffer.Get(isolate), 1, &argument)
+              .IsEmpty();
+}
+
+extern "C" void nativium_v8_resizable_buffer_free(NativiumResizableBuffer *buffer) {
+  delete buffer;
+}

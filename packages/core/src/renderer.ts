@@ -6274,10 +6274,12 @@ export function scrollports(
   while (current != null && current !== body && current !== html) {
     if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
-      SCROLLING.has(computedOf(current, "overflow-x")) ||
-      SCROLLING.has(computedOf(current, "overflow-y"))
+      computedOf(current, "display") !== "contents" &&
+      (SCROLLING.has(computedOf(current, "overflow-x")) ||
+        SCROLLING.has(computedOf(current, "overflow-y")))
     )
       out.push([current, scrollport(current)]);
+    if (dialogs.layer.includes(current)) return out;
     current = flatParentElement(current);
   }
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
@@ -8961,6 +8963,7 @@ export function setTopLayer(
     isModal: boolean;
     isPopover: boolean;
     isFullscreen: boolean;
+    anchor: SNElement | null;
   }>,
 ): void {
   const next = entries.map(({ element }) => element);
@@ -8978,7 +8981,15 @@ export function setTopLayer(
   dialogs.layer = next;
   bridge.emit(
     OP.setTopLayer,
-    bridge.string(next.map((element) => slots(element).nodeId).join(" ")),
+    bridge.string(
+      entries
+        .map(({ element, anchor }) =>
+          anchor == null
+            ? String(slots(element).nodeId)
+            : `${slots(element).nodeId}:${slots(anchor).nodeId}`,
+        )
+        .join(" "),
+    ),
   );
 }
 

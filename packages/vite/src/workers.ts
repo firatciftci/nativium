@@ -18,10 +18,17 @@ import {
   workerRuntime,
 } from "@nativium/core/internal/build";
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createBuilder, normalizePath, parseSync, Visitor } from "vite";
+import { optimizerPlugin } from "./optimizer.ts";
 import { lazyPartsModule } from "./parts.ts";
 import { buildNative } from "./top-level-await.ts";
 
@@ -147,7 +154,7 @@ function nameOf(file: string): string {
 
 const META_URL = /\bimport\.meta\.url\b/gu;
 
-export const originalMetaURL: Rolldown.Plugin = {
+export const originalMetaURL = optimizerPlugin(import.meta.filename, {
   name: "nativium:original-meta-url",
   transform: (code, id) => {
     if (!id.includes("/node_modules/") || !code.includes("import.meta.url"))
@@ -159,7 +166,7 @@ export const originalMetaURL: Rolldown.Plugin = {
     const original = `new URL(${JSON.stringify(file)}, import.meta.url).href`;
     return code.replaceAll(META_URL, () => original);
   },
-};
+});
 
 export type WorkerFiles = {
   assets: Map<string, string | Uint8Array>;
@@ -404,4 +411,206 @@ export function serveWorkers(
     });
   });
   return (file) => `${WORKER_PATH}?entry=${encodeURIComponent(file)}`;
+}
+
+const SCRIPT_FILE = /\.[cm]?js$/u;
+
+type MetaUses = {
+  spans: Array<{ start: number; end: number }>;
+  isComputed: boolean;
+  names: Set<string>;
+};
+
+function isMetaURL(node: unknown): boolean {
+  const member = node as {
+    type?: string;
+    object?: { type?: string };
+    property?: { type?: string; name?: string };
+  } | null;
+  return (
+    member?.type === "MemberExpression" &&
+    member.object?.type === "MetaProperty" &&
+    member.property?.type === "Identifier" &&
+    member.property.name === "url"
+  );
+}
+
+function metaUses(file: string, code: string): MetaUses {
+  const uses: MetaUses = { spans: [], isComputed: false, names: new Set() };
+  let fixed = 0;
+  new Visitor({
+    MemberExpression(node) {
+      if (isMetaURL(node))
+        uses.spans.push({ start: node.start, end: node.end });
+    },
+    NewExpression(node) {
+      const [spec, base] = node.arguments;
+      if (
+        node.callee.type === "Identifier" &&
+        node.callee.name === "URL" &&
+        spec?.type === "Literal" &&
+        typeof spec.value === "string" &&
+        isMetaURL(base)
+      )
+        fixed++;
+    },
+    Literal(node) {
+      if (typeof node.value === "string") uses.names.add(node.value);
+    },
+    TemplateElement(node) {
+      if (node.value.cooked != null) uses.names.add(node.value.cooked);
+    },
+  }).visit(parseSync(file, code).program);
+  uses.isComputed = uses.spans.length > fixed;
+  return uses;
+}
+
+function besides(file: string, names: Set<string>): Array<string> {
+  const directory = path.dirname(file);
+  const found = new Set<string>();
+  for (const name of names) {
+    if (name.length > 255 || !/^[\w./@-]+\.\w+$/u.test(name)) continue;
+    const target = path.resolve(directory, name);
+    const relative = path.relative(directory, target);
+    if (target === file || relative.startsWith("..")) continue;
+    if (existsSync(target) && statSync(target).isFile()) found.add(target);
+  }
+  return [...found];
+}
+
+function relativeImports(file: string, code: string): Array<string> {
+  const found: Array<string> = [];
+  const add = (source: unknown): void => {
+    const spec = source as { type?: string; value?: unknown } | null;
+    if (spec?.type !== "Literal" || typeof spec.value !== "string") return;
+    const [relative = ""] = spec.value.split(/[?#]/u, 1);
+    if (/^\.\.?\//u.test(relative))
+      found.push(path.resolve(path.dirname(file), relative));
+  };
+  new Visitor({
+    ImportDeclaration(node) {
+      add(node.source);
+    },
+    ExportAllDeclaration(node) {
+      add(node.source);
+    },
+    ExportNamedDeclaration(node) {
+      add(node.source);
+    },
+    ImportExpression(node) {
+      add(node.source);
+    },
+  }).visit(parseSync(file, code).program);
+  return found.filter(
+    (target) => existsSync(target) && statSync(target).isFile(),
+  );
+}
+
+function packageOf(file: string): { root: string; name: string } {
+  let directory = path.dirname(file);
+  for (;;) {
+    const manifest = path.join(directory, "package.json");
+    if (existsSync(manifest)) {
+      const { name, version = "0" } = JSON.parse(
+        readFileSync(manifest, "utf8"),
+      ) as { name?: string; version?: string };
+      if (name != null) return { root: directory, name: `${name}@${version}` };
+    }
+    const parent = path.dirname(directory);
+    if (parent === directory)
+      return { root: path.dirname(file), name: hashOf(path.dirname(file)) };
+    directory = parent;
+  }
+}
+
+async function shipNative(
+  config: ResolvedConfig,
+  context: WorkerFiles,
+  files: Array<string>,
+  fileNameOf: (target: string) => string,
+): Promise<void> {
+  for (const target of files) {
+    const fileName = fileNameOf(target);
+    if (!SCRIPT_FILE.test(target)) {
+      context.assets.set(fileName, readFileSync(target));
+      continue;
+    }
+    const bundle = await bundleWorker(config, target, config.mode);
+    context.assets.set(fileName, bundle.code);
+    for (const asset of bundle.assets)
+      context.assets.set(asset.fileName, asset.source);
+    context.workers.add(fileName);
+    for (const nested of bundle.workers) context.workers.add(nested);
+  }
+}
+
+function shipWeb(
+  emitter: Emitter,
+  files: Array<string>,
+  fileNameOf: (target: string) => string,
+): Array<string> {
+  const references: Array<string> = [];
+  const pending = [...files];
+  const shipped = new Set<string>();
+  while (pending.length > 0) {
+    const target = pending.shift() ?? "";
+    if (shipped.has(target)) continue;
+    shipped.add(target);
+    const source = readFileSync(target);
+    references.push(
+      emitter.emitFile({ type: "asset", fileName: fileNameOf(target), source }),
+    );
+    if (SCRIPT_FILE.test(target))
+      pending.push(...relativeImports(target, source.toString("utf8")));
+  }
+  return references;
+}
+
+export function computedURLs(context: WorkerFiles): Plugin {
+  return {
+    name: "nativium:computed-urls",
+    apply: "build",
+    async transform(code, id) {
+      const [file = id] = id.split("?", 1);
+      if (
+        !code.includes("import.meta.url") ||
+        !file.includes("/node_modules/") ||
+        !path.isAbsolute(file)
+      )
+        return null;
+      const { name, config } = this.environment;
+      const isNative = name === "native";
+      if (!isNative && config.consumer !== "client") return null;
+      const uses = metaUses(file, code);
+      const [first, ...rest] = uses.isComputed ? besides(file, uses.names) : [];
+      if (first == null) return null;
+      const pkg = packageOf(file);
+      const directory = isNative
+        ? "__nativium/deps"
+        : path.posix.join(config.build.assetsDir, "deps");
+      const fileNameOf = (target: string): string =>
+        path.posix.join(
+          directory,
+          pkg.name,
+          normalizePath(path.relative(pkg.root, target)),
+        );
+      const own = fileNameOf(file);
+      let base = `new URL(${JSON.stringify(path.posix.join(config.base, own))}, location.href).href`;
+      if (isNative)
+        await shipNative(config, context, [first, ...rest], fileNameOf);
+      else {
+        const [reference] = shipWeb(this, [first, ...rest], fileNameOf);
+        const relative = path.posix.relative(
+          path.posix.dirname(fileNameOf(first)),
+          own,
+        );
+        base = `new URL(${JSON.stringify(relative)}, new URL(import.meta.ROLLUP_FILE_URL_${reference}, import.meta.url)).href`;
+      }
+      const spans = uses.spans.toSorted((a, b) => b.start - a.start);
+      let out = code;
+      for (const span of spans)
+        out = `${out.slice(0, span.start)}${base}${out.slice(span.end)}`;
+      return { code: out, map: null };
+    },
+  };
 }

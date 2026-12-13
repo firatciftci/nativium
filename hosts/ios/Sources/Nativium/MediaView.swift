@@ -327,8 +327,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private func apply() {
     guard hasMetadata else { return }
     if wantsPlaying {
-      try? AVAudioSession.sharedInstance().setCategory(.playback, mode: kind == "video" ? .moviePlayback : .default)
-      try? AVAudioSession.sharedInstance().setActive(true)
+      AudioSessionPolicy.activate(video: kind == "video")
       player.playImmediately(atRate: rate)
     } else {
       player.pause()

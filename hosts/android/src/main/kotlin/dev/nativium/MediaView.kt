@@ -13,7 +13,6 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.annotation.OptIn
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -173,7 +172,7 @@ internal class SnMediaView(
 
   init {
     setBackgroundColor(Color.TRANSPARENT)
-    player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+    player.setAudioAttributes(AudioSessionPolicy.attributes, false)
     player.addListener(this)
     texture.surfaceTextureListener = this
     player.setVideoTextureView(texture)
@@ -223,6 +222,7 @@ internal class SnMediaView(
 
   private fun apply() {
     isApplying = true
+    if (wantsPlaying) player.setAudioAttributes(AudioSessionPolicy.attributes, false)
     player.playWhenReady = wantsPlaying && hasMetadata
     isApplying = false
     if (player.playWhenReady) main.post(ticker)

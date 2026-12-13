@@ -133,7 +133,7 @@ NSString *_Nullable bundledFile(NSURL *url, NSURL *_Nullable base, NSString *fil
   NSString *root = files.stringByStandardizingPath;
   NSString *file = [root stringByAppendingPathComponent:url.path].stringByStandardizingPath;
   if (![file hasPrefix:[root stringByAppendingString:@"/"]]) return nil;
-  NSString *bytecode = [file.pathExtension isEqual:@"js"] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
+  NSString *bytecode = [@[ @"js", @"mjs" ] containsObject:file.pathExtension] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
   for (NSString *candidate in bytecode == nil ? @[ file ] : @[ bytecode, file ]) {
     BOOL isDirectory = NO;
     if ([NSFileManager.defaultManager fileExistsAtPath:candidate isDirectory:&isDirectory] && !isDirectory) return candidate;
@@ -678,7 +678,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   };
   static const std::unordered_set<std::string> rendered = {
       "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeModule", "nativeObserve",
-      "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload"};
+      "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload", "beginPrint"};
   auto method = [&](jsi::Object &target, const char *name, unsigned params,
                     std::function<jsi::Value(SNEngine *, jsi::Runtime &, const jsi::Value *, size_t)> body) {
     bool renders = rendered.contains(name);
@@ -808,6 +808,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "mediaMatches", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
+  });
+  method(host, "beginPrint", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineBeginPrint];
+    return jsi::Value::undefined();
+  });
+  method(host, "endPrint", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineEndPrint];
+    return jsi::Value::undefined();
   });
   method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     SnBytes bytes = sn_core_a11y_tree(engine->_core);
