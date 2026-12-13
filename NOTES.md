@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Trusted Types
+
+- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
+- `getAttributeType()`, `getPropertyType()`, and `getTypeMapping()` use Chromium's table, including its list of event handler attributes, which is wider than the handlers Nativium dispatches.
+- A headless differential and probes on sn-shared and sn-android match Chromium.
+
 ### 2026-12-13: Web Locks
 
 - `navigator.locks`, `Lock`, and `LockManager` work in windows, frames, and workers, with the app's main thread holding the lock table for every runtime. Workers send their requests to that thread over the worker's port with a new `LOCKS` message kind, and a nested worker's messages go through its parent. Each runtime has a client ID from `crypto.randomUUID()`, which `query()` reports. When a worker terminates, its locks and requests are dropped.
