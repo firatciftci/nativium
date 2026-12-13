@@ -353,6 +353,8 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   say(`== ${name}`);
   const results: Array<boolean> = [];
   try {
+    if (app.release === "preview" || app.release === "vinext")
+      run(process.execPath, [VITE, "build"], cwd);
     run(
       process.execPath,
       [
@@ -364,8 +366,6 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
       ],
       cwd,
     );
-    if (app.release === "preview" || app.release === "vinext")
-      run(process.execPath, [VITE, "build"], cwd);
   } catch (error) {
     say(`${name} build FAILED\n${String(error).slice(-2000)}`);
     return [false];
