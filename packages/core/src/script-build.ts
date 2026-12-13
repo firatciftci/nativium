@@ -71,3 +71,8 @@ export const workerRuntime = cached(async () => {
   const runtime = await buildScript(modulePath("web/worker-runtime"));
   return runtime.code;
 });
+
+export const realmRuntime = cached(async () => {
+  const script = await buildScript(modulePath("web/realm-runtime"));
+  return script.code;
+});
