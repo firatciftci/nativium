@@ -11,12 +11,14 @@ import {
   sessionBackend,
   Storage,
 } from "./storage.ts";
+import { TrustedHTMLParserOptions } from "./trusted-types.ts";
 import { URL } from "./url/url.ts";
 
 const page = new URL(native?.url ?? native?.baseURL ?? "about:blank");
 const origin = page.origin;
 
 define("Storage", Storage);
+define("TrustedHTMLParserOptions", TrustedHTMLParserOptions);
 define("localStorage", createStorage(native?.storage ?? null));
 define("sessionStorage", createStorage(sessionBackend(origin)));
 

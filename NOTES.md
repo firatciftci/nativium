@@ -55,6 +55,25 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `frameworks/*` holds one counter app each for React, Vue, Solid, Lit, Preact, Svelte, and Angular. `pnpm fast` runs each one in development and in a release build on the headless host. Vitest's environment (its `import` condition, `VITEST`, and `NODE_ENV=test`) leaks into builds that run in its process, so the tests build and serve each app in a child process with a clean environment.
 - Prior art checked: Capacitor and Tauri ship a static build and run no metaframework server, which is why Next.js needs `output: "export"` there and SSR isn't supported. Expo Router renders on the device and sends API routes and relative `fetch` calls to a deployed `origin`, which is the model `@nativium/sveltekit` follows and the other metaframework integrations will follow too.
 
+### 2026-12-13: Trusted Types
+
+- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
+- `getAttributeType()`, `getPropertyType()`, and `getTypeMapping()` use Chromium's table, including its list of event handler attributes, which is wider than the handlers Nativium dispatches.
+- A headless differential and probes on sn-shared and sn-android match Chromium.
+
+### 2026-12-13: Web Locks
+
+- `navigator.locks`, `Lock`, and `LockManager` work in windows, frames, and workers, with the app's main thread holding the lock table for every runtime. Workers send their requests to that thread over the worker's port with a new `LOCKS` message kind, and a nested worker's messages go through its parent. Each runtime has a client ID from `crypto.randomUUID()`, which `query()` reports. When a worker terminates, its locks and requests are dropped.
+- Because grants run the callback in a microtask, `request()` never calls it synchronously, as in Chromium. Request validation, its error messages, `steal`, `ifAvailable`, `signal`, shared locks, and `query()` follow Chromium. A headless differential and probes on sn-shared and sn-android confirm that, including a lock held by the window and requested from a worker.
+
+### 2026-12-13: each frame realm loads its own runtime script
+
+- On Hermes, every core-rendered frame realm now loads `/__nativium/realm-runtime.js`, which the Vite plugin serves in development and emits, compiled to bytecode, in release builds. The script installs the frame's own `Intl` polyfills, the locale methods, and `ArrayBuffer.prototype.transfer`, along with the core-js modules the app's realm uses: `Array.fromAsync`, `Array.prototype.toSorted`, and the `TypedArray` `toReversed`, `toSorted`, and `with` methods. A frame's `Intl` is no longer the app's object, as in Chromium, and the frame's built-ins match the app's. The Known differences sentence about shared `Intl` is gone.
+- `__nativium.load(url, global)` evaluates the script in the realm whose global it gets. A host function runs in the realm it was created in, so the frame can't load its own scripts by calling `load` from inside the realm.
+- The app passes the realm what it needs through a symbol-keyed property on the frame's global, which the script deletes before any page code runs: whether the app installed `Intl` polyfills, and the app's set of detached buffers, so that `detached` agrees across realms.
+- The script runs before `fixRealm()`, because core-js replaces `Function.prototype.toString`, and `fixRealm()` has to install the native-looking `toString` after it.
+- On sn-shared and sn-android, `Intl`, the locale methods, and the frame's built-ins match Chromium's frame results.
+
 ### 2026-12-13: `window` in Chromium's prototype shape, and child frames
 
 - Every Hermes runtime now turns on `SettableGlobalPrototype` (patch `0016`). `installWindow()` builds Chromium's chain: `window`, then `Window.prototype`, then the named properties object (`WindowProperties`), then `EventTarget.prototype`. `window` prints `[object Window]`, `window instanceof EventTarget` is `true`, and `Window` has Chromium's constants and constructor errors. The headless host sets the same chain on Node's global and removes Node's own `"global"` tag.

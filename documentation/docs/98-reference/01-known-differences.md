@@ -14,7 +14,7 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 These are the ones you're most likely to see:
 
-- a frame that the app renders itself (one with no `src`, with `src="about:blank"`, or with `srcdoc`) runs its scripts in its own realm but shares the app's DOM interfaces, so `instanceof` checks against the app's `HTMLElement` and other DOM constructors pass for its nodes. On iOS and Android, it also shares the app's `Intl` object and the locale methods of `Date`, `Number`, and `String`. Because the frame shares that object, `Intl` in the frame is the app's `Intl`.
+- a frame that the app renders itself (one with no `src`, with `src="about:blank"`, or with `srcdoc`) runs its scripts in its own realm but shares the app's DOM interfaces, so `instanceof` checks against the app's `HTMLElement` and other DOM constructors pass for its nodes
 - in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
