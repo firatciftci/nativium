@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: built-in frames in Hermes stack traces
+
+- Hermes printed a built-in's frame as `at forEach (native)`. It kept the frames for `Function.prototype.call` and `apply`, the frames for `Reflect.apply` and `construct`, and the internal helpers behind the `Promise` constructor. Chromium prints `at Array.forEach (<anonymous>)` and leaves the others out. Patch `0029` records how each frame is shown when an error records its stack trace. For a built-in frame, Hermes finds the receiver's type name without running JavaScript (the constructor's name, unless it is `Object`, then `Symbol.toStringTag`, as V8's `GetConstructorName` does). Hermes puts `new ` before the name of any frame made by a construct call. It also drops every frame that V8 leaves out. Because the `stack` accessor formats its output from that record, every error in every realm gets the new frames, including the targets of `Error.captureStackTrace`.
+- `packages/core` used to filter the `call` and `apply` frames out of `stack` in JavaScript (`stack.ts`), but only on `Error.prototype` and on captured objects. That code is gone.
+- The new lit test (`stack-builtin-frames.js`) covers array, string, `JSON`, `Map`, typed array, subclass, `Promise`, and `Proxy` cases. Its built-in frames are Chromium's. The `stack.test.ts` test now runs a probe of the same kind in the Hermes CLI and compares it with Chromium. The probe gives the same output on sn-shared and sn-android-2. test262 still fails the same 240 tests, with check-hermes at its baseline of 18.
+
 ### 2026-12-13: A window's index properties in Hermes
 
 - A window's index properties belong to the WindowProxy in HTML: `delete window[0]` returns `false` while a frame is at that index, and defining or setting any index throws in strict code, which a plain Hermes global object can't do. Patch `0028` lets the host handle the array index properties of a realm's global object. JSI exposes it as `IHermesGlobalIndices`, and the shared host as `setGlobalIndexHandler(global, handler)` and `setGlobalIndex(global, index, value)`. The handler gets the operation (`defineProperty`, `set`, or `deleteProperty`), the index, and whether the operation throws. Its result decides the operation. `setGlobalIndex` puts a frame at an index, or removes it when the value is `undefined`, without calling the handler.
