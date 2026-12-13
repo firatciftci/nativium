@@ -139,6 +139,7 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
+import { installWebAssembly } from "#web/wasm-global";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -494,11 +495,16 @@ export function getComputedStyle(
       ? "::before"
       : lowered.startsWith("::scroll-button(")
         ? lowered.replaceAll(" ", "")
-        : GENERATED_PSEUDOS.find(
-            (candidate) =>
-              lowered === candidate ||
-              (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-          );
+        : lowered.startsWith("::view-transition")
+          ? (pseudo ?? "")
+              .replaceAll(" ", "")
+              .replace(/^::[\w-]+/u, (head) => head.toLowerCase())
+          : GENERATED_PSEUDOS.find(
+              (candidate) =>
+                lowered === candidate ||
+                (LEGACY_PSEUDOS.has(candidate) &&
+                  lowered === candidate.slice(1)),
+            );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
@@ -932,6 +938,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {

@@ -1,3 +1,6 @@
+#[cfg(feature = "wasm")]
+mod wasm;
+
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
@@ -991,7 +994,7 @@ pub mod buffers {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use napi::bindgen_prelude::Result;
-    use napi::{Env, Unknown};
+    use napi::{Env, JsValue, Unknown};
     use napi_derive::napi;
 
     use crate::v8;
@@ -1016,6 +1019,21 @@ pub mod buffers {
                 v8::external_shared_array_buffer(data, length as usize, block),
             )
         }
+    }
+
+    #[napi]
+    pub fn set_detachable(buffer: Unknown<'_>, detachable: bool) -> bool {
+        unsafe { v8::set_detachable(buffer.raw(), detachable) }
+    }
+
+    #[napi]
+    pub fn is_detachable(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::is_detachable(buffer.raw()) }
+    }
+
+    #[napi]
+    pub fn detach_buffer(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::detach(buffer.raw()) }
     }
 
     #[napi]

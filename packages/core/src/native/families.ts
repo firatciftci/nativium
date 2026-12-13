@@ -5,6 +5,7 @@ export type Family = {
   globals: Array<string>;
   elements: Array<string>;
   contexts?: Array<string>;
+  members?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string; hasModules?: boolean };
@@ -74,14 +75,51 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "notifications",
-    globals: ["Notification", "PushManager"],
+    globals: ["Notification", "TimestampTrigger"],
     elements: [],
     purposes: [],
     native: {
       android: {
+        manifest: {
+          permissions: [
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+          ],
+          receivers: [
+            {
+              name: "dev.nativium.NotificationRescheduleReceiver",
+              exported: false,
+              intentFilters: [
+                {
+                  actions: [
+                    "android.intent.action.BOOT_COMPLETED",
+                    "android.intent.action.MY_PACKAGE_REPLACED",
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "push",
+    globals: ["PushManager"],
+    members: ["pushManager"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: {
+        entitlements: { "aps-environment": "development" },
+        backgroundModes: ["remote-notification"],
+        pushService: true,
+      },
+      android: {
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
       },
     },
+    units: { android: "push" },
   },
   {
     name: "media",
@@ -115,5 +153,13 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {},
     units: { ios: "NativiumGPU", android: "gpu" },
+  },
+  {
+    name: "wasm",
+    globals: ["WebAssembly"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumWasm", android: "wasm" },
   },
 ];

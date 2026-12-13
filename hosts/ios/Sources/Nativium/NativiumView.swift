@@ -66,7 +66,7 @@ private let measure: SnMeasure = { context, text, font in
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache")]
+    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
     self.baseURL = baseURL
     self.url = url ?? baseURL
@@ -89,6 +89,7 @@ private let measure: SnMeasure = { context, text, font in
     isMultipleTouchEnabled = false
     root.delegate = self
     addSubview(root)
+    addSubview(renderer.transitions.layer)
     touches.onBegan = { [weak self] point in self?.pressed = self?.press(at: point) }
     touches.onMoved = { [weak self] point in
       guard let self, let target = pressed else { return }
@@ -236,6 +237,7 @@ private let measure: SnMeasure = { context, text, font in
   override public func layoutSubviews() {
     super.layoutSubviews()
     if root.frame != bounds { root.frame = bounds }
+    if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
     if contentEditor.frame != bounds { contentEditor.frame = bounds }
     syncEnv()
@@ -818,6 +820,7 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineDidApply() {
     render()
+    renderer.transitions.refresh(renderer: renderer)
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
       DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
@@ -1016,6 +1019,10 @@ private let measure: SnMeasure = { context, text, font in
   override public func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
     let rest = presses.filter { !routeKey($0, down: false) }
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
+  }
+
+  public func engineSnapshot(_ request: String) {
+    renderer.transitions.request(request, renderer: renderer)
   }
 
   private var printTitle = ""

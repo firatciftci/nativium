@@ -954,6 +954,9 @@ importers:
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
         version: 8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)
+      '@nativium/push':
+        specifier: workspace:*
+        version: link:../push
       '@nativium/svelte':
         specifier: workspace:*
         version: link:../svelte
@@ -993,6 +996,9 @@ importers:
       vite:
         specifier: ^8.4.2
         version: 8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(sass-embedded@1.108.2)(sass@1.108.2)(terser@5.51.4)(yaml@2.9.1)
+      wabt:
+        specifier: 1.0.39
+        version: 1.0.39
       workbox-strategies:
         specifier: 7.4.1
         version: 7.4.1
@@ -1172,6 +1178,8 @@ importers:
         version: 3.5.47(typescript@6.0.3)
     linkDirectory: false
     publishDirectory: dist
+
+  packages/push: {}
 
   packages/react-router:
     dependencies:
@@ -9703,6 +9711,10 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  wabt@1.0.39:
+    resolution: {integrity: sha512-ba+dRL/75VQQY7RkU/CgriGbkoWAfS8TDyUlJfJhJ8KhtXgMl5dhNvoPNUcQ9IWRhW8u41glMSuZeTvsYq2rRg==}
+    hasBin: true
 
   walk-up-path@4.0.0:
     resolution: {integrity: sha512-3hu+tD8YzSLGuFYtPRb48vdhKMi0KQV5sn+uWr8+7dMEq/2G/dtLrdDinkLjqq5TIbIBjYJ4Ax/n3YiaW7QM8A==}
@@ -18816,6 +18828,8 @@ snapshots:
       '@vue/shared': 3.5.47
     optionalDependencies:
       typescript: 6.0.3
+
+  wabt@1.0.39: {}
 
   walk-up-path@4.0.0: {}
 

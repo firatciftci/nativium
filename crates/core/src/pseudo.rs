@@ -269,6 +269,12 @@ impl Core {
         pseudo: &str,
         name: &str,
     ) -> Option<String> {
+        if pseudo.starts_with("::view-transition") {
+            let parent = self.styles.get(id).and_then(Option::as_ref)?;
+            let initial = ComputedStyle::initial(&self.env);
+            let style = ComputedStyle::inheriting(parent, &initial);
+            return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
+        }
         let pseudo = match pseudo {
             "::before" => PseudoElement::Before,
             "::after" => PseudoElement::After,

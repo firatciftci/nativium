@@ -115,7 +115,10 @@ async function probe(): Promise<unknown> {
 async function compare(isGranted: boolean): Promise<void> {
   const browser = await chromium.launch({
     channel: "chromium",
-    args: ["--disable-blink-features=NotificationConstructor"],
+    args: [
+      "--enable-experimental-web-platform-features",
+      "--disable-blink-features=NotificationConstructor",
+    ],
   });
   const context = await browser.newContext();
   if (isGranted) await context.grantPermissions(["notifications"], { origin });

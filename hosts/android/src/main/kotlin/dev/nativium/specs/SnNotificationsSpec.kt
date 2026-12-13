@@ -49,6 +49,8 @@ internal data class NotificationRequest(
   val requiresInteraction: Boolean,
   val buttons: List<NotificationButton>,
   val timestamp: Double,
+  val showAt: Double,
+  val record: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.id)
@@ -60,10 +62,26 @@ internal data class NotificationRequest(
     w.bool(this.requiresInteraction)
     w.array(this.buttons) { x1 -> x1.write(this) }
     w.f64(this.timestamp)
+    w.f64(this.showAt)
+    w.string(this.record)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationRequest = NotificationRequest(id = r.string(), key = r.string(), title = r.string(), body = r.string(), isSilent = r.bool(), isRenotify = r.bool(), requiresInteraction = r.bool(), buttons = r.array { NotificationButton.read(this) }, timestamp = r.f64())
+    fun read(r: NativeReader): NotificationRequest = NotificationRequest(id = r.string(), key = r.string(), title = r.string(), body = r.string(), isSilent = r.bool(), isRenotify = r.bool(), requiresInteraction = r.bool(), buttons = r.array { NotificationButton.read(this) }, timestamp = r.f64(), showAt = r.f64(), record = r.string())
+  }
+}
+
+internal data class ShownNotification(
+  val id: String,
+  val record: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.string(this.id)
+    w.string(this.record)
+  }
+
+  companion object {
+    fun read(r: NativeReader): ShownNotification = ShownNotification(id = r.string(), record = r.string())
   }
 }
 
@@ -71,15 +89,17 @@ internal data class NotificationResponse(
   val id: String,
   val action: String,
   val isClosed: Boolean,
+  val record: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.id)
     w.string(this.action)
     w.bool(this.isClosed)
+    w.string(this.record)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationResponse = NotificationResponse(id = r.string(), action = r.string(), isClosed = r.bool())
+    fun read(r: NativeReader): NotificationResponse = NotificationResponse(id = r.string(), action = r.string(), isClosed = r.bool(), record = r.string())
   }
 }
 
@@ -87,12 +107,14 @@ internal enum class SnNotificationsObservable {
   Responded,
 }
 
-internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "a5560f61895ea074") {
+internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "3a488a892cc6d5fe") {
   abstract fun permission(): String
 
   abstract suspend fun show(request: NotificationRequest)
 
-  abstract suspend fun displayed(): List<String>
+  abstract suspend fun displayed(): List<ShownNotification>
+
+  abstract suspend fun scheduled(): List<String>
 
   abstract fun close(keys: List<String>)
 
@@ -112,14 +134,14 @@ internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "
       nativeFailed(error)
       return
     }
-    nativeEmit(4, w)
+    nativeEmit(5, w)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("()Ljava/lang/String;", "(D)V", "(D)V", "()V", "", "(DI)V", "(DI)V")
+  final override val nativeSignatures: Array<String> = arrayOf("()Ljava/lang/String;", "(D)V", "(D)V", "(D)V", "()V", "", "(DI)V", "(DI)V")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      4 -> observe(SnNotificationsObservable.Responded, active)
+      5 -> observe(SnNotificationsObservable.Responded, active)
     }
   }
 
@@ -143,27 +165,37 @@ internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "
     nativeLaunch(call) {
       val value = displayed()
       val w = nativeWriter()
+      w.array(value) { x1 -> x1.write(this) }
+      NativeResult.Bytes(w.bytes())
+    }
+  }
+
+  @Keep
+  protected fun __sn3(call: Double) {
+    nativeLaunch(call) {
+      val value = scheduled()
+      val w = nativeWriter()
       w.array(value) { x1 -> this.string(x1) }
       NativeResult.Bytes(w.bytes())
     }
   }
 
   @Keep
-  protected fun __sn3() {
+  protected fun __sn4() {
     val r = nativeReader()
     val a0 = r.array { this.string() }
     close(a0)
   }
 
   @Keep
-  protected fun __sn5(call: Double, a0: Int) {
+  protected fun __sn6(call: Double, a0: Int) {
     nativeLaunch(call) {
       NativeResult.Number(permissionState(nativeEnum(NotificationsHostPermission.entries, a0)).ordinal.toDouble())
     }
   }
 
   @Keep
-  protected fun __sn6(call: Double, a0: Int) {
+  protected fun __sn7(call: Double, a0: Int) {
     nativeLaunch(call) {
       NativeResult.Number(requestPermission(nativeEnum(NotificationsHostPermission.entries, a0)).ordinal.toDouble())
     }

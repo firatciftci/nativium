@@ -661,9 +661,14 @@ These properties are not supported:
 
 ## CSS View Transitions
 
+| Property                | Values                   | Not supported |
+| ----------------------- | ------------------------ | ------------- |
+| `view-transition-class` | `<custom-ident>`, `none` |               |
+| `view-transition-name`  | `<custom-ident>`, `none` |               |
+
 These properties are not supported:
 
-`view-transition-class`, `view-transition-group`, `view-transition-name`, `view-transition-scope`
+`view-transition-group`, `view-transition-scope`
 
 ## CSS Viewport
 

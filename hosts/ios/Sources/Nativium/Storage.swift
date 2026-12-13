@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import NativiumServiceExtension
 import SQLite3
 
 private let log = Logger(subsystem: "dev.nativium", category: "storage")
@@ -8,10 +9,12 @@ private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 final class Storage: @unchecked Sendable {
   private let queue = DispatchQueue(label: "dev.nativium.storage")
   private let name: String
+  private let isShared: Bool
   private var database: OpaquePointer?
 
-  init(origin: String) {
+  init(origin: String, isShared: Bool = false) {
     name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
+    self.isShared = isShared
     queue.async { [self] in _ = open() }
   }
 
@@ -56,8 +59,8 @@ final class Storage: @unchecked Sendable {
     if let database { return database }
     let files = FileManager.default
     guard
-      let base = try? files.url(
-        for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      let base = (isShared ? AppGroup.container : nil)
+        ?? (try? files.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
     else { return nil }
     let folder = base.appending(path: "Nativium/Storage", directoryHint: .isDirectory)
     try? files.createDirectory(at: folder, withIntermediateDirectories: true)

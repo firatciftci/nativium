@@ -16,6 +16,7 @@ import type {
   HeadlessSurface,
 } from "./headless-natives.ts";
 import type { HeadlessNotifications } from "./headless-notifications.ts";
+import type { HeadlessPush } from "./headless-push.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
@@ -50,6 +51,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
@@ -440,6 +442,7 @@ class Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly notifications: HeadlessNotifications;
+  readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
@@ -571,6 +574,7 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      wasm: headlessWasm,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -592,6 +596,7 @@ class Headless {
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
     this.notifications = web.notifications;
+    this.push = web.push;
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
     this.contacts = web.contacts;
@@ -1328,6 +1333,7 @@ export type {
   HeadlessNotifications,
 } from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type { HeadlessPush } from "./headless-push.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,

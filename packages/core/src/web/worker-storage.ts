@@ -75,6 +75,11 @@ const cacheNames = new WeakMap<object, string>();
 guardKeyRange(FDBKeyRange);
 
 function send(message: Array<unknown>, to = 0): void {
+  if (settings.service?.local != null)
+    throw new DOMException(
+      "Storage is not available in a notification service extension.",
+      "UnknownError",
+    );
   post(settings.port, STORAGE, [to, ...message], "");
 }
 

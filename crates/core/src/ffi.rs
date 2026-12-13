@@ -920,6 +920,7 @@ fn node_of(
     let image = element.and_then(|element| {
         if element.tag == "img"
             || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+            || crate::Core::is_transition_image(element)
         {
             element.attr("src")
         } else if element.svg {
@@ -1023,7 +1024,7 @@ fn node_of(
         clip_content: is_box
             && style.overflow_y != taffy::style::Overflow::Visible
             && core.clips_content(node.id),
-        opacity: if slot.hidden {
+        opacity: if slot.hidden || !is_text && core.transition_hides(node.node) {
             0.0
         } else if is_text {
             text_opacity

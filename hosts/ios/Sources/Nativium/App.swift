@@ -1,5 +1,7 @@
+import NativiumServiceExtension
 import OSLog
 import UIKit
+@preconcurrency import UserNotifications
 
 private let log = Logger(subsystem: "dev.nativium", category: "app")
 
@@ -9,6 +11,23 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
   ) -> Bool {
     NotificationResponses.shared.install()
     return true
+  }
+
+  open func application(
+    _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    PushRegistration.shared.registered(deviceToken)
+  }
+
+  open func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    PushRegistration.shared.failed(error)
+  }
+
+  open func application(
+    _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    PushRegistration.shared.received(userInfo, completion: completionHandler)
   }
 
   open func application(
@@ -151,6 +170,7 @@ public final class NativiumViewController: NativiumHostController {
       }
       self.hub = hub
       hub.start()
+      if let push = UserDefaults.standard.string(forKey: "nativiumServicePush") { ServiceProbe.run(push) }
       return
     }
     view.onReload = { [weak view, weak self] in
@@ -171,6 +191,24 @@ public final class NativiumViewController: NativiumHostController {
       log.error(
         "\(file.path, privacy: .public) could not be read: \(error.localizedDescription, privacy: .public)"
       )
+    }
+  }
+}
+
+@MainActor
+enum ServiceProbe {
+  private static var service: NativiumNotificationService?
+
+  static func run(_ json: String) {
+    guard let data = Data(base64Encoded: json), let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return }
+    let service = NativiumNotificationService()
+    self.service = service
+    service.serve(info) { content in
+      log.notice("service probe: \(content.title, privacy: .public) | \(content.body, privacy: .public)")
+      guard !content.title.isEmpty else { return }
+      let id = content.userInfo[NotificationContents.keyKey] as? String ?? UUID().uuidString
+      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
   }
 }

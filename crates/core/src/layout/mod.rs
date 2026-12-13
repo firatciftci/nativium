@@ -1606,7 +1606,8 @@ impl<'a> Layout<'a> {
                 && !element.svg
                 && matches!(element.tag.as_str(), "img" | "canvas" | "video" | "audio")
                 || element.natural.is_some()
-                    && crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+                    && (crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+                        || crate::Core::is_transition_image(element))
                 || !element.svg && style.generated.image().is_some()
         }) {
             let intrinsic = element.intrinsic().or_else(|| {
@@ -1614,7 +1615,10 @@ impl<'a> Layout<'a> {
                     .filter(|&(width, height)| width > 0.0 && height > 0.0)
                     .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
             });
-            let ratio = intrinsic.and_then(|intrinsic| intrinsic.ratio);
+            let vertical = self.mode(id).vertical();
+            let ratio = intrinsic
+                .and_then(|intrinsic| intrinsic.ratio)
+                .map(|ratio| if vertical { 1.0 / ratio } else { ratio });
             node_style.item_is_replaced = true;
             if (style.aspect_ratio.is_none() || style.aspect_auto) && !has_definite_size(style) {
                 node_style.aspect_ratio_content_box = true;
@@ -1634,7 +1638,11 @@ impl<'a> Layout<'a> {
                 _ => {
                     natural = Some(intrinsic.map_or((0.0, 0.0), |intrinsic| {
                         let [width, height] = intrinsic.concrete([None, None], [300.0, 150.0]);
-                        (width, height)
+                        if vertical {
+                            (height, width)
+                        } else {
+                            (width, height)
+                        }
                     }));
                     Content::Image(ratio)
                 }
@@ -5084,11 +5092,21 @@ fn replaced(natural: (f32, f32), ratio: Option<f32>, known: Size<Option<f32>>) -
     let (natural_width, natural_height) = natural;
     let (width, height) = match (known.width, known.height) {
         (Some(width), Some(height)) => (width, height),
-        (Some(width), None) => (width, ratio.map_or(natural_height, |ratio| width / ratio)),
-        (None, Some(height)) => (ratio.map_or(natural_width, |ratio| height * ratio), height),
+        (Some(width), None) => (
+            width,
+            ratio.map_or(natural_height, |ratio| layout_floor(width / ratio)),
+        ),
+        (None, Some(height)) => (
+            ratio.map_or(natural_width, |ratio| layout_floor(height * ratio)),
+            height,
+        ),
         (None, None) => (natural_width, natural_height),
     };
     Size { width, height }
+}
+
+fn layout_floor(value: f32) -> f32 {
+    (value * 64.0 + 1e-3).floor() / 64.0
 }
 
 fn replaced_natural(element: &crate::tree::Element) -> Option<(f32, f32)> {
