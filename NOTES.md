@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: iOS boxes redraw only when their decoration changes
+
+- A box's `NodeLayer` used to redraw every time the renderer assigned its decoration, even when nothing had changed. In the proof app's header collapse, buttons and rounded boxes that didn't move redrew about 30 times per scroll pass. `Decoration` and its parts are now `Equatable`, and the layer skips an assignment that is equal to the current one. It still redraws when its `contentsScale` changes.
+- If a box's only paint is one or more linear gradients along the x or y axis, with no borders, radii, inset shadows, or clips, it draws one device-pixel strip along the gradient's axis and lets Core Animation stretch it across the box. Before, a sticky header whose height animates (402 × 208 pt with a vertical gradient) was shaded on the CPU in every frame of the Core Animation commit. Screenshots of the header match the full drawing within 2 of 255 per channel.
+- On sn-intl in release, scrolling the proof app's terms page down 6000 px over 2 s dropped 7 frames over 9 passes (3 passes with none) against 11 before (none without a drop). Flings dropped 7 frames against 15 (p95 stays at 16.7 ms). The frames that still drop fall in the first frames of the collapse, where JS, the host apply, and the commit together take 13 to 16 ms next to the scroll work.
+
 ### 2026-12-13: hosts apply changes once per JS entry
 
 - A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.
