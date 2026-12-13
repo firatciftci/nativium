@@ -29,7 +29,7 @@ const counter = fileURLToPath(
 );
 const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
 const STRICT_PROBE =
-  "\nglobalThis.strictProbe = (() => { try { undeclaredProbe = 1; return false; } catch (error) { return error instanceof ReferenceError; } })();\n";
+  "\nglobalThis.strictProbe = (function () { return this === undefined; })();\n";
 
 async function serve(
   bundle: string,

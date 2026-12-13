@@ -1,12 +1,15 @@
-import type { SNDocument, SNElement } from "#renderer";
+import type { SNDocument, SNElement, SNNode } from "#renderer";
 import type { Frame as FrameSpec } from "#web/frame.native";
 import { mountView } from "#native/view";
 import {
+  descendants,
   document,
+  SNElement as ElementClass,
   frameHooks,
   hostFocused,
   interfaces,
   onFlush,
+  ownerOf,
   slots,
   tokenList,
   watchElements,
@@ -26,6 +29,7 @@ import type { DOMTokenList } from "./token-list.ts";
 import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
+import { treeHooks } from "./lists.ts";
 import { incumbentGlobal } from "./realms.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
@@ -51,6 +55,8 @@ type Shell =
 const frames = new WeakMap<SNElement, Frame>();
 const elements = watchElements("iframe");
 const installed = { isDone: false };
+const childOrder = new Map<SNDocument, Array<SNElement>>();
+const indexed = new WeakMap<object, number>();
 
 function appOrigin(): string {
   try {
@@ -428,14 +434,82 @@ export function loadedFrame(element: SNElement): Frame | null {
   return slots(element).tag === "iframe" ? (frames.get(element) ?? null) : null;
 }
 
+export function childFrames(owner: SNDocument): Array<SNElement> {
+  return childOrder.get(owner) ?? [];
+}
+
+function* framesIn(node: SNNode): Generator<SNElement> {
+  if (elements.size === 0 || !(node instanceof ElementClass)) return;
+  if (slots(node).tag === "iframe") yield node;
+  for (const element of descendants(node))
+    if (slots(element).tag === "iframe") yield element;
+}
+
+function inDocumentTree(element: SNElement): SNDocument | null {
+  const owner = ownerOf(element);
+  return element.getRootNode() === owner ? owner : null;
+}
+
+function attached(node: SNNode): void {
+  for (const element of framesIn(node)) {
+    const owner = inDocumentTree(element);
+    if (owner == null) continue;
+    const order = childOrder.get(owner) ?? [];
+    childOrder.set(owner, order);
+    if (!order.includes(element)) order.push(element);
+  }
+}
+
+function detaching(node: SNNode): void {
+  const owners = new Set<SNDocument>();
+  for (const element of framesIn(node)) {
+    const owner = ownerOf(element);
+    const order = childOrder.get(owner);
+    if (!order?.includes(element)) continue;
+    order.splice(order.indexOf(element), 1);
+    if (order.length === 0) childOrder.delete(owner);
+    owners.add(owner);
+  }
+  for (const owner of owners) syncIndices(owner);
+}
+
+function syncIndices(owner: SNDocument): void {
+  const global: unknown =
+    owner === document ? globalThis : Reflect.get(owner, "defaultView");
+  if (typeof global !== "object" || global == null) return;
+  const order = childFrames(owner);
+  for (const [index, element] of order.entries())
+    Object.defineProperty(global, String(index), {
+      value: frameOf(element).contentWindow,
+      writable: false,
+      enumerable: true,
+      configurable: true,
+    });
+  const previous = indexed.get(global) ?? 0;
+  const stale = Array.from(
+    { length: Math.max(previous - order.length, 0) },
+    (_, offset) => order.length + offset,
+  );
+  for (const index of stale) Reflect.deleteProperty(global, String(index));
+  indexed.set(global, order.length);
+}
+
+function syncAllIndices(): void {
+  syncIndices(document);
+  for (const owner of childOrder.keys())
+    if (owner !== document) syncIndices(owner);
+}
+
 function syncFrames(): void {
   for (const element of elements) frameOf(element).sync();
+  syncAllIndices();
 }
 
 function openLocalFrames(): void {
   for (const element of elements)
     if (element.isConnected && isLocalFrame(element))
       frameOf(element).openLocal();
+  syncAllIndices();
 }
 
 function reflectString(attribute: string): PropertyDescriptor {
@@ -492,5 +566,7 @@ export function installFrames(): void {
     },
   });
   frameHooks.inserted = openLocalFrames;
+  treeHooks.attached.push(attached);
+  treeHooks.detaching.push(detaching);
   onFlush(syncFrames);
 }

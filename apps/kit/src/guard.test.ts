@@ -152,4 +152,14 @@ describe("the release bundle", () => {
     expect(host().evaluate("globalThis.marker")).toBe(1);
     expect(read(".updated")).toBe("true");
   });
+
+  it("tells the driver that a path has no route, then shows the root error page on a full load", async () => {
+    host().evaluate(
+      'void __nativium_router.goto("/nowhere").then((isRouted) => { globalThis.routed = isRouted; }, (error) => { globalThis.routed = String(error); })',
+    );
+    await until(() => host().evaluate("globalThis.routed") !== undefined);
+    expect(host().evaluate("globalThis.routed")).toBe(false);
+    host().evaluate('setTimeout(() => { location.href = "/nowhere"; }, 0)');
+    await until(() => read("main h1") === "Error 404");
+  });
 });

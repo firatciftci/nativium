@@ -88,6 +88,12 @@ impl Router {
         }
     }
 
+    pub fn wake(&self, runtime: u32) {
+        if let Some(entry) = self.runtimes.get(&runtime) {
+            (entry.wake)();
+        }
+    }
+
     pub fn detach(&mut self, runtime: u32) {
         if self.runtimes.remove(&runtime).is_none() {
             return;
@@ -370,6 +376,16 @@ mod tests {
 
     fn text(message: &Message) -> &str {
         &message.json
+    }
+
+    #[test]
+    fn wakes_a_runtime_on_request() {
+        let mut router = Router::default();
+        let (wakes, wake) = counter();
+        let runtime = router.attach(wake, None);
+        router.wake(runtime);
+        router.wake(runtime + 1);
+        assert_eq!(wakes.load(Ordering::SeqCst), 1);
     }
 
     #[test]

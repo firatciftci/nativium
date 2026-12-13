@@ -96,6 +96,7 @@ import {
   IntersectionObserver,
   IntersectionObserverEntry,
 } from "./web/intersection.ts";
+import { setCrossOriginIsolated } from "./web/isolation.ts";
 import { promiseJobHost } from "./web/job-context.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
@@ -275,7 +276,19 @@ export type HeadlessOptions = {
   cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
+  crossOriginIsolated?: boolean;
 };
+
+function forbidMainThreadWait(): void {
+  Object.defineProperty(Atomics, "wait", {
+    value: function wait(): never {
+      throw new TypeError("Atomics.wait cannot be called in this context");
+    },
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(Atomics.wait, "length", { value: 4 });
+}
 
 function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
   for (const child of nodesOf(root)) {
@@ -400,6 +413,7 @@ class Headless {
       cssImages,
       modules,
       views,
+      crossOriginIsolated,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -579,6 +593,9 @@ class Headless {
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
     installWindow();
+    if (crossOriginIsolated != null)
+      setCrossOriginIsolated(crossOriginIsolated);
+    forbidMainThreadWait();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.stop = start(dom(body));

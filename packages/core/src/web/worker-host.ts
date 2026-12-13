@@ -13,6 +13,7 @@ export type WorkerSettings = {
   intl: boolean;
   identity: BrowserIdentity | null;
   platform: string;
+  crossOriginIsolated: boolean;
 };
 
 export const native = (globalThis as typeof globalThis & { __nativium: Host })
