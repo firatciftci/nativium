@@ -88,6 +88,8 @@ it("ships the worker runtime in every release build", async () => {
     "__nativium/script-parser.js.map",
     "__nativium/worker-runtime.js",
     "__nativium/worker-runtime.js.map",
+    "__nativium/realm-runtime.js",
+    "__nativium/realm-runtime.js.map",
     "__nativium/workers.json",
   ]);
 }, 60_000);

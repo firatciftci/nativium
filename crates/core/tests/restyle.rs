@@ -1,6 +1,6 @@
 use nativium_core::style::Env;
 use nativium_core::text::Ahem;
-use nativium_core::tree::BODY;
+use nativium_core::tree::{BODY, Pseudo};
 use nativium_core::{Core, op};
 use std::time::Instant;
 
@@ -389,6 +389,44 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
     core.update();
     assert_eq!(core.css_value(child, "--w").as_deref(), Some("7px"));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));
+}
+
+#[test]
+fn a_root_custom_property_reaches_generated_content() {
+    let (mut core, [first, _, child, grandchild, ..]) = family(
+        "div::before { content: 'a'; display: block; width: 1px } \
+         p { --own: 1 } \
+         p::after { content: 'b'; display: block; width: var(--w, 1px) } \
+         span { display: list-item; --own: 2 } \
+         span::marker { color: var(--c, blue) }",
+    );
+    let pseudo = |core: &Core, id: u32, kind: Pseudo| core.tree().pseudo(id, kind).expect("pseudo");
+    let before = pseudo(&core, first, Pseudo::Before);
+    let after = pseudo(&core, child, Pseudo::After);
+    let marker = pseudo(&core, grandchild, Pseudo::Marker);
+    for round in 1..4 {
+        set_attribute(
+            &mut core,
+            nativium_core::tree::HTML,
+            "style",
+            &format!("--w: {round}0px; --c: rgb({round}, 0, 0)"),
+        );
+        core.update();
+        let width = format!("{round}0px");
+        assert_eq!(core.css_value(before, "--w"), Some(width.clone()));
+        assert_eq!(core.frame(before).map(|frame| frame.width), Some(1.0));
+        assert_eq!(core.css_value(after, "--w"), Some(width.clone()));
+        assert_eq!(
+            core.frame(after).map(|frame| frame.width),
+            Some(round as f32 * 10.0)
+        );
+        assert_eq!(core.css_value(after, "--own").as_deref(), Some("1"));
+        assert_eq!(core.css_value(marker, "--own").as_deref(), Some("2"));
+        assert_eq!(
+            core.style(marker).map(|style| style.color.to_css()),
+            Some(format!("rgb({round}, 0, 0)"))
+        );
+    }
 }
 
 fn cells_page(sized: bool) -> (Core, u32) {

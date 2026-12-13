@@ -1051,7 +1051,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _cancelledFrames.clear();
   double now = link.timestamp * 1000;
   _frameLag = link.targetTimestamp - link.timestamp;
-  [self advance:now];
+  [self advance:now scrolled:NO];
   for (const auto &[id, offset] : scrolls) {
     enter(self, [&](jsi::Runtime &rt) {
       callHost(rt, "scrolled", static_cast<double>(id), offset.first, offset.second);
@@ -1069,8 +1069,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     link.paused = YES;
 }
 
-- (void)advance:(double)now {
-  uint32_t flags = sn_core_tick(_core, now);
+- (void)advance:(double)now scrolled:(BOOL)scrolled {
+  uint32_t flags = scrolled ? sn_core_tick_scrolled(_core, now) : sn_core_tick(_core, now);
   if (flags & TickEvents) {
     enter(self, [&](jsi::Runtime &rt) { callHost(rt, "animationEvents"); });
   }
@@ -1243,7 +1243,7 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   else _scroll[target] = {static_cast<float>(x), static_cast<float>(y)};
   if (follows && !_following && _depth == 0) {
     _following = true;
-    [self advance:CACurrentMediaTime() * 1000];
+    [self advance:CACurrentMediaTime() * 1000 scrolled:YES];
     _following = false;
   }
   if (sn_core_animating(_core)) [self wake];

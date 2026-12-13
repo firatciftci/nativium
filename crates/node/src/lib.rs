@@ -839,6 +839,56 @@ pub mod crypto {
         let peer = <[u8; 32]>::try_from(&*peer).ok()?;
         crypto::x25519_derive(handle(value), &peer).map(|shared| buffer(shared.as_ref()))
     }
+
+    #[napi]
+    pub fn ml_kem_public(level: u32, value: f64) -> Option<Buffer> {
+        crypto::ml_kem_public(level, handle(value)).map(|public| buffer(&public))
+    }
+
+    #[napi]
+    pub fn ml_kem_encapsulate(level: u32, public: Buffer) -> Option<Vec<Buffer>> {
+        crypto::ml_kem_encapsulate(level, &public)
+            .map(|(ciphertext, shared)| vec![buffer(&ciphertext), buffer(shared.as_ref())])
+    }
+
+    #[napi]
+    pub fn ml_kem_decapsulate(level: u32, value: f64, ciphertext: Buffer) -> Option<Buffer> {
+        crypto::ml_kem_decapsulate(level, handle(value), &ciphertext)
+            .map(|shared| buffer(shared.as_ref()))
+    }
+
+    #[napi]
+    pub fn ml_dsa_public(level: u32, value: f64) -> Option<Buffer> {
+        crypto::ml_dsa_public(level, handle(value)).map(|public| buffer(&public))
+    }
+
+    #[napi]
+    pub fn ml_dsa_sign(level: u32, value: f64, message: Buffer, context: Buffer) -> Option<Buffer> {
+        crypto::ml_dsa_sign(level, handle(value), &message, &context)
+            .map(|signature| buffer(&signature))
+    }
+
+    #[napi]
+    pub fn ml_dsa_verify(
+        level: u32,
+        public: Buffer,
+        message: Buffer,
+        context: Buffer,
+        signature: Buffer,
+    ) -> bool {
+        crypto::ml_dsa_verify(level, &public, &message, &context, &signature)
+    }
+
+    #[napi]
+    pub fn chacha20_poly1305(
+        key: Buffer,
+        iv: Buffer,
+        aad: Buffer,
+        data: Buffer,
+        encrypt: bool,
+    ) -> Option<Buffer> {
+        crypto::chacha20_poly1305(&key, &iv, &aad, &data, encrypt).map(|bytes| buffer(&bytes))
+    }
 }
 
 #[napi(js_name = "Codec")]

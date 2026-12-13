@@ -149,6 +149,12 @@ function inPage([op, args]: readonly [string, ReadonlyArray<string>]): unknown {
       found = document.querySelector(selector);
     }
     if (found != null) return found;
+    for (const element of document.body.querySelectorAll("*")) {
+      if (normalize(element.textContent) === selector)
+        throw new Error(
+          `no element matches ${selector}, but an element has that exact text: select it with text=${selector}`,
+        );
+    }
     throw new Error(`no element matches ${selector}`);
   };
   const rect = (element: Element): Rect => {

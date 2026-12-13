@@ -52,6 +52,7 @@ pub mod tree;
 pub mod typography;
 pub mod values;
 pub mod variant;
+pub mod vars;
 pub mod vector;
 
 use std::rc::Rc;
@@ -474,10 +475,11 @@ pub struct Core {
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
+    trees: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Rc<stack::PaintTree>>>,
 }
 
 struct HitPlan {
-    tree: stack::PaintTree,
+    tree: Rc<stack::PaintTree>,
     placements: Vec<paint::Projective>,
     reach: Vec<Option<[f32; 4]>>,
 }
@@ -561,6 +563,7 @@ impl Core {
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
+            trees: std::cell::RefCell::default(),
         }
     }
 
@@ -588,6 +591,13 @@ impl Core {
         };
         self.invalidate(id, bits);
         self.dirty = true;
+    }
+
+    pub fn tick_scrolled(&mut self, now: f64) -> u32 {
+        if self.animation.animating() {
+            return ffi::SN_TICK_CHANGED;
+        }
+        self.tick(now)
     }
 
     pub fn tick(&mut self, now: f64) -> u32 {
@@ -1888,8 +1898,8 @@ impl Core {
                 match self.inherit_vars(id, inherited) {
                     Some(change) => {
                         changed_vars = change;
-                        if changed_vars.is_some() {
-                            self.generate(id, rem, &initial);
+                        if let Some(change) = changed_vars.clone() {
+                            self.inherit_generated(id, &change, rem, &initial);
                         }
                     }
                     None => needs_compute = true,
@@ -2359,13 +2369,18 @@ impl Core {
         self.sync_drawings();
         self.sync_clips();
         self.sync_filters();
-        self.sync_masks();
+        let painted = self.sync_masks();
         self.ids_changed = false;
-        if !self.split || std::mem::take(&mut self.restructure) {
+        let resplit = !self.split || std::mem::take(&mut self.restructure);
+        if resplit {
             self.resplit();
         }
         self.tree.recycle();
         self.hits.get_mut().clear();
+        self.trees.get_mut().clear();
+        if let Some(tree) = painted.filter(|_| !resplit) {
+            self.trees.get_mut().insert((0, self.render.len()), tree);
+        }
         self.dirty = false;
     }
 
@@ -3197,10 +3212,10 @@ impl Core {
         decoded
     }
 
-    fn sync_masks(&mut self) {
+    fn sync_masks(&mut self) -> Option<Rc<stack::PaintTree>> {
         let images = std::mem::take(&mut self.images_changed);
         if !self.changes.layout && self.changes.styles.is_empty() && !images && !self.ids_changed {
-            return;
+            return None;
         }
         let mut seen = rustc_hash::FxHashSet::default();
         let mut device_frames = None;
@@ -3226,7 +3241,11 @@ impl Core {
             let current = style.color;
             let size = [node.frame.width, node.frame.height];
             let areas = [0, 1, 2].map(|reference| self.reference_box(node, style, reference));
-            let frames = device_frames.get_or_insert_with(|| self.device_frames());
+            let (_, frames) = device_frames.get_or_insert_with(|| {
+                let tree = Rc::new(self.paint_tree(0..self.render.len()));
+                let frames = self.device_frames(&tree);
+                (tree, frames)
+            });
             let ([dx, dy], snapped) = frames.get(&id).copied().unwrap_or(([0.0; 2], size));
             let bounds = [-dx, -dy, snapped[0], snapped[1]];
             let mut signature = format!("{mask:?}{areas:?}{bounds:?}{}", self.env.scale);
@@ -3308,13 +3327,13 @@ impl Core {
                 self.changes.styles.push(id);
             }
         }
+        device_frames.map(|(tree, _)| tree)
     }
 
-    fn device_frames(&self) -> DeviceFrames {
-        let tree = self.paint_tree(0..self.render.len());
+    fn device_frames(&self, tree: &stack::PaintTree) -> DeviceFrames {
         self.render
             .iter()
-            .zip(ffi::placements(self, &tree))
+            .zip(ffi::placements(self, tree))
             .map(|(node, placed)| {
                 (
                     node.id,
@@ -3509,7 +3528,7 @@ impl Core {
         let side = ((third + 1.0) / 2.0).floor() / scale;
         let drop = (3.0 * (rounded - third) / 2.0).floor() / scale;
         let [dx, dy] = frames
-            .get_or_insert_with(|| self.device_frames())
+            .get_or_insert_with(|| self.device_frames(&self.paint_tree(0..self.render.len())))
             .get(&id)
             .map_or([0.0; 2], |frame| frame.0);
         let snap = crate::device::snap;
@@ -5430,9 +5449,22 @@ impl Core {
             .find_map(|&root| self.hit_node(&plan, root, x, y, sink))
     }
 
+    pub(crate) fn shared_paint_tree(&self, range: std::ops::Range<usize>) -> Rc<stack::PaintTree> {
+        if self.dirty {
+            return Rc::new(self.paint_tree(range));
+        }
+        let key = (range.start, range.end);
+        if let Some(tree) = self.trees.borrow().get(&key) {
+            return Rc::clone(tree);
+        }
+        let tree = Rc::new(self.paint_tree(range));
+        self.trees.borrow_mut().insert(key, Rc::clone(&tree));
+        tree
+    }
+
     fn hit_plan(&self, root: NodeId) -> Option<HitPlan> {
         let range = self.range_of(root)?;
-        let tree = self.paint_tree(range.clone());
+        let tree = self.shared_paint_tree(range.clone());
         let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
         for index in range.clone() {
             let node = &self.render[index];

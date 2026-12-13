@@ -184,6 +184,7 @@ it("compiles the main, Intl, worker runtime, and worker scripts as strict byteco
         "main.hbc",
         "intl.hbc",
         path.join("__nativium", "worker-runtime.hbc"),
+        path.join("__nativium", "realm-runtime.hbc"),
         expect.stringMatching(/items-worker-\w+\.hbc$/),
       ]),
     );

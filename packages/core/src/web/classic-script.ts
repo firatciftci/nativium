@@ -5,6 +5,7 @@ import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
 import { installToString, looksNative } from "./idl.ts";
+import { REALM_HANDOFF, REALM_PATH } from "./runtime-path.ts";
 import { installStackFrames } from "./stack.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
@@ -234,30 +235,6 @@ function installFunction(scope: object): void {
 
 type Eval = (source: string) => unknown;
 
-const LOCALE_METHODS: Array<[string, Array<string>]> = [
-  ["Date", ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"]],
-  ["Number", ["toLocaleString"]],
-  ["String", ["localeCompare"]],
-];
-
-function prototypeOf(scope: object, name: string): object {
-  return Reflect.get(Reflect.get(scope, name) as object, "prototype") as object;
-}
-
-function shareLocales(scope: object): void {
-  const intl = Object.getOwnPropertyDescriptor(globalThis, "Intl");
-  if (intl != null) Object.defineProperty(scope, "Intl", intl);
-  for (const [name, keys] of LOCALE_METHODS)
-    for (const key of keys) {
-      const descriptor = Object.getOwnPropertyDescriptor(
-        prototypeOf(globalThis, name),
-        key,
-      );
-      if (descriptor != null)
-        Object.defineProperty(prototypeOf(scope, name), key, descriptor);
-    }
-}
-
 function installRuntimeFixes(scope: object): void {
   if (Reflect.get(globalThis, "HermesInternal") == null) return;
   installFunction(scope);
@@ -267,7 +244,21 @@ function installRuntimeFixes(scope: object): void {
 export function fixRealm(scope: object): void {
   installToString(scope);
   installRuntimeFixes(scope);
-  if (Reflect.get(globalThis, "HermesInternal") != null) shareLocales(scope);
+}
+
+export function installRealmRuntime(scope: object): void {
+  const load = nativeHost()?.load;
+  if (load == null || Reflect.get(globalThis, "HermesInternal") == null) return;
+  const installed: unknown = Reflect.get(
+    Intl,
+    Symbol.for("@formatjs/intlHostDefaultLocale"),
+  );
+  Object.defineProperty(scope, REALM_HANDOFF, {
+    value: { intl: typeof installed === "string" },
+    configurable: true,
+  });
+  const location = Reflect.get(globalThis, "location") as Location | undefined;
+  load(new URL(REALM_PATH, host().baseURL ?? location?.href).href, scope);
 }
 
 installRuntimeFixes(globalThis);

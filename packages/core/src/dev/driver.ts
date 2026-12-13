@@ -4,7 +4,7 @@ import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
-import { hasHistoryEntry } from "#dom/window";
+import { hasHistoryEntry } from "#dom/navigation";
 import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
@@ -134,8 +134,14 @@ function find(selector: string): SNElement {
     throw new Error(`no element has the text ${text}`);
   }
   const element = document.querySelector(selector);
-  if (element == null) throw new Error(`no element matches ${selector}`);
-  return element;
+  if (element != null) return element;
+  for (const candidate of elements(body)) {
+    if (textOf(candidate) === selector)
+      throw new Error(
+        `no element matches ${selector}, but an element has that exact text: select it with text=${selector}`,
+      );
+  }
+  throw new Error(`no element matches ${selector}`);
 }
 
 function rectOf(element: SNElement): Rect {

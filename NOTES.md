@@ -4,6 +4,62 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: the Navigation API
+
+- `navigation` and its interfaces (`Navigation`, `NavigateEvent`, `NavigationHistoryEntry`, `NavigationDestination`, `NavigationTransition`, `NavigationActivation`, `NavigationCurrentEntryChangeEvent`, and `NavigationPrecommitController`) work in the app's window. Every navigation fires `navigate` and `currententrychange` the way Chromium does: `pushState()`, `replaceState()`, fragment navigations, link clicks, form submissions, `location` changes, reloads, and traversals. Session history, `History`, and `Location` now live in `dom/navigation.ts`, next to the rest of the API.
+- The per-session history store keeps a key, an ID, and the navigation API state for each entry. As in Chromium, a cross-document `navigate()` or `reload()` drops the state passed to it, while `updateCurrentEntry()` state survives reloads and traversals. After a full-page navigation, `navigation.activation` reports push, replace, reload, or traverse, and `PerformanceNavigationTiming.type` also reports `reload` and `back_forward`.
+- Interception, precommit handlers, `redirect()`, focus reset, `scroll()`, aborts, and the order of `navigatesuccess`, `navigateerror`, `popstate`, `hashchange`, and the promise reactions follow Chromium, including its error messages. The engine reacts to promises through the `then` it captured at startup, so page code that patches `Promise.prototype.then` can't see or change the order.
+- The renderer hands link clicks and form submissions to `navigationHooks.navigate`, which fires `navigate` with `sourceElement`, `formData`, `downloadRequest`, and `userInitiated`. The system back gesture counts as a user-initiated traversal.
+- Frame windows still read the app's `navigation` instead of having their own.
+- A headless differential against Chromium covers same-document navigations, and a second one covers reloads, pushes, traversals, and replaces across documents. Probes on sn-shared and sn-android match Chromium.
+
+### 2026-12-13: the modern Web Crypto algorithms
+
+- `crypto.subtle` has the algorithms that Chromium ships from the Modern Algorithms in WebCrypto draft: ML-KEM-768 and ML-KEM-1024 (with `encapsulateKey()`, `encapsulateBits()`, `decapsulateKey()`, and `decapsulateBits()`), ML-DSA-44, ML-DSA-65, and ML-DSA-87 (with an optional `context`), ChaCha20-Poly1305, `getPublicKey()`, and `SubtleCrypto.supports()`. Because Chromium doesn't ship ML-KEM-512, SLH-DSA, SHA-3, Argon2, or KMAC, we don't either.
+- The primitives come from RustCrypto's `ml-kem` and `ml-dsa` crates and from the `chacha20poly1305` crate we already used for sealing keys, on every host. The keys support the `raw-public`, `raw-seed`, `spki`, `pkcs8` (seed form only), and `jwk` (`AKP` and `C20P`) formats.
+- ML-DSA signatures are hedged, as in Chromium (each signature mixes in 32 fresh random bytes).
+- `getPublicKey()` has to work on keys that aren't extractable, so private RSA and EC keys keep their SubjectPublicKeyInfo next to the key handle. A structured clone carries it along.
+- `supports()` follows Chromium's answers, which check fewer parameters than the draft lists: the length argument only matters for `deriveBits` and `deriveKey` (ECDH accepts any length). `encapsulateKey` accepts any shared key algorithm that normalizes for `importKey`.
+- The headless differential against Chromium and the probes on sn-shared and sn-android match.
+
+### 2026-12-13: Trusted Types
+
+- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
+- `getAttributeType()`, `getPropertyType()`, and `getTypeMapping()` use Chromium's table, including its list of event handler attributes, which is wider than the handlers Nativium dispatches.
+- A headless differential and probes on sn-shared and sn-android match Chromium.
+
+### 2026-12-13: Web Locks
+
+- `navigator.locks`, `Lock`, and `LockManager` work in windows, frames, and workers, with the app's main thread holding the lock table for every runtime. Workers send their requests to that thread over the worker's port with a new `LOCKS` message kind, and a nested worker's messages go through its parent. Each runtime has a client ID from `crypto.randomUUID()`, which `query()` reports. When a worker terminates, its locks and requests are dropped.
+- Because grants run the callback in a microtask, `request()` never calls it synchronously, as in Chromium. Request validation, its error messages, `steal`, `ifAvailable`, `signal`, shared locks, and `query()` follow Chromium. A headless differential and probes on sn-shared and sn-android confirm that, including a lock held by the window and requested from a worker.
+
+### 2026-12-13: each frame realm loads its own runtime script
+
+- On Hermes, every core-rendered frame realm now loads `/__nativium/realm-runtime.js`, which the Vite plugin serves in development and emits, compiled to bytecode, in release builds. The script installs the frame's own `Intl` polyfills, the locale methods, and `ArrayBuffer.prototype.transfer`, along with the core-js modules the app's realm uses: `Array.fromAsync`, `Array.prototype.toSorted`, and the `TypedArray` `toReversed`, `toSorted`, and `with` methods. A frame's `Intl` is no longer the app's object, as in Chromium, and the frame's built-ins match the app's. The Known differences sentence about shared `Intl` is gone.
+- `__nativium.load(url, global)` evaluates the script in the realm whose global it gets. A host function runs in the realm it was created in, so the frame can't load its own scripts by calling `load` from inside the realm.
+- The app passes the realm what it needs through a symbol-keyed property on the frame's global, which the script deletes before any page code runs: whether the app installed `Intl` polyfills, and the app's set of detached buffers, so that `detached` agrees across realms.
+- The script runs before `fixRealm()`, because core-js replaces `Function.prototype.toString`, and `fixRealm()` has to install the native-looking `toString` after it.
+- On sn-shared and sn-android, `Intl`, the locale methods, and the frame's built-ins match Chromium's frame results.
+
+### 2026-12-13: `IsPromise` in Hermes
+
+- Patch `0024` changes Hermes's internal `Promise` check to look for [[PromiseState]], where the spec calls IsPromise. Because the old check used `instanceof`, an object that only inherits from `Promise.prototype` counted as a promise: `Promise.resolve` and `await` returned it unchanged instead of calling its `then`. React's Flight chunks have this shape, so a Next.js app running through vinext never rendered its first frame on devices.
+- A private field of the `Promise` class now marks the objects its constructor creates, subclass instances included. `Promise.resolve`, `Promise.prototype.then`, `await`, and `for await` (over a sync iterator) and `yield` (in an async generator) check it.
+- `Promise.try` returns a promise of the same constructor unchanged, as Chromium does. `Promise.resolve` returns a new promise for every primitive and keeps `-0`.
+- Because the rejection tracker's callbacks are no longer static fields of `Promise`, `Object.keys(Promise)` is empty. test262 no longer skips `staging/sm/Promise/methods-non-enumerable.js` and has 240 failures (242 before). The new lit test (`promise-is-promise.js`) expects V8's output. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
+- A promise still has four enumerable own properties (`_x`, `_y`, `_z`, and `_A`) that Chromium's promises don't have. IsPromise still returns false for a promise from another realm.
+
+### 2026-12-13: well-known symbols and resizable buffers in Hermes
+
+- Patch `0023` adds `Symbol.species`, `Symbol.unscopables`, `Symbol.dispose`, and `Symbol.asyncDispose` to Hermes. With them, `Symbol` now has Chromium's 15 well-known symbols, in V8's order. Before that, a library that reads every well-known symbol when it loads (seroval, which TanStack Start uses in development) threw on devices.
+- `Array`, `ArrayBuffer`, `SharedArrayBuffer`, `Map`, `Set`, `Promise`, `RegExp`, and `%TypedArray%` have a `get [Symbol.species]` accessor. The `Array` methods `concat`, `filter`, `flat`, `flatMap`, `map`, `slice`, and `splice`, the `slice` methods of both buffers, `RegExp`'s `split` and `matchAll`, and the typed array methods `map`, `filter`, `slice`, and `subarray` create their results with the species constructor and throw V8's messages. `Array.prototype[Symbol.unscopables]` has Chromium's names and descriptor.
+- `Symbol.dispose` and `Symbol.asyncDispose` come without `DisposableStack`, `AsyncDisposableStack`, `using`, or `Iterator.prototype[Symbol.dispose]`. A native module's `close` method is now also its `[Symbol.dispose]` on every host.
+- Patch `0022` adds resizable `ArrayBuffer`s and growable `SharedArrayBuffer`s, with `transfer`, `transferToFixedLength`, and `detached`. A view without a length tracks its buffer's length. When the view is out of bounds, it behaves like a detached one. The runtime's `transfer` polyfill is gone.
+- `structuredClone` and `postMessage` keep a buffer resizable with its maximum length, and a view that tracks its buffer's length keeps tracking it, as in Chromium. Cloning an out-of-bounds view throws Chromium's `DataCloneError`. To tell a length-tracking view from a fixed one, the writer resizes the buffer and restores it. A view over a growable `SharedArrayBuffer` that covers the rest of the buffer counts as length-tracking, because the writer can't shrink a shared buffer to check. A probe of these cases matches Chromium's output on sn-shared and sn-android-2.
+- test262's `Symbol.species`, `Symbol.unscopables`, `resizable-arraybuffer`, and `arraybuffer-transfer` features now run, with 242 failures (243 before). Tests that need the `with` statement, `toSorted`, or the typed array `toReversed`, `toSorted`, and `with` methods are skipped. The new lit test (`species.js`) expects V8's output.
+- On sn-shared and sn-android-2, a probe of 39 lines (the descriptors, species in each constructor, and the error messages) gives Chromium's output.
+- Prior art checked: ES2025's ArraySpeciesCreate, SpeciesConstructor, and TypedArraySpeciesCreate, V8's messages, and static_h, which still lacks `Symbol.species` (7c26c505 records it as a known issue).
+
 ### 2026-12-13: container queries style their contents once
 
 - `update` used to style and lay out the whole page. Once the container sizes were known, it restyled every container's subtree and laid out again. With 120 `container-type: size` cells using cq units (about 1,200 nodes, natively in release), the first style and layout took 4.7 ms, compared with 2.3 ms for the same page without containers. Blink styles a container's contents during layout, once the container's size is known.

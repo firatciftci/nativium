@@ -1496,7 +1496,7 @@ fn keeps_subpixel(node: &SnNode) -> bool {
 }
 
 pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
-    let tree = core.paint_tree(0..core.rendered().len());
+    let tree = core.shared_paint_tree(0..core.rendered().len());
     let ordinals = tree.ordinals();
     let placements = placements(core, &tree);
     let mut out = Vec::with_capacity(ordinals.len());
@@ -1542,7 +1542,7 @@ impl Frames {
         self.removed.clear();
         self.pieces.clear();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
-        let tree = core.paint_tree(0..core.rendered().len());
+        let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
         if changes.layout || self.seen.is_empty() || self.three_d || three_d {
             self.collect_all(core, &tree, &forced);
@@ -1834,6 +1834,14 @@ pub unsafe extern "C" fn sn_core_computed(core: *mut SnCore, id: u32, property: 
 pub unsafe extern "C" fn sn_core_tick(core: *mut SnCore, now: f64) -> u32 {
     let core = unsafe { &mut *core };
     core.core.tick(now)
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_tick_scrolled(core: *mut SnCore, now: f64) -> u32 {
+    let core = unsafe { &mut *core };
+    core.core.tick_scrolled(now)
 }
 
 #[repr(C)]

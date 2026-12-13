@@ -194,6 +194,164 @@ pub fn x25519_derive(handle: u64, peer: &[u8; 32]) -> Option<Zeroizing<[u8; 32]>
     Some(Zeroizing::new(shared.to_bytes()))
 }
 
+macro_rules! kem {
+    ($name:ident, $kind:ty) => {
+        mod $name {
+            use ml_kem::{Decapsulate, KeyExport};
+            use zeroize::Zeroizing;
+
+            type Private = ml_kem::DecapsulationKey<$kind>;
+
+            fn private(seed: &[u8]) -> Option<Private> {
+                Some(Private::from_seed(ml_kem::Seed::try_from(seed).ok()?))
+            }
+
+            pub fn public(seed: &[u8]) -> Option<Vec<u8>> {
+                Some(private(seed)?.encapsulation_key().to_bytes().to_vec())
+            }
+
+            pub fn encapsulate(
+                public: &[u8],
+                m: &[u8; 32],
+            ) -> Option<(Vec<u8>, Zeroizing<[u8; 32]>)> {
+                let key = ml_kem::EncapsulationKey::<$kind>::new(public.try_into().ok()?).ok()?;
+                let (ciphertext, shared) = key.encapsulate_deterministic(&(*m).into());
+                Some((ciphertext.to_vec(), Zeroizing::new(shared.into())))
+            }
+
+            pub fn decapsulate(seed: &[u8], ciphertext: &[u8]) -> Option<Zeroizing<[u8; 32]>> {
+                let shared = private(seed)?.decapsulate(ciphertext.try_into().ok()?);
+                Some(Zeroizing::new(shared.into()))
+            }
+        }
+    };
+}
+
+kem!(kem768, ml_kem::MlKem768);
+kem!(kem1024, ml_kem::MlKem1024);
+
+pub fn ml_kem_public(level: u32, handle: u64) -> Option<Vec<u8>> {
+    let seed = read(handle)?;
+    match level {
+        768 => kem768::public(&seed),
+        1024 => kem1024::public(&seed),
+        _ => None,
+    }
+}
+
+pub fn ml_kem_encapsulate(level: u32, public: &[u8]) -> Option<(Vec<u8>, Zeroizing<[u8; 32]>)> {
+    let m = random(32)?;
+    let m: &[u8; 32] = m.as_slice().try_into().ok()?;
+    match level {
+        768 => kem768::encapsulate(public, m),
+        1024 => kem1024::encapsulate(public, m),
+        _ => None,
+    }
+}
+
+pub fn ml_kem_decapsulate(
+    level: u32,
+    handle: u64,
+    ciphertext: &[u8],
+) -> Option<Zeroizing<[u8; 32]>> {
+    let seed = read(handle)?;
+    match level {
+        768 => kem768::decapsulate(&seed, ciphertext),
+        1024 => kem1024::decapsulate(&seed, ciphertext),
+        _ => None,
+    }
+}
+
+fn dsa_public<P: ml_dsa::MlDsaParams>(seed: &[u8; 32]) -> Vec<u8> {
+    let key = ml_dsa::ExpandedSigningKey::<P>::from_seed(&(*seed).into());
+    key.verifying_key().encode().to_vec()
+}
+
+fn dsa_sign<P: ml_dsa::MlDsaParams>(
+    seed: &[u8; 32],
+    message: &[u8],
+    context: &[u8],
+    rnd: &[u8; 32],
+) -> Vec<u8> {
+    let key = ml_dsa::ExpandedSigningKey::<P>::from_seed(&(*seed).into());
+    let prefix = [0, context.len() as u8];
+    key.sign_internal(&[&prefix, context, message], &(*rnd).into())
+        .encode()
+        .to_vec()
+}
+
+fn dsa_verify<P: ml_dsa::MlDsaParams>(
+    public: &[u8],
+    message: &[u8],
+    context: &[u8],
+    signature: &[u8],
+) -> bool {
+    let (Ok(public), Ok(signature)) = (public.try_into(), signature.try_into()) else {
+        return false;
+    };
+    let key = ml_dsa::VerifyingKey::<P>::decode(public);
+    ml_dsa::Signature::<P>::decode(signature)
+        .is_some_and(|signature| key.verify_with_context(message, context, &signature))
+}
+
+pub fn ml_dsa_public(level: u32, handle: u64) -> Option<Vec<u8>> {
+    let seed = seed(handle)?;
+    match level {
+        44 => Some(dsa_public::<ml_dsa::MlDsa44>(&seed)),
+        65 => Some(dsa_public::<ml_dsa::MlDsa65>(&seed)),
+        87 => Some(dsa_public::<ml_dsa::MlDsa87>(&seed)),
+        _ => None,
+    }
+}
+
+pub fn ml_dsa_sign(level: u32, handle: u64, message: &[u8], context: &[u8]) -> Option<Vec<u8>> {
+    if context.len() > 255 {
+        return None;
+    }
+    let seed = seed(handle)?;
+    let rnd = random(32)?;
+    let rnd: &[u8; 32] = rnd.as_slice().try_into().ok()?;
+    match level {
+        44 => Some(dsa_sign::<ml_dsa::MlDsa44>(&seed, message, context, rnd)),
+        65 => Some(dsa_sign::<ml_dsa::MlDsa65>(&seed, message, context, rnd)),
+        87 => Some(dsa_sign::<ml_dsa::MlDsa87>(&seed, message, context, rnd)),
+        _ => None,
+    }
+}
+
+pub fn ml_dsa_verify(
+    level: u32,
+    public: &[u8],
+    message: &[u8],
+    context: &[u8],
+    signature: &[u8],
+) -> bool {
+    context.len() <= 255
+        && match level {
+            44 => dsa_verify::<ml_dsa::MlDsa44>(public, message, context, signature),
+            65 => dsa_verify::<ml_dsa::MlDsa65>(public, message, context, signature),
+            87 => dsa_verify::<ml_dsa::MlDsa87>(public, message, context, signature),
+            _ => false,
+        }
+}
+
+pub fn chacha20_poly1305(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    data: &[u8],
+    encrypt: bool,
+) -> Option<Vec<u8>> {
+    let cipher = ChaCha20Poly1305::new(&Key::try_from(key).ok()?);
+    let nonce = Nonce::try_from(iv).ok()?;
+    let payload = Payload { msg: data, aad };
+    if encrypt {
+        cipher.encrypt(&nonce, payload).ok()
+    } else {
+        cipher.decrypt(&nonce, payload).ok()
+    }
+}
+
 enum Aes {
     Aes128(Aes128),
     Aes192(Aes192),
@@ -452,10 +610,144 @@ pub unsafe extern "C" fn sn_aes_gcm(
         unsafe { slice(data, data_length) },
         encrypt,
     );
+    reply(result, out, capacity)
+}
+
+fn reply(result: Option<Vec<u8>>, out: *mut u8, capacity: usize) -> usize {
     match result.map(Zeroizing::new) {
         Some(bytes) if bytes.len() <= capacity => unsafe { write(out, capacity, &bytes) },
         _ => usize::MAX,
     }
+}
+
+/// # Safety
+/// `out` must point to `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ml_kem_public(
+    level: u32,
+    handle: u64,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    reply(ml_kem_public(level, handle), out, capacity)
+}
+
+/// # Safety
+/// `public` must point to `length` readable bytes, `out` to `capacity` writable bytes, and `shared` to 32.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ml_kem_encapsulate(
+    level: u32,
+    public: *const u8,
+    length: usize,
+    out: *mut u8,
+    capacity: usize,
+    shared: *mut u8,
+) -> usize {
+    let Some((ciphertext, secret)) = ml_kem_encapsulate(level, unsafe { slice(public, length) })
+    else {
+        return usize::MAX;
+    };
+    if ciphertext.len() > capacity {
+        return usize::MAX;
+    }
+    unsafe { write(shared, 32, secret.as_ref()) };
+    unsafe { write(out, capacity, &ciphertext) }
+}
+
+/// # Safety
+/// `ciphertext` must point to `length` readable bytes and `shared` to 32 writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ml_kem_decapsulate(
+    level: u32,
+    handle: u64,
+    ciphertext: *const u8,
+    length: usize,
+    shared: *mut u8,
+) -> bool {
+    ml_kem_decapsulate(level, handle, unsafe { slice(ciphertext, length) })
+        .is_some_and(|secret| unsafe { write(shared, 32, secret.as_ref()) } == 32)
+}
+
+/// # Safety
+/// `out` must point to `capacity` writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_ml_dsa_public(
+    level: u32,
+    handle: u64,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    reply(ml_dsa_public(level, handle), out, capacity)
+}
+
+/// # Safety
+/// Each pointer must point to its length in readable bytes, and `out` to `capacity` writable bytes.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_ml_dsa_sign(
+    level: u32,
+    handle: u64,
+    message: *const u8,
+    message_length: usize,
+    context: *const u8,
+    context_length: usize,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    let message = unsafe { slice(message, message_length) };
+    let context = unsafe { slice(context, context_length) };
+    reply(ml_dsa_sign(level, handle, message, context), out, capacity)
+}
+
+/// # Safety
+/// Each pointer must point to its length in readable bytes.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_ml_dsa_verify(
+    level: u32,
+    public: *const u8,
+    public_length: usize,
+    message: *const u8,
+    message_length: usize,
+    context: *const u8,
+    context_length: usize,
+    signature: *const u8,
+    signature_length: usize,
+) -> bool {
+    ml_dsa_verify(
+        level,
+        unsafe { slice(public, public_length) },
+        unsafe { slice(message, message_length) },
+        unsafe { slice(context, context_length) },
+        unsafe { slice(signature, signature_length) },
+    )
+}
+
+/// # Safety
+/// Each pointer must point to its length in readable bytes, and `out` to `capacity` writable bytes.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sn_chacha20_poly1305(
+    key: *const u8,
+    key_length: usize,
+    iv: *const u8,
+    iv_length: usize,
+    aad: *const u8,
+    aad_length: usize,
+    data: *const u8,
+    data_length: usize,
+    encrypt: bool,
+    out: *mut u8,
+    capacity: usize,
+) -> usize {
+    let result = chacha20_poly1305(
+        unsafe { slice(key, key_length) },
+        unsafe { slice(iv, iv_length) },
+        unsafe { slice(aad, aad_length) },
+        unsafe { slice(data, data_length) },
+        encrypt,
+    );
+    reply(result, out, capacity)
 }
 
 #[cfg(test)]
@@ -542,6 +834,50 @@ mod tests {
         let mut tampered = sealed;
         tampered[0] ^= 1;
         assert!(aes_gcm(&[7; 32], &[9], &[], &tampered, false).is_none());
+    }
+
+    #[test]
+    fn ml_kem_round_trips_for_both_levels() {
+        for level in [768, 1024] {
+            let handle = insert(random(64).expect("seed"), false);
+            let public = ml_kem_public(level, handle).expect("public");
+            let (ciphertext, shared) = ml_kem_encapsulate(level, &public).expect("encapsulate");
+            let opened = ml_kem_decapsulate(level, handle, &ciphertext).expect("decapsulate");
+            assert_eq!(*shared, *opened);
+            assert!(ml_kem_encapsulate(level, &public[1..]).is_none());
+        }
+    }
+
+    #[test]
+    fn ml_dsa_signs_with_a_context() {
+        for level in [44, 65, 87] {
+            let handle = insert(random(32).expect("seed"), false);
+            let public = ml_dsa_public(level, handle).expect("public");
+            let signature = ml_dsa_sign(level, handle, b"message", b"context").expect("sign");
+            assert!(ml_dsa_verify(
+                level, &public, b"message", b"context", &signature
+            ));
+            assert!(!ml_dsa_verify(
+                level, &public, b"message", b"other", &signature
+            ));
+            assert!(ml_dsa_sign(level, handle, b"message", &[0; 256]).is_none());
+        }
+    }
+
+    #[test]
+    fn chacha20_poly1305_matches_rfc_8439() {
+        let plain = b"Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.";
+        let key: Vec<u8> = (0x80..=0x9f).collect();
+        let iv = hex("070000004041424344454647");
+        let aad = hex("50515253c0c1c2c3c4c5c6c7");
+        let sealed = chacha20_poly1305(&key, &iv, &aad, plain, true).expect("seal");
+        assert_eq!(
+            sealed[plain.len()..],
+            hex("1ae10b594f09e26a7e902ecbd0600691")
+        );
+        let opened = chacha20_poly1305(&key, &iv, &aad, &sealed, false).expect("open");
+        assert_eq!(opened, plain);
+        assert!(chacha20_poly1305(&key, &iv, &[], &sealed, false).is_none());
     }
 
     fn hex(text: &str) -> Vec<u8> {

@@ -17,6 +17,8 @@ export default antfu(
       "packages/core/src/web/parts/webgl/idl.ts",
       "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",
+      "packages/core/test/fixtures/subtle/**",
+      "packages/core/test/fixtures/navigation/**",
       "packages/svelte/test/fixtures/golden/**",
     ],
     stylistic: false,
@@ -198,7 +200,10 @@ export default antfu(
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
-    files: ["packages/core/src/web/common.ts"],
+    files: [
+      "packages/core/src/web/common.ts",
+      "packages/core/src/web/realm-runtime.ts",
+    ],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
   {
