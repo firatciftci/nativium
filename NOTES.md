@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: `Float16Array` in Hermes
+
+- Patch `0020` backports `Float16Array`, `Math.f16round`, and `DataView`'s `getFloat16` and `setFloat16` from static_h (96ce6b7e, 02a7f054, and 5da1ba6d), with their lit and unit tests. test262's `Float16Array` feature is no longer skipped, and 48 more tests pass, with the same 243 failures as before.
+- On sn-shared and sn-android-2, a probe of rounding, the special values, `DataView` in both byte orders, and `structuredClone` gives Chromium's output.
+
 ### 2026-12-13: a falsy `document.all`
 
 - Patch `0019` adds objects with [[IsHTMLDDA]] (ES2025 B.3.6) to Hermes. Such an object converts to `false`, its `typeof` is `"undefined"`, and it's loosely equal to `undefined` and `null`. Hermes compiled `??`, `?.`, `??=`, and the destructuring check to `== null`, which would have made `document.all` nullish, so those checks now compile to a `TypeOfIs` test for `undefined` and `null`, which also saves a register load. `TypeOfIs` gets a bit for [[IsHTMLDDA]]; the bytecode version goes to 102. The JIT, which is off in our builds, calls the runtime for a `TypeOfIs` test whose answer depends on that bit.
