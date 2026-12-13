@@ -1972,10 +1972,25 @@ impl Accessibility {
                         crate::generated::Content::Items(..)
                     )
                 });
+                let is_inside = names.core.style(id).is_some_and(|style| {
+                    style.generated.marker == Some(crate::generated::Marker::Inside)
+                });
                 for child in tree.children(id).filter(|_| !is_custom) {
                     if let Kind::Text(part) = &tree.node(child).kind {
                         text.push_str(part);
                     }
+                }
+                let ends_block = tree.node(id).parent.is_some_and(|parent| {
+                    tree.children(parent)
+                        .skip_while(|&child| child != id)
+                        .skip(1)
+                        .all(|child| {
+                            names.core.render_node(child).is_none()
+                                && names.core.fragments(child).is_empty()
+                        })
+                });
+                if is_inside && ends_block {
+                    text.truncate(text.trim_end().len());
                 }
                 (text, NameSource::Contents)
             } else {
