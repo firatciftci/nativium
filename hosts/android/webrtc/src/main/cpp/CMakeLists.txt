@@ -25,7 +25,6 @@ endif()
 add_library(nativium_webrtc SHARED
   ${SN_REPO_DIR}/crates/webrtc/cpp/engine.cc
   ${SN_REPO_DIR}/crates/webrtc/cpp/platform_generic.cc
-  ${SN_REPO_DIR}/crates/webrtc/cpp/libcxx_android.cc
   ${SN_REPO_DIR}/crates/webrtc/cpp/unit.cc)
 target_include_directories(nativium_webrtc PRIVATE
   ${SN_REPO_DIR}/crates/webrtc/include

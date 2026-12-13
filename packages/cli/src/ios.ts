@@ -403,10 +403,14 @@ export function iosProject(
         ],
         dependencies: [
           { package: "Nativium" },
-          ...linked.units.ios.map((product) => ({
-            package: "Nativium",
-            product,
-          })),
+          ...linked.units.ios
+            .filter((product) =>
+              [
+                path.join("Sources", product),
+                path.join("Frameworks", `${product}.xcframework`),
+              ].some((part) => existsSync(path.join(ios.directory, part))),
+            )
+            .map((product) => ({ package: "Nativium", product })),
           ...packages.flatMap((item) =>
             item.products.map((product) => ({
               package: packageName(item.url),

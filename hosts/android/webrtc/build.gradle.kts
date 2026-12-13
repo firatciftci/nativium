@@ -15,7 +15,7 @@ val webrtcDir: File = File(System.getProperty("user.home"), ".cache/nativium/web
 android {
   namespace = "dev.nativium.webrtc"
   compileSdk = 37
-  ndkVersion = "29.0.14206865"
+  ndkVersion = "30.0.16248370"
 
   defaultConfig {
     minSdk = 28
