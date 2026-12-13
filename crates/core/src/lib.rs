@@ -2553,7 +2553,13 @@ impl Core {
             roots.extend(
                 self.render
                     .iter()
-                    .filter(|node| node.id == node.style_of && node.paint == layout::Paint::Box)
+                    .filter(|node| {
+                        node.id == node.style_of
+                            && matches!(
+                                node.paint,
+                                layout::Paint::Box | layout::Paint::Inline { .. }
+                            )
+                    })
                     .map(|node| node.id)
                     .filter(|&id| is_svg(&self.tree, id) || self.glyph(id).is_some()),
             );
