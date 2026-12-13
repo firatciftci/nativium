@@ -1,0 +1,296 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:46:11 -0500
+Subject: [PATCH] Let the host make ArrayBuffers that only it can detach
+
+V8 doesn't let JavaScript detach a WebAssembly memory's buffer: ArrayBuffer.prototype.transfer and transferToFixedLength throw a TypeError (ArrayBuffer is not detachable and could not be cloned.), and only the engine detaches the buffer when the memory grows. IHermesDetachableBuffers::setDetachable marks a buffer that JavaScript can't detach, isDetachable reports it, and detach detaches any buffer for the host. transfer and transferToFixedLength check after the buffer's new length and whether it is detached, where V8 does. HermesInternal has setArrayBufferDetachable as a test method.
+
+Like V8, transfer and transferToFixedLength refuse a new length past Chromium's largest ArrayBuffer (32 GiB less a byte) with a RangeError (ArrayBuffer.prototype.transfer: Invalid length parameter) before any other check.
+---
+ API/hermes/hermes.cpp                      | 21 +++++++
+ API/hermes/hermes.h                        | 26 +++++++++
+ include/hermes/VM/JSArrayBuffer.h          | 12 ++++
+ lib/VM/JSArrayBuffer.cpp                   |  3 +-
+ lib/VM/JSLib/ArrayBuffer.cpp               | 13 +++++
+ lib/VM/JSLib/HermesInternal.cpp            | 16 ++++++
+ test/hermes/non-detachable-array-buffer.js | 65 ++++++++++++++++++++++
+ 7 files changed, 155 insertions(+), 1 deletion(-)
+ create mode 100644 test/hermes/non-detachable-array-buffer.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index d46e9db6..627692b3 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -294,6 +294,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesDynamicImport,
+                                 public IHermesSyntaxErrors,
+                                 public IHermesResizableBuffers,
++                                public IHermesDetachableBuffers,
+                                 public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+@@ -1417,6 +1418,9 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       std::shared_ptr<std::atomic<uint32_t>> length,
+       std::function<bool(size_t)> resize,
+       std::function<void()> release) override;
++  void setDetachable(const jsi::ArrayBuffer &buffer, bool detachable) override;
++  bool isDetachable(const jsi::ArrayBuffer &buffer) override;
++  void detach(const jsi::ArrayBuffer &buffer) override;
+   uint32_t notifyAtomics(void *address, double count) override;
+   std::shared_ptr<void> getSharedArrayBufferBlock(
+       const jsi::Object &object) override;
+@@ -1699,6 +1703,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesHTMLDDA *>(this);
+   } else if (interfaceUUID == IHermesGlobalIndices::uuid) {
+     return static_cast<IHermesGlobalIndices *>(this);
++  } else if (interfaceUUID == IHermesDetachableBuffers::uuid) {
++    return static_cast<IHermesDetachableBuffers *>(this);
+   } else if (interfaceUUID == IHermesResizableBuffers::uuid) {
+     return static_cast<IHermesResizableBuffers *>(this);
+   } else if (interfaceUUID == IHermesWindowProxy::uuid) {
+@@ -1868,6 +1874,21 @@ jsi::ArrayBuffer HermesRuntimeImpl::createResizableArrayBuffer(
+   return add<jsi::ArrayBuffer>(lv.buf.getHermesValue());
+ }
+ 
++void HermesRuntimeImpl::setDetachable(
++    const jsi::ArrayBuffer &buffer,
++    bool detachable) {
++  arrayBufferHandle(buffer)->setDetachable(detachable);
++}
++
++bool HermesRuntimeImpl::isDetachable(const jsi::ArrayBuffer &buffer) {
++  return arrayBufferHandle(buffer)->detachable();
++}
++
++void HermesRuntimeImpl::detach(const jsi::ArrayBuffer &buffer) {
++  vm::GCScope gcScope(runtime_);
++  vm::JSArrayBuffer::detach(runtime_, arrayBufferHandle(buffer));
++}
++
+ int HermesRuntimeImpl::waitAtomics(
+     void *address,
+     uint64_t expected,
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 13ff918c..04003833 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -383,6 +383,32 @@ class HERMES_EXPORT IHermesResizableBuffers : public jsi::ICast {
+   ~IHermesResizableBuffers() = default;
+ };
+ 
++/// Interface for ArrayBuffers that only the host can detach, as V8 makes a
++/// WebAssembly memory's buffer.
++class HERMES_EXPORT IHermesDetachableBuffers : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x5b1e8c34,
++      0x27fa,
++      0x4d69,
++      0x8a0b,
++      0xc3f5164e9d72};
++
++  /// Set whether JavaScript can detach \p buffer. ArrayBuffer.prototype.transfer
++  /// and transferToFixedLength throw V8's TypeError for a buffer that it
++  /// can't.
++  virtual void setDetachable(const jsi::ArrayBuffer &buffer, bool detachable) = 0;
++
++  /// \return whether JavaScript can detach \p buffer.
++  virtual bool isDetachable(const jsi::ArrayBuffer &buffer) = 0;
++
++  /// Detach \p buffer, whether or not JavaScript can.
++  virtual void detach(const jsi::ArrayBuffer &buffer) = 0;
++
++ protected:
++  ~IHermesDetachableBuffers() = default;
++};
++
+ /// Interface for the HTML standard's WindowProxy: one object that stands for
+ /// a browsing context's Window across navigations, while each navigation
+ /// gives the browsing context a new realm.
+diff --git a/include/hermes/VM/JSArrayBuffer.h b/include/hermes/VM/JSArrayBuffer.h
+index 1642cb8c..5beb0604 100644
+--- a/include/hermes/VM/JSArrayBuffer.h
++++ b/include/hermes/VM/JSArrayBuffer.h
+@@ -211,6 +211,17 @@ class JSArrayBuffer final : public JSObject {
+     return resizable_;
+   }
+ 
++  /// Whether JavaScript can detach this buffer, as V8's is_detachable. Only
++  /// the host can detach a buffer that isn't, such as a WebAssembly memory's.
++  bool detachable() const {
++    return detachable_;
++  }
++
++  /// Sets whether JavaScript can detach this buffer.
++  void setDetachable(bool detachable) {
++    detachable_ = detachable;
++  }
++
+   /// The largest size this buffer can take: maxByteLength in JS. A resizable
+   /// buffer can declare a maximum past what size_type holds, as in V8, though
+   /// it can't grow that far.
+@@ -295,6 +306,7 @@ class JSArrayBuffer final : public JSObject {
+   bool attached_;
+   bool shared_;
+   bool resizable_;
++  bool detachable_;
+ 
+  public:
+   JSArrayBuffer(
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index 652baf38..ee182e9f 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -133,7 +133,8 @@ JSArrayBuffer::JSArrayBuffer(
+       sharedSize_(nullptr),
+       attached_(false),
+       shared_(false),
+-      resizable_(false) {}
++      resizable_(false),
++      detachable_(true) {}
+ 
+ void JSArrayBuffer::_finalizeImpl(GCCell *cell, GC &gc) {
+   auto *self = vmcast<JSArrayBuffer>(cell);
+diff --git a/lib/VM/JSLib/ArrayBuffer.cpp b/lib/VM/JSLib/ArrayBuffer.cpp
+index eca6fde5..070d98c4 100644
+--- a/lib/VM/JSLib/ArrayBuffer.cpp
++++ b/lib/VM/JSLib/ArrayBuffer.cpp
+@@ -515,6 +515,9 @@ CallResult<HermesValue> arrayBufferPrototypeResize(void *, Runtime &runtime) {
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++/// The largest ArrayBuffer V8 makes in Chromium, 32 GiB less a byte.
++static constexpr double kV8MaxByteLength = 34359738367.0;
++
+ /// ES2024 25.1.3.3 ArrayBufferCopyAndDetach ( arrayBuffer, newLength,
+ /// preserveResizability )
+ static CallResult<HermesValue> arrayBufferCopyAndDetach(
+@@ -542,6 +545,11 @@ static CallResult<HermesValue> arrayBufferCopyAndDetach(
+       return ExecutionStatus::EXCEPTION;
+     }
+     newByteLength = res->getNumber();
++    // V8 refuses a length past its largest ArrayBuffer before anything else.
++    if (newByteLength > kV8MaxByteLength) {
++      return runtime.raiseRangeError(
++          TwineChar16(method) + ": Invalid length parameter");
++    }
+   }
+   // 5. If IsDetachedBuffer(arrayBuffer) is true, throw a TypeError exception.
+   if (!lv.self->attached()) {
+@@ -549,6 +557,11 @@ static CallResult<HermesValue> arrayBufferCopyAndDetach(
+         TwineChar16("Cannot perform ") + method +
+         " on a detached ArrayBuffer");
+   }
++  // DetachArrayBuffer fails for a buffer that only the host can detach.
++  if (!lv.self->detachable()) {
++    return runtime.raiseTypeError(
++        "ArrayBuffer is not detachable and could not be cloned.");
++  }
+   // 6-7. Let newMaxByteLength be arrayBuffer.[[ArrayBufferMaxByteLength]] if
+   // preserveResizability is true and arrayBuffer is resizable, or empty.
+   bool resizable = preserveResizability && lv.self->resizable();
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index ca40da53..49d01538 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -53,6 +53,20 @@ CallResult<HermesValue> hermesInternalDetachArrayBuffer(
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++/// HermesInternal.setArrayBufferDetachable(buffer, detachable) sets whether
++/// JavaScript can detach an ArrayBuffer, as IHermesDetachableBuffers does.
++CallResult<HermesValue> hermesInternalSetArrayBufferDetachable(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto buffer = args.dyncastArg<JSArrayBuffer>(0);
++  if (!buffer || buffer->shared())
++    return runtime.raiseTypeError(
++        "setArrayBufferDetachable needs an ArrayBuffer");
++  buffer->setDetachable(toBoolean(args.getArg(1)));
++  return HermesValue::encodeUndefinedValue();
++}
++
+ /// HermesInternal.setGlobalIndexHandler(handler) gives the array index
+ /// properties of the current realm's global object to \p handler, as
+ /// IHermesGlobalIndices does.
+@@ -1185,6 +1199,8 @@ HermesValue createHermesInternalObject(
+         2);
+     defineInternMethodAndSymbol(
+         "growExternalArrayBuffer", hermesInternalGrowExternalArrayBuffer, 2);
++    defineInternMethodAndSymbol(
++        "setArrayBufferDetachable", hermesInternalSetArrayBufferDetachable, 2);
+     defineInternMethodAndSymbol(
+         "notifyAtomics", hermesInternalNotifyAtomics, 3);
+     defineInternMethodAndSymbol("waitAtomics", hermesInternalWaitAtomics, 4);
+diff --git a/test/hermes/non-detachable-array-buffer.js b/test/hermes/non-detachable-array-buffer.js
+new file mode 100644
+index 00000000..b65d6863
+--- /dev/null
++++ b/test/hermes/non-detachable-array-buffer.js
+@@ -0,0 +1,65 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -w -Xhermes-internal-test-methods -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -w -Xhermes-internal-test-methods -O %s | %FileCheck --match-full-lines %s
++
++// A host can make an ArrayBuffer that JavaScript can't detach, as V8 does for
++// a WebAssembly memory's buffer. Only the host can detach it.
++
++function attempt(buffer, name, length) {
++  try {
++    buffer[name](length);
++    print(name, "ok", buffer.detached);
++  } catch (e) {
++    print(name, e.constructor.name + ": " + e.message, buffer.detached);
++  }
++}
++
++function lengthOf(label) {
++  return {
++    valueOf() {
++      print("valueOf", label);
++      return 0;
++    },
++  };
++}
++
++var fixed = new ArrayBuffer(8);
++var resizable = new ArrayBuffer(8, {maxByteLength: 16});
++for (var buffer of [fixed, resizable]) {
++  HermesInternal.setArrayBufferDetachable(buffer, false);
++  attempt(buffer, "transfer", lengthOf("transfer"));
++  attempt(buffer, "transferToFixedLength", lengthOf("transferToFixedLength"));
++}
++// CHECK: valueOf transfer
++// CHECK-NEXT: transfer TypeError: ArrayBuffer is not detachable and could not be cloned. false
++// CHECK-NEXT: valueOf transferToFixedLength
++// CHECK-NEXT: transferToFixedLength TypeError: ArrayBuffer is not detachable and could not be cloned. false
++// CHECK-NEXT: valueOf transfer
++// CHECK-NEXT: transfer TypeError: ArrayBuffer is not detachable and could not be cloned. false
++// CHECK-NEXT: valueOf transferToFixedLength
++// CHECK-NEXT: transferToFixedLength TypeError: ArrayBuffer is not detachable and could not be cloned. false
++
++resizable.resize(16);
++print(resizable.byteLength, fixed.slice(0).detached);
++// CHECK-NEXT: 16 false
++
++attempt(fixed, "transfer", 2 ** 35);
++attempt(resizable, "transferToFixedLength", 2 ** 53 - 1);
++// CHECK-NEXT: transfer RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter false
++// CHECK-NEXT: transferToFixedLength RangeError: ArrayBuffer.prototype.transferToFixedLength: Invalid length parameter false
++
++HermesInternal.detachArrayBuffer(fixed);
++attempt(fixed, "transfer");
++attempt(fixed, "transfer", 2 ** 35);
++// CHECK-NEXT: transfer TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer true
++// CHECK-NEXT: transfer RangeError: ArrayBuffer.prototype.transfer: Invalid length parameter true
++
++HermesInternal.setArrayBufferDetachable(resizable, true);
++attempt(resizable, "transfer");
++// CHECK-NEXT: transfer ok true

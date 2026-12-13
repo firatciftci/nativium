@@ -912,6 +912,13 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
       return jsi::Value::undefined();
     }));
   }
+  if (auto *buffers = jsi::castInterface<facebook::hermes::IHermesDetachableBuffers>(&rt)) {
+    host.setProperty(rt, "isDetachable", detail::hostFunction(rt, "isDetachable", 1, [buffers](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1 || !args[0].isObject()) return jsi::Value(true);
+      jsi::Object object = args[0].getObject(rt);
+      return jsi::Value(!object.isArrayBuffer(rt) || buffers->isDetachable(object.getArrayBuffer(rt)));
+    }));
+  }
   if (auto *memory = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt)) {
     memory->setAtomicsWake([runtime = runtime_] { sn_ports_wake(runtime); });
     host.setProperty(rt, "shareBuffer", detail::hostFunction(rt, "shareBuffer", 1, [memory](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
