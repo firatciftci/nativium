@@ -46,6 +46,7 @@ internal class Images(
   private val urgent = LinkedHashSet<Int>()
   private val flying = HashSet<Int>()
   private val vectors = HashSet<String>()
+  private val allowed = HashMap<String, Boolean>()
   private val density = context.resources.displayMetrics.density
 
   fun resolve(source: String): String {
@@ -96,6 +97,7 @@ internal class Images(
   }
 
   fun cancelAll() {
+    allowed.clear()
     waiting.clear()
     urgent.clear()
     flying.clear()
@@ -217,7 +219,18 @@ internal class Images(
     }
   }
 
+  private fun allows(url: String): Boolean =
+    allowed.getOrPut(url) {
+      val trimmed = url.trim()
+      val href = if (trimmed.startsWith("data:", ignoreCase = true)) trimmed else resolve(trimmed)
+      host().allowsLoad("img-src", href)
+    }
+
   private fun original(url: String, onError: () -> Unit = {}, onImage: (String, Image) -> Unit): Loading {
+    if (!allows(url)) {
+      onError()
+      return Loading {}
+    }
     val data = local(resolve(url))
     return enqueue(
       data,

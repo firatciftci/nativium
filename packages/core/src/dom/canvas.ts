@@ -28,6 +28,7 @@ import {
 } from "#web/canvas";
 import { commands, OP } from "#web/canvas-commands";
 import CanvasView from "#web/canvas.native";
+import { internalFetch } from "#web/csp";
 import { DOMException } from "#web/events";
 
 type Decoded = {
@@ -164,7 +165,7 @@ function syncCanvases(): void {
 async function bytesOf(src: string): Promise<Uint8Array> {
   const inline = dataURLBytes(src);
   if (inline != null) return inline;
-  const response = await fetch(src);
+  const response = await internalFetch(src);
   if (!response.ok) throw new Error(String(response.status));
   return new Uint8Array(await response.arrayBuffer());
 }

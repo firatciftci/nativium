@@ -594,10 +594,13 @@ impl PartialEq for Flow {
     }
 }
 
+pub type CustomHighlight = (u32, [Option<Rgba>; 2]);
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComputedStyle {
     pub placeholder: Option<Rc<Placeholder>>,
     pub highlight: Option<Rc<[Option<Rgba>; 2]>>,
+    pub custom_highlights: Option<Rc<[CustomHighlight]>>,
     pub display: Display,
     pub position: Position,
     pub float: Float,
@@ -1062,6 +1065,7 @@ impl ComputedStyle {
             }; 2],
             placeholder: None,
             highlight: None,
+            custom_highlights: None,
             z_index: None,
             order: 0,
             reading_flow: ReadingFlow::Normal,
@@ -1189,6 +1193,7 @@ impl ComputedStyle {
             user_select: parent.user_select,
             user_modify: parent.user_modify,
             highlight: parent.highlight.clone(),
+            custom_highlights: parent.custom_highlights.clone(),
             white_space: parent.white_space,
             text_wrap_style: parent.text_wrap_style,
             line_break: parent.line_break,
@@ -5301,6 +5306,7 @@ pub struct Styler {
     parts: Vec<usize>,
     starting: bool,
     highlights: bool,
+    custom_highlights: Vec<u32>,
     first_letter: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -5869,6 +5875,7 @@ impl Styler {
             parts: Vec::new(),
             starting: false,
             highlights: false,
+            custom_highlights: Vec::new(),
             first_letter: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -6149,6 +6156,7 @@ impl Styler {
         self.parts.clear();
         self.starting = false;
         self.highlights = false;
+        self.custom_highlights.clear();
         self.first_letter = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
@@ -6166,10 +6174,23 @@ impl Styler {
                     continue;
                 }
                 self.starting |= rule.starting;
-                if rule.selectors.iter().any(|selector| {
-                    selector.pseudo_element().copied() == Some(PseudoElement::Selection)
-                }) {
-                    self.highlights = true;
+                let mut is_highlight = false;
+                for selector in &rule.selectors {
+                    match selector.pseudo_element().copied() {
+                        Some(PseudoElement::Selection) => {
+                            self.highlights = true;
+                            is_highlight = true;
+                        }
+                        Some(PseudoElement::Highlight(name)) => {
+                            if !self.custom_highlights.contains(&name) {
+                                self.custom_highlights.push(name);
+                            }
+                            is_highlight = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if is_highlight {
                     for declaration in &rule.declarations {
                         if declaration.name.starts_with("--") {
                             self.highlight_refs.add(&declaration.name);
@@ -6622,6 +6643,10 @@ impl Styler {
         self.highlights
     }
 
+    pub fn custom_highlight_names(&self) -> &[u32] {
+        &self.custom_highlights
+    }
+
     pub fn highlight_refs(&self) -> VarRefs {
         self.highlight_refs
     }
@@ -6633,8 +6658,8 @@ impl Styler {
         style: &ComputedStyle,
         initial: &ComputedStyle,
         env: &Env,
+        pseudo: PseudoElement,
     ) -> Option<[Option<Rgba>; 2]> {
-        let pseudo = PseudoElement::Selection;
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), None, false, &mut matched);
         if matched.is_empty() {

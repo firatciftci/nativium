@@ -10,6 +10,7 @@ import {
   hitElement,
   ownerOf,
   pointArguments,
+  policyHooks,
   retarget,
   scriptable,
   scriptHooks,
@@ -450,6 +451,7 @@ export class FrameContext {
         renderDocument(next, srcdoc ?? "");
       });
       if (srcdoc != null) setDocumentMode(next, "no-quirks");
+      policyHooks.inserted();
       frameHooks.inserted();
       scriptHooks.inserted();
       this.advance(next, "interactive");

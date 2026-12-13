@@ -1,5 +1,5 @@
 import type { Host } from "#host";
-import type { LinkNavigation } from "#renderer";
+import type { LinkNavigation, SNElement } from "#renderer";
 import type { FormData } from "#web/form-data";
 import {
   autofocusDelegate,
@@ -10,9 +10,12 @@ import {
   html,
   nativeHost,
   navigationHooks,
+  ownerOf,
   scrollToFragment,
 } from "#renderer";
+import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
+import { isAllowedInline } from "#web/csp";
 import {
   AbortController,
   AbortSignal,
@@ -37,6 +40,7 @@ import { navigationTiming } from "#web/performance";
 import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
+import { policiesOf } from "./csp.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
 import { fireOnWindow } from "./window-target.ts";
 
@@ -1958,11 +1962,34 @@ export function installNavigation(): void {
     objectOf(session.current),
   );
   navigationHooks.navigate = (href, link) => {
-    navigateTo(new URL(href, session.current.url), { handling: "auto", link });
+    const url = new URL(href, session.current.url);
+    if (url.protocol === "javascript:") runJavaScriptURL(url, link.source);
+    else navigateTo(url, { handling: "auto", link });
   };
   navigationHooks.focusChanged = () => {
     if (api.ongoing != null) api.isFocusChanged = true;
   };
+}
+
+function runJavaScriptURL(url: URL, source: SNElement): void {
+  const owner = ownerOf(source);
+  if (owner !== document) return;
+  const isAllowed = isAllowedInline(
+    policiesOf(owner),
+    "script-src-elem",
+    url.href,
+    { isNavigation: true },
+  );
+  if (!isAllowed) return;
+  let code: string;
+  try {
+    code = decodeURIComponent(url.href.slice("javascript:".length));
+  } catch {
+    code = url.href.slice("javascript:".length);
+  }
+  setTimeout(() => {
+    runClassicScript(code, document.URL);
+  }, 0);
 }
 
 export const navigationGlobals = {

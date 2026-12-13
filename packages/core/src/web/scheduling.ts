@@ -1,7 +1,10 @@
 import type { TaskPriority } from "./events.ts";
+import { runClassicScript } from "./classic-script.ts";
+import { hasTrustedTypesEval, isAllowedEval, policyState } from "./csp.ts";
 import { AbortSignal, onAbort, taskPriority, TaskSignal } from "./events.ts";
 import { idl } from "./idl.ts";
 import { JobVariable } from "./job-context.ts";
+import { trustedString, trustedValueOf } from "./trusted-types.ts";
 
 type State = {
   priority: TaskPriority | TaskSignal;
@@ -95,6 +98,30 @@ function settle(
   });
 }
 
+function scriptURL(): string {
+  const location: unknown = Reflect.get(globalThis, "location");
+  return location == null ? "" : String(location);
+}
+
+function stringHandler(
+  name: "setTimeout" | "setInterval",
+  handler: unknown,
+): { source: string; isBlocked: boolean } {
+  const owner = "document" in globalThis ? "Window" : "WorkerGlobalScope";
+  const source = trustedString(
+    "TrustedScript",
+    handler,
+    String(handler),
+    `${owner} ${name}`,
+    `Failed to execute '${name}' on '${owner}': `,
+  );
+  const isTrusted = trustedValueOf(handler, "TrustedScript") != null;
+  const list = policyState.current();
+  const isBlocked =
+    !(isTrusted && hasTrustedTypesEval(list)) && !isAllowedEval(list, source);
+  return { source, isBlocked };
+}
+
 function routeTimers(): void {
   const entries = new Map<number, Set<Entry>>();
   for (const name of ["setTimeout", "setInterval"] as const) {
@@ -102,12 +129,20 @@ function routeTimers(): void {
     if (typeof native !== "function") continue;
     const routed = {
       [name](handler: unknown, ...rest: Array<unknown>): number {
-        if (typeof handler !== "function")
+        const code =
+          typeof handler === "function" ? null : stringHandler(name, handler);
+        if (code?.isBlocked === true)
           return Reflect.apply(native, globalThis, [
-            handler,
-            ...rest,
+            () => {},
+            rest[0],
           ]) as number;
         const [timeout, ...args] = rest;
+        const callback =
+          code == null
+            ? (handler as (...values: Array<unknown>) => void)
+            : () => {
+                runClassicScript(code.source, scriptURL());
+              };
         const id = Reflect.apply(native, globalThis, [
           () => {
             const pending = entries.get(id) ?? new Set();
@@ -118,7 +153,7 @@ function routeTimers(): void {
                 pending.delete(entry);
                 if (name === "setTimeout" && pending.size === 0)
                   entries.delete(id);
-                Reflect.apply(handler, globalThis, args);
+                Reflect.apply(callback, globalThis, args);
               },
             };
             pending.add(entry);
@@ -293,7 +328,37 @@ export class Scheduler {
 
 idl(Scheduler);
 
+const stringTimers = { isRouted: false };
+
+export function routeStringTimers(): void {
+  if (stringTimers.isRouted) return;
+  stringTimers.isRouted = true;
+  for (const name of ["setTimeout", "setInterval"] as const) {
+    const native: unknown = Reflect.get(globalThis, name);
+    if (typeof native !== "function") continue;
+    const routed = {
+      [name](handler: unknown, ...rest: Array<unknown>): unknown {
+        if (typeof handler === "function")
+          return Reflect.apply(native, globalThis, [handler, ...rest]);
+        const code = stringHandler(name, handler);
+        return Reflect.apply(native, globalThis, [
+          () => {
+            if (!code.isBlocked) runClassicScript(code.source, scriptURL());
+          },
+          rest[0],
+        ]);
+      },
+    }[name];
+    Object.defineProperty(globalThis, name, {
+      value: routed,
+      writable: true,
+      configurable: true,
+    });
+  }
+}
+
 export function installScheduler(isRouted: boolean): Scheduler {
   if (isRouted) routeTimers();
+  else routeStringTimers();
   return new Scheduler(SCHEDULER);
 }

@@ -7,6 +7,7 @@ import {
   setSharedHooks,
   transferList,
 } from "./clone.ts";
+import { isAllowedURL, policyState, serializedPolicies } from "./csp.ts";
 import {
   dispatch,
   DOMException,
@@ -16,12 +17,14 @@ import {
   getHandler,
   MessageEvent,
   setHandler,
+  trust,
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
+import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
 import { currentIdentity } from "./user-agent.ts";
 
@@ -541,8 +544,27 @@ export class Worker extends EventTarget {
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
-    const href = scriptURL(url, prefix);
+    const href = scriptURL(
+      trustedString(
+        "TrustedScriptURL",
+        url,
+        String(url),
+        "Worker constructor",
+        prefix,
+      ),
+      prefix,
+    );
     checkOrigin(href, prefix);
+    const policies = policyState.current();
+    if (!isAllowedURL(policies, "worker-src", href)) {
+      workers.slots.set(this, { port: null, id: 0, requests: new Map() });
+      setTimeout(() => {
+        const event = new Event("error", { cancelable: true });
+        trust(event);
+        dispatch(this, event);
+      }, 0);
+      return;
+    }
     const native = host();
     if (native.workerStart == null)
       throw new DOMException(
@@ -570,6 +592,10 @@ export class Worker extends EventTarget {
         identity: currentIdentity(),
         platform: native.platform ?? "",
         crossOriginIsolated: isCrossOriginIsolated(),
+        policies: /^(?:blob|data):/u.test(href)
+          ? serializedPolicies(policies)
+          : policyState.response,
+        responsePolicies: policyState.response,
       }),
     );
   }

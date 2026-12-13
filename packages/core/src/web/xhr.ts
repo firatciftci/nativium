@@ -1,4 +1,5 @@
 import type { BodyInit, Response } from "./fetch.ts";
+import { exempt, isAllowedURL, policyState } from "./csp.ts";
 import {
   AbortController,
   DOMException,
@@ -261,7 +262,7 @@ class Transfer {
     try {
       const payload = hasBody ? await request.clone().arrayBuffer() : null;
       const size = payload?.byteLength ?? 0;
-      const response = await fetch(request);
+      const response = await exempt(async () => fetch(request));
       if (generation !== this.generation) return;
       if (hasBody) this.uploaded(size);
       this.response_ = response;
@@ -523,6 +524,15 @@ class Transfer {
       credentials: this.withCredentials ? "include" : "same-origin",
     });
     setInitiator(request, "xmlhttprequest");
+    const isAllowed = isAllowedURL(
+      policyState.current(),
+      "connect-src",
+      request.url,
+    );
+    if (!isAllowed && this.isSync) {
+      this.readyState = DONE;
+      throw failure("send", `Failed to load '${this.target}'.`, "NetworkError");
+    }
     if (this.isSync) {
       this.sendSync(request);
       return;
@@ -539,7 +549,11 @@ class Transfer {
         this.isTimedOut = true;
         controller.abort();
       }, this.wait);
-    void this.run(fetch, request, generation, hasBody);
+    if (isAllowed) void this.run(fetch, request, generation, hasBody);
+    else
+      setTimeout(() => {
+        if (generation === this.generation) this.fail("error");
+      }, 0);
   }
 
   abort(): void {
