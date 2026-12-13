@@ -17,6 +17,21 @@
       "svelte": "./src/web/index.ts",
       "default": "./src/web/index.ts"
     },
+    "./dialog": "./src/dialog.ts",
+    "./sheet": "./src/sheet.ts",
+    "./popover": "./src/popover.ts",
+    "./tooltip": "./src/tooltip.ts",
+    "./link-preview": "./src/link-preview.ts",
+    "./menu": "./src/menu.ts",
+    "./select": "./src/select.ts",
+    "./alert-dialog": "./src/alert-dialog.ts",
+    "./elements.css": "./src/elements.css",
+    "./svelte": {
+      "types": "./src/svelte.d.ts"
+    },
+    "./preact": {
+      "types": "./src/preact.d.ts"
+    },
     "./internal/bits": {
       "nativium": "./src/native/bits.ts",
       "svelte": "./src/web/bits.ts",
@@ -40,6 +55,10 @@
     "vaul-svelte": "1.0.0-next.7"
   },
   "imports": {
+    "#present": {
+      "nativium": "./src/present/native.ts",
+      "default": "./src/present/web.ts"
+    },
     "#shared": "./src/native/shared.ts",
     "#presentation": "./src/native/presentation.svelte.ts",
     "#menu-state": "./src/native/menu/state.svelte.ts",
@@ -53,6 +72,12 @@
     "linkDirectory": false
   },
   "devDependencies": {
-    "@nativium/vite": "workspace:*"
+    "@nativium/vite": "workspace:*",
+    "preact": "^11.3.0"
+  },
+  "peerDependenciesMeta": {
+    "preact": {
+      "optional": true
+    }
   }
 }

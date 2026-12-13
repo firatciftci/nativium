@@ -1,91 +1,108 @@
 import "./setup.ts";
+import type { Headless } from "@nativium/core/headless";
+import { launch } from "@nativium/core/headless";
 import { nodeIdOf } from "@nativium/core/internal/headless";
-import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
-import Select from "./fixtures/Select.svelte";
+import "@nativium/ui/select";
 
-type App = ReturnType<typeof render>;
-const apps: Array<App> = [];
+const apps: Array<Headless> = [];
+const log: Array<string> = [];
 
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
+  log.length = 0;
 });
 
-function open(): App {
-  const app = render(Select);
+function open(): Headless {
+  const app = launch((body) => {
+    body.innerHTML = `<form class="form">
+<button type="button" id="city">City</button>
+<nv-select for="city" name="city" required>
+  <optgroup label="Cities">
+    <option value="paris">Paris</option>
+    <option value="rome" selected>Rome</option>
+    <option value="oslo" disabled>Oslo</option>
+  </optgroup>
+</nv-select>
+<button type="button" id="toppings">Toppings</button>
+<nv-select for="toppings" name="toppings" multiple>
+  <option>Nuts</option>
+  <option>Honey</option>
+</nv-select>
+</form>`;
+    const form = body.querySelector("form");
+    for (const type of ["input", "change"])
+      form?.addEventListener(type, (event) => {
+        const target = event.target as HTMLElementTagNameMap["nv-select"];
+        log.push(`${type}:${target.values.join("+")}`);
+      });
+  });
   apps.push(app);
   return app;
 }
 
-function byClass(target: App, name: string): HTMLElement {
-  return target.find((element) =>
-    (element.getAttribute("class") ?? "").split(" ").includes(name),
-  );
+function selectOf(
+  app: Headless,
+  name: string,
+): HTMLElementTagNameMap["nv-select"] {
+  return app.find(
+    (element) =>
+      element.localName === "nv-select" &&
+      element.getAttribute("name") === name,
+  ) as HTMLElementTagNameMap["nv-select"];
 }
 
-function text(target: App, name: string): string {
-  return target.text(byClass(target, name)).replaceAll(/\s+/g, " ").trim();
-}
-
-it("presents a single select as a native radio menu anchored to its trigger", () => {
-  const target = open();
-  const trigger = byClass(target, "fruit-trigger");
-  expect(trigger.getAttribute("role")).toBe("combobox");
+it("presents one value as a native radio menu anchored to its trigger", () => {
+  const app = open();
+  const trigger = app.find((element) => element.id === "city");
+  const select = selectOf(app, "city");
+  expect(select.value).toBe("rome");
   expect(trigger.getAttribute("aria-haspopup")).toBe("listbox");
-  expect(text(target, "fruit-value")).toBe("Apple");
-  target.tap(trigger);
-  const [menu] = target.surfaces();
+  app.tap(trigger);
+  const [menu] = app.surfaces();
   expect(menu?.name).toBe("menu");
-  expect(menu?.props.anchor).toBe(nodeIdOf(trigger));
+  expect(menu?.props).toMatchObject({
+    mode: "select",
+    anchor: nodeIdOf(trigger),
+  });
   expect(menu?.items).toMatchObject([
     {
       kind: "section",
-      title: "Fruits",
+      title: "Cities",
       children: [
-        { kind: "radio", title: "Apple", checked: true },
-        { kind: "radio", title: "Banana", checked: false },
-        { kind: "radio", title: "Cherry", disabled: true },
+        { kind: "radio", title: "Paris", checked: false },
+        { kind: "radio", title: "Rome", checked: true },
+        { kind: "radio", title: "Oslo", disabled: true },
       ],
     },
   ]);
-  expect(trigger.getAttribute("aria-expanded")).toBe("true");
-  target.select("Banana");
-  expect(text(target, "state")).toBe("banana none banana");
-  expect(text(target, "fruit-value")).toBe("Banana");
-  expect(trigger.getAttribute("aria-expanded")).toBe("false");
-  const input = target.find(
-    (element) =>
-      element.localName === "input" && element.getAttribute("name") === "fruit",
-  );
-  expect((input as HTMLInputElement).value).toBe("banana");
+  app.select("Paris");
+  expect(select.value).toBe("paris");
+  expect(log).toEqual(["input:paris", "change:paris"]);
+  expect(app.surfaces()).toEqual([]);
+  const form = app.find(
+    (element) => element.localName === "form",
+  ) as HTMLFormElement;
+  expect(new FormData(form).get("city")).toBe("paris");
+  app.tap(trigger);
+  app.select("Paris");
+  expect(log).toHaveLength(2);
 });
 
-it("does not deselect the chosen value of a single select", () => {
-  const target = open();
-  target.tap(byClass(target, "fruit-trigger"));
-  target.select("Apple");
-  expect(text(target, "state")).toBe("apple none -");
-});
-
-it("toggles values of a multiple select as native checkbox items", () => {
-  const target = open();
-  const trigger = byClass(target, "toppings-trigger");
-  expect(trigger.dataset.placeholder).toBe("");
-  expect(text(target, "toppings-value")).toBe("No toppings");
-  target.tap(trigger);
-  expect(target.surfaces()[0]?.items).toMatchObject([
-    { kind: "checkbox", title: "Nuts", checked: false },
-    { kind: "checkbox", title: "Honey", checked: false },
+it("toggles several values as native checkbox items and stays open", () => {
+  const app = open();
+  const select = selectOf(app, "toppings");
+  app.tap(app.find((element) => element.id === "toppings"));
+  app.select("Nuts");
+  app.select("Honey");
+  expect(app.surfaces()[0]?.items).toMatchObject([
+    { kind: "checkbox", title: "Nuts", checked: true },
+    { kind: "checkbox", title: "Honey", checked: true },
   ]);
-  target.select("Nuts");
-  expect(target.surfaces()[0]?.items).toMatchObject([
-    { title: "Nuts", checked: true },
-    { title: "Honey", checked: false },
-  ]);
-  target.select("Honey");
-  expect(text(target, "state")).toBe("apple nuts+honey -");
-  expect(text(target, "toppings-value")).toBe("Nuts, Honey");
-  expect(trigger.dataset.placeholder).toBeUndefined();
-  target.select("Nuts");
-  expect(text(target, "state")).toBe("apple honey -");
+  app.select("Nuts");
+  expect(select.values).toEqual(["Honey"]);
+  const form = app.find(
+    (element) => element.localName === "form",
+  ) as HTMLFormElement;
+  expect(new FormData(form).getAll("toppings")).toEqual(["Honey"]);
 });

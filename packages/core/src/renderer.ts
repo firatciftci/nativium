@@ -6270,15 +6270,15 @@ export function scrollports(
 ): Array<[SNElement, DOMRectLike]> {
   bridge.flush();
   const out: Array<[SNElement, DOMRectLike]> = [];
-  let current = slots(element).parent;
-  while (current !== body && current !== html && current instanceof SNElement) {
+  let current = flatParentElement(element);
+  while (current != null && current !== body && current !== html) {
     if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
       SCROLLING.has(computedOf(current, "overflow-x")) ||
       SCROLLING.has(computedOf(current, "overflow-y"))
     )
       out.push([current, scrollport(current)]);
-    current = slots(current).parent;
+    current = flatParentElement(current);
   }
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
   out.push([html, rectFrom(0, 0, width, height)]);

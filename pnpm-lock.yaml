@@ -183,8 +183,8 @@ settings:
 
 overrides:
   '@awesome.me/webawesome>@lit/react': '-'
-  katex: ^0.18.2
   fflate@<0.7.5: ^0.7.5
+  katex: ^0.18.2
   minimatch@>=7 <11.0.8: ^11.0.12
   tar@<8.0.2: ^8.1.7
 
@@ -393,9 +393,6 @@ importers:
       tailwind-merge:
         specifier: 3.7.3
         version: 3.7.3
-      vaul-svelte:
-        specifier: 1.0.0-next.7
-        version: 1.0.0-next.7(svelte@5.60.2(@typescript-eslint/types@8.75.0))
     devDependencies:
       '@nativium/vite':
         specifier: workspace:*
@@ -437,6 +434,9 @@ importers:
       '@nativium/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@nativium/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
       preact:
         specifier: ^11.3.0
         version: 11.3.0
@@ -1313,6 +1313,9 @@ importers:
       '@nativium/vite':
         specifier: workspace:*
         version: link:../vite
+      preact:
+        specifier: ^11.3.0
+        version: 11.3.0
     linkDirectory: false
     publishDirectory: dist
 

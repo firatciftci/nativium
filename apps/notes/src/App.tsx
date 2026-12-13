@@ -1,3 +1,5 @@
+import "@nativium/ui/alert-dialog";
+import "@nativium/ui/menu";
 import type { SubmitEventHandler, VNode } from "preact";
 import { useState } from "preact/hooks";
 import type { Note } from "./notes.ts";
@@ -40,24 +42,28 @@ function Item({
         </div>
       </li>
     );
+  const more = `more-${note.id}`;
   return (
     <li class={note.isPinned ? "note pinned" : "note"}>
       <p>{note.text}</p>
       <div class="actions">
-        <button
-          type="button"
-          class="pin"
-          aria-pressed={note.isPinned}
-          onClick={() => onchange({ isPinned: !note.isPinned })}
-        >
-          {note.isPinned ? "Unpin" : "Pin"}
-        </button>
         <button type="button" class="edit" onClick={() => setDraft(note.text)}>
           Edit
         </button>
-        <button type="button" class="delete" onClick={onremove}>
-          Delete
+        <button type="button" id={more} class="more">
+          More
         </button>
+        <nv-menu for={more}>
+          <nv-menuitem
+            class="pin"
+            onselect={() => onchange({ isPinned: !note.isPinned })}
+          >
+            {note.isPinned ? "Unpin" : "Pin"}
+          </nv-menuitem>
+          <nv-menuitem class="delete" variant="destructive" onselect={onremove}>
+            Delete
+          </nv-menuitem>
+        </nv-menu>
       </div>
     </li>
   );
@@ -66,6 +72,7 @@ function Item({
 export function App(): VNode {
   const { notes, add, update, remove } = useNotes();
   const [draft, setDraft] = useState("");
+  const [removing, setRemoving] = useState<Note | null>(null);
   const [query, setQuery] = useState("");
   const found = notes
     .filter((note) => note.text.toLowerCase().includes(query.toLowerCase()))
@@ -108,10 +115,33 @@ export function App(): VNode {
             key={note.id}
             note={note}
             onchange={(change) => update(note.id, change)}
-            onremove={() => remove(note.id)}
+            onremove={() => setRemoving(note)}
           />
         ))}
       </ul>
+      <nv-alert-dialog
+        open={removing != null}
+        aria-labelledby="remove-title"
+        onclose={(event) => {
+          if (removing != null && event.currentTarget.returnValue === "delete")
+            remove(removing.id);
+          event.currentTarget.returnValue = "";
+          setRemoving(null);
+        }}
+      >
+        <form method="dialog">
+          <h2 id="remove-title">Delete this note?</h2>
+          <p>{removing?.text}</p>
+          <div class="actions">
+            <button class="cancel" value="cancel">
+              Cancel
+            </button>
+            <button class="confirm" value="delete">
+              Delete
+            </button>
+          </div>
+        </form>
+      </nv-alert-dialog>
     </main>
   );
 }

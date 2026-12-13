@@ -16,6 +16,7 @@ import {
   elementById,
   emulateComposition,
   emulateTyping,
+  flatParentElement,
   flush,
   html,
   isTextControl,
@@ -201,11 +202,12 @@ function labelOf(element: SNElement): string | null {
 }
 
 function surfaceOf(element: SNElement): SNElement | null {
-  let current: SNParent | null = element;
-  while (current instanceof SNElement) {
+  for (
+    let current: SNElement | null = element;
+    current != null;
+    current = flatParentElement(current)
+  )
     if (slots(current).attributes.has("data-nativium-surface")) return current;
-    current = slots(current).parent;
-  }
   return null;
 }
 

@@ -46,7 +46,11 @@ const elementWatchers = new WeakMap<SNElement, Watcher>();
 const requestResults = new WeakMap<SNElement, string | null>();
 const previous = new WeakMap<SNElement, SNElement | null>();
 const returnValues = new WeakMap<SNElement, string>();
-const invokers = new WeakMap<SNElement, SNElement | null>();
+const POPOVER_COMMANDS = new Set([
+  "toggle-popover",
+  "show-popover",
+  "hide-popover",
+]);
 const toggles = new Map<
   number,
   { oldState: ToggleState; newState: ToggleState }
@@ -401,7 +405,6 @@ function showPopover(
   if (state !== "manual")
     hideAutoPopoversUntil(popoverAncestor(element, invoker));
   if (popovers.has(element) || popoverOf(element) !== state) return;
-  invokers.set(element, invoker);
   popovers.add(element);
   addToLayer(element);
   if (state !== "manual") addWatcher(element);
@@ -424,7 +427,6 @@ function hidePopover(
   if (isEventFired) didAllowToggle(element, "open", "closed");
   if (!popovers.has(element)) return;
   popovers.delete(element);
-  invokers.delete(element);
   layer.delete(element);
   removeWatcher(element);
   publish();
@@ -605,14 +607,39 @@ function topmostPopoverFor(target: SNElement | null): SNElement | null {
       found = current;
       break;
     }
-  if (target != null)
-    for (const open of autoPopovers())
-      if (
-        isComposedInclusiveAncestor(invokers.get(open) ?? null, target) &&
-        (found == null || rankOf(open) > rankOf(found))
-      )
-        found = open;
-  return found;
+  const invoked = invokedPopoverFor(target);
+  return invoked != null && (found == null || rankOf(invoked) > rankOf(found))
+    ? invoked
+    : found;
+}
+
+function invokedPopoverFor(target: SNElement | null): SNElement | null {
+  for (
+    let current = target;
+    current != null;
+    current = flatParentElement(current)
+  ) {
+    const popover = invokedPopover(current);
+    if (
+      popover != null &&
+      popovers.has(popover) &&
+      popoverOf(popover) !== "manual"
+    )
+      return popover;
+  }
+  return null;
+}
+
+function invokedPopover(element: SNElement): SNElement | null {
+  const { attributes, tag } = slots(element);
+  if (tag !== "button" && tag !== "input") return null;
+  const declared = targetOf(element);
+  if (declared != null || tag !== "button" || !attributes.has("commandfor"))
+    return declared;
+  const command = commandOf(element);
+  return command != null && POPOVER_COMMANDS.has(command)
+    ? elementInScope(element, attributes.get("commandfor") ?? "")
+    : null;
 }
 
 function lightDismissDialogs(dialog: SNElement | null): void {

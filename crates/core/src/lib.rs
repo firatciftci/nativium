@@ -1109,7 +1109,12 @@ impl Core {
             .element(id)
             .is_some_and(|element| element.attr(SURFACE).is_some());
         if is_surface != self.layout.surfaces.contains(&id) {
-            if let Some(parent) = self.tree.node(id).parent {
+            let parent = if self.layout.top_layer.contains(&id) {
+                Some(HTML)
+            } else {
+                self.tree.node(id).parent
+            };
+            if let Some(parent) = parent {
                 self.layout.invalidate(&self.tree, parent);
             }
             if is_surface {
