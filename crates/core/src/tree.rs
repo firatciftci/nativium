@@ -10,10 +10,36 @@ pub enum Pseudo {
     Before,
     After,
     Backdrop,
+    ScrollMarkerGroup,
+    ScrollButtonBlockStart,
+    ScrollButtonInlineStart,
+    ScrollButtonInlineEnd,
+    ScrollButtonBlockEnd,
+    ScrollMarker,
+    ColumnMarker,
 }
 
 impl Pseudo {
-    pub const ALL: [Self; 4] = [Self::Marker, Self::Before, Self::After, Self::Backdrop];
+    pub const ALL: [Self; 11] = [
+        Self::Marker,
+        Self::Before,
+        Self::After,
+        Self::Backdrop,
+        Self::ScrollMarkerGroup,
+        Self::ScrollButtonBlockStart,
+        Self::ScrollButtonInlineStart,
+        Self::ScrollButtonInlineEnd,
+        Self::ScrollButtonBlockEnd,
+        Self::ScrollMarker,
+        Self::ColumnMarker,
+    ];
+
+    pub const BUTTONS: [Self; 4] = [
+        Self::ScrollButtonBlockStart,
+        Self::ScrollButtonInlineStart,
+        Self::ScrollButtonInlineEnd,
+        Self::ScrollButtonBlockEnd,
+    ];
 
     pub fn tag(self) -> &'static str {
         match self {
@@ -21,11 +47,39 @@ impl Pseudo {
             Self::Before => "::before",
             Self::After => "::after",
             Self::Backdrop => "::backdrop",
+            Self::ScrollMarkerGroup => "::scroll-marker-group",
+            Self::ScrollButtonBlockStart => "::scroll-button(block-start)",
+            Self::ScrollButtonInlineStart => "::scroll-button(inline-start)",
+            Self::ScrollButtonInlineEnd => "::scroll-button(inline-end)",
+            Self::ScrollButtonBlockEnd => "::scroll-button(block-end)",
+            Self::ScrollMarker => "::scroll-marker",
+            Self::ColumnMarker => "::column::scroll-marker",
         }
     }
 
     pub fn of_tag(tag: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|pseudo| pseudo.tag() == tag)
+    }
+
+    pub fn is_leading(self) -> bool {
+        matches!(self, Self::Marker | Self::Before | Self::Backdrop)
+    }
+
+    pub fn is_hoisted(self) -> bool {
+        matches!(
+            self,
+            Self::ScrollMarkerGroup
+                | Self::ScrollButtonBlockStart
+                | Self::ScrollButtonInlineStart
+                | Self::ScrollButtonInlineEnd
+                | Self::ScrollButtonBlockEnd
+                | Self::ScrollMarker
+                | Self::ColumnMarker
+        )
+    }
+
+    pub fn is_button(self) -> bool {
+        Self::BUTTONS.contains(&self)
     }
 }
 
@@ -120,6 +174,10 @@ impl State {
     pub const QUIRKS: u32 = 524288;
     pub const LIMITED_QUIRKS: u32 = 1048576;
     pub const FULLSCREEN: u32 = 2097152;
+    pub const TARGET_CURRENT: u32 = 4194304;
+    pub const TARGET_BEFORE: u32 = 8388608;
+    pub const TARGET_AFTER: u32 = 16777216;
+    pub const DISABLED: u32 = 33554432;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -485,23 +543,54 @@ impl Tree {
 
     pub fn pseudo(&self, id: NodeId, pseudo: Pseudo) -> Option<NodeId> {
         let node = self.get(id)?;
-        let candidates = match pseudo {
-            Pseudo::After => [node.last_child, None, None],
-            Pseudo::Marker | Pseudo::Before | Pseudo::Backdrop => {
-                let second = node.first_child.and_then(|first| self.node(first).next);
-                [
-                    node.first_child,
-                    second,
-                    second.and_then(|second| self.node(second).next),
-                ]
-            }
+        let is_kind = |child: NodeId| {
+            self.element(child)
+                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
         };
-        candidates.into_iter().flatten().find(|&child| {
-            is_pseudo(child)
-                && self
-                    .element(child)
-                    .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
-        })
+        if pseudo.is_leading() {
+            let second = node.first_child.and_then(|first| self.node(first).next);
+            return [
+                node.first_child,
+                second,
+                second.and_then(|second| self.node(second).next),
+            ]
+            .into_iter()
+            .flatten()
+            .find(|&child| is_pseudo(child) && is_kind(child));
+        }
+        std::iter::successors(node.last_child, |&child| self.node(child).prev)
+            .take_while(|&child| self.is_trailing(child))
+            .find(|&child| is_kind(child))
+    }
+
+    pub fn pseudos(&self, id: NodeId, pseudo: Pseudo) -> Vec<NodeId> {
+        let Some(node) = self.get(id) else {
+            return Vec::new();
+        };
+        let mut found: Vec<NodeId> =
+            std::iter::successors(node.last_child, |&child| self.node(child).prev)
+                .take_while(|&child| self.is_trailing(child))
+                .filter(|&child| {
+                    self.element(child)
+                        .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                })
+                .collect();
+        found.reverse();
+        found
+    }
+
+    fn is_trailing(&self, child: NodeId) -> bool {
+        is_pseudo(child)
+            && self
+                .element(child)
+                .and_then(|element| Pseudo::of_tag(&element.tag))
+                .is_some_and(|pseudo| !pseudo.is_leading())
+    }
+
+    pub fn trailing(&self, id: NodeId) -> Option<NodeId> {
+        std::iter::successors(self.get(id)?.last_child, |&child| self.node(child).prev)
+            .take_while(|&child| self.is_trailing(child))
+            .last()
     }
 
     pub fn is_first_letter(&self, id: NodeId) -> bool {
@@ -723,14 +812,14 @@ impl Tree {
             None => self.node_mut(parent).dom.last = Some(child),
         }
         if let Some(target) = self.flat_target(parent) {
-            let anchor = anchor.or_else(|| self.pseudo(target, Pseudo::After));
+            let anchor = anchor.or_else(|| self.trailing(target));
             self.link_flat(target, child, anchor);
         }
     }
 
     pub fn insert_flat(&mut self, parent: NodeId, child: NodeId, anchor: Option<NodeId>) {
         let anchor = match anchor {
-            None if !is_pseudo(child) => self.pseudo(parent, Pseudo::After),
+            None if !is_pseudo(child) => self.trailing(parent),
             anchor => anchor,
         };
         self.link_flat(parent, child, anchor);
@@ -892,10 +981,7 @@ impl Tree {
             if !is_pseudo(child) {
                 continue;
             }
-            let is_after = self
-                .element(child)
-                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(Pseudo::After));
-            if is_after {
+            if self.is_trailing(child) {
                 after.push(child);
             } else {
                 before.push(child);

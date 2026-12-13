@@ -266,13 +266,17 @@ enum Term {
     Num(f32),
     Len(Len),
     Pow(Len, i32),
+    Angle(f32),
 }
+
+const ANGLE: i32 = i32::MIN;
 
 fn dims(term: Term) -> (Len, i32) {
     match term {
         Term::Num(value) => (Len::px(value), 0),
         Term::Len(len) => (len, 1),
         Term::Pow(len, power) => (len, power),
+        Term::Angle(degrees) => (Len::px(degrees), ANGLE),
     }
 }
 
@@ -281,12 +285,28 @@ fn pure(term: Term) -> Option<(f32, i32)> {
     len.is_absolute().then_some((len.px, power))
 }
 
+fn radians(term: Term) -> Result<f32, Fail> {
+    match term {
+        Term::Num(value) => Ok(value),
+        Term::Angle(degrees) => Ok(degrees.to_radians()),
+        Term::Len(_) | Term::Pow(..) => Err(fail()),
+    }
+}
+
+fn plain(term: Term) -> Result<f32, Fail> {
+    match term {
+        Term::Num(value) => Ok(value),
+        _ => Err(fail()),
+    }
+}
+
 fn from_power(value: f32, power: i32) -> Term {
     from_dims(Len::px(value), power).unwrap_or(Term::Num(value))
 }
 
 fn from_dims(len: Len, power: i32) -> Option<Term> {
     match power {
+        ANGLE => len.is_absolute().then_some(Term::Angle(len.px)),
         0 => len.is_absolute().then_some(Term::Num(len.px)),
         1 => Some(Term::Len(len)),
         _ => Some(Term::Pow(len, power)),
@@ -384,6 +404,7 @@ fn term(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
         })),
         Token::Dimension { value, unit, .. } => unit_to_px(value, &unit, units)
             .map(|px| Term::Len(Len::px(px)))
+            .or_else(|| degrees(value, &unit).map(Term::Angle))
             .ok_or_else(fail),
         Token::ParenthesisBlock => input.parse_nested_block(|inner| sum(inner, units)),
         Token::Function(name) => {
@@ -410,6 +431,13 @@ fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail>
                 return Ok(from_power(value.0.min(high.0).max(low.0), value.1));
             }
             let lens = lengths(&terms)?;
+            if lens.iter().all(|len| len.expr == 0 && len.px == 0.0) {
+                return Ok(Term::Len(Len {
+                    px: 0.0,
+                    pct: lens[1].pct.min(lens[2].pct).max(lens[0].pct),
+                    expr: 0,
+                }));
+            }
             Ok(Term::Len(
                 Calc::Clamp(Box::new([
                     Calc::of(lens[0]),
@@ -461,15 +489,78 @@ fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail>
         }
         "abs" => match sum(input, units)? {
             Term::Num(value) => Ok(Term::Num(value.abs())),
+            Term::Angle(degrees) => Ok(Term::Angle(degrees.abs())),
             Term::Len(len) if len.pct == 0.0 => Ok(Term::Len(Len::px(len.px.abs()))),
             Term::Len(_) | Term::Pow(..) => Err(fail()),
         },
         "sign" => match sum(input, units)? {
-            Term::Num(value) => Ok(Term::Num(sign(value))),
+            Term::Num(value) | Term::Angle(value) => Ok(Term::Num(sign(value))),
             Term::Len(len) if len.pct == 0.0 => Ok(Term::Num(sign(len.px))),
             Term::Len(_) | Term::Pow(..) => Err(fail()),
         },
+        "sin" => Ok(Term::Num(radians(sum(input, units)?)?.sin())),
+        "cos" => Ok(Term::Num(radians(sum(input, units)?)?.cos())),
+        "tan" => Ok(Term::Num(tangent(radians(sum(input, units)?)?))),
+        "asin" => Ok(Term::Angle(plain(sum(input, units)?)?.asin().to_degrees())),
+        "acos" => Ok(Term::Angle(plain(sum(input, units)?)?.acos().to_degrees())),
+        "atan" => Ok(Term::Angle(plain(sum(input, units)?)?.atan().to_degrees())),
+        "atan2" => {
+            let terms = input.parse_comma_separated(|arg| sum(arg, units))?;
+            let [y, x] = terms.as_slice() else {
+                return Err(fail());
+            };
+            let (Some((y, a)), Some((x, b))) = (pure(*y), pure(*x)) else {
+                return Err(fail());
+            };
+            if a != b {
+                return Err(fail());
+            }
+            Ok(Term::Angle(y.atan2(x).to_degrees()))
+        }
+        "pow" => {
+            let terms = input.parse_comma_separated(|arg| sum(arg, units))?;
+            let [base, exponent] = terms.as_slice() else {
+                return Err(fail());
+            };
+            Ok(Term::Num(plain(*base)?.powf(plain(*exponent)?)))
+        }
+        "sqrt" => Ok(Term::Num(plain(sum(input, units)?)?.sqrt())),
+        "exp" => Ok(Term::Num(plain(sum(input, units)?)?.exp())),
+        "log" => {
+            let terms = input.parse_comma_separated(|arg| sum(arg, units))?;
+            let value = plain(*terms.first().ok_or_else(fail)?)?;
+            match terms.as_slice() {
+                [_] => Ok(Term::Num(value.ln())),
+                [_, base] => Ok(Term::Num(value.ln() / plain(*base)?.ln())),
+                _ => Err(fail()),
+            }
+        }
+        "hypot" => {
+            let terms = input.parse_comma_separated(|arg| sum(arg, units))?;
+            let mut power = None;
+            let mut total = 0.0f32;
+            for term in terms {
+                let (value, own) = pure(term).ok_or_else(fail)?;
+                if power.is_some_and(|power| power != own) {
+                    return Err(fail());
+                }
+                power = Some(own);
+                total += value * value;
+            }
+            from_dims(Len::px(total.sqrt()), power.ok_or_else(fail)?).ok_or_else(fail)
+        }
         _ => Err(fail()),
+    }
+}
+
+fn tangent(radians: f32) -> f32 {
+    let degrees = radians.to_degrees().rem_euclid(360.0);
+    if (degrees - 90.0).abs() < 1e-4 {
+        f32::INFINITY
+    } else if (degrees - 270.0).abs() < 1e-4 {
+        f32::NEG_INFINITY
+    } else {
+        radians.tan()
     }
 }
 
@@ -489,6 +580,9 @@ fn stepped(
                 .map(|px| Term::Len(Len::px(px)))
                 .ok_or_else(fail)
         }
+        (Term::Angle(a), Term::Angle(b)) if b != 0.0 => {
+            step(a, b).map(Term::Angle).ok_or_else(fail)
+        }
         _ => Err(fail()),
     }
 }
@@ -496,6 +590,7 @@ fn stepped(
 fn scale(term: Term, factor: f32) -> Term {
     match term {
         Term::Num(value) => Term::Num(value * factor),
+        Term::Angle(value) => Term::Angle(value * factor),
         Term::Pow(len, power) => Term::Pow(len.mix(factor, Len::ZERO, 0.0), power),
         Term::Len(len) => Term::Len(len.mix(factor, Len::ZERO, 0.0)),
     }
@@ -536,6 +631,8 @@ fn product(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
             (_, Term::Num(b), true) => scale(left, 1.0 / b),
             (_, Term::Num(b), false) => scale(left, b),
             (Term::Num(a), _, false) => scale(right, a),
+            (Term::Angle(a), Term::Angle(b), true) if b != 0.0 => Term::Num(a / b),
+            (Term::Angle(_), _, _) | (_, Term::Angle(_), _) => return Err(fail()),
             _ => {
                 let (a, a_power) = dims(left);
                 let (b, b_power) = dims(right);
@@ -572,6 +669,7 @@ fn sum(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
         let right = product(input, units)?;
         left = match (left, right) {
             (Term::Num(a), Term::Num(b)) => Term::Num(a + sign * b),
+            (Term::Angle(a), Term::Angle(b)) => Term::Angle(a + sign * b),
             (Term::Pow(a, x), Term::Pow(b, y)) if x == y => Term::Pow(a.mix(1.0, b, sign), x),
             (Term::Len(a), Term::Len(b)) => Term::Len(a.mix(1.0, b, sign)),
             (Term::Len(a), Term::Num(b)) | (Term::Num(b), Term::Len(a)) if b == 0.0 => Term::Len(a),
@@ -606,7 +704,7 @@ pub fn length(value: &str, units: &Units) -> Option<Len> {
     whole(value, |input| match term(input, units)? {
         Term::Len(len) => Ok(finite(len)),
         Term::Num(0.0) => Ok(Len::ZERO),
-        Term::Num(_) | Term::Pow(..) => Err(fail()),
+        Term::Num(_) | Term::Pow(..) | Term::Angle(_) => Err(fail()),
     })
 }
 
@@ -620,42 +718,21 @@ pub fn degrees(value: f32, unit: &str) -> Option<f32> {
     })
 }
 
-fn rewrite_angles(input: &mut Parser, out: &mut String) -> Result<(), Fail> {
-    while let Ok(token) = input.next_including_whitespace() {
-        match token.clone() {
-            Token::Dimension { value, unit, .. } => {
-                let degrees = degrees(value, &unit).ok_or_else(fail)?;
-                out.push_str(&format!("{degrees}px"));
-            }
-            Token::Percentage { .. } => return Err(fail()),
-            Token::Function(name) => {
-                out.push_str(&name);
-                out.push('(');
-                input.parse_nested_block(|inner| rewrite_angles(inner, out))?;
-                out.push(')');
-            }
-            Token::ParenthesisBlock => {
-                out.push('(');
-                input.parse_nested_block(|inner| rewrite_angles(inner, out))?;
-                out.push(')');
-            }
-            other => out.push_str(&other.to_css_string()),
-        }
-    }
-    Ok(())
-}
-
 pub fn angle_math(value: &str) -> Option<f32> {
-    let mut text = String::with_capacity(value.len());
-    whole(value, |input| rewrite_angles(input, &mut text))?;
-    let len = length(&text, &crate::style::NO_UNITS)?;
-    (text.contains('(') && len.pct == 0.0 && len.expr == 0).then_some(len.px)
+    if !value.contains('(') {
+        return None;
+    }
+    whole(value, |input| match term(input, &crate::style::NO_UNITS)? {
+        Term::Angle(degrees) => Ok(degrees),
+        Term::Num(0.0) => Ok(0.0),
+        _ => Err(fail()),
+    })
 }
 
 pub fn number(value: &str, units: &Units) -> Option<f32> {
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(number),
-        Term::Len(_) | Term::Pow(..) => Err(fail()),
+        Term::Len(_) | Term::Pow(..) | Term::Angle(_) => Err(fail()),
     })
 }
 
@@ -671,7 +748,7 @@ pub fn number_or_length(value: &str, units: &Units) -> Option<Result<f32, Len>> 
     whole(value, |input| match term(input, units)? {
         Term::Num(number) => Ok(Ok(number)),
         Term::Len(len) => Ok(Err(len)),
-        Term::Pow(..) => Err(fail()),
+        Term::Pow(..) | Term::Angle(_) => Err(fail()),
     })
 }
 
@@ -1065,12 +1142,22 @@ fn convert(color: Color) -> ColorValue {
 }
 
 fn mix_part(input: &mut Parser) -> Result<(Color, Option<f32>), Fail> {
-    let mut percentage = input.try_parse(Parser::expect_percentage).ok();
+    let mut percentage = input.try_parse(mix_percentage).ok();
     let color = Color::parse(input).map_err(|_| fail())?;
     if percentage.is_none() {
-        percentage = input.try_parse(Parser::expect_percentage).ok();
+        percentage = input.try_parse(mix_percentage).ok();
     }
     Ok((color, percentage))
+}
+
+fn mix_percentage(input: &mut Parser) -> Result<f32, Fail> {
+    if let Ok(fraction) = input.try_parse(Parser::expect_percentage) {
+        return Ok(fraction);
+    }
+    match term(input, &crate::style::NO_UNITS)? {
+        Term::Len(len) if len.px == 0.0 && len.expr == 0 => Ok(len.pct / 100.0),
+        _ => Err(fail()),
+    }
 }
 
 fn color_mix(input: &mut Parser, current: Rgba) -> Result<Rgba, Fail> {

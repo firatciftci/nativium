@@ -501,7 +501,7 @@ impl Core {
         let mut roots3: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut flow_roots: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut flow_reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
-        let mut lifting: Vec<bool> = Vec::with_capacity(length);
+        let mut lifting: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut inlines: Vec<Vec<(usize, f32)>> = vec![Vec::new(); length];
         let mut matrices: Vec<Option<Matrix>> = Vec::with_capacity(length);
         let mut projections: Vec<Option<Projective>> = Vec::with_capacity(length);
@@ -666,7 +666,7 @@ impl Core {
                 (paint_parent, offset, reference, step) =
                     (Some(parent), frame, Some(parent), frame);
             }
-            let clip = clip.filter(|_| !member);
+            let mut clip = clip.filter(|_| !member);
             let depth = match matrix {
                 Some(matrix) if layer.layered => {
                     depth_of(&matrix, [node.frame.width, node.frame.height])
@@ -693,8 +693,12 @@ impl Core {
                 }
                 _ => frame,
             };
-            let mut lifts = parent.is_some_and(|parent| {
-                lifting[local(parent)] && flow_roots[local(parent)].or(Some(parent)) == flow_root
+            let mut lifts = parent.and_then(|parent| {
+                let above = layers[local(parent)];
+                let target = lifting[local(parent)]?;
+                (flow_roots[local(parent)].or(Some(parent)) == flow_root
+                    || above.clips && !above.layered && !above.stacking)
+                    .then_some(target)
             });
             if let Some(root) = flow_root.filter(|_| !layer.layered && !member && parent.is_some())
             {
@@ -702,12 +706,28 @@ impl Core {
                 let bottom = top + node.frame.height;
                 let rect = [flow_reach[0], top, flow_reach[0] + node.frame.width, bottom];
                 match self.flow_kind(node) {
-                    Flow::Inline if lifts => {
+                    Flow::Inline if lifts == Some(root) => {
                         layer.lifted = true;
                         paint_parent = Some(root);
                         offset = flow_reach;
                         reference = Some(root);
                         step = flow_reach;
+                    }
+                    Flow::Inline if let Some((target, clipper)) = lifts.zip(chain) => {
+                        let relative = |to: usize| {
+                            if Some(to) == stacking {
+                                reach
+                            } else {
+                                let base = reaches[local(to)];
+                                [reach[0] - base[0], reach[1] - base[1]]
+                            }
+                        };
+                        layer.lifted = true;
+                        paint_parent = Some(target);
+                        offset = relative(target);
+                        clip = Some(clipper);
+                        reference = Some(clipper);
+                        step = relative(clipper);
                     }
                     Flow::Inline => {
                         let list = &mut inlines[local(root)];
@@ -734,7 +754,9 @@ impl Core {
                                 lifted.push(earlier);
                             }
                         }
-                        lifts |= !lifted.is_empty();
+                        if !lifted.is_empty() {
+                            lifts = Some(root);
+                        }
                         for earlier in lifted {
                             let at = local(earlier);
                             if layers[at].order != 0 || layers[at].lifted {
@@ -1096,7 +1118,7 @@ impl Core {
                     counter += 1;
                     counter
                 } else {
-                    tree.parent(index)
+                    tree.host_parents[index - range.start]
                         .map_or(counter, |parent| layer_of[parent - range.start])
                 };
                 let node = &self.render[index];

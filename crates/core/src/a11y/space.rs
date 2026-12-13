@@ -136,6 +136,17 @@ fn previous_in_flow(core: &Core, id: NodeId) -> Option<NodeId> {
     let mut previous = None;
     let mut current = tree.node(id).prev;
     while let Some(sibling) = current {
+        if let Some(&group) = core
+            .layout
+            .scroll
+            .after
+            .get(&sibling)
+            .and_then(|after| after.last())
+            && has_layout(core, group)
+        {
+            previous = Some(group);
+            break;
+        }
         match &tree.node(sibling).kind {
             Kind::Element(_) if has_layout(core, sibling) && !out_of_flow(core, sibling) => {
                 previous = Some(sibling);
@@ -167,7 +178,14 @@ fn absolute_previous(core: &Core, id: NodeId) -> Option<NodeId> {
     loop {
         let node = tree.node(current);
         if let Some(prev) = node.prev {
-            return Some(prev);
+            return Some(
+                core.layout
+                    .scroll
+                    .after
+                    .get(&prev)
+                    .and_then(|after| after.last().copied())
+                    .unwrap_or(prev),
+            );
         }
         current = node.parent?;
     }
@@ -407,14 +425,30 @@ fn transparent(core: &Core, id: NodeId) -> bool {
             .is_some_and(|style| style.display == Display::Contents)
 }
 
+fn sibling(core: &Core, id: NodeId, forward: bool) -> Option<NodeId> {
+    let tree = core.tree();
+    if core.layout.scroll.is_empty() {
+        let node = tree.node(id);
+        return if forward { node.next } else { node.prev };
+    }
+    let parent = core.layout.layout_parent(tree, id)?;
+    let siblings = core.layout.ordered_children(tree, parent);
+    let at = siblings.iter().position(|&sibling| sibling == id)?;
+    if forward {
+        siblings.get(at + 1).copied()
+    } else {
+        at.checked_sub(1)
+            .and_then(|before| siblings.get(before).copied())
+    }
+}
+
 fn step(core: &Core, mut id: NodeId, forward: bool) -> Option<NodeId> {
     let tree = core.tree();
     loop {
-        let node = tree.node(id);
-        if let Some(sibling) = if forward { node.next } else { node.prev } {
+        if let Some(sibling) = sibling(core, id, forward) {
             return Some(sibling);
         }
-        let parent = node.parent?;
+        let parent = core.layout.layout_parent(tree, id)?;
         if !transparent(core, parent) {
             return None;
         }
