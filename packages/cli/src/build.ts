@@ -104,7 +104,7 @@ export function hermesc(): string {
 const WORKERS = "__nativium/workers.json";
 
 function compileFile(source: string, flags: Array<string>): void {
-  const output = source.replace(/\.js$/, ".hbc");
+  const output = source.replace(/\.m?js$/, ".hbc");
   run(
     hermesc(),
     [
@@ -123,8 +123,12 @@ function compileFile(source: string, flags: Array<string>): void {
   );
   if (!existsSync(`${source}.map`)) return;
   const jsMap = readFileSync(`${source}.map`, "utf8");
-  const composed = remapping(readFileSync(`${output}.map`, "utf8"), (file) =>
-    path.basename(file) === path.basename(source) ? jsMap : null,
+  const composed = remapping(
+    readFileSync(`${output}.map`, "utf8"),
+    (file, { depth }) =>
+      depth === 1 && path.basename(file) === path.basename(source)
+        ? jsMap
+        : null,
   );
   writeFileSync(`${output}.map`, composed.toString());
 }

@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: workers whose URL a library computes at runtime
+
+- maplibre-gl 6 picks its worker file at runtime: it reads `import.meta.url`, chooses `maplibre-gl-worker.mjs` or `maplibre-gl-worker-dev.mjs`, and builds the URL with ``new URL(`./${name}`, moduleURL)``. Vite only rewrites a literal `new URL('...', import.meta.url)`, so no bundler ships that worker. maplibre's migration guide tells every bundler user to call `setWorkerUrl()`. A production build used to ship no worker file, which made the map fail with "Worker failed to load".
+- The `nativium:computed-urls` build plugin (`packages/vite/src/workers.ts`) handles a module in `node_modules` that uses `import.meta.url` anywhere other than a literal `new URL()`. It finds the string literals in that module that name files beside it, ships those files, and points `import.meta.url` at the module's mirrored location, so that the library's own URL math finds them.
+  - On the web, the files and their relative imports are copied as they are to `assets/deps/<name>@<version>/<path in package>`.
+  - In a native build, each script file is bundled as a worker to `__nativium/deps/<name>@<version>/...` and compiled to bytecode, like any other worker. Both hosts map a `.mjs` worker URL to its `.hbc` file, the same way they do for `.js`.
+- Since every literal file name beside the module ships, maplibre also ships `maplibre-gl-worker-dev.mjs`.
+- Composing a worker's source map with Hermes's map now loads the JS map only for the top-level source. A worker whose map names a source with the same file name (as a shipped library file does) used to recurse until Node ran out of memory.
+- Proof: a CLI test builds a fixture with a maplibre-shaped library, checks the web build in Chromium and the native release in the headless host (the worker answers 42), and confirms that the worker compiles to `.hbc`. The release build answers 42 on sn-shared and sn-android.
+- Prior art checked: maplibre-gl 6.22.0's `defaultWorkerUrl()`, its v5-to-v6 migration guide and Installation page (the `?worker&url` recipe for Vite, copy steps for esbuild and Rollup), and Vite's handling of `new URL(..., import.meta.url)`.
+
 ### 2026-12-13: import.meta in the native build
 
 - The native build is an IIFE, and Rolldown replaces any `import.meta` left in an IIFE with `{}` and logs `EMPTY_IMPORT_META`. Vite's preload helper reads `import.meta.url` and `import.meta.resolve`, and so do plugin-rsc and Nuxt's generated modules, so those reads got `undefined` in release builds.

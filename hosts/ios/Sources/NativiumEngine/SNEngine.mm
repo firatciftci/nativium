@@ -132,7 +132,7 @@ NSString *_Nullable bundledFile(NSURL *url, NSURL *_Nullable base, NSString *fil
   NSString *root = files.stringByStandardizingPath;
   NSString *file = [root stringByAppendingPathComponent:url.path].stringByStandardizingPath;
   if (![file hasPrefix:[root stringByAppendingString:@"/"]]) return nil;
-  NSString *bytecode = [file.pathExtension isEqual:@"js"] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
+  NSString *bytecode = [@[ @"js", @"mjs" ] containsObject:file.pathExtension] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
   for (NSString *candidate in bytecode == nil ? @[ file ] : @[ bytecode, file ]) {
     BOOL isDirectory = NO;
     if ([NSFileManager.defaultManager fileExistsAtPath:candidate isDirectory:&isDirectory] && !isDirectory) return candidate;
