@@ -2,18 +2,22 @@
 title: "@nativium/ui"
 ---
 
-The native versions of these Bits UI components. You import them from `bits-ui` as usual (the drawer comes from `vaul-svelte`), and the Svelte integration resolves them to these on a device. See [Bits UI](bits-ui).
+The custom elements of `@nativium/ui` are the platform's own controls on iOS and Android, which each wrap the closest HTML primitive on the web. See [Native components](native-components).
 
 <!-- generated: ui-components -->
 
-- `AlertDialog`
-- `ContextMenu`
-- `Dialog`
-- `Drawer`
-- `DropdownMenu`
-- `LinkPreview`
-- `Popover`
-- `Select`
-- `Tooltip`
+- `<nv-alert-dialog>`
+- `<nv-combobox>`
+- `<nv-dialog>`
+- `<nv-link-preview>`
+- `<nv-menu>`
+- `<nv-menuitem>`
+- `<nv-menuitemcheckbox>`
+- `<nv-menuitemradio>`
+- `<nv-popover>`
+- `<nv-select>`
+- `<nv-sheet>`
+- `<nv-submenu>`
+- `<nv-tooltip>`
 
 <!-- end generated -->
