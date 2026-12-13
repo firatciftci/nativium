@@ -574,7 +574,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
   if (linked.ios.pushService === true)
     write(
       path.join(service, "NotificationService.swift"),
-      "import NativiumServiceExtension\n\nfinal class NotificationService: NativiumNotificationService {}\n",
+      "import NativiumServiceExtension\n\nfinal class NotificationService: NativiumNotificationService, @unchecked Sendable {}\n",
     );
   const spec = iosProject(shell, ios, project, {
     modules,

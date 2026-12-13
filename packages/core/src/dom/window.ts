@@ -1101,10 +1101,9 @@ export function installWindow(): void {
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
+  startVisible();
   host.visibility = (isHidden) => {
-    sensorsVisibility(isHidden);
-    gamepadVisibility(isHidden);
-    geolocationVisibility(isHidden);
+    familiesVisibility(isHidden);
     if (isHidden) {
       releaseWakeLocks();
       persistPageState();
@@ -1120,6 +1119,18 @@ export function installWindow(): void {
       }),
     );
   };
+}
+
+function startVisible(): void {
+  if (document.visibilityState === "visible") return;
+  familiesVisibility(false);
+  slots(document).visibilityState = "visible";
+}
+
+function familiesVisibility(isHidden: boolean): void {
+  sensorsVisibility(isHidden);
+  gamepadVisibility(isHidden);
+  geolocationVisibility(isHidden);
 }
 
 function print(): void {

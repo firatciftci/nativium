@@ -12,7 +12,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - FCM: HTTP v1 `messages:send` for the project in the endpoint, targeting the Firebase installation ID with `fid` (the target that `register()` and `onRegistered` produce), sent as a data message with `android.priority`, `ttl`, and `collapse_key`. The OAuth token, which comes from the service account's JWT grant, is cached until a minute before it expires.
 - The package uses only `node:crypto`, `node:http2`, and `fetch`. Prior art checked: `web-push` 4.0.0 (November 2026) sends only to `https:` endpoints and has an MPL-2.0 license, which isn't permissive. `node-apn` and its forks are unmaintained. `firebase-admin` (Apache-2.0) pulls in Google Cloud dependencies for one HTTP call.
 - Not done yet: neither real service has received a push from it, because that needs the owner's APNs key and Firebase project.
-- Proof: `packages/push/test/push.test.ts` runs local mock servers: an HTTP/1 Web Push endpoint, an HTTP/2 APNs server, and an FCM token and send endpoint. It checks each request's path, headers, and signed token (verified with the public key), decrypts each payload, and checks `WebPushError` for an APNs 410 and the option errors. `push-server.test.ts` subscribes in a headless app and sends with `sendNotification()` to a mock APNs server, which hands the body to the app. The worker gets "sent from a server" in its `push` event.
+- Proof: `packages/push/test/push.test.ts` runs local mock servers: an HTTP/1 Web Push endpoint, an HTTP/2 APNs server, and an FCM token and send endpoint. It checks each request's path, headers, and signed token (verified with the public key), decrypts each payload, and checks `WebPushError` for an APNs 410 and the option errors. A test in `push-chromium.test.ts` subscribes in a headless app and sends with `sendNotification()` to a mock APNs server, which hands the body to the app. The worker gets "sent from a server" in its `push` event.
 
 ### 2026-12-13: push in a notification service extension, and Chrome's fallback notification
 
@@ -2417,8 +2417,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Prior art checked: Expo Go and the Expo dev client (a prebuilt app that loads bundles from a dev server), Vite's Environment API and module runner, and Exact's driver operations and seekable clock.
 
 ## Deferred bugs
-
-- In the headless host, once an app in a test file has shown Chrome's generic push notification while hidden, a push delivered to a later app in the same file never finishes, so `push-server.test.ts` runs in its own file.
 
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
