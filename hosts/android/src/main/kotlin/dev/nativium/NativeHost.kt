@@ -278,6 +278,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     timers.remove(id)?.let(handler::removeCallbacks)
   }
 
+  fun printPaper(): FloatArray = dev.nativium.printPaper()
+
+  fun printPages(geometry: FloatArray, repeats: IntArray) = view.printPages(geometry, repeats)
+
   fun screenshot() = view.screenshot { png -> if (handle != 0L) nativeShot(handle, png) }
 
   fun tap(x: Float, y: Float, surface: Int) = view.tap(x, y, surface)

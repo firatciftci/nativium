@@ -730,6 +730,16 @@ SnStr sn_codec_error(const SnCodec *codec);
 
 void sn_codec_free(SnCodec *codec);
 
+void sn_core_begin_print(SnCore *core, float width, float height, const float *margins);
+
+SnChanges sn_core_print_changes(SnCore *core);
+
+SnFloats sn_core_page_geometry(SnCore *core);
+
+SnIds sn_core_page_repeats(SnCore *core);
+
+void sn_core_end_print(SnCore *core);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
