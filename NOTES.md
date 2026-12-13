@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: release bundles compile without inlining
+
+- At `-O`, hermesc inlined small functions into their callers, so their frames went missing from `error.stack` in release builds. V8 deoptimizes to keep stacks exact. Release bundles now pass `-fno-inline` to hermesc (`compileFile` in `packages/cli/src/build.ts`) so that every frame shows up as it does at `-O0`.
+- The cost is small. Without inlining, `main.hbc` is 7% smaller (the counter goes from 2,980,412 to 2,768,568 bytes, and the feed from 3,014,832 to 2,801,056). The median first frame over 10 launches on sn-intl moved by under 1 ms for the counter (283.5 and 284 ms) and by about 7 ms for the feed (283.5 and 290.5 ms). On sn-android-2, launch times from `am start -W` vary by more than any difference between the two builds. Once launches settle, both builds take 141 to 217 ms.
+- A test in `vm.test.ts` compiles a bundle with `compile()` and checks on the Hermes VM that a small function keeps both frames when another function calls it.
+
 ### 2026-12-13: import.meta in the native build
 
 - The native build is an IIFE, and Rolldown replaces any `import.meta` left in an IIFE with `{}` and logs `EMPTY_IMPORT_META`. Vite's preload helper reads `import.meta.url` and `import.meta.resolve`, and so do plugin-rsc and Nuxt's generated modules, so those reads got `undefined` in release builds.
@@ -2205,7 +2211,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
 - Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
-- Hermes inlines small functions at `-O`, which leaves their frames missing from stacks.
 
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
