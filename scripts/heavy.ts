@@ -37,6 +37,7 @@ if (
 const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const MINIMUM_LEVEL = 40;
+const STALE_MINUTES = 30;
 const cache = path.join(os.homedir(), ".cache", "nativium");
 const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
@@ -109,13 +110,17 @@ function liveHolders(): Array<Holder> {
   return found;
 }
 
+function where(pid: number): string {
+  const cwd = /^n(.+)$/m.exec(
+    output("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]),
+  )?.[1];
+  return cwd == null ? "" : ` in ${cwd}`;
+}
+
 function foreignError(foreign: Array<Holder>): Error {
   const lines = foreign.map(({ pid, protocol }) => {
-    const cwd = /^n(.+)$/m.exec(
-      output("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"]),
-    )?.[1];
     const slots = protocol === 1 ? " (fixed slots)" : "";
-    return `  pid ${pid}${cwd == null ? "" : ` in ${cwd}`} uses protocol ${protocol}${slots}`;
+    return `  pid ${pid}${where(pid)} uses protocol ${protocol}${slots}`;
   });
   return new Error(
     [
@@ -159,9 +164,26 @@ function didAdmit(budget: number): boolean {
   }
 }
 
+function reportStale(reported: Set<number>): void {
+  for (const { pid, budget } of liveHolders()) {
+    const since = statSync(path.join(holders, String(pid)), {
+      throwIfNoEntry: false,
+    })?.mtimeMs;
+    const minutes =
+      since == null ? 0 : Math.floor((Date.now() - since) / 60_000);
+    if (minutes < STALE_MINUTES || reported.has(pid)) continue;
+    reported.add(pid);
+    const command = output("ps", ["-o", "command=", "-p", String(pid)]).trim();
+    console.warn(
+      `heavy: pid ${pid}${where(pid)} has held ${budget} MB for ${minutes} min: ${command}`,
+    );
+  }
+}
+
 async function acquire(budget: number): Promise<string> {
   mkdirSync(holders, { recursive: true });
   let isWaiting = false;
+  const reported = new Set<number>();
   while (!didAdmit(budget)) {
     if (!isWaiting) {
       console.warn(
@@ -169,6 +191,7 @@ async function acquire(budget: number): Promise<string> {
       );
       isWaiting = true;
     }
+    reportStale(reported);
     await delay(2000);
   }
   return path.join(holders, String(process.pid));
