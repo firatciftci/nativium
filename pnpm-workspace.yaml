@@ -22,7 +22,10 @@ packages:
 overrides:
   "@awesome.me/webawesome>@lit/react": "-"
 
+  fflate@<0.7.5: ^0.7.5
   katex: ^0.18.2
+  minimatch@>=7 <11.0.8: ^11.0.12
+  tar@<8.0.2: ^8.1.7
 patchedDependencies:
   "@acemir/cssom@0.10.1": patches/@acemir__cssom@0.10.1.patch
   "@formatjs/intl-datetimeformat@8.2.3": patches/@formatjs__intl-datetimeformat@8.2.3.patch

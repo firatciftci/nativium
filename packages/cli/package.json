@@ -38,11 +38,11 @@
     "playwright-core": "^1.65.2"
   },
   "peerDependencies": {
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "devDependencies": {
     "@nativium/svelte": "workspace:*",
-    "vite": "^8.4.1"
+    "vite": "^8.4.2"
   },
   "files": [
     "assets",

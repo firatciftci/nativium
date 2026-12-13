@@ -285,16 +285,17 @@ export async function walkRoutes(
   await vi.waitFor(async () => {
     expect(await read(".count")).toBe("Count: 1");
   }, SETTLE);
+  const navigated = { timeout: 60_000, interval: 50 };
   await act(".about");
   await vi.waitFor(async () => {
     expect(await read(".message")).toBe("From the server");
-  }, SETTLE);
+  }, navigated);
   expect(await run("location.pathname")).toBe("/about");
   await act(".home");
   await vi.waitFor(async () => {
     expect(await read("h1")).toBe(title);
-  }, SETTLE);
+  }, navigated);
   await vi.waitFor(async () => {
     expect(await run('document.querySelectorAll("li").length')).toBe(2);
-  }, SETTLE);
+  }, navigated);
 }

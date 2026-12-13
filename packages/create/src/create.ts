@@ -17,6 +17,7 @@ export const TEMPLATES = [
   "tanstack-start",
   "next",
   "nuxt",
+  "astro",
 ] as const;
 
 export const OPTIONS = {
@@ -168,6 +169,35 @@ const FRAMEWORKS: Record<Template, Framework> = {
     imports: {},
     plugins: [],
   },
+  astro: {
+    runtime: ["@astrojs/node", "@astrojs/react", "astro", "react", "react-dom"],
+    tools: [
+      "@astrojs/check",
+      "@nativium/astro",
+      "@types/react",
+      "@types/react-dom",
+    ],
+    check: "astro check",
+    imports: {},
+    plugins: [],
+  },
+};
+
+const OVERRIDES: Partial<Record<Template, Record<string, string>>> = {
+  next: { "fflate@<0.7.5": "^0.7.5" },
+  nuxt: { "minimatch@>=7 <11.0.8": "^11.0.12", "tar@<8.0.2": "^8.1.7" },
+};
+
+function workspace(template: Template): string {
+  const overrides = Object.entries(OVERRIDES[template] ?? {}).map(
+    ([from, to]) => `  ${JSON.stringify(from)}: ${to}\n`,
+  );
+  return `allowBuilds:\n  core-js: false\n${overrides.length > 0 ? `overrides:\n${overrides.join("")}` : ""}`;
+}
+
+const OWN_BUILD: Partial<Record<Template, string>> = {
+  nuxt: "nuxt build",
+  astro: "astro build",
 };
 
 function packageJson(
@@ -179,10 +209,10 @@ function packageJson(
     ...framework.runtime,
     ...(ui ? ["@nativium/ui", "bits-ui"] : []),
   ];
-  const isNuxt = template === "nuxt";
+  const build = OWN_BUILD[template];
   const tools = [
     "nativium",
-    ...(isNuxt ? [] : ["@nativium/vite", "vite"]),
+    ...(build == null ? ["@nativium/vite", "vite"] : []),
     "@types/node",
     "typescript",
     ...framework.tools,
@@ -198,7 +228,7 @@ function packageJson(
         dev: "nativium dev",
         "dev:ios": "nativium dev ios",
         "dev:android": "nativium dev android",
-        build: isNuxt ? "nuxt build" : "vite build",
+        build: build ?? "vite build",
         "build:ios": "nativium build ios",
         "build:android": "nativium build android",
         check: framework.check,
@@ -245,6 +275,7 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     "tanstack-start": withOrigin,
     next: withOrigin,
     nuxt: withOrigin,
+    astro: withOrigin,
   };
   const plugins = [
     ...(tailwind ? ["tailwindcss()"] : []),
@@ -274,6 +305,32 @@ function nuxtConfig(name: string, { tailwind }: Options): string {
     "    },\n",
     "  },\n",
     '  compatibilityDate: "2026-12-01",\n',
+    "});\n",
+  ].join("");
+}
+
+function astroConfig(name: string, { tailwind }: Options): string {
+  const { title, id } = identity(name);
+  return [
+    'import node from "@astrojs/node";\n',
+    'import react from "@astrojs/react";\n',
+    'import nativium from "@nativium/astro";\n',
+    ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";\n'] : []),
+    'import { defineConfig } from "astro/config";\n\n',
+    "export default defineConfig({\n",
+    '  output: "server",\n',
+    '  adapter: node({ mode: "standalone" }),\n',
+    "  integrations: [\n",
+    "    react(),\n",
+    "    nativium({\n",
+    "      app: {\n",
+    `        ${title},\n`,
+    `        ${id},\n`,
+    '        origin: "https://example.com",\n',
+    "      },\n",
+    "    }),\n",
+    "  ],\n",
+    ...(tailwind ? ["  vite: { plugins: [tailwindcss()] },\n"] : []),
     "});\n",
   ].join("");
 }
@@ -323,12 +380,14 @@ function sharedFiles(name: string, options: Options): Record<string, File> {
   const hasAppFolder = ["react-router", "next", "nuxt"].includes(template);
   return {
     ".gitignore":
-      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nuxt/\n.output/\n.nativium/\n",
+      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nuxt/\n.output/\n.astro/\n.nativium/\n",
     "package.json": packageJson(name, options),
-    "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
+    "pnpm-workspace.yaml": workspace(template),
     ...(template === "nuxt"
       ? { "nuxt.config.ts": nuxtConfig(name, options) }
-      : { "vite.config.ts": viteConfig(name, options) }),
+      : template === "astro"
+        ? { "astro.config.mjs": astroConfig(name, options) }
+        : { "vite.config.ts": viteConfig(name, options) }),
     ...(tailwind && {
       [hasAppFolder ? "app/app.css" : "src/app.css"]: { from: "app.css" },
     }),
@@ -370,6 +429,22 @@ function files(name: string, options: Options): Record<string, File> {
       "app/app.vue": { from: "nuxt/app.vue" },
       "app/pages/index.vue": { from: "nuxt/index.vue" },
       "server/api/greeting.ts": { from: "nuxt/greeting.ts" },
+    };
+  if (template === "astro")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        extends: "astro/tsconfigs/strict",
+        compilerOptions: { jsx: "react-jsx", jsxImportSource: "react" },
+        include: [".astro/types.d.ts", "src"],
+      }),
+      "src/pages/index.astro": tailwind
+        ? read("astro/index.astro").replace(
+            "---\n",
+            '---\nimport "../app.css";\n',
+          )
+        : { from: "astro/index.astro" },
+      "src/components/counter.tsx": { from: "astro/counter.tsx" },
     };
   if (template === "sveltekit")
     return {
