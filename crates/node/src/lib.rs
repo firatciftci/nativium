@@ -1,3 +1,6 @@
+#[cfg(feature = "wasm")]
+mod wasm;
+
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
@@ -186,6 +189,18 @@ fn css(paint: &nativium_core::vector::Paint) -> String {
 }
 
 #[napi(object)]
+pub struct PageMargin {
+    pub page: u32,
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub baseline: f64,
+    pub size: f64,
+}
+
+#[napi(object)]
 pub struct Painted {
     pub pixels: Buffer,
     pub glyph_edges: Buffer,
@@ -251,11 +266,21 @@ impl Core {
     }
 
     #[napi]
-    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>) {
-        self.inner.begin_print(nativium_core::page::Paper {
-            size: [width as f32, height as f32],
-            margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
-        });
+    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>, scope: Option<u32>) {
+        self.inner.begin_print(
+            nativium_core::page::Paper {
+                size: [width as f32, height as f32],
+                margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
+            },
+            scope,
+        );
+    }
+
+    #[napi]
+    pub fn print_root(&self) -> Option<Vec<f64>> {
+        self.inner
+            .print_root()
+            .map(|(id, [x, y])| vec![f64::from(id), f64::from(x), f64::from(y)])
     }
 
     #[napi]
@@ -265,6 +290,24 @@ impl Core {
             .iter()
             .flatten()
             .map(|&value| f64::from(value))
+            .collect()
+    }
+
+    #[napi]
+    pub fn page_margins(&self) -> Vec<PageMargin> {
+        self.inner
+            .page_margins()
+            .into_iter()
+            .map(|margin| PageMargin {
+                page: margin.page as u32,
+                text: margin.text,
+                x: f64::from(margin.x),
+                y: f64::from(margin.y),
+                width: f64::from(margin.width),
+                height: f64::from(margin.height),
+                baseline: f64::from(margin.baseline),
+                size: f64::from(margin.style.font_size),
+            })
             .collect()
     }
 
@@ -951,7 +994,7 @@ pub mod buffers {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use napi::bindgen_prelude::Result;
-    use napi::{Env, Unknown};
+    use napi::{Env, JsValue, Unknown};
     use napi_derive::napi;
 
     use crate::v8;
@@ -976,6 +1019,21 @@ pub mod buffers {
                 v8::external_shared_array_buffer(data, length as usize, block),
             )
         }
+    }
+
+    #[napi]
+    pub fn set_detachable(buffer: Unknown<'_>, detachable: bool) -> bool {
+        unsafe { v8::set_detachable(buffer.raw(), detachable) }
+    }
+
+    #[napi]
+    pub fn is_detachable(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::is_detachable(buffer.raw()) }
+    }
+
+    #[napi]
+    pub fn detach_buffer(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::detach(buffer.raw()) }
     }
 
     #[napi]

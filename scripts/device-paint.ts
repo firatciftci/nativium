@@ -11,7 +11,13 @@ import { chromium } from "playwright-core";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
-type Shot = { png: Buffer; dpr: number; width: number; probes: Array<Rect> };
+type Shot = {
+  png: Buffer;
+  visible?: Buffer;
+  dpr: number;
+  width: number;
+  probes: Array<Rect>;
+};
 
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
@@ -100,6 +106,10 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .anch i { display: block; anchor-name: --probe; width: 16px; height: 10px; margin: 24px 0 0 20px; background: rgb(40 40 40); }
 .anch b { position: absolute; position-anchor: --probe; position-area: bottom; width: 12px; height: 12px; margin: 0; background: rgb(30 60 200); position-try-fallbacks: flip-block; }
 .anch s { position: absolute; position-anchor: --probe; left: anchor(right); top: anchor(top); width: 10px; height: 6px; background: rgb(30 200 60); }
+:root { view-transition-name: none; }
+.g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; }
+.vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
+.vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -130,6 +140,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe vmarks">${["", " lr", " lr outside"].map((kind) => `<ul class="marks vertical${kind}"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li></ul>`).join("")}</div>
 <div class="probe lines clone"><span>wrap words here</span></div>
 <div class="probe anch"><i></i><b></b><s></s></div>
+<div class="probe vt"><b id="sn-vt"></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -149,6 +160,14 @@ const SETUP = `(() => {
       find("sn-revert").backgroundColor = "";
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
+      const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
+      transition.ready.then(() => {
+        for (const animation of document.getAnimations()) {
+          if (!animation.effect?.pseudoElement?.startsWith("::view-transition")) continue;
+          animation.pause();
+          animation.currentTime = 125;
+        }
+      });
     }, 150);
   }));
 })()`;
@@ -291,6 +310,18 @@ async function capture(page: Page, width: number): Promise<Buffer> {
   return Buffer.from(data, "base64");
 }
 
+function overlay(full: Bitmap, visible: Bitmap, rows: number): void {
+  const [fx, fy] = origin(full);
+  const [vx, vy] = origin(visible);
+  const span = Math.min(full.width - fx, visible.width - vx);
+  for (let row = 0; row < rows; row++) {
+    if (fy + row >= full.height || vy + row >= visible.height) return;
+    const from = ((vy + row) * visible.width + vx) * 4;
+    const to = ((fy + row) * full.width + fx) * 4;
+    full.data.set(visible.data.subarray(from, from + span * 4), to);
+  }
+}
+
 async function chrome(): Promise<Shot> {
   shell(
     `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
@@ -324,7 +355,12 @@ async function chrome(): Promise<Shot> {
             const measured = JSON.parse(
               await tab.evaluate<string>(MEASURE),
             ) as Omit<Shot, "png">;
-            return { ...measured, png: await capture(tab, measured.width) };
+            const visible = screen();
+            return {
+              ...measured,
+              visible,
+              png: await capture(tab, measured.width),
+            };
           }
         } finally {
           await browser.close();
@@ -360,7 +396,12 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
       Shot,
       "png"
     >;
-    return { ...measured, png: await capture(page, width) };
+    const session = await page.context().newCDPSession(page);
+    const { data } = await session.send("Page.captureScreenshot", {
+      format: "png",
+    });
+    const visible = Buffer.from(data, "base64");
+    return { ...measured, visible, png: await capture(page, width) };
   } finally {
     await browser.close();
   }
@@ -483,12 +524,20 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   const a = await decode(page, expected.png);
+  if (expected.visible != null)
+    overlay(
+      a,
+      await decode(page, expected.visible),
+      Math.round(16 * expected.dpr),
+    );
   const b = await decode(page, actual.png);
   const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
   const reference = platform === "android" ? "Chrome" : "Chromium";
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  if (expected.visible != null)
+    writeFileSync(`${saved}-visible.png`, expected.visible);
   writeFileSync(
     `${saved}-rects.json`,
     JSON.stringify({ expected: expected.probes, actual: actual.probes }),

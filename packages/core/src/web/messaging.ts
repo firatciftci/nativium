@@ -293,6 +293,7 @@ setPortHooks({
 setSharedHooks({
   share: (buffer) => state.host?.shareBuffer?.(buffer) ?? null,
   take: (id) => state.host?.sharedBuffer?.(id) ?? null,
+  isDetachable: (buffer) => state.host?.isDetachable?.(buffer) ?? true,
 });
 
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();

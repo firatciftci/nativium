@@ -45,8 +45,8 @@ const watchers = new ElementSet();
 const elementWatchers = new WeakMap<SNElement, Watcher>();
 const requestResults = new WeakMap<SNElement, string | null>();
 const previous = new WeakMap<SNElement, SNElement | null>();
-const invokers = new WeakMap<SNElement, SNElement | null>();
 const returnValues = new WeakMap<SNElement, string>();
+const invokers = new WeakMap<SNElement, SNElement | null>();
 const POPOVER_COMMANDS = new Set([
   "toggle-popover",
   "show-popover",
@@ -407,8 +407,8 @@ function showPopover(
   if (state !== "manual")
     hideAutoPopoversUntil(popoverAncestor(element, invoker));
   if (popovers.has(element) || popoverOf(element) !== state) return;
-  popovers.add(element);
   invokers.set(element, invoker);
+  popovers.add(element);
   addToLayer(element);
   if (state !== "manual") addWatcher(element);
   previous.set(element, activeElement());

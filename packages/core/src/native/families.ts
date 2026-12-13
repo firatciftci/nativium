@@ -154,4 +154,12 @@ export const FAMILIES: Array<Family> = [
     native: {},
     units: { ios: "NativiumGPU", android: "gpu" },
   },
+  {
+    name: "wasm",
+    globals: ["WebAssembly"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumWasm", android: "wasm" },
+  },
 ];

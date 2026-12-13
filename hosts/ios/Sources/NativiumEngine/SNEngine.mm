@@ -249,7 +249,8 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
-  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"}};
+  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -800,12 +801,21 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
   });
-  method(host, "beginPrint", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
-    [engine->_delegate engineBeginPrint];
+  method(host, "snapshot", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    [engine->_delegate engineSnapshot:[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]];
+    return jsi::Value::undefined();
+  });
+  method(host, "beginPrint", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineBeginPrintScope:static_cast<uint32_t>(args[0].asNumber()) title:string(rt, args[1])];
     return jsi::Value::undefined();
   });
   method(host, "endPrint", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
     [engine->_delegate engineEndPrint];
+    return jsi::Value::undefined();
+  });
+  method(host, "loadLazyImages", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineLoadLazyImages];
     return jsi::Value::undefined();
   });
   method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
@@ -972,6 +982,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _workers->install(rt, host);
   nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
   nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm");
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

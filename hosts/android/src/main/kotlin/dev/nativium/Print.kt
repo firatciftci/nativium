@@ -1,6 +1,7 @@
 package dev.nativium
 
 import android.content.Context
+import android.graphics.Color
 import android.graphics.pdf.PdfDocument
 import android.os.Bundle
 import android.os.CancellationSignal
@@ -10,6 +11,7 @@ import android.print.PrintAttributes
 import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
+import android.text.TextPaint
 import android.view.View
 import android.view.ViewGroup
 import java.io.ByteArrayOutputStream
@@ -23,7 +25,17 @@ internal fun printPaper(): FloatArray =
   if (Locale.getDefault().country in LETTER_REGIONS) floatArrayOf(816f, 1056f)
   else floatArrayOf(210f / 25.4f * 96f, 297f / 25.4f * 96f)
 
-internal fun printPdf(content: View, density: Float, geometry: FloatArray, repeats: List<View>): ByteArray {
+internal class PrintMargin(val page: Int, val text: String, val x: Float, val baseline: Float, val paint: TextPaint)
+
+internal fun printPdf(
+  content: View,
+  density: Float,
+  geometry: FloatArray,
+  repeats: List<View>,
+  origin: Pair<Float, Float>,
+  margins: List<PrintMargin>,
+): ByteArray {
+  val (originX, originY) = origin
   val document = PdfDocument()
   val pages = geometry.toList().chunked(7).filter { it.size == 7 }
   val firstTop = pages.firstOrNull()?.get(0) ?: 0f
@@ -35,14 +47,19 @@ internal fun printPdf(content: View, density: Float, geometry: FloatArray, repea
     canvas.scale(POINTS / density, POINTS / density)
     canvas.clipRect(0f, 0f, width * density, height * density)
     canvas.save()
-    canvas.translate(0f, -top * density)
+    canvas.translate(originX * density, (originY - top) * density)
     content.draw(canvas)
     canvas.restore()
+    for (margin in margins) {
+      if (margin.page == index && Color.alpha(margin.paint.color) > 0) {
+        canvas.drawText(margin.text, margin.x * density, margin.baseline * density, margin.paint)
+      }
+    }
     if (top > firstTop) {
       for (view in repeats) {
         val (x, y) = offsetIn(view, content)
         canvas.save()
-        canvas.translate(x, y - firstTop * density)
+        canvas.translate(x + originX * density, y + (originY - firstTop) * density)
         view.draw(canvas)
         canvas.restore()
       }
