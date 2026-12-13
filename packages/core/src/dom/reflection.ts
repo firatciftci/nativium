@@ -3,11 +3,11 @@ import {
   computedOf,
   createText,
   document,
-  during,
   formOwner,
   handlerDescriptors,
   interfaces,
   nodeTree,
+  setScriptText,
   slots,
   SNDocument,
   SNElement,
@@ -953,12 +953,7 @@ const SPECIAL: Record<string, PropertyDescriptorMap> = {
       },
     ),
     text: accessor(childText, (element, value) => {
-      during(
-        "Failed to set the 'text' property on 'HTMLScriptElement': ",
-        () => {
-          replaceText(element, value);
-        },
-      );
+      setScriptText(element, "text", value, String(value));
     }),
     innerText: accessor(
       (element) =>

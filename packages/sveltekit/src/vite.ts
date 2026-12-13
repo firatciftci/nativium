@@ -1,7 +1,7 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Plugin } from "vite";
 import { svelteIntegration } from "@nativium/svelte/internal/vite";
-import { restrict, scoped } from "@nativium/vite/integration";
+import { previewOrigin, restrict, scoped } from "@nativium/vite/integration";
 import { cpSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -185,6 +185,7 @@ export function integration(): Array<Integration> {
       plugin: 'sveltekit() from "@sveltejs/kit/vite"',
       pairs: SETUP,
       plugins: [settings(kit), ...scoped([entryPlugin(kit)], "native")],
+      prerender: previewOrigin,
       pair(group) {
         for (const plugin of group)
           if (plugin.name === SETUP)

@@ -1,4 +1,11 @@
-import { documentMode, nativeHost, ownerOf } from "#renderer";
+import type { SNElement } from "#renderer";
+import {
+  appliedStyle,
+  documentMode,
+  nativeHost,
+  ownerOf,
+  writeStyleFromCSSOM,
+} from "#renderer";
 import { DOMException } from "#web/events";
 import { idl } from "#web/idl";
 import {
@@ -9,10 +16,7 @@ import {
 } from "./css-properties.ts";
 
 type Declaration = { name: string; value: string; isImportant: boolean };
-type Owner = {
-  getAttribute: (name: string) => string | null;
-  setAttribute: (name: string, value: string) => void;
-};
+type Owner = SNElement;
 
 const COMPUTED_PROPERTIES: ReadonlyArray<string> = `
   accent-color align-content align-items align-self alignment-baseline
@@ -512,9 +516,9 @@ function attributeSource(owner: Owner | null): Source | null {
   return owner == null
     ? null
     : {
-        read: () => owner.getAttribute("style") ?? "",
+        read: () => appliedStyle(owner),
         write: (text) => {
-          owner.setAttribute("style", text);
+          writeStyleFromCSSOM(owner, text);
         },
       };
 }

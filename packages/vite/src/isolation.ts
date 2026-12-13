@@ -20,7 +20,7 @@ function token(value: OutgoingHttpHeaders[string]): string | null {
   return String(only).split(";", 1)[0]?.trim() ?? null;
 }
 
-export function documentHeaders(
+export function responseHeaders(
   config: ResolvedConfig,
 ): Map<string, OutgoingHttpHeaders[string]> {
   const headers = new Map<string, OutgoingHttpHeaders[string]>();
@@ -28,6 +28,13 @@ export function documentHeaders(
     headers,
     config.command === "build" ? config.preview.headers : config.server.headers,
   );
+  return headers;
+}
+
+export function documentHeaders(
+  config: ResolvedConfig,
+): Map<string, OutgoingHttpHeaders[string]> {
+  const headers = responseHeaders(config);
   for (const plugin of config.plugins) {
     const api: unknown = plugin.api;
     if (typeof api !== "object" || api == null) continue;
@@ -47,4 +54,21 @@ export function isCrossOriginIsolated(
     token(headers.get("cross-origin-opener-policy")) === "same-origin" &&
     (embedder === "require-corp" || embedder === "credentialless")
   );
+}
+
+export function securityPolicies(
+  headers: Map<string, OutgoingHttpHeaders[string]>,
+): Array<{ text: string; disposition: "enforce" | "report" }> {
+  const policies: Array<{ text: string; disposition: "enforce" | "report" }> =
+    [];
+  for (const [name, disposition] of [
+    ["content-security-policy", "enforce"],
+    ["content-security-policy-report-only", "report"],
+  ] as const) {
+    const value = headers.get(name);
+    const values = Array.isArray(value) ? value : [value];
+    for (const text of values)
+      if (text != null) policies.push({ text: String(text), disposition });
+  }
+  return policies;
 }

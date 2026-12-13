@@ -11,6 +11,7 @@ import {
   syntaxError,
   thrownFrom,
 } from "#web/classic-script";
+import { isAllowedInline } from "#web/csp";
 import {
   isHandlerProperty,
   LazyHandler,
@@ -19,6 +20,7 @@ import {
   setHandler,
 } from "#web/events";
 import { withSourceText } from "#web/idl";
+import { elementPolicies } from "./csp.ts";
 import {
   HTML_NAMESPACE,
   MATHML_NAMESPACE,
@@ -182,6 +184,13 @@ function changed(element: SNElement, name: string, text: string | null): void {
   if (!isWindow && !isHandlerProperty(element, name)) return;
   const windowRealm = isWindow ? realmOf(element) : null;
   if (isWindow && windowRealm == null) return;
+  if (
+    text != null &&
+    !isAllowedInline(elementPolicies(element), "script-src-attr", text, {
+      element,
+    })
+  )
+    return;
   setHandler(
     windowRealm ?? element,
     name,

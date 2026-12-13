@@ -16,6 +16,7 @@ import {
   SNNode,
   SNProcessingInstruction,
   SNText,
+  trustedAttribute,
   writeAttribute,
 } from "#renderer";
 import { DOMException } from "#web/events";
@@ -668,9 +669,18 @@ function installAttributeMembers(): void {
         const { attributes } = slots(self);
         const existing = attributes.find(name.namespace, name.localName);
         const key = existing ?? String(qualified);
+        const text =
+          name.namespace == null
+            ? trustedAttribute(
+                self,
+                key,
+                value,
+                failure("setAttributeNS", "Element"),
+              )
+            : String(value);
         if (existing == null && name.namespace != null)
           attributes.namespaces.set(key, name.namespace);
-        writeAttribute(self, key, String(value));
+        writeAttribute(self, key, text);
       },
     ),
     getAttributeNode: method(
@@ -696,19 +706,33 @@ function installAttributeMembers(): void {
       "Element",
       "setAttributeNode",
       1,
-      (self: SNElement, [value]) =>
-        slots(self).attributes.adopt(
-          attributeTarget(self, value, "setAttributeNode"),
-        ),
+      (self: SNElement, [value]) => {
+        const attribute = attributeTarget(self, value, "setAttributeNode");
+        if (attribute.namespaceURI == null)
+          trustedAttribute(
+            self,
+            attribute.name,
+            attribute.value,
+            failure("setAttributeNode", "Element"),
+          );
+        return slots(self).attributes.adopt(attribute);
+      },
     ),
     setAttributeNodeNS: method(
       "Element",
       "setAttributeNodeNS",
       1,
-      (self: SNElement, [value]) =>
-        slots(self).attributes.adopt(
-          attributeTarget(self, value, "setAttributeNodeNS"),
-        ),
+      (self: SNElement, [value]) => {
+        const attribute = attributeTarget(self, value, "setAttributeNodeNS");
+        if (attribute.namespaceURI == null)
+          trustedAttribute(
+            self,
+            attribute.name,
+            attribute.value,
+            failure("setAttributeNodeNS", "Element"),
+          );
+        return slots(self).attributes.adopt(attribute);
+      },
     ),
     removeAttributeNode: method(
       "Element",

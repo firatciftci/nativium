@@ -12,6 +12,7 @@ import {
   createRef,
   onObserve,
   onSettle,
+  serverData,
 } from "@nativium/core/integration";
 ```
 
@@ -34,7 +35,7 @@ export function bindRef(
 
 ## createRef
 
-Creates a ref for a native view, an object whose methods call the view that the ref is bound to. Calling one while the view isn't mounted throws an error.
+Creates a ref for a native view, an object whose methods call the view that the ref is bound to. Calling any of those methods while the view isn't mounted throws an error.
 
 <!-- generated: integration-createRef -->
 
@@ -62,12 +63,32 @@ export function onObserve(
 
 ## onSettle
 
-Registers a function that applies the framework's pending updates to the DOM. Nativium calls it after every event and before it hands the changes to the core. Svelte's integration passes `flushSync`.
+Registers a function that applies the framework's pending updates to the DOM. Nativium calls it after every event, before it hands the changes to the core. Svelte's integration passes `flushSync`.
 
 <!-- generated: integration-onSettle -->
 
 ```ts
 export function onSettle(flush: () => void): void;
+```
+
+<!-- end generated -->
+
+## serverData
+
+Serves the responses that the release build recorded for the app's first page. It also keeps the app's server data for offline use. The framework's native entry calls it before the framework sends its first request.
+
+While the app is still on the page it launched at, the first request for a recorded URL gets the recorded response at once, while the app asks the server again in the background. If the server answers with something different, the app stores the answer and calls `refresh`, which reloads the framework's data. The reload gets the answer without another request.
+
+`match` picks which other same-origin `GET` requests to keep. The app stores their responses unless the server sends `no-store`, uses a stored response when the network fails, and at launch shows one that is still within its `stale-while-revalidate` window. `version` names the build that stored responses belong to (it defaults to a name that changes with every build). SvelteKit's integration passes a test for `__data.json` requests as `match` and `invalidateAll` as `refresh`.
+
+<!-- generated: integration-serverData -->
+
+```ts
+export function serverData(options: {
+  match?: (url: URL) => boolean;
+  version?: string;
+  refresh: () => Promise<void> | void;
+}): void;
 ```
 
 <!-- end generated -->
@@ -93,3 +114,16 @@ type Runner = {
 ```
 
 `dev` starts the framework's dev server with `nativium()` among its Vite plugins. It returns its `origin`, a `close` function, and the `api` of the Nativium plugin, which `nativeApi(config.plugins)` finds in the resolved Vite config. The server must also serve the WebSocket that the plugin attaches to Vite's HTTP server. `build` runs the framework's production build, including the native build. It returns the Vite `root`, the native `outDir`, and the same `api`. When no integration has a `runner`, the CLI starts Vite from `vite.config.ts`.
+
+## The first page in the bundle
+
+An `Integration` can also have `prerender`, which starts the app's production server for the build and returns its URL:
+
+```ts
+import type { Build } from "@nativium/vite/integration";
+
+type Origin = { url: string; close: () => Promise<void> };
+type Prerender = (build: Build) => Promise<Origin>;
+```
+
+After the native build, `nativium build` calls `prerender`, opens the app's first page on the headless host with that server as its origin, and records every same-origin `GET` response with status 200 that the page loads until the network goes quiet. Those responses go into the bundle, where `serverData` finds them. `previewOrigin` starts Vite's preview server, which serves the production build of SvelteKit, React Router, TanStack Start, and vinext apps. Nuxt's integration starts `.output/server/index.mjs` instead.

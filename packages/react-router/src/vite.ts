@@ -1,6 +1,6 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Plugin, ResolvedConfig } from "vite";
-import { restrict, scoped } from "@nativium/vite/integration";
+import { previewOrigin, restrict, scoped } from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -201,6 +201,7 @@ export function integration(): Array<Integration> {
       plugin: 'reactRouter() from "@react-router/dev/vite"',
       pairs: "react-router:virtual-modules",
       plugins: [settings(), ...scoped([entryPlugin()], "native")],
+      prerender: previewOrigin,
       pair(group) {
         restrict(
           group.filter((plugin) => WEB_ONLY.has(plugin.name)),

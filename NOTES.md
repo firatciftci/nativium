@@ -4,11 +4,31 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: A release build's first page comes from the bundle
+
+- On a release build, `nativium build` calls the integration's `prerender`, which starts the production server: Vite's preview server through `previewOrigin` for SvelteKit, React Router, TanStack Start, and vinext, and `.output/server/index.mjs` for Nuxt. Then it opens the first page on the headless host through a recording proxy, and keeps every same-origin `GET` response with status 200 that isn't binary until no request has been pending for 500 ms (30 s at most). The responses go into `main.js` as `globalThis.__nativium_routes` keyed by path and query.
+- Recording the requests that the page makes needs no code per framework. The same run records vinext's RSC request with its `_rsc` hash, React Router's `.data`, a TanStack Start server function URL, the Nuxt server route that `useFetch` calls, and SvelteKit's `env.js` and `__data.json`.
+- `serverData` on `@nativium/core/integration` replaces SvelteKit's `cacheData`. While the app is on the page it launched at, the first request for a recorded or stored URL gets that response. The app then revalidates it from `app.origin`. If the body changed, it calls the integration's `refresh`: `invalidateAll` for SvelteKit, `router.revalidate()` for React Router, `router.invalidate()` for TanStack Start, the `app:data:refresh` hook for Nuxt, and `appRouterInstance.refresh()` for vinext.
+- The proxy rewrites `Origin` and `Referer` to the server's origin, because TanStack Start's CSRF check rejects a server function call whose referer names another origin.
+- The headless host now clears the app's timers when it stops. Nuxt's app manifest check had left an hour-long timer that kept the build process alive.
+- Each metaframework's release test, including `frameworks/sveltekit`, first launches the bundle with `app.origin` unreachable, then checks the first page's heading and list.
+
 ### 2026-12-13: iOS boxes redraw only when their decoration changes
 
 - A box's `NodeLayer` used to redraw every time the renderer assigned its decoration, even when nothing had changed. In the proof app's header collapse, buttons and rounded boxes that didn't move redrew about 30 times per scroll pass. `Decoration` and its parts are now `Equatable`, and the layer skips an assignment that is equal to the current one. It still redraws when its `contentsScale` changes.
 - If a box's only paint is one or more linear gradients along the x or y axis, with no borders, radii, inset shadows, or clips, it draws one device-pixel strip along the gradient's axis and lets Core Animation stretch it across the box. Before, a sticky header whose height animates (402 × 208 pt with a vertical gradient) was shaded on the CPU in every frame of the Core Animation commit. Screenshots of the header match the full drawing within 2 of 255 per channel.
 - On sn-intl in release, scrolling the proof app's terms page down 6000 px over 2 s dropped 7 frames over 9 passes (3 passes with none) against 11 before (none without a drop). Flings dropped 7 frames against 15 (p95 stays at 16.7 ms). The frames that still drop fall in the first frames of the collapse, where JS, the host apply, and the commit together take 13 to 16 ms next to the scroll work.
+
+### 2026-12-13: promises from other realms in Hermes
+
+- Every realm runs Hermes's internal bytecode, so each realm's `Promise` class made its own private names. A promise from a frame therefore failed the brand check: `Promise.prototype.then.call(framePromise)` threw where Chromium accepts it. Patch `0027` gives the internal bytecode one set of private names for the whole runtime, keyed by their description. The private fields standing in for the internal slots of `Promise` and `AsyncFromSyncIterator` now work across realms, as the spec's internal slots do. Private names in page code still belong to their class.
+- The new lit test (`promise-cross-realm.js`) calls `then`, `catch`, and `finally` on another realm's promises, awaits them, and passes them to `Promise.all`. Its output matches V8's with a `node:vm` context. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases with a frame gives Chromium's output on sn-shared and sn-android-2.
+
+### 2026-12-13: private promise state in Hermes
+
+- Hermes's `Promise` kept its state in the own properties `_x`, `_y`, `_z`, and `_A`, and the rejection tracker added `_E` and `_F`. Page code could see them, so `Object.keys(Promise.resolve())` returned four keys where Chromium returns none, and spreading a promise copied them. Patch `0026` makes them private fields of the class. The rejection tracker's two fields became one, which means a promise still fits in the five direct property slots of a Hermes object. A promise-heavy benchmark (awaits, a long `then` chain, and `Promise.all`) runs about 3% slower than before.
+- Where the REPL used to print a promise's state from `_y` and `_z`, it now gets that state from a new internal builtin, `promiseState`.
+- The new lit test (`promise-internal-slots.js`) checks the own keys of pending, fulfilled, rejected, awaited, subclass, and tracked promises. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
 
 ### 2026-12-13: hosts apply changes once per JS entry
 
@@ -114,7 +134,8 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ### 2026-12-13: Trusted Types
 
-- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
+- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers. `TrustedHTMLParserOptions` works only in windows, as in Chromium. When a Content Security Policy has a `require-trusted-types-for 'script'` directive, the sinks that Chromium checks take only trusted values, the default policy runs, and each refusal fires a `securitypolicyviolation` event. The `trusted-types` directive limits which policy names a page can create. `eval` and `Function` aren't checked yet, because Hermes has no hook for code generation.
+- A Content Security Policy comes from `<meta http-equiv>` and from the `Content-Security-Policy` and `Content-Security-Policy-Report-Only` headers in the Vite config or from an integration, the way Chromium reads them. Its directives govern scripts, inline event handlers, `javascript:` URLs, string timers, style elements and attributes, stylesheets, `fetch`, `XMLHttpRequest`, `WebSocket`, workers, images (including images in CSS), media, frames, web fonts, form submissions, and `<base>`. Violations fire `SecurityPolicyViolationEvent` in windows and workers and get reported through `report-uri`.
 - `getAttributeType()`, `getPropertyType()`, and `getTypeMapping()` use Chromium's table, including its list of event handler attributes, which is wider than the handlers Nativium dispatches.
 - A headless differential and probes on sn-shared and sn-android match Chromium.
 
@@ -137,7 +158,6 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A private field of the `Promise` class now marks the objects its constructor creates, subclass instances included. `Promise.resolve`, `Promise.prototype.then`, `await`, and `for await` (over a sync iterator) and `yield` (in an async generator) check it.
 - `Promise.try` returns a promise of the same constructor unchanged, as Chromium does. `Promise.resolve` returns a new promise for every primitive and keeps `-0`.
 - Because the rejection tracker's callbacks are no longer static fields of `Promise`, `Object.keys(Promise)` is empty. test262 no longer skips `staging/sm/Promise/methods-non-enumerable.js` and has 240 failures (242 before). The new lit test (`promise-is-promise.js`) expects V8's output. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
-- A promise still has four enumerable own properties (`_x`, `_y`, `_z`, and `_A`) that Chromium's promises don't have. IsPromise still returns false for a promise from another realm.
 
 ### 2026-12-13: well-known symbols and resizable buffers in Hermes
 

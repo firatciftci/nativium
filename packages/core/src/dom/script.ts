@@ -3,14 +3,17 @@ import type { ModuleRecord } from "#web/modules";
 import {
   during,
   isMainDocumentNode,
+  isParserInserted,
   onFlush,
   scriptContext,
   scriptHooks,
   SNDocument,
   SNText,
+  trustedScriptText,
   watchElements,
 } from "#renderer";
 import { runClassicScript } from "#web/classic-script";
+import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
 import { dispatch, Event, report, trust } from "#web/events";
 import {
   evaluateModule,
@@ -22,6 +25,8 @@ import {
   modulesOf,
   registerImportMap,
 } from "#web/modules";
+import { trustedString } from "#web/trusted-types";
+import { elementPolicies, hideNonce, nonceOf } from "./csp.ts";
 import { delayLoad, documentRealms, inRealm } from "./realms.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
@@ -89,7 +94,7 @@ async function fetchAndRun(
 ): Promise<void> {
   let source: string;
   try {
-    const response = await fetch(url);
+    const response = await internalFetch(url);
     if (!response.ok) throw new Error(`${url} answered ${response.status}`);
     source = await response.text();
   } catch {
@@ -204,13 +209,60 @@ function prepareData(
   }
 }
 
+function isAllowed(
+  element: SNElement,
+  type: "classic" | "module" | "importmap" | "speculationrules",
+  src: string | null,
+  source: string,
+): boolean {
+  const list = elementPolicies(element);
+  hideNonce(element);
+  const nonce = nonceOf(element);
+  if (src == null)
+    return isAllowedInline(list, "script-src-elem", source, {
+      element,
+      nonce,
+      isSpeculationRules: type === "speculationrules",
+    });
+  if (
+    type === "importmap" ||
+    type === "speculationrules" ||
+    isAllowedURL(list, "script-src-elem", element.src, {
+      nonce,
+      isParserInserted: isParserInserted(element),
+    })
+  )
+    return true;
+  setTimeout(() => {
+    fire(element, "error");
+  }, 0);
+  return false;
+}
+
+function compliantText(element: SNElement, text: string): string | null {
+  if (isParserInserted(element) || trustedScriptText(element) === text)
+    return text;
+  try {
+    return trustedString(
+      "TrustedScript",
+      text,
+      text,
+      "HTMLScriptElement text",
+      "",
+    );
+  } catch {
+    return null;
+  }
+}
+
 function prepare(element: SNElement): void {
   const src = element.getAttribute("src");
-  const source = sourceText(element);
-  if (src == null && source === "") return;
+  const source = compliantText(element, sourceText(element));
+  if (source == null || (src == null && source === "")) return;
   const type = kind(element);
   if (type == null) return;
   pending.delete(element);
+  if (!isAllowed(element, type, src, source)) return;
   if (!isMainDocumentNode(element)) {
     prepareInFrame(element, type, src, source);
     return;

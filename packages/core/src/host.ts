@@ -58,6 +58,7 @@ export type Host = Backend & {
   openURL?: (url: string) => void;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
+  allowsLoad?: (directive: string, url: string) => boolean;
   visibility?: (isHidden: boolean) => void;
   keyboard?: (inset: number) => void;
   storage?: HostStorage;

@@ -4,6 +4,7 @@ import {
   loadScriptTools,
   syntaxError,
 } from "./classic-script.ts";
+import { internalFetch } from "./csp.ts";
 import { registerSource } from "./events.ts";
 
 type Body = (
@@ -292,7 +293,7 @@ async function fetchRecord(
 ): Promise<ModuleRecord> {
   let response: Response;
   try {
-    response = await fetch(url);
+    response = await internalFetch(url);
   } catch {
     throw new FetchFailure(`Failed to fetch module script: ${url}`);
   }

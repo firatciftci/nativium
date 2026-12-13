@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import {
   bundleApp,
   devServer,
+  rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
@@ -40,9 +41,10 @@ it("runs Nuxt in development, with server routes on the dev server", async () =>
   }
 }, 300_000);
 
-it("runs Nuxt in a release build, with server routes on the app's origin", async () => {
+it("runs Nuxt in a release build, with its first route in the bundle and server routes on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-nuxt-"));
   const bundle = await bundleApp(root, out);
+  await rendersWithoutOrigin(bundle, "Nuxt");
   const { child, output, started } = webServer(root, [], {
     script: path.join(root, ".output/server/index.mjs"),
     variables: { PORT: "0", HOST: "127.0.0.1" },

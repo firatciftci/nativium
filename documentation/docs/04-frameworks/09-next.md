@@ -42,9 +42,13 @@ The phone takes the place of the browser, but your server stays a server:
 | `next/link` and `next/navigation`  | Server Functions (`"use server"`) |
 |                                    | route handlers and middleware     |
 
-In development, the server is `nativium dev`. In a release app, it's the vinext app you deployed at `app.origin`, such as `vinext start`. The app asks that server for each page's Server Component payload and calls your Server Functions with the same requests a browser sends.
+In development, the server is `nativium dev`; in a release app, it's the vinext app you deployed at `app.origin`, such as `vinext start`. The app asks that server for each page's Server Component payload and calls your Server Functions with the same requests a browser sends.
+
+## The first page
+
+When you run `nativium build`, Nativium opens your app's first page against your production build and puts the Server Component payload that the page loads into the app. A release app shows its first page from that payload right away, even without a connection. It then asks your server again and shows the new page if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
 
 ## What's different on the phone
 
-- The server renders no HTML for a phone, so the app fetches the first page's Server Component payload from your server before it shows anything (a browser does the same after a client-side navigation).
+- The server renders no HTML for a phone, so the app renders every page from its Server Component payload, as a browser does after a client-side navigation.
 - Pages aren't split into chunks on the phone.

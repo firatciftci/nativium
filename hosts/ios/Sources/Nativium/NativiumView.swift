@@ -81,6 +81,7 @@ private let measure: SnMeasure = { context, text, font in
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
+    fonts.allows = { [weak self] directive, url in self?.allowsLoad(directive, url) ?? true }
     renderer = Renderer(owner: self, root: root, text: textEngine)
     modules.host = self
     renderer.images.deliver = { [weak self] results in self?.engine?.images(results) }
@@ -457,6 +458,10 @@ private let measure: SnMeasure = { context, text, font in
     if overlays.didRender() || loadWanted() { render() }
     accessibility.refresh()
     if sn_core_animating(core) { engine?.wake() }
+  }
+
+  func allowsLoad(_ directive: String, _ url: String) -> Bool {
+    engine?.allowsLoad(directive, url: url) ?? true
   }
 
   func backgroundPainted(_ id: UInt32, _ source: String, _ natural: CGSize) {

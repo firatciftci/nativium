@@ -65,7 +65,6 @@
     "selector:::details-content",
     "selector:::first-line",
     "selector:::grammar-error",
-    "selector:::highlight()",
     "selector:::interest-button",
     "selector:::picker-icon",
     "selector:::picker()",

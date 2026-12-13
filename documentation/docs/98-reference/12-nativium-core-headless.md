@@ -686,6 +686,8 @@ export type HeadlessOptions = {
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
   crossOriginIsolated?: boolean;
+  contentSecurityPolicy?: string;
+  contentSecurityPolicyReportOnly?: string;
 };
 ```
 
