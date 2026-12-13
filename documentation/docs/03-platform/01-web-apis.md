@@ -35,9 +35,9 @@ Clicking a link with `download` opens the platform's save dialog.
 
 ## Iframes
 
-An `<iframe>` that loads a URL is a real web view, placed in the page like any other element; use it for an embedded video or a payment form. `postMessage()` works in both directions, and the frame shares its cookies with `fetch`.
+An `<iframe>` that loads a URL on another origin is a real web view, placed in the page like any other element; use it for an embedded video or a payment form. `postMessage()` works in both directions, and the frame shares its cookies with `fetch`.
 
-An `<iframe>` with a `srcdoc`, or without a `src`, is drawn by Nativium itself, which lets your code reach its `contentDocument`.
+Nativium draws an `<iframe>` itself when the frame has a `srcdoc`, has no `src`, or has a `src` on your app's own origin. Your code can then reach its `contentDocument`. Its `location`, `history`, and `navigation` load new documents as they do in Chromium.
 
 ## Permissions
 
