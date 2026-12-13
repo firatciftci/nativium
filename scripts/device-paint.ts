@@ -1,7 +1,7 @@
 import type { Page } from "playwright-core";
 import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -42,7 +42,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .lines span { background: rgb(40 40 40); border: 3px solid rgb(30 200 60); }
 .flex { display: flex; flex-direction: column; gap: 3px; }
 .flex b { height: 20px; margin: 0; }
-.cols table { width: 80px; border-spacing: 3px; background: rgb(220 220 220); }
+.cols table { width: 80px; border-collapse: separate; border-spacing: 2.66667px; background: rgb(220 220 220); }
 .cols td { height: 25px; padding: 0; background: rgb(200 60 60); }
 </style>
 <div class="g">
@@ -59,7 +59,7 @@ const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
   host.id = "sn-paint";
-  host.setAttribute("style", "position: fixed; left: 0; top: 100px; right: 0; bottom: 0; background: white; z-index: 2147483647");
+  host.setAttribute("style", "position: absolute; left: 0; top: 100px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
 })()`;
@@ -392,6 +392,12 @@ try {
   const b = await decode(page, actual.png);
   const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
   const reference = platform === "android" ? "Chrome" : "Chromium";
+  const saved = path.join(tmpdir(), `device-paint-${platform}`);
+  writeFileSync(`${saved}-expected.png`, expected.png);
+  writeFileSync(`${saved}-actual.png`, actual.png);
+  process.stdout.write(
+    `captures in ${saved}-expected.png and ${saved}-actual.png\n`,
+  );
   process.stdout.write(
     `${lines.join("\n")}\nnative against ${reference} at ${actual.dpr}x\n`,
   );
