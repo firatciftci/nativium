@@ -4,6 +4,18 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: frames load new documents
+
+- A frame whose `src` is on the app's origin (a bundled page or one from the dev server) now loads in the engine, the same way a `srcdoc` frame does. Only a cross-origin `src` gets a native web view, and a local frame that navigates to another origin moves to one. The shell's mirror origin is gone. The `nativium:` scheme handler on iOS and `shouldInterceptRequest` on Android used to serve same-origin frames in the web view, but nothing loads them there now.
+- Each document in a frame gets a new realm, as in Chromium, so the page's globals, `let` and `const` bindings, listeners, timers, and modules start fresh. `document`, `location`, `history`, and `navigation` are new objects for each document. A reference to the frame's earlier window still reaches the current document through `document`, `location`, `history`, `navigation`, and `postMessage()`, the way Chromium's `WindowProxy` does.
+- The app and its frames share one session history, as in Chromium: `history.length` counts the entries of the app and of its frames. A push in a frame drops the forward entries of every navigable. The app's `history.back()` can go back inside a frame (removing a frame doesn't make `history.length` smaller). The app's `navigation.entries()` lists only the app's own entries.
+- The events come in Chromium's order: `navigate` fires first and `beforeunload` second (for a traversal, `beforeunload` waits until just before the swap). Then the old document gets `pagehide` and `visibilitychange`. The new document runs its scripts and fires `readystatechange`, `DOMContentLoaded`, and `load` on the frame's window, `load` on the iframe, and `pageshow`. `unload` never fires, because Chromium's permissions policy blocks it. If a script navigates the frame before its document finishes loading, the new document replaces the current entry. Removing an iframe fires `pagehide` and `visibilitychange` right away.
+- The old document's `Navigation` detaches the way Chromium's does: it has no current entry and no entries, its promises never settle, and `updateCurrentEntry()` throws an `InvalidStateError`. Its `History` throws a `SecurityError`, and its `Location` keeps the old URL. `document.referrer` is the URL of the document that started the navigation.
+- One difference needs a change in Hermes. In Chromium, `contentWindow` is a `WindowProxy` that stays the same object across documents, which is why a variable that holds it sees the new document's globals. Here `contentWindow` is the new realm's global, which changes with each document. The earlier global keeps its own variables and listeners. Reusing one realm would keep `contentWindow` the same, but a second document's top-level `const` fails as a redeclaration, because a reused Hermes realm keeps its global lexical scope. The fix is a Hermes hook that gives a realm a fresh global scope and fresh intrinsics behind the same global object. The hook goes to the Hermes track.
+- `packages/core/test/frame-navigation-chromium.test.ts` serves three pages from a local server and compares three scenarios with Chromium: loads through `src`, `location`, `reload()`, `navigation.navigate()`, and `navigation.reload()` (plus traversals with their events and entries), the joint session history, and the detached objects of an old document.
+
+Prior art checked: the HTML standard's navigation, session history traversal, and "unload a document" algorithms, and Chromium itself, measured with probes for event order, joint session history, and detached objects.
+
 ### 2026-12-13: A release build's first page comes from the bundle
 
 - On a release build, `nativium build` calls the integration's `prerender`, which starts the production server: Vite's preview server through `previewOrigin` for SvelteKit, React Router, TanStack Start, and vinext, and `.output/server/index.mjs` for Nuxt. Then it opens the first page on the headless host through a recording proxy, and keeps every same-origin `GET` response with status 200 that isn't binary until no request has been pending for 500 ms (30 s at most). The responses go into `main.js` as `globalThis.__nativium_routes` keyed by path and query.
@@ -2113,7 +2125,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-- A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
@@ -2134,8 +2145,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
-- On Android, `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, finger taps and typing into the web view, `evaluate`, `containerTitle`, and `shouldInterceptRequest` haven't been checked on an emulator.
-- The iOS iframe follow-ups compile but haven't run on a simulator: the `nativium:` scheme handler for local frames in release builds, `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
+- On Android, these haven't been checked on an emulator: `onCreateWindow`, third-party cookies, the shell's `loadDataWithBaseURL` origin, finger taps and typing into the web view, `evaluate`, and `containerTitle`.
+- The iOS iframe follow-ups compile but haven't run on a simulator: `SNTouches` taps into the web view, typing into the web view's first responder, and the frame's accessibility label.
 - Because only debug builds compile in `SNTouches`, `drive tap` on an iframe falls back to the core's hit test in a release `--driver` build on iOS, so in-frame controls can be tapped only in debug builds.
 - Swipe gestures with a real screen reader are untested, because VoiceOver can't run in the iOS Simulator and `adb input` events bypass TalkBack's touch exploration on API 37. The `reader` op walks the order that the platform hands to the screen reader. `verify` checks that order against the document, but nothing drives the screen reader's own gestures.
 - On iOS, a text field's placeholder shrinks at the largest text sizes.

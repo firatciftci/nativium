@@ -135,17 +135,6 @@ export const postMessage = Object.defineProperties(
   { length: { value: 1 }, name: { value: "postMessage" } },
 );
 
-function isLocal(attributes: Map<string, string>): boolean {
-  if (attributes.has("srcdoc")) return true;
-  const src = attributes.get("src");
-  if (src == null) return false;
-  try {
-    return new URL(src).origin === appOrigin();
-  } catch {
-    return false;
-  }
-}
-
 const frameChecks = new WeakMap<
   SNElement,
   { src: string; isAllowed: boolean }
@@ -165,14 +154,28 @@ function frameSource(element: SNElement): string {
   return check.isAllowed ? src : "about:blank";
 }
 
-function attributesOf(element: SNElement): Array<[string, string]> {
+function attributesOf(
+  element: SNElement,
+  remote: string | null,
+): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const name of FORWARDED) {
+    if (remote != null && name === "src") {
+      out.push([name, remote]);
+      continue;
+    }
     const value = element.getAttribute(name);
-    if (value == null) continue;
+    if (value == null || (remote != null && name === "srcdoc")) continue;
     out.push([name, name === "src" ? frameSource(element) : value]);
   }
   return out;
+}
+
+function sourceKey(element: SNElement): string {
+  return JSON.stringify([
+    element.getAttribute("src"),
+    element.getAttribute("srcdoc"),
+  ]);
 }
 
 class Frame {
@@ -184,6 +187,7 @@ class Frame {
   private isReady = false;
   private isNear = false;
   private local: FrameContext | null = null;
+  private remote: { url: string; key: string } | null = null;
   readonly element: SNElement;
   readonly window: object;
 
@@ -313,16 +317,12 @@ class Frame {
   }
 
   private create(): void {
-    const attributes = attributesOf(this.element);
+    const attributes = attributesOf(this.element, this.remote?.url ?? null);
     this.sent = new Map(attributes);
     this.key = crypto.randomUUID();
     this.isReady = false;
     this.queue = [];
-    const page = [
-      document.URL,
-      shell(attributes, this.key, appOrigin()),
-      isLocal(this.sent) ? "local" : "",
-    ];
+    const page = [document.URL, shell(attributes, this.key, appOrigin())];
     this.view = mountView(FrameView, this.element, {
       page,
       onopen: ({ url }) => {
@@ -392,15 +392,20 @@ class Frame {
   }
 
   openLocal(): void {
-    if (this.local != null) return;
+    if (this.local != null || this.remote != null) return;
     this.destroy();
-    this.local = new FrameContext(this.element);
+    this.local = new FrameContext(this.element, (url) => {
+      this.remote = { url, key: sourceKey(this.element) };
+      this.sync();
+    });
     this.local.start();
   }
 
   sync(): void {
     const { element } = this;
-    if (element.isConnected && isLocalFrame(element)) {
+    if (this.remote != null && this.remote.key !== sourceKey(element))
+      this.remote = null;
+    if (element.isConnected && this.remote == null && isLocalFrame(element)) {
       if (this.local == null) this.openLocal();
       else this.local.sync();
       return;
@@ -418,12 +423,7 @@ class Frame {
       this.create();
       return;
     }
-    const next = new Map(attributesOf(element));
-    if (isLocal(next) !== isLocal(this.sent)) {
-      this.view.close();
-      this.create();
-      return;
-    }
+    const next = new Map(attributesOf(element, this.remote?.url ?? null));
     for (const name of FORWARDED) {
       const value = next.get(name);
       if (value === this.sent.get(name)) continue;
@@ -606,6 +606,10 @@ export function installFrames(): void {
     },
   });
   frameHooks.inserted = openLocalFrames;
+  frameHooks.removed = (node) => {
+    for (const element of framesIn(node))
+      if (!element.isConnected) frames.get(element)?.sync();
+  };
   treeHooks.attached.push(attached);
   treeHooks.detaching.push(detaching);
   onFlush(syncFrames);
