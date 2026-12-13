@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: over-the-air bundle updates
+
+- `nativium update --key <file>` builds the app and writes a signed update to `dist/update`, which any static host can serve. Each update has `manifest.json` (the update's `id`, `runtime`, `created` time, and the SHA-256 hash of each file), `manifest.sig` (an ECDSA P-256 signature of the manifest's bytes in base64), and the files under `files/<hash>`. The app options name the URL and the public key (in base64 SPKI). Every build also writes its own manifest into the bundle as `update.json`.
+- The runtime version is a SHA-256 hash of the core's version and of the name and hash of every spec, from the core and from linked packages. A host refuses an update whose runtime differs from the embedded bundle's. It ignores an update older than the embedded bundle, so a store release replaces the updates published before it.
+- `updates.update()` follows a service worker's update: the host fetches the manifest and checks its signature, copies unchanged files from the active or the embedded bundle, downloads the others, checks each hash, and moves the folder into place as the waiting version. The waiting version becomes active on the next launch.
+- A statement at the end of `main.js` tells the host that the bundle started, one frame after it runs. If a new version never gets there, the next launch goes back to the version before it. The host never installs that `id` again.
+- Updates live in Application Support on iOS and in `filesDir` on Android. The host keeps the active, previous, and waiting versions and deletes the rest. On Android, the view reads app files through a `BundleSource`, which serves the assets of the embedded bundle and a folder for an update.
+- Prior art checked: Expo Updates (the runtime version, the embedded manifest, and the rollback after a launch crashes), CodePush (retired by Microsoft with App Center in 2025; its rollback when the app never calls `notifyAppReady`), the service worker lifecycle (installing, waiting, and active), and Apple's rule that downloaded interpreted code must not change the app's primary purpose.
+
 ### 2026-12-13: restoring an app after the system discards it
 
 - When the system ends a backgrounded app's process and the user comes back to it, the app returns where it was, the way a discarded tab does in Chrome. The host restores session storage. The engine restores the current history entry's URL, scroll position, and form state from the session history it already keeps in session storage. `document.wasDiscarded` is true in that first document only, and `navigation.activation.navigationType` is `reload`.
@@ -19,6 +28,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `display` and `display_override` pick the first mode we know. `fullscreen` hides the status bar and home indicator on iOS and the system bars on Android. `orientation` maps to `UISupportedInterfaceOrientations` and to Chromium's own mapping for `android:screenOrientation`.
 - `shortcuts` inside the scope become iOS home screen quick actions and Android static shortcuts. `protocol_handlers` with a safelisted scheme or a `web+` scheme become URL schemes and intent filters. The host opens a launch URL as a navigation: a URL on the app's origin loads as is. Any other URL fills the matching handler's `%s`.
 - `file_handlers`, `share_target`, `launchQueue`, and a `display-mode` media query that follows the manifest come later. The core still matches `display-mode: standalone` only.
+- On the iOS simulator, opening a `web+` URL from a script shows SpringBoard's "Open in app?" confirmation, which neither `simctl` nor the driver can accept. So the iOS launch through a protocol handler is checked only in the generated `Info.plist` and headless, while Android checks the whole launch on the emulator.
 - Prior art checked: the W3C manifest spec's processing steps, Bubblewrap's mapping into a Trusted Web Activity, Chromium's `ScreenOrientationProvider` values, and Capacitor and Expo, which keep this config in their own files and don't read the manifest.
 
 ### 2026-12-13: required-reason declarations
@@ -31,6 +41,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 - `navigator.audioSession` follows the Audio Session spec as Safari ships it, and setting `type` applies the last value set in a task. `state` follows the system's audio session, and an interruption pauses the audible media elements and plays them again once the session is active.
 - iOS maps the types to `AVAudioSession` categories (`playback`, `ambient`, and `playAndRecord`, with mixing and ducking for `transient`) and reports interruptions. Android maps them to audio attributes and audio focus requests (`GAIN`, `GAIN_TRANSIENT_MAY_DUCK`, and `GAIN_TRANSIENT`, with none for `ambient`). Because the host owns audio focus, ExoPlayer no longer requests it.
+- `api-scope.json` puts `AudioSession` and `Navigator.audioSession` in a new class, `BEYOND`, so web-gaps counts them as deliberate instead of as extras. The class holds only the APIs that Nativium adds on purpose beyond what Chromium ships (see "native capabilities that Chrome on a phone lacks"). The docs leave its entries, which need no fallback, out of "Left out on purpose".
 - Prior art checked: the W3C Audio Session draft, WebKit's `DOMAudioSession` and its category mapping, ExoPlayer's audio focus handling, and `expo-av`'s `setAudioModeAsync`, which exposes the same choices as native flags.
 
 ### 2026-12-13: native capabilities that Chrome on a phone lacks

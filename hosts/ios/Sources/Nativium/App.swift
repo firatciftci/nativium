@@ -102,7 +102,7 @@ public final class NativiumViewController: NativiumHostController {
   private let launch: URL?
 
   public init(bundle: Bundle = .main, launch: URL? = nil) {
-    files = bundle.bundleURL.appending(path: "app")
+    files = BundleUpdates.launch(embedded: bundle.bundleURL.appending(path: "app"))
     origin =
       (bundle.object(forInfoDictionaryKey: "nativiumOrigin") as? String).flatMap(URL.init(string:))
       ?? URL(string: "https://localhost")!

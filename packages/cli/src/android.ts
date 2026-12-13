@@ -274,6 +274,11 @@ export function appManifest(shell: Shell): string {
           '    <meta-data\n      android:name="dev.nativium.driver"\n      android:value="true" />',
         ]
       : []),
+    ...(shell.updates == null
+      ? []
+      : [
+          `    <meta-data\n      android:name="dev.nativium.updates"\n      android:value="${escapeXml(JSON.stringify(shell.updates))}" />`,
+        ]),
   ].join("\n");
   return `<?xml version="1.0" encoding="utf-8"?>\n<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n\n  <uses-permission android:name="android.permission.INTERNET" />\n\n  <application\n    android:icon="@mipmap/ic_launcher"\n    android:label="@string/app_name"\n    android:theme="@style/Theme.App"${shell.driver ? '\n    android:usesCleartextTraffic="true"' : ""}>\n${metadata}\n    <activity\n      android:name="dev.nativium.NativiumActivity"\n      android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|fontScale|density|keyboard|keyboardHidden"\n      android:launchMode="singleTask"${orientation}\n      android:exported="true">\n      <intent-filter>\n        <action android:name="android.intent.action.MAIN" />\n        <category android:name="android.intent.category.LAUNCHER" />\n      </intent-filter>${shortcuts}\n    </activity>\n  </application>\n</manifest>\n`;
 }

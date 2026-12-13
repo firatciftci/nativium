@@ -4,6 +4,7 @@ import type { SNElement } from "#renderer";
 import type { ScreenOrientation } from "#web/device";
 import type { BrowserIdentity, DeviceSystem } from "#web/user-agent";
 import { permissionsChanged, setPermissionControls } from "#native/permissions";
+import { installUpdates } from "#native/updates";
 import { profile } from "#profile";
 import {
   didBeginFrame,
@@ -924,6 +925,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  installUpdates();
   define("screen", new Screen(INTERNAL));
   Object.defineProperty(globalThis, "devicePixelRatio", {
     get: () => {

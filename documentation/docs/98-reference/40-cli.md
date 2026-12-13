@@ -63,6 +63,19 @@ Options:
 - `--team <id>`: Signs the iOS build with this Apple development team and exports an `.ipa` for App Store Connect. Without it, a device build is an unsigned `.app`.
 - `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
 
+## nativium update
+
+Builds an over-the-air update from the app in the current directory, signed with the key you pass, and writes it to `dist/update`, which you upload to the URL in `updates.url`. If an app's native code differs, it refuses the update.
+
+```sh
+nativium update
+```
+
+Options:
+
+- `--key <file>`: Signs the update with the ECDSA P-256 private key in this PEM file (its public key must match `updates.publicKey`).
+- `--driver`: Includes the driver so that `nativium drive` can test the release app. While `nativium dev` runs, launch the app with `-nativiumServer <url>` on iOS or `--es nativiumServer <url>` on Android.
+
 ## nativium create
 
 Creates a new app in the directory, which must be empty or missing. `pnpm create nativium` runs the same command.

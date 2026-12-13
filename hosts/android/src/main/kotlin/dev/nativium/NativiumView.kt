@@ -64,7 +64,8 @@ public class NativiumView @JvmOverloads public constructor(
   private val files: String? = null,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  internal val appFiles = AppFiles(context.assets, baseURL, files)
+  private val bundle = files?.let { BundleUpdates.launch(context, it) }
+  internal val appFiles = AppFiles(bundle, baseURL)
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
@@ -214,7 +215,11 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun run() {
     prepare()
-    host.run(context.assets, if (files == null) "main.hbc" else "$files/main.hbc")
+    when (bundle) {
+      null -> host.run(context.assets, "main.hbc")
+      is BundleSource.Assets -> host.run(context.assets, "${bundle.root}/main.hbc")
+      is BundleSource.Folder -> bundle.open("main.hbc")?.let { host.evaluate(it, "$files/main.hbc") }
+    }
   }
 
   public fun evaluate(source: String, url: String) {
@@ -244,7 +249,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun workerScript(url: String): ByteArray? {
     val bytecode = if (url.substringBefore('?').endsWith(".js")) appFiles.asset("${url.substringBefore('?').removeSuffix(".js")}.hbc") else null
-    if (bytecode != null) return runCatching { context.assets.open(bytecode).use { it.readBytes() } }.getOrNull()
+    if (bytecode != null) return appFiles.bytes(bytecode)
     val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
     val done = CountDownLatch(1)
     var body: ByteArray? = null

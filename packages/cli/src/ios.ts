@@ -452,6 +452,7 @@ export function iosProject(
             ...native.info,
             NSUserActivityTypes: activityTypes(native.info),
             ...(shell.origin != null && { nativiumOrigin: shell.origin }),
+            ...(shell.updates != null && { nativiumUpdates: shell.updates }),
             ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),
             ...(shell.driver && { nativiumDriver: true }),
             ...((isDev || shell.driver) && {

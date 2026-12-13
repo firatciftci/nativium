@@ -11,6 +11,7 @@ import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
 import { findIntegrations } from "@nativium/vite/internal/integrations";
 import {
+  appendFileSync,
   existsSync,
   readdirSync,
   readFileSync,
@@ -25,6 +26,7 @@ import { createBuilder, loadConfigFromFile } from "vite";
 import type { NativePlatform } from "./hosts.ts";
 import type { Linked } from "./link.ts";
 import type { WebApp } from "./manifest.ts";
+import type { Updates } from "./updates.ts";
 import { buildAndroid } from "./android.ts";
 import { DEV_APP, host, installHermes, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
@@ -32,6 +34,11 @@ import { hasNativeCode, link } from "./link.ts";
 import { findManifest, webApp } from "./manifest.ts";
 import { prerender } from "./prerender.ts";
 import { devStamp } from "./stamp.ts";
+import {
+  publishUpdate,
+  runtimeVersion,
+  writeBundleManifest,
+} from "./updates.ts";
 
 export type Shell = {
   root: string;
@@ -48,6 +55,7 @@ export type Shell = {
   linked: Linked;
   hooks: AppConfig["hooks"];
   web: WebApp | null;
+  updates: Updates | null;
 };
 export type App = Shell & { bundle: string };
 
@@ -227,6 +235,7 @@ export async function devShell(
     linked,
     hooks: config.hooks,
     web: null,
+    updates: null,
   };
 }
 
@@ -310,7 +319,12 @@ export async function bundleApp(
       bundle,
       `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start))};`,
     );
+  appendFileSync(
+    path.join(bundle, "main.js"),
+    '\n;globalThis[Symbol.for("nativium.started")]?.();\n',
+  );
   if (hasBytecode) compile(bundle);
+  writeBundleManifest(bundle, runtimeVersion(linked));
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),
   ) as { name?: string; version?: string };
@@ -346,7 +360,19 @@ export async function bundleApp(
     linked,
     hooks: api.config.hooks,
     web,
+    updates: options.updates ?? null,
   };
+}
+
+export async function update(
+  privateKey: string,
+  hasDriver: boolean,
+): Promise<string> {
+  const root = process.cwd();
+  const app = await bundleApp(root, { hasDriver });
+  const out = path.join(root, "dist", "update");
+  publishUpdate(app.bundle, app.updates, privateKey, out);
+  return out;
 }
 
 export async function build(
