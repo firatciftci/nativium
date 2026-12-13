@@ -54,6 +54,7 @@ function type(selector: string, value: string): string {
   })()`;
 }
 
+const UNREACHABLE = "http://127.0.0.1:9/";
 const ITEMS = `${FIND}("ul").querySelectorAll("li").length`;
 
 async function serve(
@@ -149,14 +150,6 @@ export function webServer(
   return { child, output, started };
 }
 
-export async function buildWeb(root: string): Promise<void> {
-  await promisify(execFile)(process.execPath, [VITE, "build"], {
-    cwd: root,
-    env: ENV,
-    maxBuffer: 64 * 1024 * 1024,
-  });
-}
-
 export async function bundleApp(root: string, out: string): Promise<string> {
   const { stdout } = await promisify(execFile)(
     process.execPath,
@@ -164,6 +157,27 @@ export async function bundleApp(root: string, out: string): Promise<string> {
     { cwd: root, env: ENV, maxBuffer: 64 * 1024 * 1024 },
   );
   return JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as string;
+}
+
+export async function rendersWithoutOrigin(
+  bundle: string,
+  title: string,
+): Promise<void> {
+  const host = new HeadlessHost(UNREACHABLE, {
+    script: path.join(bundle, "main.js"),
+  });
+  try {
+    await host.start();
+    await vi.waitFor(
+      () => {
+        expect(host.evaluate(text("h1"))).toBe(title);
+        expect(host.evaluate(ITEMS)).toBe(2);
+      },
+      { timeout: 60_000, interval: 25 },
+    );
+  } finally {
+    host.close();
+  }
 }
 
 export function testFramework(name: string, title: string): void {

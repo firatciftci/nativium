@@ -6,9 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
-  buildWeb,
   bundleApp,
   devServer,
+  rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
@@ -41,9 +41,10 @@ it("runs TanStack Start in development, with server functions on the dev server"
   }
 }, 300_000);
 
-it("runs TanStack Start in a release build, with server functions on the app's origin", async () => {
+it("runs TanStack Start in a release build, with its first route in the bundle and server functions on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-tanstack-start-"));
-  await buildWeb(root);
+  const bundle = await bundleApp(root, out);
+  await rendersWithoutOrigin(bundle, "TanStack Start");
   const { child, output, started } = webServer(root, [
     "preview",
     "--port",
@@ -51,7 +52,6 @@ it("runs TanStack Start in a release build, with server functions on the app's o
   ]);
   let host: HeadlessHost | null = null;
   try {
-    const bundle = await bundleApp(root, out);
     expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
     const created = new HeadlessHost(await started, {
       script: path.join(bundle, "main.js"),

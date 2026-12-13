@@ -3,6 +3,7 @@ import type {
   DevServer,
   Integration,
   NativeApi,
+  Origin,
 } from "@nativium/vite/integration";
 import type { Buffer } from "node:buffer";
 import type { IncomingMessage, Server } from "node:http";
@@ -12,9 +13,12 @@ import type { Nuxt } from "nuxt/schema";
 import type { Plugin, PluginOption, UserConfig } from "vite";
 import { HUB_PATH } from "@nativium/core/internal/dev";
 import { NATIVE, nativeApi, nativeAsClient } from "@nativium/vite/integration";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
 import path from "node:path";
+import process, { env } from "node:process";
 import { pathToFileURL } from "node:url";
 
 type Kit = typeof NuxtKit;
@@ -198,12 +202,18 @@ async function dev(
   };
 }
 
+const output = { dir: "" };
+
 async function build(
   root: string,
   { outDir }: { outDir: string | undefined },
 ): Promise<Build> {
   const { buildNuxt, loadNuxt } = await loadKit(root);
   const nuxt: Nuxt = await loadNuxt({ cwd: root, dev: false, ready: false });
+  output.dir = path.resolve(
+    nuxt.options.rootDir,
+    nuxt.options.nitro.output?.dir ?? ".output",
+  );
   const state: { value: Captured | null } = { value: null };
   nuxt.hook("vite:extend", ({ config }) => {
     config.plugins = [
@@ -233,6 +243,37 @@ async function build(
   return captured(state.value);
 }
 
+async function serve(): Promise<Origin> {
+  const child = spawn(
+    process.execPath,
+    [path.join(output.dir, "server/index.mjs")],
+    {
+      env: { ...env, PORT: "0", HOST: "127.0.0.1" },
+      stdio: ["ignore", "pipe", "inherit"],
+    },
+  );
+  const exited = once(child, "exit");
+  const url = await new Promise<string>((resolve, reject) => {
+    let text = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+      const found = /Listening on:?\s+(http:\/\/\S+)/.exec(text)?.[1];
+      if (found != null) resolve(found);
+    });
+    void exited.then(() => {
+      reject(new Error("Nuxt's production server stopped before it listened"));
+    });
+  });
+  return {
+    url,
+    close: async () => {
+      if (child.exitCode != null) return;
+      child.kill();
+      await exited;
+    },
+  };
+}
+
 export function integration(): Array<Integration> {
   return [
     {
@@ -243,6 +284,7 @@ export function integration(): Array<Integration> {
       plugins: [sharing()],
       pair: () => {},
       runner: { dev, build },
+      prerender: serve,
     },
   ];
 }

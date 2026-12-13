@@ -13,6 +13,46 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Inline content that spills out of a block is painted above the backgrounds of later blocks. Inline content in a later clipping block is painted above that spilled content, because Blink paints all foregrounds in tree order. The core lifts that clipped inline content to the flow root, and keeps it in the clip chain of the block so that it still clips and scrolls with it. The `ScrollLayers` fixture and device-paint probe 14 cover this, along with probe 13, which covers a carousel.
 - `::column::scroll-marker` gets one marker per column of a multicol container, as in Chromium. They follow the markers of the container's descendants in the group, but come first in tree order, which decides `:target-before` and `:target-after`. A column marker targets its column's rect: choosing the current marker, activating it, and snapping use the `scroll-snap-align` and `scroll-margin` of `::column`. In links mode, activating a column marker moves the focus starting point to the container's first child. The core computes `::column` styles only when a `::column::scroll-marker` rule sets `content`, so `::column` snap areas without markers don't work yet. When item markers and column markers sit in one group, Chromium breaks a tie for the current marker in a way the core doesn't match yet.
 
+### 2026-12-13: A release build's first page comes from the bundle
+
+- On a release build, `nativium build` calls the integration's `prerender`, which starts the production server: Vite's preview server through `previewOrigin` for SvelteKit, React Router, TanStack Start, and vinext, and `.output/server/index.mjs` for Nuxt. Then it opens the first page on the headless host through a recording proxy, and keeps every same-origin `GET` response with status 200 that isn't binary until no request has been pending for 500 ms (30 s at most). The responses go into `main.js` as `globalThis.__nativium_routes` keyed by path and query.
+- Recording the requests that the page makes needs no code per framework. The same run records vinext's RSC request with its `_rsc` hash, React Router's `.data`, a TanStack Start server function URL, the Nuxt server route that `useFetch` calls, and SvelteKit's `env.js` and `__data.json`.
+- `serverData` on `@nativium/core/integration` replaces SvelteKit's `cacheData`. While the app is on the page it launched at, the first request for a recorded or stored URL gets that response. The app then revalidates it from `app.origin`. If the body changed, it calls the integration's `refresh`: `invalidateAll` for SvelteKit, `router.revalidate()` for React Router, `router.invalidate()` for TanStack Start, the `app:data:refresh` hook for Nuxt, and `appRouterInstance.refresh()` for vinext.
+- The proxy rewrites `Origin` and `Referer` to the server's origin, because TanStack Start's CSRF check rejects a server function call whose referer names another origin.
+- The headless host now clears the app's timers when it stops. Nuxt's app manifest check had left an hour-long timer that kept the build process alive.
+- Each metaframework's release test, including `frameworks/sveltekit`, first launches the bundle with `app.origin` unreachable, then checks the first page's heading and list.
+
+### 2026-12-13: iOS boxes redraw only when their decoration changes
+
+- A box's `NodeLayer` used to redraw every time the renderer assigned its decoration, even when nothing had changed. In the proof app's header collapse, buttons and rounded boxes that didn't move redrew about 30 times per scroll pass. `Decoration` and its parts are now `Equatable`, and the layer skips an assignment that is equal to the current one. It still redraws when its `contentsScale` changes.
+- If a box's only paint is one or more linear gradients along the x or y axis, with no borders, radii, inset shadows, or clips, it draws one device-pixel strip along the gradient's axis and lets Core Animation stretch it across the box. Before, a sticky header whose height animates (402 × 208 pt with a vertical gradient) was shaded on the CPU in every frame of the Core Animation commit. Screenshots of the header match the full drawing within 2 of 255 per channel.
+- On sn-intl in release, scrolling the proof app's terms page down 6000 px over 2 s dropped 7 frames over 9 passes (3 passes with none) against 11 before (none without a drop). Flings dropped 7 frames against 15 (p95 stays at 16.7 ms). The frames that still drop fall in the first frames of the collapse, where JS, the host apply, and the commit together take 13 to 16 ms next to the scroll work.
+
+### 2026-12-13: promises from other realms in Hermes
+
+- Every realm runs Hermes's internal bytecode, so each realm's `Promise` class made its own private names. A promise from a frame therefore failed the brand check: `Promise.prototype.then.call(framePromise)` threw where Chromium accepts it. Patch `0027` gives the internal bytecode one set of private names for the whole runtime, keyed by their description. The private fields standing in for the internal slots of `Promise` and `AsyncFromSyncIterator` now work across realms, as the spec's internal slots do. Private names in page code still belong to their class.
+- The new lit test (`promise-cross-realm.js`) calls `then`, `catch`, and `finally` on another realm's promises, awaits them, and passes them to `Promise.all`. Its output matches V8's with a `node:vm` context. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases with a frame gives Chromium's output on sn-shared and sn-android-2.
+
+### 2026-12-13: private promise state in Hermes
+
+- Hermes's `Promise` kept its state in the own properties `_x`, `_y`, `_z`, and `_A`, and the rejection tracker added `_E` and `_F`. Page code could see them, so `Object.keys(Promise.resolve())` returned four keys where Chromium returns none, and spreading a promise copied them. Patch `0026` makes them private fields of the class. The rejection tracker's two fields became one, which means a promise still fits in the five direct property slots of a Hermes object. A promise-heavy benchmark (awaits, a long `then` chain, and `Promise.all`) runs about 3% slower than before.
+- Where the REPL used to print a promise's state from `_y` and `_z`, it now gets that state from a new internal builtin, `promiseState`.
+- The new lit test (`promise-internal-slots.js`) checks the own keys of pending, fulfilled, rejected, awaited, subclass, and tracked promises. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
+
+### 2026-12-13: timer clamping and window.origin
+
+- Timers follow HTML's nesting rule: once a timer is nested more than five levels deep, a timeout below 4 ms becomes 4 ms. Measured in Chromium, the seventh nested callback is the first one clamped, and intervals count their repeats the same way. The scheduler keeps its own timer IDs and nesting level and re-arms each interval after its callback runs.
+- `window.origin` and a frame window's `origin` are own accessors named `get origin` and `set origin`, enumerable and configurable. Setting the property replaces it with a data property, as for Chromium's `[Replaceable]` attributes.
+- When Trusted Types blocks `eval` or `Function`, the `EvalError` uses Chromium's message ("Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.") instead of the Content Security Policy message for `'unsafe-eval'`.
+- After a SvelteKit form action without `use:enhance`, the URL keeps the action's query (`/plain?/add`), as the browser shows after a POST, instead of dropping it.
+
+### 2026-12-13: painting ::highlight() with the text
+
+- The core paints each `::highlight()` as part of the text fragment it covers, not on the selection overlay. `CSS.highlights` sends the core its ranges as text offsets after every flush that changes them: a registry change, a `Highlight` change, or a live `Range` that moves. The core marks the text nodes whose highlights changed as touched, so only those fragments repaint.
+- For each text fragment, the core returns the spans that go with the text paint. Every highlight that covers part of the fragment adds a background span, as tall as the fragment, in priority order and then registration order. The topmost highlight that has a `color` adds a text span. The hosts draw the backgrounds behind the glyphs and then draw the glyphs once, clipped outside the text spans in the base color and inside each text span in that span's color, the way Chromium paints a highlight's text once in the topmost color.
+- On sn-shared and on sn-android, a probe compares pixel samples and band edges of two overlapping highlights, with Chromium emulating a phone on one side and Chrome on the emulator on the other. The colors match at every sample, but the background bands differ by at most 2 px.
+- Prior art checked: Chromium's `HighlightPainter` and the CSS Pseudo-Elements Level 4 rules on painting highlight layers.
+
 ### 2026-12-13: hosts apply changes once per JS entry
 
 - A forced layout read (`getBoundingClientRect()`, `offsetWidth`, and the like) flushes the op buffer into the core, which answers from its own tree. Before this change, each flush also rendered the host, on iOS with `engineDidApply`, `Renderer.apply`, and a Core Animation commit, and on Android by syncing the changes to the Kotlin views. A page that read layout in a loop paid for a native render on every read.
@@ -103,7 +143,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Interception, precommit handlers, `redirect()`, focus reset, `scroll()`, aborts, and the order of `navigatesuccess`, `navigateerror`, `popstate`, `hashchange`, and the promise reactions follow Chromium, including its error messages. The engine reacts to promises through the `then` it captured at startup, so page code that patches `Promise.prototype.then` can't see or change the order.
 - The renderer hands link clicks and form submissions to `navigationHooks.navigate`, which fires `navigate` with `sourceElement` (the link, or the form's submitter if it has one), `formData`, `downloadRequest`, and `userInitiated`. The system back gesture counts as a user-initiated traversal.
 - A SvelteKit form action without `use:enhance` runs in the same document instead of loading the new document that Chromium's POST would load. After its `navigate` event, the history entries that Kit adds while the action runs commit without events. `navigation.activation` reports a push, as it would in Chromium's new document. A kit test compares links, `goto`, back, forward, and form actions with and without `use:enhance` against Chromium.
-- Frame windows still read the app's `navigation` instead of having their own.
+- Each frame window has its own `navigation`, and an initial `about:blank` frame has no entries, as in Chromium. When a frame loads its `srcdoc`, its navigation holds one entry for `about:srcdoc` and reports a replace activation. `updateCurrentEntry()`, `traverseTo()`, `back()`, and `forward()` work on the frame's own entries and fire events only on the frame's navigation. A headless differential compares the frame's entries, activation, state, events, and errors with Chromium.
 - A headless differential against Chromium covers same-document navigations, and a second one covers reloads, pushes, traversals, and replaces across documents. Probes on sn-shared and sn-android match Chromium.
 
 ### 2026-12-13: the modern Web Crypto algorithms
@@ -141,7 +181,6 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A private field of the `Promise` class now marks the objects its constructor creates, subclass instances included. `Promise.resolve`, `Promise.prototype.then`, `await`, and `for await` (over a sync iterator) and `yield` (in an async generator) check it.
 - `Promise.try` returns a promise of the same constructor unchanged, as Chromium does. `Promise.resolve` returns a new promise for every primitive and keeps `-0`.
 - Because the rejection tracker's callbacks are no longer static fields of `Promise`, `Object.keys(Promise)` is empty. test262 no longer skips `staging/sm/Promise/methods-non-enumerable.js` and has 240 failures (242 before). The new lit test (`promise-is-promise.js`) expects V8's output. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
-- A promise still has four enumerable own properties (`_x`, `_y`, `_z`, and `_A`) that Chromium's promises don't have. IsPromise still returns false for a promise from another realm.
 
 ### 2026-12-13: well-known symbols and resizable buffers in Hermes
 
@@ -201,7 +240,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ### 2026-12-13: runtime fixes in frame realms
 
-- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints an inline handler's source text and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, its generator, async, and async generator function constructors inherit from that `Function`, and its `Error` stacks drop the frames of `call` and `apply`. `fixRealm()` in `classic-script.ts` installs them when the frame's realm is created.
+- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints the source text of inline handlers and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, and its generator, async, and async generator function constructors inherit from that `Function`. On Hermes, only the stacks that `Error.captureStackTrace` records drop the frames of `call` and `apply` today, because Hermes puts `stack` on each error instance rather than on `Error.prototype`. The fixes get installed by `fixRealm()` in `classic-script.ts` when the frame's realm is created.
 - On Hermes, a frame realm uses the app's `Intl` object and the app's locale methods on `Date`, `Number`, and `String`, because those come from the polyfills that the runtime installs lazily and only in the app's realm. Without them, a frame's `Intl` lacked `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, and `Segmenter` on Android. Running the polyfills in each realm would need a bundle of their own, so for now `Intl` in a frame is the app's object, unlike in Chromium.
 - On sn-intl and sn-android, a probe runs 23 checks of `Intl`, the locale methods, `Function`, and stacks in the app and in a frame. The app and the frame give the same results. In the headless host, the frame test compares the handler text and the `toString` and `Function` shapes with Chromium.
 
@@ -2083,8 +2122,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
-- Because `window.origin` isn't an own accessor of `window` on iOS and Android, `Object.getOwnPropertyDescriptor(window, "origin")` is `undefined`, while Chromium returns a getter and a setter.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
 - In the dev server, Vite's module runner awaits each import before it starts the next, so with top-level `await` a sibling import runs after the async module finishes (slow start, slow end, sibling), while Chromium and release builds run it as soon as the async module suspends (slow start, sibling, slow end).

@@ -116,6 +116,10 @@ export function canLoad(directive: string, url: string): boolean {
   return isAllowedURL(policiesOf(document), directive, url, { location: null });
 }
 
+const REQUIRED_SCRIPT = "This document requires 'TrustedScript' assignment.";
+const TRUSTED_EVAL =
+  "Evaluating a string as JavaScript violates this document's Trusted Type assignment requirements.";
+
 function trustedSource(
   source: string,
   isFunction: boolean,
@@ -129,6 +133,8 @@ function trustedSource(
       "",
     );
   } catch (error) {
+    if (error instanceof TypeError && error.message === REQUIRED_SCRIPT)
+      return { error: TRUSTED_EVAL };
     return { error: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -155,14 +161,13 @@ function generatedCode(
   const isTrusted =
     values.length > 0 &&
     values.every((value) => trustedValueOf(value, "TrustedScript") != null);
-  const text = isTrusted ? source : trustedSource(source, isFunction);
+  const compiled = isFunction ? functionSource(values) : source;
+  const text = isTrusted ? compiled : trustedSource(compiled, isFunction);
   if (typeof text !== "string") return text;
   const refusal =
-    isTrusted && hasTrustedTypesEval(list)
-      ? null
-      : evalRefusal(list, isFunction ? functionSource(values) : text);
+    isTrusted && hasTrustedTypesEval(list) ? null : evalRefusal(list, text);
   if (refusal != null) return { error: refusal };
-  return text === source ? undefined : text;
+  return text === compiled ? undefined : text;
 }
 
 export function installPolicies(): void {

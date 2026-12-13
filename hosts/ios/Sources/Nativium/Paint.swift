@@ -2,7 +2,7 @@ import Accelerate
 import NativiumCore
 import UIKit
 
-struct Shadow {
+struct Shadow: Equatable {
   var offset: CGSize
   var blur: CGFloat
   var spread: CGFloat
@@ -54,7 +54,7 @@ enum FilterStep {
   }
 }
 
-struct Background {
+struct Background: Equatable {
   var kind: UInt8
   var raw: SnLayer
   var url: String
@@ -91,6 +91,13 @@ struct Background {
     locations = stops.map { CGFloat($0.offset) }
   }
 
+  static func == (lhs: Background, rhs: Background) -> Bool {
+    lhs.kind == rhs.kind && lhs.url == rhs.url && lhs.image === rhs.image && lhs.tile == rhs.tile
+      && lhs.step == rhs.step && lhs.clip == rhs.clip && lhs.start == rhs.start && lhs.end == rhs.end
+      && lhs.center == rhs.center && lhs.radius == rhs.radius && lhs.angle == rhs.angle && lhs.colors == rhs.colors
+      && lhs.locations == rhs.locations
+  }
+
   mutating func place(_ image: CGImage?) {
     self.image = image
     guard let image else { return }
@@ -118,7 +125,7 @@ struct Background {
   }
 }
 
-struct TableEdge {
+struct TableEdge: Equatable {
   var kind: UInt8
   var rect: CGRect
   var start: CGPoint
@@ -246,6 +253,7 @@ struct TextPaint {
   var gaps: Array<(Int, CGFloat)>
   var strokeWidth: CGFloat
   var strokeColor: SnColor
+  var highlights: Array<(isText: Bool, x: CGFloat, width: CGFloat, color: SnColor)>
 
   init(_ paint: SnTextPaint) {
     lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
@@ -260,11 +268,14 @@ struct TextPaint {
     ).map { (Int($0), CGFloat($1)) }
     strokeWidth = CGFloat(paint.stroke_width)
     strokeColor = paint.stroke_color
+    highlights = UnsafeBufferPointer(start: paint.highlights, count: paint.highlight_count).map {
+      ($0.kind == 1, CGFloat($0.x), CGFloat($0.width), $0.color)
+    }
   }
 
   var isNarrow: Bool {
     lines.allSatisfy(\.color.isNarrow) && (mark.isEmpty || markColor.isNarrow)
-      && (strokeWidth == 0 || strokeColor.isNarrow)
+      && (strokeWidth == 0 || strokeColor.isNarrow) && highlights.allSatisfy(\.color.isNarrow)
   }
 
   func ink(around box: CGRect, baseline: CGFloat) -> CGRect {
@@ -546,7 +557,7 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
   }
 }
 
-struct Edges {
+struct Edges: Equatable {
   var widths: Array<CGFloat>
   var colors: Array<CGColor?>
   var inner: Array<CGColor?>

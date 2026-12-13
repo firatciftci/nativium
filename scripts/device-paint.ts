@@ -82,6 +82,13 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .spilled .scroller { height: 26px; overflow: auto; scrollbar-width: none; background: rgb(250 220 220); font-size: 0; line-height: 0; }
 .spilled .scroller div { height: 60px; padding-left: 16px; }
 .spilled .scroller i { width: 30px; height: 12px; background: rgb(30 60 200); }
+.g > .small { order: 5; width: 44px; height: 20px; }
+.grad { padding: 0; border: 0; background: linear-gradient(rgb(200 30 30), rgb(30 30 200)); }
+.grad.across { background: linear-gradient(to right, rgb(200 30 30), rgb(30 200 60)); }
+.grad.boxed { padding: 3px; border: 3px solid rgb(30 60 200); height: 8px; }
+.grad.stops { background: linear-gradient(rgb(40 40 40) 0 30%, rgb(250 220 220) 30% 70%, rgb(30 60 200) 70%); }
+.small.change { padding: 3px; height: 8px; border-color: rgb(30 60 200) rgb(30 60 200) rgb(200 30 30); }
+.small.change b { height: 6px; margin: 0; }
 </style>
 <div class="g">
 <div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
@@ -100,6 +107,15 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe scrolled"><div class="carousel"><b></b><b></b><b></b></div></div>
 <div class="probe spilled"><p><i></i><i></i></p><div class="scroller"><div><i></i></div></div></div>
 <div class="probe paged"><div class="pages"><i></i><i></i><i></i><i></i></div></div>
+<div class="probe small grad"></div>
+<div class="probe small grad across"></div>
+<div class="probe small grad boxed"></div>
+<div class="probe small grad stops"></div>
+<div class="probe small grad" id="sn-grow" style="height: 12px"></div>
+<div class="probe small change" id="sn-color"><b></b></div>
+<div class="probe small change" id="sn-border"><b></b></div>
+<div class="probe small change" id="sn-shadow"><b></b></div>
+<div class="probe small change" id="sn-revert"><b></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -108,6 +124,19 @@ const SETUP = `(() => {
   host.setAttribute("style", "position: absolute; left: 0; top: 72px; right: 0; min-height: 800px; background: white; z-index: 2147483647");
   host.innerHTML = '<div id="sn-marker" style="width: 12px; height: 12px; background: rgb(255 0 255)"></div>' + ${JSON.stringify(PROBES)};
   document.body.append(host);
+  const find = (id) => document.getElementById(id).style;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    find("sn-color").backgroundColor = "rgb(30 200 60)";
+    find("sn-revert").backgroundColor = "rgb(30 200 60)";
+    setTimeout(() => {
+      find("sn-border").borderWidth = "5px";
+      find("sn-border").borderBottomColor = "rgb(30 200 60)";
+      find("sn-shadow").boxShadow = "inset 0 0 0 3px rgb(40 40 40)";
+      find("sn-revert").backgroundColor = "";
+      find("sn-grow").height = "20px";
+      find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
+    }, 150);
+  }));
 })()`;
 const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
@@ -311,7 +340,7 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
       hasTouch: true,
     });
     await page.goto(`${base}/oracle`);
-    await delay(500);
+    await delay(1000);
     const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
       Shot,
       "png"

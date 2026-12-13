@@ -5,7 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
-import { bundleApp, devServer, stop, tap, walkRoutes } from "./harness.ts";
+import {
+  bundleApp,
+  devServer,
+  rendersWithoutOrigin,
+  stop,
+  tap,
+  walkRoutes,
+} from "./harness.ts";
 
 const root = fileURLToPath(
   new URL("../../../../frameworks/react-router", import.meta.url),
@@ -33,13 +40,14 @@ it("runs React Router in development, with loaders on the dev server", async () 
   }
 }, 300_000);
 
-it("runs React Router in a release build, with loaders on the app's origin", async () => {
+it("runs React Router in a release build, with its first route in the bundle and loaders on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-react-router-"));
   const { child, output, started } = devServer(root, []);
   let host: HeadlessHost | null = null;
   try {
     const bundle = await bundleApp(root, out);
     expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
+    await rendersWithoutOrigin(bundle, "React Router");
     const created = new HeadlessHost(await started, {
       script: path.join(bundle, "main.js"),
     });

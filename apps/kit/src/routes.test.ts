@@ -154,6 +154,8 @@ const RECORD = `(() => {
     ));
   return true;
 })()`;
+const READY = `document.readyState === "complete" && document.querySelector("main") != null && history.state?.["sveltekit:metadata"] != null`;
+const RELOADED = `navigation.activation !== globalThis.startActivation && ${READY}`;
 const COLLECT = `JSON.stringify([JSON.parse(sessionStorage.getItem("navlog") ?? "[]"), new URL(navigation.currentEntry.url).pathname, navigation.canGoBack, navigation.activation === globalThis.startActivation ? null : navigation.activation.navigationType])`;
 
 type Step = {
@@ -162,7 +164,7 @@ type Step = {
   back?: true;
   forward?: true;
   reach: string;
-  webReach?: string;
+  loads?: true;
 };
 type Scenario = { start: string; steps: Array<Step> };
 
@@ -189,10 +191,10 @@ const SCENARIOS: Array<Scenario> = [
     start: "/plain",
     steps: [
       { type: ["input[name=name]", "Kay"], reach: "/plain" },
-      { tap: ".add", reach: "/plain", webReach: "/plain?/add" },
+      { tap: ".add", reach: "/plain?/add", loads: true },
     ],
   },
-  { start: "/plain", steps: [{ tap: ".leave", reach: "/about" }] },
+  { start: "/plain", steps: [{ tap: ".leave", reach: "/about", loads: true }] },
 ];
 
 async function settled(): Promise<void> {
@@ -201,9 +203,7 @@ async function settled(): Promise<void> {
 
 async function inChromium(page: Page, scenario: Scenario): Promise<unknown> {
   await page.goto(new URL(scenario.start, url).href);
-  await page.waitForFunction(
-    "document.querySelector('main') != null && document.readyState === 'complete'",
-  );
+  await page.waitForFunction(READY);
   await settled();
   await page.evaluate(RECORD);
   for (const step of scenario.steps) {
@@ -212,15 +212,24 @@ async function inChromium(page: Page, scenario: Scenario): Promise<unknown> {
     if (step.back === true) await page.goBack({ waitUntil: "commit" });
     if (step.forward === true) await page.evaluate("history.forward()");
     await page.waitForFunction(
-      `location.pathname + location.search === ${JSON.stringify(step.webReach ?? step.reach)}`,
+      `location.pathname + location.search === ${JSON.stringify(step.reach)}`,
     );
+    if (step.loads === true) await page.waitForFunction(RELOADED);
     await settled();
   }
   return JSON.parse(String(await page.evaluate(COLLECT)));
 }
 
+async function isTrue(expression: string): Promise<boolean> {
+  return (await drive("eval", [expression])) === true;
+}
+
 async function onHeadless(scenario: Scenario): Promise<unknown> {
+  await until(async () =>
+    isTrue(`globalThis.__nativium_router != null && ${READY}`),
+  );
   await goto(scenario.start);
+  await until(async () => isTrue(READY));
   await settled();
   await drive("eval", [RECORD]);
   for (const step of scenario.steps) {
@@ -229,6 +238,7 @@ async function onHeadless(scenario: Scenario): Promise<unknown> {
     if (step.back === true) await drive("back");
     if (step.forward === true) await drive("eval", ["history.forward()"]);
     await until(async () => (await path()) === step.reach);
+    if (step.loads === true) await until(async () => isTrue(RELOADED));
     await settled();
   }
   return JSON.parse(String(await drive("eval", [COLLECT])));
@@ -310,7 +320,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await shows(".added", "Grace");
     expect(await text(".names")).toBe("Grace");
     expect(await text(".status")).toBe("200");
-    expect(await path()).toBe("/plain");
+    expect(await path()).toBe("/plain?/add");
     expect(await drive("eval", ["history.length"])).toBeGreaterThan(1);
     await drive("tap", [".add"]);
     await shows(".missing", "A name is required");

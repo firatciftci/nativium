@@ -34,6 +34,7 @@ internal class TextDecor(val key: Long, values: FloatArray) {
   val gapSizes: FloatArray
   val strokeWidth: Float
   val strokeColor: Int
+  val highlights: List<TextSpan>
 
   init {
     val reader = SvgDrawing.Reader(values)
@@ -52,8 +53,11 @@ internal class TextDecor(val key: Long, values: FloatArray) {
     }
     strokeWidth = reader.float()
     strokeColor = reader.color()
+    highlights = List(reader.int()) { TextSpan(reader.int() == 1, reader.float(), reader.float(), reader.color()) }
   }
 }
+
+internal class TextSpan(val isText: Boolean, val x: Float, val width: Float, val color: Int)
 
 internal class InkLine(val path: Path, val color: Int, val overText: Boolean)
 
