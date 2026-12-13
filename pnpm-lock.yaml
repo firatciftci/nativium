@@ -1288,16 +1288,13 @@ importers:
       '@nativium/core':
         specifier: workspace:*
         version: link:../core
-      svelte:
-        specifier: ^5.60.0
-        version: 5.60.2(@typescript-eslint/types@8.75.0)
     devDependencies:
-      '@nativium/vite':
-        specifier: workspace:*
-        version: link:../vite
       preact:
         specifier: ^11.3.0
         version: 11.3.0
+      svelte:
+        specifier: ^5.60.2
+        version: 5.60.2(@typescript-eslint/types@8.75.0)
     linkDirectory: false
     publishDirectory: dist
 

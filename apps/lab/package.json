@@ -3,7 +3,6 @@
   "type": "module",
   "imports": {
     "#utils": "./src/lib/utils.ts",
-    "#ui/*": "./src/lib/components/ui/*/index.ts",
     "#lib/*": "./src/lib/*"
   },
   "private": true,
