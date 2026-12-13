@@ -30,12 +30,13 @@ import {
   setHandler,
   trust,
 } from "#web/events";
-import { exposeInterfaces } from "#web/idl";
+import { exposeInterfaces, replaceable } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
+import { frameNavigation } from "./navigation.ts";
 import {
   addRealm,
   delayLoad,
@@ -56,6 +57,7 @@ const OWN = new Set([
   "frameElement",
   "document",
   "location",
+  "navigation",
   "length",
   "name",
   "origin",
@@ -171,6 +173,7 @@ function realmWindow(frame: FrameWindow): object | null {
   Object.assign(descriptors, schedulers(global));
   for (const name of [...OWN, ...EVENT_TARGET])
     descriptors[name] = forwarded(frame, name);
+  descriptors.origin = replaceable(global, "origin", () => frame.origin);
   Object.defineProperties(global, descriptors);
   installRealmRuntime(global);
   fixRealm(global);
@@ -198,6 +201,11 @@ export class FrameWindow extends EventTarget {
     this.#context = context;
     this.global = realmWindow(this) ?? this;
     if (this.global !== this) return;
+    Object.defineProperty(
+      this,
+      "origin",
+      replaceable(this, "origin", () => appOrigin()),
+    );
     for (const name of Object.getOwnPropertyNames(globalThis)) {
       if (
         OWN.has(name) ||
@@ -268,6 +276,10 @@ export class FrameWindow extends EventTarget {
       replace: () => {},
       reload: () => {},
     };
+  }
+
+  get navigation(): object {
+    return this.#context.navigation.navigation;
   }
 
   get length(): number {
@@ -378,6 +390,7 @@ export class FrameContext {
   private srcdoc: string | null = null;
   private loaded: () => void = () => {};
   readonly element: SNElement;
+  readonly navigation = frameNavigation();
   document: SNDocument;
   window: FrameWindow | null = null;
 
@@ -446,6 +459,7 @@ export class FrameContext {
       );
       this.attach(next);
       this.document = next;
+      this.navigation.commit(next.URL);
       setReadyState(next, "loading");
       scriptable(() => {
         renderDocument(next, srcdoc ?? "");

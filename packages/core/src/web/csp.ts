@@ -797,6 +797,8 @@ export function trustedTypeRequirements(
   return found;
 }
 
+const ANONYMOUS = "(function anonymous";
+
 export function isSinkAllowed(
   list: PolicyList,
   policies: Array<Policy>,
@@ -813,7 +815,7 @@ export function isSinkAllowed(
       effective: "require-trusted-types-for",
       directive: policy.directives.get("require-trusted-types-for") ?? null,
       blocked: "trusted-types-sink",
-      sample: `${sink}|${value.slice(0, 40)}`,
+      sample: `${sink}|${(sink === "Function" && value.startsWith(ANONYMOUS) ? value.slice(ANONYMOUS.length) : value).slice(0, 40)}`,
       target: null,
       location,
     };

@@ -51,3 +51,7 @@ it("keeps navigation API state and classic history state like Chromium", async (
 it("handles interception, precommit handlers, and errors like Chromium", async () => {
   await compare("edges");
 });
+
+it("gives each frame window its own navigation object like Chromium", async () => {
+  await compare("frames");
+});

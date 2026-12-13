@@ -324,6 +324,13 @@ typedef struct {
 } SnTextLine;
 
 typedef struct {
+  uint8_t kind;
+  float x;
+  float width;
+  SnColor color;
+} SnTextSpan;
+
+typedef struct {
   const SnTextLine *lines;
   size_t line_count;
   const SnShadow *shadows;
@@ -337,6 +344,8 @@ typedef struct {
   size_t gap_count;
   float stroke_width;
   SnColor stroke_color;
+  const SnTextSpan *highlights;
+  size_t highlight_count;
 } SnTextPaint;
 
 typedef struct {

@@ -366,6 +366,7 @@ const validation = { isStale: false };
 const watched = new Map<string, ElementSet>();
 
 const flushStarting = new Set<() => void>();
+const flushEnding = new Set<() => void>();
 const shadows = { count: 0 };
 
 export type CustomHooks = {
@@ -628,6 +629,10 @@ export function beforeFlush(listener: () => void): void {
   flushStarting.add(listener);
 }
 
+export function afterFlush(listener: () => void): void {
+  flushEnding.add(listener);
+}
+
 export function watchSheetOwners(changed: (owner: SNElement) => void): void {
   sheetOwners.changed = changed;
 }
@@ -742,22 +747,25 @@ class Bridge {
       this.title = title;
       this.words.push(OP.setTitle, this.string(title));
     }
-    if (this.backend == null || this.words.length === 0) return;
-    const words = new Uint32Array(this.words);
-    const { strings } = this;
-    this.words = [];
-    this.strings = [];
-    const start = performance.now();
-    this.backend.apply(words, strings);
-    const flushed = {
-      words: words.length,
-      strings: strings.length,
-      milliseconds: performance.now() - start,
-    };
-    for (const listener of this.flushListeners) listener(flushed);
-    for (const listener of layoutListeners) listener();
-    settle(isScheduled);
-    resnap(isScheduled);
+    if (this.backend == null) return;
+    if (this.words.length > 0) {
+      const words = new Uint32Array(this.words);
+      const { strings } = this;
+      this.words = [];
+      this.strings = [];
+      const start = performance.now();
+      this.backend.apply(words, strings);
+      const flushed = {
+        words: words.length,
+        strings: strings.length,
+        milliseconds: performance.now() - start,
+      };
+      for (const listener of this.flushListeners) listener(flushed);
+      for (const listener of layoutListeners) listener();
+      settle(isScheduled);
+      resnap(isScheduled);
+    }
+    for (const listener of flushEnding) listener();
   }
 }
 

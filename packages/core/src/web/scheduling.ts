@@ -122,50 +122,65 @@ function stringHandler(
   return { source, isBlocked };
 }
 
+const NESTING_LIMIT = 5;
+const CLAMP = 4;
+const timers = new Map<number, { native: number; pending: Set<Entry> }>();
+const nesting = { level: 0, lastId: 0 };
+
 function routeTimers(): void {
-  const entries = new Map<number, Set<Entry>>();
+  const nativeTimeout: unknown = Reflect.get(globalThis, "setTimeout");
+  const nativeClear: unknown = Reflect.get(globalThis, "clearTimeout");
+  if (typeof nativeTimeout !== "function" || typeof nativeClear !== "function")
+    return;
   for (const name of ["setTimeout", "setInterval"] as const) {
-    const native: unknown = Reflect.get(globalThis, name);
-    if (typeof native !== "function") continue;
     const routed = {
       [name](handler: unknown, ...rest: Array<unknown>): number {
         const code =
           typeof handler === "function" ? null : stringHandler(name, handler);
-        if (code?.isBlocked === true)
-          return Reflect.apply(native, globalThis, [
-            () => {},
-            rest[0],
-          ]) as number;
         const [timeout, ...args] = rest;
         const callback =
           code == null
             ? (handler as (...values: Array<unknown>) => void)
             : () => {
-                runClassicScript(code.source, scriptURL());
+                if (!code.isBlocked) runClassicScript(code.source, scriptURL());
               };
-        const id = Reflect.apply(native, globalThis, [
-          () => {
-            const pending = entries.get(id) ?? new Set();
-            entries.set(id, pending);
-            const entry: Entry = {
-              rank: () => TIMER_RANK,
-              run: () => {
-                pending.delete(entry);
-                if (name === "setTimeout" && pending.size === 0)
-                  entries.delete(id);
-                Reflect.apply(callback, globalThis, args);
-              },
-            };
-            pending.add(entry);
-            queue.push(entry);
-            try {
-              runNext();
-            } finally {
-              schedule();
-            }
-          },
-          timeout,
-        ]) as number;
+        const isRepeating = name === "setInterval" && code?.isBlocked !== true;
+        const id = ++nesting.lastId;
+        const timer = { native: 0, pending: new Set<Entry>() };
+        timers.set(id, timer);
+        const arm = (level: number): void => {
+          const wanted = Number(timeout);
+          const isShort = Number.isNaN(wanted) || wanted < CLAMP;
+          const delay = isShort && level > NESTING_LIMIT ? CLAMP : timeout;
+          timer.native = Reflect.apply(nativeTimeout, globalThis, [
+            () => {
+              const entry: Entry = {
+                rank: () => TIMER_RANK,
+                run: () => {
+                  timer.pending.delete(entry);
+                  if (!isRepeating) timers.delete(id);
+                  const outer = nesting.level;
+                  nesting.level = level + 1;
+                  try {
+                    Reflect.apply(callback, globalThis, args);
+                  } finally {
+                    nesting.level = outer;
+                    if (isRepeating && timers.get(id) === timer) arm(level + 1);
+                  }
+                },
+              };
+              timer.pending.add(entry);
+              queue.push(entry);
+              try {
+                runNext();
+              } finally {
+                schedule();
+              }
+            },
+            delay,
+          ]) as number;
+        };
+        arm(nesting.level);
         return id;
       },
     }[name];
@@ -176,15 +191,13 @@ function routeTimers(): void {
     });
   }
   for (const name of ["clearTimeout", "clearInterval"] as const) {
-    const native: unknown = Reflect.get(globalThis, name);
-    if (typeof native !== "function") continue;
     const routed = {
-      [name](id?: number): void {
-        Reflect.apply(native, globalThis, [id]);
-        if (id == null) return;
-        const pending = entries.get(id) ?? [];
-        for (const entry of pending) remove(entry);
-        entries.delete(id);
+      [name](id?: unknown): void {
+        const timer = timers.get(Number(id));
+        if (timer == null) return;
+        timers.delete(Number(id));
+        Reflect.apply(nativeClear, globalThis, [timer.native]);
+        for (const entry of timer.pending) remove(entry);
       },
     }[name];
     Object.defineProperty(globalThis, name, {

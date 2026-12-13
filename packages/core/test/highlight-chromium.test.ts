@@ -1,6 +1,8 @@
 import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
+import type { SNText } from "#renderer";
+import { flush, nativeHost, slots } from "#renderer";
 import Counter from "./fixtures/Counter.svelte";
 
 type Scenario = () => unknown;
@@ -197,4 +199,100 @@ it("computes ::highlight() styles like Chromium", async () => {
     paragraph.remove();
     return out;
   });
+});
+
+it("paints ::highlight() spans with the text, topmost priority first", async () => {
+  const app = render(Counter);
+  const style = document.createElement("style");
+  style.textContent = [
+    "::highlight(low) { color: rgb(255, 0, 0); background-color: rgb(0, 0, 255) }",
+    "::highlight(high) { color: rgb(0, 128, 0) }",
+    "::highlight(plain) { background-color: rgb(9, 9, 9) }",
+  ].join("\n");
+  document.head.append(style);
+  const paragraph = document.createElement("p");
+  paragraph.textContent = "abcdefghij";
+  document.body.append(paragraph);
+  const text = paragraph.firstChild as Text;
+  const rangeOf = (start: number, end: number): Range => {
+    const range = new Range();
+    range.setStart(text, start);
+    range.setEnd(text, end);
+    return range;
+  };
+  const edges = (start: number, end: number): Array<number> => {
+    const rect = rangeOf(start, end).getBoundingClientRect();
+    return [rect.left, rect.width];
+  };
+  const spans = (): Array<[number, number, number, string]> =>
+    JSON.parse(
+      nativeHost()?.text?.(
+        JSON.stringify({
+          op: "highlightSpans",
+          node: slots(text as unknown as SNText).nodeId,
+        }),
+      ) ?? "[]",
+    ) as Array<[number, number, number, string]>;
+  try {
+    const low = new Highlight(rangeOf(1, 6));
+    const high = new Highlight(
+      new StaticRange({
+        startContainer: text,
+        startOffset: 4,
+        endContainer: text,
+        endOffset: 8,
+      }),
+    );
+    high.priority = 1;
+    CSS.highlights.set("high", high);
+    CSS.highlights.set("low", low);
+    CSS.highlights.set("unstyled", new Highlight(rangeOf(0, 2)));
+    flush();
+    const round = (list: Array<[number, number, number, string]>) =>
+      list.map(([kind, x, width, color]) => [
+        kind,
+        Math.round(x * 100) / 100,
+        Math.round(width * 100) / 100,
+        color,
+      ]);
+    const at = (start: number, end: number): Array<number> =>
+      edges(start, end).map((value) => Math.round(value * 100) / 100);
+    expect(round(spans())).toEqual([
+      [0, ...at(1, 6), "rgb(0, 0, 255)"],
+      [1, ...at(1, 4), "rgb(255, 0, 0)"],
+      [1, ...at(4, 8), "rgb(0, 128, 0)"],
+    ]);
+    high.priority = -1;
+    flush();
+    expect(round(spans())).toEqual([
+      [0, ...at(1, 6), "rgb(0, 0, 255)"],
+      [1, ...at(1, 6), "rgb(255, 0, 0)"],
+      [1, ...at(6, 8), "rgb(0, 128, 0)"],
+    ]);
+    low.add(rangeOf(9, 10));
+    CSS.highlights.set("plain", new Highlight(rangeOf(0, 1)));
+    flush();
+    expect(round(spans())).toEqual([
+      [0, ...at(1, 6), "rgb(0, 0, 255)"],
+      [0, ...at(9, 10), "rgb(0, 0, 255)"],
+      [0, ...at(0, 1), "rgb(9, 9, 9)"],
+      [1, ...at(1, 6), "rgb(255, 0, 0)"],
+      [1, ...at(6, 8), "rgb(0, 128, 0)"],
+      [1, ...at(9, 10), "rgb(255, 0, 0)"],
+    ]);
+    const range = [...low][0] as Range;
+    range.setEnd(text, 3);
+    await Promise.resolve();
+    expect(round(spans()).slice(0, 1)).toEqual([
+      [0, ...at(1, 3), "rgb(0, 0, 255)"],
+    ]);
+    CSS.highlights.clear();
+    flush();
+    expect(spans()).toEqual([]);
+  } finally {
+    CSS.highlights.clear();
+    style.remove();
+    paragraph.remove();
+    await app.destroy();
+  }
 });
