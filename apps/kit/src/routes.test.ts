@@ -164,7 +164,6 @@ type Step = {
   back?: true;
   forward?: true;
   reach: string;
-  webReach?: string;
   loads?: true;
 };
 type Scenario = { start: string; steps: Array<Step> };
@@ -192,7 +191,7 @@ const SCENARIOS: Array<Scenario> = [
     start: "/plain",
     steps: [
       { type: ["input[name=name]", "Kay"], reach: "/plain" },
-      { tap: ".add", reach: "/plain", webReach: "/plain?/add", loads: true },
+      { tap: ".add", reach: "/plain?/add", loads: true },
     ],
   },
   { start: "/plain", steps: [{ tap: ".leave", reach: "/about", loads: true }] },
@@ -213,7 +212,7 @@ async function inChromium(page: Page, scenario: Scenario): Promise<unknown> {
     if (step.back === true) await page.goBack({ waitUntil: "commit" });
     if (step.forward === true) await page.evaluate("history.forward()");
     await page.waitForFunction(
-      `location.pathname + location.search === ${JSON.stringify(step.webReach ?? step.reach)}`,
+      `location.pathname + location.search === ${JSON.stringify(step.reach)}`,
     );
     if (step.loads === true) await page.waitForFunction(RELOADED);
     await settled();
@@ -321,7 +320,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await shows(".added", "Grace");
     expect(await text(".names")).toBe("Grace");
     expect(await text(".status")).toBe("200");
-    expect(await path()).toBe("/plain");
+    expect(await path()).toBe("/plain?/add");
     expect(await drive("eval", ["history.length"])).toBeGreaterThan(1);
     await drive("tap", [".add"]);
     await shows(".missing", "A name is required");

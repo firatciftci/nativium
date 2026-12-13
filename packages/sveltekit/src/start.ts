@@ -15,14 +15,9 @@ type Payload = {
 };
 type Env = Record<string, string>;
 type ActionResult =
-  | {
-      type: "success" | "failure";
-      status: number;
-      data?: unknown;
-      location?: string;
-    }
+  | { type: "success" | "failure"; status: number; data?: unknown }
   | { type: "redirect"; status: number; location: string }
-  | { type: "error"; status?: number; error: unknown; location?: string };
+  | { type: "error"; status?: number; error: unknown };
 type Client = {
   goto: (url: string) => Promise<void>;
   invalidateAll: () => Promise<void>;
@@ -78,13 +73,6 @@ function isActionResult(value: unknown): value is ActionResult {
     "type" in value &&
     RESULTS.has(String(value.type))
   );
-}
-
-function actionLocation(action: URL): string {
-  const location = new URL(action);
-  for (const key of location.searchParams.keys())
-    if (key.startsWith("/")) location.searchParams.delete(key);
-  return location.href;
 }
 
 async function post(
@@ -162,7 +150,7 @@ async function submit(form: FormPost, kit: Kit): Promise<void> {
   }
   if (result.type === "success") form.form.reset();
   await client.apply_action_navigation(
-    new URL(result.location ?? actionLocation(form.action), location.href).href,
+    form.action.href,
     result,
     result.type === "success",
   );

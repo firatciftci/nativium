@@ -102,7 +102,7 @@ import {
   installGeolocation,
 } from "#web/geolocation";
 import { DOMRectReadOnly } from "#web/geometry";
-import { exposeInterfaces, idl, slotted } from "#web/idl";
+import { exposeInterfaces, idl, replaceable, slotted } from "#web/idl";
 import { installCrossOriginIsolated } from "#web/isolation";
 import { lockManager } from "#web/locks";
 import {
@@ -841,6 +841,13 @@ export function installWindow(): void {
     configurable: true,
   });
   Object.defineProperties(globalThis, {
+    origin: replaceable(globalThis, "origin", () => {
+      try {
+        return new URL(document.URL).origin;
+      } catch {
+        return "null";
+      }
+    }),
     ...handlerDescriptors(WINDOW_EVENTS),
     onunload: {
       get: () => null,
