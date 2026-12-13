@@ -11,11 +11,169 @@ index 6951fb848ede91767e895ab248106276546e2ff0..52051c49394790894b3d661e53996ce2
  							state = "keyframeRule-begin";
  						} else {
  							state = "before-selector";
+diff --git a/lib/CSSPositionTryRule.js b/lib/CSSPositionTryRule.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..f51d40454dc8988d226b5e5680fb2048303e1c63
+--- /dev/null
++++ b/lib/CSSPositionTryRule.js
+@@ -0,0 +1,71 @@
++//.CommonJS
++var CSSOM = {
++	CSSRule: require("./CSSRule").CSSRule
++};
++var styleDeclarationProvider = require("./styleDeclarationProvider");
++Object.defineProperty(CSSOM, "CSSStyleDeclaration", {
++	enumerable: true,
++	configurable: true,
++	get: styleDeclarationProvider.getCSSStyleDeclaration
++});
++///CommonJS
++
++
++/**
++ * @constructor
++ * @see https://drafts.csswg.org/css-anchor-position-1/#interfaces
++ */
++CSSOM.CSSPositionTryRule = function CSSPositionTryRule() {
++	CSSOM.CSSRule.call(this);
++	this.__name = "";
++	this.__style = new CSSOM.CSSStyleDeclaration();
++	this.__style.parentRule = this;
++};
++
++CSSOM.CSSPositionTryRule.prototype = Object.create(CSSOM.CSSRule.prototype);
++CSSOM.CSSPositionTryRule.prototype.constructor = CSSOM.CSSPositionTryRule;
++
++Object.setPrototypeOf(CSSOM.CSSPositionTryRule, CSSOM.CSSRule);
++
++Object.defineProperty(CSSOM.CSSPositionTryRule.prototype, "type", {
++	value: 0,
++	writable: false
++});
++
++Object.defineProperty(CSSOM.CSSPositionTryRule.prototype, "name", {
++	get: function() {
++		return this.__name;
++	},
++	set: function(value) {
++		this.__name = value;
++	}
++});
++
++//FIXME
++//CSSOM.CSSPositionTryRule.prototype.insertRule = CSSStyleSheet.prototype.insertRule;
++//CSSOM.CSSPositionTryRule.prototype.deleteRule = CSSStyleSheet.prototype.deleteRule;
++
++Object.defineProperty(CSSOM.CSSPositionTryRule.prototype, "style", {
++	get: function() {
++		return this.__style;	
++	},
++	set: function(value) {
++		if (typeof value === "string") {
++			this.__style.cssText = value;
++		} else {
++			this.__style = value;
++		}
++	}
++});
++
++// http://www.opensource.apple.com/source/WebCore/WebCore-955.66.1/css/WebKitCSSPositionTryRule.cpp
++Object.defineProperty(CSSOM.CSSPositionTryRule.prototype, "cssText", {
++  get: function() {
++    return "@position-try " + this.name + " {" + (this.style.cssText ? " " + this.style.cssText : "") + " }";
++  }
++});
++
++
++//.CommonJS
++exports.CSSPositionTryRule = CSSOM.CSSPositionTryRule;
++///CommonJS
+diff --git a/lib/index.js b/lib/index.js
+index 2423e9934409a0c609a0f2d3e31b9e3a9013861a..c04082db6310144c72313b6e9d5e7ec68e889a7e 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -24,6 +24,7 @@ exports.CSSNestedDeclarations = require('./CSSNestedDeclarations').CSSNestedDecl
+ exports.CSSGroupingRule = require('./CSSGroupingRule').CSSGroupingRule;
+ exports.CSSCounterStyleRule = require('./CSSCounterStyleRule').CSSCounterStyleRule;
+ exports.CSSPropertyRule = require('./CSSPropertyRule').CSSPropertyRule;
++exports.CSSPositionTryRule = require('./CSSPositionTryRule').CSSPositionTryRule;
+ exports.CSSConditionRule = require('./CSSConditionRule').CSSConditionRule;
+ exports.CSSStyleRule = require('./CSSStyleRule').CSSStyleRule;
+ exports.MediaList = require('./MediaList').MediaList;
 diff --git a/lib/parse.js b/lib/parse.js
-index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..4ef6d258bc3b1b40c3e1d3792b59b65e73f5e3f4 100644
+index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..6c3eb91e19d141719c8c5b9552a0280a4f6fbe1b 100644
 --- a/lib/parse.js
 +++ b/lib/parse.js
-@@ -3134,7 +3134,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -54,6 +54,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 		"containerBlock": true,
+ 		"conditionBlock": true,
+ 		"counterStyleBlock": true,
++		"positionTryBlock": true,
+ 		"propertyBlock": true,
+ 		'documentRule-begin': true,
+ 		"scopeBlock": true,
+@@ -105,7 +106,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 	var ancestorRules = [];
+ 	var prevScope;
+ 
+-	var name, priority = "", styleRule, mediaRule, containerRule, counterStyleRule, propertyRule, supportsRule, importRule, fontFaceRule, keyframesRule, documentRule, hostRule, startingStyleRule, scopeRule, pageRule, layerBlockRule, layerStatementRule, nestedSelectorRule, namespaceRule;
++	var name, priority = "", styleRule, mediaRule, containerRule, counterStyleRule, positionTryRule, propertyRule, supportsRule, importRule, fontFaceRule, keyframesRule, documentRule, hostRule, startingStyleRule, scopeRule, pageRule, layerBlockRule, layerStatementRule, nestedSelectorRule, namespaceRule;
+ 
+ 	// Track defined namespace prefixes for validation
+ 	var definedNamespacePrefixes = {};
+@@ -2434,6 +2435,16 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 						i += "counter-style".length;
+ 					}, cannotBeNested);
+ 					break;
++				} else if (token.startsWith("@position-try", i)) {
++					buffer = "";
++					var cannotBeNested = !canAtRuleBeNested();
++					validateAtRule("@position-try", function () {
++						state = "positionTryBlock"
++						positionTryRule = new CSSOM.CSSPositionTryRule();
++						positionTryRule.__starts = i;
++						i += "position-try".length;
++					}, cannotBeNested);
++					break;
+ 				} else if (token.startsWith("@property", i)) {
+ 					buffer = "";
+ 					// @property can be nested only inside CSSScopeRule or CSSConditionRule
+@@ -2658,6 +2669,18 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 						styleRule = counterStyleRule;
+ 					}
+ 					buffer = "";
++				} else if (state === "positionTryBlock") {
++					var positionTryName = buffer.trim().replace(newlineRemovalRegExp, "");
++					if (positionTryName.startsWith("--") && !whitespaceAndDotRegExp.test(positionTryName)) {
++						positionTryRule.name = positionTryName;
++						if (parentRule) {
++							positionTryRule.__parentRule = parentRule;
++						}
++						positionTryRule.__parentStyleSheet = styleSheet;
++						styleRule = positionTryRule;
++						state = "before-name";
++					}
++					buffer = "";
+ 				} else if (state === "propertyBlock") {
+ 					var propertyName = buffer.trim().replace(newlineRemovalRegExp, "");
+ 					// Validate: name must start with -- (custom property)
+@@ -3074,6 +3097,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 					state = "before-selector";
+ 					break;
+ 				}
++				if (state === "positionTryBlock") {
++					if (positionTryRule.__parentRule) {
++						currentScope = positionTryRule.__parentRule;
++					}
++					styleRule = null;
++					buffer = "";
++					state = "before-selector";
++					break;
++				}
+ 				if (state === "propertyBlock") {
+ 					// Only process if name was set (valid)
+ 					if (propertyRule.__name) {
+@@ -3134,7 +3166,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  							}
  						}
  						buffer = "";
@@ -24,3 +182,11 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..4ef6d258bc3b1b40c3e1d3792b59b65e
  							state = "keyframeRule-begin";
  						} else {
  							state = "before-selector";
+@@ -3393,6 +3425,7 @@ CSSOM.CSSGroupingRule = require("./CSSGroupingRule").CSSGroupingRule;
+ CSSOM.CSSMediaRule = require("./CSSMediaRule").CSSMediaRule;
+ CSSOM.CSSCounterStyleRule = require("./CSSCounterStyleRule").CSSCounterStyleRule;
+ CSSOM.CSSPropertyRule = require("./CSSPropertyRule").CSSPropertyRule;
++CSSOM.CSSPositionTryRule = require("./CSSPositionTryRule").CSSPositionTryRule;
+ CSSOM.CSSContainerRule = require("./CSSContainerRule").CSSContainerRule;
+ CSSOM.CSSConditionRule = require("./CSSConditionRule").CSSConditionRule;
+ CSSOM.CSSSupportsRule = require("./CSSSupportsRule").CSSSupportsRule;
