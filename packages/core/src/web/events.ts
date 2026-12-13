@@ -553,7 +553,9 @@ function runHandler(owner: object, name: string, event: Event): void {
     return;
   }
   const result = operations.during("", () =>
-    callbackRealms.run(handler, () => Reflect.apply(handler, owner, [event])),
+    callbackRealms.run(handler, () =>
+      Reflect.apply(handler, event.currentTarget ?? owner, [event]),
+    ),
   );
   if (result === false) event.preventDefault();
 }

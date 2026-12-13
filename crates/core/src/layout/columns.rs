@@ -311,6 +311,10 @@ struct Fill {
 }
 
 fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
+    fill_pages(flow, &|_| height, strict)
+}
+
+fn fill_pages(flow: &Flow, height: &dyn Fn(usize) -> f32, strict: bool) -> Fill {
     let mut columns = Vec::new();
     let mut leads = Vec::new();
     let mut lanes: Vec<(usize, usize, f32)> = Vec::new();
@@ -325,7 +329,7 @@ fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
     };
     loop {
         leads.push(lead);
-        let room = height - lead;
+        let room = height(leads.len() - 1) - lead;
         let limit = start + room + EPSILON;
         let pending = flow
             .points
@@ -527,12 +531,12 @@ pub(super) fn used_columns(
     (count, crate::device::floor_unit(column))
 }
 
-fn stronger(a: Break, b: Break) -> Break {
+fn stronger(a: Break, b: Break, pages: bool) -> Break {
     let rank = |value: Break| {
-        if value.forces_column() {
+        if value.forces(pages) {
             2
         } else {
-            u8::from(value.avoids_column())
+            u8::from(value.avoids(pages))
         }
     };
     if rank(b) > rank(a) { b } else { a }
@@ -627,6 +631,7 @@ impl Layout<'_> {
                 |style| (style.multicol.break_before, style.multicol.break_after),
             )
         };
+        let pages = self.state.paging;
         let mut previous: Option<(f32, Break)> = None;
         for row in rows {
             let first = &self.state.boxes[row[0]].layout;
@@ -643,12 +648,12 @@ impl Layout<'_> {
                 }
                 row_bottom = row_bottom.max(top + layout.location.y + layout.size.height);
                 let (child_before, child_after) = breaks(child);
-                before = stronger(before, child_before);
-                after = stronger(after, child_after);
+                before = stronger(before, child_before, pages);
+                after = stronger(after, child_after, pages);
             }
             match previous {
                 Some((end, previous_after)) => {
-                    let forced = previous_after.forces_column() || before.forces_column();
+                    let forced = previous_after.forces(pages) || before.forces(pages);
                     flow.points.push(Point_ {
                         pos: if forced {
                             end.max(row_top - margin)
@@ -657,13 +662,13 @@ impl Layout<'_> {
                         },
                         end,
                         forced,
-                        avoid: avoid || previous_after.avoids_column() || before.avoids_column(),
+                        avoid: avoid || previous_after.avoids(pages) || before.avoids(pages),
                         orphan: f32::INFINITY,
                         lead: 0.0,
                         tail: 0.0,
                     });
                 }
-                None if before.forces_column() => {
+                None if before.forces(pages) => {
                     let pos = top.max(row_top - margin);
                     flow.points.push(Point_ {
                         pos,
@@ -798,7 +803,8 @@ impl Layout<'_> {
         let child_top = top + layout.location.y;
         let bottom = child_top + layout.size.height;
         let style = self.box_style(child);
-        let inside = style.is_some_and(|style| style.multicol.break_inside.avoids_column());
+        let inside =
+            style.is_some_and(|style| style.multicol.break_inside.avoids(self.state.paging));
         let monolithic = self.is_monolithic(child);
         if monolithic {
             flow.tallest = flow.tallest.max(layout.size.height);
@@ -934,6 +940,93 @@ impl Layout<'_> {
         .oof_candidates
     }
 
+    fn flow(&self, b: usize, members: &[usize], content_top: f32) -> Flow {
+        let mut flow = Flow::default();
+        self.gather(b, -content_top, false, &mut flow);
+        flow.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
+        for point in &mut flow.points {
+            for &(top, bottom, lead, tail) in &flow.clones {
+                if point.end > top + EPSILON && point.pos < bottom - EPSILON {
+                    point.lead += lead;
+                    point.tail += tail;
+                }
+            }
+        }
+        for &member in members {
+            let layout = self.state.boxes[member].layout;
+            if matches!(
+                self.state.boxes[member].style.position,
+                TaffyPosition::Absolute | TaffyPosition::Fixed
+            ) {
+                continue;
+            }
+            let bottom = layout.location.y - content_top + layout.size.height;
+            flow.end = flow.end.max(bottom);
+            flow.total = flow.total.max(bottom + layout.margin.bottom);
+        }
+        flow
+    }
+
+    pub(super) fn compute_pages(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
+        let Some(pages) = self.state.pages else {
+            return taffy::compute_block_layout(self, taffy::NodeId::from(b), inputs, None);
+        };
+        let [width, height] = pages.first.content();
+        self.state.fragmented = true;
+        let children = self.state.boxes[b].children.clone();
+        let found = self.lay_out_flow(b, children.clone(), width, &inputs);
+        let mut columns = Columns::default();
+        let filled = loop {
+            self.state.paging = true;
+            let flow = self.flow(b, &children, 0.0);
+            self.state.paging = false;
+            let filled = fill_pages(&flow, &|index| pages.at(index).content()[1], false);
+            if self.unalign_broken_cells(&flow, &filled.columns) {
+                continue;
+            }
+            self.grow_tracks(&flow, &filled.columns);
+            columns.clones = flow.clones;
+            break filled;
+        };
+        columns.lanes = filled.lanes;
+        let spans = if filled.columns.is_empty() {
+            vec![[0.0, height]]
+        } else {
+            filled.columns
+        };
+        let mut top = 0.0;
+        for (index, span) in spans.iter().enumerate() {
+            let page = pages.at(index);
+            let [_, height] = page.content();
+            columns.segments.push(Segment {
+                start: span[0],
+                top: top + page.margins[0],
+                height,
+                dx: page.margins[3],
+                lead: filled.leads.get(index).copied().unwrap_or(0.0),
+            });
+            columns
+                .boxes
+                .push([page.margins[3], top + page.margins[0], width, height]);
+            top += page.size[1];
+        }
+        let count = columns.segments.len();
+        columns.items.push((children.clone(), 0, count));
+        self.state.boxes[b].children = children;
+        self.state.page_count = count;
+        self.state.boxes[b].columns = Some(Box::new(columns));
+        let mut output = LayoutOutput::from_outer_size(Size {
+            width: pages.first.size[0],
+            height: top,
+        });
+        output.oof_candidates = found;
+        output.oof_positioning_area = Some(OofPositioningArea {
+            size: Size { width, height },
+            offset: Point { x: 0.0, y: 0.0 },
+        });
+        output
+    }
+
     pub(super) fn compute_multicol(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
         let node = taffy::NodeId::from(b);
         let Some(style) = self.state.boxes[b].element.and_then(|id| self.style(id)) else {
@@ -1036,34 +1129,12 @@ impl Layout<'_> {
             } else {
                 let found = self.lay_out_flow(b, members.clone(), column + inline_edges, &inputs);
                 let (height, filled) = loop {
-                    let mut flow = Flow::default();
-                    self.gather(b, -content_top, false, &mut flow);
-                    flow.points.sort_by(|a, b| a.pos.total_cmp(&b.pos));
-                    for point in &mut flow.points {
-                        for &(top, bottom, lead, tail) in &flow.clones {
-                            if point.end > top + EPSILON && point.pos < bottom - EPSILON {
-                                point.lead += lead;
-                                point.tail += tail;
-                            }
-                        }
-                    }
+                    let flow = self.flow(b, members, content_top);
                     columns
                         .clones
                         .extend(flow.clones.iter().map(|&(top, bottom, lead, tail)| {
                             (top + content_top, bottom + content_top, lead, tail)
                         }));
-                    for &member in members {
-                        let layout = self.state.boxes[member].layout;
-                        if matches!(
-                            self.state.boxes[member].style.position,
-                            TaffyPosition::Absolute | TaffyPosition::Fixed
-                        ) {
-                            continue;
-                        }
-                        let bottom = layout.location.y - content_top + layout.size.height;
-                        flow.end = flow.end.max(bottom);
-                        flow.total = flow.total.max(bottom + layout.margin.bottom);
-                    }
                     let remaining =
                         ceiling.map(|ceiling| (ceiling - (cursor - content_top)).max(0.0));
                     let (height, filled) = match multicol.height {

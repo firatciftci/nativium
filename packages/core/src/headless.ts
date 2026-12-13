@@ -41,6 +41,7 @@ import {
   isElement,
   native,
   own,
+  printing,
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
@@ -231,6 +232,14 @@ const setPromiseJobCallbacks: PromiseJobCallbacks = (
   return true;
 };
 
+type WindowProxyState = { global: object; proxy: object | null };
+
+const proxyStates = new WeakMap<object, WindowProxyState>();
+const RECEIVERS = new Map<string, number>([
+  ["get", 1],
+  ["set", 2],
+]);
+
 function nodeRealms(): Realms {
   const contexts = new WeakMap<object, vm.Context>();
   return {
@@ -248,6 +257,32 @@ function nodeRealms(): Realms {
       const context = contexts.get(global);
       if (context == null) throw new TypeError("not the global of a realm");
       return vm.runInContext(source, context, { filename: url }) as unknown;
+    },
+    createWindowProxy: (global) => {
+      const state: WindowProxyState = { global, proxy: null };
+      const handler: ProxyHandler<object> = {};
+      for (const trap of Object.getOwnPropertyNames(Reflect) as Array<
+        keyof typeof Reflect & keyof ProxyHandler<object>
+      >)
+        Object.defineProperty(handler, trap, {
+          value: (_: object, ...rest: Array<unknown>): unknown =>
+            Reflect.apply(Reflect[trap], Reflect, [
+              state.global,
+              ...rest.map((value, index) =>
+                value === state.proxy && RECEIVERS.get(trap) === index
+                  ? state.global
+                  : value,
+              ),
+            ]),
+        });
+      const proxy = new Proxy(global, handler);
+      state.proxy = proxy;
+      proxyStates.set(proxy, state);
+      return proxy;
+    },
+    setWindowProxyTarget: (proxy, global) => {
+      const state = proxyStates.get(proxy);
+      if (state != null) state.global = global;
     },
   };
 }
@@ -468,6 +503,15 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
+      print: () => {
+        const { width, height, margins } = printing.paper;
+        const page = this.core.beginPrint(width, height, margins);
+        try {
+          printing.inspect?.(page, this.core.pageRepeats());
+        } finally {
+          this.core.endPrint();
+        }
+      },
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),

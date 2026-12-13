@@ -3,7 +3,6 @@
     "at-rule:@counter-style",
     "at-rule:@function",
     "at-rule:@import",
-    "at-rule:@page",
     "at-rule:@position-try",
     "at-rule:@scope",
     "at-rule:@view-transition",

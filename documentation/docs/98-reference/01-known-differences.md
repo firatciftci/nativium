@@ -15,7 +15,6 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 These are the ones you're most likely to see:
 
 - a frame that the app renders itself (one with no `src`, with `src="about:blank"`, with `srcdoc`, or with a `src` on the app's own origin) runs its scripts in its own realm but shares the app's DOM interfaces, so `instanceof` checks against the app's `HTMLElement` and other DOM constructors pass for its nodes
-- after a frame that the app renders itself loads a new document, its `contentWindow` is a new object, while in Chromium it stays the same `WindowProxy`. To reach the new document's globals, read `iframe.contentWindow` again after the frame navigates (a reference kept from before still reaches the new document's `document`, `location`, `history`, `navigation`, and `postMessage()`)
 - in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
 - a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks

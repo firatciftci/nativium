@@ -24,6 +24,8 @@ export type ScriptTools = {
 export type Realms = {
   create: () => object | null;
   evaluate: (global: object, source: string, url: string) => unknown;
+  createWindowProxy?: (global: object) => object;
+  setWindowProxyTarget?: (proxy: object, global: object) => void;
 };
 
 export const scriptHost: {
@@ -84,9 +86,19 @@ export function evaluator(
 
 export function realmHost(): Realms | null {
   const native = nativeHost();
-  const { createRealm, evaluateInRealm } = native ?? {};
+  const {
+    createRealm,
+    evaluateInRealm,
+    createWindowProxy,
+    setWindowProxyTarget,
+  } = native ?? {};
   if (createRealm != null && evaluateInRealm != null)
-    return { create: createRealm, evaluate: evaluateInRealm };
+    return {
+      create: createRealm,
+      evaluate: evaluateInRealm,
+      ...(createWindowProxy != null && { createWindowProxy }),
+      ...(setWindowProxyTarget != null && { setWindowProxyTarget }),
+    };
   return scriptHost.realms;
 }
 

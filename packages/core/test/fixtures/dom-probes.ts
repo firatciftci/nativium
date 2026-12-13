@@ -2874,6 +2874,94 @@ export const probes: Record<string, () => unknown> = {
       }
     return out;
   },
+  internalsReferences() {
+    const out: Record<string, unknown> = {};
+    class Referring extends HTMLElement {
+      internals = this.attachInternals();
+    }
+    customElements.define("x-referring", Referring);
+    const element = document.createElement("x-referring") as Referring;
+    const label = document.createElement("span");
+    document.body.append(label, element);
+    const { internals } = element;
+    out.initial = [
+      internals.ariaLabelledByElements,
+      internals.ariaActiveDescendantElement,
+    ];
+    internals.ariaLabelledByElements = [label];
+    const first = internals.ariaLabelledByElements;
+    out.set = [
+      first.length,
+      first === internals.ariaLabelledByElements,
+      Object.isFrozen(first),
+      element.getAttribute("aria-labelledby"),
+      element.ariaLabelledByElements,
+    ];
+    label.remove();
+    out.removed = internals.ariaLabelledByElements.length;
+    internals.ariaActiveDescendantElement = label;
+    out.active = internals.ariaActiveDescendantElement === label;
+    const errors: Array<string> = [];
+    for (const value of [5, {}, [5]])
+      try {
+        Reflect.set(internals, "ariaDescribedByElements", value);
+      } catch (error) {
+        errors.push(String(error));
+      }
+    try {
+      Reflect.set(internals, "ariaActiveDescendantElement", 5);
+    } catch (error) {
+      errors.push(String(error));
+    }
+    out.errors = errors;
+    internals.ariaLabelledByElements = null;
+    out.cleared = internals.ariaLabelledByElements;
+    const descriptor = Object.getOwnPropertyDescriptor(
+      ElementInternals.prototype,
+      "ariaControlsElements",
+    );
+    out.descriptor = [
+      typeof descriptor?.get,
+      typeof descriptor?.set,
+      descriptor?.enumerable,
+      descriptor?.configurable,
+    ];
+    element.remove();
+    return out;
+  },
+
+  registryInitialize() {
+    const initialize: unknown = Reflect.get(
+      CustomElementRegistry.prototype,
+      "initialize",
+    );
+    if (typeof initialize !== "function") return "missing";
+    const out: Array<unknown> = [initialize.length, initialize.name];
+    const template = document.createElement("template");
+    template.innerHTML = "<x-initialized></x-initialized>";
+    const parsed = new DOMParser().parseFromString("<p></p>", "text/html");
+    for (const value of [
+      document,
+      document.body,
+      document.createElement("div"),
+      document.createTextNode("t"),
+      template.content,
+      template.content.firstChild,
+      parsed,
+      parsed.body,
+      5,
+      null,
+      {},
+    ])
+      try {
+        out.push(Reflect.apply(initialize, customElements, [value]) ?? "ok");
+      } catch (error) {
+        out.push(String(error));
+      }
+    out.push(template.content.firstElementChild?.customElementRegistry ?? null);
+    return out;
+  },
+
   async dialogs() {
     const tick = async (): Promise<void> =>
       new Promise((resolve) => setTimeout(resolve, 20));

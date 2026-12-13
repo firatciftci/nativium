@@ -2333,7 +2333,7 @@
     "at-rule:@namespace": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@namespace \"a\";"},
     "at-rule:@navigation": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@navigation {}"},
     "at-rule:@ornaments": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@ornaments {}"},
-    "at-rule:@page": {"chromium":true,"bcd":true,"core":false,"status":"PRINT","example":"@page {}"},
+    "at-rule:@page": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@page {}"},
     "at-rule:@position-try": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@position-try --a {}"},
     "at-rule:@private": {"chromium":false,"bcd":false,"core":false,"status":"unshipped","example":"@private {}"},
     "at-rule:@property": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@property --a { syntax: \"*\"; inherits: false; }"},

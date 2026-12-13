@@ -484,6 +484,7 @@ impl Core {
     }
 
     pub fn paint_tree(&self, range: Range<usize>) -> PaintTree {
+        self.trees_built.set(self.trees_built.get() + 1);
         let start = range.start;
         let length = range.len();
         let mut layers: Vec<Layer> = Vec::with_capacity(length);

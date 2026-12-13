@@ -219,10 +219,6 @@
     "reason": "Only installed desktop web apps have a title bar overlay.",
     "fallback": "`navigator.windowControlsOverlay` is undefined, as in Chrome on Android."
   },
-  "member:Window.print": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
   "interface:CSSMarginRule": {
     "class": "PRINT",
     "reason": "Applies only to print. iOS and Android apps have no print or paged media."
