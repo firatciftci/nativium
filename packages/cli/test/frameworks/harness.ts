@@ -15,7 +15,6 @@ import path from "node:path";
 import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
-import { compile } from "nativium/internal/build";
 import { findServer } from "nativium/internal/servers";
 import { releaseBuild, releaseCopy } from "./release.ts";
 import { testOnVm } from "./vm.ts";
@@ -159,7 +158,6 @@ export async function releaseBundle(
 ): Promise<{ app: string; bundle: string }> {
   const app = path.join(await releaseBuild(root), "app");
   const bundle = await releaseCopy(root, into);
-  compile(bundle);
   return { app, bundle };
 }
 
@@ -239,7 +237,6 @@ export function testFramework(name: string, title: string): void {
       script: path.join(bundle, "main.js"),
     });
     try {
-      expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
       await host.start();
       await vi.waitFor(
         () => {

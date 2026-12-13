@@ -43,6 +43,7 @@ const stub = createHash("sha256")
   .slice(0, 16);
 const BODY = "vm body ";
 const MISSING = /^fetch GET (?<path>\S+) 404 (?<headers>.+)$/;
+const USED = /^vm used (\S+)$/;
 
 type Served = Record<
   string,
@@ -63,7 +64,7 @@ function served(folder: string): Served {
   return files;
 }
 
-async function runOnVm(bundle: string): Promise<Array<string>> {
+async function runOnVm(file: string): Promise<Array<string>> {
   const { stdout } = await run(
     vm ?? "",
     [
@@ -74,21 +75,19 @@ async function runOnVm(bundle: string): Promise<Array<string>> {
       "-Xglobal-lexical-scope",
       "-Xsettable-global-prototype",
       "-Xhermes-internal-test-methods",
-      path.join(bundle, "main.hbc"),
+      ...(file.endsWith(".js") ? ["-lazy"] : []),
+      file,
     ],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   return stdout.split("\n");
 }
 
-async function compileWith(
-  bundle: string,
-  source: string,
-  files: Served,
-): Promise<Array<string>> {
+function writeMain(bundle: string, source: string, files: Served): string {
   const [directive, ...rest] = source.split("\n");
+  const main = path.join(bundle, "main.js");
   writeFileSync(
-    path.join(bundle, "main.js"),
+    main,
     [
       directive,
       `globalThis.__vmFiles = ${JSON.stringify(files)};`,
@@ -96,8 +95,7 @@ async function compileWith(
       ...rest,
     ].join("\n"),
   );
-  compile(bundle);
-  return runOnVm(bundle);
+  return main;
 }
 
 async function fromServer(
@@ -120,7 +118,7 @@ async function prepare(out: string, target: string): Promise<void> {
     const source = readFileSync(path.join(staging, "main.js"), "utf8");
     const files = { ...served(path.join(out, "web")), ...served(staging) };
     const asked = new Set<string>();
-    let lines = await compileWith(staging, source, files);
+    let lines = await runOnVm(writeMain(staging, source, files));
     for (let pass = 0; pass < 3; pass++) {
       const missing = [];
       for (const line of lines) {
@@ -140,8 +138,17 @@ async function prepare(out: string, target: string): Promise<void> {
       }
       if (missing.length === 0) break;
       Object.assign(files, await fromServer(path.join(out, "app"), missing));
-      lines = await compileWith(staging, source, files);
+      lines = await runOnVm(writeMain(staging, source, files));
     }
+    const used = new Set(lines.map((line) => USED.exec(line)?.[1]));
+    writeMain(
+      staging,
+      source,
+      Object.fromEntries(
+        Object.entries(files).filter(([key]) => used.has(key)),
+      ),
+    );
+    compile(staging);
     renameSync(staging, target);
   } finally {
     rmSync(staging, { recursive: true, force: true });
@@ -157,7 +164,7 @@ async function rendersOnVm(name: string): Promise<void> {
       if (!existsSync(bundle)) await prepare(out, bundle);
     });
   }
-  const lines = await runOnVm(bundle);
+  const lines = await runOnVm(path.join(bundle, "main.hbc"));
   expect(
     lines.filter((line) => /^(?:Uncaught|console\.error)/.test(line)),
     lines.join("\n"),

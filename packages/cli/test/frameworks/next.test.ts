@@ -1,6 +1,6 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,7 +63,6 @@ it("runs Next.js through vinext in a release build, with its first route in the 
   });
   let host: HeadlessHost | null = null;
   try {
-    expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
     const url = await started;
     const origin = url.replace("0.0.0.0", "localhost");
     const created = new HeadlessHost(origin, {

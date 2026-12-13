@@ -1,6 +1,6 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,7 +52,6 @@ it("runs Nuxt in a release build, with its first route in the bundle and server 
   });
   let host: HeadlessHost | null = null;
   try {
-    expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
     const created = new HeadlessHost(await started, {
       script: path.join(bundle, "main.js"),
     });
