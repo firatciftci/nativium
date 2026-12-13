@@ -12,6 +12,8 @@
 <div class="log"></div>
 <div class="base"></div>
 <div class="exp"></div>
+<div class="exp wide"></div>
+<div class="third"><div></div></div>
 <div class="ratio"></div>
 <div class="mixed"></div>
 <div class="fade"></div>
@@ -78,6 +80,19 @@
 
   .exp {
     width: calc(exp(2) * 8px);
+  }
+
+  .exp.wide {
+    width: calc(exp(2) * 10px);
+  }
+
+  .third {
+    width: 200px;
+  }
+
+  .third > div {
+    width: 66.6667%;
+    height: 1px;
   }
 
   .ratio {

@@ -106,6 +106,11 @@
       </div>
     {/each}
   </div>
+  <div class="port paged" data-scroll>
+    {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as block (block)}
+      <div class="block"></div>
+    {/each}
+  </div>
 </div>
 
 <style>
@@ -125,6 +130,23 @@
 
   .row {
     display: flex;
+  }
+
+  .paged {
+    columns: 2;
+    column-gap: 10px;
+    column-fill: auto;
+    scroll-snap-type: x mandatory;
+  }
+
+  .paged::column {
+    scroll-snap-align: start;
+  }
+
+  .paged > .block {
+    height: 50px;
+    break-inside: avoid;
+    background: gray;
   }
 
   .row > .item {

@@ -71,7 +71,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         .iter()
         .filter(|node| node.effects & ffi::SN_EFFECT_FILTERS != 0)
         .filter_map(|node| {
-            let paint = ffi::paint_of(core, &mut buffers, node.id, [0.0; 2]);
+            let paint = ffi::paint_of(core, &mut buffers, node.id, [0.0; 2], None);
             let steps = unsafe { slice(paint.filters, paint.filter_count) };
             let count = steps
                 .iter()

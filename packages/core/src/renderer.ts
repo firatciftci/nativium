@@ -752,7 +752,8 @@ class Bridge {
     }
     if (this.backend == null) return;
     if (this.words.length > 0) {
-      const words = new Uint32Array(this.words);
+      const words = new Uint32Array(this.words.length);
+      words.set(this.words);
       const { strings } = this;
       this.words = [];
       this.strings = [];

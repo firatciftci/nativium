@@ -16,6 +16,7 @@ pub struct ScrollMarkers {
     pub focused: Option<NodeId>,
     pub target_groups: std::collections::BTreeSet<NodeId>,
     pub columns: rustc_hash::FxHashMap<NodeId, std::rc::Rc<crate::snap::Snap>>,
+    pub column_targets: rustc_hash::FxHashMap<(NodeId, usize), NodeId>,
     anchors: Vec<(NodeId, NodeId, NodeId)>,
 }
 

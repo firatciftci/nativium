@@ -89,12 +89,19 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .grad.stops { background: linear-gradient(rgb(40 40 40) 0 30%, rgb(250 220 220) 30% 70%, rgb(30 60 200) 70%); }
 .small.change { padding: 3px; height: 8px; border-color: rgb(30 60 200) rgb(30 60 200) rgb(200 30 30); }
 .small.change b { height: 6px; margin: 0; }
+.vmarks { display: flex; gap: 4px; width: auto; height: 52px; padding: 4px; }
+.marks.vertical { writing-mode: vertical-rl; padding: 0; font: 14px/18px sans-serif; }
+.marks.vertical.lr { writing-mode: vertical-lr; font: 15px/20px sans-serif; }
+.marks.vertical.outside { list-style-position: outside; padding-top: 20px; }
+.lines.clone { width: 80px; font: 12px/15px sans-serif; }
+.lines.clone span { box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: 4px; padding: 1px 3px; }
+.g > .vmarks, .g > .clone { order: 4; }
 </style>
 <div class="g">
-<div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-<div class="probe thin"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-<div class="probe nudge"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
-<div class="probe odd">${"<b></b>".repeat(18)}</div>
+<div class="probe">${"<b></b>".repeat(6)}</div>
+<div class="probe thin">${"<b></b>".repeat(6)}</div>
+<div class="probe nudge">${"<b></b>".repeat(6)}</div>
+<div class="probe odd">${"<b></b>".repeat(12)}</div>
 <div class="probe cols"><div class="frag">${"<b></b>".repeat(11)}</div></div>
 <div class="probe lines"><span>wide words wrap over several lines here</span></div>
 <div class="probe cols"><div class="frag flex">${"<b></b>".repeat(7)}</div></div>
@@ -116,6 +123,8 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe small change" id="sn-border"><b></b></div>
 <div class="probe small change" id="sn-shadow"><b></b></div>
 <div class="probe small change" id="sn-revert"><b></b></div>
+<div class="probe vmarks">${["", " lr", " lr outside"].map((kind) => `<ul class="marks vertical${kind}"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li></ul>`).join("")}</div>
+<div class="probe lines clone"><span>wrap words here</span></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -224,7 +233,8 @@ function compare(
   const [bx, by] = origin(b);
   const [marker, ...probes] = wanted;
   const [gotMarker, ...gotProbes] = got;
-  const device = (value: number): number => Math.round(value * dpr) - 2;
+  const device = (value: number): number =>
+    Math.round(Math.round(value * dpr * 64) / 64) - 2;
   const out: Array<string> = [];
   for (const [index, rect] of probes.entries()) {
     const other = gotProbes[index];
@@ -474,6 +484,10 @@ try {
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  writeFileSync(
+    `${saved}-rects.json`,
+    JSON.stringify({ expected: expected.probes, actual: actual.probes }),
+  );
   process.stdout.write(
     `captures in ${saved}-expected.png and ${saved}-actual.png\n`,
   );

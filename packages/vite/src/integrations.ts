@@ -32,7 +32,7 @@ export type Integration = {
   plugins: Array<Plugin>;
   pair: (group: Array<Plugin>) => void | Promise<void>;
   runner?: Runner;
-  prerender?: (build: Build) => Promise<Origin>;
+  prerender?: (app: { root: string }) => Promise<Origin>;
 };
 
 type Manifest = {
@@ -77,7 +77,11 @@ export async function findIntegrations(
   return [...found.values()];
 }
 
-export async function previewOrigin({ root }: Build): Promise<Origin> {
+export async function previewOrigin({
+  root,
+}: {
+  root: string;
+}): Promise<Origin> {
   const server = await preview({
     root,
     mode: "production",
@@ -111,6 +115,13 @@ async function flatten(option: PluginOption): Promise<Array<Plugin>> {
     return plugins;
   }
   return value == null || value === false ? [] : [value];
+}
+
+const owned = new WeakSet<Plugin>();
+
+export function own(plugins: Array<Plugin>): Array<Plugin> {
+  for (const plugin of plugins) owned.add(plugin);
+  return plugins;
 }
 
 type Hook = (this: unknown, ...args: Array<unknown>) => unknown;
@@ -181,7 +192,10 @@ export function pairing(
         }
         const groups: Array<Array<Plugin>> = [];
         const options = config.plugins ?? [];
-        for (const option of options) groups.push(await flatten(option));
+        for (const option of options) {
+          const plugins = await flatten(option);
+          groups.push(plugins.filter((plugin) => !owned.has(plugin)));
+        }
         for (const integration of integrations) {
           const other = integrations.find(
             (candidate) =>

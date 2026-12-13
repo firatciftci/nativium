@@ -3507,7 +3507,7 @@ impl ComputedStyle {
                 weight.map(|v| self.font_weight = v).is_some()
             }
             "font-style" => {
-                let words: Vec<&str> = value.split_whitespace().collect();
+                let words = paint::words(value);
                 (self.italic, self.oblique) = match words.as_slice() {
                     ["normal"] => (false, None),
                     ["italic"] => (true, None),
@@ -5289,6 +5289,8 @@ pub struct Styler {
     shared: std::cell::RefCell<HashMap<u64, Vec<SharedEntry>>>,
     siblings: std::cell::RefCell<HashMap<NodeId, Vec<Sibling>>>,
     revalidate: Vec<bool>,
+    content: Vec<u16>,
+    any_content: u16,
     revalidating: bool,
     entries: Vec<Entry>,
     layers: Layers,
@@ -5308,6 +5310,7 @@ pub struct Styler {
     highlights: bool,
     custom_highlights: Vec<u32>,
     first_letter: bool,
+    columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
     feature_values: variant::FeatureValues,
@@ -5855,6 +5858,8 @@ impl Styler {
             shared: std::cell::RefCell::default(),
             siblings: std::cell::RefCell::default(),
             revalidate: Vec::new(),
+            content: Vec::new(),
+            any_content: 0,
             revalidating: false,
             entries: Vec::new(),
             layers: Layers::default(),
@@ -5877,6 +5882,7 @@ impl Styler {
             highlights: false,
             custom_highlights: Vec::new(),
             first_letter: false,
+            columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
         };
@@ -6144,6 +6150,8 @@ impl Styler {
     pub fn prepare(&mut self, env: &Env) {
         self.active.clear();
         self.revalidate.clear();
+        self.content.clear();
+        self.any_content = 0;
         self.revalidating = false;
         self.by_class.clear();
         self.by_tag.clear();
@@ -6158,6 +6166,7 @@ impl Styler {
         self.highlights = false;
         self.custom_highlights.clear();
         self.first_letter = false;
+        self.columns = false;
         self.highlight_refs = VarRefs::default();
         for (e, entry) in self.entries.iter().enumerate() {
             let env = entry
@@ -6202,9 +6211,29 @@ impl Styler {
                 self.first_letter |= rule.selectors.iter().any(|selector| {
                     selector.pseudo_element().copied() == Some(PseudoElement::FirstLetter)
                 });
+                self.columns |= rule.selectors.iter().any(|selector| {
+                    selector.pseudo_element().copied() == Some(PseudoElement::Column)
+                });
                 let index = self.active.len();
                 self.active.push((e, r));
                 self.revalidate.push(rule.revalidate);
+                let mut content = 0;
+                if rule
+                    .declarations
+                    .iter()
+                    .any(|declaration| declaration.name == "content")
+                {
+                    for pseudo in Pseudo::ALL {
+                        let wanted = Some(crate::select::PseudoElement::of(pseudo).family());
+                        if rule.selectors.iter().any(|selector| {
+                            selector.pseudo_element().map(|pseudo| pseudo.family()) == wanted
+                        }) {
+                            content |= 1 << pseudo as u16;
+                        }
+                    }
+                }
+                self.content.push(content);
+                self.any_content |= content;
                 self.revalidating |= rule.revalidate;
                 let mut flags = 0;
                 for selector in &rule.selectors {
@@ -6253,23 +6282,17 @@ impl Styler {
                         self.unkeyed_pseudo.push(index);
                     }
                 }
-                if !rule
-                    .declarations
-                    .iter()
-                    .any(|declaration| declaration.name == "content")
-                {
-                    continue;
-                }
                 for pseudo in Pseudo::ALL {
-                    let wanted = Some(crate::select::PseudoElement::of(pseudo).family());
-                    if rule.selectors.iter().any(|selector| {
-                        selector.pseudo_element().map(|pseudo| pseudo.family()) == wanted
-                    }) {
+                    if content & 1 << pseudo as u16 != 0 {
                         self.content_rules[pseudo as usize].push((e, r));
                     }
                 }
             }
         }
+    }
+
+    pub fn has_columns(&self) -> bool {
+        self.columns
     }
 
     pub fn may_have(&self, pseudo: Pseudo) -> bool {
@@ -6283,7 +6306,8 @@ impl Styler {
         pseudo: Pseudo,
         virt: Option<crate::select::Virtual>,
     ) -> bool {
-        if !tree.has_shadows() && self.content_rules[pseudo as usize].is_empty() {
+        let bit = 1 << pseudo as u16;
+        if self.any_content & bit == 0 {
             return false;
         }
         let element = match virt {
@@ -6321,11 +6345,8 @@ impl Styler {
             let host = pass.host.map(|host| El::new(tree, host));
             self.each_candidate(pass.rules, data, true, &mut |index| {
                 let (e, r) = self.active[index];
-                let rule = self.rule(e, r);
-                rule.declarations
-                    .iter()
-                    .any(|declaration| declaration.name == "content")
-                    && rule.selectors.iter().any(|selector| {
+                self.content[index] & bit != 0
+                    && self.rule(e, r).selectors.iter().any(|selector| {
                         is_candidate(selector)
                             && context.with_shadow_host(host, |context| {
                                 context.with_featureless(pass.featureless, |context| {

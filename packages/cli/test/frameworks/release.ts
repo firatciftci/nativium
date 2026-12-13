@@ -148,6 +148,7 @@ const GENERATED = new Set([
   ".vinext",
   ".nuxt",
   ".output",
+  ".astro",
   ".nativium",
 ]);
 
