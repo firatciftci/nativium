@@ -4,7 +4,6 @@ import type { HandlerTransform } from "./handler-transform.ts";
 import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
-import { installToString, looksNative } from "./idl.ts";
 import { REALM_HANDOFF, REALM_PATH, withImports } from "./runtime-path.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
@@ -13,7 +12,7 @@ export type ScriptTools = {
   analyze: (source: string) => ScriptAnalysis | null;
   transformModule: (source: string, importName: string) => ModuleTransform;
   syntaxFailure: (source: string, isModule: boolean) => SyntaxFailure | null;
-  functionFailure: (parameters: string, body: string) => string;
+  functionFailure: (kind: string, parameters: string, body: string) => string;
   transformHandler: (
     name: string,
     parameters: Array<string>,
@@ -173,81 +172,6 @@ function runScript(source: string, url: string, global: object | null): void {
   );
 }
 
-function rebuilt(
-  scope: object,
-  args: Array<unknown>,
-  target: unknown,
-  error: SyntaxError,
-): unknown {
-  const texts = args.map(String);
-  const parameters = texts.slice(0, -1).join(",");
-  const body = texts.at(-1) ?? "";
-  const message = loadScriptTools()?.functionFailure(parameters, body);
-  if (message == null) throw error;
-  if (message !== "")
-    throw new (Reflect.get(scope, "SyntaxError") as SyntaxErrorConstructor)(
-      message,
-    );
-  const made: unknown = evaluator(scope === globalThis ? null : scope)(
-    `(function anonymous(${parameters}\n) {\n${body}\n})`,
-    "",
-  );
-  if (typeof target === "function" && typeof made === "function")
-    Object.setPrototypeOf(made, target.prototype as object);
-  return made;
-}
-
-function installFunction(scope: object): void {
-  const Native = Reflect.get(scope, "Function") as FunctionConstructor;
-  function Function(...args: Array<unknown>): unknown {
-    const target: unknown = new.target;
-    try {
-      return typeof target === "function"
-        ? Reflect.construct(Native, args, target)
-        : Reflect.apply(Native, undefined, args);
-    } catch (error) {
-      const Syntax = Reflect.get(
-        scope,
-        "SyntaxError",
-      ) as SyntaxErrorConstructor;
-      if (!(error instanceof Syntax)) throw error;
-      return rebuilt(scope, args, target, error);
-    }
-  }
-  Object.defineProperties(Function, {
-    length: { value: 1 },
-    name: { value: "Function" },
-    prototype: { value: Native.prototype, writable: false },
-  });
-  Object.setPrototypeOf(Function, Native.prototype);
-  Object.defineProperty(Native.prototype, "constructor", { value: Function });
-  Object.defineProperty(scope, "Function", { value: Function });
-  const made = Reflect.apply(Reflect.get(scope, "eval") as Eval, scope, [
-    "[function* () {}, async function () {}, async function* () {}]",
-  ]) as Array<object>;
-  for (const kind of made) {
-    const constructor: unknown = Reflect.get(
-      Object.getPrototypeOf(kind) as object,
-      "constructor",
-    );
-    if (typeof constructor === "function" && constructor !== Function)
-      Object.setPrototypeOf(constructor, Function);
-  }
-  looksNative(Function, "Function");
-}
-
-type Eval = (source: string) => unknown;
-
-function installRuntimeFixes(scope: object): void {
-  if (Reflect.get(globalThis, "HermesInternal") == null) return;
-  installFunction(scope);
-}
-
-export function fixRealm(scope: object): void {
-  installToString(scope);
-  installRuntimeFixes(scope);
-}
-
 export function installRealmRuntime(scope: object): void {
   const load = nativeHost()?.load;
   if (load == null || Reflect.get(globalThis, "HermesInternal") == null) return;
@@ -263,4 +187,15 @@ export function installRealmRuntime(scope: object): void {
   load(new URL(REALM_PATH, host().baseURL ?? location?.href).href, scope);
 }
 
-installRuntimeFixes(globalThis);
+nativeHost()?.setSyntaxErrorCallback?.(
+  (kind, source, _message, isStrict, parameters = "", body = "") => {
+    const tools = loadScriptTools();
+    if (kind === "eval")
+      return tools?.syntaxFailure(
+        isStrict ? `"use strict";${source}` : source,
+        false,
+      )?.message;
+    const message = tools?.functionFailure(kind, parameters, body);
+    return message === "" ? undefined : message;
+  },
+);

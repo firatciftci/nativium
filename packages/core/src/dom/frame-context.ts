@@ -19,7 +19,7 @@ import {
   setReadyState,
   slots,
 } from "#renderer";
-import { fixRealm, installRealmRuntime, realmHost } from "#web/classic-script";
+import { installRealmRuntime, realmHost } from "#web/classic-script";
 import { internalFetch } from "#web/csp";
 import {
   dispatch,
@@ -33,7 +33,7 @@ import {
   setHandler,
   trust,
 } from "#web/events";
-import { exposeInterfaces, replaceable } from "#web/idl";
+import { exposeInterfaces, installToString, replaceable } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
 import type { FrameNavigable } from "./navigation.ts";
 import { renderDocument } from "./document-members.ts";
@@ -200,7 +200,7 @@ function realmWindow(frame: FrameWindow): object | null {
   descriptors.origin = replaceable(global, "origin", () => frame.origin);
   Object.defineProperties(global, descriptors);
   installRealmRuntime(global);
-  fixRealm(global);
+  installToString(global);
   const type = windowInterface(() => frame.document);
   Object.defineProperty(global, "Window", {
     value: type,
