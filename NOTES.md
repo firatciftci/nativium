@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Android builds after a project folder moves
+
+- Gradle, Kotlin, and CMake keep absolute paths in `.gradle`, `.kotlin`, `.cxx`, and `build`. After a user renames or moves the app's folder, CMake refuses its old cache, and stale Kotlin caches can break the build. Before each Gradle run, the CLI compares the project's path with the one it recorded in `.gradle/nativium-location`. When the path differs, it deletes those folders in the project and in each module so that Gradle rebuilds them. The Android host gets the same check when it builds from a checkout, as does `pnpm pack`.
+
 ### 2026-12-13: workers whose URL a library computes at runtime
 
 - maplibre-gl 6 picks its worker file at runtime: it reads `import.meta.url`, chooses `maplibre-gl-worker.mjs` or `maplibre-gl-worker-dev.mjs`, and builds the URL with ``new URL(`./${name}`, moduleURL)``. Vite only rewrites a literal `new URL('...', import.meta.url)`, so no bundler ships that worker. maplibre's migration guide tells every bundler user to call `setWorkerUrl()`. A production build used to ship no worker file, which made the map fail with "Worker failed to load".

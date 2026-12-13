@@ -3,7 +3,14 @@ import type {
   AndroidProject,
   IntentFilter,
 } from "@nativium/core/internal/specs";
-import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -24,7 +31,26 @@ import { kotlinSpecs } from "./link.ts";
 const ABIS =
   'providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")';
 
+const LOCATION = path.join(".gradle", "nativium-location");
+const BUILD_STATE = [".gradle", ".kotlin", ".cxx", "build"];
+
+export function forgetMovedBuild(project: string): void {
+  const location = path.resolve(project);
+  const stamp = path.join(location, LOCATION);
+  if (existsSync(stamp) && readFileSync(stamp, "utf8") !== location) {
+    const modules = readdirSync(location, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => path.join(location, entry.name));
+    for (const directory of [location, ...modules])
+      for (const state of BUILD_STATE)
+        rmSync(path.join(directory, state), { recursive: true, force: true });
+  }
+  write(stamp, location);
+}
+
 function gradle(android: Host, project: string, tasks: Array<string>): void {
+  forgetMovedBuild(project);
+  if (android.checkout != null) forgetMovedBuild(android.directory);
   run(
     path.join(
       android.directory,
