@@ -49,12 +49,6 @@ export const ENTRIES: Array<Entry> = [
     builds: ["packages/core/src/integration.ts"],
   },
   {
-    key: "svelte-vite",
-    specifier: "@nativium/svelte/vite",
-    page: "14-nativium-svelte.md",
-    builds: ["packages/svelte/src/vite.ts"],
-  },
-  {
     key: "svelte-native",
     specifier: "@nativium/svelte/native",
     page: "14-nativium-svelte.md",
@@ -67,12 +61,6 @@ export const ENTRIES: Array<Entry> = [
     page: "14-nativium-svelte.md",
     builds: ["packages/svelte/src/headless.ts"],
     extends: "headless",
-  },
-  {
-    key: "sveltekit",
-    specifier: "@nativium/sveltekit/vite",
-    page: "15-nativium-sveltekit.md",
-    builds: ["packages/sveltekit/src/vite.ts"],
   },
 ];
 

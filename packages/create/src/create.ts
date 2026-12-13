@@ -9,7 +9,15 @@ import {
 import path from "node:path";
 import process from "node:process";
 
-export const TEMPLATES = ["svelte", "sveltekit", "preact"] as const;
+export const TEMPLATES = [
+  "svelte",
+  "sveltekit",
+  "preact",
+  "react-router",
+  "tanstack-start",
+  "next",
+  "nuxt",
+] as const;
 
 export const OPTIONS = {
   template: { type: "string", default: "svelte" },
@@ -73,9 +81,9 @@ type Framework = {
 const FRAMEWORKS: Record<Template, Framework> = {
   svelte: {
     runtime: ["@nativium/svelte", "svelte"],
-    tools: ["svelte-check"],
+    tools: ["@sveltejs/vite-plugin-svelte", "svelte-check"],
     check: "svelte-check",
-    imports: { "@nativium/svelte/vite": "{ svelte }" },
+    imports: { "@sveltejs/vite-plugin-svelte": "{ svelte }" },
     plugins: ["svelte()"],
   },
   sveltekit: {
@@ -84,12 +92,13 @@ const FRAMEWORKS: Record<Template, Framework> = {
       "@nativium/sveltekit",
       "@sveltejs/adapter-node",
       "@sveltejs/kit",
+      "@sveltejs/vite-plugin-svelte",
       "svelte-check",
     ],
     check: "svelte-kit sync && svelte-check",
     imports: {
-      "@nativium/sveltekit/vite": "{ sveltekit }",
       "@sveltejs/adapter-node": "adapter",
+      "@sveltejs/kit/vite": "{ sveltekit }",
     },
     plugins: ["sveltekit({ adapter: adapter() })"],
   },
@@ -97,6 +106,65 @@ const FRAMEWORKS: Record<Template, Framework> = {
     runtime: ["preact"],
     tools: [],
     check: "tsc",
+    imports: {},
+    plugins: [],
+  },
+  "react-router": {
+    runtime: [
+      "@react-router/node",
+      "@react-router/serve",
+      "isbot",
+      "react",
+      "react-dom",
+      "react-router",
+    ],
+    tools: [
+      "@nativium/react-router",
+      "@react-router/dev",
+      "@types/react",
+      "@types/react-dom",
+    ],
+    check: "react-router typegen && tsc",
+    imports: { "@react-router/dev/vite": "{ reactRouter }" },
+    plugins: ["reactRouter()"],
+  },
+  "tanstack-start": {
+    runtime: [
+      "@tanstack/react-router",
+      "@tanstack/react-start",
+      "react",
+      "react-dom",
+    ],
+    tools: [
+      "@nativium/tanstack-start",
+      "@types/react",
+      "@types/react-dom",
+      "@vitejs/plugin-react",
+    ],
+    check: "tsc",
+    imports: {
+      "@tanstack/react-start/plugin/vite": "{ tanstackStart }",
+      "@vitejs/plugin-react": "react",
+    },
+    plugins: ["tanstackStart()", "react()"],
+  },
+  next: {
+    runtime: ["react", "react-dom", "react-server-dom-webpack", "vinext"],
+    tools: [
+      "@nativium/next",
+      "@types/react",
+      "@types/react-dom",
+      "@vitejs/plugin-react",
+      "@vitejs/plugin-rsc",
+    ],
+    check: "tsc",
+    imports: { vinext: "vinext" },
+    plugins: ["vinext()"],
+  },
+  nuxt: {
+    runtime: ["nuxt", "vue"],
+    tools: ["@nativium/nuxt", "vue-tsc"],
+    check: "nuxt typecheck",
     imports: {},
     plugins: [],
   },
@@ -111,12 +179,12 @@ function packageJson(
     ...framework.runtime,
     ...(ui ? ["@nativium/ui", "bits-ui"] : []),
   ];
+  const isNuxt = template === "nuxt";
   const tools = [
     "nativium",
-    "@nativium/vite",
+    ...(isNuxt ? [] : ["@nativium/vite", "vite"]),
     "@types/node",
     "typescript",
-    "vite",
     ...framework.tools,
     ...(tailwind ? ["tailwindcss", "@tailwindcss/vite"] : []),
   ];
@@ -130,7 +198,7 @@ function packageJson(
         dev: "nativium dev",
         "dev:ios": "nativium dev ios",
         "dev:android": "nativium dev android",
-        build: "vite build",
+        build: isNuxt ? "nuxt build" : "vite build",
         "build:ios": "nativium build ios",
         "build:android": "nativium build android",
         check: framework.check,
@@ -143,6 +211,13 @@ function packageJson(
   )}\n`;
 }
 
+function identity(name: string): { title: string; id: string } {
+  return {
+    title: `name: ${JSON.stringify(name)}`,
+    id: `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`,
+  };
+}
+
 function viteConfig(name: string, { template, tailwind }: Options): string {
   const framework = FRAMEWORKS[template];
   const imports: Record<string, string> = {
@@ -151,21 +226,25 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     ...(tailwind && { "@tailwindcss/vite": "tailwindcss" }),
     vite: "{ defineConfig }",
   };
-  const title = `name: ${JSON.stringify(name)}`;
-  const id = `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`;
-  const app: Record<Template, string> = {
-    svelte: `{ app: { ${title}, ${id} } }`,
-    sveltekit: `{
+  const { title, id } = identity(name);
+  const withOrigin = `{
       app: {
         ${title},
         ${id},
         origin: "https://example.com",
       },
-    }`,
+    }`;
+  const app: Record<Template, string> = {
+    svelte: `{ app: { ${title}, ${id} } }`,
+    sveltekit: withOrigin,
     preact: `{
       entry: "/src/main.tsx",
       app: { ${title}, ${id} },
     }`,
+    "react-router": withOrigin,
+    "tanstack-start": withOrigin,
+    next: withOrigin,
+    nuxt: withOrigin,
   };
   const plugins = [
     ...(tailwind ? ["tailwindcss()"] : []),
@@ -176,6 +255,27 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     .toSorted(([a], [b]) => a.localeCompare(b))
     .map(([from, names]) => `import ${names} from "${from}";\n`);
   return `${lines.join("")}\nexport default defineConfig({\n  plugins: [\n${plugins.map((item) => `    ${item},\n`).join("")}  ],\n});\n`;
+}
+
+function nuxtConfig(name: string, { tailwind }: Options): string {
+  const { title, id } = identity(name);
+  return [
+    ...(tailwind ? ['import tailwindcss from "@tailwindcss/vite";\n\n'] : []),
+    "export default defineNuxtConfig({\n",
+    '  modules: ["@nativium/nuxt"],\n',
+    ...(tailwind
+      ? ['  css: ["~/app.css"],\n', "  vite: { plugins: [tailwindcss()] },\n"]
+      : []),
+    "  nativium: {\n",
+    "    app: {\n",
+    `      ${title},\n`,
+    `      ${id},\n`,
+    '      origin: "https://example.com",\n',
+    "    },\n",
+    "  },\n",
+    '  compatibilityDate: "2026-12-01",\n',
+    "});\n",
+  ].join("");
 }
 
 function json(value: unknown): string {
@@ -211,16 +311,66 @@ function indexHtml(name: string, entry: string): string {
     .replace("%entry%", () => entry);
 }
 
+function withCss(file: string, css: string, hasTailwind: boolean): string {
+  const source = read(file);
+  if (!hasTailwind) return source;
+  const end = source.indexOf("\n\n") + 1;
+  return `${source.slice(0, end)}import "${css}";\n${source.slice(end)}`;
+}
+
+function sharedFiles(name: string, options: Options): Record<string, File> {
+  const { template, tailwind } = options;
+  const hasAppFolder = ["react-router", "next", "nuxt"].includes(template);
+  return {
+    ".gitignore":
+      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nuxt/\n.output/\n.nativium/\n",
+    "package.json": packageJson(name, options),
+    "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
+    ...(template === "nuxt"
+      ? { "nuxt.config.ts": nuxtConfig(name, options) }
+      : { "vite.config.ts": viteConfig(name, options) }),
+    ...(tailwind && {
+      [hasAppFolder ? "app/app.css" : "src/app.css"]: { from: "app.css" },
+    }),
+  };
+}
+
 function files(name: string, options: Options): Record<string, File> {
   const { template, tailwind, ui } = options;
   const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
-  const shared = {
-    ".gitignore": "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.nativium/\n",
-    "package.json": packageJson(name, options),
-    "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
-    "vite.config.ts": viteConfig(name, options),
-    ...(tailwind && { "src/app.css": { from: "app.css" } }),
-  };
+  const shared = sharedFiles(name, options);
+  if (template === "next")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: {
+          ...TSCONFIG.compilerOptions,
+          jsx: "react-jsx",
+          types: [...TSCONFIG.compilerOptions.types, "vinext/types"],
+        },
+        include: ["app", "vite.config.ts"],
+      }),
+      "app/layout.tsx": withCss("next/layout.tsx", "./app.css", tailwind),
+      "app/page.tsx": { from: "next/page.tsx" },
+      "app/counter.tsx": { from: "next/counter.tsx" },
+    };
+  if (template === "nuxt")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        files: [],
+        references: [
+          { path: "./.nuxt/tsconfig.app.json" },
+          { path: "./.nuxt/tsconfig.server.json" },
+          { path: "./.nuxt/tsconfig.shared.json" },
+          { path: "./.nuxt/tsconfig.node.json" },
+        ],
+      }),
+      "app/app.vue": { from: "nuxt/app.vue" },
+      "app/pages/index.vue": { from: "nuxt/index.vue" },
+      "server/api/greeting.ts": { from: "nuxt/greeting.ts" },
+    };
   if (template === "sveltekit")
     return {
       ...shared,
@@ -233,6 +383,39 @@ function files(name: string, options: Options): Record<string, File> {
       ...(tailwind && {
         "src/routes/+layout.svelte": { from: "layout.svelte" },
       }),
+    };
+  if (template === "react-router")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: {
+          ...TSCONFIG.compilerOptions,
+          jsx: "react-jsx",
+          rootDirs: [".", "./.react-router/types"],
+        },
+        include: [".react-router/types/**/*", "app", "*.ts"],
+      }),
+      "react-router.config.ts": { from: "react-router/react-router.config.ts" },
+      "app/root.tsx": withCss("react-router/root.tsx", "./app.css", tailwind),
+      "app/routes.ts": { from: "react-router/routes.ts" },
+      "app/routes/home.tsx": { from: "react-router/home.tsx" },
+    };
+  if (template === "tanstack-start")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: { ...TSCONFIG.compilerOptions, jsx: "react-jsx" },
+      }),
+      "src/router.tsx": { from: "tanstack-start/router.tsx" },
+      "src/routeTree.gen.ts": { from: "tanstack-start/routeTree.gen.ts" },
+      "src/routes/__root.tsx": withCss(
+        "tanstack-start/root.tsx",
+        "../app.css",
+        tailwind,
+      ),
+      "src/routes/index.tsx": { from: "tanstack-start/index.tsx" },
     };
   if (template === "preact")
     return {
@@ -273,7 +456,7 @@ export function create(
     throw new Error(
       `${JSON.stringify(template)} isn't a template; use one of ${TEMPLATES.join(", ")}`,
     );
-  if (ui && known === "preact")
+  if (ui && known !== "svelte" && known !== "sveltekit")
     throw new Error("--ui needs the svelte or sveltekit template");
   const target = path.resolve(directory);
   if (existsSync(target) && readdirSync(target).length > 0)

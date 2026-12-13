@@ -19,13 +19,13 @@
     "./headless": "./src/headless.ts"
   },
   "peerDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "svelte": "^5.60.0",
     "vite": "^8.4.1"
   },
   "dependencies": {
     "@nativium/core": "workspace:*",
     "@nativium/vite": "workspace:*",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "vitefu": "^1.1.4"
   },
   "imports": {
@@ -39,6 +39,7 @@
     "linkDirectory": false
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "svelte": "^5.60.2",
     "vite": "^8.4.1"
   }

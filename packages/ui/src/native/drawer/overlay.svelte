@@ -1,10 +1,12 @@
 <script lang="ts">
   import type { DrawerOverlayProps } from "vaul-svelte";
+  import { styleToString } from "svelte-toolbelt";
   import { getDrawer } from "./context.ts";
 
   let {
     ref = $bindable(null),
     children: _children,
+    style,
     ...rest
   }: DrawerOverlayProps = $props();
 
@@ -20,4 +22,12 @@
   }
 </script>
 
-<div hidden data-vaul-overlay="" {...rest} {@attach register}></div>
+<div
+  hidden
+  data-vaul-overlay=""
+  style={typeof style === "object" && style != null
+    ? styleToString(style)
+    : style}
+  {...rest}
+  {@attach register}
+></div>
