@@ -163,3 +163,82 @@ for (const at of [0, 100, 200]) {
     ORACLE_TIMEOUT,
   );
 }
+
+async function held(delay: number): Promise<Array<string>> {
+  const log: Array<string> = [];
+  const describe = (error: unknown): string =>
+    error instanceof DOMException
+      ? `${error.name}: ${error.message}`
+      : String(error);
+  const state = { frames: 0, isRunning: true };
+  const loop = (): void => {
+    state.frames++;
+    if (state.isRunning) requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const marks = { during: 0, inner: 0 };
+  const transition = document.startViewTransition(async () => {
+    marks.during = state.frames;
+    requestAnimationFrame(() => {
+      marks.inner++;
+    });
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    log.push(
+      `update ${String(state.frames > marks.during)} ${marks.inner} ${String(document.activeViewTransition === transition)}`,
+    );
+    document.querySelector("#card")!.classList.add("moved");
+  });
+  const track = async (
+    label: string,
+    promise: Promise<unknown>,
+    settled: () => string,
+  ): Promise<void> => {
+    try {
+      await promise;
+      log.push(`${label}${settled()}`);
+    } catch (error) {
+      log.push(`${label} ${describe(error)}`);
+    }
+  };
+  void track("updateCallbackDone", transition.updateCallbackDone, () => "");
+  void track(
+    "ready",
+    transition.ready,
+    () => ` ${state.frames - marks.during}`,
+  );
+  await track("finished", transition.finished, () => "");
+  state.isRunning = false;
+  log.push(`after ${String(document.activeViewTransition)}`);
+  return log;
+}
+
+for (const delay of [300, 4500]) {
+  it(
+    `rendering holds while an update callback waits ${delay} ms as in Chromium`,
+    async () => {
+      await oracle.open(FIXTURE);
+      const expected = await page.evaluate<Array<string>>(
+        `(${held.toString()})(${delay})`,
+      );
+      const component = await isolatedFixture(FIXTURE);
+      const app = render(component, { viewport: oracle.viewport });
+      app.settle();
+      const state = { isDone: false };
+      const result = held(delay);
+      const done = (): void => {
+        state.isDone = true;
+      };
+      void result.then(done).catch(done);
+      const end = performance.now() + delay + 3000;
+      while (!state.isDone && performance.now() < end) {
+        app.advance(16);
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+      const actual = await result;
+      await app.destroy();
+      expect(actual).toEqual(expected);
+    },
+    ORACLE_TIMEOUT + 10_000,
+  );
+}
