@@ -2166,18 +2166,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
-<<<<<<< HEAD
-||||||| ba78bb5d2
-
-- A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
-  \=======
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
 - Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
 - Hermes inlines small functions at `-O`, which leaves their frames missing from stacks.
-- A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
-
-> > > > > > > 51be4add7
 
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
