@@ -34,7 +34,7 @@ import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
 import { documentSource, headScripts } from "./document-markup.ts";
 import { Hub } from "./hub.ts";
-import { integrate } from "./integrations.ts";
+import { integrate, own } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import {
   documentHeaders,
@@ -906,7 +906,7 @@ export async function nativium({
     workers: new Set(),
     serve: (file) => file,
   };
-  return [
+  return own([
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
@@ -926,5 +926,5 @@ export async function nativium({
       NATIVE,
     ),
     native(source, { app, config }, workers, capabilities.detected),
-  ];
+  ]);
 }
