@@ -317,19 +317,19 @@ impl Core {
                 }
             }
         }
-        let groups: Vec<Vec<NodeId>> = self
+        let groups: Vec<(Vec<NodeId>, Vec<NodeId>)> = self
             .layout
             .scroll
             .markers
             .values()
-            .map(|markers| self.tree_ordered(markers))
+            .map(|markers| (markers.clone(), self.tree_ordered(markers)))
             .collect();
-        for markers in groups {
+        for (shown, markers) in groups {
             let pinned = markers
                 .iter()
                 .copied()
                 .find(|marker| self.scroll_markers.pinned.contains(marker));
-            let pairs: Vec<(NodeId, NodeId)> = markers
+            let pairs: Vec<(NodeId, NodeId)> = shown
                 .iter()
                 .map(|&marker| (marker, self.tree.originating(marker)))
                 .collect();
@@ -585,10 +585,19 @@ impl Core {
     }
 
     fn tree_ordered(&self, markers: &[NodeId]) -> Vec<NodeId> {
-        let (columns, mut ordered): (Vec<NodeId>, Vec<NodeId>) = markers
+        let (mut columns, mut ordered): (Vec<NodeId>, Vec<NodeId>) = markers
             .iter()
             .partition(|&&marker| self.column_target(marker).is_some());
-        for column in columns.into_iter().rev() {
+        columns.sort_by_cached_key(|&column| {
+            let owner = self.tree.originating(column);
+            let index = self
+                .tree
+                .pseudos(owner, Pseudo::ColumnMarker)
+                .iter()
+                .position(|&node| node == column);
+            (owner, index)
+        });
+        for column in columns {
             let owner = self.tree.originating(column);
             let at = ordered
                 .iter()
