@@ -125,7 +125,7 @@ const ANY_PROPERTIES: Record<string, Kind> = {
   outerHTML: "TrustedHTML",
 };
 const kinds = new WeakMap<object, Kind>();
-const values = slotted<string>();
+const values = new WeakMap<object, string>();
 const policies = slotted<{
   name: string;
   callbacks: Partial<Record<Method, Callback>>;
@@ -139,7 +139,7 @@ function illegalConstructor(name: string): TypeError {
 
 function dataOf(self: object, kind: Kind): string {
   if (kinds.get(self) !== kind) throw illegal();
-  return values.slot(self);
+  return values.get(self) ?? "";
 }
 
 function arity(
@@ -166,7 +166,7 @@ export class TrustedHTML {
   constructor(token?: symbol, data = "") {
     if (token !== TOKEN) throw illegalConstructor("TrustedHTML");
     kinds.set(this, "TrustedHTML");
-    values.slots.set(this, data);
+    values.set(this, data);
   }
 
   toString(): string {
@@ -183,7 +183,7 @@ export class TrustedScript {
   constructor(token?: symbol, data = "") {
     if (token !== TOKEN) throw illegalConstructor("TrustedScript");
     kinds.set(this, "TrustedScript");
-    values.slots.set(this, data);
+    values.set(this, data);
   }
 
   toString(): string {
@@ -200,7 +200,7 @@ export class TrustedScriptURL {
   constructor(token?: symbol, data = "") {
     if (token !== TOKEN) throw illegalConstructor("TrustedScriptURL");
     kinds.set(this, "TrustedScriptURL");
-    values.slots.set(this, data);
+    values.set(this, data);
   }
 
   toString(): string {

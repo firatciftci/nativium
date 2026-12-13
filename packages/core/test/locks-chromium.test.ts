@@ -44,13 +44,17 @@ it("checks lock requests and exposes the interfaces like Chromium", async () => 
   await compare(async () => {
     const out: Record<string, unknown> = {};
     const locks: LockManager = Reflect.get(navigator, "locks");
-    const request: (...args: Array<unknown>) => Promise<unknown> = Reflect.get(
-      locks,
-      "request",
-    );
+    const request: unknown = Reflect.get(locks, "request");
     const settle = async (args: Array<unknown>): Promise<Array<unknown>> => {
       try {
-        return ["ok", await Reflect.apply(request, locks, args)];
+        return [
+          "ok",
+          await Reflect.apply(
+            request as (...values: Array<unknown>) => Promise<unknown>,
+            locks,
+            args,
+          ),
+        ];
       } catch (error) {
         return error instanceof Error ? [error.name, error.message] : [error];
       }

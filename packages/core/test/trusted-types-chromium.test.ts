@@ -173,9 +173,9 @@ it("creates policies and trusted values like Chromium", async () => {
         createScriptURL: (input: string) => input,
       });
       const element = document.createElement("div");
-      element.innerHTML = policy.createHTML("<i>a</i>");
+      Reflect.set(element, "innerHTML", policy.createHTML("<i>a</i>"));
       const frame = document.createElement("iframe");
-      frame.setAttribute("srcdoc", policy.createHTML("<p>"));
+      call(frame, "setAttribute", ["srcdoc", policy.createHTML("<p>")]);
       return [element.getHTML(), frame.srcdoc];
     });
     return out;
