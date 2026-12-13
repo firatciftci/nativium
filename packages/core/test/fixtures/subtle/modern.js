@@ -208,6 +208,40 @@
       ),
     ),
   );
+  await t("getPublicKey cloned", async () => {
+    const pair = await s.generateKey(
+      { name: "ECDSA", namedCurve: "P-384" },
+      false,
+      ["sign"],
+    );
+    const pub = await s.getPublicKey(structuredClone(pair.privateKey), [
+      "verify",
+    ]);
+    return [
+      shape(pub),
+      (await hex(await s.exportKey("spki", pub))) ===
+        (await hex(await s.exportKey("spki", pair.publicKey))),
+    ];
+  });
+  await t("getPublicKey rsa cloned", async () => {
+    const pair = await s.generateKey(
+      {
+        name: "RSA-OAEP",
+        modulusLength: 1024,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-1",
+      },
+      false,
+      ["decrypt"],
+    );
+    const pub = await s.getPublicKey(structuredClone(pair.privateKey), [
+      "encrypt",
+    ]);
+    return (
+      (await hex(await s.exportKey("spki", pub))) ===
+      (await hex(await s.exportKey("spki", pair.publicKey)))
+    );
+  });
   await t("getPublicKey x25519", async () =>
     shape(
       await s.getPublicKey(

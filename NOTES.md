@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: the modern Web Crypto algorithms
+
+- `crypto.subtle` has the algorithms that Chromium ships from the Modern Algorithms in WebCrypto draft: ML-KEM-768 and ML-KEM-1024 (with `encapsulateKey()`, `encapsulateBits()`, `decapsulateKey()`, and `decapsulateBits()`), ML-DSA-44, ML-DSA-65, and ML-DSA-87 (with an optional `context`), ChaCha20-Poly1305, `getPublicKey()`, and `SubtleCrypto.supports()`. Because Chromium doesn't ship ML-KEM-512, SLH-DSA, SHA-3, Argon2, or KMAC, we don't either.
+- The primitives come from RustCrypto's `ml-kem` and `ml-dsa` crates and from the `chacha20poly1305` crate we already used for sealing keys, on every host. The keys support the `raw-public`, `raw-seed`, `spki`, `pkcs8` (seed form only), and `jwk` (`AKP` and `C20P`) formats.
+- ML-DSA signatures are hedged, as in Chromium (each signature mixes in 32 fresh random bytes).
+- `getPublicKey()` has to work on keys that aren't extractable, so private RSA and EC keys keep their SubjectPublicKeyInfo next to the key handle. A structured clone carries it along.
+- `supports()` follows Chromium's answers, which check fewer parameters than the draft lists: the length argument only matters for `deriveBits` and `deriveKey` (ECDH accepts any length). `encapsulateKey` accepts any shared key algorithm that normalizes for `importKey`.
+- The headless differential against Chromium and the probes on sn-shared and sn-android match.
+
 ### 2026-12-13: Trusted Types
 
 - `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
