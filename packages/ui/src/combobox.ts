@@ -3,6 +3,7 @@ import { adopt, Base, BOX, define, forward, upgrade } from "./element.ts";
 const STYLE = `
 :host {
   display: contents !important;
+  box-sizing: border-box;
   min-width: 8rem;
   padding: 0.25em;
   border: solid;
@@ -13,8 +14,25 @@ const STYLE = `
 [popover] {
   color: inherit;
   ${BOX.map((property) => `${property}: inherit;`).join("\n  ")}
-  inset: auto;
+  inset-inline: auto;
+  inset-block: 0 var(--nv-below, 0px);
   margin: 0;
+  min-inline-size: anchor-size(inline);
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: --nv-above, --nv-below-capped, --nv-above-capped;
+}
+@position-try --nv-above {
+  position-area: block-start span-inline-end;
+  inset-block: var(--nv-above, 0px) 0;
+}
+@position-try --nv-below-capped {
+  max-block-size: calc(100% - var(--nv-below, 0px));
+  min-block-size: calc((100vh - var(--nv-above, 0px) - var(--nv-below, 0px) - anchor-size(block)) / 2 - 0.5px);
+}
+@position-try --nv-above-capped {
+  position-area: block-start span-inline-end;
+  inset-block: var(--nv-above, 0px) 0;
+  max-block-size: calc(100% - var(--nv-above, 0px));
 }
 `;
 
@@ -38,8 +56,12 @@ export class NvCombobox extends Base {
   #listeners: Array<[string, (event: Event) => void]> = [];
   #observer: MutationObserver | null = null;
   #isReflecting = false;
-  readonly #reposition = (): void => {
-    this.#place();
+  readonly #inset = (): void => {
+    if (visualViewport == null) return;
+    const { offsetTop, height } = visualViewport;
+    const below = document.documentElement.clientHeight - offsetTop - height;
+    this.#surface.style.setProperty("--nv-above", `${offsetTop}px`);
+    this.#surface.style.setProperty("--nv-below", `${Math.max(below, 0)}px`);
   };
 
   constructor() {
@@ -182,32 +204,10 @@ export class NvCombobox extends Base {
     });
   }
 
-  #place(): void {
-    const input = this.#input;
-    if (input == null || !this.open) return;
-    const rect = input.getBoundingClientRect();
-    const top = visualViewport?.offsetTop ?? 0;
-    const bottom =
-      visualViewport == null ? innerHeight : top + visualViewport.height;
-    const below = bottom - rect.bottom;
-    const above = rect.top - top;
-    const style = this.#surface.style;
-    style.left = `${rect.left}px`;
-    style.minWidth = `${rect.width}px`;
-    style.maxHeight = "";
-    const natural = this.#surface.getBoundingClientRect().height;
-    const isBelow = below >= natural || below >= above;
-    const room = Math.max(isBelow ? below : above, 0);
-    if (natural > room) style.maxHeight = `${room}px`;
-    style.top = `${isBelow ? rect.bottom : rect.top - Math.min(natural, room)}px`;
-  }
-
   #track(isTracking: boolean): void {
     const method = isTracking ? "addEventListener" : "removeEventListener";
-    window[method]("scroll", this.#reposition, true);
-    window[method]("resize", this.#reposition);
-    visualViewport?.[method]("resize", this.#reposition);
-    visualViewport?.[method]("scroll", this.#reposition);
+    visualViewport?.[method]("resize", this.#inset);
+    visualViewport?.[method]("scroll", this.#inset);
   }
 
   #sync(): void {
@@ -217,12 +217,12 @@ export class NvCombobox extends Base {
       this.#surface.showPopover(
         this.#input == null ? {} : { source: this.#input },
       );
+      this.#inset();
       this.#track(true);
     } else if (isShown && !this.open) {
       this.#surface.hidePopover();
       this.#track(false);
     }
-    this.#place();
     if (!this.open) this.#activate(null);
     if (this.#input != null) this.#input.ariaExpanded = String(this.open);
   }
@@ -232,7 +232,6 @@ export class NvCombobox extends Base {
     this.#surface.popover = "manual";
     this.#observer ??= new MutationObserver(() => {
       this.#decorate();
-      this.#place();
     });
     this.#observer.observe(this, { childList: true, subtree: true });
     this.#bind();

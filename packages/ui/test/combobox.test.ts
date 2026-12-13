@@ -86,3 +86,26 @@ it("moves through options with the arrow keys and picks with Enter", () => {
   expect(combobox.value).toBe("Austria");
   expect(combobox.open).toBe(false);
 });
+
+it.each([3, 60])(
+  "keeps %i options in the room the keyboard leaves, above the input when below is covered",
+  (count) => {
+    const app = launch((body) => {
+      body.style.margin = "0";
+      body.innerHTML = `<div style="height: 480px"></div><input id="country" class="input" style="display: block; height: 40px"><nv-combobox for="country">${"<option>Austria</option>".repeat(count)}</nv-combobox>`;
+    });
+    apps.push(app);
+    const input = app.find((element) => element.matches(".input"));
+    app.tap(input);
+    app.keyboard(300);
+    app.type(input, "a");
+    const combobox = app.find((element) => element.localName === "nv-combobox");
+    const surface = combobox.shadowRoot?.querySelector("[popover]");
+    const field = input.getBoundingClientRect();
+    const rect = surface?.getBoundingClientRect() ?? new DOMRect();
+    expect(rect.height).toBeGreaterThan(0);
+    expect(rect.bottom).toBe(field.top);
+    expect(rect.top).toBeGreaterThanOrEqual(0);
+    expect(rect.height < field.top).toBe(count === 3);
+  },
+);
