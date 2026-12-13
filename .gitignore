@@ -15,6 +15,7 @@ apps/kit/.test/
 .build-lock/
 .nuxt/
 .output/
+.astro/
 .next/
 .vinext/
 next-env.d.ts

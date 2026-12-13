@@ -1,0 +1,40 @@
+{
+  "name": "@nativium/astro",
+  "type": "module",
+  "version": "0.0.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/firatciftci/nativium.git",
+    "directory": "packages/astro"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json",
+    "./start": "./src/start.ts",
+    "./vite": "./src/vite.ts"
+  },
+  "peerDependencies": {
+    "astro": "^7.5.1",
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "@nativium/vite": "workspace:*",
+    "magic-string": "^0.30.21"
+  },
+  "files": [
+    "src"
+  ],
+  "publishConfig": {
+    "directory": "dist",
+    "linkDirectory": false
+  },
+  "devDependencies": {
+    "astro": "7.5.1",
+    "vite": "^8.4.2"
+  }
+}
