@@ -13,6 +13,26 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Inline content that spills out of a block is painted above the backgrounds of later blocks. Inline content in a later clipping block is painted above that spilled content, because Blink paints all foregrounds in tree order. The core lifts that clipped inline content to the flow root, and keeps it in the clip chain of the block so that it still clips and scrolls with it. The `ScrollLayers` fixture and device-paint probe 14 cover this, along with probe 13, which covers a carousel.
 - `::column::scroll-marker` gets one marker per column of a multicol container, as in Chromium. They follow the markers of the container's descendants in the group, but come first in tree order, which decides `:target-before` and `:target-after`. A column marker targets its column's rect: choosing the current marker, activating it, and snapping use the `scroll-snap-align` and `scroll-margin` of `::column`. In links mode, activating a column marker moves the focus starting point to the container's first child. The core computes `::column` styles only when a `::column::scroll-marker` rule sets `content`, so `::column` snap areas without markers don't work yet.
 
+### 2026-12-13: unresolvable references in Hermes
+
+- Patch `0032` makes an unresolved reference raise V8's message, `x is not defined`, instead of Hermes's `Property 'x' doesn't exist`. Hermes raises this error only for global reads and strict writes that miss (including a miss through a proxy in the global object's prototype chain), so one helper on `Runtime` covers all three places that raised it.
+- The new lit test (`reference-not-defined.js`) and `reference-error.test.ts` compare reads, calls, strict and compound writes, indirect `eval`, the `Function` constructor, and deleted globals with Chromium. test262 still fails the same 240 tests; check-hermes stays at its baseline of 18.
+
+### 2026-12-13: method frames in Hermes stack traces
+
+- Hermes printed a user function's frame with the function's name alone (`at method`), printed a script's global code as `at global`, and printed an anonymous function as `at anonymous`. Chromium prints a method call with the receiver's type (`at Object.method`, `at Foo.bar`, `at Object.inner [as named]`, `at Object.<anonymous>`). A call without a receiver gets the function's name alone, and an anonymous function or a script's global code gets its location only (`at app.js:3:7`). Patch `0031` finds the type and the method name when the stack is captured, without running JavaScript, the same way patch `0029` does for built-in frames. The method name comes from a property on the receiver's prototype chain that holds the function. As in V8, a name that isn't an identifier (`get x`, `[Symbol.iterator]`, `o.f`) gets no type in front of it.
+- Because a generator keeps the receiver of the call that created it, the frames of generators and async functions name that receiver (`at Foo.run`). The inner function of an async function had an `?anon_N_` name, but it now has the function's own name, which the debugger shows too.
+- At `-O`, Hermes's optimizer replaced an unused `this` argument with `0`, so a frame showed `Number` as its receiver. Patch `0031` keeps the argument.
+- The new lit test (`stack-method-frames.js`) expects Chromium's output for 37 cases at `-O0` and at `-O` without inlining. `stack.test.ts` runs the same probe in the Hermes CLI and compares it with Chromium. The probe gives Chromium's output on sn-shared and sn-android-2. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18.
+
+### 2026-12-13: explicit resource management in Hermes
+
+- Hermes parsed `using` and `await using` but refused to compile them, and it had no `DisposableStack`, `AsyncDisposableStack`, or `SuppressedError`. Patch `0030` compiles both declarations in blocks, function bodies, class static blocks, and the heads of `for` and `for-of` loops. A scope with a using declaration keeps its resources in a stack slot. When control leaves the scope by any path, Hermes disposes of them in reverse order and awaits `await using`. A using declaration is a syntax error at the top level of a script, in a switch case, or in a `for-in` head, as in Chromium.
+- `SuppressedError` is a native error type. `DisposableStack`, `AsyncDisposableStack`, `Iterator.prototype[Symbol.dispose]`, and `%AsyncIteratorPrototype%[Symbol.asyncDispose]` live in the internal bytecode and throw V8's messages. Two classes there can't share a private name's description, because patch `0027` shares internal private names by description across realms.
+- A `for` loop disposes of the resources in its head once, after the loop ends, even when closures capture the per-iteration copies of its bindings. Chromium 159 and test262 do the same, whereas Node's V8 (14.6) disposes of them once per iteration copy, so Node can't serve as the reference here. The lit test `explicit-resource-management-for.js` pins Chromium's order for breaks, throws, returns, and loops that run zero, one, or several times.
+- Native bundles now target ES2026 (`TARGET` in `script-build.ts`), so Oxc leaves `using` and `await using` in app code for hermesc to compile. At ES2024, Oxc rewrote them with its `usingCtx` helper. Between ES2024 and ES2026, Oxc lowers nothing else that we found, and Chromium runs ES2026 syntax natively.
+- test262 now runs the explicit-resource-management feature, with the same 240 tests still failing. It skips the two `proto-from-ctor-realm` tests, because the constructors fall back to their own realm's prototype. check-hermes stays at its baseline of 18. The new lit test (`explicit-resource-management.js`) expects V8's output. The new `resource-management.test.ts` runs a probe in the Hermes CLI at `-O0` and `-O` and compares it with Chromium. The same probe gives Chromium's output on sn-intl and sn-android-2.
+
 ### 2026-12-13: built-in frames in Hermes stack traces
 
 - Hermes printed a built-in's frame as `at forEach (native)`. It kept the frames for `Function.prototype.call` and `apply`, the frames for `Reflect.apply` and `construct`, and the internal helpers behind the `Promise` constructor. Chromium prints `at Array.forEach (<anonymous>)` and leaves the others out. Patch `0029` records how each frame is shown when an error records its stack trace. For a built-in frame, Hermes finds the receiver's type name without running JavaScript (the constructor's name, unless it is `Object`, then `Symbol.toStringTag`, as V8's `GetConstructorName` does). Hermes puts `new ` before the name of any frame made by a construct call. It also drops every frame that V8 leaves out. Because the `stack` accessor formats its output from that record, every error in every realm gets the new frames, including the targets of `Error.captureStackTrace`.
@@ -210,7 +230,7 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 
 - Patch `0023` adds `Symbol.species`, `Symbol.unscopables`, `Symbol.dispose`, and `Symbol.asyncDispose` to Hermes. With them, `Symbol` now has Chromium's 15 well-known symbols, in V8's order. Before that, a library that reads every well-known symbol when it loads (seroval, which TanStack Start uses in development) threw on devices.
 - `Array`, `ArrayBuffer`, `SharedArrayBuffer`, `Map`, `Set`, `Promise`, `RegExp`, and `%TypedArray%` have a `get [Symbol.species]` accessor. The `Array` methods `concat`, `filter`, `flat`, `flatMap`, `map`, `slice`, and `splice`, the `slice` methods of both buffers, `RegExp`'s `split` and `matchAll`, and the typed array methods `map`, `filter`, `slice`, and `subarray` create their results with the species constructor and throw V8's messages. `Array.prototype[Symbol.unscopables]` has Chromium's names and descriptor.
-- `Symbol.dispose` and `Symbol.asyncDispose` come without `DisposableStack`, `AsyncDisposableStack`, `using`, or `Iterator.prototype[Symbol.dispose]`. A native module's `close` method is now also its `[Symbol.dispose]` on every host.
+- A native module's `close` method is now also its `[Symbol.dispose]` on every host.
 - Patch `0022` adds resizable `ArrayBuffer`s and growable `SharedArrayBuffer`s, with `transfer`, `transferToFixedLength`, and `detached`. A view without a length tracks its buffer's length. When the view is out of bounds, it behaves like a detached one. The runtime's `transfer` polyfill is gone.
 - `structuredClone` and `postMessage` keep a buffer resizable with its maximum length, and a view that tracks its buffer's length keeps tracking it, as in Chromium. Cloning an out-of-bounds view throws Chromium's `DataCloneError`. To tell a length-tracking view from a fixed one, the writer resizes the buffer and restores it. A view over a growable `SharedArrayBuffer` that covers the rest of the buffer counts as length-tracking, because the writer can't shrink a shared buffer to check. A probe of these cases matches Chromium's output on sn-shared and sn-android-2.
 - test262's `Symbol.species`, `Symbol.unscopables`, `resizable-arraybuffer`, and `arraybuffer-transfer` features now run, with 242 failures (243 before). Tests that need the `with` statement, `toSorted`, or the typed array `toReversed`, `toSorted`, and `with` methods are skipped. The new lit test (`species.js`) expects V8's output.
@@ -264,7 +284,7 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 
 ### 2026-12-13: runtime fixes in frame realms
 
-- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints the source text of inline handlers and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, and its generator, async, and async generator function constructors inherit from that `Function`. On Hermes, only the stacks that `Error.captureStackTrace` records drop the frames of `call` and `apply` today, because Hermes puts `stack` on each error instance rather than on `Error.prototype`. The fixes get installed by `fixRealm()` in `classic-script.ts` when the frame's realm is created.
+- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints the source text of inline handlers and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, and its generator, async, and async generator function constructors inherit from that `Function`. The fixes get installed by `fixRealm()` in `classic-script.ts` when the frame's realm is created.
 - On Hermes, a frame realm uses the app's `Intl` object and the app's locale methods on `Date`, `Number`, and `String`, because those come from the polyfills that the runtime installs lazily and only in the app's realm. Without them, a frame's `Intl` lacked `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, and `Segmenter` on Android. Running the polyfills in each realm would need a bundle of their own, so for now `Intl` in a frame is the app's object, unlike in Chromium.
 - On sn-intl and sn-android, a probe runs 23 checks of `Intl`, the locale methods, `Function`, and stacks in the app and in a frame. The app and the frame give the same results. In the headless host, the frame test compares the handler text and the `toString` and `Function` shapes with Chromium.
 
@@ -802,7 +822,7 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 
 - `TARGET` in `plugins.ts` moved from `es2017` to `es2024`, so Oxc no longer lowers class fields, private members (`#x` used to become WeakMaps), static blocks, object rest and spread, optional chaining, `??`, logical assignment, or regex named groups and lookbehind. Hermes V1 runs all of these natively: the Hermes feature list marks them as supported, and hermesc compiled a probe of each one.
 - Hermes V1 still lacks async generators: hermesc rejects them unless `-Xasync-generators` is passed, and the runtime enables them only with `EnableAsyncGenerators`, a flag that is off by default and experimental. Because Oxc lowers by target only, `lowerAsyncGenerators()` in `plugins.ts` finds the modules that hold an async generator function and lowers only those to `es2017`. The app build, the dev server, the worker runtime, and the dev client all use it. `for await` in a plain async function compiles as is.
-- Hermes V1 rejects `using` declarations and decorators. Because they're ES2025 and later, the ES2024 target leaves them for hermesc to reject. Duplicate named groups, which are also ES2025, compile since Hermes patch `0005`.
+- Hermes V1 rejects decorators. Because they're ES2025 and later, the ES2024 target leaves them for hermesc to reject. Duplicate named groups, which are also ES2025, compile since Hermes patch `0005`.
 - Here are the sizes from `pnpm build` in each app and from hermesc, built with the release flags, before and after:
 
 | App     | main.js               | main.hbc              | main.hbc gzipped      |
@@ -2146,6 +2166,19 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+<<<<<<< HEAD
+||||||| ba78bb5d2
+
+- A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
+  \=======
+- Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
+- V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
+- Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
+- Hermes inlines small functions at `-O`, which leaves their frames missing from stacks.
+- A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
+
+> > > > > > > 51be4add7
+
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
@@ -2155,7 +2188,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A connected script that was empty when inserted runs at the next insertion anywhere once its text node's data changes, while Chromium waits for a change to its children.
 - `setTimeout` and `setInterval` with a string handler throw a `TypeError` instead of running the string.
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.
-- Runtime error messages come from Hermes (`Property 'b' doesn't exist` where V8 says `b is not defined`), and Hermes accepts `({ ...a, } = b)`, which V8 rejects.
+- Hermes accepts `({ ...a, } = b)`, which V8 rejects.
 - On Android, `Intl.NumberFormat` with `currencyDisplay: "name"` in `tr` prints `2,00 Euro`, while Chrome prints `€2,00 Euro`. Chrome's ICU4C fills in the currency pattern's symbol for the long-name format, while Android's ICU4J throws an `AssertionError` on that same format, so the host falls back to the plain `{0} {1}` pattern.
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) Nativium` and `ios`).
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.

@@ -3,7 +3,8 @@ import { build } from "vite";
 import { modulePath } from "./modules.ts";
 import { parseSpec } from "./native/spec.ts";
 
-export const TARGET = "es2024";
+export const TARGET = "es2026";
+export const CSS_TARGET = "es2024";
 
 const RELAY = modulePath("web/relay");
 

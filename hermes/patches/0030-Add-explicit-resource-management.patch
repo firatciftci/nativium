@@ -1,0 +1,1643 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 10:15:29 -0500
+Subject: [PATCH] Add explicit resource management
+
+Compile `using` and `await using` declarations in blocks, function bodies,
+class static blocks, and the heads of `for` and `for-of` loops. A scope with
+using declarations keeps its resources in a stack slot and disposes of them in
+reverse order when control leaves it, through a normal exit, break, continue,
+return, or throw, awaiting for `await using` as the proposal does. Using
+declarations at the top level of a script, in switch cases, and in `for-in`
+heads are syntax errors.
+
+Add `SuppressedError` as a native error type, and `DisposableStack`,
+`AsyncDisposableStack`, `Iterator.prototype[Symbol.dispose]`, and
+`%AsyncIteratorPrototype%[Symbol.asyncDispose]` in the internal bytecode, with
+V8's error messages. The parser now builds a `VariableDeclarator` for each
+binding of a `using` declaration in a `for` head, accepts initializers there,
+and parses `for (using of = x;;)` as a declaration of `of`.
+
+test262 now runs the explicit-resource-management feature. The two
+proto-from-ctor-realm tests are skipped, since the constructors fall back to
+the prototype of their own realm.
+---
+ include/hermes/FrontEndDefs/Builtins.def      |   3 +
+ include/hermes/VM/NativeErrorTypes.def        |   8 +
+ include/hermes/VM/PredefinedStrings.def       |   4 +
+ lib/IRGen/ESTreeIRGen-legacy-class.cpp        |  15 +-
+ lib/IRGen/ESTreeIRGen-stmt.cpp                | 140 +++++-
+ lib/IRGen/ESTreeIRGen.h                       |  22 +
+ .../21-ExplicitResourceManagement.js          | 442 ++++++++++++++++++
+ lib/Parser/JSParserImpl.cpp                   |  40 +-
+ lib/Sema/SemanticResolver.cpp                 |  18 +-
+ lib/Sema/SemanticResolver.h                   |   2 +-
+ lib/VM/JSLib/AsyncGeneratorFunction.cpp       |  13 +
+ lib/VM/JSLib/Error.cpp                        |  41 ++
+ test/Parser/for-using-in-error.js             |  14 +
+ test/Parser/for-using.js                      | 119 +++--
+ .../explicit-resource-management-for.js       | 139 ++++++
+ test/hermes/explicit-resource-management.js   | 230 +++++++++
+ utils/testsuite/skiplist.json                 |   8 +-
+ 17 files changed, 1188 insertions(+), 70 deletions(-)
+ create mode 100644 lib/InternalJavaScript/21-ExplicitResourceManagement.js
+ create mode 100644 test/Parser/for-using-in-error.js
+ create mode 100644 test/hermes/explicit-resource-management-for.js
+ create mode 100644 test/hermes/explicit-resource-management.js
+
+diff --git a/include/hermes/FrontEndDefs/Builtins.def b/include/hermes/FrontEndDefs/Builtins.def
+index 303dbb5f..53247c57 100644
+--- a/include/hermes/FrontEndDefs/Builtins.def
++++ b/include/hermes/FrontEndDefs/Builtins.def
+@@ -170,6 +170,9 @@ JS_BUILTIN(asyncGeneratorNext)
+ JS_BUILTIN(asyncGeneratorReturn)
+ JS_BUILTIN(asyncGeneratorThrow)
+ JS_BUILTIN(promiseState)
++JS_BUILTIN(addDisposableResource)
++JS_BUILTIN(disposeResources)
++JS_BUILTIN(asyncIteratorDispose)
+ 
+ #undef NORMAL_OBJECT
+ #undef NORMAL_METHOD
+diff --git a/include/hermes/VM/NativeErrorTypes.def b/include/hermes/VM/NativeErrorTypes.def
+index 8599d418..2cc2f5c5 100644
+--- a/include/hermes/VM/NativeErrorTypes.def
++++ b/include/hermes/VM/NativeErrorTypes.def
+@@ -23,12 +23,19 @@
+ #define AGGREGATE_ERROR_TYPE(name)
+ #endif
+ 
++// SuppressedError takes three parameters and has its own constructor body, so
++// by default it is treated like AggregateError.
++#ifndef SUPPRESSED_ERROR_TYPE
++#define SUPPRESSED_ERROR_TYPE(name) AGGREGATE_ERROR_TYPE(name)
++#endif
++
+ // The Error object, and all native error objects defined in ES5.1 15.11.
+ // Use ALL_ERROR_TYPE to include Error; use NATIVE_ERROR_TYPE to exclude Error.
+ // We need the macros to avoid rewriting the same code for each of them.
+ 
+ ALL_ERROR_TYPE(Error)
+ AGGREGATE_ERROR_TYPE(AggregateError)
++SUPPRESSED_ERROR_TYPE(SuppressedError)
+ NATIVE_ERROR_TYPE(EvalError)
+ NATIVE_ERROR_TYPE(RangeError)
+ NATIVE_ERROR_TYPE(ReferenceError)
+@@ -38,6 +45,7 @@ NATIVE_ERROR_TYPE(URIError)
+ NATIVE_ERROR_TYPE(TimeoutError)
+ NATIVE_ERROR_TYPE(QuitError)
+ 
++#undef SUPPRESSED_ERROR_TYPE
+ #undef AGGREGATE_ERROR_TYPE
+ #undef NATIVE_ERROR_TYPE
+ #undef ALL_ERROR_TYPE
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index 6051816c..aaafd4cb 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -162,6 +162,7 @@ STR(isError, "isError")
+ 
+ STR(error, "error")
+ STR(errors, "errors")
++STR(suppressed, "suppressed")
+ STR(CallSite, "CallSite")
+ STR(getColumnNumber, "getColumnNumber")
+ STR(getBytecodeAddress, "getBytecodeAddress")
+@@ -522,6 +523,9 @@ STR(spawnAsync, "spawnAsync") /* NOLINT */
+ STR(makeAsyncIterator, "makeAsyncIterator") /* NOLINT */
+ STR(asyncGeneratorStart, "asyncGeneratorStart") /* NOLINT */
+ STR(promiseState, "promiseState")
++STR(addDisposableResource, "addDisposableResource")
++STR(disposeResources, "disposeResources")
++STR(asyncIteratorDispose, "asyncIteratorDispose")
+ STR(asyncGeneratorYield, "asyncGeneratorYield") /* NOLINT */
+ STR(asyncGeneratorNext, "asyncGeneratorNext") /* NOLINT */
+ STR(asyncGeneratorReturn, "asyncGeneratorReturn") /* NOLINT */
+diff --git a/lib/IRGen/ESTreeIRGen-legacy-class.cpp b/lib/IRGen/ESTreeIRGen-legacy-class.cpp
+index 45fc887c..0593e8de 100644
+--- a/lib/IRGen/ESTreeIRGen-legacy-class.cpp
++++ b/lib/IRGen/ESTreeIRGen-legacy-class.cpp
+@@ -1110,9 +1110,18 @@ NormalFunction *ESTreeIRGen::genStaticElementsInitFunction(
+                   InitES5CaptureState::Yes,
+                   DoEmitDeclarations::Yes,
+                   parentScope);
+-              for (auto &Node : SB->_body) {
+-                genStatement(&Node);
+-              }
++              bool hasUsing = false;
++              bool isAsync = false;
++              for (auto &Node : SB->_body)
++                hasUsing |= isUsingDeclaration(&Node, &isAsync);
++              auto emitBody = [this, SB]() {
++                for (auto &Node : SB->_body)
++                  genStatement(&Node);
++              };
++              if (hasUsing)
++                genUsingScope(SB, false, emitBody);
++              else
++                emitBody();
+               emitFunctionEpilogue(Builder.getLiteralUndefined());
+             };
+ 
+diff --git a/lib/IRGen/ESTreeIRGen-stmt.cpp b/lib/IRGen/ESTreeIRGen-stmt.cpp
+index 98b1115f..4ca19ffb 100644
+--- a/lib/IRGen/ESTreeIRGen-stmt.cpp
++++ b/lib/IRGen/ESTreeIRGen-stmt.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "ESTreeIRGen.h"
+ 
++#include "llvh/Support/SaveAndRestore.h"
++
+ #include "hermes/AST/RecursiveVisitor.h"
+ 
+ namespace hermes {
+@@ -78,9 +80,18 @@ void ESTreeIRGen::genStatement(ESTree::Node *stmt) {
+     Function::ScopedLexicalScopeChange lexScopeChange(
+         curFunction()->function, BS->getScope());
+     emitScopeDeclarations(BS->getScope());
+-    for (auto &Node : BS->_body) {
+-      genStatement(&Node);
+-    }
++    bool hasUsing = false;
++    bool isAsync = false;
++    for (auto &Node : BS->_body)
++      hasUsing |= isUsingDeclaration(&Node, &isAsync);
++    auto emitBody = [this, BS]() {
++      for (auto &Node : BS->_body)
++        genStatement(&Node);
++    };
++    if (hasUsing)
++      genUsingScope(BS, isAsync, emitBody);
++    else
++      emitBody();
+ 
+     return;
+   }
+@@ -123,7 +134,11 @@ void ESTreeIRGen::genStatement(ESTree::Node *stmt) {
+ 
+   if (auto *F = llvh::dyn_cast<ESTree::ForStatementNode>(stmt)) {
+     LLVM_DEBUG(llvh::dbgs() << "IRGen 'for' statement\n");
+-    genForLoop(F);
++    bool isAsync = false;
++    if (isUsingDeclaration(F->_init, &isAsync))
++      genUsingScope(F, isAsync, [this, F]() { genForLoop(F); });
++    else
++      genForLoop(F);
+     return;
+   }
+ 
+@@ -241,6 +256,106 @@ void ESTreeIRGen::genVariableDeclaration(
+         declaration->_kind, cast<ESTree::VariableDeclaratorNode>(&decl));
+ }
+ 
++bool ESTreeIRGen::isUsingDeclaration(ESTree::Node *node, bool *isAsync) {
++  auto *decl = llvh::dyn_cast_or_null<ESTree::VariableDeclarationNode>(node);
++  if (!decl ||
++      (decl->_kind != kw_.identUsing && decl->_kind != kw_.identAwaitUsing))
++    return false;
++  if (decl->_kind == kw_.identAwaitUsing)
++    *isAsync = true;
++  return true;
++}
++
++void ESTreeIRGen::genUsingScope(
++    ESTree::Node *node,
++    bool isAsync,
++    llvh::function_ref<void()> emitBody) {
++  // The resources live in an array that the first declaration creates.
++  auto *stack = Builder.createAllocStackInst(
++      genAnonymousLabelName("using"), Type::createAnyType());
++  Builder.createStoreStackInst(Builder.getLiteralUndefined(), stack);
++  llvh::SaveAndRestore<AllocStackInst *> usingStack{
++      curFunction()->usingStack, stack};
++
++  // Dispose of the resources, after an error if \p error is not null. This
++  // throws if disposal or the scope threw.
++  auto emitDispose = [this, stack, isAsync](Value *error) {
++    Value *result = genJSBuiltinCall(
++        BuiltinMethod::HermesBuiltin_disposeResources,
++        {Builder.createLoadStackInst(stack),
++         Builder.getLiteralBool(error != nullptr),
++         error ? error : Builder.getLiteralUndefined()});
++    if (!isAsync)
++      return;
++    // Disposal returns a promise only when a resource needs an await.
++    auto *awaitBlock = Builder.createBasicBlock(curFunction()->function);
++    auto *doneBlock = Builder.createBasicBlock(curFunction()->function);
++    Builder.createCondBranchInst(
++        Builder.createBinaryOperatorInst(
++            result,
++            Builder.getLiteralUndefined(),
++            ValueKind::BinaryStrictlyEqualInstKind),
++        doneBlock,
++        awaitBlock);
++    Builder.setInsertionBlock(awaitBlock);
++    genYieldOrAwaitExpr(result);
++    Builder.createBranchInst(doneBlock);
++    Builder.setInsertionBlock(doneBlock);
++  };
++
++  SMLoc endLoc = SourceErrorManager::convertEndToLocation(node->getSourceRange());
++  auto *nextBlock = emitTryCatchScaffolding(
++      nullptr,
++      [this, node, endLoc, emitBody, &emitDispose](BasicBlock *catchBlock) {
++        SurroundingTry thisTry(
++            curFunction(),
++            node,
++            catchBlock,
++            endLoc,
++            [&emitDispose](ESTree::Node *, ControlFlowChange, BasicBlock *) {
++              emitDispose(nullptr);
++            });
++        emitBody();
++        Builder.setLocation(endLoc);
++      },
++      [&emitDispose]() { emitDispose(nullptr); },
++      [this, &emitDispose](BasicBlock *) {
++        auto *error = Builder.createCatchInst();
++        emitDispose(error);
++        Builder.createThrowInst(error);
++      });
++  Builder.setInsertionBlock(nextBlock);
++}
++
++Value *ESTreeIRGen::genAddDisposableResource(Value *value, bool isAsync) {
++  AllocStackInst *stack = curFunction()->usingStack;
++  assert(stack && "using declaration outside of a using scope");
++  Builder.createStoreStackInst(
++      genJSBuiltinCall(
++          BuiltinMethod::HermesBuiltin_addDisposableResource,
++          {Builder.createLoadStackInst(stack),
++           value,
++           Builder.getLiteralNumber(isAsync ? 1 : 0)}),
++      stack);
++  return value;
++}
++
++void ESTreeIRGen::genForOfBinding(
++    ESTree::ForOfStatementNode *forOfStmt,
++    Value *nextValue) {
++  bool isAsync = false;
++  if (!isUsingDeclaration(forOfStmt->_left, &isAsync)) {
++    createLRef(forOfStmt->_left, false).emitStore(nextValue);
++    genStatement(forOfStmt->_body);
++    return;
++  }
++  genUsingScope(forOfStmt->_body, isAsync, [this, forOfStmt, nextValue, isAsync]() {
++    createLRef(forOfStmt->_left, false)
++        .emitStore(genAddDisposableResource(nextValue, isAsync));
++    genStatement(forOfStmt->_body);
++  });
++}
++
+ void ESTreeIRGen::genVariableDeclarator(
+     ESTree::NodeLabel kind,
+     ESTree::VariableDeclaratorNode *declarator) {
+@@ -252,7 +367,10 @@ void ESTreeIRGen::genVariableDeclarator(
+     Identifier nameHint{};
+     if (llvh::isa<ESTree::IdentifierNode>(declarator->_id))
+       nameHint = getNameFieldFromID(declarator->_id);
+-    lref.emitStore(genExpression(declarator->_init, nameHint));
++    Value *value = genExpression(declarator->_init, nameHint);
++    if (kind == kw_.identUsing || kind == kw_.identAwaitUsing)
++      genAddDisposableResource(value, kind == kw_.identAwaitUsing);
++    lref.emitStore(value);
+   } else if (kind == kw_.identLet) {
+     // "let" declarations without an initializer must be set to undefined.
+     lref.emitStore(Builder.getLiteralUndefined());
+@@ -953,9 +1071,7 @@ void ESTreeIRGen::genForOfStatement(ESTree::ForOfStatementNode *forOfStmt) {
+             }};
+ 
+         // Note: obtaining the value is not protected, but storing it is.
+-        createLRef(forOfStmt->_left, false).emitStore(nextValue);
+-
+-        genStatement(forOfStmt->_body);
++        genForOfBinding(forOfStmt, nextValue);
+         Builder.setLocation(
+             SourceErrorManager::convertEndToLocation(
+                 forOfStmt->_body->getSourceRange()));
+@@ -1053,9 +1169,7 @@ void ESTreeIRGen::genAsyncForOfStatement(
+             }};
+ 
+         // Note: obtaining the value is not protected, but storing it is.
+-        createLRef(forOfStmt->_left, false).emitStore(nextValue);
+-
+-        genStatement(forOfStmt->_body);
++        genForOfBinding(forOfStmt, nextValue);
+         Builder.setLocation(
+             SourceErrorManager::convertEndToLocation(
+                 forOfStmt->_body->getSourceRange()));
+@@ -1137,9 +1251,7 @@ void ESTreeIRGen::genForOfFastArrayStatement(
+       exprValue,
+       Builder.createLoadStackInst(idx),
+       flowTypeToIRType(type->getElement()));
+-  createLRef(forOfStmt->_left, false).emitStore(nextValue);
+-  // Run the body of the loop.
+-  genStatement(forOfStmt->_body);
++  genForOfBinding(forOfStmt, nextValue);
+   Builder.createBranchInst(incrementBlock);
+ 
+   // Increment the index (this is the 'continue' target).
+diff --git a/lib/IRGen/ESTreeIRGen.h b/lib/IRGen/ESTreeIRGen.h
+index 6e254502..3c9c8612 100644
+--- a/lib/IRGen/ESTreeIRGen.h
++++ b/lib/IRGen/ESTreeIRGen.h
+@@ -152,6 +152,10 @@ class FunctionContext {
+   /// The innermost surrounding try/catch node at any point.
+   SurroundingTry *surroundingTry = nullptr;
+ 
++  /// The stack slot holding the resources of the innermost block with using
++  /// declarations, or nullptr if there is none.
++  AllocStackInst *usingStack = nullptr;
++
+   /// Superclass of a method being generated, nullptr if none available.
+   ESTree::Node *superClassNode_ = nullptr;
+ 
+@@ -733,6 +737,24 @@ class ESTreeIRGen {
+   void genExpressionWrapper(ESTree::Node *expr);
+ 
+   void genVariableDeclaration(ESTree::VariableDeclarationNode *declaration);
++
++  /// \return whether \p node is a using or await using declaration, and set
++  /// \p isAsync if it is an await using declaration.
++  bool isUsingDeclaration(ESTree::Node *node, bool *isAsync);
++
++  /// Generate \p emitBody in a scope that disposes of the resources that
++  /// using declarations add when control leaves it, awaiting if \p isAsync.
++  void genUsingScope(
++      ESTree::Node *node,
++      bool isAsync,
++      llvh::function_ref<void()> emitBody);
++
++  /// Add \p value to the resources of the innermost using scope.
++  /// \return \p value.
++  Value *genAddDisposableResource(Value *value, bool isAsync);
++
++  /// Bind the value \p nextValue of a for-of loop and generate its body.
++  void genForOfBinding(ESTree::ForOfStatementNode *forOfStmt, Value *nextValue);
+   void genVariableDeclarator(
+       ESTree::NodeLabel kind,
+       ESTree::VariableDeclaratorNode *declarator);
+diff --git a/lib/InternalJavaScript/21-ExplicitResourceManagement.js b/lib/InternalJavaScript/21-ExplicitResourceManagement.js
+new file mode 100644
+index 00000000..014baff1
+--- /dev/null
++++ b/lib/InternalJavaScript/21-ExplicitResourceManagement.js
+@@ -0,0 +1,442 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// Explicit resource management: DisposableStack, AsyncDisposableStack,
++// Iterator.prototype[Symbol.dispose], %AsyncIteratorPrototype%[Symbol.asyncDispose],
++// and the builtins that `using` and `await using` declarations call.
++// https://tc39.es/ecma262/#sec-explicit-resource-management
++// Error messages follow V8.
++
++(function () {
++  var $apply = Reflect.apply;
++  var $defineProperty = Object.defineProperty;
++  var $getPrototypeOf = Object.getPrototypeOf;
++  var $create = Object.create;
++  var $String = String;
++  var $objectToString = Object.prototype.toString;
++  var $functionToString = Function.prototype.toString;
++  var $Promise = Promise;
++  var $promiseResolve = Promise.resolve;
++  var $promiseReject = Promise.reject;
++  var $then = Promise.prototype.then;
++  var $SuppressedError = SuppressedError;
++  var $TypeError = TypeError;
++  var $ReferenceError = ReferenceError;
++  var $dispose = Symbol.dispose;
++  var $asyncDispose = Symbol.asyncDispose;
++
++  var SYNC = 0;
++  var ASYNC = 1;
++  var PENDING = 0;
++  var DISPOSED = 1;
++
++  function promiseResolve(value) {
++    return $apply($promiseResolve, $Promise, [value]);
++  }
++
++  function promiseReject(error) {
++    return $apply($promiseReject, $Promise, [error]);
++  }
++
++  function describe(value) {
++    if (typeof value === 'function') return $apply($functionToString, value, []);
++    if (typeof value === 'object' && value !== null)
++      return '#<' + $apply($objectToString, value, []).slice(8, -1) + '>';
++    return $String(value);
++  }
++
++  function notAFunction(value) {
++    return new $TypeError(describe(value) + ' is not a function');
++  }
++
++  function getMethod(value, key) {
++    var method = value[key];
++    if (method === undefined || method === null) return undefined;
++    if (typeof method !== 'function') throw notAFunction(key);
++    return method;
++  }
++
++  // GetDisposeMethod ( V, hint )
++  function getDisposeMethod(value, hint) {
++    if (hint === ASYNC) {
++      var method = getMethod(value, $asyncDispose);
++      if (method !== undefined) return method;
++      var syncMethod = getMethod(value, $dispose);
++      if (syncMethod === undefined) return undefined;
++      return function () {
++        try {
++          $apply(syncMethod, this, []);
++        } catch (error) {
++          return promiseReject(error);
++        }
++        return promiseResolve(undefined);
++      };
++    }
++    return getMethod(value, $dispose);
++  }
++
++  // AddDisposableResource ( disposeCapability, V, hint )
++  function addResource(resources, value, hint) {
++    var method;
++    if (value === null || value === undefined) {
++      if (hint === SYNC) return;
++    } else {
++      if (typeof value !== 'object' && typeof value !== 'function')
++        throw new $TypeError('An object is expected with `using` declarations');
++      method = getDisposeMethod(value, hint);
++      if (method === undefined) throw notAFunction($dispose);
++    }
++    resources[resources.length] = {value: value, hint: hint, method: method};
++  }
++
++  function addCallback(resources, hint, method) {
++    resources[resources.length] = {value: undefined, hint: hint, method: method};
++  }
++
++  function suppress(completion, error) {
++    if (completion.thrown)
++      completion.error = new $SuppressedError(
++        error,
++        completion.error,
++        'An error was suppressed during disposal',
++      );
++    else completion.error = error;
++    completion.thrown = true;
++  }
++
++  function finish(completion) {
++    if (completion.thrown) throw completion.error;
++  }
++
++  // DisposeResources ( disposeCapability, completion ), from resource index
++  // start down to 0, awaiting as the spec does.
++  async function disposeFrom(resources, start, completion) {
++    var needsAwait = false;
++    var hasAwaited = false;
++    for (var i = start; i >= 0; i--) {
++      var resource = resources[i];
++      if (resource.hint === SYNC && needsAwait && !hasAwaited) {
++        await undefined;
++        needsAwait = false;
++      }
++      if (resource.method !== undefined) {
++        try {
++          var result = $apply(resource.method, resource.value, []);
++          if (resource.hint === ASYNC) {
++            hasAwaited = true;
++            await result;
++          }
++        } catch (error) {
++          suppress(completion, error);
++        }
++      } else {
++        needsAwait = true;
++      }
++    }
++    if (needsAwait && !hasAwaited) await undefined;
++    finish(completion);
++  }
++
++  // Dispose of the resources synchronously until one needs an await. Return
++  // undefined if none did, or else a promise for the rest.
++  function dispose(resources, completion) {
++    for (var i = resources.length - 1; i >= 0; i--) {
++      var resource = resources[i];
++      if (resource.hint === ASYNC) return disposeFrom(resources, i, completion);
++      try {
++        $apply(resource.method, resource.value, []);
++      } catch (error) {
++        suppress(completion, error);
++      }
++    }
++    finish(completion);
++    return undefined;
++  }
++
++  internalBytecodeResult.addDisposableResource = function addDisposableResource(
++    resources,
++    value,
++    hint,
++  ) {
++    if (resources === undefined) resources = [];
++    addResource(resources, value, hint);
++    return resources;
++  };
++
++  internalBytecodeResult.disposeResources = function disposeResources(
++    resources,
++    thrown,
++    error,
++  ) {
++    var completion = {thrown: thrown, error: error};
++    if (resources === undefined) {
++      finish(completion);
++      return undefined;
++    }
++    return dispose(resources, completion);
++  };
++
++  // Stamps the private state of a stack onto an object that a constructor
++  // function created, so that the constructors can be plain functions. The
++  // private names differ between classes because internal bytecode shares
++  // private names with the same description.
++  class Stamp {
++    constructor(target) {
++      return target;
++    }
++  }
++  class StackState extends Stamp {
++    #disposableState = PENDING;
++    #disposableResources = [];
++    static has(target) {
++      return (typeof target === 'object' && target !== null) && #disposableState in target;
++    }
++    static isDisposed(target) {
++      return target.#disposableState === DISPOSED;
++    }
++    static take(target) {
++      var resources = target.#disposableResources;
++      target.#disposableResources = [];
++      target.#disposableState = DISPOSED;
++      return resources;
++    }
++    static give(target, resources) {
++      target.#disposableResources = resources;
++    }
++    static resources(target) {
++      return target.#disposableResources;
++    }
++  }
++  class AsyncStackState extends Stamp {
++    #asyncDisposableState = PENDING;
++    #asyncDisposableResources = [];
++    static has(target) {
++      return (typeof target === 'object' && target !== null) && #asyncDisposableState in target;
++    }
++    static isDisposed(target) {
++      return target.#asyncDisposableState === DISPOSED;
++    }
++    static take(target) {
++      var resources = target.#asyncDisposableResources;
++      target.#asyncDisposableResources = [];
++      target.#asyncDisposableState = DISPOSED;
++      return resources;
++    }
++    static give(target, resources) {
++      target.#asyncDisposableResources = resources;
++    }
++    static resources(target) {
++      return target.#asyncDisposableResources;
++    }
++  }
++
++  // GetPrototypeFromConstructor ( constructor, intrinsicDefaultProto ), with
++  // the default from this realm.
++  function prototypeFrom(newTarget, fallback) {
++    var prototype = newTarget.prototype;
++    return (typeof prototype === 'object' && prototype !== null) ||
++      typeof prototype === 'function'
++      ? prototype
++      : fallback;
++  }
++
++  function checkReceiver(State, receiver, method) {
++    if (!State.has(receiver))
++      throw new $TypeError(
++        'Method ' + method + ' called on incompatible receiver ' +
++          describe(receiver),
++      );
++  }
++
++  function checkPending(State, receiver, method) {
++    checkReceiver(State, receiver, method);
++    if (State.isDisposed(receiver))
++      throw new $ReferenceError(
++        'Cannot call ' + method + ' on an already-disposed DisposableStack',
++      );
++  }
++
++  function defineMethods(target, methods) {
++    for (var key of Reflect.ownKeys(methods)) {
++      var descriptor = Object.getOwnPropertyDescriptor(methods, key);
++      descriptor.enumerable = false;
++      $defineProperty(target, key, descriptor);
++    }
++  }
++
++  function defineConstructor(Constructor, tag) {
++    var prototype = {};
++    $defineProperty(Constructor, 'prototype', {
++      value: prototype,
++      writable: false,
++      enumerable: false,
++      configurable: false,
++    });
++    $defineProperty(prototype, 'constructor', {
++      value: Constructor,
++      writable: true,
++      enumerable: false,
++      configurable: true,
++    });
++    $defineProperty(prototype, Symbol.toStringTag, {
++      value: tag,
++      writable: false,
++      enumerable: false,
++      configurable: true,
++    });
++    $defineProperty(globalThis, tag, {
++      value: Constructor,
++      writable: true,
++      enumerable: false,
++      configurable: true,
++    });
++    return prototype;
++  }
++
++  var DisposableStack = function DisposableStack() {
++    if (new.target === undefined)
++      throw new $TypeError("Constructor DisposableStack requires 'new'");
++    return new StackState(
++      $create(prototypeFrom(new.target, DisposableStackPrototype)),
++    );
++  };
++  var DisposableStackPrototype = defineConstructor(
++    DisposableStack,
++    'DisposableStack',
++  );
++  defineMethods(DisposableStackPrototype, {
++    use(value) {
++      checkPending(StackState, this, 'DisposableStack.prototype.use');
++      addResource(StackState.resources(this), value, SYNC);
++      return value;
++    },
++    dispose() {
++      checkReceiver(StackState, this, 'DisposableStack.prototype.dispose');
++      if (StackState.isDisposed(this)) return undefined;
++      return dispose(StackState.take(this), {thrown: false, error: undefined});
++    },
++    adopt(value, onDispose) {
++      checkPending(StackState, this, 'DisposableStack.prototype.adopt');
++      if (typeof onDispose !== 'function') throw notAFunction(onDispose);
++      addCallback(StackState.resources(this), SYNC, function () {
++        $apply(onDispose, undefined, [value]);
++      });
++      return value;
++    },
++    defer(onDispose) {
++      checkPending(StackState, this, 'DisposableStack.prototype.defer');
++      if (typeof onDispose !== 'function') throw notAFunction(onDispose);
++      addCallback(StackState.resources(this), SYNC, onDispose);
++    },
++    move() {
++      checkPending(StackState, this, 'DisposableStack.prototype.move');
++      var moved = new DisposableStack();
++      StackState.give(moved, StackState.take(this));
++      return moved;
++    },
++    get disposed() {
++      checkReceiver(StackState, this, 'get DisposableStack.prototype.disposed');
++      return StackState.isDisposed(this);
++    },
++  });
++  $defineProperty(DisposableStackPrototype, $dispose, {
++    value: DisposableStackPrototype.dispose,
++    writable: true,
++    enumerable: false,
++    configurable: true,
++  });
++
++  var AsyncDisposableStack = function AsyncDisposableStack() {
++    if (new.target === undefined)
++      throw new $TypeError("Constructor AsyncDisposableStack requires 'new'");
++    return new AsyncStackState(
++      $create(prototypeFrom(new.target, AsyncDisposableStackPrototype)),
++    );
++  };
++  var AsyncDisposableStackPrototype = defineConstructor(
++    AsyncDisposableStack,
++    'AsyncDisposableStack',
++  );
++  defineMethods(AsyncDisposableStackPrototype, {
++    use(value) {
++      checkPending(AsyncStackState, this, 'AsyncDisposableStack.prototype.use');
++      addResource(AsyncStackState.resources(this), value, ASYNC);
++      return value;
++    },
++    disposeAsync() {
++      if (!AsyncStackState.has(this))
++        return promiseReject(
++          new $TypeError('Receiver is not an AsyncDisposableStack'),
++        );
++      if (AsyncStackState.isDisposed(this)) return promiseResolve(undefined);
++      var resources = AsyncStackState.take(this);
++      return disposeFrom(resources, resources.length - 1, {
++        thrown: false,
++        error: undefined,
++      });
++    },
++    adopt(value, onDisposeAsync) {
++      checkPending(AsyncStackState, this, 'AsyncDisposableStack.prototype.adopt');
++      if (typeof onDisposeAsync !== 'function')
++        throw notAFunction(onDisposeAsync);
++      addCallback(AsyncStackState.resources(this), ASYNC, function () {
++        return $apply(onDisposeAsync, undefined, [value]);
++      });
++      return value;
++    },
++    defer(onDisposeAsync) {
++      checkPending(AsyncStackState, this, 'AsyncDisposableStack.prototype.defer');
++      if (typeof onDisposeAsync !== 'function')
++        throw notAFunction(onDisposeAsync);
++      addCallback(AsyncStackState.resources(this), ASYNC, onDisposeAsync);
++    },
++    move() {
++      checkPending(AsyncStackState, this, 'AsyncDisposableStack.prototype.move');
++      var moved = new AsyncDisposableStack();
++      AsyncStackState.give(moved, AsyncStackState.take(this));
++      return moved;
++    },
++    get disposed() {
++      checkReceiver(
++        AsyncStackState,
++        this,
++        'get AsyncDisposableStack.prototype.disposed',
++      );
++      return AsyncStackState.isDisposed(this);
++    },
++  });
++  $defineProperty(AsyncDisposableStackPrototype, $asyncDispose, {
++    value: AsyncDisposableStackPrototype.disposeAsync,
++    writable: true,
++    enumerable: false,
++    configurable: true,
++  });
++
++  var IteratorPrototype = $getPrototypeOf(
++    $getPrototypeOf([][Symbol.iterator]()),
++  );
++  defineMethods(IteratorPrototype, {
++    [$dispose]() {
++      var returnMethod = getMethod(this, 'return');
++      if (returnMethod !== undefined) $apply(returnMethod, this, []);
++    },
++  });
++
++  // Installed on %AsyncIteratorPrototype% by the runtime.
++  internalBytecodeResult.asyncIteratorDispose = {
++    [$asyncDispose]() {
++      try {
++        var returnMethod = getMethod(this, 'return');
++        if (returnMethod === undefined) return promiseResolve(undefined);
++        var result = $apply(returnMethod, this, [undefined]);
++        return $apply($then, promiseResolve(result), [function () {}]);
++      } catch (error) {
++        return promiseReject(error);
++      }
++    },
++  }[$asyncDispose];
++})();
+diff --git a/lib/Parser/JSParserImpl.cpp b/lib/Parser/JSParserImpl.cpp
+index 490eb810..ed44fda4 100644
+--- a/lib/Parser/JSParserImpl.cpp
++++ b/lib/Parser/JSParserImpl.cpp
+@@ -1880,10 +1880,13 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
+               lexer_.isUsingFollowedByIdentifier(kw_))) {
+     // for ( using Identifier
+     //       ^
+-    // NOTE: lookahead must not be 'using of', so we check that below.
++    // NOTE: lookahead must not be 'using of', so we check that below, unless
++    // it is 'using of =', which declares 'of'.
++    OptValue<TokenKind> afterOf = lexer_.lookahead2(ofIdent_);
++    bool declaresOf = afterOf.hasValue() && *afterOf == TokenKind::equal;
+     SMLoc varStartLoc = advance().Start;
+ 
+-    if (checkUnescaped(kw_.identOf)) {
++    if (checkUnescaped(kw_.identOf) && !declaresOf) {
+       // for (using of ....)
+       //            ^
+       // Not actually a 'using' declaration.
+@@ -1893,17 +1896,15 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
+           new (context_)
+               ESTree::IdentifierNode(kw_.identUsing, nullptr, false));
+     } else {
+-      // for ( using [no LineTerminator here] ForBinding
++      // for ( using [no LineTerminator here] BindingList
+       //                                      ^
+-      // ForBinding: BindingIdentifier
+       assert(
+           !lexer_.isNewLineBeforeCurrentToken() &&
+           "newline checked by isUsingFollowedByIdentifier");
+-      auto optIdent = parseBindingIdentifier(param);
+-      if (!optIdent)
+-        return None;
+       ESTree::NodeList declList;
+-      declList.push_back(**optIdent);
++      if (!parseVariableDeclarationList(
++              Param{}, declList, varStartLoc, VariableDeclAllowPattern::No))
++        return None;
+ 
+       decl = setLocation(
+           varStartLoc,
+@@ -1919,11 +1920,10 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
+     SMLoc varStartLoc = advance().Start;
+     advance();
+ 
+-    auto optIdent = parseBindingIdentifier(param);
+-    if (!optIdent)
+-      return None;
+     ESTree::NodeList declList;
+-    declList.push_back(**optIdent);
++    if (!parseVariableDeclarationList(
++            Param{}, declList, varStartLoc, VariableDeclAllowPattern::No))
++      return None;
+ 
+     decl = setLocation(
+         varStartLoc,
+@@ -1983,6 +1983,10 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
+     bool const forInLoop = check(TokenKind::rw_in);
+     advance();
+ 
++    if (forInLoop && decl &&
++        (decl->_kind == kw_.identUsing || decl->_kind == kw_.identAwaitUsing))
++      error(decl->getSourceRange(), "Invalid 'using' in for-in loop");
++
+     if (forInLoop && await)
+       error(awaitRng, "unexpected 'await' in for..in loop");
+ 
+@@ -2026,6 +2030,18 @@ Optional<ESTree::Node *> JSParserImpl::parseForStatement(Param param) {
+     if (decl)
+       ensureDestructuringInitialized(decl);
+ 
++    // 'using' declarations require initializers.
++    if (decl &&
++        (decl->_kind == kw_.identUsing ||
++         decl->_kind == kw_.identAwaitUsing)) {
++      for (const ESTree::Node &declarator : decl->_declarations) {
++        if (!llvh::cast<ESTree::VariableDeclaratorNode>(&declarator)->_init)
++          error(
++              declarator.getSourceRange(),
++              "missing initializer in using declaration");
++      }
++    }
++
+     ESTree::NodePtr test = nullptr;
+     if (!check(TokenKind::semi)) {
+       auto optTest = parseExpression();
+diff --git a/lib/Sema/SemanticResolver.cpp b/lib/Sema/SemanticResolver.cpp
+index 3bd0a3a0..b0ac3755 100644
+--- a/lib/Sema/SemanticResolver.cpp
++++ b/lib/Sema/SemanticResolver.cpp
+@@ -321,12 +321,22 @@ void SemanticResolver::visit(
+   resolveIdentifier(identifier, false);
+ }
+ 
+-void SemanticResolver::visit(ESTree::VariableDeclarationNode *node) {
++void SemanticResolver::visit(
++    ESTree::VariableDeclarationNode *node,
++    ESTree::Node *parent) {
+   if (compile_ &&
+-      (node->_kind == kw_.identUsing || node->_kind == kw_.identAwaitUsing)) {
+-    // 'using' declarations are not supported in compiled code.
++      (node->_kind == kw_.identUsing || node->_kind == kw_.identAwaitUsing) &&
++      !llvh::isa<ESTree::BlockStatementNode>(parent) &&
++      !llvh::isa<ESTree::StaticBlockNode>(parent) &&
++      !llvh::isa<ESTree::ForStatementNode>(parent) &&
++      !llvh::isa<ESTree::ForOfStatementNode>(parent)) {
++    // 'using' declarations belong to blocks, function bodies, and for loops,
++    // which dispose of them when control leaves.
+     sm_.error(
+-        node->getSourceRange(), "using declarations are not yet supported");
++        node->getSourceRange(),
++        llvh::isa<ESTree::ProgramNode>(parent)
++            ? "Using declaration is not allowed in script top level"
++            : "Using declaration is not allowed here");
+     return;
+   }
+ 
+diff --git a/lib/Sema/SemanticResolver.h b/lib/Sema/SemanticResolver.h
+index d11abb98..5f1a1036 100644
+--- a/lib/Sema/SemanticResolver.h
++++ b/lib/Sema/SemanticResolver.h
+@@ -213,7 +213,7 @@ class SemanticResolver
+     visitESTreeNodeList(*this, node->_elements, node);
+   }
+ 
+-  void visit(ESTree::VariableDeclarationNode *node);
++  void visit(ESTree::VariableDeclarationNode *node, ESTree::Node *parent);
+ 
+   void visit(ESTree::BinaryExpressionNode *node, ESTree::Node **ppNode);
+   void visit(ESTree::AssignmentExpressionNode *assignment);
+diff --git a/lib/VM/JSLib/AsyncGeneratorFunction.cpp b/lib/VM/JSLib/AsyncGeneratorFunction.cpp
+index 29c3d591..9eb54cdc 100644
+--- a/lib/VM/JSLib/AsyncGeneratorFunction.cpp
++++ b/lib/VM/JSLib/AsyncGeneratorFunction.cpp
+@@ -132,6 +132,19 @@ void populateAsyncGeneratorPrototypeMethods(Runtime &runtime) {
+       Predefined::returnStr, BuiltinMethod::HermesBuiltin_asyncGeneratorReturn);
+   define(
+       Predefined::throwStr, BuiltinMethod::HermesBuiltin_asyncGeneratorThrow);
++
++  // %AsyncIteratorPrototype% [ %Symbol.asyncDispose% ] ( )
++  lv.method =
++      runtime.getBuiltinCallable(BuiltinMethod::HermesBuiltin_asyncIteratorDispose);
++  auto dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
++  auto res = JSObject::defineOwnProperty(
++      runtime.makeHandle(proto->getParent(runtime)),
++      runtime,
++      Predefined::getSymbolID(Predefined::SymbolAsyncDispose),
++      dpf,
++      lv.method);
++  (void)res;
++  assert(res != ExecutionStatus::EXCEPTION && "defineOwnProperty() failed");
+ }
+ 
+ } // namespace vm
+diff --git a/lib/VM/JSLib/Error.cpp b/lib/VM/JSLib/Error.cpp
+index 35a3ad60..02007cf6 100644
+--- a/lib/VM/JSLib/Error.cpp
++++ b/lib/VM/JSLib/Error.cpp
+@@ -161,6 +161,7 @@ HermesValue createErrorConstructor(Runtime &runtime) {
+ // Error types take in one.
+ #define NATIVE_ERROR_TYPE(name) ERR_HELPER(name, 1)
+ #define AGGREGATE_ERROR_TYPE(name) ERR_HELPER(name, 2)
++#define SUPPRESSED_ERROR_TYPE(name) ERR_HELPER(name, 3)
+ #include "hermes/VM/NativeErrorTypes.def"
+ 
+ static CallResult<HermesValue> constructErrorObject(
+@@ -321,6 +322,46 @@ CallResult<HermesValue> AggregateErrorConstructor(void *, Runtime &runtime) {
+       runtime, args, runtime.AggregateErrorPrototype);
+ }
+ 
++// ES2026 SuppressedError ( error, suppressed, message )
++CallResult<HermesValue> SuppressedErrorConstructor(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  struct : public Locals {
++    PinnedValue<JSObject> errorObj;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++
++  // 1-4. Create the object and install the message, as for other errors.
++  CallResult<HermesValue> errorObj = constructErrorObject(
++      runtime,
++      args,
++      args.getArgHandle(2),
++      Runtime::getUndefinedValue(),
++      &runtime.SuppressedErrorConstructor,
++      &runtime.SuppressedErrorPrototype);
++  if (LLVM_UNLIKELY(errorObj == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.errorObj.castAndSetHermesValue<JSObject>(*errorObj);
++
++  // 5. Perform CreateNonEnumerableDataPropertyOrThrow(O, "error", error).
++  // 6. Perform CreateNonEnumerableDataPropertyOrThrow(O, "suppressed",
++  // suppressed).
++  for (auto [name, index] :
++       {std::pair{Predefined::error, 0u}, std::pair{Predefined::suppressed, 1u}}) {
++    CallResult<bool> res = JSObject::defineOwnProperty(
++        lv.errorObj,
++        runtime,
++        Predefined::getSymbolID(name),
++        DefinePropertyFlags::getNewNonEnumerableFlags(),
++        args.getArgHandle(index));
++    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++  }
++  // 7. Return O.
++  return lv.errorObj.getHermesValue();
++}
++
+ // Constructor functions have to be expanded from macro because they are
+ // native calls, and their interface are restricted. No extra parameters
+ // can be passed in. We can't use the #ALL_ERROR_TYPE macro since AggregateError
+diff --git a/test/Parser/for-using-in-error.js b/test/Parser/for-using-in-error.js
+new file mode 100644
+index 00000000..163dd48a
+--- /dev/null
++++ b/test/Parser/for-using-in-error.js
+@@ -0,0 +1,14 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: (! %hermesc -dump-ast -pretty-json %s 2>&1 ) | %FileCheck --match-full-lines %s
++
++// 'using' is not allowed in for-in.
++for (using x in y);
++// CHECK: {{.*}}:11:6: error: Invalid 'using' in for-in loop
++// CHECK-NEXT: for (using x in y);
++// CHECK-NEXT:      ^~~~~~~
+diff --git a/test/Parser/for-using.js b/test/Parser/for-using.js
+index 517c249c..8f43f957 100644
+--- a/test/Parser/for-using.js
++++ b/test/Parser/for-using.js
+@@ -7,11 +7,20 @@
+ 
+ // RUN: %hermesc -dump-ast --pretty-json %s | %FileCheck %s --match-full-lines
+ 
++for (using x of y);
++
++for (using of x);
++
++for (using of = a, b = c; ;);
++
++async function f() {
++  for await (await using x of y);
++  for (await using x = a; ;);
++}
++
+ // CHECK-LABEL: {
+ // CHECK-NEXT:   "type": "Program",
+ // CHECK-NEXT:   "body": [
+-
+-for (using x of y);
+ // CHECK-NEXT:     {
+ // CHECK-NEXT:       "type": "ForOfStatement",
+ // CHECK-NEXT:       "left": {
+@@ -19,8 +28,12 @@ for (using x of y);
+ // CHECK-NEXT:         "kind": "using",
+ // CHECK-NEXT:         "declarations": [
+ // CHECK-NEXT:           {
+-// CHECK-NEXT:             "type": "Identifier",
+-// CHECK-NEXT:             "name": "x"
++// CHECK-NEXT:             "type": "VariableDeclarator",
++// CHECK-NEXT:             "init": null,
++// CHECK-NEXT:             "id": {
++// CHECK-NEXT:               "type": "Identifier",
++// CHECK-NEXT:               "name": "x"
++// CHECK-NEXT:             }
+ // CHECK-NEXT:           }
+ // CHECK-NEXT:         ]
+ // CHECK-NEXT:       },
+@@ -33,30 +46,6 @@ for (using x of y);
+ // CHECK-NEXT:       },
+ // CHECK-NEXT:       "await": false
+ // CHECK-NEXT:     },
+-
+-for (using x in y);
+-// CHECK-NEXT:     {
+-// CHECK-NEXT:       "type": "ForInStatement",
+-// CHECK-NEXT:       "left": {
+-// CHECK-NEXT:         "type": "VariableDeclaration",
+-// CHECK-NEXT:         "kind": "using",
+-// CHECK-NEXT:         "declarations": [
+-// CHECK-NEXT:           {
+-// CHECK-NEXT:             "type": "Identifier",
+-// CHECK-NEXT:             "name": "x"
+-// CHECK-NEXT:           }
+-// CHECK-NEXT:         ]
+-// CHECK-NEXT:       },
+-// CHECK-NEXT:       "right": {
+-// CHECK-NEXT:         "type": "Identifier",
+-// CHECK-NEXT:         "name": "y"
+-// CHECK-NEXT:       },
+-// CHECK-NEXT:       "body": {
+-// CHECK-NEXT:         "type": "EmptyStatement"
+-// CHECK-NEXT:       }
+-// CHECK-NEXT:     },
+-
+-for (using of x);
+ // CHECK-NEXT:     {
+ // CHECK-NEXT:       "type": "ForOfStatement",
+ // CHECK-NEXT:       "left": {
+@@ -72,10 +61,42 @@ for (using of x);
+ // CHECK-NEXT:       },
+ // CHECK-NEXT:       "await": false
+ // CHECK-NEXT:     },
+-
+-async function f() {
+-  for await (await using x of y);
+-}
++// CHECK-NEXT:     {
++// CHECK-NEXT:       "type": "ForStatement",
++// CHECK-NEXT:       "init": {
++// CHECK-NEXT:         "type": "VariableDeclaration",
++// CHECK-NEXT:         "kind": "using",
++// CHECK-NEXT:         "declarations": [
++// CHECK-NEXT:           {
++// CHECK-NEXT:             "type": "VariableDeclarator",
++// CHECK-NEXT:             "init": {
++// CHECK-NEXT:               "type": "Identifier",
++// CHECK-NEXT:               "name": "a"
++// CHECK-NEXT:             },
++// CHECK-NEXT:             "id": {
++// CHECK-NEXT:               "type": "Identifier",
++// CHECK-NEXT:               "name": "of"
++// CHECK-NEXT:             }
++// CHECK-NEXT:           },
++// CHECK-NEXT:           {
++// CHECK-NEXT:             "type": "VariableDeclarator",
++// CHECK-NEXT:             "init": {
++// CHECK-NEXT:               "type": "Identifier",
++// CHECK-NEXT:               "name": "c"
++// CHECK-NEXT:             },
++// CHECK-NEXT:             "id": {
++// CHECK-NEXT:               "type": "Identifier",
++// CHECK-NEXT:               "name": "b"
++// CHECK-NEXT:             }
++// CHECK-NEXT:           }
++// CHECK-NEXT:         ]
++// CHECK-NEXT:       },
++// CHECK-NEXT:       "test": null,
++// CHECK-NEXT:       "update": null,
++// CHECK-NEXT:       "body": {
++// CHECK-NEXT:         "type": "EmptyStatement"
++// CHECK-NEXT:       }
++// CHECK-NEXT:     },
+ // CHECK-NEXT:     {
+ // CHECK-NEXT:       "type": "FunctionDeclaration",
+ // CHECK-NEXT:       "id": {
+@@ -93,8 +114,12 @@ async function f() {
+ // CHECK-NEXT:               "kind": "await using",
+ // CHECK-NEXT:               "declarations": [
+ // CHECK-NEXT:                 {
+-// CHECK-NEXT:                   "type": "Identifier",
+-// CHECK-NEXT:                   "name": "x"
++// CHECK-NEXT:                   "type": "VariableDeclarator",
++// CHECK-NEXT:                   "init": null,
++// CHECK-NEXT:                   "id": {
++// CHECK-NEXT:                     "type": "Identifier",
++// CHECK-NEXT:                     "name": "x"
++// CHECK-NEXT:                   }
+ // CHECK-NEXT:                 }
+ // CHECK-NEXT:               ]
+ // CHECK-NEXT:             },
+@@ -106,12 +131,36 @@ async function f() {
+ // CHECK-NEXT:               "type": "EmptyStatement"
+ // CHECK-NEXT:             },
+ // CHECK-NEXT:             "await": true
++// CHECK-NEXT:           },
++// CHECK-NEXT:           {
++// CHECK-NEXT:             "type": "ForStatement",
++// CHECK-NEXT:             "init": {
++// CHECK-NEXT:               "type": "VariableDeclaration",
++// CHECK-NEXT:               "kind": "await using",
++// CHECK-NEXT:               "declarations": [
++// CHECK-NEXT:                 {
++// CHECK-NEXT:                   "type": "VariableDeclarator",
++// CHECK-NEXT:                   "init": {
++// CHECK-NEXT:                     "type": "Identifier",
++// CHECK-NEXT:                     "name": "a"
++// CHECK-NEXT:                   },
++// CHECK-NEXT:                   "id": {
++// CHECK-NEXT:                     "type": "Identifier",
++// CHECK-NEXT:                     "name": "x"
++// CHECK-NEXT:                   }
++// CHECK-NEXT:                 }
++// CHECK-NEXT:               ]
++// CHECK-NEXT:             },
++// CHECK-NEXT:             "test": null,
++// CHECK-NEXT:             "update": null,
++// CHECK-NEXT:             "body": {
++// CHECK-NEXT:               "type": "EmptyStatement"
++// CHECK-NEXT:             }
+ // CHECK-NEXT:           }
+ // CHECK-NEXT:         ]
+ // CHECK-NEXT:       },
+ // CHECK-NEXT:       "generator": false,
+ // CHECK-NEXT:       "async": true
+ // CHECK-NEXT:     }
+-
+ // CHECK-NEXT:   ]
+ // CHECK-NEXT: }
+diff --git a/test/hermes/explicit-resource-management-for.js b/test/hermes/explicit-resource-management-for.js
+new file mode 100644
+index 00000000..9506d83e
+--- /dev/null
++++ b/test/hermes/explicit-resource-management-for.js
+@@ -0,0 +1,139 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// A for loop disposes of the resources in its head once, after the loop,
++// even when closures capture the per-iteration copies of the bindings. The
++// expectations are Chromium's output for this file.
++
++print((() => {
++  const out = [];
++  const log = [];
++  const res = (n) => ({ n, [Symbol.dispose]() { log.push("dispose " + n); } });
++  const flush = (label) => { out.push(label + ": " + log.join(", ")); log.length = 0; };
++
++  let i = 0;
++  for (using x = res("a"); i < 3; i++) log.push("body " + i);
++  flush("noClosure");
++
++  i = 0;
++  const fns = [];
++  for (using x = res("a"); i < 3; i++) { log.push("body " + i); fns.push(() => x.n); }
++  log.push("after " + fns.map((f) => f()).join(""));
++  flush("closureBody");
++
++  i = 0;
++  for (using x = res("a"); i < 3; i++, fns.push(() => x)) log.push("body " + i);
++  flush("closureUpdate");
++
++  i = 0;
++  for (using x = res("a"); (fns.push(() => x), i < 3); i++) log.push("body " + i);
++  flush("closureTest");
++
++  i = 0;
++  for (using x = res("a"), y = res("b"); i < 2; i++) { log.push("body " + i); fns.push(() => y); }
++  flush("twoResources");
++
++  i = 0;
++  for (using x = res("a"); i < 3; i++) { log.push("body " + i); fns.push(() => x); if (i === 1) break; }
++  flush("break");
++
++  i = 0;
++  for (using x = res("a"); i < 3; i++) { fns.push(() => x); if (i === 1) continue; log.push("body " + i); }
++  flush("continue");
++
++  i = 0;
++  try {
++    for (using x = res("a"); i < 3; i++) { fns.push(() => x); log.push("body " + i); if (i === 1) throw new Error("t"); }
++  } catch (e) { log.push("caught " + e.message); }
++  flush("throw");
++
++  i = 0;
++  (function () {
++    for (using x = res("a"); i < 3; i++) { fns.push(() => x); log.push("body " + i); if (i === 1) return; }
++  })();
++  flush("return");
++
++  i = 0;
++  for (using x = res("a"); i < 0; i++) { fns.push(() => x); }
++  flush("zeroIterations");
++
++  i = 0;
++  for (using x = res("a"); i < 1; i++) { fns.push(() => x); }
++  flush("oneIteration");
++
++  i = 0;
++  let count = 0;
++  const counted = { [Symbol.dispose]() { count++; log.push("dispose c" + count); } };
++  for (using x = counted; i < 2; i++) { fns.push(() => x); }
++  flush("sameObject");
++
++  i = 0;
++  const throwing = { [Symbol.dispose]() { log.push("dispose t"); throw new Error("d"); } };
++  try {
++    for (using x = throwing; i < 2; i++) { fns.push(() => x); }
++  } catch (e) { log.push("caught " + e.constructor.name + " " + (e.suppressed ? e.suppressed.message : "") + " " + (e.error ? e.error.message : e.message)); }
++  flush("throwingDispose");
++
++  return out.join("\n");
++})());
++
++print((() => {
++  const out = [];
++  let log = [];
++  const r = (n) => ({ v: 0, n, [Symbol.dispose]() { log.push("d" + n); } });
++  const run = (label, f) => { log = []; let v; try { v = f(); } catch (e) { v = "threw " + e.message; } out.push(label + ": " + v + " | " + log.join(",")); };
++  run("f3", () => { const fns = []; for (using x = r(9), i = r(8); i.v < 2; i.v++) { fns.push(() => x); } return fns.length; });
++  run("headRefNoClosure", () => { for (using i = r(8); i.v < 2; i.v++) { log.push("b"); } });
++  run("headRefClosure1", () => { const fns = []; for (using i = r(8); i.v < 2; i.v++) { fns.push(() => i); log.push("b"); } });
++  run("iter0", () => { const fns = []; for (using i = r(8); i.v < 0; i.v++) { fns.push(() => i); } });
++  run("iter1", () => { const fns = []; for (using i = r(8); i.v < 1; i.v++) { fns.push(() => i); } });
++  run("iter3", () => { const fns = []; for (using i = r(8); i.v < 3; i.v++) { fns.push(() => i); } });
++  run("testRefOnly", () => { const fns = []; for (using i = r(8); i.v++ < 2;) { fns.push(() => 1); } });
++  run("closureNoHeadRef", () => { const fns = []; let k = 0; for (using i = r(8); k < 2; k++) { fns.push(() => i); } });
++  run("closureOtherVar", () => { const fns = []; for (using i = r(8), j = r(7); i.v < 2; i.v++) { fns.push(() => j); } });
++  run("breakAt1", () => { const fns = []; for (using i = r(8); i.v < 3; i.v++) { fns.push(() => i); if (i.v === 1) break; } });
++  run("throwAt1", () => { const fns = []; for (using i = r(8); i.v < 3; i.v++) { fns.push(() => i); if (i.v === 1) throw new Error("t"); } });
++  run("continue", () => { const fns = []; for (using i = r(8); i.v < 2; i.v++) { fns.push(() => i); continue; } });
++  run("nullRes", () => { const fns = []; let k = 0; for (using i = null; k < 2; k++) { fns.push(() => i); } });
++  run("closureInTest", () => { const fns = []; for (using i = r(8); (fns.push(() => i), i.v < 2); i.v++) {} });
++  run("closureInUpdate", () => { const fns = []; for (using i = r(8); i.v < 2; i.v++, fns.push(() => i)) {} });
++  run("disposeThrows", () => { const fns = []; let c = 0; const t = { v: 0, [Symbol.dispose]() { c++; log.push("t" + c); throw new Error("e" + c); } }; try { for (using i = t; i.v < 2; i.v++) { fns.push(() => i); } } catch (e) { return e.constructor.name + ":" + (e.message) + ":" + (e.suppressed ? e.suppressed.message : "") + ":" + (e.error ? e.error.message : ""); } });
++  return out.join("\n");
++})());
++
++// CHECK: noClosure: body 0, body 1, body 2, dispose a
++// CHECK-NEXT: closureBody: body 0, body 1, body 2, dispose a, after aaa
++// CHECK-NEXT: closureUpdate: body 0, body 1, body 2, dispose a
++// CHECK-NEXT: closureTest: body 0, body 1, body 2, dispose a
++// CHECK-NEXT: twoResources: body 0, body 1, dispose b, dispose a
++// CHECK-NEXT: break: body 0, body 1, dispose a
++// CHECK-NEXT: continue: body 0, body 2, dispose a
++// CHECK-NEXT: throw: body 0, body 1, dispose a, caught t
++// CHECK-NEXT: return: body 0, body 1, dispose a
++// CHECK-NEXT: zeroIterations: dispose a
++// CHECK-NEXT: oneIteration: dispose a
++// CHECK-NEXT: sameObject: dispose c1
++// CHECK-NEXT: throwingDispose: dispose t, caught Error  d
++// CHECK-NEXT: f3: 2 | d8,d9
++// CHECK-NEXT: headRefNoClosure: undefined | b,b,d8
++// CHECK-NEXT: headRefClosure1: undefined | b,b,d8
++// CHECK-NEXT: iter0: undefined | d8
++// CHECK-NEXT: iter1: undefined | d8
++// CHECK-NEXT: iter3: undefined | d8
++// CHECK-NEXT: testRefOnly: undefined | d8
++// CHECK-NEXT: closureNoHeadRef: undefined | d8
++// CHECK-NEXT: closureOtherVar: undefined | d7,d8
++// CHECK-NEXT: breakAt1: undefined | d8
++// CHECK-NEXT: throwAt1: threw t | d8
++// CHECK-NEXT: continue: undefined | d8
++// CHECK-NEXT: nullRes: undefined | 
++// CHECK-NEXT: closureInTest: undefined | d8
++// CHECK-NEXT: closureInUpdate: undefined | d8
++// CHECK-NEXT: disposeThrows: Error:e1:: | t1
+diff --git a/test/hermes/explicit-resource-management.js b/test/hermes/explicit-resource-management.js
+new file mode 100644
+index 00000000..24e3bbe3
+--- /dev/null
++++ b/test/hermes/explicit-resource-management.js
+@@ -0,0 +1,230 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -Xmicrotask-queue -Xasync-generators %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -Xmicrotask-queue -Xasync-generators %s | %FileCheck --match-full-lines %s
++
++// using and await using declarations dispose of their resources in reverse
++// order when control leaves their block, function body, or for loop.
++
++print('explicit resource management');
++// CHECK-LABEL: explicit resource management
++
++var log = [];
++function res(name) {
++  return {
++    [Symbol.dispose]() {
++      log.push('dispose ' + name);
++    },
++  };
++}
++
++function block() {
++  using a = res('a');
++  {
++    using b = res('b'),
++      c = null;
++    log.push('inner');
++  }
++  using d = res('d');
++  log.push('body');
++  return 'ret';
++}
++log.push(block());
++print(log.join(', '));
++// CHECK-NEXT: inner, dispose b, body, dispose d, dispose a, ret
++
++try {
++  (function () {
++    using a = {
++      [Symbol.dispose]() {
++        throw new Error('da');
++      },
++    };
++    using b = {
++      [Symbol.dispose]() {
++        throw new Error('db');
++      },
++    };
++    throw new Error('body');
++  })();
++} catch (e) {
++  print(
++    e.name,
++    e.message,
++    e.error.message,
++    e.suppressed.error.message,
++    e.suppressed.suppressed.message,
++  );
++}
++// CHECK-NEXT: SuppressedError An error was suppressed during disposal da db body
++
++try {
++  (function () {
++    using x = 1;
++  })();
++} catch (e) {
++  print(e.name, e.message);
++}
++// CHECK-NEXT: TypeError An object is expected with `using` declarations
++
++try {
++  (function () {
++    using x = {};
++  })();
++} catch (e) {
++  print(e.name, e.message);
++}
++// CHECK-NEXT: TypeError Symbol(Symbol.dispose) is not a function
++
++log = [];
++for (var i = 0; i < 2; i++) {
++  using r = res('loop' + i);
++  if (i === 0) continue;
++  log.push('after continue');
++}
++print(log.join(', '));
++// CHECK-NEXT: dispose loop0, after continue, dispose loop1
++
++log = [];
++(function () {
++  for (using x = res(1), y = res(2); log.length < 1; ) log.push('body');
++  log.push('after');
++})();
++print(log.join(', '));
++// CHECK-NEXT: body, dispose 2, dispose 1, after
++
++log = [];
++(function () {
++  for (using x of [res(1), res(2), null, res(3)]) {
++    if (x === null) continue;
++    log.push('b');
++  }
++  log.push('after');
++})();
++print(log.join(', '));
++// CHECK-NEXT: b, dispose 1, b, dispose 2, b, dispose 3, after
++
++log = [];
++try {
++  for (using x of [res(1)]) throw new Error('t');
++} catch (e) {
++  log.push(e.message);
++}
++print(log.join(', '));
++// CHECK-NEXT: dispose 1, t
++
++log = [];
++function* gen() {
++  using x = res('g');
++  yield 1;
++  yield 2;
++}
++for (var v of gen()) break;
++print(log.join(', '));
++// CHECK-NEXT: dispose g
++
++log = [];
++class Static {
++  static {
++    using x = res('static');
++    log.push('static');
++  }
++}
++print(log.join(', '));
++// CHECK-NEXT: static, dispose static
++
++log = [];
++var stack = new DisposableStack();
++stack.defer(() => log.push('deferred'));
++stack.use(res('u'));
++stack.adopt(42, v => log.push('adopted ' + v));
++var moved = stack.move();
++print(stack.disposed, moved.disposed);
++// CHECK-NEXT: true false
++moved.dispose();
++print(log.join(', '), moved.disposed);
++// CHECK-NEXT: adopted 42, dispose u, deferred true
++print(
++  DisposableStack.prototype[Symbol.dispose] === DisposableStack.prototype.dispose,
++  Object.prototype.toString.call(moved),
++  Object.getOwnPropertyNames(DisposableStack.prototype).join(),
++);
++// CHECK-NEXT: true [object DisposableStack] constructor,use,dispose,adopt,defer,move,disposed
++try {
++  stack.use(null);
++} catch (e) {
++  print(e.name, e.message);
++}
++// CHECK-NEXT: ReferenceError Cannot call DisposableStack.prototype.use on an already-disposed DisposableStack
++try {
++  DisposableStack.prototype.dispose.call(new AsyncDisposableStack());
++} catch (e) {
++  print(e.name, e.message);
++}
++// CHECK-NEXT: TypeError Method DisposableStack.prototype.dispose called on incompatible receiver #<AsyncDisposableStack>
++try {
++  DisposableStack();
++} catch (e) {
++  print(e.name, e.message);
++}
++// CHECK-NEXT: TypeError Constructor DisposableStack requires 'new'
++
++var iterator = [1][Symbol.iterator]();
++print(typeof iterator[Symbol.dispose], iterator[Symbol.dispose].name);
++// CHECK-NEXT: function [Symbol.dispose]
++var suppressed = new SuppressedError(1, 2, 'm');
++print(
++  suppressed.message,
++  suppressed.error,
++  suppressed.suppressed,
++  SuppressedError.length,
++  Object.getPrototypeOf(SuppressedError) === Error,
++);
++// CHECK-NEXT: m 1 2 3 true
++
++async function asyncDispose() {
++  var out = [];
++  {
++    await using a = {
++      async [Symbol.asyncDispose]() {
++        out.push('async a');
++      },
++    };
++    using b = {
++      [Symbol.dispose]() {
++        out.push('sync b');
++      },
++    };
++    await using c = null;
++    out.push('body');
++  }
++  for (await using x of [
++    {
++      async [Symbol.asyncDispose]() {
++        out.push('for');
++      },
++    },
++  ])
++    out.push('it');
++  var asyncStack = new AsyncDisposableStack();
++  asyncStack.defer(async () => out.push('async defer'));
++  await asyncStack.disposeAsync();
++  async function* asyncGen() {
++    try {
++      yield 1;
++    } finally {
++      out.push('async gen return');
++    }
++  }
++  var asyncIterator = asyncGen();
++  await asyncIterator.next();
++  await asyncIterator[Symbol.asyncDispose]();
++  return out.join(', ');
++}
++asyncDispose().then(print, e => print('rejected', e));
++// CHECK-NEXT: body, sync b, async a, it, for, async defer, async gen return
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 9eb8ba00..3d332845 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -100,6 +100,13 @@
+     }
+   ],
+   "skip_list": [
++    {
++      "paths": [
++        "test262/test/built-ins/AsyncDisposableStack/proto-from-ctor-realm.js",
++        "test262/test/built-ins/DisposableStack/proto-from-ctor-realm.js"
++      ],
++      "comment": "DisposableStack and AsyncDisposableStack fall back to their own realm's prototype, not the new target's realm."
++    },
+     {
+       "paths": [
+         "test262/test/built-ins/Array/prototype/toSorted/ignores-species.js",
+@@ -4195,7 +4202,6 @@
+     "Intl.DurationFormat",
+     "Array.fromAsync",
+     "json-parse-with-source",
+-    "explicit-resource-management",
+     "uint8array-base64",
+     "upsert",
+     "RegExp.escape",
