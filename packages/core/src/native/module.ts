@@ -983,7 +983,7 @@ function classOf(state: ModuleState, name: string): typeof NativeObject {
     const member = memberOf(state, index, slot);
     if (member == null) continue;
     Object.defineProperty(prototype, slot.name, member);
-    if (slot.name === "close" && typeof Symbol.dispose === "symbol")
+    if (slot.name === "close")
       Object.defineProperty(prototype, Symbol.dispose, member);
   }
   return Native;
