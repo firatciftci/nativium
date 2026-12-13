@@ -33,14 +33,14 @@
 
 namespace nativium {
 
-inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false) {
+inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime() {
   return facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
                                                  .withEnableTDZ(true)
                                                  .withEnableAsyncGenerators(true)
                                                  .withGlobalLexicalScope(true)
-                                                 .withSettableGlobalPrototype(isWorker)
+                                                 .withSettableGlobalPrototype(true)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());
 }
@@ -445,7 +445,7 @@ class Worker {
   void run() {
     if (platform_->enterThread) platform_->enterThread();
     {
-      auto runtime = makeRuntime(true);
+      auto runtime = makeRuntime();
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();

@@ -149,10 +149,13 @@ import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
-import { installFrames, postMessage } from "./frame.ts";
+import { childFrames, installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
-import { installNamedProperties } from "./named-properties.ts";
+import {
+  installNamedProperties,
+  windowProperties,
+} from "./named-properties.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
@@ -1129,6 +1132,25 @@ class Screen extends EventTarget {
 
 idl(Screen);
 
+export function windowInterface(
+  documentOf: () => SNDocument,
+): typeof EventTarget {
+  class Window extends EventTarget {
+    constructor(token?: symbol) {
+      super();
+      if (token !== INTERNAL) throw illegalConstructor("Window");
+    }
+  }
+  idl(Window, { TEMPORARY: 0, PERSISTENT: 1 });
+  Object.setPrototypeOf(
+    Window.prototype,
+    windowProperties(EventTarget.prototype, documentOf),
+  );
+  return Window;
+}
+
+const Window = windowInterface(() => document);
+
 function installStorageManager(): { storage?: StorageManager } {
   const store = hostDataStore(location.origin);
   if (store == null) return {};
@@ -1154,6 +1176,9 @@ export function installWindow(): void {
   session.load(initialURL());
   installFrames();
   installNamedProperties();
+  if (Object.getPrototypeOf(globalThis) !== Window.prototype)
+    Object.setPrototypeOf(globalThis, Window.prototype);
+  Reflect.deleteProperty(globalThis, Symbol.toStringTag);
   exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
@@ -1173,6 +1198,23 @@ export function installWindow(): void {
   for (const name of ["window", "self", "parent", "top"])
     define(name, globalThis);
   define("frameElement", null);
+  for (const [name, get] of [
+    ["frames", (): unknown => globalThis],
+    ["length", (): unknown => childFrames(document).length],
+  ] as const)
+    Object.defineProperty(globalThis, name, {
+      get,
+      set: (value: unknown) => {
+        Object.defineProperty(globalThis, name, {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      },
+      enumerable: true,
+      configurable: true,
+    });
   Object.defineProperty(globalThis, "event", {
     get: () => currentEvent.value,
     set: (value: unknown) => {
@@ -1332,13 +1374,8 @@ export function installWindow(): void {
   define("VisualViewport", VisualViewport);
   for (const root of [windowTarget, document, html, document.body])
     makePassiveByDefault(root);
-  define("addEventListener", windowTarget.addEventListener.bind(windowTarget));
-  define(
-    "removeEventListener",
-    windowTarget.removeEventListener.bind(windowTarget),
-  );
-  define("dispatchEvent", windowTarget.dispatchEvent.bind(windowTarget));
   const globals = {
+    Window,
     ...interfaceGlobals(),
     Event,
     CustomEvent,
