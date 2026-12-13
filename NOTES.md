@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: method frames in Hermes stack traces
+
+- Hermes printed a user function's frame with the function's name alone (`at method`), printed a script's global code as `at global`, and printed an anonymous function as `at anonymous`. Chromium prints a method call with the receiver's type (`at Object.method`, `at Foo.bar`, `at Object.inner [as named]`, `at Object.<anonymous>`). A call without a receiver gets the function's name alone, and an anonymous function or a script's global code gets its location only (`at app.js:3:7`). Patch `0031` finds the type and the method name when the stack is captured, without running JavaScript, the same way patch `0029` does for built-in frames. The method name comes from a property on the receiver's prototype chain that holds the function. As in V8, a name that isn't an identifier (`get x`, `[Symbol.iterator]`, `o.f`) gets no type in front of it.
+- Because a generator keeps the receiver of the call that created it, the frames of generators and async functions name that receiver (`at Foo.run`). The inner function of an async function had an `?anon_N_` name, but it now has the function's own name, which the debugger shows too.
+- At `-O`, Hermes's optimizer replaced an unused `this` argument with `0`, so a frame showed `Number` as its receiver. Patch `0031` keeps the argument.
+- The new lit test (`stack-method-frames.js`) expects Chromium's output for 37 cases at `-O0` and at `-O` without inlining. `stack.test.ts` runs the same probe in the Hermes CLI and compares it with Chromium. The probe gives Chromium's output on sn-shared and sn-android-2. test262 still fails the same 240 tests. check-hermes stays at its baseline of 18.
+
 ### 2026-12-13: explicit resource management in Hermes
 
 - Hermes parsed `using` and `await using` but refused to compile them, and it had no `DisposableStack`, `AsyncDisposableStack`, or `SuppressedError`. Patch `0030` compiles both declarations in blocks, function bodies, class static blocks, and the heads of `for` and `for-of` loops. A scope with a using declaration keeps its resources in a stack slot. When control leaves the scope by any path, Hermes disposes of them in reverse order and awaits `await using`. A using declaration is a syntax error at the top level of a script, in a switch case, or in a `for-in` head, as in Chromium.
@@ -251,7 +258,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ### 2026-12-13: runtime fixes in frame realms
 
-- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints the source text of inline handlers and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, and its generator, async, and async generator function constructors inherit from that `Function`. On Hermes, only the stacks that `Error.captureStackTrace` records drop the frames of `call` and `apply` today, because Hermes puts `stack` on each error instance rather than on `Error.prototype`. The fixes get installed by `fixRealm()` in `classic-script.ts` when the frame's realm is created.
+- Each frame realm gets the fixes that the runtime makes to the app's built-ins. Its `Function.prototype.toString` prints the source text of inline handlers and prints the runtime's own functions as native code. On Hermes, its `Function` constructor reports Chromium's syntax error messages, and its generator, async, and async generator function constructors inherit from that `Function`. The fixes get installed by `fixRealm()` in `classic-script.ts` when the frame's realm is created.
 - On Hermes, a frame realm uses the app's `Intl` object and the app's locale methods on `Date`, `Number`, and `String`, because those come from the polyfills that the runtime installs lazily and only in the app's realm. Without them, a frame's `Intl` lacked `PluralRules`, `RelativeTimeFormat`, `ListFormat`, `DisplayNames`, and `Segmenter` on Android. Running the polyfills in each realm would need a bundle of their own, so for now `Intl` in a frame is the app's object, unlike in Chromium.
 - On sn-intl and sn-android, a probe runs 23 checks of `Intl`, the locale methods, `Function`, and stacks in the app and in a frame. The app and the frame give the same results. In the headless host, the frame test compares the handler text and the `toString` and `Function` shapes with Chromium.
 
@@ -2133,6 +2140,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
+- V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
+- Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
+- Hermes inlines small functions at `-O`, which leaves their frames missing from stacks.
 - A local frame's `location` and `history` still act on nothing or on the app, and its `navigation.navigate()` and `navigation.reload()` reject with a `NotSupportedError`, because a local frame can't load a new document yet.
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).

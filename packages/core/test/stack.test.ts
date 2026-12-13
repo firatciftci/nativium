@@ -36,6 +36,106 @@ const PROBE = String.raw`(() => {
   return out.join("\n");
 })()`;
 
+const METHOD_PROBE = String.raw`(async () => {
+  const out = [];
+  function frameName(stack) {
+    var line = stack.split("\n")[1].trim().slice(3);
+    var open = line.indexOf(" (");
+    return open < 0 ? "<location>" : line.slice(0, open);
+  }
+  function grab() {
+    return frameName(new Error().stack.replace(/\n[^\n]*/, ""));
+  }
+  function show(label, name) {
+    out.push(label + ": " + name);
+  }
+
+  var obj = {
+    method: function () { return grab(); },
+    named: function inner() { return grab(); },
+    arrow: () => grab(),
+    shorthand() { return grab(); },
+    "a b"() { return grab(); },
+    "1"() { return grab(); },
+    get getter() { return grab(); },
+    [Symbol.iterator]() { return grab(); },
+    "get x"() { return grab(); },
+  };
+  obj.alias = obj.method;
+  show("method", obj.method());
+  show("named", obj.named());
+  show("arrow", obj.arrow());
+  show("shorthand", obj.shorthand());
+  show("alias", obj.alias());
+  show("space", obj["a b"]());
+  show("numeric", obj[1]());
+  show("getter", obj.getter);
+  show("symbol", obj[Symbol.iterator]());
+  show("getSpace", obj["get x"]());
+
+  class Foo {
+    bar() { return grab(); }
+    static stat() { return grab(); }
+    #priv() { return grab(); }
+    callPriv() { return this.#priv(); }
+    *gen() { yield grab(); }
+    async run() { await null; return grab(); }
+  }
+  class Sub extends Foo {}
+  show("class", new Foo().bar());
+  show("subclass", new Sub().bar());
+  show("static", Foo.stat());
+  show("subStatic", Sub.stat());
+  show("generator", new Foo().gen().next().value);
+  show("private", new Foo().callPriv());
+
+  var proto = { inherited() { return grab(); } };
+  show("inherited", Object.create(proto).inherited());
+  var bare = Object.create(null);
+  bare.m = function m() { return grab(); };
+  show("nullProto", bare.m());
+  var tagged = { [Symbol.toStringTag]: "Tagged", m() { return grab(); } };
+  show("tagged", tagged.m());
+
+  function plain() { return grab(); }
+  function sloppyNamed() { return grab(); }
+  show("plain", plain());
+  show("callObject", sloppyNamed.call({}));
+  show("callArray", sloppyNamed.call([]));
+  show("callNumber", function () { "use strict"; return grab(); }.call(5));
+  show("iife", (function () { return grab(); })());
+
+  function fnRecv() {}
+  fnRecv.m = function m2() { return grab(); };
+  show("functionReceiver", fnRecv.m());
+  var funcs = [function foo0() { return grab(); }];
+  show("arrayElement", funcs[0]());
+
+  function rename(name) {
+    var f = function original() { return grab(); };
+    Object.defineProperty(f, "name", { value: name });
+    return f;
+  }
+  show("emptyName", { m: rename("") }.m());
+  show("numberName", { m: rename(1234) }.m());
+  show("dottedName", { m: rename("a.b") }.m());
+  show("typeName", { m: rename("Object") }.m());
+  show("typePrefix", { m: rename("Objectx") }.m());
+  show("getPrefix", { m: rename("get m") }.m());
+  show("dottedMethod", { m: rename("o.m") }.m());
+  show("unnamedGlobal", rename("")());
+
+  var holder = {};
+  Object.defineProperty(holder, "x", { get: rename("zzz") });
+  show("hiddenGetter", holder.x);
+  var source = {};
+  Object.defineProperty(source, "y", { enumerable: true, get: function get() { show("assignGetter", grab()); return 1; } });
+  Object.assign({}, source);
+
+  show("async", await new Foo().run());
+  return out.join("\n");
+})()`;
+
 const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage();
 
@@ -49,5 +149,19 @@ it.skipIf(!hasVM)(
     expect(await printInVM(PROBE, ["-O0", "-Xmicrotask-queue"])).toBe(
       await page.evaluate<string>(PROBE),
     );
+  },
+);
+
+it.skipIf(!hasVM)(
+  "names the receiver of a method call in Hermes stacks as Chromium does",
+  async () => {
+    await page.addScriptTag({
+      content: `Object.defineProperty(globalThis, "methodFrames", { value: ${METHOD_PROBE} });`,
+    });
+    const expected = await page.evaluate<string>("methodFrames");
+    for (const flags of [["-O0"], ["-O", "-fno-inline"]])
+      expect(
+        await printInVM(METHOD_PROBE, [...flags, "-Xmicrotask-queue"]),
+      ).toBe(expected);
   },
 );
