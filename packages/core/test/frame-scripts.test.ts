@@ -87,7 +87,7 @@ it("compiles inline handlers in the frame's realm and scope", async () => {
     const frame = document.createElement("iframe");
     frame.srcdoc = [
       "<!doctype html><body onload=\"parent.frameLog.push(['body onload', this === window, typeof event])\">",
-      "<script>var secret = 'frame'; addEventListener('load', () => parent.frameLog.push(['window load', document.readyState]));</script>",
+      "<script>var secret = 'frame'; addEventListener('load', (event) => parent.frameLog.push(['window load', document.readyState, event.target === document, event.currentTarget === window, event.eventPhase, event.bubbles, event.composedPath().length]));</script>",
       "<form id=f><input name=field value=v><button id=go type=button onclick=\"parent.frameLog.push(['click', secret, this.id, field.value, typeof title, Object.is(Array, parent.Array)])\">Go</button></form>",
     ].join("");
     await new Promise((resolve) => {

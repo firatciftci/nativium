@@ -384,12 +384,12 @@ export class FrameContext {
   }
 
   private load(): void {
-    for (const target of [this.window, this.element]) {
-      if (target == null) continue;
+    if (this.window != null) {
       const event = new Event("load");
       trust(event);
-      dispatch(target, event);
+      dispatch(this.window, event, this.document);
     }
+    fireAt(this.element, "load", false);
   }
 
   start(): void {
