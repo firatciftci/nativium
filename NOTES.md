@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: WebAssembly memory buffers over host memory
+
+- A WebAssembly memory's buffer aliases its linear memory on every host. Because the engine that owns the memory differs between the devices and the headless host, the wasm layer builds against both directions below.
+- Devices: Hermes patch 0036 adds `IHermesSharedMemory::createSharedArrayBuffer(data, size, release)`. It makes a `SharedArrayBuffer` over a block the host allocates (such as Wasmtime's shared memory). Hermes calls `release` on any thread once no `SharedArrayBuffer` in any runtime uses the block. `getSharedArrayBufferBlock` hands the same block to workers. `waitAtomics` and `notifyAtomics` use the waiter list that `Atomics` uses, so that `memory.atomic.wait32`, `memory.atomic.wait64`, and `memory.atomic.notify` in wasm code and `Atomics` in JavaScript wake each other.
+- Headless: because Node-API can't make either buffer, `crates/node/cpp/nativium_v8.cpp` uses V8's C++ API (from Node's own `v8.h`) behind the C ABI in `nativium_v8.h`. Another addon can compile the same two files, with `crates/node/src/v8.rs` as the Rust wrapper for that ABI. `external_shared_array_buffer` makes a `SharedArrayBuffer` over memory that Rust owns and drops its owner once V8 frees the buffer.
+- V8 can't make a resizable `ArrayBuffer` over memory it doesn't own, so headless inverts the ownership. `ResizableBuffer` asks V8 for a resizable backing store (which reserves the maximum length up front). Wasmtime's `MemoryCreator` uses that store's base pointer and length as linear memory. To grow, the helper calls the buffer's `resize` method, which it looks up when it makes the buffer. Because the base pointer never moves, the buffer's views track the new length, as V8's own views do.
+- The binding on Windows has neither, because linking V8's C++ symbols there needs Node's import library.
+
 ### 2026-12-13: module error columns on Hermes
 
 - On a device, the module loader hands Hermes the transform's source map along with each module. The host's `evaluate` and `evaluateInRealm` take the map as an extra argument and pass it to `evaluateJavaScriptWithSourceMap`. When Hermes compiles the module, it translates the positions in its debug info through the map, so that `error.stack` shows the module's own lines and columns. The map holds magic-string's boundary mappings, which give every token its own segment. Hermes looks up a position by the start of its segment. Because every position a stack reports starts a token, the lookup lands on the right column. The loader registers no mappings for these modules, because their stack positions are already the original ones.
