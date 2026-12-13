@@ -445,6 +445,7 @@ pub struct Core {
     snap_containers: rustc_hash::FxHashSet<NodeId>,
     snap_target: Option<NodeId>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    deferred: Vec<NodeId>,
     frame_envs: rustc_hash::FxHashMap<NodeId, Env>,
     base_url: Option<url::Url>,
     title: String,
@@ -531,6 +532,7 @@ impl Core {
             snap_containers: rustc_hash::FxHashSet::default(),
             snap_target: None,
             containers: rustc_hash::FxHashMap::default(),
+            deferred: Vec::new(),
             frame_envs: rustc_hash::FxHashMap::default(),
             base_url: None,
             title: String::new(),
@@ -911,9 +913,37 @@ impl Core {
         if !resized || self.viewport_sensitive(&old) {
             self.full_restyle = true;
             self.a11y.invalidate();
+        } else if self.uses_query_units() {
+            self.restyle_outside_size_containers();
         }
         self.layout.invalidate(&self.tree, HTML);
         self.dirty = true;
+    }
+
+    fn uses_query_units(&self) -> bool {
+        self.styler.dependencies().query_units
+            || (0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+    }
+
+    fn restyle_outside_size_containers(&mut self) {
+        let mut stack = vec![HTML];
+        while let Some(id) = stack.pop() {
+            self.invalidate(id, RESTYLE_SELF);
+            if self
+                .style(id)
+                .is_none_or(|style| style.container_type != container::SIZE)
+            {
+                stack.extend(
+                    self.tree
+                        .children(id)
+                        .filter(|&child| self.tree.element(child).is_some()),
+                );
+            }
+        }
     }
 
     fn viewport_sensitive(&self, old: &Env) -> bool {
@@ -1803,7 +1833,7 @@ impl Core {
         style::line_unit(&ComputedStyle::initial(&self.env), self.measurer.as_ref())
     }
 
-    fn restyle(&mut self) {
+    fn restyle(&mut self, defer: bool) {
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
         let full = std::mem::take(&mut self.full_restyle);
@@ -2141,7 +2171,14 @@ impl Core {
                 || self.styles[id]
                     .as_ref()
                     .is_some_and(|style| style.display == style::Display::None);
-            if force_children
+            let deferred = defer
+                && !self.containers.contains_key(&id)
+                && self.styles[id]
+                    .as_ref()
+                    .is_some_and(|style| style.container_type == container::SIZE);
+            if deferred {
+                self.deferred.push(id);
+            } else if force_children
                 || reset_children
                 || changed_vars.is_some()
                 || flags & RESTYLE_DESCENDANTS != 0
@@ -2210,8 +2247,8 @@ impl Core {
         }
         self.sync_timelines();
         let mut anchoring = None;
-        for _ in 0..CONTAINER_PASSES {
-            self.restyle();
+        for pass in 0..CONTAINER_PASSES {
+            self.restyle(pass == 0 && self.styler.dependencies().containers);
             if self.layout.needs_layout() {
                 if anchoring.is_none() {
                     anchoring = Some(self.note_anchors());
@@ -3764,22 +3801,18 @@ impl Core {
                 ],
             );
         }
-        if sizes == self.containers {
+        let deferred = std::mem::take(&mut self.deferred);
+        if sizes == self.containers && deferred.is_empty() {
             return false;
         }
-        let changed: Vec<NodeId> = sizes
+        let mut changed: Vec<NodeId> = sizes
             .iter()
             .filter(|(id, size)| self.containers.get(id) != Some(size))
             .map(|(id, _)| *id)
             .collect();
+        changed.extend(deferred);
         self.containers = sizes;
-        if !self.styler.dependencies().containers
-            && !(0..self.tree.capacity() as NodeId).any(|id| {
-                self.tree
-                    .element(id)
-                    .is_some_and(|element| style::uses_query_units(&element.style_attr))
-            })
-        {
+        if !self.styler.dependencies().containers && !self.uses_query_units() {
             return false;
         }
         for id in &changed {

@@ -390,3 +390,113 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
     assert_eq!(core.css_value(child, "--w").as_deref(), Some("7px"));
     assert_eq!(core.frame(grandchild).map(|frame| frame.width), Some(7.0));
 }
+
+fn cells_page(sized: bool) -> (Core, u32) {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let containment = if sized {
+        ".cell { container-type: size; }"
+    } else {
+        ""
+    };
+    let css = page.string(&format!(
+        ".grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }}
+         .cell {{ height: 60px; padding: 2px; }} {containment}
+         .label {{ font-size: 12cqi; padding: 2cqi; }} .bar {{ height: 4cqb; width: 50cqi; }}"
+    ));
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let grid = page.element(BODY, "div", "grid");
+    for index in 0..120 {
+        let cell = page.element(grid, "div", "cell");
+        for line in 0..4 {
+            let label = page.element(cell, "span", "label");
+            page.text(label, &format!("{index}.{line}"));
+        }
+        page.element(cell, "div", "bar");
+    }
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    (core, page.nodes)
+}
+
+#[test]
+#[ignore = "benchmark: cargo test --release --test restyle -- --ignored --nocapture"]
+fn container_size_benchmark() {
+    let runs: usize = std::env::var("RUNS")
+        .ok()
+        .and_then(|runs| runs.parse().ok())
+        .unwrap_or(50);
+    for sized in [false, true] {
+        let mut first = 0.0;
+        let mut resize = 0.0;
+        for run in 0..runs {
+            let (mut core, nodes) = cells_page(sized);
+            let start = Instant::now();
+            core.update();
+            first += start.elapsed().as_secs_f64() * 1000.0;
+            core.set_env(Env {
+                width: 360.0 + run as f32 % 7.0,
+                height: 844.0,
+                ..Env::default()
+            });
+            let start = Instant::now();
+            core.update();
+            resize += start.elapsed().as_secs_f64() * 1000.0;
+            if run == 0 {
+                println!("{nodes} nodes, size containers {sized}");
+            }
+        }
+        println!(
+            "  {:.3} ms first style and layout, {:.3} ms per viewport resize",
+            first / runs as f64,
+            resize / runs as f64
+        );
+    }
+}
+
+#[test]
+fn size_containers_style_their_contents_once() {
+    let (mut core, nodes) = cells_page(true);
+    core.update();
+    assert!(core.take_stats().restyled < nodes);
+    let size = core.style(4).map(|style| style.font_size).expect("styled");
+    assert!((size - 55.0 * 0.12).abs() < 0.01, "{size}");
+}
+
+#[test]
+fn hidden_size_containers_still_style_their_contents() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let css = page.string(
+        ".hidden { display: none; container-type: size; width: 100px; } .label { font-size: 10cqi; }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let hidden = page.element(BODY, "div", "hidden");
+    let label = page.element(hidden, "span", "label");
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    let size = core
+        .style(label)
+        .map(|style| style.font_size)
+        .expect("styled");
+    assert!((size - 39.0).abs() < 0.01, "{size}");
+}

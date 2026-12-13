@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: container queries style their contents once
+
+- `update` used to style and lay out the whole page. Once the container sizes were known, it restyled every container's subtree and laid out again. With 120 `container-type: size` cells using cq units (about 1,200 nodes, natively in release), the first style and layout took 4.7 ms, compared with 2.3 ms for the same page without containers. Blink styles a container's contents during layout, once the container's size is known.
+- On the first pass of `update`, the restyle walk now skips the contents of a `size` container that has no recorded size yet. Size containment means the container's size doesn't depend on its contents, so the pass gives the right size. Because `sync_containers` then restyles the skipped subtrees, including those of containers that didn't render, `getComputedStyle` still works inside a hidden container. Unstyled elements lay out like `display: none`.
+- cq units no longer count as viewport units. A resize that only affects cq units restyles the elements outside `size` containers. `sync_containers` restyles the inside of each container whose size changed. Before this, any cq unit in a sheet made every resize restyle the whole page.
+- The benchmark is `container_size_benchmark` in `crates/core/tests/restyle.rs`, where the first style and layout now takes 2.7 ms (2.9 ms without containers) and a resize takes 3.3 ms (2.7 ms without).
+- Prior art checked: Blink's `StyleEngine::UpdateStyleAndLayoutTreeForContainer`, which recalculates a container's subtree style from layout.
+
 ### 2026-12-13: device-pixel table edges and symbol markers
 
 - `TablePaint` now keeps each collapsed edge and column rule unsnapped, as a rect with its style and color. `sn_core_paint` and the reference painter first shift the edges, holes, and clips by the node's subpixel offset, then snap them to device pixels, and only then split each edge into fill rects or a dashed line. Chromium does the same with `ToPixelSnappedRect` on each edge. Before this, the core rounded edges to whole points in table coordinates, so at 2.625x and 3x an edge drew a partial device pixel inside the cells.

@@ -4927,7 +4927,7 @@ pub fn uses_viewport(value: &str) -> bool {
         }
         let unit = value[start..index].to_ascii_lowercase();
         let unit = unit.trim_start_matches(['s', 'l', 'd']);
-        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") || unit.starts_with("cq") {
+        if matches!(unit, "vw" | "vh" | "vi" | "vb" | "vmin" | "vmax") {
             return true;
         }
     }
@@ -5974,9 +5974,9 @@ impl Styler {
             }
             if entry.sheet.keyframes.iter().any(|keyframes| {
                 keyframes.frames.iter().any(|(_, declarations)| {
-                    declarations
-                        .iter()
-                        .any(|declaration| uses_viewport(&declaration.value))
+                    declarations.iter().any(|declaration| {
+                        uses_viewport(&declaration.value) || uses_query_units(&declaration.value)
+                    })
                 })
             }) {
                 return true;
