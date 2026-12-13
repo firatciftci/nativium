@@ -4795,19 +4795,32 @@ impl Core {
             .columns
             .get(&id)
             .filter(|snap| snap.is_area())
+            .cloned()
         {
             let [top, right, bottom, left] = column.margin;
-            for &[x, y, width, height] in self.layout.column_boxes(id) {
+            let (align, always) = (column.physical_align(rtl), column.always);
+            let boxes = self.layout.column_boxes(id).to_vec();
+            for (index, [x, y, width, height]) in boxes.into_iter().enumerate() {
+                let target = match self.scroll_markers.column_targets.get(&(id, index)) {
+                    Some(&target) => target,
+                    None => {
+                        let target = self.layout.synthetic();
+                        self.scroll_markers
+                            .column_targets
+                            .insert((id, index), target);
+                        target
+                    }
+                };
                 areas.push(snap::Area {
-                    id,
+                    id: target,
                     rect: snap::Rect {
                         x: x - min_x - left,
                         y: y - min_y - top,
                         width: width + left + right,
                         height: height + top + bottom,
                     },
-                    align: column.physical_align(rtl),
-                    always: column.always,
+                    align,
+                    always,
                     parent: None,
                     focus_within: false,
                 });

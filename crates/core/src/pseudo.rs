@@ -621,20 +621,22 @@ impl Core {
     }
 
     pub(crate) fn sync_column_markers(&mut self) -> bool {
-        if !self.styler.may_have(Pseudo::ColumnMarker) {
+        if !self.styler.may_have(Pseudo::ColumnMarker) && !self.styler.has_columns() {
             return false;
         }
         let rem = self.styles[crate::tree::HTML]
             .as_ref()
             .map_or(self.env.medium(), |style| style.font_size);
         let initial = ComputedStyle::initial(&self.env);
+        let markers = self.styler.may_have(Pseudo::ColumnMarker);
         let owners: Vec<NodeId> = self
             .subtree(crate::tree::HTML)
             .into_iter()
             .filter(|&id| {
+                let boxes = self.layout.column_boxes(id).len();
                 !is_pseudo(id)
-                    && self.tree.pseudos(id, Pseudo::ColumnMarker).len()
-                        != self.layout.column_boxes(id).len()
+                    && ((markers && self.tree.pseudos(id, Pseudo::ColumnMarker).len() != boxes)
+                        || (boxes > 0) != self.scroll_markers.columns.contains_key(&id))
             })
             .collect();
         let mut changed = false;

@@ -23,9 +23,13 @@ pub fn units() -> f32 {
 const EPSILON: f32 = 1e-3;
 const UNIT_EPSILON: f32 = 0.02;
 
+fn slack(value: f32) -> f32 {
+    (value.abs() * 4.0 * f32::EPSILON).max(0.002)
+}
+
 pub fn trunc_unit(px: f32) -> f32 {
-    let units = units();
-    (px * units + UNIT_EPSILON.copysign(px)).trunc() / units
+    let value = px * units();
+    (value + slack(value).copysign(px)).trunc() / units()
 }
 
 pub fn scale_unit(px: f32, factor: f32) -> f32 {
