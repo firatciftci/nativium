@@ -1,3 +1,4 @@
+import { isAllowedURL, policyState } from "./csp.ts";
 import {
   CloseEvent,
   DOMException,
@@ -125,6 +126,18 @@ export class WebSocket extends EventTarget {
       extensions: "",
     };
     slots.slots.set(this, slot);
+    if (!isAllowedURL(policyState.current(), "connect-src", slot.url)) {
+      slot.readyState = CLOSED;
+      setTimeout(() => {
+        this.dispatchEvent(new Event("error"));
+      }, 0);
+      setTimeout(() => {
+        this.dispatchEvent(
+          new CloseEvent("close", { code: 1006, reason: "", wasClean: false }),
+        );
+      }, 0);
+      return;
+    }
     sockets.set(slot.id, slot);
     host()?.open(slot.id, slot.url, list);
   }

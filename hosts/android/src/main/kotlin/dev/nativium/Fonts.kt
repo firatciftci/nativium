@@ -214,6 +214,7 @@ internal class Fonts(
     }
     if (source.format !in FORMATS) return attempt(face, index + 1)
     val url = resolve(source.url)
+    if (!host().allowsLoad("font-src", url)) return attempt(face, index + 1)
     val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return attempt(face, index + 1)
     http.newCall(request).enqueue(
       object : Callback {

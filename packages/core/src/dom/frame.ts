@@ -12,9 +12,12 @@ import {
   ownerOf,
   slots,
   tokenList,
+  trustedAttribute,
   watchElements,
+  writeAttribute,
 } from "#renderer";
 import { deserialize, serializeMessage, transferList } from "#web/clone";
+import { isAllowedURL } from "#web/csp";
 import {
   dispatch,
   DOMException,
@@ -26,6 +29,7 @@ import FrameView from "#web/frame.native";
 import { IntersectionObserver } from "#web/intersection";
 import { open as openMessage } from "#web/messaging";
 import type { DOMTokenList } from "./token-list.ts";
+import { elementPolicies } from "./csp.ts";
 import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
@@ -142,12 +146,31 @@ function isLocal(attributes: Map<string, string>): boolean {
   }
 }
 
+const frameChecks = new WeakMap<
+  SNElement,
+  { src: string; isAllowed: boolean }
+>();
+
+function frameSource(element: SNElement): string {
+  const { src } = element;
+  if (src === "" || src.startsWith("about:")) return src;
+  let check = frameChecks.get(element);
+  if (check?.src !== src) {
+    check = {
+      src,
+      isAllowed: isAllowedURL(elementPolicies(element), "frame-src", src),
+    };
+    frameChecks.set(element, check);
+  }
+  return check.isAllowed ? src : "about:blank";
+}
+
 function attributesOf(element: SNElement): Array<[string, string]> {
   const out: Array<[string, string]> = [];
   for (const name of FORWARDED) {
     const value = element.getAttribute(name);
     if (value == null) continue;
-    out.push([name, name === "src" ? element.src : value]);
+    out.push([name, name === "src" ? frameSource(element) : value]);
   }
   return out;
 }
@@ -529,7 +552,24 @@ export function installFrames(): void {
   installed.isDone = true;
   const tokens = new WeakMap<SNElement, DOMTokenList>();
   interfaces.define({
-    srcdoc: reflectString("srcdoc"),
+    srcdoc: {
+      configurable: true,
+      get(this: SNElement) {
+        return this.getAttribute("srcdoc") ?? "";
+      },
+      set(this: SNElement, value: unknown) {
+        writeAttribute(
+          this,
+          "srcdoc",
+          trustedAttribute(
+            this,
+            "srcdoc",
+            value,
+            "Failed to set the 'srcdoc' property on 'HTMLIFrameElement': ",
+          ),
+        );
+      },
+    },
     allow: reflectString("allow"),
     allowFullscreen: {
       configurable: true,

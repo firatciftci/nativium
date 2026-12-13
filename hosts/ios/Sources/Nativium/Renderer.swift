@@ -38,6 +38,7 @@ final class Renderer {
   private var regions: Dictionary<UInt32, CGRect> = [:]
   private var waiting: Dictionary<URL, Set<UInt32>> = [:]
   private var masks: Dictionary<URL, Array<String>> = [:]
+  private var allowed: Dictionary<String, Bool> = [:]
   private var offsets: Dictionary<UInt32, CGPoint> = [:]
   private var culled: Dictionary<UInt32, CGPoint> = [:]
   private var pinned: Set<UInt32> = []
@@ -59,7 +60,7 @@ final class Renderer {
 
   func want(_ sources: String) {
     for source in sources.split(separator: "\n").map(String.init) {
-      guard let url = imageURL(source) else { continue }
+      guard let url = cssImageURL(source) else { continue }
       if !deliver(source, url) { masks[url, default: []].append(source) }
     }
   }
@@ -118,6 +119,7 @@ final class Renderer {
     pinned = []
     proxied = []
     realized = 0
+    allowed = [:]
     images.removeAll()
   }
 
@@ -537,8 +539,17 @@ final class Renderer {
     return URL(string: text, relativeTo: owner.baseURL).map { owner.bundled($0.absoluteURL) ?? $0.absoluteURL }
   }
 
+  private func cssImageURL(_ source: String) -> URL? {
+    if allowed[source] == nil {
+      let isData = source.prefix(5).lowercased() == "data:"
+      let href = isData ? source : URL(string: source, relativeTo: owner.baseURL)?.absoluteURL.absoluteString ?? source
+      allowed[source] = owner.allowsLoad("img-src", href)
+    }
+    return allowed[source] == true ? imageURL(source) : nil
+  }
+
   private func backgroundImage(_ source: String, for id: UInt32) -> CGImage? {
-    guard let url = imageURL(source) else { return nil }
+    guard let url = cssImageURL(source) else { return nil }
     switch images.background(url) {
     case .bitmap(let image):
       return image
@@ -553,7 +564,7 @@ final class Renderer {
   }
 
   private func placeBackground(_ background: inout Background, for id: UInt32) {
-    guard let url = imageURL(background.url) else { return }
+    guard let url = cssImageURL(background.url) else { return }
     switch images.background(url) {
     case .bitmap(let image):
       background.place(image)
@@ -572,7 +583,7 @@ final class Renderer {
   private func svgPicture(
     _ source: String, rect: CGRect, transform: CGAffineTransform, align: UInt8, for id: UInt32
   ) -> SvgPicture? {
-    if let url = imageURL(source), case .vector(let vector) = images.background(url) {
+    if let url = cssImageURL(source), case .vector(let vector) = images.background(url) {
       let pixels = CGSize(
         width: rect.width * hypot(transform.a, transform.b) * scale,
         height: rect.height * hypot(transform.c, transform.d) * scale)
@@ -582,7 +593,7 @@ final class Renderer {
       return image.map { SvgPicture(image: $0, isVector: true) }
     }
     if let image = backgroundImage(source, for: id) { return SvgPicture(image: image, isVector: false) }
-    guard let url = imageURL(source), images.didFail(url) else { return nil }
+    guard let url = cssImageURL(source), images.didFail(url) else { return nil }
     return Images.broken.map { SvgPicture(image: $0, isVector: false) }
   }
 

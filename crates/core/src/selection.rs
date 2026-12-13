@@ -703,9 +703,19 @@ impl Core {
             Some("highlight") => {
                 self.update();
                 let id = number("node") as NodeId;
+                let name = parsed.get("name").and_then(Value::as_str);
                 self.style(id).map_or(Value::Null, |style| {
-                    let [color, background] =
-                        style.highlight.as_deref().copied().unwrap_or([None, None]);
+                    let [color, background] = match name {
+                        Some(name) => {
+                            let index = crate::select::intern_highlight(name);
+                            style
+                                .custom_highlights
+                                .as_deref()
+                                .and_then(|list| list.iter().find(|(known, _)| *known == index))
+                                .map_or([None, None], |(_, colors)| *colors)
+                        }
+                        None => style.highlight.as_deref().copied().unwrap_or([None, None]),
+                    };
                     json!([
                         color.unwrap_or(style.color).to_css(),
                         background

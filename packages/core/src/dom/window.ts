@@ -134,6 +134,11 @@ import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
+import {
+  canLoad,
+  installPolicies,
+  SecurityPolicyViolationEvent,
+} from "./csp.ts";
 import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
@@ -467,7 +472,8 @@ export function getComputedStyle(
   pseudo?: string | null,
 ): ReturnType<typeof computedStyle> {
   const lowered = pseudo?.toLowerCase() ?? "";
-  const isSelection = lowered === "::selection";
+  const highlight = /^::highlight\((.+)\)$/iu.exec(pseudo ?? "")?.[1]?.trim();
+  const isSelection = lowered === "::selection" || highlight != null;
   const tag =
     lowered === "::permission-icon" && slots(element).tag === "geolocation"
       ? "::before"
@@ -481,7 +487,11 @@ export function getComputedStyle(
     const slot = HIGHLIGHTED.indexOf(name);
     if (isSelection && slot !== -1) {
       const result = nativeHost()?.text?.(
-        JSON.stringify({ op: "highlight", node: slots(element).nodeId }),
+        JSON.stringify({
+          op: "highlight",
+          node: slots(element).nodeId,
+          name: highlight,
+        }),
       );
       const colors =
         result == null ? null : (JSON.parse(result) as Array<string> | null);
@@ -783,6 +793,7 @@ export function installWindow(): void {
   installCanvas();
   installMedia();
   installReferrerPolicy();
+  installPolicies();
   installScripts();
   installCrossOriginIsolated();
   const define = (name: string, value: unknown): void => {
@@ -1015,6 +1026,7 @@ export function installWindow(): void {
     PopStateEvent,
     HashChangeEvent,
     PageTransitionEvent,
+    SecurityPolicyViolationEvent,
     ...navigationGlobals,
     ErrorEvent,
     EventTarget,
@@ -1048,6 +1060,7 @@ export function installWindow(): void {
   exposeInterfaces();
   if (host == null) return;
   host.back = () => didRequestClose() || didNavigateBack();
+  host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);

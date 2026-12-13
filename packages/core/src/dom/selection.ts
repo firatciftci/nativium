@@ -2,6 +2,7 @@ import type { DOMRectList } from "#web/geometry";
 import { DOMException, Event } from "#web/events";
 import { DOMRect, rectList } from "#web/geometry";
 import { idl, illegal, slotted } from "#web/idl";
+import { trustedString } from "#web/trusted-types";
 import {
   boundsOf,
   NodeRange,
@@ -660,7 +661,13 @@ export class Range extends NodeRange<TreeNode> {
       );
     return selectionHooks.fragment(
       slotOf(this).startContainer,
-      String(args[0]),
+      trustedString(
+        "TrustedHTML",
+        args[0],
+        String(args[0]),
+        "Range createContextualFragment",
+        "Failed to execute 'createContextualFragment' on 'Range': ",
+      ),
     );
   }
 

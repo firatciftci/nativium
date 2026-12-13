@@ -108,7 +108,8 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ### 2026-12-13: Trusted Types
 
-- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
+- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers. `TrustedHTMLParserOptions` works only in windows, as in Chromium. When a Content Security Policy has a `require-trusted-types-for 'script'` directive, the sinks that Chromium checks take only trusted values, the default policy runs, and each refusal fires a `securitypolicyviolation` event. The `trusted-types` directive limits which policy names a page can create. `eval` and `Function` aren't checked yet, because Hermes has no hook for code generation.
+- A Content Security Policy comes from `<meta http-equiv>` and from the `Content-Security-Policy` and `Content-Security-Policy-Report-Only` headers in the Vite config or from an integration, the way Chromium reads them. Its directives govern scripts, inline event handlers, `javascript:` URLs, string timers, style elements and attributes, stylesheets, `fetch`, `XMLHttpRequest`, `WebSocket`, workers, images (including images in CSS), media, frames, web fonts, form submissions, and `<base>`. Violations fire `SecurityPolicyViolationEvent` in windows and workers and get reported through `report-uri`.
 - `getAttributeType()`, `getPropertyType()`, and `getTypeMapping()` use Chromium's table, including its list of event handler attributes, which is wider than the handlers Nativium dispatches.
 - A headless differential and probes on sn-shared and sn-android match Chromium.
 
