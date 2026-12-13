@@ -802,6 +802,12 @@ function native(
               rolldownOptions: {
                 input: workerEntry ?? source.entry.replace(/^\//, ""),
                 checks: { toleratedTransform: false },
+                transform: {
+                  define: {
+                    "import.meta.url": "globalThis.location.href",
+                    "import.meta.resolve": "undefined",
+                  },
+                },
                 onLog(level, log, handler) {
                   if (log.code === "EVAL" && log.id?.includes("@acemir/cssom"))
                     return;

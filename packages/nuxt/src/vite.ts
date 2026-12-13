@@ -243,15 +243,12 @@ async function build(
   return captured(state.value);
 }
 
-async function serve(): Promise<Origin> {
-  const child = spawn(
-    process.execPath,
-    [path.join(output.dir, "server/index.mjs")],
-    {
-      env: { ...env, PORT: "0", HOST: "127.0.0.1" },
-      stdio: ["ignore", "pipe", "inherit"],
-    },
-  );
+async function serve({ root }: { root: string }): Promise<Origin> {
+  const dir = output.dir === "" ? path.join(root, ".output") : output.dir;
+  const child = spawn(process.execPath, [path.join(dir, "server/index.mjs")], {
+    env: { ...env, PORT: "0", HOST: "127.0.0.1" },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   const exited = once(child, "exit");
   const url = await new Promise<string>((resolve, reject) => {
     let text = "";

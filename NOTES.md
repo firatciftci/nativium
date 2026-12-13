@@ -4,6 +4,20 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: import.meta in the native build
+
+- The native build is an IIFE, and Rolldown replaces any `import.meta` left in an IIFE with `{}` and logs `EMPTY_IMPORT_META`. Vite's preload helper reads `import.meta.url` and `import.meta.resolve`, and so do plugin-rsc and Nuxt's generated modules, so those reads got `undefined` in release builds.
+- The native build now defines `import.meta.url` as `globalThis.location.href` and `import.meta.resolve` as `undefined` in Rolldown's `transform.define`. Because that step runs after every Vite plugin, Vite's own rewrites of `new URL(..., import.meta.url)` still see the original. In a browser, a module loaded from the app's origin gets a URL on that origin, the same origin that `location.href` is on. Release builds of every app in `frameworks/` now log no `EMPTY_IMPORT_META`.
+- `prerender` on an integration now takes only the app's root, so that a test can start an app's production server in another process. The Hermes VM test serves the requests that a first frame makes from that server. For an app with no integration, it serves them from `vite preview`.
+
+### 2026-12-13: Astro on native
+
+- `@nativium/astro` is an Astro integration. Its `nativium()` goes in the integrations of `astro.config.mjs` and adds the Nativium plugins to Astro's Vite config in `astro:config:setup`. It loads them before it returns, because Astro loads a `.ts` config through a Vite module runner that it closes after the load, which breaks a lazy import from a workspace link. Like Nuxt, the integration has a `runner` that starts Astro's own `dev` and `build`. Its `prerender` starts `preview` from Astro's programmatic API on a free port that it picks first, because `preview` reports port 0 when it gets 0.
+- Astro has no client entry for a page. The native entry fetches the page at `location.href`, parses it with `DOMParser`, adopts its head and body, and runs its scripts. It skips the inline scripts that define `astro-island` and the `client:*` directives, because the bundle imports the same modules and sets `globalThis.Astro` to them. Each island's `component-url` and `renderer-url` resolve through a table of the client build's entry chunks, which the native build imports, so that a release app loads no code from the server. In development, a URL outside the table falls back to a dynamic `import()`.
+- The bundled first page, its revalidation, and the refresh all go through `serverData`, so a release app shows its first page without a connection. A link to another page is a document navigation that reloads the app at the new URL, as for every multi-page app.
+- The workspace Vite moves to `^8.4.2`, which Astro 7.5.1 needs.
+- `frameworks/astro` (React islands on `@astrojs/node`) runs in development and in a release build on the headless host in `pnpm fast`. The app's release origin is Astro's preview server. In the device script, `astro preview` needs `--ignore-lock`, because Astro moves it to the background when it detects an agent.
+
 ### 2026-12-13: A release build's first page comes from the bundle
 
 - On a release build, `nativium build` calls the integration's `prerender`, which starts the production server: Vite's preview server through `previewOrigin` for SvelteKit, React Router, TanStack Start, and vinext, and `.output/server/index.mjs` for Nuxt. Then it opens the first page on the headless host through a recording proxy, and keeps every same-origin `GET` response with status 200 that isn't binary until no request has been pending for 500 ms (30 s at most). The responses go into `main.js` as `globalThis.__nativium_routes` keyed by path and query.

@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
-type Release = "dev" | "preview" | "vinext" | "nuxt";
+type Release = "dev" | "preview" | "vinext" | "nuxt" | "astro";
 type Origin = {
   args: Array<string>;
   ready: RegExp;
@@ -64,6 +64,7 @@ const APPS: Record<string, App> = {
     port: 5340,
     release: "preview",
   },
+  astro: { title: "Astro", routes: true, port: 5350, release: "astro" },
 };
 
 function run(command: string, args: Array<string>, cwd = root): string {
@@ -184,6 +185,12 @@ async function isWorking(
 ): Promise<boolean> {
   const steps: Array<() => Promise<boolean>> = [
     async () => isShowing(port, text("h1"), app.title),
+    async () =>
+      isShowing(
+        port,
+        'document.querySelectorAll("astro-island[ssr]").length',
+        "0",
+      ),
     async () => {
       drive(port, ["tap", ".count"]);
       return isShowing(port, text(".count"), "Count: 1");
@@ -259,6 +266,18 @@ function originOf(release: Release, port: number, cwd: string): Origin {
         at,
       ],
       ready: /running at/,
+      variables: {},
+    };
+  if (release === "astro")
+    return {
+      args: [
+        path.join(cwd, "node_modules/astro/bin/astro.mjs"),
+        "preview",
+        "--port",
+        at,
+        "--ignore-lock",
+      ],
+      ready: /localhost:\d+/,
       variables: {},
     };
   return {

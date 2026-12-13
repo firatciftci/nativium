@@ -32,7 +32,7 @@ export type Integration = {
   plugins: Array<Plugin>;
   pair: (group: Array<Plugin>) => void | Promise<void>;
   runner?: Runner;
-  prerender?: (build: Build) => Promise<Origin>;
+  prerender?: (app: { root: string }) => Promise<Origin>;
 };
 
 type Manifest = {
@@ -77,7 +77,11 @@ export async function findIntegrations(
   return [...found.values()];
 }
 
-export async function previewOrigin({ root }: Build): Promise<Origin> {
+export async function previewOrigin({
+  root,
+}: {
+  root: string;
+}): Promise<Origin> {
   const server = await preview({
     root,
     mode: "production",
