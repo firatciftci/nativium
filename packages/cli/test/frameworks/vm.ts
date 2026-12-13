@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -171,6 +171,27 @@ async function rendersOnVm(name: string): Promise<void> {
   ).toEqual([]);
   const body = lines.findLast((line) => line.startsWith(BODY));
   expect(JSON.parse(body?.slice(BODY.length) ?? '""') as string).toMatch(/<\w/);
+}
+
+export function testSourceOnVm(
+  title: string,
+  source: string,
+  check: (lines: Array<string>) => void,
+): void {
+  (vm != null && existsSync(vm) ? it.concurrent : it.skip)(
+    title,
+    async () => {
+      const bundle = mkdtempSync(path.join(tmpdir(), "nativium-vm-"));
+      try {
+        writeFileSync(path.join(bundle, "main.js"), source);
+        compile(bundle);
+        check(await runOnVm(path.join(bundle, "main.hbc")));
+      } finally {
+        rmSync(bundle, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
 }
 
 export function testOnVm(name: string): void {

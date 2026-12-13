@@ -6,10 +6,12 @@ import {
   dialogFocusTarget,
   elementInScope,
   ElementSet,
+  flatParentElement,
   focusTo,
   interfaces,
   isComposedInclusiveAncestor,
   isConnectedNode,
+  isFlatInclusiveAncestor,
   setDialogHooks,
   setTopLayer,
   slots,
@@ -222,7 +224,7 @@ function blocker(): SNElement | null {
 
 function isBlocked(element: SNElement): boolean {
   const modal = blocker();
-  return modal != null && !isComposedInclusiveAncestor(modal, element);
+  return modal != null && !isFlatInclusiveAncestor(modal, element);
 }
 
 function show(dialog: SNElement): void {
@@ -352,11 +354,11 @@ function popoverAncestor(
   invoker: SNElement | null,
 ): SNElement | null {
   const candidates: Array<SNElement> = [];
-  for (const start of [composedParentElement(element), invoker]) {
+  for (const start of [flatParentElement(element), invoker]) {
     for (
       let current: SNElement | null = start;
       current != null;
-      current = composedParentElement(current)
+      current = flatParentElement(current)
     )
       if (popovers.has(current) && popoverOf(current) !== "manual") {
         candidates.push(current);
@@ -585,7 +587,7 @@ function clickedDialog(target: SNElement, point: Point): SNElement | null {
   for (
     let current: SNElement | null = target;
     current != null;
-    current = composedParentElement(current)
+    current = flatParentElement(current)
   )
     if (isDialog(current) && slots(current).attributes.has("open"))
       return current;
@@ -597,7 +599,7 @@ function topmostPopoverFor(target: SNElement | null): SNElement | null {
   for (
     let current = target;
     current != null;
-    current = composedParentElement(current)
+    current = flatParentElement(current)
   )
     if (popovers.has(current) && popoverOf(current) !== "manual") {
       found = current;
