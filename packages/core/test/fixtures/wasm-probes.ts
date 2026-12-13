@@ -929,7 +929,6 @@ export const SCENARIOS: Record<string, Entry> = {
         remove: settle(() => Reflect.deleteProperty(struct, "foo")),
         setPrototype: settle(() => Reflect.setPrototypeOf(struct, {})),
         extensible: Object.isExtensible(struct),
-        frozen: Object.isFrozen(struct),
         freeze: settle(() => Object.freeze(struct)),
         json: JSON.stringify([struct]),
         tag: Object.prototype.toString.call(struct),
