@@ -703,8 +703,11 @@ impl Layout<'_> {
         };
         let base = style.map(Placement::of);
         for axis in 0..2 {
+            let celled = zero_auto[axis];
             let changed = |value: Option<Len>, base: Option<Option<Len>>| {
-                value.is_some_and(Len::has_anchor) || base != Some(value)
+                value.is_some_and(|len| {
+                    len.has_anchor() || (celled && (len.pct != 0.0 || len.expr != 0))
+                }) || base != Some(value)
             };
             if changed(
                 placement.size[axis],

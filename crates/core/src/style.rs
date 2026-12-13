@@ -5358,9 +5358,9 @@ pub struct Styler {
     scope_envs: HashMap<NodeId, Env>,
 }
 
-type PositionTries = HashMap<String, Rc<Vec<(String, String, bool)>>>;
+type PositionTries = HashMap<(Option<NodeId>, String), Rc<Vec<(String, String)>>>;
 
-const TRY_PROPERTIES: [&str; 26] = [
+const TRY_PROPERTIES: [&str; 32] = [
     "top",
     "right",
     "bottom",
@@ -5387,24 +5387,42 @@ const TRY_PROPERTIES: [&str; 26] = [
     "margin-block-end",
     "margin-inline-start",
     "margin-inline-end",
+    "inline-size",
+    "block-size",
+    "min-inline-size",
+    "min-block-size",
+    "max-inline-size",
+    "max-block-size",
 ];
 
-fn register_position_tries(into: &mut PositionTries, sheet: &Sheet) {
-    for (name, declarations) in &sheet.position_tries {
-        let mut longhands = Vec::new();
-        for declaration in declarations {
-            if declaration.important {
-                continue;
+impl Styler {
+    fn position_try(
+        &self,
+        tree: &crate::tree::Tree,
+        id: NodeId,
+        name: &str,
+    ) -> Option<&Rc<Vec<(String, String)>>> {
+        let mut scope = tree.scope_of(id);
+        loop {
+            if let Some(found) = self.position_tries.get(&(scope, name.to_string())) {
+                return Some(found);
             }
-            let name = alias(&declaration.name).unwrap_or(&declaration.name);
-            let relative = is_flow_relative(name);
-            for (longhand, value) in expand(name, &declaration.value) {
-                if TRY_PROPERTIES.contains(&longhand.as_str()) {
-                    longhands.push((longhand, value, relative));
-                }
-            }
+            scope = tree.host_of(scope?).and_then(|host| tree.scope_of(host));
         }
-        into.insert(name.clone(), Rc::new(longhands));
+    }
+}
+
+fn register_position_tries(into: &mut PositionTries, sheet: &Sheet, scope: Option<NodeId>) {
+    for (name, declarations) in &sheet.position_tries {
+        let kept = declarations
+            .iter()
+            .filter(|declaration| !declaration.important)
+            .map(|declaration| {
+                let name = alias(&declaration.name).unwrap_or(&declaration.name);
+                (name.to_string(), declaration.value.clone())
+            })
+            .collect();
+        into.insert((scope, name.clone()), Rc::new(kept));
     }
 }
 
@@ -5998,8 +6016,8 @@ impl Styler {
         }
         if scope.is_none() {
             register_feature_values(&mut self.feature_values, &mut self.palettes, &sheet);
-            register_position_tries(&mut self.position_tries, &sheet);
         }
+        register_position_tries(&mut self.position_tries, &sheet, scope);
         let ranks = sheet
             .rules
             .iter()
@@ -6064,8 +6082,8 @@ impl Styler {
         for entry in &mut self.entries {
             if entry.scope.is_none() {
                 register_feature_values(&mut self.feature_values, &mut self.palettes, &entry.sheet);
-                register_position_tries(&mut self.position_tries, &entry.sheet);
             }
+            register_position_tries(&mut self.position_tries, &entry.sheet, entry.scope);
             for layer in &entry.sheet.layers {
                 self.layers.register(layer);
             }
@@ -7513,15 +7531,24 @@ impl Styler {
                     let anchored::Fallback::Rule(Some(name), _) = fallback else {
                         return None;
                     };
-                    let declarations = self.position_tries.get(name)?;
+                    let declarations = self.position_try(lookup.tree, id, name)?;
                     let mut tried = style.clone();
-                    for (longhand, value, relative) in declarations.iter() {
-                        let longhand = if *relative {
-                            orient(longhand, mode, rtl)
-                        } else {
-                            longhand.clone()
+                    for (name, value) in declarations.iter() {
+                        let Some(value) = substitute(value, &style.vars, 0) else {
+                            continue;
                         };
-                        apply(&mut tried, &longhand, value, &units);
+                        let relative = is_flow_relative(name);
+                        for (longhand, value) in expand(name, &value) {
+                            if !TRY_PROPERTIES.contains(&longhand.as_str()) {
+                                continue;
+                            }
+                            let longhand = if relative {
+                                orient(&longhand, mode, rtl)
+                            } else {
+                                longhand
+                            };
+                            apply(&mut tried, &longhand, &value, &units);
+                        }
                     }
                     Some(Rc::new(anchored::Placement::of(&tried)))
                 })
