@@ -18,7 +18,7 @@ if (device == null || (serial == null && udid == null))
 const platform = serial == null ? "ios" : "android";
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
-const PORT = 5390;
+const PORT = 5397;
 const app = path.join(root, "apps/counter");
 const modules = await assemble();
 
@@ -54,6 +54,10 @@ async function startServer(): Promise<ChildProcess> {
       stream.on("data", (chunk: Uint8Array) => {
         output.push(String(chunk));
         if (!output.join("").includes("Local:")) return;
+        if (!output.join("").includes(`:${PORT}/`)) {
+          reject(new Error(`the dev server couldn't listen on ${PORT}`));
+          return;
+        }
         clearTimeout(timer);
         resolve();
       });
