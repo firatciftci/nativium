@@ -1321,7 +1321,15 @@ impl Core {
 
     fn attribute_restyle(&mut self, id: NodeId, name: &str, before: &[String]) {
         let map = self.styler.invalidation();
-        let mut scope = map.attribute(name).unwrap_or_default();
+        let mut scope = invalidation::Scope::default();
+        let mut targets = invalidation::Targets::default();
+        let mut add = |found: Option<(invalidation::Scope, &invalidation::Targets)>| {
+            if let Some((found, found_targets)) = found {
+                scope.merge(found);
+                targets.merge(found_targets);
+            }
+        };
+        add(map.attribute(name));
         let after = self.keys(id, name);
         let lookup = |key: &str| match name {
             "class" => map.class(key),
@@ -1329,19 +1337,19 @@ impl Core {
             _ => None,
         };
         for key in before.iter().filter(|key| !after.contains(key)) {
-            scope.merge(lookup(key).unwrap_or_default());
+            add(lookup(key));
         }
         for key in after.iter().filter(|key| !before.contains(key)) {
-            scope.merge(lookup(key).unwrap_or_default());
+            add(lookup(key));
         }
-        self.invalidate(
-            id,
+        if scope.descendants && (targets.whole || self.tree.mode_of(id) == style::Mode::Quirks) {
+            self.invalidate(id, RESTYLE_SUBTREE);
+        } else {
+            self.invalidate(id, RESTYLE_SELF);
             if scope.descendants {
-                RESTYLE_SUBTREE
-            } else {
-                RESTYLE_SELF
-            },
-        );
+                self.invalidate_targets(id, &targets);
+            }
+        }
         if scope.children && !scope.descendants {
             let children: Vec<NodeId> = self.tree.element_children(id).collect();
             for child in children {
@@ -1359,6 +1367,31 @@ impl Core {
         }
         for sibling in siblings {
             self.invalidate(sibling, bits);
+        }
+    }
+
+    fn invalidate_targets(&mut self, id: NodeId, targets: &invalidation::Targets) {
+        let mut stack: Vec<NodeId> = self.tree.element_children(id).collect();
+        while let Some(node) = stack.pop() {
+            let Some(element) = self.tree.element(node) else {
+                continue;
+            };
+            if targets.subtree.matches(element) {
+                self.invalidate(node, RESTYLE_SUBTREE);
+                continue;
+            }
+            let own = targets.own.matches(element);
+            let parent = targets.children.matches(element);
+            let children: Vec<NodeId> = self.tree.element_children(node).collect();
+            if own {
+                self.invalidate(node, RESTYLE_SELF);
+            }
+            if parent {
+                for &child in &children {
+                    self.invalidate(child, RESTYLE_SELF);
+                }
+            }
+            stack.extend(children);
         }
     }
 
@@ -2045,9 +2078,19 @@ impl Core {
             None::<Rc<style::ChangedVars>>,
             main_rem,
             op::NONE,
+            None::<style::Independent>,
         )];
-        while let Some((id, forced, reset, parent_hidden, surface, inherited, rem, frame)) =
-            stack.pop()
+        while let Some((
+            id,
+            forced,
+            reset,
+            parent_hidden,
+            surface,
+            inherited,
+            rem,
+            frame,
+            independent,
+        )) = stack.pop()
         {
             let is_root = id == HTML || self.tree.is_document_root(id);
             let frame = match self.tree.node(id).parent {
@@ -2084,20 +2127,31 @@ impl Core {
                     None => needs_compute = true,
                 }
             }
-            if needs_compute || flags & RESTYLE_ANIMATION != 0 {
-                self.layout.stats.restyled += 1;
+            let mut inherited_only = None;
+            let mut independent_children = None;
+            if let Some(change) = independent.filter(|_| !needs_compute) {
+                match self.inherit_independent(id, change) {
+                    Some(Some(style)) => inherited_only = Some(style),
+                    Some(None) => {}
+                    None => needs_compute = true,
+                }
+            }
+            if needs_compute || flags & RESTYLE_ANIMATION != 0 || inherited_only.is_some() {
+                if inherited_only.is_none() {
+                    self.layout.stats.restyled += 1;
+                }
                 let parent = self.tree.node(id).parent.filter(|_| !is_root);
                 let parent_style = match parent {
                     Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
                     None => &initial,
                 };
-                let resampled = if needs_compute {
+                let resampled = if needs_compute || inherited_only.is_some() {
                     None
                 } else {
                     self.animation.resample(id, parent_style)
                 };
                 let is_resample = resampled.is_some();
-                let style = match resampled {
+                let style = match inherited_only.take().or(resampled) {
                     Some(style) => style,
                     None => {
                         let env = if frame != op::NONE {
@@ -2270,8 +2324,10 @@ impl Core {
                             } else if force_children {
                                 force_children = true;
                             } else {
+                                let independent = style::Independent::between(previous, &style);
+                                let normalized = independent.map(|change| change.applied(previous));
                                 match style::VarsChange::between(
-                                    previous,
+                                    normalized.as_ref().unwrap_or(previous),
                                     &style,
                                     &initial,
                                     self.styler.registered(),
@@ -2288,6 +2344,7 @@ impl Core {
                                         changed_vars = Some(change);
                                     }
                                 }
+                                independent_children = independent.filter(|_| !force_children);
                             }
                         }
                         self.changes.styles.push(id);
@@ -2382,6 +2439,7 @@ impl Core {
             } else if force_children
                 || reset_children
                 || changed_vars.is_some()
+                || independent_children.is_some()
                 || flags & RESTYLE_DESCENDANTS != 0
             {
                 let rem = if is_root {
@@ -2401,12 +2459,31 @@ impl Core {
                         changed_vars.clone(),
                         rem,
                         frame,
+                        independent_children,
                     )
                 }));
             }
         }
         self.number();
         self.sync_letters(main_rem, &initial);
+    }
+
+    fn inherit_independent(
+        &self,
+        id: NodeId,
+        change: style::Independent,
+    ) -> Option<Option<ComputedStyle>> {
+        let element = self.tree.element(id)?;
+        let previous = self.styles[id].as_ref()?;
+        if matches!(&*element.tag, "input" | "textarea")
+            || previous.explicit_inherit
+            || self.animation.has_base(id)
+            || previous.motion.may_animate_independent()
+        {
+            return None;
+        }
+        let mut style = previous.clone();
+        Some(change.inherit(&mut style).then_some(style))
     }
 
     fn inherit_vars(

@@ -741,6 +741,7 @@ pub struct ComputedStyle {
     pub anchoring: Rc<anchored::Anchoring>,
     pub vars: Rc<Vars>,
     pub explicit_inherit: bool,
+    pub declares_independent: u8,
     pub var_refs: VarRefs,
     pub inert: Rc<Vec<(&'static str, String)>>,
     pub flow: Flow,
@@ -783,6 +784,58 @@ impl VarRefs {
 
     fn meets(self, other: Self) -> bool {
         self.0 & other.0 != 0
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Independent {
+    pointer_events: Option<u8>,
+    visibility: Option<(bool, bool)>,
+}
+
+impl Independent {
+    const POINTER_EVENTS: u8 = 1;
+    const VISIBILITY: u8 = 2;
+
+    pub fn between(previous: &ComputedStyle, style: &ComputedStyle) -> Option<Self> {
+        let visibility = (style.visible, style.collapse);
+        let change = Self {
+            pointer_events: (previous.pointer_events != style.pointer_events)
+                .then_some(style.pointer_events),
+            visibility: ((previous.visible, previous.collapse) != visibility).then_some(visibility),
+        };
+        (change.pointer_events.is_some() || change.visibility.is_some()).then_some(change)
+    }
+
+    pub fn applied(self, style: &ComputedStyle) -> ComputedStyle {
+        let mut style = style.clone();
+        self.set(&mut style, 0);
+        style
+    }
+
+    pub fn inherit(self, style: &mut ComputedStyle) -> bool {
+        let declared = style.declares_independent;
+        self.set(style, declared)
+    }
+
+    fn set(self, style: &mut ComputedStyle, declared: u8) -> bool {
+        let mut changed = false;
+        if let Some(value) = self.pointer_events
+            && declared & Self::POINTER_EVENTS == 0
+            && style.pointer_events != value
+        {
+            style.pointer_events = value;
+            changed = true;
+        }
+        if let Some((visible, collapse)) = self.visibility
+            && declared & Self::VISIBILITY == 0
+            && (style.visible, style.collapse) != (visible, collapse)
+        {
+            style.visible = visible;
+            style.collapse = collapse;
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -1133,6 +1186,7 @@ impl ComputedStyle {
             caret_color: None,
             print_exact: false,
             explicit_inherit: false,
+            declares_independent: 0,
             var_refs: VarRefs::default(),
             author_box: false,
             quirky_margins: [false; 2],
@@ -7591,6 +7645,25 @@ impl Styler {
             style.language = language;
             style.settle_font();
         }
+        style.declares_independent = if all.is_some() {
+            Independent::POINTER_EVENTS | Independent::VISIBILITY
+        } else {
+            let mut bits = 0;
+            for (name, value) in &declared {
+                if matches!(
+                    value.as_str(),
+                    "inherit" | "unset" | "revert" | "revert-layer"
+                ) {
+                    continue;
+                }
+                match name.as_str() {
+                    "pointer-events" => bits |= Independent::POINTER_EVENTS,
+                    "visibility" => bits |= Independent::VISIBILITY,
+                    _ => {}
+                }
+            }
+            bits
+        };
         style.explicit_inherit = declared.iter().any(|(name, value)| {
             value == "inherit"
                 && !INHERITED.contains(&name.as_str())

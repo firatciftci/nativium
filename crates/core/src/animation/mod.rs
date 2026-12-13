@@ -213,6 +213,7 @@ fn column<'a>(motion: &'a motion::Motion, name: &str, index: usize) -> &'a str {
 
 fn transition_properties(list: &[String]) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
+    let mut slots: rustc_hash::FxHashMap<String, usize> = rustc_hash::FxHashMap::default();
     for (index, name) in list.iter().enumerate() {
         let names: Vec<String> = match name.as_str() {
             "none" => continue,
@@ -227,9 +228,12 @@ fn transition_properties(list: &[String]) -> Vec<(String, usize)> {
             }
         };
         for name in names {
-            match out.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = index,
-                None => out.push((name, index)),
+            match slots.get(&name) {
+                Some(&slot) => out[slot].1 = index,
+                None => {
+                    slots.insert(name.clone(), out.len());
+                    out.push((name, index));
+                }
             }
         }
     }
@@ -1330,6 +1334,14 @@ impl Engine {
         after: &ComputedStyle,
         hidden: bool,
     ) {
+        if before == Some(after)
+            && !self
+                .animations
+                .iter()
+                .any(|a| a.target == Some(id) && a.transition().is_some())
+        {
+            return;
+        }
         let now = self.time();
         let motion = after.motion.clone();
         let list = &motion.0[motion::index("transition-property").expect("transition-property")];
@@ -1376,8 +1388,6 @@ impl Engine {
             let duration = seconds(column(&motion, "transition-duration", index)).max(0.0);
             let delay = seconds(column(&motion, "transition-delay", index));
             let discrete = column(&motion, "transition-behavior", index) == "allow-discrete";
-            let easing_text = column(&motion, "transition-timing-function", index);
-            let easing = Easing::parse(easing_text).unwrap_or_else(Easing::ease);
             let combined = duration + delay;
             let interpolable = |a: &Value, b: &Value| {
                 discrete || value::interpolate(&property, a, b, 0.5).is_some()
@@ -1415,6 +1425,8 @@ impl Engine {
             if combined <= 0.0 || from == to || !interpolable(&from, &to) {
                 continue;
             }
+            let easing = Easing::parse(column(&motion, "transition-timing-function", index))
+                .unwrap_or_else(Easing::ease);
             let timing = Timing {
                 delay,
                 duration,
