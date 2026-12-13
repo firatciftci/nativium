@@ -19,10 +19,6 @@
     "class": "PRINT",
     "reason": "Applies only to print. iOS and Android apps have no print or paged media."
   },
-  "at-rule:@page": {
-    "class": "PRINT",
-    "reason": "Applies only to print. iOS and Android apps have no print or paged media."
-  },
   "selector::first": {
     "class": "PRINT",
     "reason": "Applies only to print, where it selects pages inside `@page`."

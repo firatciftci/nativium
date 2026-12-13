@@ -30,12 +30,25 @@ const BREAKS: [(&str, Break); 10] = [
 ];
 
 impl Break {
-    pub fn forces_column(self) -> bool {
-        self == Self::Column
+    pub fn forces(self, pages: bool) -> bool {
+        if pages {
+            matches!(
+                self,
+                Self::Page | Self::Left | Self::Right | Self::Recto | Self::Verso
+            )
+        } else {
+            self == Self::Column
+        }
     }
 
-    pub fn avoids_column(self) -> bool {
-        matches!(self, Self::Avoid | Self::AvoidColumn)
+    pub fn avoids(self, pages: bool) -> bool {
+        matches!(self, Self::Avoid)
+            || self
+                == if pages {
+                    Self::AvoidPage
+                } else {
+                    Self::AvoidColumn
+                }
     }
 
     fn keyword(self) -> &'static str {

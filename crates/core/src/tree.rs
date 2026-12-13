@@ -207,6 +207,13 @@ pub struct Element {
     pub assigned: Vec<NodeId>,
     pub states: Vec<String>,
     pub aria_defaults: Option<Box<Vec<(String, String)>>>,
+    pub aria_elements: Option<Box<AriaElements>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AriaElements {
+    pub explicit: Vec<(String, Vec<NodeId>)>,
+    pub defaults: Vec<(String, Vec<NodeId>)>,
 }
 
 pub const NO_FILE: &str = "No file chosen";
@@ -257,6 +264,7 @@ impl Element {
             assigned: Vec::new(),
             states: Vec::new(),
             aria_defaults: None,
+            aria_elements: None,
         }
     }
 
@@ -346,6 +354,19 @@ impl Element {
                 .find(|(key, _)| key == name)
                 .map(|(_, value)| value.as_str())
         })
+    }
+
+    pub fn aria_elements(&self, name: &str, defaults: bool) -> Option<&[NodeId]> {
+        let elements = self.aria_elements.as_deref()?;
+        let lists = if defaults {
+            &elements.defaults
+        } else {
+            &elements.explicit
+        };
+        lists
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, targets)| targets.as_slice())
     }
 
     pub fn set_attr(&mut self, name: &str, value: &str) {
@@ -545,7 +566,7 @@ impl Tree {
         let node = self.get(id)?;
         let is_kind = |child: NodeId| {
             self.element(child)
-                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                .is_some_and(|element| *element.tag == *pseudo.tag())
         };
         if pseudo.is_leading() {
             let second = node.first_child.and_then(|first| self.node(first).next);
@@ -572,7 +593,7 @@ impl Tree {
                 .take_while(|&child| self.is_trailing(child))
                 .filter(|&child| {
                     self.element(child)
-                        .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                        .is_some_and(|element| *element.tag == *pseudo.tag())
                 })
                 .collect();
         found.reverse();
@@ -1056,6 +1077,10 @@ impl Tree {
 
     pub fn host_of(&self, root: NodeId) -> Option<NodeId> {
         self.get(root).and_then(|node| node.host)
+    }
+
+    pub fn flat_parent(&self, id: NodeId) -> Option<NodeId> {
+        self.get(id).and_then(|node| node.parent)
     }
 
     pub fn composed_parent(&self, id: NodeId) -> Option<NodeId> {

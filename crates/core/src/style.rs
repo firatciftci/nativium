@@ -45,6 +45,7 @@ pub struct Env {
     pub scale: f32,
     pub profile: Profile,
     pub mode: Mode,
+    pub print: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,6 +86,7 @@ impl Default for Env {
             safe_area: [0.0; 4],
             scale: 1.0,
             mode: Mode::NoQuirks,
+            print: false,
             profile: if cfg!(target_os = "ios") {
                 Profile::Ios
             } else {
@@ -4839,7 +4841,10 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
         "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
         "color-gamut" => (MediaValue::Ident("srgb"), false),
         "dynamic-range" => (MediaValue::Ident("standard"), false),
-        "update" => (MediaValue::Ident("fast"), false),
+        "update" => (
+            MediaValue::Ident(if env.print { "none" } else { "fast" }),
+            false,
+        ),
         "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
         "display-mode" => (MediaValue::Ident("standalone"), false),
         "scan" => (MediaValue::Ident(""), false),
@@ -4957,7 +4962,12 @@ fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, Parse
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
     let _ = input.try_parse(|i| i.expect_ident_matching("only"));
     let media_type = input.expect_ident()?.to_ascii_lowercase();
-    let mut result = Some(matches!(media_type.as_str(), "all" | "screen"));
+    let mut result = Some(match media_type.as_str() {
+        "all" => true,
+        "print" => env.print,
+        "screen" => !env.print,
+        _ => false,
+    });
     while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
         result = match (media_in_parens(input, env, agent)?, result) {
             (Some(false), _) | (_, Some(false)) => Some(false),
@@ -5185,6 +5195,7 @@ struct Shared {
     env: Env,
     rem: f32,
     rlh: f32,
+    query: [f32; 2],
 }
 
 impl Shared {
@@ -6108,6 +6119,33 @@ impl Styler {
         &self.measured().1
     }
 
+    pub fn page_box(
+        &self,
+        env: &Env,
+        context: &crate::page::Context,
+        paper: crate::page::Paper,
+        em: f32,
+    ) -> crate::page::PageBox {
+        let rules = self
+            .entries
+            .iter()
+            .filter(|entry| entry.scope.is_none())
+            .flat_map(|entry| {
+                let agent = entry.origin == Origin::Agent;
+                entry
+                    .sheet
+                    .pages
+                    .iter()
+                    .filter(move |rule| {
+                        rule.media
+                            .iter()
+                            .all(|query| media_list_matches(query, env, agent))
+                    })
+                    .map(move |rule| (rule, u32::from(!agent)))
+            });
+        crate::page::resolve(rules, context, paper, em)
+    }
+
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
         for entry in &self.entries {
             for rule in &entry.sheet.rules {
@@ -6461,7 +6499,8 @@ impl Styler {
             return Some(result);
         }
         let mut matched: Vec<Matched> = Vec::new();
-        let started = self.collect(lookup, id, pseudo.copied(), None, starting, &mut matched);
+        let started = tree.element(id).is_some()
+            && self.collect(lookup, id, pseudo.copied(), None, starting, &mut matched);
         if starting && !started {
             return None;
         }
@@ -6524,6 +6563,11 @@ impl Styler {
             env: *env,
             rem: lookup.rem,
             rlh: lookup.rlh,
+            query: if self.dependencies().containers {
+                lookup.query_units(id)
+            } else {
+                [env.width, env.height]
+            },
         };
         let parent_id = tree.node(id).parent.filter(|_| !key.is_root);
         let is_parent = |candidate: Option<NodeId>| {
@@ -6533,17 +6577,12 @@ impl Styler {
             };
             style.is_some_and(|style| std::ptr::eq(style, parent) || style == parent)
         };
-        let query_units = self.dependencies().query_units;
         let mut shared = self.shared.borrow_mut();
         let entries = shared.entry(key.hash()).or_default();
-        let result = match entries.iter().find(|entry| {
-            entry.key == key
-                && if query_units {
-                    entry.parent == parent_id
-                } else {
-                    is_parent(entry.parent)
-                }
-        }) {
+        let result = match entries
+            .iter()
+            .find(|entry| entry.key == key && is_parent(entry.parent))
+        {
             Some(entry) => entry.result.clone(),
             None => {
                 let result = Rc::new(
@@ -7287,9 +7326,12 @@ impl Styler {
         } else {
             [env.width, env.height]
         };
-        let uses_lines = declared
-            .iter()
-            .any(|(_, value)| value.contains("lh") || value.contains("LH"));
+        let uses_lines = declared.iter().any(|(_, value)| {
+            value
+                .as_bytes()
+                .windows(2)
+                .any(|pair| pair.eq_ignore_ascii_case(b"lh"))
+        });
         let mut units = Units {
             medium: env.medium(),
             em: parent.font_size,
@@ -7385,17 +7427,17 @@ impl Styler {
         }
         if !self.registered.is_empty() && !Rc::ptr_eq(&style.vars, &parent.vars) {
             let mut canonical: Vec<(String, Option<String>)> = Vec::new();
-            for (name, registration) in &self.registered {
-                let Some(text) = style.vars.get(name) else {
+            for name in style.vars.changed(&parent.vars) {
+                let Some(registration) = self.registered.get(&name) else {
                     continue;
                 };
-                if parent.vars.get(name) == Some(text) {
+                let Some(text) = style.vars.get(&name) else {
                     continue;
-                }
+                };
                 let value = registered_value(&registration.syntax, text, &units, style.color)
                     .or_else(|| registration.initial.clone());
                 if value.as_ref() != Some(text) {
-                    canonical.push((name.clone(), value));
+                    canonical.push((name, value));
                 }
             }
             if !canonical.is_empty() {

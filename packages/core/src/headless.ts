@@ -42,6 +42,7 @@ import {
   isElement,
   native,
   own,
+  printing,
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
@@ -504,6 +505,15 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
+      print: () => {
+        const { width, height, margins } = printing.paper;
+        const page = this.core.beginPrint(width, height, margins);
+        try {
+          printing.inspect?.(page, this.core.pageRepeats());
+        } finally {
+          this.core.endPrint();
+        }
+      },
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),

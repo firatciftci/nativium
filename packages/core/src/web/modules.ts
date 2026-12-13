@@ -1,3 +1,4 @@
+import { nativeHost } from "#connection";
 import {
   evaluator,
   IMPORT_FUNCTION,
@@ -581,3 +582,12 @@ export function installDynamicImport(
 }
 
 installDynamicImport(globalThis, mainModules, documentBase);
+nativeHost()?.setDynamicImportCallback?.(
+  async (specifier, attributes, _referrer, global) => {
+    const load = Reflect.get(global, IMPORT_FUNCTION) as (
+      specifier: string,
+      options: object,
+    ) => Promise<object>;
+    return load(specifier, { with: attributes });
+  },
+);

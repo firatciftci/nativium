@@ -41,6 +41,7 @@ import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
 import { frameNavigable, referrerOf } from "./navigation.ts";
+import { printDocument, registerFrameWindow } from "./print.ts";
 import {
   addRealm,
   delayLoad,
@@ -98,7 +99,6 @@ const RUNTIME_GLOBALS = new Set([
   "clearTimeout",
   "clearInterval",
   "clearImmediate",
-  "print",
 ]);
 
 const contexts = new WeakMap<SNDocument, FrameContext>();
@@ -402,8 +402,7 @@ export class FrameWindow extends EventTarget {
   close(): void {}
 
   print(): void {
-    const print = Reflect.get(globalThis, "print");
-    if (typeof print === "function") Reflect.apply(print, globalThis, []);
+    printDocument(this.#context.document);
   }
 }
 
@@ -479,6 +478,7 @@ export class FrameContext {
   private attach(owner: SNDocument): void {
     clearSelection(documentSelection(this.document));
     contexts.set(owner, this);
+    registerFrameWindow(owner, () => this.window);
     attachFrame(this.element, owner);
     this.frame.adopt(owner);
     if (this.window == null) return;

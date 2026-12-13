@@ -234,6 +234,7 @@ const OP = {
   createElementNS: 24,
   setIntrinsicSize: 25,
   attachFrame: 26,
+  setAriaElements: 27,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -905,6 +906,27 @@ export function setDefaultAria(
   bridge.emit(
     OP.setDefaultAria,
     slots(element).nodeId,
+    bridge.string(lines.join("\n")),
+  );
+}
+
+export function setAriaElements(
+  element: SNElement,
+  isDefault: boolean,
+  lists: Map<string, Iterable<SNElement>>,
+): void {
+  const lines: Array<string> = [];
+  for (const [name, targets] of lists) {
+    const ids: Array<number> = Array.from(
+      targets,
+      (target) => slots(target).nodeId,
+    );
+    lines.push(`${name}=${ids.join(" ")}`);
+  }
+  bridge.emit(
+    OP.setAriaElements,
+    slots(element).nodeId,
+    isDefault ? 1 : 0,
     bridge.string(lines.join("\n")),
   );
 }
@@ -3825,7 +3847,14 @@ setShadows({
 
 function flatParent(node: SNNode): SNNode | null {
   if (shadows.count > 0) settleSlots();
-  return slots(node).assignedTo ?? composedParent(node);
+  const assigned = slots(node).assignedTo;
+  if (assigned != null) return assigned;
+  const parent = composedParent(node);
+  return !(node instanceof SNShadowRoot) &&
+    parent instanceof SNElement &&
+    slots(parent).shadow != null
+    ? null
+    : parent;
 }
 
 function isSlot(node: SNNode): node is SNElement {
@@ -7393,7 +7422,7 @@ function placeNode(
     slots(node).nodeId,
     slots(anchor)?.nodeId ?? NONE,
   );
-  markValidity();
+  markValidityAround(node, parent, previous);
   sheetTextChanged(previous);
   styleChanged(node);
   if (hooks != null && isConnectedAnywhere(node))
@@ -7524,7 +7553,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   detach(node);
   if (parent != null) optionsRemoved(parent, node);
   bridge.emit(OP.remove, slots(node).nodeId);
-  markValidity();
+  markValidityAround(node, parent);
   sheetTextChanged(parent);
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
@@ -8024,6 +8053,23 @@ const NEVER_MISSING = new Set([
 
 function markValidity(): void {
   if (validated.size > 0) validation.isStale = true;
+}
+
+function markValidityAround(
+  node: SNNode,
+  ...parents: Array<SNNode | null>
+): void {
+  if (validated.size === 0 || validation.isStale) return;
+  if (validated.size > 64) return markValidity();
+  for (const element of validated)
+    if (node.contains(element)) return markValidity();
+  for (const parent of parents)
+    for (let at = parent; at != null; at = slots(at).parent)
+      if (
+        at instanceof SNElement &&
+        (slots(at).tag === "select" || slots(at).tag === "fieldset")
+      )
+        return markValidity();
 }
 
 const PICKER_ATTRIBUTES = new Set(["type", "value"]);
@@ -8864,8 +8910,24 @@ export function focusTo(element: SNElement): void {
   focusElement(element, false, false, slots(element).tag === "dialog");
 }
 
+function* flatDescendants(root: SNElement): Generator<SNElement> {
+  if (shadows.count > 0) settleSlots();
+  const shadow = slots(root).shadow;
+  const children =
+    shadow == null
+      ? isSlot(root) && rootOf(root) instanceof SNShadowRoot
+        ? flattened(root)
+        : nodesOf(root)
+      : nodesOf(shadow);
+  for (const child of children) {
+    if (!(child instanceof SNElement)) continue;
+    yield child;
+    yield* flatDescendants(child);
+  }
+}
+
 export function autofocusDelegate(root: SNElement): SNElement | null {
-  for (const element of descendants(root)) {
+  for (const element of flatDescendants(root)) {
     if (!slots(element).attributes.has("autofocus")) continue;
     const target =
       slots(element).shadow?.delegatesFocus === true
@@ -8881,7 +8943,7 @@ export function autofocusDelegate(root: SNElement): SNElement | null {
 export function dialogFocusTarget(dialog: SNElement): SNElement | null {
   const delegate = autofocusDelegate(dialog);
   if (delegate != null) return delegate;
-  for (const element of descendants(dialog)) {
+  for (const element of flatDescendants(dialog)) {
     const target =
       slots(element).shadow?.delegatesFocus === true
         ? focusDelegate(element)
@@ -8925,6 +8987,27 @@ export function composedParentElement(node: SNNode): SNElement | null {
   while (current != null && !(current instanceof SNElement))
     current = composedParent(current);
   return current;
+}
+
+export function flatParentElement(node: SNNode): SNElement | null {
+  let current = flatParent(node);
+  while (current != null && !(current instanceof SNElement))
+    current = flatParent(current);
+  return current;
+}
+
+export function isFlatInclusiveAncestor(
+  ancestor: SNElement,
+  node: SNNode,
+): boolean {
+  if (shadows.count > 0) settleSlots();
+  for (
+    let current: SNNode | null = node;
+    current != null;
+    current = flatParent(current)
+  )
+    if (current === ancestor) return true;
+  return false;
 }
 
 export function isComposedInclusiveAncestor(
