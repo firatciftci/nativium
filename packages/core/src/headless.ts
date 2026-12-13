@@ -1155,7 +1155,7 @@ class Headless {
     this.settle();
     const out: Array<HTMLElement> = [];
     for (const id of this.core.a11yFocusOrder()) {
-      const element = elementById(id);
+      const element = elementById(focusTarget(this.core, id));
       if (element != null) out.push(dom(element));
     }
     return out;
@@ -1262,3 +1262,13 @@ export type {
   HeadlessSensors,
 } from "./headless-sensors.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";
+
+function focusTarget(
+  core: { animations: (request: string) => string },
+  id: number,
+): number {
+  const found = JSON.parse(
+    core.animations(JSON.stringify({ op: "scrollPseudo", node: id })),
+  ) as { owner: number; scroller?: number } | null;
+  return found == null ? id : (found.scroller ?? found.owner);
+}

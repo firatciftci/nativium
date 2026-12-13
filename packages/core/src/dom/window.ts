@@ -464,6 +464,8 @@ const GENERATED_PSEUDOS = [
   "::marker",
   "::backdrop",
   "::first-letter",
+  "::scroll-marker-group",
+  "::scroll-marker",
 ];
 const LEGACY_PSEUDOS = new Set(["::before", "::after", "::first-letter"]);
 
@@ -477,11 +479,13 @@ export function getComputedStyle(
   const tag =
     lowered === "::permission-icon" && slots(element).tag === "geolocation"
       ? "::before"
-      : GENERATED_PSEUDOS.find(
-          (candidate) =>
-            lowered === candidate ||
-            (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-        );
+      : lowered.startsWith("::scroll-button(")
+        ? lowered.replaceAll(" ", "")
+        : GENERATED_PSEUDOS.find(
+            (candidate) =>
+              lowered === candidate ||
+              (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
+          );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);

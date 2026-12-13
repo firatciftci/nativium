@@ -884,7 +884,8 @@ fn stops(args: &[&str], conic: bool, units: &Units, dark: bool) -> Option<Vec<St
 }
 
 fn gradient(value: &str, units: &Units, dark: bool) -> Option<Gradient> {
-    let (name, inner) = function(value)?;
+    let folded = values::fold_math(value);
+    let (name, inner) = function(&folded)?;
     let (repeating, kind) = match name.strip_prefix("repeating-") {
         Some(kind) => (true, kind.to_owned()),
         None => (false, name),

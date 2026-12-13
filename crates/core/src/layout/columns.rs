@@ -157,6 +157,7 @@ pub(super) struct Columns {
     pub items: Vec<(Vec<usize>, usize, usize)>,
     pub clones: Vec<(f32, f32, f32, f32)>,
     pub lanes: Vec<(usize, usize, f32)>,
+    pub boxes: Vec<[f32; 4]>,
 }
 
 impl Columns {
@@ -1104,17 +1105,22 @@ impl Layout<'_> {
                     rows = rows.max(row + 1);
                     let offset =
                         crate::device::round_unit(slot as f32 * (content + gap) / count as f32);
+                    let dx = if rtl {
+                        content - column - offset
+                    } else {
+                        offset
+                    };
+                    let top = cursor + row as f32 * (height + row_gap);
                     columns.segments.push(Segment {
                         start: span[0] + content_top,
-                        top: cursor + row as f32 * (height + row_gap),
+                        top,
                         height,
-                        dx: if rtl {
-                            content - column - offset
-                        } else {
-                            offset
-                        },
+                        dx,
                         lead: filled.leads.get(column_index).copied().unwrap_or(0.0),
                     });
+                    columns
+                        .boxes
+                        .push([padding[3] + border[3] + dx, top, column, height]);
                 }
                 self.rules(
                     &multicol,

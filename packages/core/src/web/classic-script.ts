@@ -6,7 +6,6 @@ import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
 import { installToString, looksNative } from "./idl.ts";
 import { REALM_HANDOFF, REALM_PATH } from "./runtime-path.ts";
-import { installStackFrames } from "./stack.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
 
@@ -238,7 +237,6 @@ type Eval = (source: string) => unknown;
 function installRuntimeFixes(scope: object): void {
   if (Reflect.get(globalThis, "HermesInternal") == null) return;
   installFunction(scope);
-  installStackFrames(Reflect.get(scope, "Error") as ErrorConstructor);
 }
 
 export function fixRealm(scope: object): void {

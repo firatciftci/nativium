@@ -2431,3 +2431,146 @@ fn text_fit_scales_the_used_font_extents() {
     assert!(plain[0].is_some_and(|height| height < 20.0), "{plain:?}");
     assert_eq!(heights(Box::new(Primary)), plain);
 }
+
+#[test]
+fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
+    use nativium_core::ffi::{
+        SnEnv, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new, sn_core_paint,
+        sn_core_set_env,
+    };
+    let style =
+        "margin-top: 10.1px; width: 30px; height: 20px; background: linear-gradient(red, blue)";
+    let strings = [str_of("div"), str_of("style"), str_of(style)];
+    let words = [
+        op::CREATE_ELEMENT,
+        2,
+        0,
+        op::SET_ATTR,
+        2,
+        1,
+        2,
+        op::INSERT,
+        BODY,
+        2,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure);
+        sn_core_set_env(
+            core,
+            SnEnv {
+                width: 390.0,
+                height: 800.0,
+                font_scale: 1.0,
+                dark: false,
+                hover: false,
+                coarse_pointer: true,
+                reduced_motion: false,
+                more_contrast: false,
+                reduced_transparency: false,
+                safe_area: [0.0; 4],
+                scale: 2.625,
+            },
+        );
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        sn_core_changes(core);
+        let layer = *sn_core_paint(core, 2).layers;
+        let [width, height] = [layer.tile[2] * 2.625, layer.tile[3] * 2.625];
+        assert!(
+            (width - width.round()).abs() < 1e-3 && (height - height.round()).abs() < 1e-3,
+            "{width} x {height}"
+        );
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn math_in_angle_contexts_matches_the_plain_values() {
+    let pairs = [
+        (
+            "background-color",
+            "hsl(calc(90deg + 30deg) 50% 50%)",
+            "hsl(120deg 50% 50%)",
+        ),
+        (
+            "background-color",
+            "hsl(calc(100 + 20) 50% 50%)",
+            "hsl(120 50% 50%)",
+        ),
+        (
+            "background-color",
+            "hsl(calc(60deg * 2), 50%, 50%)",
+            "hsl(120deg, 50%, 50%)",
+        ),
+        (
+            "background-color",
+            "hwb(calc(200deg - 0.1turn) 20% 10%)",
+            "hwb(164deg 20% 10%)",
+        ),
+        (
+            "background-color",
+            "oklch(0.6 0.1 calc(45deg * 3))",
+            "oklch(0.6 0.1 135deg)",
+        ),
+        (
+            "background-color",
+            "hsl(atan2(1, 1) 70% 50%)",
+            "hsl(45deg 70% 50%)",
+        ),
+        (
+            "background-color",
+            "rgb(calc(100 + 20) 0 0)",
+            "rgb(120 0 0)",
+        ),
+        (
+            "background-color",
+            "hsl(120deg calc(25% * 2) 50%)",
+            "hsl(120deg 50% 50%)",
+        ),
+        (
+            "background-image",
+            "linear-gradient(calc(45deg + 45deg), red, blue)",
+            "linear-gradient(90deg, red, blue)",
+        ),
+        (
+            "background-image",
+            "conic-gradient(from calc(90deg / 2), red, blue)",
+            "conic-gradient(from 45deg, red, blue)",
+        ),
+        (
+            "background-image",
+            "conic-gradient(red calc(45deg + 45deg), blue calc(0.5turn))",
+            "conic-gradient(red 90deg, blue 180deg)",
+        ),
+        ("font-style", "oblique calc(10deg + 4deg)", "oblique 14deg"),
+    ];
+    let mut builder = Builder::new();
+    let ids: Vec<(u32, u32)> = pairs
+        .iter()
+        .map(|(property, math, plain)| {
+            let math = format!("{property}: {math}");
+            let plain = format!("{property}: {plain}");
+            (
+                builder.element(BODY, "div", &[("style", &math)]),
+                builder.element(BODY, "div", &[("style", &plain)]),
+            )
+        })
+        .collect();
+    let mut core = builder.core();
+    core.update();
+    for ((property, math, _), (with, without)) in pairs.iter().zip(ids) {
+        let expected = value(&mut core, without, property);
+        assert_ne!(expected, "", "{property}: {math}");
+        assert_eq!(
+            value(&mut core, with, property),
+            expected,
+            "{property}: {math}"
+        );
+    }
+}
