@@ -40,6 +40,20 @@ export function incumbentGlobal(): object {
   return incumbent.get() ?? globalThis;
 }
 
+const windowProxies = new WeakMap<object, object>();
+
+export function setWindowProxy(global: object, proxy: object): void {
+  windowProxies.set(global, proxy);
+}
+
+export function windowProxyOf(global: object): object {
+  return windowProxies.get(global) ?? global;
+}
+
+export function incumbentWindow(): object {
+  return windowProxyOf(incumbentGlobal());
+}
+
 export function schedulers(
   global: object,
   generation: () => number,

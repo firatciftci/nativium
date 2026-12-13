@@ -35,7 +35,7 @@ import { FrameContext, isLocalFrame } from "./frame-context.ts";
 import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
-import { incumbentGlobal } from "./realms.ts";
+import { incumbentWindow } from "./realms.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -115,7 +115,7 @@ export const postMessage = Object.defineProperties(
       transferOf(options, transfer),
       POST_PREFIX,
     );
-    const source = incumbentGlobal();
+    const source = incumbentWindow();
     setTimeout(() => {
       const origin = appOrigin();
       if (targetOrigin !== "*" && targetOrigin !== origin) return;
@@ -385,7 +385,7 @@ class Frame {
   }
 
   get contentWindow(): object {
-    return this.local?.window?.global ?? this.window;
+    return this.local?.view ?? this.window;
   }
 
   get contentDocument(): SNDocument | null {
