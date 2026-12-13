@@ -506,7 +506,7 @@ fn font_of(style: &ComputedStyle) -> SnFont {
     SnFont {
         family: SnStr::of(&style.font_family),
         size: style.font_size,
-        weight: style.font_weight,
+        weight: style.font_weight.round() as u16,
         italic: style.italic,
         letter_spacing: style.letter_spacing,
         line_height: match style.line_height {
@@ -522,7 +522,7 @@ fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont 
     SnFont {
         family: SnStr::of(&placeholder.font_family),
         size: placeholder.font_size,
-        weight: placeholder.font_weight,
+        weight: placeholder.font_weight.round() as u16,
         italic: placeholder.italic,
         letter_spacing: placeholder.letter_spacing,
         ..font_of(style)

@@ -914,6 +914,178 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       editor.remove();
       return out;
     },
+    async selectionAroundTextControls() {
+      const host = document.createElement("div");
+      host.innerHTML =
+        "<p>main <b>bold</b> text</p><input value=hello><textarea>area</textarea><div contenteditable>edit me</div>";
+      document.body.append(host);
+      const [p, input, area, edit] = ["p", "input", "textarea", "div"].map(
+        (name) => host.querySelector(name),
+      ) as [HTMLElement, HTMLInputElement, HTMLTextAreaElement, HTMLElement];
+      const bold = host.querySelector("b")!;
+      const text = p.firstChild as Text;
+      const selection = getSelection()!;
+      const names = new Map<unknown, string>([
+        [p, "p"],
+        [bold, "b"],
+        [text, "text"],
+        [bold.firstChild, "bold"],
+        [input, "input"],
+        [area, "textarea"],
+        [edit, "edit"],
+        [edit.firstChild, "edited"],
+        [host, "host"],
+        [document, "document"],
+        [document.body, "body"],
+      ]);
+      const name = (node: unknown): string | null =>
+        node == null ? null : (names.get(node) ?? "other");
+      const frames = 2;
+      const settle = async (): Promise<void> => {
+        for (let frame = 0; frame < frames; frame += 1)
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      };
+      selection.removeAllRanges();
+      await settle();
+      const events: Array<string> = [];
+      const listen = (event: Event): void => {
+        events.push(`${event.type}:${name(event.target)}`);
+      };
+      for (const target of [document, input, area])
+        for (const type of ["selectionchange", "select"])
+          target.addEventListener(type, listen);
+      const out: Array<Array<unknown>> = [];
+      const step = async (label: string, run: () => void): Promise<void> => {
+        run();
+        await settle();
+        out.push([
+          label,
+          selection.type,
+          selection.rangeCount,
+          selection.isCollapsed,
+          String(selection),
+          name(selection.anchorNode),
+          selection.anchorOffset,
+          name(selection.focusNode),
+          selection.focusOffset,
+          selection.direction,
+          name(document.activeElement),
+          input.selectionStart,
+          input.selectionEnd,
+          input.selectionDirection,
+          area.selectionStart,
+          area.selectionEnd,
+          area.selectionDirection,
+          events.splice(0).join(" "),
+        ]);
+      };
+      await step("start", () => {});
+      await step("collapse", () => {
+        selection.collapse(text, 2);
+      });
+      await step("extend", () => {
+        selection.extend(text, 4);
+      });
+      await step("extend back", () => {
+        selection.extend(text, 0);
+      });
+      await step("base and extent", () => {
+        selection.setBaseAndExtent(text, 1, bold.firstChild as Text, 2);
+      });
+      await step("base and extent back", () => {
+        selection.setBaseAndExtent(bold.firstChild as Text, 2, text, 1);
+      });
+      await step("base and extent caret", () => {
+        selection.setBaseAndExtent(text, 1, text, 1);
+      });
+      await step("addRange", () => {
+        const range = document.createRange();
+        range.setStart(text, 0);
+        range.setEnd(bold.firstChild as Text, 1);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await step("selectAllChildren", () => {
+        selection.selectAllChildren(bold);
+      });
+      await step("collapseToStart", () => {
+        selection.collapseToStart();
+      });
+      await step("empty", () => {
+        selection.empty();
+      });
+      await step("input focus", () => {
+        input.focus();
+      });
+      await step("input select", () => {
+        input.select();
+      });
+      await step("input backward", () => {
+        input.setSelectionRange(1, 3, "backward");
+      });
+      await step("input caret", () => {
+        input.setSelectionRange(2, 2);
+      });
+      await step("input backward again", () => {
+        input.setSelectionRange(1, 3, "backward");
+      });
+      await step("input blur", () => {
+        input.blur();
+      });
+      await step("input refocus", () => {
+        input.focus();
+      });
+      await step("input value", () => {
+        input.value = "hello world";
+      });
+      await step("input blur again", () => {
+        input.blur();
+      });
+      await step("unfocused setSelectionRange", () => {
+        input.setSelectionRange(0, 2);
+      });
+      await step("input focus again", () => {
+        input.focus();
+      });
+      await step("textarea focus", () => {
+        area.focus();
+      });
+      await step("textarea select", () => {
+        area.select();
+      });
+      await step("collapse outside a focused textarea", () => {
+        selection.collapse(p, 0);
+      });
+      await step("textarea blur", () => {
+        area.blur();
+      });
+      await step("editable focus", () => {
+        edit.focus();
+      });
+      await step("editable collapse", () => {
+        selection.collapse(edit.firstChild, 3);
+      });
+      await step("editable extend", () => {
+        selection.extend(edit.firstChild as Text, 5);
+      });
+      await step("editable blur", () => {
+        edit.blur();
+      });
+      await step("input focus from none", () => {
+        selection.removeAllRanges();
+        input.focus();
+      });
+      await step("input removed", () => {
+        input.remove();
+      });
+      for (const target of [document, input, area])
+        for (const type of ["selectionchange", "select"])
+          target.removeEventListener(type, listen);
+      host.remove();
+      selection.removeAllRanges();
+      return out;
+    },
     async navigatorIdentity() {
       const read = async (): Promise<Record<string, unknown>> => {
         const fields = [

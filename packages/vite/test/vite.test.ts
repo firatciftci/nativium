@@ -5,7 +5,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { documentSource } from "#document-markup";
 import { documentHeaders, isCrossOriginIsolated } from "#isolation";
-import { scoped } from "#plugins";
+import { lowerCss, scoped } from "#plugins";
 import { emitWorkers } from "#workers";
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
@@ -157,4 +157,18 @@ it("declares a document cross-origin isolated from the headers Chromium requires
     api: { nativium: { documentHeaders: () => isolating } },
   };
   expect(isIsolated(config("serve", {}, {}, [integration]))).toBe(true);
+});
+
+it("keeps a font shorthand before the font longhands that follow it when lowering", () => {
+  const lowered = lowerCss(
+    ".a { font: 600 15px / 1.6 serif; font-variant-numeric: tabular-nums; & b { font: 12px serif; font-kerning: none; font-style: italic !important } }",
+    "a.css",
+  );
+  expect(lowered).not.toContain("nativium-font-order");
+  expect(lowered.indexOf("font: 600 15px / 1.6 serif")).toBeLessThan(
+    lowered.indexOf("font-variant-numeric"),
+  );
+  expect(lowered.indexOf("font: 12px serif")).toBeLessThan(
+    lowered.indexOf("font-kerning"),
+  );
 });

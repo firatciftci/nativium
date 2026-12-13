@@ -53,7 +53,9 @@ export const selectionHooks: {
   children: (node: object) => Array<object>;
   type: (node: object) => number;
   fragment: (start: TreeNode, markup: string) => object;
+  profile: () => "android" | "ios";
 } = {
+  profile: () => "android",
   text: (range) => range.toString(),
   changed: () => {},
   nodeId: () => null,
@@ -997,6 +999,7 @@ export type TextControl = EventSink & {
 type ControlSelection = { start: number; end: number; direction: string };
 
 const controls = new WeakMap<TextControl, ControlSelection>();
+const placed = new WeakSet<TextControl>();
 const pendingChanges = new Set<EventSink>();
 const syncs: { push: (control: TextControl, state: ControlSelection) => void } =
   { push: () => {} };
@@ -1014,6 +1017,16 @@ export function queueSelectionChange(target: EventSink): void {
     pendingChanges.delete(target);
     target.dispatchEvent(new Event("selectionchange", { bubbles: true }));
   }, 0);
+}
+
+export function isSelectionPlaced(control: TextControl): boolean {
+  return placed.has(control);
+}
+
+export function reportedDirection(direction: string): string {
+  return direction === "none" && selectionHooks.profile() === "android"
+    ? "forward"
+    : direction;
 }
 
 function queueSelect(target: EventSink): void {
@@ -1047,7 +1060,12 @@ export function selectControl(
   start: number,
   end: number,
   direction: string,
-  { isSelectFired = true, isPushed = true, isForced = false } = {},
+  {
+    isSelectFired = true,
+    isPushed = true,
+    isForced = false,
+    isEventFired = true,
+  } = {},
 ): void {
   const length = control.value.length;
   const to = Math.min(Math.max(0, end), length);
@@ -1055,6 +1073,7 @@ export function selectControl(
   const way =
     direction === "forward" || direction === "backward" ? direction : "none";
   const state = controlSelection(control);
+  placed.add(control);
   if (
     !isForced &&
     state.start === from &&
@@ -1065,20 +1084,36 @@ export function selectControl(
   state.start = from;
   state.end = to;
   state.direction = way;
-  queueSelectionChange(control);
-  if (isSelectFired) queueSelect(control);
+  const isIos = selectionHooks.profile() === "ios";
+  if (isSelectFired && isIos) queueSelect(control);
+  if (isEventFired) queueSelectionChange(control);
+  if (isSelectFired && !isIos) queueSelect(control);
   if (isPushed) syncs.push(control, state);
 }
 
 export function moveCaretToEnd(control: TextControl): void {
   const length = control.value.length;
+  const previous = controls.get(control);
   const state = { start: length, end: length, direction: "none" };
   controls.set(control, state);
+  placed.add(control);
+  if (
+    selectionHooks.profile() !== "ios" &&
+    (previous?.start !== length || previous.end !== length)
+  )
+    queueSelectionChange(control);
   syncs.push(control, state);
 }
 
-function selectedText(control: TextControl): string {
-  const { start, end } = controlSelection(control);
+function controlState(
+  slot: SelectionSlot,
+  control: TextControl,
+): ControlSelection {
+  return slot.frozen ?? controlSelection(control);
+}
+
+function selectedText(slot: SelectionSlot, control: TextControl): string {
+  const { start, end } = controlState(slot, control);
   return control.value.slice(start, end);
 }
 
@@ -1088,6 +1123,7 @@ type SelectionSlot = {
   isBackward: boolean;
   isDirectional: boolean;
   control: TextControl | null;
+  frozen: ControlSelection | null;
   owner: () => TreeDocument | null;
 };
 
@@ -1098,6 +1134,7 @@ function stateOf(selection: Selection): SelectionSlot {
   if (slot.range != null && slot.owner() == null) {
     slot.range = null;
     slot.control = null;
+    slot.frozen = null;
   }
   return slot;
 }
@@ -1110,8 +1147,9 @@ function setSelection(
 ): void {
   slot.range = range;
   slot.isBackward = isBackward;
-  slot.isDirectional = isDirectional;
+  slot.isDirectional = range != null && isDirectional;
   slot.control = null;
+  slot.frozen = null;
   const owner = slot.owner();
   if (owner != null) queueSelectionChange(owner);
   selectionHooks.changed(slot.selection);
@@ -1126,25 +1164,66 @@ function activeControl(slot: SelectionSlot): TextControl | null {
   if (control == null) return null;
   const parent = parentOf(control);
   if (parent != null && isOwned(slot, parent)) return control;
+  slot.isDirectional = isDirectional(slot);
   slot.control = null;
+  slot.frozen = null;
   return null;
+}
+
+function isDirectional(slot: SelectionSlot): boolean {
+  const { control } = slot;
+  if (control == null || selectionHooks.profile() !== "ios")
+    return slot.isDirectional;
+  return controlState(slot, control).direction !== "none";
 }
 
 export function clearSelection(selection: Selection): void {
   const slot = stateOf(selection);
   slot.range = null;
   slot.control = null;
+  slot.frozen = null;
 }
 
-export function focusControl(selection: Selection, control: TextControl): void {
+export function isControlSelected(
+  selection: Selection,
+  control: TextControl,
+): boolean {
   const slot = stateOf(selection);
+  return activeControl(slot) === control && slot.frozen == null;
+}
+
+export function didSelectFocusedControl(
+  selection: Selection,
+  control: TextControl,
+): boolean {
+  const slot = stateOf(selection);
+  const { frozen } = slot;
+  const state = controlSelection(control);
+  const isKept =
+    slot.control === control &&
+    frozen?.start === state.start &&
+    frozen.end === state.end &&
+    frozen.direction === state.direction;
   const range = new Range();
   range.setStart(...controlPoint(slot, control));
   slot.range = range;
   slot.isBackward = false;
   slot.isDirectional = true;
   slot.control = control;
+  slot.frozen = null;
   selectionHooks.changed(selection);
+  return !isKept;
+}
+
+export function leaveControl(selection: Selection, control: object): void {
+  const slot = stateOf(selection);
+  if (selectionHooks.profile() === "ios") {
+    if (slot.range == null) return;
+    setSelection(slot, null, false, false);
+    return;
+  }
+  if (slot.control === control)
+    slot.frozen = { ...controlSelection(slot.control) };
 }
 
 export function selectedRange(selection: Selection): Range | null {
@@ -1224,7 +1303,11 @@ function placeSelection(
   if (!isOwned(slot, node)) return;
   const range = new Range();
   range.setStart(node, offset);
-  setSelection(slot, range, false);
+  setSelection(slot, range, false, isDirectionKept(slot));
+}
+
+function isDirectionKept(slot: SelectionSlot): boolean {
+  return selectionHooks.profile() !== "ios" || isDirectional(slot);
 }
 
 function extendSelection(
@@ -1242,14 +1325,15 @@ function extendSelection(
     ? [range.endContainer, range.endOffset]
     : [range.startContainer, range.startOffset];
   const next = new Range();
+  const isKept = isDirectionKept(slot);
   if (compare(anchor, [node, offset]) <= 0) {
     next.setStart(anchor[0], anchor[1]);
     next.setEnd(node, offset);
-    setSelection(slot, next, false);
+    setSelection(slot, next, false, isKept);
   } else {
     next.setStart(node, offset);
     next.setEnd(anchor[0], anchor[1]);
-    setSelection(slot, next, true);
+    setSelection(slot, next, true, isKept);
   }
 }
 
@@ -1260,8 +1344,9 @@ export class Selection {
       selection: this,
       range: null,
       isBackward: false,
-      isDirectional: true,
+      isDirectional: false,
       control: null,
+      frozen: null,
       owner: owner as () => TreeDocument | null,
     });
   }
@@ -1296,7 +1381,7 @@ export class Selection {
     const { range } = slot;
     const control = activeControl(slot);
     if (control != null) {
-      const { start, end } = controlSelection(control);
+      const { start, end } = controlState(slot, control);
       return start === end ? "Caret" : "Range";
     }
     if (range == null) return "None";
@@ -1306,16 +1391,22 @@ export class Selection {
   get direction(): string {
     const slot = stateOf(this);
     const control = activeControl(slot);
-    if (control != null) return controlSelection(control).direction;
-    const { range, isDirectional, isBackward } = slot;
-    if (!isDirectional || range == null || range.collapsed) return "none";
+    const isIos = selectionHooks.profile() === "ios";
+    if (control != null) {
+      const { start, end, direction } = controlState(slot, control);
+      if (isIos) return direction;
+      return start === end ? "none" : reportedDirection(direction);
+    }
+    const { range, isBackward } = slot;
+    if (range == null || !slot.isDirectional) return "none";
+    if (range.collapsed) return isIos ? "forward" : "none";
     return isBackward ? "backward" : "forward";
   }
 
   addRange(range: Range): void {
     const slot = stateOf(this);
     if (slot.range != null || !isOwned(slot, range.startContainer)) return;
-    setSelection(slot, range, false);
+    setSelection(slot, range, false, selectionHooks.profile() !== "ios");
   }
 
   collapse(node: TreeNode | null, offset = 0): void {
@@ -1406,6 +1497,7 @@ export class Selection {
     if (!isOwned(slot, anchorNode) || !isOwned(slot, focusNode)) return;
     placeSelection(slot, "collapse", anchorNode, anchorOffset);
     extendSelection(slot, focusNode, focusOffset);
+    slot.isDirectional = true;
   }
 
   setPosition(node: TreeNode | null, offset = 0): void {
@@ -1416,7 +1508,7 @@ export class Selection {
     const slot = stateOf(this);
     const { range } = slot;
     const control = activeControl(slot);
-    if (control != null) return selectedText(control);
+    if (control != null) return selectedText(slot, control);
     return range == null ? "" : selectionHooks.text(range);
   }
 }

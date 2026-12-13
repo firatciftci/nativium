@@ -906,7 +906,7 @@ fn placeholder_rules_style_only_the_placeholder_of_text_fields() {
     assert!(close(style.color.r, 1.0) && close(style.color.b, 0.0));
     let placeholder = style.placeholder.clone().expect("field placeholder");
     assert!(close(placeholder.color.b, 1.0) && close(placeholder.color.a, 0.5));
-    assert_eq!(placeholder.font_weight, 700);
+    assert_eq!(placeholder.font_weight, 700.0);
     assert_eq!(&*placeholder.font_family, "serif");
     let plain = core
         .style(plain)
