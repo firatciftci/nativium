@@ -289,6 +289,6 @@ pub fn module(module: &Module, bytes: &[u8]) -> String {
         }
         out.push('}');
     }
-    out.push_str("]}");
+    out.push_str(&format!("],\"size\":{}}}", bytes.len()));
     out
 }

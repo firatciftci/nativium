@@ -29,7 +29,11 @@ type ExternType =
   | { kind: "tag"; type: FuncType };
 type ImportEntry = ExternType & { module: string; name: string };
 type ExportEntry = ExternType & { name: string; index?: number };
-type Description = { imports: Array<ImportEntry>; exports: Array<ExportEntry> };
+type Description = {
+  imports: Array<ImportEntry>;
+  exports: Array<ExportEntry>;
+  size: number;
+};
 type Compiled = { handle: number; description: Description };
 type ErrorType = new (message: string) => Error;
 type Raw = new (...args: Array<unknown>) => object;
@@ -38,6 +42,8 @@ type Exports = Record<string, unknown>;
 const MAX_PAGES = 65_536;
 const MAX_TABLE = 10_000_000;
 const MAIN_THREAD_LIMIT = 8 * 1024 * 1024;
+const UNLIMITED_FLAG =
+  "use the flag `--enable-features=WebAssemblyUnlimitedSyncCompilation`.";
 const STREAMING = "Failed to execute 'compile' on 'WebAssembly': ";
 
 function named<T>(name: string, value: T): T {
@@ -288,7 +294,7 @@ export function createWebAssembly(
       const bytes = bufferArgument(args[0], context);
       if (isWindow && bytes.length > MAIN_THREAD_LIMIT)
         throw new RangeError(
-          `${context}: Buffer size is over the main thread limit of 8 MB, use WebAssembly.compile instead`,
+          `WebAssembly.Compile is disallowed on the main thread, if the buffer size is larger than 8MB. Use WebAssembly.compile, compile on a worker thread, or ${UNLIMITED_FLAG}`,
         );
       this.#compiled = compile(bytes, context);
     }
@@ -799,11 +805,12 @@ export function createWebAssembly(
       const native = forward("Instance");
       if (native != null) return Reflect.construct(native, args) as RawInstance;
       const context = "WebAssembly.Instance()";
-      this.#exports = instantiate(
-        RawModule.compiled(args[0], context),
-        args[1],
-        context,
-      );
+      const compiled = RawModule.compiled(args[0], context);
+      if (isWindow && compiled.description.size > MAIN_THREAD_LIMIT)
+        throw new RangeError(
+          `WebAssembly.Instance is disallowed on the main thread, if the buffer size is larger than 8MB. Use WebAssembly.instantiate, or ${UNLIMITED_FLAG}`,
+        );
+      this.#exports = instantiate(compiled, args[1], context);
     }
 
     get exports(): Exports {

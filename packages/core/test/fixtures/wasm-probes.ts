@@ -275,7 +275,21 @@ export const SCENARIOS: Record<string, Entry> = {
             W[name] as unknown as new (...values: Array<unknown>) => object,
             args,
           );
+      const large = new Uint8Array(8 * 1024 * 1024 + 1);
+      const sectionSize = large.length - 13;
+      large.set([0, 97, 115, 109, 1, 0, 0, 0, 0]);
+      large.set(
+        [0, 1, 2, 3].map(
+          (index) =>
+            ((sectionSize >>> (7 * index)) & 127) | (index < 3 ? 128 : 0),
+        ),
+        9,
+      );
+      large.set([1, 120], 13);
+      const compiled = await WebAssembly.compile(large);
       return Promise.all([
+        settle(construct("Module", large)),
+        settle(construct("Instance", compiled)),
         settle(
           () => Reflect.apply(WebAssembly.Module, undefined, []) as unknown,
         ),
