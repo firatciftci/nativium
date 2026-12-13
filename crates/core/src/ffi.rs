@@ -1655,10 +1655,13 @@ impl Frames {
     }
 
     pub fn collect(&mut self, core: &mut Core) {
-        let changes = core.take_changes();
         self.nodes.clear();
         self.removed.clear();
         self.pieces.clear();
+        if core.rendering_held() {
+            return;
+        }
+        let changes = core.take_changes();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
