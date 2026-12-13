@@ -2,7 +2,9 @@ import type { SNDocument, SNElement } from "#renderer";
 import {
   attachFrame,
   document,
+  documentSelection,
   SNElement as ElementClass,
+  frameHooks,
   frameRootOf,
   frameViewport,
   hitElement,
@@ -15,7 +17,7 @@ import {
   setFrameWindow,
   setReadyState,
 } from "#renderer";
-import { realmHost } from "#web/classic-script";
+import { fixRealm, realmHost } from "#web/classic-script";
 import {
   dispatch,
   Event,
@@ -27,17 +29,22 @@ import {
   setHandler,
   trust,
 } from "#web/events";
+import { exposeInterfaces } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
+import { childFrames } from "./frame.ts";
+import { isIndex } from "./lists.ts";
 import {
   addRealm,
+  delayLoad,
   documentLoads,
   documentRealms,
   incumbentGlobal,
   schedulers,
 } from "./realms.ts";
-import { matchMediaIn, WINDOW_EVENTS } from "./window.ts";
+import { clearSelection } from "./selection.ts";
+import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
 
 const OWN = new Set([
   "window",
@@ -142,6 +149,7 @@ function readThrough(global: object, name: string): PropertyDescriptor {
 function realmWindow(frame: FrameWindow): object | null {
   const global = realmHost()?.create() ?? null;
   if (global == null) return null;
+  fixRealm(global);
   addRealm(global);
   const descriptors: PropertyDescriptorMap = {};
   for (const event of WINDOW_EVENTS.split(" "))
@@ -156,6 +164,7 @@ function realmWindow(frame: FrameWindow): object | null {
   for (const name of Object.getOwnPropertyNames(globalThis))
     if (
       !name.startsWith("on") &&
+      !isIndex(name) &&
       (RUNTIME_GLOBALS.has(name) || !Reflect.has(global, name))
     )
       descriptors[name] = readThrough(global, name);
@@ -163,6 +172,14 @@ function realmWindow(frame: FrameWindow): object | null {
   for (const name of [...OWN, ...EVENT_TARGET])
     descriptors[name] = forwarded(frame, name);
   Object.defineProperties(global, descriptors);
+  const type = windowInterface(() => frame.document);
+  Object.defineProperty(global, "Window", {
+    value: type,
+    writable: true,
+    configurable: true,
+  });
+  exposeInterfaces(global);
+  Object.setPrototypeOf(global, type.prototype);
   installDynamicImport(global, modulesOf(global), () =>
     Reflect.get(Reflect.get(frame, "document"), "baseURI"),
   );
@@ -180,7 +197,12 @@ export class FrameWindow extends EventTarget {
     this.global = realmWindow(this) ?? this;
     if (this.global !== this) return;
     for (const name of Object.getOwnPropertyNames(globalThis)) {
-      if (OWN.has(name) || name.startsWith("on") || Reflect.has(this, name))
+      if (
+        OWN.has(name) ||
+        name.startsWith("on") ||
+        isIndex(name) ||
+        Reflect.has(this, name)
+      )
         continue;
       Object.defineProperty(this, name, {
         configurable: true,
@@ -247,7 +269,7 @@ export class FrameWindow extends EventTarget {
   }
 
   get length(): number {
-    return this.#context.document.querySelectorAll("iframe").length;
+    return childFrames(this.#context.document).length;
   }
 
   get name(): string {
@@ -311,7 +333,7 @@ export class FrameWindow extends EventTarget {
   }
 
   getSelection(): unknown {
-    return this.#context.document.getSelection();
+    return this.closed ? null : this.#context.document.getSelection();
   }
 
   matchMedia(query: unknown): unknown {
@@ -352,6 +374,7 @@ export class FrameWindow extends EventTarget {
 
 export class FrameContext {
   private srcdoc: string | null = null;
+  private loaded: () => void = () => {};
   readonly element: SNElement;
   document: SNDocument;
   window: FrameWindow | null = null;
@@ -370,6 +393,7 @@ export class FrameContext {
   }
 
   private attach(owner: SNDocument): void {
+    clearSelection(documentSelection(this.document));
     contexts.set(owner, this);
     attachFrame(this.element, owner);
     if (this.window == null) return;
@@ -384,15 +408,24 @@ export class FrameContext {
   }
 
   private load(): void {
-    for (const target of [this.window, this.element]) {
-      if (target == null) continue;
+    this.loaded();
+    if (this.window != null) {
       const event = new Event("load");
       trust(event);
-      dispatch(target, event);
+      dispatch(this.window, event, this.document);
     }
+    fireAt(this.element, "load", false);
   }
 
   start(): void {
+    const owner = ownerOf(this.element);
+    if (owner !== document && Reflect.get(owner, "readyState") !== "complete")
+      delayLoad(
+        owner,
+        new Promise((resolve) => {
+          this.loaded = resolve;
+        }),
+      );
     this.document = this.blank();
     if (this.element.hasAttribute("srcdoc")) this.sync();
     else this.load();
@@ -416,6 +449,7 @@ export class FrameContext {
         renderDocument(next, srcdoc ?? "");
       });
       if (srcdoc != null) setDocumentMode(next, "no-quirks");
+      frameHooks.inserted();
       scriptHooks.inserted();
       this.advance(next, "interactive");
       void Promise.allSettled(documentLoads.get(next) ?? []).then(() => {
@@ -428,6 +462,7 @@ export class FrameContext {
   }
 
   close(): void {
+    clearSelection(documentSelection(this.document));
     this.window = null;
     attachFrame(this.element, null);
   }
@@ -458,6 +493,10 @@ frameMembers.defaultView = {
       ? (context.window?.global ?? null)
       : null;
   },
+};
+frameMembers.getSelection = {
+  value: (owner) =>
+    contexts.get(owner)?.document === owner ? documentSelection(owner) : null,
 };
 frameMembers.elementFromPoint = {
   value: (owner, ...args) => frameHit(owner, args),

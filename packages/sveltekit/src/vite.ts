@@ -5,13 +5,14 @@ import { restrict, scoped } from "@nativium/vite/integration";
 import { cpSync, existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { cwd } from "node:process";
 import { fileURLToPath } from "node:url";
 import { normalizePath } from "vite";
 import { templateOf } from "./template.ts";
 
 type KitConfig = {
   appDir: string;
-  files: { src: string; appTemplate: string | null };
+  files: { src: string; appTemplate: string | null; routes: string };
   paths: { base: string; assets: string };
   version: { name: string; pollInterval: number };
   outDir: string;
@@ -136,14 +137,23 @@ function settings(kit: Kit): Plugin {
   return {
     name: "nativium:kit",
     enforce: "pre",
-    config(_, { mode }) {
+    config(user, { mode }) {
       if (mode === "test") return null;
       const config = configOf(kit);
+      const routes = normalizePath(
+        path.relative(user.root ?? cwd(), config.files.routes),
+      );
       return {
         builder: { buildApp: async () => {} },
         environments: {
           native: {
-            optimizeDeps: { exclude: ["@sveltejs/kit"] },
+            optimizeDeps: {
+              entries: [
+                `${routes}/**/+*.{svelte,js,ts}`,
+                `!${routes}/**/+*server.*`,
+              ],
+              exclude: ["@sveltejs/kit"],
+            },
             define: {
               __SVELTEKIT_PAYLOAD__: "globalThis.__nativium_kit",
               __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "true",

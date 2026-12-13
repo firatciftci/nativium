@@ -597,10 +597,15 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
         [row] if cells(*row).count() == 1 => return false,
         _ => {}
     }
+    let table = core.style(id);
+    let table_color = table.map(|style| style.background_color.resolve(style.color));
+    let spaced = table.is_some_and(|style| style.border_spacing.iter().all(|&gap| gap > 0.0));
     let mut valid = 0;
     let mut bordered = 0;
+    let mut colored = 0;
     let mut sides = [0; 4];
-    for &row in &rows {
+    let mut stripes = Vec::new();
+    for (index, &row) in rows.iter().enumerate() {
         for cell in cells(row) {
             let element = tree.element(cell).expect("cell");
             if element.tag == "th"
@@ -617,7 +622,16 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
                 continue;
             }
             valid += 1;
-            let width = style.border_width;
+            let width: [f32; 4] = std::array::from_fn(|side| {
+                if matches!(
+                    style.border_style[side],
+                    crate::style::BorderStyle::None | crate::style::BorderStyle::Hidden
+                ) {
+                    0.0
+                } else {
+                    style.border_width[side]
+                }
+            });
             if width[0] > 0.0 && width[2] > 0.0 || width[1] > 0.0 && width[3] > 0.0 {
                 bordered += 1;
             }
@@ -626,8 +640,18 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
                     *count += 1;
                 }
             }
-            if bordered >= 10 {
+            let color = style.background_color.resolve(style.color);
+            if spaced && Some(color) != table_color && color.a > 0.0 {
+                colored += 1;
+            }
+            if bordered >= 10 || colored >= 10 {
                 return true;
+            }
+            if index < 5 && index == stripes.len() {
+                stripes.push(
+                    core.style(row)
+                        .map(|style| style.background_color.resolve(style.color)),
+                );
             }
         }
     }
@@ -635,7 +659,15 @@ fn is_data_table(core: &Core, id: NodeId, element: &Element) -> bool {
         return false;
     }
     let needed = valid / 2;
-    bordered >= needed || sides.iter().any(|&count| count >= needed)
+    if bordered >= needed || sides.iter().any(|&count| count >= needed) || colored >= needed {
+        return true;
+    }
+    stripes.len() > 2
+        && stripes
+            .iter()
+            .enumerate()
+            .skip(1)
+            .all(|(index, &color)| (color == stripes[0]) == (index % 2 == 0))
 }
 
 fn scroll_container(style: Option<&ComputedStyle>) -> bool {
@@ -1739,7 +1771,9 @@ impl Accessibility {
                             matches!(
                                 style.display,
                                 Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
-                            ) || style.display == Display::Inline && space::is_replaced(tag)
+                            ) || style.display == Display::Inline
+                                && space::is_replaced(tag)
+                                && tag != "canvas"
                         })
                     || !matches!(tag, "span" | "label")
                         && ((scroller || scroll_container(style) && !space::is_replaced(tag))

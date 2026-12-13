@@ -1,5 +1,10 @@
+import type { MessagePort } from "node:worker_threads";
 import { availableParallelism } from "node:os";
-import { MessageChannel, Worker as Thread } from "node:worker_threads";
+import {
+  MessageChannel,
+  receiveMessageOnPort,
+  Worker as Thread,
+} from "node:worker_threads";
 import { binding } from "#binding";
 import type { SyncCall } from "./headless-sync.ts";
 import type { Host } from "./host.ts";
@@ -47,6 +52,8 @@ export type WorkerHost = Required<
     | "portStart"
     | "portClose"
     | "portJoin"
+    | "shareBuffer"
+    | "sharedBuffer"
     | "workerStart"
     | "workerTerminate"
     | "blobRegister"
@@ -56,7 +63,47 @@ export type WorkerHost = Required<
   >
 >;
 
+type Share =
+  | { id: number; buffer: SharedArrayBuffer }
+  | { claim: number; signal: Int32Array };
+type Entry = {
+  child: number;
+  thread: Thread | null;
+  shares: MessagePort | null;
+};
+
 const ports = binding as Ports;
+const nodeClone = structuredClone;
+const shared = new Map<number, SharedArrayBuffer>();
+const sharePorts = new Set<MessagePort>();
+const sharing = { next: 0 };
+
+export function shareId(runtime: number): number {
+  return runtime * 2 ** 32 + ++sharing.next;
+}
+
+function receiveShare(port: MessagePort, message: Share): void {
+  if ("buffer" in message) {
+    shared.set(message.id, message.buffer);
+    return;
+  }
+  port.postMessage({ buffer: takeShared(message.claim) });
+  Atomics.store(message.signal, 0, 1);
+  Atomics.notify(message.signal, 0);
+}
+
+function takeShared(id: number): SharedArrayBuffer | null {
+  for (const port of sharePorts) {
+    let next = receiveMessageOnPort(port);
+    while (next != null) {
+      receiveShare(port, next.message as Share);
+      next = receiveMessageOnPort(port);
+    }
+  }
+  const buffer = shared.get(id);
+  shared.delete(id);
+  return buffer ?? null;
+}
 const THREAD = new URL(
   `headless-worker${import.meta.filename.slice(import.meta.filename.lastIndexOf("."))}`,
   import.meta.url,
@@ -115,10 +162,7 @@ export class HeadlessWorkers {
   ) =>
     | Promise<{ json: string; data: ArrayBuffer }>
     | { json: string; data: ArrayBuffer };
-  private readonly threads = new Map<
-    number,
-    { child: number; thread: Thread | null }
-  >();
+  private readonly threads = new Map<number, Entry>();
   private readonly waiters: Array<() => void> = [];
   private nextId = 0;
   private isDraining = false;
@@ -183,10 +227,7 @@ export class HeadlessWorkers {
     const child = ports.portsAttach(undefined, this.runtime);
     ports.portsTransfer(this.runtime, port, child);
     const id = ++this.nextId;
-    const entry: { child: number; thread: Thread | null } = {
-      child,
-      thread: null,
-    };
+    const entry: Entry = { child, thread: null, shares: null };
     this.threads.set(id, entry);
     void this.spawn(id, entry, options);
     return id;
@@ -194,7 +235,7 @@ export class HeadlessWorkers {
 
   private async spawn(
     id: number,
-    entry: { child: number; thread: Thread | null },
+    entry: Entry,
     options: string,
   ): Promise<void> {
     let source: string;
@@ -207,9 +248,22 @@ export class HeadlessWorkers {
     if (this.threads.get(id) !== entry) return;
     const { port1, port2 } = new MessageChannel();
     answerRelays(port1, this.relay);
+    const shares = new MessageChannel();
+    shares.port1.on("message", (message: Share) => {
+      receiveShare(shares.port1, message);
+    });
+    shares.port1.unref();
+    sharePorts.add(shares.port1);
+    entry.shares = shares.port1;
     const thread = new Thread(THREAD, {
-      workerData: { runtime: entry.child, options, source, relay: port2 },
-      transferList: [port2],
+      workerData: {
+        runtime: entry.child,
+        options,
+        source,
+        relay: port2,
+        shares: shares.port2,
+      },
+      transferList: [port2, shares.port2],
     });
     entry.thread = thread;
     thread.on("error", (error) => {
@@ -225,6 +279,10 @@ export class HeadlessWorkers {
     if (entry == null) return;
     this.threads.delete(id);
     void entry.thread?.terminate();
+    if (entry.shares != null) {
+      sharePorts.delete(entry.shares);
+      entry.shares.close();
+    }
     ports.portsDetach(entry.child);
     if (this.threads.size > 0) return;
     for (const resolve of this.waiters.splice(0)) resolve();
@@ -249,6 +307,15 @@ export class HeadlessWorkers {
         ports.portsClose(runtime, port);
       },
       portJoin: (name) => ports.portsJoin(runtime, name),
+      shareBuffer: (buffer) => {
+        const id = shareId(runtime);
+        shared.set(id, buffer as SharedArrayBuffer);
+        return id;
+      },
+      sharedBuffer: (id) => {
+        const buffer = takeShared(id);
+        return buffer == null ? null : nodeClone(buffer);
+      },
       workerStart: (port, options) => this.start(port, options),
       workerTerminate: (id) => {
         this.terminate(id);

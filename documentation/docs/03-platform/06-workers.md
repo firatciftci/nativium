@@ -40,9 +40,35 @@ The [web API support](web-api-support#workers) page lists everything a worker ha
 
 A buffer in the transfer list moves to the other side, but the app still copies its bytes. Send large buffers once, not on every frame.
 
+## Sharing memory
+
+`SharedArrayBuffer` and `Atomics` work as they do in Chromium when the app is cross-origin isolated, which means its document is served with these two headers:
+
+- `Cross-Origin-Opener-Policy: same-origin`
+- `Cross-Origin-Embedder-Policy: require-corp` or `credentialless`
+
+Nativium reads them from your Vite config: from `server.headers` in development and from `preview.headers` in a release build. Vite's `preview.headers` defaults to `server.headers`, so one declaration covers both (and the web build gets the same headers when you serve it).
+
+```ts
+/// file: vite.config.ts
+export default defineConfig({
+  server: {
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin",
+      "Cross-Origin-Embedder-Policy": "require-corp",
+    },
+  },
+  plugins: [svelte(), nativium()],
+});
+```
+
+In an isolated app, `crossOriginIsolated` is `true`, and `postMessage()` shares a `SharedArrayBuffer` with a worker instead of copying it. A worker can block in `Atomics.wait()`, but because the main thread can't, it calls `Atomics.waitAsync()` instead. Without the headers, `SharedArrayBuffer` is `undefined`, as it is in Chromium.
+
+If your framework sets response headers in server code, such as SvelteKit's `setHeaders`, declare them in the Vite config as well, because Nativium can't see them.
+
 ## Limits
 
-- `SharedWorker`, service workers, and `SharedArrayBuffer` don't exist.
+- `SharedWorker` and service workers don't exist.
 - A worker's requests to the network and to storage pass through the main thread. If that thread is busy, the answers arrive late.
 - `Intl` has only the parts that Hermes has, without [the rest](internationalization).
 - A worker can call a [native module](native-modules#in-a-worker) only if the module allows it.

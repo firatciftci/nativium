@@ -201,7 +201,7 @@ export async function startKit(kit: Kit, payload: Payload): Promise<void> {
           await goto(url);
           return true;
         } catch (error) {
-          if (error instanceof Error && error.message.startsWith(ROUTE_MISSING))
+          if (error instanceof Error && error.message.includes(ROUTE_MISSING))
             return false;
           throw error;
         }

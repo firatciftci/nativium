@@ -1,5 +1,6 @@
 import "./dom/html-element.ts";
 import { Buffer } from "node:buffer";
+import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
@@ -18,6 +19,7 @@ import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
 import type { Realms } from "./web/classic-script.ts";
+import type { PromiseJobCallbacks } from "./web/job-context.ts";
 import { decode, tree } from "./a11y.ts";
 import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
@@ -94,6 +96,8 @@ import {
   IntersectionObserver,
   IntersectionObserverEntry,
 } from "./web/intersection.ts";
+import { setCrossOriginIsolated } from "./web/isolation.ts";
+import { promiseJobHost } from "./web/job-context.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { part } from "./web/parts.ts";
@@ -183,6 +187,46 @@ function isOwnFetch(current: unknown): boolean {
   );
 }
 
+const promiseRealms = new WeakMap<object, object>([
+  [Promise.prototype, globalThis],
+]);
+
+function realmOf(promise: Promise<unknown>): object | null {
+  let prototype = Reflect.getPrototypeOf(promise);
+  while (prototype != null) {
+    const global = promiseRealms.get(prototype);
+    if (global != null) return global;
+    prototype = Reflect.getPrototypeOf(prototype);
+  }
+  return null;
+}
+
+const promiseJobs: { stop: (() => void) | null } = { stop: null };
+
+const setPromiseJobCallbacks: PromiseJobCallbacks = (
+  capture,
+  before,
+  after,
+) => {
+  promiseJobs.stop?.();
+  const contexts = new WeakMap<Promise<unknown>, unknown>();
+  const stop = promiseHooks.createHook({
+    init: (promise) => {
+      contexts.set(promise, capture());
+    },
+    before: (promise) => {
+      before(contexts.get(promise), realmOf(promise));
+    },
+    after: () => {
+      after();
+    },
+  });
+  promiseJobs.stop = () => {
+    Reflect.apply(stop, undefined, []);
+  };
+  return true;
+};
+
 function nodeRealms(): Realms {
   const contexts = new WeakMap<object, vm.Context>();
   return {
@@ -190,6 +234,10 @@ function nodeRealms(): Realms {
       const context = vm.createContext();
       const global = vm.runInContext("globalThis", context) as object;
       contexts.set(global, context);
+      promiseRealms.set(
+        vm.runInContext("Promise.prototype", context) as object,
+        global,
+      );
       return global;
     },
     evaluate: (global, source, url) => {
@@ -228,7 +276,19 @@ export type HeadlessOptions = {
   cssImages?: (url: string) => Uint8Array | null | undefined;
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
+  crossOriginIsolated?: boolean;
 };
+
+function forbidMainThreadWait(): void {
+  Object.defineProperty(Atomics, "wait", {
+    value: function wait(): never {
+      throw new TypeError("Atomics.wait cannot be called in this context");
+    },
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(Atomics.wait, "length", { value: 4 });
+}
 
 function* elements(root: SNElement | SNShadowRoot): Generator<SNElement> {
   for (const child of nodesOf(root)) {
@@ -353,6 +413,7 @@ class Headless {
       cssImages,
       modules,
       views,
+      crossOriginIsolated,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -469,6 +530,7 @@ class Headless {
     scriptHost.evaluate = (source, url) =>
       vm.runInThisContext(source, { filename: url });
     scriptHost.realms = nodeRealms();
+    promiseJobHost.set = setPromiseJobCallbacks;
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
@@ -531,6 +593,9 @@ class Headless {
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
     installWindow();
+    if (crossOriginIsolated != null)
+      setCrossOriginIsolated(crossOriginIsolated);
+    forbidMainThreadWait();
     clear();
     this.scrollTo(slots(html).nodeId, 0, 0);
     this.stop = start(dom(body));

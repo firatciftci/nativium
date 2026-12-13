@@ -226,6 +226,8 @@ export type Host = Backend & {
   portStart?: (port: number) => void;
   portClose?: (port: number) => void;
   portJoin?: (name: string) => number;
+  shareBuffer?: (buffer: object) => number;
+  sharedBuffer?: (id: number) => object | null;
   portMessage?: (
     port: number,
     json: string,
@@ -245,6 +247,12 @@ export type Host = Backend & {
   evaluate?: (source: string, url: string) => unknown;
   createRealm?: () => object | null;
   evaluateInRealm?: (global: object, source: string, url: string) => unknown;
+  setPromiseJobCallbacks?: (
+    capture: () => unknown,
+    before: (context: unknown, realm: object | null) => void,
+    after: () => void,
+  ) => boolean;
+  setIsHTMLDDA?: (object: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;

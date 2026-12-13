@@ -637,6 +637,11 @@ export function withEventHandlers(
     );
 }
 
+function targetOf(self: EventTarget | undefined): EventTarget {
+  const owner: object = self ?? globalThis;
+  return handlerTargets.get(owner) ?? (owner as EventTarget);
+}
+
 export class EventTarget {
   [EVENT_PARENT](_event: Event): EventTarget | null {
     return null;
@@ -651,6 +656,11 @@ export class EventTarget {
     callback: Callback | null | undefined,
     options: ListenerOptions | boolean = {},
   ): void {
+    const target = targetOf(this);
+    if (target !== this) {
+      target.addEventListener(type, callback, options);
+      return;
+    }
     if (callback == null) return;
     const {
       once = false,
@@ -688,6 +698,11 @@ export class EventTarget {
     callback: Callback | null | undefined,
     options: boolean | { capture?: boolean } = {},
   ): void {
+    const target = targetOf(this);
+    if (target !== this) {
+      target.removeEventListener(type, callback, options);
+      return;
+    }
     const isCapture =
       typeof options === "boolean" ? options : (options.capture ?? false);
     const listeners = registry.get(this);
@@ -707,6 +722,8 @@ export class EventTarget {
   }
 
   dispatchEvent(event: Event): boolean {
+    const target = targetOf(this);
+    if (target !== this) return target.dispatchEvent(event);
     if (!(event instanceof Event))
       throw new TypeError(
         "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
@@ -867,7 +884,11 @@ export const timedDispatch: {
   begin: ((event: Event) => void) | null;
 } = { observe: null, begin: null };
 
-export function dispatch(target: EventTarget, event: Event): void {
+export function dispatch(
+  target: EventTarget,
+  event: Event,
+  override: EventTarget | null = null,
+): void {
   const slot = eventSlot(event);
   const observe = slot.isTrusted ? timedDispatch.observe : null;
   if (observe != null) timedDispatch.begin?.(event);
@@ -885,11 +906,11 @@ export function dispatch(target: EventTarget, event: Event): void {
   const targets: Array<EventTarget> = [];
   let final: EventTarget = target;
   for (const step of steps) {
-    final = step.target ?? final;
+    final = override ?? step.target ?? final;
     targets.push(final);
   }
   slot.path = steps.map((step) => step.item);
-  slot.target = target[EVENT_OWNER]();
+  slot.target = (override ?? target)[EVENT_OWNER]();
   slot.isDispatching = true;
   for (const [index, step] of [...steps.entries()].toReversed())
     invokeStep(step, targets[index] ?? target, event, slot, CAPTURING_PHASE);

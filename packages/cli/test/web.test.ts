@@ -16,9 +16,10 @@ const server = await createServer({
 });
 await server.listen();
 const url = server.resolvedUrls?.local[0] ?? "";
+const controller = await Controller.connect(url);
 const device = new WebDevice(url);
 await device.start();
-const controller = await Controller.connect(url);
+const connected = await controller.devices();
 
 afterAll(async () => {
   controller.close();
@@ -32,6 +33,12 @@ async function path(op: "back" | "forward" | "url"): Promise<string> {
   };
   return new URL(href).pathname;
 }
+
+it("is connected to the hub once it has started", () => {
+  expect(connected).toEqual([
+    expect.objectContaining({ name: "chromium", platform: "web" }),
+  ]);
+});
 
 it("goes back and forward through same-document history entries", async () => {
   await controller.drive(

@@ -1,9 +1,11 @@
-import type { ConfigPluginContext, Plugin } from "vite";
+import type { OutgoingHttpHeaders } from "node:http";
+import type { ConfigPluginContext, Plugin, ResolvedConfig } from "vite";
 import { workerRuntime } from "@nativium/core/internal/build";
 import { runInNewContext } from "node:vm";
 import { expect, it } from "vitest";
 import { documentSource } from "#document-markup";
-import { scoped } from "#plugins";
+import { documentHeaders, isCrossOriginIsolated } from "#isolation";
+import { lowerCss, scoped } from "#plugins";
 import { emitWorkers } from "#workers";
 
 it("runs a scoped plugin's environment config hook only for its environment", async () => {
@@ -95,3 +97,78 @@ it("keeps class fields and private members native for Hermes V1", async () => {
   expect(code).toMatch(/this\.#\w+/);
   expect(code).not.toContain("classPrivateFieldInitSpec");
 }, 60_000);
+
+function config(
+  command: "build" | "serve",
+  server: OutgoingHttpHeaders,
+  preview: OutgoingHttpHeaders,
+  plugins: Array<Plugin> = [],
+): ResolvedConfig {
+  const resolved: Pick<
+    ResolvedConfig,
+    "command" | "plugins" | "preview" | "server"
+  > = {
+    command,
+    server: { headers: server } as ResolvedConfig["server"],
+    preview: { headers: preview } as ResolvedConfig["preview"],
+    plugins,
+  };
+  return resolved as ResolvedConfig;
+}
+
+function isIsolated(resolved: ResolvedConfig): boolean {
+  return isCrossOriginIsolated(documentHeaders(resolved));
+}
+
+it("declares a document cross-origin isolated from the headers Chromium requires", () => {
+  const isolating = {
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Embedder-Policy": "require-corp",
+  };
+  expect(isIsolated(config("serve", isolating, {}))).toBe(true);
+  expect(isIsolated(config("build", isolating, {}))).toBe(false);
+  expect(isIsolated(config("build", {}, isolating))).toBe(true);
+  expect(
+    isIsolated(
+      config(
+        "serve",
+        {
+          "cross-origin-opener-policy": 'same-origin; report-to="x"',
+          "cross-origin-embedder-policy": "credentialless",
+        },
+        {},
+      ),
+    ),
+  ).toBe(true);
+  expect(
+    isIsolated(
+      config(
+        "serve",
+        {
+          ...isolating,
+          "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+        },
+        {},
+      ),
+    ),
+  ).toBe(false);
+  const integration: Plugin = {
+    name: "integration",
+    api: { nativium: { documentHeaders: () => isolating } },
+  };
+  expect(isIsolated(config("serve", {}, {}, [integration]))).toBe(true);
+});
+
+it("keeps a font shorthand before the font longhands that follow it when lowering", () => {
+  const lowered = lowerCss(
+    ".a { font: 600 15px / 1.6 serif; font-variant-numeric: tabular-nums; & b { font: 12px serif; font-kerning: none; font-style: italic !important } }",
+    "a.css",
+  );
+  expect(lowered).not.toContain("nativium-font-order");
+  expect(lowered.indexOf("font: 600 15px / 1.6 serif")).toBeLessThan(
+    lowered.indexOf("font-variant-numeric"),
+  );
+  expect(lowered.indexOf("font: 12px serif")).toBeLessThan(
+    lowered.indexOf("font-kerning"),
+  );
+});

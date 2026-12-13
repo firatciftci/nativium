@@ -66,7 +66,11 @@ import {
   attachRangeDocument,
   caretPosition,
   controlSelection,
+  didSelectFocusedControl,
   directionOf,
+  isControlSelected,
+  isSelectionPlaced,
+  leaveControl,
   moveCaretToEnd,
   onControlSelection,
   onRangeGeometry,
@@ -75,6 +79,7 @@ import {
   rangesInserted,
   rangesRemoving,
   rangesReplaced,
+  reportedDirection,
   selectControl,
   Selection,
   selectionHooks,
@@ -1674,7 +1679,7 @@ function elementsByClass(root: SNParent, names: string): Array<SNElement> {
 
 function reflect(
   target: object,
-  properties: Record<string, "string" | "boolean" | "url" | "length">,
+  properties: Record<string, "string" | "boolean" | "url">,
 ): void {
   for (const [property, kind] of Object.entries(properties)) {
     const attribute = property.toLowerCase();
@@ -1684,18 +1689,12 @@ function reflect(
         const value = slots(this).attributes.get(attribute);
         if (kind === "boolean") return value != null;
         if (kind === "url") return value == null ? "" : resolveURL(value, this);
-        if (kind === "length") {
-          const length = /^\s*\d+/.exec(value ?? "")?.[0];
-          return length == null ? -1 : Number(length);
-        }
         return value ?? "";
       },
       set(this: SNElement, value: unknown) {
         const isSet = Boolean(value);
         if (kind === "boolean")
           writeAttribute(this, attribute, isSet ? "" : null);
-        else if (kind === "length")
-          writeAttribute(this, attribute, String(int32(value)));
         else writeAttribute(this, attribute, String(value));
       },
     });
@@ -1870,7 +1869,8 @@ const focus: {
   element: SNElement | null;
   isEdited: boolean;
   isPointer: boolean;
-} = { element: null, isEdited: false, isPointer: false };
+  isRemoving: boolean;
+} = { element: null, isEdited: false, isPointer: false, isRemoving: false };
 
 const BODY_ID = 1;
 
@@ -1960,6 +1960,20 @@ export function isTextControl(element: SNElement): boolean {
     slots(element).tag === "textarea" ||
     (slots(element).tag === "input" && !NOT_TEXT.has(element.type))
   );
+}
+
+function shownSelection(element: SNElement): {
+  start: number;
+  end: number;
+  direction: string;
+} {
+  const state = controlSelection(element);
+  if (
+    focus.element !== element ||
+    isControlSelected(documentSelection(ownerOf(element)), element)
+  )
+    return state;
+  return { start: 0, end: 0, direction: "none" };
 }
 
 export function isSelectable(element: SNElement): boolean {
@@ -2789,7 +2803,7 @@ export class SNElement extends SNNode {
   }
 
   get selectionStart(): number | null {
-    return isSelectable(this) ? controlSelection(this).start : null;
+    return isSelectable(this) ? shownSelection(this).start : null;
   }
 
   set selectionStart(value: number | null) {
@@ -2802,7 +2816,7 @@ export class SNElement extends SNNode {
   }
 
   get selectionEnd(): number | null {
-    return isSelectable(this) ? controlSelection(this).end : null;
+    return isSelectable(this) ? shownSelection(this).end : null;
   }
 
   set selectionEnd(value: number | null) {
@@ -2815,10 +2829,13 @@ export class SNElement extends SNNode {
 
   get selectionDirection(): string | null {
     if (!isSelectable(this)) return null;
-    const { direction } = controlSelection(this);
-    return direction === "none" && profile() === "android"
-      ? "forward"
-      : direction;
+    if (
+      profile() === "ios" &&
+      slots(this).tag === "input" &&
+      !isSelectionPlaced(this)
+    )
+      return documentSelection(ownerOf(this)).direction;
+    return reportedDirection(shownSelection(this).direction);
   }
 
   set selectionDirection(value: string | null) {
@@ -3168,8 +3185,6 @@ reflect(SNElement.prototype, {
   autofocus: "boolean",
   noValidate: "boolean",
   formNoValidate: "boolean",
-  maxLength: "length",
-  minLength: "length",
   open: "boolean",
 });
 
@@ -3871,14 +3886,17 @@ export function replaceData(
 }
 
 export class SNText extends SNCharacterData {
-  constructor(nodeId: number, data: string) {
-    super(nodeId, "text", data);
+  constructor(data: unknown = "") {
+    const text = String(data);
+    super(bridge.id(), "text", text);
+    bridge.emit(OP.createText, slots(this).nodeId, bridge.string(text));
   }
 }
 
 export class SNComment extends SNCharacterData {
-  constructor(nodeId: number, data: string) {
-    super(nodeId, "comment", data);
+  constructor(data: unknown = "") {
+    super(bridge.id(), "comment", String(data));
+    bridge.emit(OP.createComment, slots(this).nodeId);
   }
 }
 
@@ -4198,10 +4216,19 @@ slots(head).next = body;
 slots(body).parent = html;
 slots(body).prev = head;
 
-export const selection = new Selection(() => {
-  const element = focus.element;
-  return element != null && isSelectable(element) ? element : null;
-});
+export const selection = new Selection(() => roots().document);
+const documentSelections = new WeakMap<SNDocument, Selection>();
+
+export function documentSelection(owner: SNDocument): Selection {
+  if (owner === roots().document) return selection;
+  const found =
+    documentSelections.get(owner) ??
+    new Selection(() =>
+      frameHostOf(owner)?.isConnected === true ? owner : null,
+    );
+  documentSelections.set(owner, found);
+  return found;
+}
 
 function treeNode(node: object): TreeNode {
   return node as TreeNode;
@@ -4679,7 +4706,7 @@ export class SNDocument extends EventTarget {
   }
 
   getSelection(): Selection {
-    return selection;
+    return documentSelection(this);
   }
 
   caretPositionFromPoint(x: number, y: number): CaretPosition | null {
@@ -4865,15 +4892,11 @@ export function createBareElement(
 }
 
 export function createText(data: string): SNText {
-  const text = new SNText(bridge.id(), data);
-  bridge.emit(OP.createText, slots(text).nodeId, bridge.string(data));
-  return text;
+  return new SNText(data);
 }
 
 export function createComment(data: string): SNComment {
-  const comment = new SNComment(bridge.id(), data);
-  bridge.emit(OP.createComment, slots(comment).nodeId);
-  return comment;
+  return new SNComment(data);
 }
 
 export function createInstruction(
@@ -5236,6 +5259,7 @@ function linkDocumentChild(
     if (root != null) bridge.emit(OP.insert, root, slots(node).nodeId, NONE);
   }
   treeChanged();
+  for (const hook of treeHooks.attached) hook(node);
 }
 
 function setDocumentRoot(
@@ -5254,6 +5278,7 @@ function setDocumentRoot(
 function unlinkDocumentChild(node: SNNode): void {
   const owner = documentParents.get(node);
   if (owner == null) return;
+  for (const hook of treeHooks.detaching) hook(node);
   documentParents.delete(node);
   const state = slots(owner);
   const { prev, next } = slots(node);
@@ -5530,7 +5555,10 @@ function requestFrame(): void {
 const fixup = { isPending: false, isPosted: false };
 
 function canKeepFocus(element: SNElement): boolean {
-  if (!isFocusable(element) || !isRendered(element)) return false;
+  const isOpenDialog =
+    slots(element).tag === "dialog" && slots(element).attributes.has("open");
+  if (!(isOpenDialog || isFocusable(element)) || !isRendered(element))
+    return false;
   for (
     let current: SNElement = element, parent = nodeTree.element(current);
     parent != null;
@@ -6338,6 +6366,7 @@ function isLineContinued(range: Range): boolean {
 }
 
 selectionHooks.text = (range) => rangeText(range);
+selectionHooks.profile = profile;
 selectionHooks.nodeId = (node) =>
   node instanceof SNNode ? slots(node).nodeId : null;
 selectionHooks.parent = nodeTree.parent;
@@ -6825,7 +6854,7 @@ function detach(node: SNChild): void {
     if (node !== roots().html) unlinkDocumentChild(node);
     return;
   }
-  treeHooks.detaching?.(node);
+  for (const hook of treeHooks.detaching) hook(node);
   journal.log?.push({ kind: "tree", node, parent, next, isInsert: false });
   treeChanged();
   slotTreeChanged(parent);
@@ -6859,7 +6888,7 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
     next: anchor,
     isInsert: true,
   });
-  treeHooks.attached?.(node);
+  for (const hook of treeHooks.attached) hook(node);
 }
 
 export const moving = { isActive: false };
@@ -6992,8 +7021,37 @@ export function removeNode(node: SNChild, isRecorded = true): void {
 }
 
 function blurRemoved(node: SNChild): void {
-  if (focus.element != null && isShadowIncluding(node, focus.element))
-    focusElement(null, false);
+  if (focus.element == null || !isShadowIncluding(node, focus.element)) return;
+  focus.isRemoving = true;
+  focusElement(null, false);
+  focus.isRemoving = false;
+}
+
+function leaveFocused(element: SNElement): void {
+  if (focus.isRemoving || (!isSelectable(element) && !isEditingHost(element)))
+    return;
+  leaveControl(documentSelection(ownerOf(element)), element);
+}
+
+function selectFocused(element: SNElement, isFromHost: boolean): void {
+  const isIos = profile() === "ios";
+  if (
+    isIos &&
+    !isFromHost &&
+    slots(element).tag === "input" &&
+    !isSelectionPlaced(element)
+  ) {
+    const { length } = element.value;
+    selectControl(element, length, length, "forward", {
+      isSelectFired: false,
+      isEventFired: false,
+    });
+  }
+  const isChanged = didSelectFocusedControl(
+    documentSelection(ownerOf(element)),
+    element,
+  );
+  if (isChanged && !isIos) queueSelectionChange(element);
 }
 
 function removeNodeNow(node: SNChild, isRecorded: boolean): void {
@@ -8408,6 +8466,7 @@ function focusElement(
     focus.element = null;
     setFocusState(previous, 0);
     hostFocus(previous, 0);
+    leaveFocused(previous);
     if (
       !isFromHost &&
       isTextControl(previous) &&
@@ -8423,6 +8482,7 @@ function focusElement(
     return;
   }
   focus.element = next;
+  if (isSelectable(next)) selectFocused(next, isFromHost);
   focus.isEdited = false;
   if (isKeyboard) focus.isPointer = false;
   setFocusState(

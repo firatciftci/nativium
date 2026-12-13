@@ -1,8 +1,15 @@
 import type { SNDocument } from "#renderer";
 import { callbackRealms } from "#web/events";
+import { JobVariable } from "#web/job-context";
 
 export const documentRealms = new WeakMap<SNDocument, object>();
 export const documentLoads = new WeakMap<SNDocument, Array<Promise<void>>>();
+
+export function delayLoad(owner: SNDocument, run: Promise<void>): void {
+  const delays = documentLoads.get(owner);
+  if (delays == null) documentLoads.set(owner, [run]);
+  else delays.push(run);
+}
 
 const SCHEDULERS = [
   "setTimeout",
@@ -14,7 +21,7 @@ const SCHEDULERS = [
 ];
 
 const globals = new WeakMap<object, object>();
-const incumbent: { global: object | null } = { global: null };
+const incumbent = new JobVariable<object | null>();
 
 function rootOf(value: object): object {
   let current = value;
@@ -26,17 +33,11 @@ function rootOf(value: object): object {
 }
 
 export function inRealm<T>(global: object | null, run: () => T): T {
-  const previous = incumbent.global;
-  incumbent.global = global;
-  try {
-    return run();
-  } finally {
-    incumbent.global = previous;
-  }
+  return incumbent.run(global, run);
 }
 
 export function incumbentGlobal(): object {
-  return incumbent.global ?? globalThis;
+  return incumbent.get() ?? globalThis;
 }
 
 export function schedulers(global: object): PropertyDescriptorMap {

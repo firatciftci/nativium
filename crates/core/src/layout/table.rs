@@ -1940,7 +1940,7 @@ impl<'a> Layout<'a> {
         *candidates = result.unclaimed;
     }
 
-    fn move_content(&mut self, b: usize, shift: f32) {
+    pub(super) fn move_content(&mut self, b: usize, shift: f32) {
         if shift == 0.0 {
             return;
         }
@@ -2565,6 +2565,24 @@ impl<'a> Layout<'a> {
                                 .map_or(0.0, |baseline| grid.rows[row_index].baseline - baseline),
                         };
                         self.move_content(cell_box, shift);
+                        let cell_style = self.part_style(cell_box);
+                        let block = fixed(cell_style.and_then(|style| style.height)).map(|px| {
+                            let edges =
+                                cell_border[0] + cell_padding[0] + cell_border[2] + cell_padding[2];
+                            if cell_style
+                                .is_some_and(|style| style.box_sizing == BoxSizing::BorderBox)
+                            {
+                                px.max(edges)
+                            } else {
+                                px + edges
+                            }
+                        });
+                        let row_block = fixed(
+                            self.part_style(grid.rows[row_index].b)
+                                .and_then(|style| style.height),
+                        );
+                        self.state.boxes[cell_box].cell =
+                            [shift, block.unwrap_or(0.0).max(row_block.unwrap_or(0.0))];
                         let (cell_dx, cell_dy) = self.part_offset(cell_box, section_width);
                         let mut placed = layout_of(
                             Point {

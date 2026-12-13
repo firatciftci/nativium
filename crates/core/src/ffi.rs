@@ -506,7 +506,7 @@ fn font_of(style: &ComputedStyle) -> SnFont {
     SnFont {
         family: SnStr::of(&style.font_family),
         size: style.font_size,
-        weight: style.font_weight,
+        weight: style.font_weight.round() as u16,
         italic: style.italic,
         letter_spacing: style.letter_spacing,
         line_height: match style.line_height {
@@ -522,7 +522,7 @@ fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont 
     SnFont {
         family: SnStr::of(&placeholder.font_family),
         size: placeholder.font_size,
-        weight: placeholder.font_weight,
+        weight: placeholder.font_weight.round() as u16,
         italic: placeholder.italic,
         letter_spacing: placeholder.letter_spacing,
         ..font_of(style)
@@ -1449,7 +1449,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
                 0.0,
             ],
         };
-        if node.id & crate::layout::SYNTHETIC != 0 || member.is_some() {
+        if member.is_some() {
             out.push(Placement {
                 slot,
                 frame: [x, y, width, height],
@@ -3342,6 +3342,11 @@ pub unsafe extern "C" fn sn_ports_attach(wake: SnWake, context: *mut c_void, par
 #[unsafe(no_mangle)]
 pub extern "C" fn sn_char_upright(ch: u32) -> bool {
     char::from_u32(ch).is_some_and(crate::svg_text::is_upright)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_wake(runtime: u32) {
+    crate::ports::with(|router| router.wake(runtime));
 }
 
 #[unsafe(no_mangle)]

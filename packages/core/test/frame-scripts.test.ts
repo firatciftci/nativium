@@ -87,7 +87,7 @@ it("compiles inline handlers in the frame's realm and scope", async () => {
     const frame = document.createElement("iframe");
     frame.srcdoc = [
       "<!doctype html><body onload=\"parent.frameLog.push(['body onload', this === window, typeof event])\">",
-      "<script>var secret = 'frame'; addEventListener('load', () => parent.frameLog.push(['window load', document.readyState]));</script>",
+      "<script>var secret = 'frame'; addEventListener('load', (event) => parent.frameLog.push(['window load', document.readyState, event.target === document, event.currentTarget === window, event.eventPhase, event.bubbles, event.composedPath().length]));</script>",
       "<form id=f><input name=field value=v><button id=go type=button onclick=\"parent.frameLog.push(['click', secret, this.id, field.value, typeof title, Object.is(Array, parent.Array)])\">Go</button></form>",
     ].join("");
     await new Promise((resolve) => {
@@ -119,15 +119,17 @@ it("gives each side of a frame's messages the other side's window as their sourc
       "setTimeout(() => parent.postMessage(['later'], '*'));",
       "});",
       "parent.postMessage('ready', '*');",
+      "(async () => { await null; await new Promise((resolve) => setTimeout(resolve)); parent.postMessage(['after await'], '*'); })();",
+      "Promise.resolve().then(() => parent.postMessage(['then'], '*'));",
       "</script>",
     ].join("");
     const received: Array<unknown> = [];
     const done = new Promise((resolve) => {
       addEventListener("message", function listen(event) {
         received.push([event.data, event.source === frame.contentWindow]);
-        if (received.length === 1)
+        if (event.data === "ready")
           frame.contentWindow?.postMessage("ping", "*");
-        else if (received.length === 3) {
+        else if (received.length === 5) {
           removeEventListener("message", listen);
           resolve(null);
         }
@@ -167,5 +169,193 @@ it("runs module scripts in the frame's realm with the frame's import map", async
     await new Promise((resolve) => setTimeout(resolve, 50));
     frame.remove();
     return log;
+  });
+});
+
+it("gives each frame document its own Selection", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc =
+      "<!doctype html><p id=p>frame text</p><input id=i value=hello>";
+    await new Promise((resolve) => {
+      frame.addEventListener("load", resolve, { once: true });
+      document.body.append(frame);
+    });
+    const view = frame.contentWindow;
+    const content = frame.contentDocument;
+    const paragraph = content?.getElementById("p");
+    const input = content?.getElementById("i") as HTMLInputElement | null;
+    const main = getSelection();
+    const own = view?.getSelection();
+    if (
+      view == null ||
+      content == null ||
+      paragraph == null ||
+      input == null ||
+      main == null ||
+      own == null
+    )
+      return "missing";
+    const text = paragraph.firstChild ?? paragraph;
+    const result: Record<string, Array<unknown>> = {
+      steps: [
+        own === main,
+        own === content.getSelection(),
+        Object.prototype.toString.call(own),
+        own.type,
+        own.rangeCount,
+      ],
+    };
+    const events: Array<unknown> = [];
+    document.addEventListener("selectionchange", (event) => {
+      events.push(["main", event.target === document]);
+    });
+    content.addEventListener("selectionchange", (event) => {
+      events.push(["frame", event.target === content]);
+    });
+    main.removeAllRanges();
+    own.selectAllChildren(paragraph);
+    result.steps?.push(
+      own.toString(),
+      own.rangeCount,
+      main.rangeCount,
+      main.toString(),
+      own.anchorNode === paragraph,
+    );
+    const outside = document.createRange();
+    outside.selectNodeContents(document.body);
+    own.removeAllRanges();
+    own.addRange(outside);
+    result.steps?.push(own.rangeCount);
+    const inside = content.createRange();
+    inside.selectNodeContents(paragraph);
+    main.addRange(inside);
+    result.steps?.push(main.rangeCount);
+    own.collapse(document.body, 0);
+    main.collapse(paragraph, 0);
+    result.steps?.push(own.rangeCount, main.rangeCount);
+    own.setBaseAndExtent(text, 0, text, 5);
+    result.steps?.push(own.toString(), own.direction);
+    own.extend(document.body, 0);
+    result.steps?.push(own.toString());
+    own.extend(text, 2);
+    result.steps?.push(own.toString());
+    own.selectAllChildren(document.body);
+    result.steps?.push(
+      own.toString(),
+      own.containsNode(document.body, true),
+      own.containsNode(paragraph, true),
+    );
+    own.setPosition(document.body, 0);
+    result.steps?.push(own.rangeCount, own.type);
+    own.setBaseAndExtent(document.body, 0, paragraph, 0);
+    result.steps?.push(own.rangeCount, own.type, String(own));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    result.events = events.splice(0);
+    input.focus();
+    input.setSelectionRange(1, 3);
+    result.focused = [
+      own.type,
+      own.rangeCount,
+      String(own),
+      own.anchorNode === content.body,
+      own.anchorOffset,
+      main.type,
+      String(main),
+    ];
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    result.focusEvents = events.splice(0);
+    input.blur();
+    frame.srcdoc = "<p>two</p>";
+    await new Promise((resolve) => {
+      frame.addEventListener("load", resolve, { once: true });
+    });
+    const next = frame.contentWindow?.getSelection();
+    result.replaced = [
+      next === own,
+      frame.contentWindow === view,
+      next?.rangeCount,
+      next === frame.contentDocument?.getSelection(),
+    ];
+    frame.remove();
+    result.removed = [view.getSelection()];
+    const blank = document.createElement("iframe");
+    document.body.append(blank);
+    const empty = blank.contentWindow?.getSelection();
+    result.blank = [
+      empty === main,
+      empty?.type,
+      blank.contentDocument?.getSelection() === empty,
+    ];
+    blank.remove();
+    return result;
+  });
+});
+
+it("gives the frame realm's built-ins the runtime's fixes", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.srcdoc =
+      '<!doctype html><button id=b onclick="return  1 +\n 2">b</button>';
+    await new Promise((resolve) => {
+      frame.addEventListener("load", resolve, { once: true });
+      document.body.append(frame);
+    });
+    const view = frame.contentWindow as (Window & typeof globalThis) | null;
+    const button = frame.contentDocument?.getElementById("b");
+    if (view == null || button == null) return "missing";
+    const toString: unknown = Reflect.get(view.Function.prototype, "toString");
+    const result: Array<unknown> = [
+      String(button.onclick),
+      view.eval("String(document.getElementById('b').onclick)"),
+      String(toString),
+      Object.getPrototypeOf(toString) === view.Function.prototype,
+      toString === Reflect.get(Function.prototype, "toString"),
+      String(view.Function),
+      view.Function.length,
+      view.eval(
+        "(() => { try { Function('a b'); return 'none'; } catch (error) { return error.constructor === SyntaxError; } })()",
+      ),
+      view.eval(
+        "Object.getPrototypeOf(Object.getPrototypeOf(function* () {}).constructor) === Function",
+      ),
+      view.eval(
+        "Function('return 1')() + Function.prototype.constructor.length",
+      ),
+    ];
+    frame.remove();
+    return result;
+  });
+});
+
+it("gives each frame window its own Window, named properties, and child frames", async () => {
+  await compare(async () => {
+    const frame = document.createElement("iframe");
+    frame.name = "outer";
+    frame.srcdoc =
+      "<!doctype html><div id=box></div><iframe name=inner srcdoc='<!doctype html><p id=deep>'></iframe>";
+    await new Promise((resolve) => {
+      frame.addEventListener("load", resolve, { once: true });
+      document.body.append(frame);
+    });
+    const view = frame.contentWindow as (Window & typeof globalThis) | null;
+    const box = frame.contentDocument?.getElementById("box");
+    if (view == null || box == null) return "missing";
+    const inner = view.eval(
+      "new Promise((resolve) => document.querySelector('iframe').contentDocument.readyState === 'complete' ? resolve() : document.querySelector('iframe').addEventListener('load', resolve))",
+    ) as Promise<void>;
+    await inner;
+    const result: Array<unknown> = [
+      view.eval(
+        "[Object.prototype.toString.call(window), String(window), Object.getPrototypeOf(window) === Window.prototype, window instanceof Window, window instanceof parent.Window, Window === parent.Window, Object.prototype.toString.call(Object.getPrototypeOf(Window.prototype)), Object.getPrototypeOf(Object.getPrototypeOf(Window.prototype)) === EventTarget.prototype, Object.getPrototypeOf(Window) === EventTarget, Window.TEMPORARY, box === document.getElementById('box'), Object.hasOwn(window, 'box'), typeof parent.box, frames.length, length, inner === frames[0], inner === window[0], inner.deep === inner.document.getElementById('deep'), inner.parent === window, inner.top === top, typeof addEventListener]",
+      ),
+      Reflect.get(view, "box") === box,
+      view.length,
+      Object.keys(view).includes("0"),
+      Reflect.get(globalThis, "outer") === view,
+      typeof Reflect.get(globalThis, "inner"),
+    ];
+    frame.remove();
+    return JSON.stringify(result);
   });
 });

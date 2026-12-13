@@ -332,6 +332,7 @@ final class NodeView: UIView {
   private(set) static var filtered = 0
   private static var dirty: Array<NodeView> = []
   private static var isScheduled = false
+  private static var backdropPass: CFRunLoopObserver?
   private static let menuArrowBox: CGFloat = 15
   static let backdrops = NSHashTable<NodeView>.weakObjects()
   static let textClips = NSHashTable<NodeView>.weakObjects()
@@ -1105,8 +1106,23 @@ final class NodeView: UIView {
       for view in views { view.snapshot() }
     }
     for view in textClips.allObjects { view.refreshClipText() }
-    for view in backdrops.allObjects { view.refreshBackdrop() }
+    scheduleBackdrops()
     watchAnimations()
+  }
+
+  private static func scheduleBackdrops() {
+    guard backdrops.count > 0, backdropPass == nil else { return }
+    let pass = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue, false, 1_999_000) { _, _ in
+      MainActor.assumeIsolated {
+        backdropPass = nil
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for view in backdrops.allObjects { view.refreshBackdrop() }
+        CATransaction.commit()
+      }
+    }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), pass, .commonModes)
+    backdropPass = pass
   }
 
   private var depth: Int {

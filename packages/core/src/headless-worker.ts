@@ -4,7 +4,11 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { workerData } from "node:worker_threads";
+import {
+  moveMessagePortToContext,
+  receiveMessageOnPort,
+  workerData,
+} from "node:worker_threads";
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
@@ -13,7 +17,7 @@ import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
 import { webNatives } from "./headless-web-natives.ts";
-import { blobSource, HeadlessWorkers } from "./headless-workers.ts";
+import { blobSource, HeadlessWorkers, shareId } from "./headless-workers.ts";
 import { transformHandler } from "./web/handler-transform.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { analyzeScript } from "./web/script-parser.ts";
@@ -24,11 +28,12 @@ const FETCH = `fetch(process.argv[1]).then(async (response) => {
   process.stdout.write(Buffer.from(await response.arrayBuffer()));
 }, () => process.exit(3));`;
 
-const { runtime, options, source, relay } = workerData as {
+const { runtime, options, source, relay, shares } = workerData as {
   runtime: number;
   options: string;
   source: string;
   relay: MessagePort;
+  shares: MessagePort;
 };
 const settings = JSON.parse(options) as { runtime: string };
 const keepAlive = setInterval(() => {}, 1 << 30);
@@ -95,6 +100,7 @@ const context = vm.createContext({
   __nativium: host,
   ...hermesGlobals(report, () => state.isClosed),
 });
+const sharesInContext = moveMessagePortToContext(shares, context);
 
 Object.assign(host, workers.host(), {
   randomBytes: randomBuffer,
@@ -108,6 +114,20 @@ Object.assign(host, workers.host(), {
     return true;
   },
   read: text,
+  shareBuffer: (buffer: object): number => {
+    const id = shareId(runtime);
+    sharesInContext.postMessage({ id, buffer });
+    return id;
+  },
+  sharedBuffer: (id: number): object | null => {
+    const signal = new Int32Array(new SharedArrayBuffer(4));
+    sharesInContext.postMessage({ claim: id, signal });
+    Atomics.wait(signal, 0, 0);
+    const reply = receiveMessageOnPort(sharesInContext)?.message as
+      | { buffer: object | null }
+      | undefined;
+    return reply?.buffer ?? null;
+  },
   evaluate: (source: string, url: string): unknown =>
     vm.runInContext(source, context, { filename: url }),
   close: () => {

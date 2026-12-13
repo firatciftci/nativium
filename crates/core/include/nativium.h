@@ -634,6 +634,8 @@ uint32_t sn_ports_attach(SnWake wake, void *context, uint32_t parent);
 
 bool sn_char_upright(uint32_t ch);
 
+void sn_ports_wake(uint32_t runtime);
+
 void sn_ports_detach(uint32_t runtime);
 
 void sn_ports_channel(uint32_t runtime, uint32_t *out);

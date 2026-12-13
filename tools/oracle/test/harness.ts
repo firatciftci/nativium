@@ -197,11 +197,15 @@ export async function startOracle({
     },
   });
   await server.listen();
-  const browser = await (scale === 1 && !hasOwnBrowser
-    ? chromium.connect(inject("chromium"))
-    : chromium.launch({
-        args: [...PHONE_ARGS, `--force-device-scale-factor=${scale}`],
-      }));
+  const launched =
+    scale === 1 && !hasOwnBrowser
+      ? null
+      : await chromium.launchServer({
+          args: [...PHONE_ARGS, `--force-device-scale-factor=${scale}`],
+        });
+  const browser = await chromium.connect(
+    launched?.wsEndpoint() ?? inject("chromium"),
+  );
   const page = await browser.newPage(phone(scale === 1 ? emulatedScale : 0));
   await page.addInitScript(() => {
     Object.defineProperty(globalThis, "fetch", {
@@ -225,7 +229,7 @@ export async function startOracle({
     },
     open,
     close: async () => {
-      await browser.close();
+      await (launched == null ? browser.close() : launched.kill());
       await server.close();
     },
   };

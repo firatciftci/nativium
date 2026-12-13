@@ -476,6 +476,7 @@ pub struct Core {
 struct HitPlan {
     tree: stack::PaintTree,
     placements: Vec<paint::Projective>,
+    reach: Vec<Option<[f32; 4]>>,
 }
 
 impl Core {
@@ -3904,11 +3905,11 @@ impl Core {
             style::Display::Grid | style::Display::InlineGrid
         ) && let Some(taffy::DetailedLayoutInfo::Grid(info)) = self.layout.detailed(id)
         {
-            return Some(grid::used_tracks(if columns {
-                &info.columns
+            return Some(if columns {
+                grid::used_tracks(&info.columns, &[])
             } else {
-                &info.rows
-            }));
+                grid::used_tracks(&info.rows, self.layout.grown(id))
+            });
         }
         let used = match (side("margin-"), side("padding-")) {
             (Some(i), _) if style.margin[i].is_none_or(|len| len.pct != 0.0) => Some((i, true)),
@@ -3933,12 +3934,7 @@ impl Core {
         } && !matches!(
             style.display,
             style::Display::None | style::Display::Contents
-        ) && (style.display != style::Display::Inline
-            || self.control(id).is_some()
-            || matches!(
-                self.tag(id),
-                Some("img" | "button" | "select" | "svg" | "iframe")
-            ))
+        ) && (style.display != style::Display::Inline || self.is_atomic_inline(id))
             && let Some(node) = self.render_node(id)
             && let Some(frame) = self.unfragmented(id)
         {
@@ -3970,12 +3966,7 @@ impl Core {
             "transform" | "transform-origin" | "perspective-origin"
         ) && let Some(frame) = self.unfragmented(id)
         {
-            let atomic = style.display != style::Display::Inline
-                || self.control(id).is_some()
-                || matches!(
-                    self.tag(id),
-                    Some("img" | "button" | "select" | "svg" | "iframe")
-                );
+            let atomic = style.display != style::Display::Inline || self.is_atomic_inline(id);
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),
@@ -4035,6 +4026,14 @@ impl Core {
         style.css_value(name)
     }
 
+    fn is_atomic_inline(&self, id: NodeId) -> bool {
+        self.control(id).is_some()
+            || matches!(
+                self.tag(id),
+                Some("img" | "button" | "select" | "svg" | "iframe" | "canvas" | "video")
+            )
+    }
+
     fn svg_layout_size(&self, id: NodeId) -> Option<[f32; 2]> {
         if self.tag(id) != Some("text") {
             return None;
@@ -4079,6 +4078,17 @@ impl Core {
             origin[1] += node.frame.y;
         }
         Some(origin)
+    }
+
+    fn flow_padding_box(&self, id: NodeId) -> Option<[f32; 4]> {
+        let style = self.style(id)?;
+        let [x, y, width, height] = self.layout.flow_frame(id)?;
+        Some([
+            x + style.border(3),
+            y + style.border(0),
+            width - style.border(1) - style.border(3),
+            height - style.border(0) - style.border(2),
+        ])
     }
 
     fn padding_box(&self, id: NodeId) -> Option<[f32; 4]> {
@@ -4194,13 +4204,27 @@ impl Core {
                                 || !fixed && style.position != Position::Static
                         })
                     })
-                    .and_then(|ancestor| self.padding_box(ancestor))
+                    .and_then(|ancestor| {
+                        self.flow_padding_box(ancestor)
+                            .or_else(|| self.padding_box(ancestor))
+                    })
                     .unwrap_or(viewport);
                 if let Some(len) = style.inset[side] {
                     return Some(len.resolve(block[2 + axis]));
                 }
-                let [x, y] = self.layout_origin(id)?;
-                let (frame, margin) = (node.frame, node.margin);
+                let margin = node.margin;
+                let ([x, y], frame) = match self.layout.flow_frame(id) {
+                    Some([x, y, width, height]) => (
+                        [x, y],
+                        Frame {
+                            x,
+                            y,
+                            width,
+                            height,
+                        },
+                    ),
+                    None => (self.layout_origin(id)?, node.frame),
+                };
                 Some(match side {
                     0 => y - margin[0] - block[1],
                     1 => block[0] + block[2] - (x + frame.width + margin[1]),
@@ -5292,11 +5316,11 @@ impl Core {
                 plan
             }
         };
-        let HitPlan { tree, placements } = &*plan;
-        tree.roots
+        plan.tree
+            .roots
             .iter()
             .rev()
-            .find_map(|&root| self.hit_node(tree, root, x, y, placements, sink))
+            .find_map(|&root| self.hit_node(&plan, root, x, y, sink))
     }
 
     fn hit_plan(&self, root: NodeId) -> Option<HitPlan> {
@@ -5322,19 +5346,83 @@ impl Core {
                 None => step,
             };
         }
-        Some(HitPlan { tree, placements })
+        let mut reach: Vec<Option<[f32; 4]>> = vec![None; range.len()];
+        for index in range.clone().rev() {
+            let node = &self.render[index];
+            let placement = &placements[index - range.start];
+            if !paint::is_affine(placement)
+                || tree.plane(index).is_some()
+                || self.members.contains_key(&node.id)
+                || self.drawings.contains_key(&node.id)
+            {
+                continue;
+            }
+            let affine = paint::affine_part(placement);
+            let mut area = [
+                f32::INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+            ];
+            let boxes = self
+                .layout
+                .line_boxes(node.id)
+                .iter()
+                .map(|&[x, y, w, h]| [x, y, x + w, y + h]);
+            for [left, top, right, bottom] in
+                std::iter::once([0.0, 0.0, node.frame.width, node.frame.height]).chain(boxes)
+            {
+                for (cx, cy) in [(left, top), (right, top), (left, bottom), (right, bottom)] {
+                    let (px, py) = paint::apply(&affine, cx, cy);
+                    area = [
+                        area[0].min(px),
+                        area[1].min(py),
+                        area[2].max(px),
+                        area[3].max(py),
+                    ];
+                }
+            }
+            let mut is_bounded = true;
+            for &child in tree.children(index) {
+                let Some(inner) = reach[child - range.start] else {
+                    is_bounded = false;
+                    break;
+                };
+                area = [
+                    area[0].min(inner[0]),
+                    area[1].min(inner[1]),
+                    area[2].max(inner[2]),
+                    area[3].max(inner[3]),
+                ];
+            }
+            reach[index - range.start] = is_bounded.then_some(area);
+        }
+        Some(HitPlan {
+            tree,
+            placements,
+            reach,
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn hit_node(
         &self,
-        tree: &stack::PaintTree,
+        plan: &HitPlan,
         index: usize,
         x: f32,
         y: f32,
-        placements: &[paint::Projective],
         sink: &mut Option<Vec<NodeId>>,
     ) -> Option<NodeId> {
+        let HitPlan {
+            tree,
+            placements,
+            reach,
+        } = plan;
+        let side = device::scale().recip();
+        if reach[index - tree.start].is_some_and(|[left, top, right, bottom]| {
+            x + side < left - 1.0 || x > right + 1.0 || y + side < top - 1.0 || y > bottom + 1.0
+        }) {
+            return None;
+        }
         let node = &self.render[index];
         if tree.is_hidden(index)
             || node.id == node.node
@@ -5468,13 +5556,13 @@ impl Core {
                             .collect();
                         order.sort_by(|left, right| right.0.total_cmp(&left.0));
                         for (_, child) in order {
-                            self.hit_node(tree, child, x, y, placements, sink);
+                            self.hit_node(plan, child, x, y, sink);
                         }
                         continue;
                     }
                     let mut best: Option<(f64, NodeId)> = None;
                     for &child in run.iter().rev() {
-                        let Some(hit) = self.hit_node(tree, child, x, y, placements, sink) else {
+                        let Some(hit) = self.hit_node(plan, child, x, y, sink) else {
                             continue;
                         };
                         let depth = depth(child);
@@ -5490,7 +5578,7 @@ impl Core {
                 if let Some(hit) = run
                     .iter()
                     .rev()
-                    .find_map(|&child| self.hit_node(tree, child, x, y, placements, sink))
+                    .find_map(|&child| self.hit_node(plan, child, x, y, sink))
                 {
                     return Some(hit);
                 }
@@ -5527,7 +5615,7 @@ impl Core {
             && style.is_some_and(|style| {
                 style.visible
                     && style.pointer_events != 1
-                    && !(node.id == node.style_of
+                    && !(node.node == node.style_of
                         && matches!(
                             style.display,
                             Display::TableRowGroup
@@ -6081,7 +6169,7 @@ impl Core {
         (start..start + fragments.len())
             .filter(|&index| self.render[index].paint.class() == class)
             .filter_map(|index| self.client(id, index))
-            .reduce(Frame::union)
+            .reduce(Frame::bounding)
     }
 
     fn client(&self, id: NodeId, index: usize) -> Option<Frame> {

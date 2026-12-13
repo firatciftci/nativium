@@ -2,7 +2,7 @@ import type { Plugin, UserConfig } from "vite";
 import { nativium } from "@nativium/vite";
 import { sveltekit } from "@sveltejs/kit/vite";
 import { fileURLToPath } from "node:url";
-import { createBuilder } from "vite";
+import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import { templateOf } from "#template";
 
@@ -123,4 +123,29 @@ it("reads the document attributes and the mount target from the app template", (
       '<html><body nonce="%sveltekit.nonce%">%sveltekit.body%</body></html>',
     ),
   ).toEqual({ html: {}, body: {}, target: null });
+});
+
+it("scans the routes for the native environment's dependencies, as SvelteKit does for the web client", async () => {
+  const cwd = process.cwd();
+  const root = fileURLToPath(new URL("../../../apps/kit", import.meta.url));
+  process.chdir(root);
+  try {
+    const server = await createServer({
+      root,
+      configFile: false,
+      logLevel: "silent",
+      server: { port: 0, ws: false },
+      plugins: [...(await sveltekit()), ...(await nativium())],
+    });
+    const { entries } = server.environments.native?.config.optimizeDeps ?? {};
+    await server.close();
+    expect(entries).toEqual(
+      expect.arrayContaining([
+        "src/routes/**/+*.{svelte,js,ts}",
+        "!src/routes/**/+*server.*",
+      ]),
+    );
+  } finally {
+    process.chdir(cwd);
+  }
 });

@@ -1,0 +1,1371 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 03:02:40 -0500
+Subject: [PATCH] Add Float16Array, Math.f16round, and DataView float16 methods
+
+Backports static_h 96ce6b7e (float16 conversions), 02a7f054 (Math.f16round), and 5da1ba6d (Float16Array and DataView getFloat16 and setFloat16), and unskips test262's Float16Array feature.
+---
+ benchmarks/micros/float16.js            | 120 ++++++++++++++++
+ include/hermes/Support/Conversions.h    |  10 ++
+ include/hermes/VM/JSTypedArray.h        |  30 +++-
+ include/hermes/VM/NativeFunctions.def   |   1 +
+ include/hermes/VM/PredefinedStrings.def |   1 +
+ include/hermes/VM/TypedArrays.def       |   3 +
+ lib/Support/Conversions.cpp             | 124 +++++++++++++++++
+ lib/VM/JSLib/DataView.cpp               |  12 +-
+ lib/VM/JSLib/Math.cpp                   |  37 +++++
+ lib/VM/JSLib/TypedArray.cpp             |  53 ++++---
+ lib/VM/JSTypedArray.cpp                 |  20 +++
+ test/Sema/flow/array-literal-infer.js   |  85 ++++++------
+ test/Sema/flow/xmod-builtins.js         |  89 ++++++------
+ test/hermes/float16array.js             | 110 +++++++++++++++
+ test/hermes/math-f16round.js            |  96 +++++++++++++
+ unittests/Support/ConversionsTest.cpp   | 177 ++++++++++++++++++++++++
+ utils/testsuite/skiplist.json           |   2 -
+ 17 files changed, 854 insertions(+), 116 deletions(-)
+ create mode 100644 benchmarks/micros/float16.js
+ create mode 100644 test/hermes/float16array.js
+ create mode 100644 test/hermes/math-f16round.js
+
+diff --git a/benchmarks/micros/float16.js b/benchmarks/micros/float16.js
+new file mode 100644
+index 00000000..a9db98bd
+--- /dev/null
++++ b/benchmarks/micros/float16.js
+@@ -0,0 +1,120 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// Benchmark for float16 conversion performance.
++// Run with old (hand-rolled) vs new (half.hpp) builds to compare.
++
++(function() {
++  var log = typeof print === "undefined" ? console.log : print;
++
++  // --- Part 1: Math.f16round ---
++
++  var ITERATIONS = 5000000;
++  var f16round = Math.f16round;
++
++  log("=== Part 1: Math.f16round ===");
++  log("Iterations: " + ITERATIONS + " x 31 values");
++
++  var start = Date.now();
++  for (var i = 0; i < ITERATIONS; i++) {
++    f16round(0);
++    f16round(-0);
++    f16round(NaN);
++    f16round(Infinity);
++    f16round(-Infinity);
++    f16round(1);
++    f16round(-1);
++    f16round(2);
++    f16round(-2);
++    f16round(10);
++    f16round(-10);
++    f16round(100);
++    f16round(-100);
++    f16round(65504);
++    f16round(-65504);
++    f16round(6.103515625e-5);
++    f16round(5.960464477539063e-8);
++    f16round(0.1);
++    f16round(0.2);
++    f16round(0.3);
++    f16round(1.1);
++    f16round(3.14);
++    f16round(2.718);
++    f16round(65520);
++    f16round(-65520);
++    f16round(1e6);
++    f16round(-1e6);
++    f16round(1e-9);
++    f16round(-1e-9);
++    f16round(2049);
++    f16round(2051);
++  }
++  var elapsed = Date.now() - start;
++  log("f16round:          " + elapsed + " ms");
++
++  // --- Part 2: Float16Array ---
++
++  var ARRAY_SIZE = 10000;
++  var ARRAY_ITERATIONS = 2000;
++
++  log("");
++  log("=== Part 2: Float16Array ===");
++  log("Array size: " + ARRAY_SIZE + ", iterations: " + ARRAY_ITERATIONS);
++
++  // 2a: Write doubles into Float16Array (double -> float16 conversion)
++  var f16arr = new Float16Array(ARRAY_SIZE);
++  var srcDoubles = new Float64Array(ARRAY_SIZE);
++  for (var i = 0; i < ARRAY_SIZE; i++) {
++    srcDoubles[i] = (Math.random() - 0.5) * 131008;
++  }
++
++  start = Date.now();
++  for (var i = 0; i < ARRAY_ITERATIONS; i++) {
++    for (var j = 0; j < ARRAY_SIZE; j++) {
++      f16arr[j] = srcDoubles[j];
++    }
++  }
++  elapsed = Date.now() - start;
++  log("Write (f64->f16): " + elapsed + " ms");
++
++  // 2b: Read Float16Array into doubles (float16 -> double conversion)
++  var sink = 0;
++  start = Date.now();
++  for (var i = 0; i < ARRAY_ITERATIONS; i++) {
++    for (var j = 0; j < ARRAY_SIZE; j++) {
++      sink += f16arr[j];
++    }
++  }
++  elapsed = Date.now() - start;
++  log("Read  (f16->f64): " + elapsed + " ms");
++  if (sink === 0.12345) log(sink);
++
++  // 2c: Float16Array.set from Float64Array (bulk double -> float16)
++  var f16dst = new Float16Array(ARRAY_SIZE);
++  start = Date.now();
++  for (var i = 0; i < ARRAY_ITERATIONS; i++) {
++    f16dst.set(srcDoubles);
++  }
++  elapsed = Date.now() - start;
++  log("set(Float64Array): " + elapsed + " ms");
++
++  // 2d: Float16Array.sort
++  var SORT_ITERATIONS = 500;
++  var f16sort = new Float16Array(ARRAY_SIZE);
++  var f16source = new Float16Array(ARRAY_SIZE);
++  for (var i = 0; i < ARRAY_SIZE; i++) {
++    f16source[i] = (Math.random() - 0.5) * 131008;
++  }
++
++  start = Date.now();
++  for (var i = 0; i < SORT_ITERATIONS; i++) {
++    f16sort.set(f16source);
++    f16sort.sort();
++  }
++  elapsed = Date.now() - start;
++  log("sort:              " + elapsed + " ms");
++})();
+diff --git a/include/hermes/Support/Conversions.h b/include/hermes/Support/Conversions.h
+index b3472375..f5dc16d3 100644
+--- a/include/hermes/Support/Conversions.h
++++ b/include/hermes/Support/Conversions.h
+@@ -137,6 +137,16 @@ inline OptValue<uint32_t> doubleToArrayIndex(double d) {
+   return llvh::None;
+ }
+ 
++/// Convert a IEEE 754 half-precision float16 (stored as uint16_t) to double.
++/// NaN inputs always produce a quiet NaN output (the quiet bit is preserved
++/// or set).
++double float16ToDouble(uint16_t bits);
++
++/// Convert a double to IEEE 754 half-precision float16 (stored as uint16_t).
++/// Uses round-to-nearest-even as required by the ECMAScript spec.
++/// NaN inputs always produce a quiet NaN.
++uint16_t doubleToFloat16(double d);
++
+ /// Size of buffer that must be passed to numberToString.
+ const size_t NUMBER_TO_STRING_BUF_SIZE = 32;
+ 
+diff --git a/include/hermes/VM/JSTypedArray.h b/include/hermes/VM/JSTypedArray.h
+index f15ff823..e8a48bdc 100644
+--- a/include/hermes/VM/JSTypedArray.h
++++ b/include/hermes/VM/JSTypedArray.h
+@@ -8,6 +8,7 @@
+ #ifndef HERMES_VM_JSTYPEDARRAY_H
+ #define HERMES_VM_JSTYPEDARRAY_H
+ 
++#include "hermes/Support/Conversions.h"
+ #include "hermes/VM/GCPointer.h"
+ #include "hermes/VM/JSArrayBuffer.h"
+ 
+@@ -260,6 +261,9 @@ inline HermesValue JSTypedArrayBase::polyReadMayAlloc(
+     case CellKind::Uint32ArrayKind:
+       return HermesValue::encodeTrustedNumberValue(
+           reinterpret_cast<uint32_t *>(dataPtr)[index]);
++    case CellKind::Float16ArrayKind:
++      return HermesValue::encodeUntrustedNumberValue(
++          float16ToDouble(reinterpret_cast<uint16_t *>(dataPtr)[index]));
+     case CellKind::Float32ArrayKind:
+       return HermesValue::encodeUntrustedNumberValue(
+           reinterpret_cast<float *>(dataPtr)[index]);
+@@ -325,7 +329,8 @@ inline HermesValue JSTypedArrayBase::polyReadNoAlloc(
+           CellKind::Uint16ArrayKind < CellKind::Int16ArrayKind &&
+           CellKind::Int16ArrayKind < CellKind::Uint32ArrayKind &&
+           CellKind::Uint32ArrayKind < CellKind::Int32ArrayKind &&
+-          CellKind::Int32ArrayKind < CellKind::Float32ArrayKind &&
++          CellKind::Int32ArrayKind < CellKind::Float16ArrayKind &&
++          CellKind::Float16ArrayKind < CellKind::Float32ArrayKind &&
+           CellKind::Float32ArrayKind < CellKind::Float64ArrayKind,
+       "CellKind ordering is not correct");
+   // Assert that signed and unsigned versions of the same size have different
+@@ -374,8 +379,11 @@ inline HermesValue JSTypedArrayBase::polyReadNoAlloc(
+             ((unsigned)kind & 1) == uBitValue ? (double)u : (double)s);
+       }
+     } else {
+-      // Float32 or Float64
+-      if (kind == CellKind::Float32ArrayKind) {
++      // Float16, Float32, or Float64
++      if (kind == CellKind::Float16ArrayKind) {
++        return HermesValue::encodeUntrustedNumberValue(
++            float16ToDouble(reinterpret_cast<uint16_t *>(dataPtr)[index]));
++      } else if (kind == CellKind::Float32ArrayKind) {
+         return HermesValue::encodeUntrustedNumberValue(
+             reinterpret_cast<float *>(dataPtr)[index]);
+       } else {
+@@ -483,6 +491,12 @@ JSTypedArray<uint8_t, CellKind::Uint8ClampedArrayKind>::toDestType(
+   return toUInt8Clamp(numeric.getNumber());
+ }
+ 
++template <>
++inline uint16_t JSTypedArray<uint16_t, CellKind::Float16ArrayKind>::toDestType(
++    const HermesValue &numeric) {
++  return doubleToFloat16(numeric.getNumber());
++}
++
+ template <>
+ inline float JSTypedArray<float, CellKind::Float32ArrayKind>::toDestType(
+     const HermesValue &numeric) {
+@@ -506,6 +520,16 @@ uint64_t JSTypedArray<uint64_t, CellKind::BigUint64ArrayKind>::toDestType(
+     const HermesValue &numeric);
+ 
+ /// @}
++
++/// Specialization declaration for Float16Array's _getOwnIndexedImpl. Must be
++/// declared because it has an explicit instantiation.
++template <>
++HermesValue
++JSTypedArray<uint16_t, CellKind::Float16ArrayKind>::_getOwnIndexedImpl(
++    PseudoHandle<JSObject> self,
++    Runtime &runtime,
++    uint32_t index);
++
+ #define TYPED_ARRAY(name, type) \
+   using name##Array = JSTypedArray<type, CellKind::name##ArrayKind>;
+ #include "hermes/VM/TypedArrays.def"
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index 690df765..13d88cb6 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -206,6 +206,7 @@ NATIVE_FUNCTION(mapPrototypeSet)
+ NATIVE_FUNCTION(mapPrototypeSizeGetter)
+ NATIVE_FUNCTION(mapPrototypeValues)
+ NATIVE_FUNCTION(mathClz32)
++NATIVE_FUNCTION(mathF16round)
+ NATIVE_FUNCTION(mathFround)
+ NATIVE_FUNCTION(mathHypot)
+ NATIVE_FUNCTION(mathImul)
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index a3db6b0c..0bf3a5ce 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -394,6 +394,7 @@ STR(log1p, "log1p")
+ STR(log2, "log2")
+ STR(trunc, "trunc")
+ STR(fround, "fround")
++STR(f16round, "f16round")
+ STR(max, "max")
+ STR(min, "min")
+ STR(imul, "imul")
+diff --git a/include/hermes/VM/TypedArrays.def b/include/hermes/VM/TypedArrays.def
+index 75d5bede..659cf406 100644
+--- a/include/hermes/VM/TypedArrays.def
++++ b/include/hermes/VM/TypedArrays.def
+@@ -6,6 +6,8 @@
+  */
+ 
+ // The TypedArray objects, see ES6 22.2 (Table 49)
++//
++// Define TYPED_ARRAY_NO_CLAMP to exclude Uint8Clamped from the expansion.
+ 
+ #ifndef TYPED_ARRAY
+ #error "TYPED_ARRAY must exist before including this file"
+@@ -27,6 +29,7 @@ TYPED_ARRAY(Uint16, uint16_t)
+ TYPED_ARRAY(Int16, int16_t)
+ TYPED_ARRAY(Uint32, uint32_t)
+ TYPED_ARRAY(Int32, int32_t)
++TYPED_ARRAY(Float16, uint16_t)
+ TYPED_ARRAY(Float32, float)
+ TYPED_ARRAY(Float64, double)
+ TYPED_ARRAY(BigUint64, uint64_t)
+diff --git a/lib/Support/Conversions.cpp b/lib/Support/Conversions.cpp
+index 1ca530bb..29fe18f6 100644
+--- a/lib/Support/Conversions.cpp
++++ b/lib/Support/Conversions.cpp
+@@ -11,9 +11,133 @@
+ #include "llvh/ADT/ArrayRef.h"
+ 
+ #include <cmath>
++#include <cstring>
+ 
+ namespace hermes {
+ 
++double float16ToDouble(uint16_t bits) {
++  uint32_t sign = (bits >> 15) & 1;
++  uint32_t exp = (bits >> 10) & 0x1F;
++  uint32_t mant = bits & 0x3FF;
++
++  uint64_t dbits;
++
++  if (exp == 0) {
++    if (mant == 0) {
++      // ±zero.
++      dbits = (uint64_t)sign << 63;
++    } else {
++      // Subnormal: shift mantissa left until bit 10 is set to normalize.
++      int shift = 0;
++      while ((mant & 0x400) == 0) {
++        mant <<= 1;
++        shift++;
++      }
++      mant &= 0x3FF; // Remove the implicit leading 1.
++      // Unbiased exponent is (-14 - shift), biased for double: 1009 - shift.
++      uint64_t dexp = (uint64_t)(1009 - shift);
++      dbits = ((uint64_t)sign << 63) | (dexp << 52) | ((uint64_t)mant << 42);
++    }
++  } else if (exp == 31) {
++    // Infinity or NaN. Preserve sign and mantissa bits.
++    dbits = ((uint64_t)sign << 63) | ((uint64_t)0x7FF << 52) |
++        ((uint64_t)mant << 42);
++  } else {
++    // Normal: rebias exponent from float16 (bias 15) to double (bias 1023).
++    uint64_t dexp = (uint64_t)(exp + 1008);
++    dbits = ((uint64_t)sign << 63) | (dexp << 52) | ((uint64_t)mant << 42);
++  }
++
++  double result;
++  memcpy(&result, &dbits, sizeof(result));
++  return result;
++}
++
++uint16_t doubleToFloat16(double d) {
++  uint64_t dbits;
++  memcpy(&dbits, &d, sizeof(dbits));
++
++  uint32_t sign = (uint32_t)((dbits >> 63) & 1);
++  int32_t exp = (int32_t)((dbits >> 52) & 0x7FF);
++  uint64_t mant = dbits & 0x000FFFFFFFFFFFFF;
++
++  // Infinity or NaN.
++  if (exp == 0x7FF) {
++    if (mant == 0)
++      return (uint16_t)((sign << 15) | 0x7C00);
++    // Return a quiet NaN (set bit 9).
++    return (uint16_t)((sign << 15) | 0x7E00);
++  }
++
++  // Zero or double subnormal (magnitude < 2^-1022, far below float16 range).
++  if (exp == 0)
++    return (uint16_t)(sign << 15);
++
++  // Add the implicit leading 1 bit.
++  mant |= (uint64_t)1 << 52;
++
++  int32_t unbiased = exp - 1023;
++
++  // Overflow to ±infinity.
++  if (unbiased > 15)
++    return (uint16_t)((sign << 15) | 0x7C00);
++
++  int32_t f16Exp;
++  int32_t shift; // Right-shift amount to extract 10-bit float16 mantissa.
++
++  if (unbiased >= -14) {
++    // Normal float16 range.
++    f16Exp = unbiased + 15;
++    shift = 42; // 52 - 10
++  } else if (unbiased >= -25) {
++    // Subnormal float16 range (or rounding boundary).
++    f16Exp = 0;
++    shift = -14 - unbiased + 42;
++  } else {
++    // Underflow to ±zero.
++    return (uint16_t)(sign << 15);
++  }
++
++  uint32_t f16Mant;
++
++  if (shift >= 53) {
++    // shift == 53 (unbiased == -25): the implicit 1 is the guard bit.
++    // Nearest representable values are 0 and the smallest subnormal (2^-24).
++    f16Mant = 0;
++    uint64_t remaining = mant & (((uint64_t)1 << 52) - 1);
++    // Round up only if there are fractional bits beyond the halfway point.
++    // At exact halfway (remaining == 0), round to even keeps 0.
++    if (remaining)
++      f16Mant = 1;
++  } else {
++    f16Mant = (uint32_t)(mant >> shift);
++    if (f16Exp > 0)
++      f16Mant &= 0x3FF; // Strip implicit 1 for normal representation.
++
++    // Round to nearest even: examine guard bit and remaining bits.
++    uint64_t guard = (mant >> (shift - 1)) & 1;
++    uint64_t remaining =
++        (shift >= 2) ? (mant & (((uint64_t)1 << (shift - 1)) - 1)) : 0;
++
++    if (guard && (remaining || (f16Mant & 1))) {
++      f16Mant++;
++      if (f16Exp > 0 && f16Mant > 0x3FF) {
++        // Mantissa overflow in normal range: carry into exponent.
++        f16Mant = 0;
++        f16Exp++;
++        if (f16Exp > 30)
++          return (uint16_t)((sign << 15) | 0x7C00);
++      } else if (f16Exp == 0 && f16Mant >= 0x400) {
++        // Subnormal promoted to normal by rounding.
++        f16Mant &= 0x3FF;
++        f16Exp = 1;
++      }
++    }
++  }
++
++  return (uint16_t)((sign << 15) | (f16Exp << 10) | f16Mant);
++}
++
+ /// Convert a double to a 32-bit integer according to ES5.1 section 9.5.
+ /// It can also be used for converting to an unsigned integer, which has the
+ /// same bit pattern.
+diff --git a/lib/VM/JSLib/DataView.cpp b/lib/VM/JSLib/DataView.cpp
+index 253bf2ee..af272866 100644
+--- a/lib/VM/JSLib/DataView.cpp
++++ b/lib/VM/JSLib/DataView.cpp
+@@ -78,7 +78,7 @@ CallResult<HermesValue> dataViewPrototypeGetEncoder(
+   return BigIntPrimitive::fromUnsigned(runtime, value);
+ }
+ 
+-template <typename T>
++template <typename T, CellKind C>
+ CallResult<HermesValue> dataViewPrototypeGet(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto self = args.dyncastThis<JSDataView>();
+@@ -101,8 +101,12 @@ CallResult<HermesValue> dataViewPrototypeGet(void *, Runtime &runtime) {
+         "DataView.prototype.get<Type>(): Cannot "
+         "read that many bytes");
+   }
+-  return dataViewPrototypeGetEncoder(
+-      runtime, self->get<T>(runtime, byteOffset, littleEndian));
++  T rawValue = self->get<T>(runtime, byteOffset, littleEndian);
++  if constexpr (C == CellKind::Float16ArrayKind) {
++    return HermesValue::encodeUntrustedNumberValue(float16ToDouble(rawValue));
++  } else {
++    return dataViewPrototypeGetEncoder(runtime, rawValue);
++  }
+ }
+ 
+ template <CellKind C>
+@@ -149,7 +153,7 @@ CallResult<HermesValue> dataViewPrototypeSet(void *, Runtime &runtime) {
+ 
+ #define TYPED_ARRAY(name, type)                                                \
+   CallResult<HermesValue> dataViewPrototypeGet##name(void *ctx, Runtime &rt) { \
+-    return dataViewPrototypeGet<type>(ctx, rt);                                \
++    return dataViewPrototypeGet<type, CellKind::name##ArrayKind>(ctx, rt);     \
+   }                                                                            \
+   CallResult<HermesValue> dataViewPrototypeSet##name(void *ctx, Runtime &rt) { \
+     return dataViewPrototypeSet<type, CellKind::name##ArrayKind>(ctx, rt);     \
+diff --git a/lib/VM/JSLib/Math.cpp b/lib/VM/JSLib/Math.cpp
+index c624b785..49eaf330 100644
+--- a/lib/VM/JSLib/Math.cpp
++++ b/lib/VM/JSLib/Math.cpp
+@@ -11,6 +11,7 @@
+ //===----------------------------------------------------------------------===//
+ #include "JSLibInternal.h"
+ 
++#include "hermes/Support/Conversions.h"
+ #include "hermes/VM/JSLib/JSLibStorage.h"
+ #include "hermes/VM/Operations.h"
+ #include "hermes/VM/SingleObject.h"
+@@ -245,6 +246,35 @@ CallResult<HermesValue> mathFround(void *, Runtime &runtime) {
+   return HermesValue::encodeTrustedNumberValue(truncDoubleToFloat(x));
+ }
+ 
++// ES2025 21.3.2.18 Math.f16round ( x )
++CallResult<HermesValue> mathF16round(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  // 1. Let n be ? ToNumber(x).
++  auto nRes = toNumber_RJS(runtime, args.getArgHandle(0));
++  if (LLVM_UNLIKELY(nRes == ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double n = nRes->getNumber();
++  // 2. If n is NaN, return NaN.
++  if (std::isnan(n)) {
++    return HermesValue::encodeNaNValue();
++  }
++  // 3. If n is one of +0, -0, +Infinity, or -Infinity, return n.
++  // Note, -0 compares equal to 0, so no need to have two checks there.
++  if (n == 0 || n == std::numeric_limits<double>::infinity() ||
++      n == -std::numeric_limits<double>::infinity()) {
++    return HermesValue::encodeTrustedNumberValue(n);
++  }
++  // 4. Let n16 be the result of converting n to IEEE 754-2019 binary16 format
++  // using roundTiesToEven mode.
++  uint16_t n16 = doubleToFloat16(n);
++  // 5. Let n64 be the result of converting n16 to IEEE 754-2019 binary64
++  // format.
++  double n64 = float16ToDouble(n16);
++  // 6. Return the ECMAScript Number value corresponding to n64.
++  return HermesValue::encodeTrustedNumberValue(n64);
++}
++
+ // ES2022 21.3.2.18
+ CallResult<HermesValue> mathHypot(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+@@ -465,6 +495,13 @@ HermesValue createMathObject(Runtime &runtime) {
+       nullptr,
+       mathFround,
+       1);
++  defineMethod(
++      runtime,
++      lv.math,
++      Predefined::getSymbolID(Predefined::f16round),
++      nullptr,
++      mathF16round,
++      1);
+   defineMethod(
+       runtime,
+       lv.math,
+diff --git a/lib/VM/JSLib/TypedArray.cpp b/lib/VM/JSLib/TypedArray.cpp
+index 551dcda1..5429ed7d 100644
+--- a/lib/VM/JSLib/TypedArray.cpp
++++ b/lib/VM/JSLib/TypedArray.cpp
+@@ -568,26 +568,33 @@ class TypedArraySortModel : public SortModel {
+ 
+ namespace {
+ 
+-/// ::qsort comparator for typed array elements.
+ template <typename T>
++int compareFloat(T va, T vb) {
++  // NaN sorts after everything.
++  bool aNaN = std::isnan(va);
++  bool bNaN = std::isnan(vb);
++  if (LLVM_UNLIKELY(aNaN)) {
++    if (LLVM_UNLIKELY(bNaN))
++      return 0;
++    return 1;
++  } else if (LLVM_UNLIKELY(bNaN)) {
++    return -1;
++  }
++  // -0 < +0.
++  if (LLVM_UNLIKELY(va == 0 && vb == 0))
++    return std::signbit(vb) - std::signbit(va);
++  return (va > vb) - (va < vb);
++}
++
++/// ::qsort comparator for typed array elements.
++template <typename T, CellKind C>
+ int qsortComparator(const void *a, const void *b) {
+-  if constexpr (std::is_floating_point_v<T>) {
+-    T va = *static_cast<const T *>(a);
+-    T vb = *static_cast<const T *>(b);
+-    // NaN sorts after everything.
+-    bool aNaN = std::isnan(va);
+-    bool bNaN = std::isnan(vb);
+-    if (LLVM_UNLIKELY(aNaN)) {
+-      if (LLVM_UNLIKELY(bNaN))
+-        return 0;
+-      return 1;
+-    } else if (LLVM_UNLIKELY(bNaN)) {
+-      return -1;
+-    }
+-    // -0 < +0.
+-    if (LLVM_UNLIKELY(va == 0 && vb == 0))
+-      return std::signbit(vb) - std::signbit(va);
+-    return (va > vb) - (va < vb);
++  if constexpr (C == CellKind::Float16ArrayKind) {
++    return compareFloat(
++        float16ToDouble(*static_cast<const uint16_t *>(a)),
++        float16ToDouble(*static_cast<const uint16_t *>(b)));
++  } else if constexpr (std::is_floating_point_v<T>) {
++    return compareFloat(*static_cast<const T *>(a), *static_cast<const T *>(b));
+   } else {
+     T va = *static_cast<const T *>(a);
+     T vb = *static_cast<const T *>(b);
+@@ -602,9 +609,13 @@ void typedArraySortDirect(
+     JSTypedArrayBase::size_type len) {
+   assert(data && "data must be non-null");
+   switch (kind) {
+-#define TYPED_ARRAY(name, type)                              \
+-  case CellKind::name##ArrayKind:                            \
+-    ::qsort(data, len, sizeof(type), qsortComparator<type>); \
++#define TYPED_ARRAY(name, type)                            \
++  case CellKind::name##ArrayKind:                          \
++    ::qsort(                                               \
++        data,                                              \
++        len,                                               \
++        sizeof(type),                                      \
++        qsortComparator<type, CellKind::name##ArrayKind>); \
+     break;
+ #include "hermes/VM/TypedArrays.def"
+     default:
+diff --git a/lib/VM/JSTypedArray.cpp b/lib/VM/JSTypedArray.cpp
+index 504eb7b2..78b1a054 100644
+--- a/lib/VM/JSTypedArray.cpp
++++ b/lib/VM/JSTypedArray.cpp
+@@ -493,6 +493,26 @@ struct _getOwnRetEncoder<uint64_t> {
+   }
+ };
+ 
++/// Specialization for Float16Array: read uint16_t bits and convert to double.
++template <>
++HermesValue
++JSTypedArray<uint16_t, CellKind::Float16ArrayKind>::_getOwnIndexedImpl(
++    PseudoHandle<JSObject> selfObj,
++    Runtime &runtime,
++    uint32_t index) {
++  NoAllocScope noAllocs{runtime};
++  auto *self = vmcast<JSTypedArray>(selfObj.get());
++
++  if (LLVM_UNLIKELY(!self->attached(runtime))) {
++    return HermesValue::encodeUndefinedValue();
++  }
++  if (LLVM_LIKELY(index < self->getLength())) {
++    uint16_t bits = self->monoAt(runtime, index);
++    return HermesValue::encodeUntrustedNumberValue(float16ToDouble(bits));
++  }
++  return HermesValue::encodeUndefinedValue();
++}
++
+ template <typename T, CellKind C>
+ HermesValue JSTypedArray<T, C>::_getOwnIndexedImpl(
+     PseudoHandle<JSObject> selfObj,
+diff --git a/test/Sema/flow/array-literal-infer.js b/test/Sema/flow/array-literal-infer.js
+index 5dadaa7d..38e3d75e 100644
+--- a/test/Sema/flow/array-literal-infer.js
++++ b/test/Sema/flow/array-literal-infer.js
+@@ -101,50 +101,51 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:        Decl %d.40 'Int16Array' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.41 'Uint32Array' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.42 'Int32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.43 'Float32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.44 'Float64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.45 'BigUint64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.46 'BigInt64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.47 'print' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.48 'eval' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.49 'parseInt' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.50 'parseFloat' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.51 'isNaN' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.52 'isFinite' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.53 'escape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.54 'unescape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.55 'decodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.56 'decodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.57 'encodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.58 'encodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.59 'gc' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.43 'Float16Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.44 'Float32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.45 'Float64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.46 'BigUint64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.47 'BigInt64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.48 'print' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.49 'eval' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.50 'parseInt' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.51 'parseFloat' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.52 'isNaN' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.53 'isFinite' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.54 'escape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.55 'unescape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.56 'decodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.57 'decodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.58 'encodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.59 'encodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.60 'gc' UndeclaredGlobalProperty
+ // CHECK-NEXT:    Func strict
+ // CHECK-NEXT:        Scope %s.2
+-// CHECK-NEXT:            Decl %d.60 'exports' Parameter : any
+-// CHECK-NEXT:            Decl %d.61 'arguments' Var Arguments
++// CHECK-NEXT:            Decl %d.61 'exports' Parameter : any
++// CHECK-NEXT:            Decl %d.62 'arguments' Var Arguments
+ // CHECK-NEXT:        Func strict
+ // CHECK-NEXT:            Scope %s.3
+-// CHECK-NEXT:                Decl %d.62 'unionArr' Var : %array.10
+-// CHECK-NEXT:                Decl %d.63 'annotatedArr' Var : %array.10
+-// CHECK-NEXT:                Decl %d.64 'Base' Class : %class_constructor.4
+-// CHECK-NEXT:                Decl %d.65 'Derived' Class : %class_constructor.8
+-// CHECK-NEXT:                Decl %d.66 'baseArr' Var : %array.11
+-// CHECK-NEXT:                Decl %d.67 'numArr' Var : %array.12
+-// CHECK-NEXT:                Decl %d.68 'strArr' Var : %array.14
+-// CHECK-NEXT:                Decl %d.69 'arguments' Var Arguments
++// CHECK-NEXT:                Decl %d.63 'unionArr' Var : %array.10
++// CHECK-NEXT:                Decl %d.64 'annotatedArr' Var : %array.10
++// CHECK-NEXT:                Decl %d.65 'Base' Class : %class_constructor.4
++// CHECK-NEXT:                Decl %d.66 'Derived' Class : %class_constructor.8
++// CHECK-NEXT:                Decl %d.67 'baseArr' Var : %array.11
++// CHECK-NEXT:                Decl %d.68 'numArr' Var : %array.12
++// CHECK-NEXT:                Decl %d.69 'strArr' Var : %array.14
++// CHECK-NEXT:                Decl %d.70 'arguments' Var Arguments
+ // CHECK-NEXT:                Scope %s.4
+ // CHECK-NEXT:                Scope %s.5
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.6
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.7
+-// CHECK-NEXT:                    Decl %d.70 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.71 'arguments' Var Arguments
+ 
+ // CHECK:Program Scope %s.1
+ // CHECK-NEXT:    ExpressionStatement
+ // CHECK-NEXT:        CallExpression : any
+ // CHECK-NEXT:            FunctionExpression : %untyped_function.1
+-// CHECK-NEXT:                Id 'exports' [D:E:%d.60 'exports']
++// CHECK-NEXT:                Id 'exports' [D:E:%d.61 'exports']
+ // CHECK-NEXT:                BlockStatement
+ // CHECK-NEXT:                    ExpressionStatement
+ // CHECK-NEXT:                        CallExpression : any
+@@ -156,23 +157,23 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                StringLiteral : string
+ // CHECK-NEXT:                                                Id 'undefined' [D:E:%d.25 'undefined'] : void
+-// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.62 'unionArr']
++// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.63 'unionArr']
+ // CHECK-NEXT:                                    VariableDeclaration
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.10
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                StringLiteral : string
+-// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.63 'annotatedArr']
++// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.64 'annotatedArr']
+ // CHECK-NEXT:                                    ExpressionStatement
+ // CHECK-NEXT:                                        AssignmentExpression : %array.10
+-// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.63 'annotatedArr'] : %array.10
+-// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.62 'unionArr'] : %array.10
++// CHECK-NEXT:                                            Id 'annotatedArr' [D:E:%d.64 'annotatedArr'] : %array.10
++// CHECK-NEXT:                                            Id 'unionArr' [D:E:%d.63 'unionArr'] : %array.10
+ // CHECK-NEXT:                                    ClassDeclaration Scope %s.4
+-// CHECK-NEXT:                                        Id 'Base' [D:E:%d.64 'Base']
++// CHECK-NEXT:                                        Id 'Base' [D:E:%d.65 'Base']
+ // CHECK-NEXT:                                        ClassBody
+ // CHECK-NEXT:                                    ClassDeclaration Scope %s.5
+-// CHECK-NEXT:                                        Id 'Derived' [D:E:%d.65 'Derived']
+-// CHECK-NEXT:                                        Id 'Base' [D:E:%d.64 'Base'] : %class_constructor.4
++// CHECK-NEXT:                                        Id 'Derived' [D:E:%d.66 'Derived']
++// CHECK-NEXT:                                        Id 'Base' [D:E:%d.65 'Base'] : %class_constructor.4
+ // CHECK-NEXT:                                        ClassBody
+ // CHECK-NEXT:                                            MethodDefinition : %function.6
+ // CHECK-NEXT:                                                Id 'constructor'
+@@ -185,17 +186,17 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.11
+ // CHECK-NEXT:                                                NewExpression : %class.2
+-// CHECK-NEXT:                                                    Id 'Base' [D:E:%d.64 'Base'] : %class_constructor.4
++// CHECK-NEXT:                                                    Id 'Base' [D:E:%d.65 'Base'] : %class_constructor.4
+ // CHECK-NEXT:                                                NewExpression : %class.5
+-// CHECK-NEXT:                                                    Id 'Derived' [D:E:%d.65 'Derived'] : %class_constructor.8
+-// CHECK-NEXT:                                            Id 'baseArr' [D:E:%d.66 'baseArr']
++// CHECK-NEXT:                                                    Id 'Derived' [D:E:%d.66 'Derived'] : %class_constructor.8
++// CHECK-NEXT:                                            Id 'baseArr' [D:E:%d.67 'baseArr']
+ // CHECK-NEXT:                                    VariableDeclaration
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.12
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                NumericLiteral : number
+ // CHECK-NEXT:                                                NumericLiteral : number
+-// CHECK-NEXT:                                            Id 'numArr' [D:E:%d.67 'numArr']
++// CHECK-NEXT:                                            Id 'numArr' [D:E:%d.68 'numArr']
+ // CHECK-NEXT:                                    VariableDeclaration
+ // CHECK-NEXT:                                        VariableDeclarator
+ // CHECK-NEXT:                                            ArrayExpression : %array.14
+@@ -203,6 +204,6 @@ var strArr: (number | string)[] = ["a", "b", "c", ...numArr];
+ // CHECK-NEXT:                                                StringLiteral : string
+ // CHECK-NEXT:                                                StringLiteral : string
+ // CHECK-NEXT:                                                SpreadElement
+-// CHECK-NEXT:                                                    Id 'numArr' [D:E:%d.67 'numArr'] : %array.12
+-// CHECK-NEXT:                                            Id 'strArr' [D:E:%d.68 'strArr']
++// CHECK-NEXT:                                                    Id 'numArr' [D:E:%d.68 'numArr'] : %array.12
++// CHECK-NEXT:                                            Id 'strArr' [D:E:%d.69 'strArr']
+ // CHECK-NEXT:            ObjectExpression : %object.15
+diff --git a/test/Sema/flow/xmod-builtins.js b/test/Sema/flow/xmod-builtins.js
+index 98bc63e1..ce6a1465 100644
+--- a/test/Sema/flow/xmod-builtins.js
++++ b/test/Sema/flow/xmod-builtins.js
+@@ -92,54 +92,55 @@
+ // CHECK-NEXT:        Decl %d.40 'Int16Array' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.41 'Uint32Array' UndeclaredGlobalProperty
+ // CHECK-NEXT:        Decl %d.42 'Int32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.43 'Float32Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.44 'Float64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.45 'BigUint64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.46 'BigInt64Array' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.47 'print' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.48 'eval' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.49 'parseInt' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.50 'parseFloat' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.51 'isNaN' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.52 'isFinite' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.53 'escape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.54 'unescape' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.55 'decodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.56 'decodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.57 'encodeURI' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.58 'encodeURIComponent' UndeclaredGlobalProperty
+-// CHECK-NEXT:        Decl %d.59 'gc' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.43 'Float16Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.44 'Float32Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.45 'Float64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.46 'BigUint64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.47 'BigInt64Array' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.48 'print' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.49 'eval' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.50 'parseInt' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.51 'parseFloat' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.52 'isNaN' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.53 'isFinite' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.54 'escape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.55 'unescape' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.56 'decodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.57 'decodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.58 'encodeURI' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.59 'encodeURIComponent' UndeclaredGlobalProperty
++// CHECK-NEXT:        Decl %d.60 'gc' UndeclaredGlobalProperty
+ // CHECK-NEXT:    Func strict
+ // CHECK-NEXT:        Scope %s.2
+-// CHECK-NEXT:            Decl %d.60 'exports' Parameter : any
+-// CHECK-NEXT:            Decl %d.61 'arguments' Var Arguments
++// CHECK-NEXT:            Decl %d.61 'exports' Parameter : any
++// CHECK-NEXT:            Decl %d.62 'arguments' Var Arguments
+ // CHECK-NEXT:        Func strict
+ // CHECK-NEXT:            Scope %s.3
+-// CHECK-NEXT:                Decl %d.62 'arguments' Var Arguments
++// CHECK-NEXT:                Decl %d.63 'arguments' Var Arguments
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.4
+-// CHECK-NEXT:                    Decl %d.63 'global' Parameter : any
+-// CHECK-NEXT:                    Decl %d.64 'require' Parameter : any
+-// CHECK-NEXT:                    Decl %d.65 's' Parameter : string
+-// CHECK-NEXT:                    Decl %d.66 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.64 'global' Parameter : any
++// CHECK-NEXT:                    Decl %d.65 'require' Parameter : any
++// CHECK-NEXT:                    Decl %d.66 's' Parameter : string
++// CHECK-NEXT:                    Decl %d.67 'arguments' Var Arguments
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.5
+-// CHECK-NEXT:                    Decl %d.67 'global' Parameter : any
+-// CHECK-NEXT:                    Decl %d.68 'require' Parameter : any
+-// CHECK-NEXT:                    Decl %d.69 'n' Var : number
+-// CHECK-NEXT:                    Decl %d.70 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.68 'global' Parameter : any
++// CHECK-NEXT:                    Decl %d.69 'require' Parameter : any
++// CHECK-NEXT:                    Decl %d.70 'n' Var : number
++// CHECK-NEXT:                    Decl %d.71 'arguments' Var Arguments
+ // CHECK-NEXT:            Func strict
+ // CHECK-NEXT:                Scope %s.6
+-// CHECK-NEXT:                    Decl %d.71 'global' Parameter : any
+-// CHECK-NEXT:                    Decl %d.72 'require' Parameter : any
+-// CHECK-NEXT:                    Decl %d.73 'n2' Var : number
+-// CHECK-NEXT:                    Decl %d.74 'arguments' Var Arguments
++// CHECK-NEXT:                    Decl %d.72 'global' Parameter : any
++// CHECK-NEXT:                    Decl %d.73 'require' Parameter : any
++// CHECK-NEXT:                    Decl %d.74 'n2' Var : number
++// CHECK-NEXT:                    Decl %d.75 'arguments' Var Arguments
+ 
+ // CHECK:Program Scope %s.1
+ // CHECK-NEXT:    ExpressionStatement
+ // CHECK-NEXT:        CallExpression : any
+ // CHECK-NEXT:            FunctionExpression : %untyped_function.1
+-// CHECK-NEXT:                Id 'exports' [D:E:%d.60 'exports']
++// CHECK-NEXT:                Id 'exports' [D:E:%d.61 'exports']
+ // CHECK-NEXT:                BlockStatement
+ // CHECK-NEXT:                    ExpressionStatement
+ // CHECK-NEXT:                        FunctionExpression : %untyped_function.1
+@@ -151,9 +152,9 @@
+ // CHECK-NEXT:                                            Id 'moduleFactory'
+ // CHECK-NEXT:                                        NumericLiteral : number
+ // CHECK-NEXT:                                        FunctionExpression : %function.2
+-// CHECK-NEXT:                                            Id 'global' [D:E:%d.63 'global']
+-// CHECK-NEXT:                                            Id 'require' [D:E:%d.64 'require']
+-// CHECK-NEXT:                                            Id 's' [D:E:%d.65 's']
++// CHECK-NEXT:                                            Id 'global' [D:E:%d.64 'global']
++// CHECK-NEXT:                                            Id 'require' [D:E:%d.65 'require']
++// CHECK-NEXT:                                            Id 's' [D:E:%d.66 's']
+ // CHECK-NEXT:                                            BlockStatement
+ // CHECK-NEXT:                                                ReturnStatement
+ // CHECK-NEXT:                                                    ImplicitCheckedCast : number
+@@ -162,7 +163,7 @@
+ // CHECK-NEXT:                                                            BinOp +
+ // CHECK-NEXT:                                                            MemberExpression : any
+ // CHECK-NEXT:                                                                AsExpression : any
+-// CHECK-NEXT:                                                                    Id 's' [D:E:%d.65 's'] : string
++// CHECK-NEXT:                                                                    Id 's' [D:E:%d.66 's'] : string
+ // CHECK-NEXT:                                                                    AnyTypeAnnotation
+ // CHECK-NEXT:                                                                Id 'length'
+ // CHECK-NEXT:                                ExpressionStatement
+@@ -172,20 +173,20 @@
+ // CHECK-NEXT:                                            Id 'moduleFactory'
+ // CHECK-NEXT:                                        NumericLiteral : number
+ // CHECK-NEXT:                                        FunctionExpression : %function.3
+-// CHECK-NEXT:                                            Id 'global' [D:E:%d.67 'global']
+-// CHECK-NEXT:                                            Id 'require' [D:E:%d.68 'require']
++// CHECK-NEXT:                                            Id 'global' [D:E:%d.68 'global']
++// CHECK-NEXT:                                            Id 'require' [D:E:%d.69 'require']
+ // CHECK-NEXT:                                            BlockStatement
+ // CHECK-NEXT:                                                VariableDeclaration
+ // CHECK-NEXT:                                                    VariableDeclarator
+ // CHECK-NEXT:                                                        NumericLiteral : number
+-// CHECK-NEXT:                                                        Id 'n' [D:E:%d.69 'n']
++// CHECK-NEXT:                                                        Id 'n' [D:E:%d.70 'n']
+ // CHECK-NEXT:                                                ExpressionStatement
+ // CHECK-NEXT:                                                    CallExpression : void
+ // CHECK-NEXT:                                                        MemberExpression : any
+ // CHECK-NEXT:                                                            SHBuiltin
+ // CHECK-NEXT:                                                            Id 'export'
+ // CHECK-NEXT:                                                        StringLiteral : string
+-// CHECK-NEXT:                                                        Id 'n' [D:E:%d.69 'n'] : number
++// CHECK-NEXT:                                                        Id 'n' [D:E:%d.70 'n'] : number
+ // CHECK-NEXT:                                                ReturnStatement
+ // CHECK-NEXT:                                                    NumericLiteral : number
+ // CHECK-NEXT:                                ExpressionStatement
+@@ -195,8 +196,8 @@
+ // CHECK-NEXT:                                            Id 'moduleFactory'
+ // CHECK-NEXT:                                        NumericLiteral : number
+ // CHECK-NEXT:                                        FunctionExpression : %function.3
+-// CHECK-NEXT:                                            Id 'global' [D:E:%d.71 'global']
+-// CHECK-NEXT:                                            Id 'require' [D:E:%d.72 'require']
++// CHECK-NEXT:                                            Id 'global' [D:E:%d.72 'global']
++// CHECK-NEXT:                                            Id 'require' [D:E:%d.73 'require']
+ // CHECK-NEXT:                                            BlockStatement
+ // CHECK-NEXT:                                                VariableDeclaration
+ // CHECK-NEXT:                                                    VariableDeclarator
+@@ -215,7 +216,7 @@
+ // CHECK-NEXT:                                                                    Id 'length'
+ // CHECK-NEXT:                                                                BinOp +
+ // CHECK-NEXT:                                                                NumericLiteral : number
+-// CHECK-NEXT:                                                        Id 'n2' [D:E:%d.73 'n2']
++// CHECK-NEXT:                                                        Id 'n2' [D:E:%d.74 'n2']
+ // CHECK-NEXT:                                                ReturnStatement
+ // CHECK-NEXT:                                                    NumericLiteral : number
+ // CHECK-NEXT:            ObjectExpression : %object.4
+diff --git a/test/hermes/float16array.js b/test/hermes/float16array.js
+new file mode 100644
+index 00000000..d9dbeeae
+--- /dev/null
++++ b/test/hermes/float16array.js
+@@ -0,0 +1,110 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes %s | %FileCheck --match-full-lines %s
++
++// Test Float16Array basic functionality
++var f16 = new Float16Array(4);
++print("Float16Array created");
++// CHECK: Float16Array created
++
++print(f16.length);
++// CHECK-NEXT: 4
++
++print(Float16Array.BYTES_PER_ELEMENT);
++// CHECK-NEXT: 2
++
++print(f16.byteLength);
++// CHECK-NEXT: 8
++
++// Test setting and getting values
++f16[0] = 1.5;
++f16[1] = Math.PI;
++f16[2] = 65504;  // max float16 normal value
++f16[3] = -Infinity;
++
++print(f16[0]);
++// CHECK-NEXT: 1.5
++
++// Math.PI loses precision when converted to float16
++print(f16[1]);
++// CHECK-NEXT: 3.140625
++
++print(f16[2]);
++// CHECK-NEXT: 65504
++
++print(f16[3]);
++// CHECK-NEXT: -Infinity
++
++// Test overflow to infinity
++f16[0] = 65520;
++print(f16[0]);
++// CHECK-NEXT: Infinity
++
++// Test NaN
++f16[0] = NaN;
++print(Number.isNaN(f16[0]));
++// CHECK-NEXT: true
++
++// Test Float16Array.from
++var f16b = Float16Array.from([1, 2, 3]);
++print(f16b.length);
++// CHECK-NEXT: 3
++print(f16b[0], f16b[1], f16b[2]);
++// CHECK-NEXT: 1 2 3
++
++// Test Float16Array.of
++var f16c = Float16Array.of(4, 5, 6);
++print(f16c.length);
++// CHECK-NEXT: 3
++print(f16c[0], f16c[1], f16c[2]);
++// CHECK-NEXT: 4 5 6
++
++// Test DataView getFloat16/setFloat16
++var buf = new ArrayBuffer(4);
++var dv = new DataView(buf);
++dv.setFloat16(0, 3.14);
++print(dv.getFloat16(0));
++// CHECK-NEXT: 3.140625
++
++// Test little endian
++dv.setFloat16(2, -1.5, true);
++print(dv.getFloat16(2, true));
++// CHECK-NEXT: -1.5
++
++// Negative zero round-trip
++var f16neg = new Float16Array(1);
++f16neg[0] = -0;
++print(1/f16neg[0] === -Infinity);
++// CHECK-NEXT: true
++
++// Smallest positive denormal (2^-24)
++f16neg[0] = 5.960464477539063e-08;
++print(f16neg[0] === 5.960464477539063e-08);
++// CHECK-NEXT: true
++
++// Values that underflow to zero
++f16neg[0] = 1e-10;
++print(f16neg[0] === 0);
++// CHECK-NEXT: true
++
++// Smallest positive normal (2^-14)
++f16neg[0] = 0.00006103515625;
++print(f16neg[0] === 0.00006103515625);
++// CHECK-NEXT: true
++
++// Round-to-nearest-even (tie goes to even mantissa)
++// 1.0 has mantissa 0 (even), 1.0 + 2^-11 ties, should round to 1.0
++f16neg[0] = 1.00048828125;  // 1 + 2^-11
++print(f16neg[0] === 1);
++// CHECK-NEXT: true
++
++// 1.0 + 3*2^-11 = 1.00146484375 ties between 1.001953125 and 1.0009765625
++// but 1.001953125 has even mantissa (2), so it rounds there
++f16neg[0] = 1.00146484375;
++print(f16neg[0] === 1.001953125);
++// CHECK-NEXT: true
+diff --git a/test/hermes/math-f16round.js b/test/hermes/math-f16round.js
+new file mode 100644
+index 00000000..e356127a
+--- /dev/null
++++ b/test/hermes/math-f16round.js
+@@ -0,0 +1,96 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes %s | %FileCheck --match-full-lines %s
++
++print('Math.f16round');
++// CHECK-LABEL: Math.f16round
++
++// ToNumber conversion
++print(Math.f16round("1.5"));
++// CHECK-NEXT: 1.5
++print(Math.f16round(undefined));
++// CHECK-NEXT: NaN
++
++// NaN passthrough
++print(Math.f16round(NaN));
++// CHECK-NEXT: NaN
++
++// Signed zeros preserved
++print(1 / Math.f16round(0));
++// CHECK-NEXT: Infinity
++print(1 / Math.f16round(-0));
++// CHECK-NEXT: -Infinity
++
++// Infinities preserved
++print(Math.f16round(Infinity));
++// CHECK-NEXT: Infinity
++print(Math.f16round(-Infinity));
++// CHECK-NEXT: -Infinity
++
++// Exact float16 values
++print(Math.f16round(1.5));
++// CHECK-NEXT: 1.5
++print(Math.f16round(-1.5));
++// CHECK-NEXT: -1.5
++
++// Precision loss
++print(Math.f16round(Math.PI));
++// CHECK-NEXT: 3.140625
++
++// Max normal float16 (65504), overflow at 65520
++print(Math.f16round(65504));
++// CHECK-NEXT: 65504
++print(Math.f16round(65519));
++// CHECK-NEXT: 65504
++print(Math.f16round(65520));
++// CHECK-NEXT: Infinity
++
++// Smallest normal (2^-14) and smallest denormal (2^-24)
++print(Math.f16round(0.00006103515625));
++// CHECK-NEXT: 0.00006103515625
++print(Math.f16round(5.960464477539063e-8));
++// CHECK-NEXT: 5.960464477539063e-8
++
++// Mid-range subnormal: 2^-15
++print(Math.f16round(0.000030517578125));
++// CHECK-NEXT: 0.000030517578125
++// Negative subnormal
++print(Math.f16round(-5.960464477539063e-8));
++// CHECK-NEXT: -5.960464477539063e-8
++
++// Round-to-nearest-even within subnormal range:
++// 1.5 * 2^-24 ties between 2^-24 and 2*2^-24, rounds to even (2*2^-24)
++print(Math.f16round(8.940696716308594e-8));
++// CHECK-NEXT: 1.1920928955078125e-7
++// 2.5 * 2^-24 ties between 2*2^-24 and 3*2^-24, rounds to even (2*2^-24)
++print(Math.f16round(1.4901161193847656e-7));
++// CHECK-NEXT: 1.1920928955078125e-7
++
++// 2^-25 is exactly halfway between 0 and smallest subnormal, ties to 0 (even)
++print(Math.f16round(2.9802322387695312e-8));
++// CHECK-NEXT: 0
++
++// Subnormal-to-normal rounding boundary:
++// 1023.5 * 2^-24 is halfway between largest subnormal and smallest normal,
++// rounds up to 2^-14 (even mantissa)
++print(Math.f16round(1023.5 * 5.960464477539063e-8));
++// CHECK-NEXT: 0.00006103515625
++
++// Underflow to zero
++print(Math.f16round(1e-10));
++// CHECK-NEXT: 0
++
++// Round-to-nearest-even: 1.0+2^-11 ties to 1.0 (even mantissa 0)
++print(Math.f16round(1.00048828125));
++// CHECK-NEXT: 1
++// 1.0+3*2^-11 ties to 1.001953125 (even mantissa 2)
++print(Math.f16round(1.00146484375));
++// CHECK-NEXT: 1.001953125
++
++print(Math.f16round.length);
++// CHECK-NEXT: 1
+diff --git a/unittests/Support/ConversionsTest.cpp b/unittests/Support/ConversionsTest.cpp
+index b144a374..8cb3c1a1 100644
+--- a/unittests/Support/ConversionsTest.cpp
++++ b/unittests/Support/ConversionsTest.cpp
+@@ -127,6 +127,183 @@ TEST(ConversionsTest, toArrayIndexTest) {
+   ASSERT_FALSE(res.hasValue());
+ };
+ 
++TEST(ConversionsTest, float16ToDoubleTest) {
++  // +0 (0x0000).
++  EXPECT_EQ(0.0, hermes::float16ToDouble(0x0000));
++  EXPECT_FALSE(std::signbit(hermes::float16ToDouble(0x0000)));
++
++  // -0 (0x8000).
++  EXPECT_EQ(0.0, hermes::float16ToDouble(0x8000));
++  EXPECT_TRUE(std::signbit(hermes::float16ToDouble(0x8000)));
++
++  // +1.0 (0x3C00).
++  EXPECT_EQ(1.0, hermes::float16ToDouble(0x3C00));
++
++  // -1.0 (0xBC00).
++  EXPECT_EQ(-1.0, hermes::float16ToDouble(0xBC00));
++
++  // +Infinity (0x7C00).
++  EXPECT_EQ(
++      std::numeric_limits<double>::infinity(), hermes::float16ToDouble(0x7C00));
++
++  // -Infinity (0xFC00).
++  EXPECT_EQ(
++      -std::numeric_limits<double>::infinity(),
++      hermes::float16ToDouble(0xFC00));
++
++  // NaN (0x7E00 = quiet NaN).
++  EXPECT_TRUE(std::isnan(hermes::float16ToDouble(0x7E00)));
++
++  // NaN with sign bit (0xFE00).
++  EXPECT_TRUE(std::isnan(hermes::float16ToDouble(0xFE00)));
++
++  // Signaling NaN (0x7C01 - exponent all 1s, mantissa non-zero low bit).
++  EXPECT_TRUE(std::isnan(hermes::float16ToDouble(0x7C01)));
++
++  // Max normal: 65504.0 (0x7BFF).
++  EXPECT_EQ(65504.0, hermes::float16ToDouble(0x7BFF));
++
++  // Smallest positive normal: 2^-14 (0x0400).
++  EXPECT_EQ(std::ldexp(1.0, -14), hermes::float16ToDouble(0x0400));
++
++  // Smallest positive subnormal: 2^-24 (0x0001).
++  EXPECT_EQ(std::ldexp(1.0, -24), hermes::float16ToDouble(0x0001));
++
++  // Largest subnormal: (1 - 2^-10) * 2^-14 (0x03FF).
++  EXPECT_EQ(
++      std::ldexp(1.0, -14) - std::ldexp(1.0, -24),
++      hermes::float16ToDouble(0x03FF));
++
++  // 0.5 (0x3800).
++  EXPECT_EQ(0.5, hermes::float16ToDouble(0x3800));
++
++  // 2.0 (0x4000).
++  EXPECT_EQ(2.0, hermes::float16ToDouble(0x4000));
++
++  // -2.0 (0xC000).
++  EXPECT_EQ(-2.0, hermes::float16ToDouble(0xC000));
++
++  // 0.1 rounded to float16 (0x2E66 = 0.0999755859375).
++  EXPECT_DOUBLE_EQ(0.0999755859375, hermes::float16ToDouble(0x2E66));
++
++  // Subnormal 0x0200 = 2^-15.
++  EXPECT_EQ(std::ldexp(1.0, -15), hermes::float16ToDouble(0x0200));
++}
++
++TEST(ConversionsTest, doubleToFloat16Test) {
++  // +0.0 -> 0x0000.
++  EXPECT_EQ(0x0000, hermes::doubleToFloat16(0.0));
++
++  // -0.0 -> 0x8000.
++  EXPECT_EQ(0x8000, hermes::doubleToFloat16(-0.0));
++
++  // 1.0 -> 0x3C00.
++  EXPECT_EQ(0x3C00, hermes::doubleToFloat16(1.0));
++
++  // -1.0 -> 0xBC00.
++  EXPECT_EQ(0xBC00, hermes::doubleToFloat16(-1.0));
++
++  // +Infinity -> 0x7C00.
++  EXPECT_EQ(
++      0x7C00, hermes::doubleToFloat16(std::numeric_limits<double>::infinity()));
++
++  // -Infinity -> 0xFC00.
++  EXPECT_EQ(
++      0xFC00,
++      hermes::doubleToFloat16(-std::numeric_limits<double>::infinity()));
++
++  // NaN -> quiet NaN 0x7E00.
++  EXPECT_EQ(
++      0x7E00,
++      hermes::doubleToFloat16(std::numeric_limits<double>::quiet_NaN()));
++
++  // -NaN preserves sign.
++  EXPECT_EQ(
++      0xFE00,
++      hermes::doubleToFloat16(-std::numeric_limits<double>::quiet_NaN()));
++
++  // Max normal float16: 65504.0 -> 0x7BFF.
++  EXPECT_EQ(0x7BFF, hermes::doubleToFloat16(65504.0));
++
++  // Overflow to +Infinity: 65520.0 (exceeds float16 max).
++  EXPECT_EQ(0x7C00, hermes::doubleToFloat16(65520.0));
++
++  // Overflow to -Infinity.
++  EXPECT_EQ(0xFC00, hermes::doubleToFloat16(-65520.0));
++
++  // Large double overflows to infinity.
++  EXPECT_EQ(0x7C00, hermes::doubleToFloat16(1e20));
++
++  // 0.5 -> 0x3800.
++  EXPECT_EQ(0x3800, hermes::doubleToFloat16(0.5));
++
++  // 2.0 -> 0x4000.
++  EXPECT_EQ(0x4000, hermes::doubleToFloat16(2.0));
++
++  // Smallest positive normal: 2^-14 -> 0x0400.
++  EXPECT_EQ(0x0400, hermes::doubleToFloat16(std::ldexp(1.0, -14)));
++
++  // Subnormal: 2^-24 (smallest subnormal) -> 0x0001.
++  EXPECT_EQ(0x0001, hermes::doubleToFloat16(std::ldexp(1.0, -24)));
++
++  // Subnormal: 2^-15 -> 0x0200.
++  EXPECT_EQ(0x0200, hermes::doubleToFloat16(std::ldexp(1.0, -15)));
++
++  // Underflow to zero: 2^-25 is below smallest subnormal.
++  // Halfway between 0 and smallest subnormal (2^-24).
++  // Round-to-even: 0 is even, so stays at 0.
++  EXPECT_EQ(0x0000, hermes::doubleToFloat16(std::ldexp(1.0, -25)));
++
++  // Underflow to zero: very small positive.
++  EXPECT_EQ(0x0000, hermes::doubleToFloat16(1e-20));
++
++  // Negative underflow to -0.
++  EXPECT_EQ(0x8000, hermes::doubleToFloat16(-1e-20));
++
++  // Double subnormal (magnitude < 2^-1022) -> ±0.
++  EXPECT_EQ(
++      0x0000,
++      hermes::doubleToFloat16(std::numeric_limits<double>::denorm_min()));
++  EXPECT_EQ(
++      0x8000,
++      hermes::doubleToFloat16(-std::numeric_limits<double>::denorm_min()));
++
++  // Round-to-nearest-even: 1.0 + 0.5 ULP (in float16).
++  // 1.0 = 0x3C00, next float16 is 1.0009765625 = 0x3C01.
++  // Halfway rounds to even (1.0 = even mantissa), so stays at 0x3C00.
++  // 1.0 in float16 has mantissa=0 (even). 1.0 + half ULP = 1.00048828125.
++  EXPECT_EQ(0x3C00, hermes::doubleToFloat16(1.00048828125));
++
++  // 1.0009765625 + 0.5 ULP: halfway between 0x3C01 (odd) and 0x3C02 (even).
++  // Rounds up to 0x3C02 (even mantissa).
++  // 1.0009765625 + half ULP = 1.001464843750.
++  EXPECT_EQ(0x3C02, hermes::doubleToFloat16(1.00146484375));
++
++  // Just above halfway: should round up.
++  // 1.0005 is above the halfway point (1.00048828125) between 0x3C00 and
++  // 0x3C01, so it rounds up.
++  EXPECT_EQ(0x3C01, hermes::doubleToFloat16(1.0005));
++
++  // Roundtrip: doubleToFloat16 -> float16ToDouble -> doubleToFloat16.
++  auto roundtrip = [](uint16_t bits) {
++    return hermes::doubleToFloat16(hermes::float16ToDouble(bits));
++  };
++  EXPECT_EQ(0x0000, roundtrip(0x0000)); // +0
++  EXPECT_EQ(0x8000, roundtrip(0x8000)); // -0
++  EXPECT_EQ(0x3C00, roundtrip(0x3C00)); // 1.0
++  EXPECT_EQ(0x7BFF, roundtrip(0x7BFF)); // max normal
++  EXPECT_EQ(0x7C00, roundtrip(0x7C00)); // +inf
++  EXPECT_EQ(0xFC00, roundtrip(0xFC00)); // -inf
++  EXPECT_EQ(0x0001, roundtrip(0x0001)); // min subnormal
++  EXPECT_EQ(0x03FF, roundtrip(0x03FF)); // max subnormal
++  EXPECT_EQ(0x0400, roundtrip(0x0400)); // min normal
++
++  // Mantissa overflow rounding: 0x3FFF is max mantissa in exponent range.
++  // float16 1.9990234375 (0x3FFF) + next representable is 2.0 (0x4000).
++  // Verify the boundary value is representable.
++  EXPECT_EQ(0x3FFF, roundtrip(0x3FFF));
++}
++
+ TEST(ConversionsTest, numberToStringTest) {
+   char buf[NUMBER_TO_STRING_BUF_SIZE];
+ 
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index b4d6dd13..460eaf7e 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -2308,7 +2308,6 @@
+     "test262/test/staging/sm/Function/function-name-property.js",
+     "test262/test/staging/sm/Function/function-bind.js",
+     "test262/test/staging/sm/Function/function-name-computed-02.js",
+-    "test262/test/staging/sm/Math/f16round.js",
+     "test262/test/staging/sm/extensions/function-properties.js",
+     "test262/test/staging/sm/extensions/function-caller-skips-eval-frames.js",
+     "test262/test/staging/sm/extensions/nested-delete-name-in-evalcode.js",
+@@ -4175,7 +4174,6 @@
+     "explicit-resource-management",
+     "uint8array-base64",
+     "upsert",
+-    "Float16Array",
+     "RegExp.escape",
+     "immutable-arraybuffer",
+     "joint-iteration",

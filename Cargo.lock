@@ -890,6 +890,7 @@ name = "nativium-gl"
 version = "0.0.0"
 dependencies = [
  "libloading",
+ "nativium-layer",
 ]
 
 [[package]]
@@ -897,6 +898,7 @@ name = "nativium-gpu"
 version = "0.0.0"
 dependencies = [
  "libloading",
+ "nativium-layer",
 ]
 
 [[package]]
@@ -909,6 +911,10 @@ dependencies = [
  "nativium-gl",
  "nativium-gpu",
 ]
+
+[[package]]
+name = "nativium-layer"
+version = "0.0.0"
 
 [[package]]
 name = "nativium-node"
@@ -1343,8 +1349,6 @@ dependencies = [
 [[package]]
 name = "taffy"
 version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0540afe6467b1fe9ac55f748212d517f3ae349e77c00aaafb3e57095576c2c8b"
 dependencies = [
  "rustc-hash",
  "serde",
