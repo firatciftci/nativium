@@ -11,6 +11,8 @@ import {
   cached,
   modulePath,
   PARSER_PATH,
+  REALM_PATH,
+  realmRuntime,
   RUNTIME_PATH,
   TARGET,
   workerRuntime,
@@ -40,23 +42,26 @@ type Emitter = {
 
 const WORKER_ENTRY = "nativium:worker-entry";
 const RUNTIME_FILE = RUNTIME_PATH.slice(1);
+const REALM_FILE = REALM_PATH.slice(1);
 const PARSER_FILE = PARSER_PATH.slice(1);
 const MANIFEST_FILE = "__nativium/workers.json";
 const WORKER_PATH = "/__nativium/worker";
 
 const RUNTIME = modulePath("web/worker-runtime");
+const REALM = modulePath("web/realm-runtime");
 const PARSER = modulePath("web/script-parser-install");
 const WORKER_QUERY = /[?&]worker(?:&|$)/;
 const URL_QUERY = /[?&]url(?:&|$)/;
 
 const releaseParts = [lazyPartsModule(TARGET)];
 const releaseRuntime = cached(async () => buildScript(RUNTIME, releaseParts));
+const releaseRealm = cached(async () => buildScript(REALM, releaseParts));
 const scriptParser = cached(async () => {
   const parser = await buildScript(PARSER);
   return parser.code;
 });
 const releaseParser = cached(async () => buildScript(PARSER, releaseParts));
-const SHARED = new Set([MANIFEST_FILE, RUNTIME_FILE, PARSER_FILE]);
+const SHARED = new Set([MANIFEST_FILE, RUNTIME_FILE, PARSER_FILE, REALM_FILE]);
 
 export function workerEntryOf(config: UserConfig): string | null {
   const plugins: Array<unknown> = [];
@@ -303,7 +308,7 @@ export async function emitWorkers(
   context: WorkerFiles,
 ): Promise<void> {
   const assets = new Map(context.assets);
-  const scripts = [PARSER_FILE, RUNTIME_FILE];
+  const scripts = [PARSER_FILE, RUNTIME_FILE, REALM_FILE];
   const add = (
     fileName: string,
     built: { code: string; map: string | null },
@@ -318,6 +323,7 @@ export async function emitWorkers(
   };
   add(PARSER_FILE, await releaseParser());
   add(RUNTIME_FILE, await releaseRuntime());
+  add(REALM_FILE, await releaseRealm());
   assets.set(MANIFEST_FILE, JSON.stringify([...scripts, ...context.workers]));
   for (const [fileName, source] of assets)
     emitter.emitFile({ type: "asset", fileName, source });
@@ -373,6 +379,9 @@ export function serveWorkers(
   });
   server.middlewares.use(PARSER_PATH, (_, response, next) => {
     void send(response, next, scriptParser);
+  });
+  server.middlewares.use(REALM_PATH, (_, response, next) => {
+    void send(response, next, realmRuntime);
   });
   server.middlewares.use(WORKER_PATH, (request, response, next) => {
     const entry = new URL(

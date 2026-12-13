@@ -4,6 +4,34 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: the modern Web Crypto algorithms
+
+- `crypto.subtle` has the algorithms that Chromium ships from the Modern Algorithms in WebCrypto draft: ML-KEM-768 and ML-KEM-1024 (with `encapsulateKey()`, `encapsulateBits()`, `decapsulateKey()`, and `decapsulateBits()`), ML-DSA-44, ML-DSA-65, and ML-DSA-87 (with an optional `context`), ChaCha20-Poly1305, `getPublicKey()`, and `SubtleCrypto.supports()`. Because Chromium doesn't ship ML-KEM-512, SLH-DSA, SHA-3, Argon2, or KMAC, we don't either.
+- The primitives come from RustCrypto's `ml-kem` and `ml-dsa` crates and from the `chacha20poly1305` crate we already used for sealing keys, on every host. The keys support the `raw-public`, `raw-seed`, `spki`, `pkcs8` (seed form only), and `jwk` (`AKP` and `C20P`) formats.
+- ML-DSA signatures are hedged, as in Chromium (each signature mixes in 32 fresh random bytes).
+- `getPublicKey()` has to work on keys that aren't extractable, so private RSA and EC keys keep their SubjectPublicKeyInfo next to the key handle. A structured clone carries it along.
+- `supports()` follows Chromium's answers, which check fewer parameters than the draft lists: the length argument only matters for `deriveBits` and `deriveKey` (ECDH accepts any length). `encapsulateKey` accepts any shared key algorithm that normalizes for `importKey`.
+- The headless differential against Chromium and the probes on sn-shared and sn-android match.
+
+### 2026-12-13: Trusted Types
+
+- `trustedTypes`, the trusted value types, and `TrustedTypePolicy` work in windows and workers, and `TrustedHTMLParserOptions` only in windows, as in Chromium. Because Nativium has no Content Security Policy, nothing turns on enforcement: sinks take strings as before. The default policy is never called, as Chromium does on a page without a `require-trusted-types-for` directive.
+- `getAttributeType()`, `getPropertyType()`, and `getTypeMapping()` use Chromium's table, including its list of event handler attributes, which is wider than the handlers Nativium dispatches.
+- A headless differential and probes on sn-shared and sn-android match Chromium.
+
+### 2026-12-13: Web Locks
+
+- `navigator.locks`, `Lock`, and `LockManager` work in windows, frames, and workers, with the app's main thread holding the lock table for every runtime. Workers send their requests to that thread over the worker's port with a new `LOCKS` message kind, and a nested worker's messages go through its parent. Each runtime has a client ID from `crypto.randomUUID()`, which `query()` reports. When a worker terminates, its locks and requests are dropped.
+- Because grants run the callback in a microtask, `request()` never calls it synchronously, as in Chromium. Request validation, its error messages, `steal`, `ifAvailable`, `signal`, shared locks, and `query()` follow Chromium. A headless differential and probes on sn-shared and sn-android confirm that, including a lock held by the window and requested from a worker.
+
+### 2026-12-13: each frame realm loads its own runtime script
+
+- On Hermes, every core-rendered frame realm now loads `/__nativium/realm-runtime.js`, which the Vite plugin serves in development and emits, compiled to bytecode, in release builds. The script installs the frame's own `Intl` polyfills, the locale methods, and `ArrayBuffer.prototype.transfer`, along with the core-js modules the app's realm uses: `Array.fromAsync`, `Array.prototype.toSorted`, and the `TypedArray` `toReversed`, `toSorted`, and `with` methods. A frame's `Intl` is no longer the app's object, as in Chromium, and the frame's built-ins match the app's. The Known differences sentence about shared `Intl` is gone.
+- `__nativium.load(url, global)` evaluates the script in the realm whose global it gets. A host function runs in the realm it was created in, so the frame can't load its own scripts by calling `load` from inside the realm.
+- The app passes the realm what it needs through a symbol-keyed property on the frame's global, which the script deletes before any page code runs: whether the app installed `Intl` polyfills, and the app's set of detached buffers, so that `detached` agrees across realms.
+- The script runs before `fixRealm()`, because core-js replaces `Function.prototype.toString`, and `fixRealm()` has to install the native-looking `toString` after it.
+- On sn-shared and sn-android, `Intl`, the locale methods, and the frame's built-ins match Chromium's frame results.
+
 ### 2026-12-13: well-known symbols and resizable buffers in Hermes
 
 - Patch `0023` adds `Symbol.species`, `Symbol.unscopables`, `Symbol.dispose`, and `Symbol.asyncDispose` to Hermes. With them, `Symbol` now has Chromium's 15 well-known symbols, in V8's order. Before that, a library that reads every well-known symbol when it loads (seroval, which TanStack Start uses in development) threw on devices.
