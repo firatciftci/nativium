@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: unresolvable references in Hermes
+
+- Patch `0032` makes an unresolved reference raise V8's message, `x is not defined`, instead of Hermes's `Property 'x' doesn't exist`. Hermes raises this error only for global reads and strict writes that miss (including a miss through a proxy in the global object's prototype chain), so one helper on `Runtime` covers all three places that raised it.
+- The new lit test (`reference-not-defined.js`) and `reference-error.test.ts` compare reads, calls, strict and compound writes, indirect `eval`, the `Function` constructor, and deleted globals with Chromium. test262 still fails the same 240 tests; check-hermes stays at its baseline of 18.
+
 ### 2026-12-13: method frames in Hermes stack traces
 
 - Hermes printed a user function's frame with the function's name alone (`at method`), printed a script's global code as `at global`, and printed an anonymous function as `at anonymous`. Chromium prints a method call with the receiver's type (`at Object.method`, `at Foo.bar`, `at Object.inner [as named]`, `at Object.<anonymous>`). A call without a receiver gets the function's name alone, and an anonymous function or a script's global code gets its location only (`at app.js:3:7`). Patch `0031` finds the type and the method name when the stack is captured, without running JavaScript, the same way patch `0029` does for built-in frames. The method name comes from a property on the receiver's prototype chain that holds the function. As in V8, a name that isn't an identifier (`get x`, `[Symbol.iterator]`, `o.f`) gets no type in front of it.
@@ -2154,7 +2159,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - A connected script that was empty when inserted runs at the next insertion anywhere once its text node's data changes, while Chromium waits for a change to its children.
 - `setTimeout` and `setInterval` with a string handler throw a `TypeError` instead of running the string.
 - A runtime error in a script-inserted inline script reports the document's URL as the `error` event's `filename`, while Chromium reports an empty string.
-- Runtime error messages come from Hermes (`Property 'b' doesn't exist` where V8 says `b is not defined`), and Hermes accepts `({ ...a, } = b)`, which V8 rejects.
+- Hermes accepts `({ ...a, } = b)`, which V8 rejects.
 - On Android, `Intl.NumberFormat` with `currencyDisplay: "name"` in `tr` prints `2,00 Euro`, while Chrome prints `€2,00 Euro`. Chrome's ICU4C fills in the currency pattern's symbol for the long-name format, while Android's ICU4J throws an `AssertionError` on that same format, so the host falls back to the plain `{0} {1}` pattern.
 - `navigator.userAgent` and `navigator.platform` aren't shaped like the phone browsers' (`Mozilla/5.0 (ios) Nativium` and `ios`).
 - Chrome 145 on Android doesn't expose `HTMLElement.autocorrect`, while desktop Chromium and Safari do. Both profiles keep it, because the API oracle follows desktop Chromium.
