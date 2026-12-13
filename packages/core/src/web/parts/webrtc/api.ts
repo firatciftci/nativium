@@ -498,14 +498,15 @@ function updateSctp(slot: PeerSlot, reader: Reader): void {
   const maxMessageSize = reader.number();
   const maxChannels = reader.number();
   const dtlsState = reader.string() as RTCDtlsTransportState;
+  const isNew = slot.sctp == null;
   slot.sctp ??= new RTCSctpTransport(
     TOKEN,
     new RTCDtlsTransport(TOKEN, dtlsState),
   );
   const sctp = sctpSlot(slot.sctp);
-  sctp.state = state;
+  if (isNew) sctp.state = state;
   sctp.maxMessageSize = maxMessageSize < 0 ? Infinity : maxMessageSize;
-  sctp.maxChannels = maxChannels < 0 ? null : maxChannels;
+  if (maxChannels >= 0) sctp.maxChannels = maxChannels;
 }
 
 function peerEvent(
