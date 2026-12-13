@@ -2,6 +2,7 @@ import type { SNDocument, SNElement } from "#renderer";
 import {
   attachFrame,
   document,
+  documentSelection,
   SNElement as ElementClass,
   frameRootOf,
   frameViewport,
@@ -37,6 +38,7 @@ import {
   incumbentGlobal,
   schedulers,
 } from "./realms.ts";
+import { clearSelection } from "./selection.ts";
 import { matchMediaIn, WINDOW_EVENTS } from "./window.ts";
 
 const OWN = new Set([
@@ -311,7 +313,7 @@ export class FrameWindow extends EventTarget {
   }
 
   getSelection(): unknown {
-    return this.#context.document.getSelection();
+    return this.closed ? null : this.#context.document.getSelection();
   }
 
   matchMedia(query: unknown): unknown {
@@ -370,6 +372,7 @@ export class FrameContext {
   }
 
   private attach(owner: SNDocument): void {
+    clearSelection(documentSelection(this.document));
     contexts.set(owner, this);
     attachFrame(this.element, owner);
     if (this.window == null) return;
@@ -384,12 +387,12 @@ export class FrameContext {
   }
 
   private load(): void {
-    for (const target of [this.window, this.element]) {
-      if (target == null) continue;
+    if (this.window != null) {
       const event = new Event("load");
       trust(event);
-      dispatch(target, event);
+      dispatch(this.window, event, this.document);
     }
+    fireAt(this.element, "load", false);
   }
 
   start(): void {
@@ -428,6 +431,7 @@ export class FrameContext {
   }
 
   close(): void {
+    clearSelection(documentSelection(this.document));
     this.window = null;
     attachFrame(this.element, null);
   }
@@ -458,6 +462,10 @@ frameMembers.defaultView = {
       ? (context.window?.global ?? null)
       : null;
   },
+};
+frameMembers.getSelection = {
+  value: (owner) =>
+    contexts.get(owner)?.document === owner ? documentSelection(owner) : null,
 };
 frameMembers.elementFromPoint = {
   value: (owner, ...args) => frameHit(owner, args),
