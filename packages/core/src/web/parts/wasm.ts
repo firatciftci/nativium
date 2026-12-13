@@ -42,6 +42,7 @@ type Exports = Record<string, unknown>;
 const MAX_PAGES = 65_536;
 const MAX_TABLE = 10_000_000;
 const MAIN_THREAD_LIMIT = 8 * 1024 * 1024;
+const OFF_THREAD = 128 * 1024;
 const UNLIMITED_FLAG =
   "use the flag `--enable-features=WebAssemblyUnlimitedSyncCompilation`.";
 const STREAMING = "Failed to execute 'compile' on 'WebAssembly': ";
@@ -248,6 +249,27 @@ export function createWebAssembly(
     if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
     const description = runtime.json<Description>(host.describe(handle));
     return { handle, description };
+  };
+
+  const compileLater = async (
+    bytes: Uint8Array,
+    context: string,
+  ): Promise<Compiled> => {
+    if (bytes.length < OFF_THREAD || headerError(bytes) != null)
+      return later(() => compile(bytes, context));
+    const job = host.compileStart(bytes);
+    for (;;) {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      const handle = host.compilePoll(job);
+      if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
+      if (handle > 0)
+        return {
+          handle,
+          description: runtime.json<Description>(host.describe(handle)),
+        };
+    }
   };
 
   const scratch = <T>(run: (base: number) => T): T => {
@@ -888,7 +910,7 @@ export function createWebAssembly(
       );
     if (importObject !== undefined && !isObject(importObject))
       throw new TypeError(`${context}: Argument 1 must be an object`);
-    const compiled = await later(() => compile(bytes, context));
+    const compiled = await compileLater(bytes, context);
     const module = new RawModule(CREATE, compiled);
     const exports = await later(() =>
       instantiate(compiled, importObject, context),
@@ -950,7 +972,7 @@ export function createWebAssembly(
       if (native != null) return native(source);
       const context = "WebAssembly.compile()";
       const bytes = bufferArgument(source, context);
-      const compiled = await later(() => compile(bytes, context));
+      const compiled = await compileLater(bytes, context);
       return new RawModule(CREATE, compiled);
     },
     validate(source: unknown): boolean {

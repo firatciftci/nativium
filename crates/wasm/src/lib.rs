@@ -94,6 +94,10 @@ enum Shared {
 static REGISTRY: LazyLock<Mutex<HashMap<u64, Shared>>> = LazyLock::new(Default::default);
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
 
+type Compiling = (Option<wasmtime::Result<Module>>, Arc<[u8]>);
+
+static COMPILING: LazyLock<Mutex<HashMap<u64, Compiling>>> = LazyLock::new(Default::default);
+
 struct State {
     scratch: *mut u64,
     top: u32,
@@ -376,6 +380,44 @@ impl Context {
             Ok(module) => self.add(Object::Module(module, Arc::from(bytes))),
             Err(error) => self.fail(STATUS_ERROR, messages::compile_error(&error, bytes)),
         }
+    }
+
+    pub fn compile_start(&mut self, bytes: &[u8]) -> u64 {
+        let job = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        if let Ok(mut compiling) = COMPILING.lock() {
+            compiling.insert(job, (None, bytes.clone()));
+        }
+        std::thread::spawn(move || {
+            let result = engine::compile(&bytes);
+            if let Ok(mut compiling) = COMPILING.lock()
+                && let Some(entry) = compiling.get_mut(&job)
+            {
+                entry.0 = Some(result);
+            }
+        });
+        job
+    }
+
+    pub fn compile_poll(&mut self, job: u64) -> i64 {
+        let finished = {
+            let Ok(mut compiling) = COMPILING.lock() else {
+                return i64::from(self.fail(STATUS_ERROR, "compile".into()));
+            };
+            match compiling.get(&job) {
+                Some((None, _)) => return -1,
+                Some(_) => compiling.remove(&job),
+                None => None,
+            }
+        };
+        let handle = match finished {
+            Some((Some(Ok(module)), bytes)) => self.add(Object::Module(module, bytes)),
+            Some((Some(Err(error)), bytes)) => {
+                self.fail(STATUS_ERROR, messages::compile_error(&error, &bytes))
+            }
+            _ => self.fail(STATUS_ERROR, "compile".into()),
+        };
+        i64::from(handle)
     }
 
     pub fn describe(&mut self, handle: u32) -> bool {

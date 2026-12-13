@@ -643,7 +643,33 @@ export const SCENARIOS: Record<string, Entry> = {
       const { instance } = await WebAssembly.instantiateStreaming(
         Promise.resolve(respond(bytes)),
       );
+      const payload = 2 + 256 * 1024;
+      const large = new Uint8Array(bytes.length + 4 + payload);
+      large.set(bytes);
+      large.set(
+        [
+          0,
+          (payload & 127) | 128,
+          ((payload >>> 7) & 127) | 128,
+          payload >>> 14,
+          1,
+          120,
+        ],
+        bytes.length,
+      );
+      const [largeModule, largeResult, truncated] = await Promise.all([
+        WebAssembly.compile(large),
+        WebAssembly.instantiate(large),
+        settle(async () => WebAssembly.compile(large.subarray(0, -1))),
+      ]);
       return {
+        large: [
+          WebAssembly.Module.customSections(largeModule, "x")[0]?.byteLength,
+          (
+            largeResult.instance.exports.add as (a: number, b: number) => number
+          )(4, 5),
+          (truncated as Array<unknown>)[0],
+        ],
         sum: (instance.exports.add as (a: number, b: number) => number)(2, 3),
         lengths: [
           WebAssembly.compileStreaming.length,

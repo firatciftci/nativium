@@ -131,6 +131,13 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
     auto [data, size] = view(rt, args, count, 0);
     return jsi::Value(static_cast<double>(sn_wasm_compile(wasm, data, size)));
   });
+  define(rt, host, "compileStart", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    auto [data, size] = view(rt, args, count, 0);
+    return jsi::Value(sn_wasm_compile_start(wasm, data, size));
+  });
+  define(rt, host, "compilePoll", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_compile_poll(wasm, count > 0 && args[0].isNumber() ? args[0].getNumber() : 0));
+  });
   define(rt, host, "describe", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     return jsi::Value(sn_wasm_describe(wasm, whole(args, count, 0)));
   });
