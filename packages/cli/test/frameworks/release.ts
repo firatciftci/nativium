@@ -1,3 +1,4 @@
+import type { TestProject } from "vitest/node";
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -16,11 +17,12 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { inject } from "vitest";
 
-export const root = fileURLToPath(new URL("../../../", import.meta.url));
+export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const cache = path.join(root, ".nativium/release");
 const bundler = fileURLToPath(
-  new URL("fixtures/vm/bundle.ts", import.meta.url),
+  new URL("../fixtures/vm/bundle.ts", import.meta.url),
 );
 const stamp = path.join(root, "packages/cli/hermesc/KEY");
 export const hermesKey = existsSync(stamp)
@@ -59,14 +61,24 @@ function filesOf(paths: Array<string>): string {
   return hash.digest("hex");
 }
 
-const tooling =
-  filesOf(["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
-  filesOf(["packages/cli/test/fixtures/vm/bundle.ts"]);
+declare module "vitest" {
+  export interface ProvidedContext {
+    releaseTooling: string;
+  }
+}
+
+export function setup(project: TestProject): void {
+  project.provide(
+    "releaseTooling",
+    filesOf(["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
+      filesOf(["packages/cli/test/fixtures/vm/bundle.ts"]),
+  );
+}
 
 export function inputHash(app: string): string {
   return createHash("sha256")
     .update(hermesKey)
-    .update(tooling)
+    .update(inject("releaseTooling"))
     .update(filesOf([path.relative(root, app)]))
     .digest("hex")
     .slice(0, 16);

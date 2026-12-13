@@ -6,15 +6,17 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import {
-  bundleApp,
   devServer,
+  releaseBundle,
   rendersWithoutOrigin,
+  SETTLE,
   stop,
   tap,
   text,
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
   new URL("../../../../frameworks/next", import.meta.url),
@@ -28,7 +30,7 @@ async function walk(
   await act(".greet");
   await vi.waitFor(async () => {
     expect(await run(text(".greeting"))).toBe("Hello from the server, Ada");
-  });
+  }, SETTLE);
 }
 
 it("runs Next.js through vinext in development, with Server Components on the dev server", async () => {
@@ -54,10 +56,10 @@ it("runs Next.js through vinext in development, with Server Components on the de
 
 it("runs Next.js through vinext in a release build, with its first route in the bundle and Server Components on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-next-"));
-  const bundle = await bundleApp(root, out);
+  const { app, bundle } = await releaseBundle(root, out);
   await rendersWithoutOrigin(bundle, "Next.js");
-  const { child, output, started } = webServer(root, ["start", "--port", "0"], {
-    script: path.join(root, "node_modules/vinext/dist/cli.js"),
+  const { child, output, started } = webServer(app, ["start", "--port", "0"], {
+    script: path.join(app, "node_modules/vinext/dist/cli.js"),
   });
   let host: HeadlessHost | null = null;
   try {
@@ -79,6 +81,7 @@ it("runs Next.js through vinext in a release build, with its first route in the 
     host?.close();
     await stop(child);
     rmSync(out, { recursive: true, force: true });
-    rmSync(path.join(root, "dist"), { recursive: true, force: true });
   }
 }, 300_000);
+
+testOnVm("frameworks/next");

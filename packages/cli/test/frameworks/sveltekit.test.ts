@@ -6,14 +6,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import {
-  bundleApp,
   devServer,
+  releaseBundle,
   rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testOnVm } from "./vm.ts";
 
 const root = fileURLToPath(
   new URL("../../../../frameworks/sveltekit", import.meta.url),
@@ -40,13 +41,9 @@ it("runs SvelteKit in development, with server loads on the dev server", async (
 
 it("runs SvelteKit in a release build, with its first route in the bundle and server loads on the app's origin", async () => {
   const out = mkdtempSync(path.join(tmpdir(), "nativium-sveltekit-"));
-  const bundle = await bundleApp(root, out);
+  const { app, bundle } = await releaseBundle(root, out);
   await rendersWithoutOrigin(bundle, "SvelteKit");
-  const { child, output, started } = webServer(root, [
-    "preview",
-    "--port",
-    "0",
-  ]);
+  const { child, output, started } = webServer(app, ["preview", "--port", "0"]);
   let host: HeadlessHost | null = null;
   try {
     expect(existsSync(path.join(bundle, "main.hbc"))).toBe(true);
@@ -66,6 +63,7 @@ it("runs SvelteKit in a release build, with its first route in the bundle and se
     host?.close();
     await stop(child);
     rmSync(out, { recursive: true, force: true });
-    rmSync(path.join(root, "build"), { recursive: true, force: true });
   }
 }, 300_000);
+
+testOnVm("frameworks/sveltekit");

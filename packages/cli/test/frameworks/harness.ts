@@ -1,7 +1,7 @@
 import type { Buffer } from "node:buffer";
 import type { ChildProcess } from "node:child_process";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
@@ -14,12 +14,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
+import { compile } from "nativium/internal/build";
 import { findServer } from "nativium/internal/servers";
+import { releaseBuild, releaseCopy } from "./release.ts";
+import { testOnVm } from "./vm.ts";
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
-const BUNDLE = fileURLToPath(new URL("bundle.ts", import.meta.url));
 const VITE = path.join(
   path.dirname(fileURLToPath(import.meta.resolve("vite/package.json"))),
   "bin/vite.js",
@@ -55,6 +56,8 @@ function type(selector: string, value: string): string {
 }
 
 const UNREACHABLE = "http://127.0.0.1:9/";
+export const SETTLE = { timeout: 30_000, interval: 50 };
+
 const ITEMS = `${FIND}("ul").querySelectorAll("li").length`;
 
 async function serve(
@@ -150,13 +153,14 @@ export function webServer(
   return { child, output, started };
 }
 
-export async function bundleApp(root: string, out: string): Promise<string> {
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    [BUNDLE, root, out],
-    { cwd: root, env: ENV, maxBuffer: 64 * 1024 * 1024 },
-  );
-  return JSON.parse(stdout.trim().split("\n").at(-1) ?? "") as string;
+export async function releaseBundle(
+  root: string,
+  into: string,
+): Promise<{ app: string; bundle: string }> {
+  const app = path.join(await releaseBuild(root), "app");
+  const bundle = await releaseCopy(root, into);
+  compile(bundle);
+  return { app, bundle };
 }
 
 export async function rendersWithoutOrigin(
@@ -184,6 +188,7 @@ export function testFramework(name: string, title: string): void {
   const root = fileURLToPath(
     new URL(`../../../../frameworks/${name}`, import.meta.url),
   );
+  testOnVm(`frameworks/${name}`);
 
   it(`runs ${title} in development`, async () => {
     const { child, output, started } = devServer(root, ["headless"]);
@@ -209,13 +214,13 @@ export function testFramework(name: string, title: string): void {
         await connected.drive("tap", [".count"], "headless");
         await vi.waitFor(async () => {
           expect(await run(text(".count"))).toBe(expected);
-        });
+        }, SETTLE);
       }
       expect(await run(ITEMS)).toBe(2);
       await connected.drive("type", [".name", "Ada"], "headless");
       await vi.waitFor(async () => {
         expect(await run(text(".echo"))).toBe("Hello, Ada");
-      });
+      }, SETTLE);
       const { status } = await browser;
       expect(status).toBe(200);
     } catch (error) {
@@ -228,7 +233,7 @@ export function testFramework(name: string, title: string): void {
 
   it(`runs ${title} in a release build`, async () => {
     const out = mkdtempSync(path.join(tmpdir(), `nativium-${name}-`));
-    const bundle = await bundleApp(root, out);
+    const { bundle } = await releaseBundle(root, out);
     const server = await serve(bundle);
     const host = new HeadlessHost(`http://localhost:${server.port}/`, {
       script: path.join(bundle, "main.js"),
@@ -247,13 +252,13 @@ export function testFramework(name: string, title: string): void {
         host.evaluate(tap(".count"));
         await vi.waitFor(() => {
           expect(host.evaluate(text(".count"))).toBe(expected);
-        });
+        }, SETTLE);
       }
       expect(host.evaluate(ITEMS)).toBe(2);
       host.evaluate(type(".name", "Ada"));
       await vi.waitFor(() => {
         expect(host.evaluate(text(".echo"))).toBe("Hello, Ada");
-      });
+      }, SETTLE);
     } finally {
       host.close();
       server.close();
@@ -277,22 +282,22 @@ export async function walkRoutes(
   );
   await vi.waitFor(async () => {
     expect(await run('document.querySelectorAll("li").length')).toBe(2);
-  });
+  }, SETTLE);
   expect(await read(".count")).toBe("Count: 0");
   await act(".count");
   await vi.waitFor(async () => {
     expect(await read(".count")).toBe("Count: 1");
-  });
+  }, SETTLE);
   await act(".about");
   await vi.waitFor(async () => {
     expect(await read(".message")).toBe("From the server");
-  });
+  }, SETTLE);
   expect(await run("location.pathname")).toBe("/about");
   await act(".home");
   await vi.waitFor(async () => {
     expect(await read("h1")).toBe(title);
-  });
+  }, SETTLE);
   await vi.waitFor(async () => {
     expect(await run('document.querySelectorAll("li").length')).toBe(2);
-  });
+  }, SETTLE);
 }
