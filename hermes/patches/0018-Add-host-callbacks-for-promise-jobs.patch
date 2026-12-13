@@ -1,0 +1,689 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 02:27:01 -0500
+Subject: [PATCH] Add host callbacks for promise jobs
+
+HostMakeJobCallback, HostCallJobCallback, and HostEnqueuePromiseJob as the HTML standard uses them: the host's capture callback runs when a promise reaction (including an await) or a thenable job is created, and its before and after callbacks run around each promise job with that context and the global object of the job's realm. IHermesPromiseJobs exposes them through JSI.
+---
+ API/hermes/hermes.cpp                         | 21 +++-
+ API/hermes/hermes.h                           | 26 +++++
+ include/hermes/VM/Runtime-inline.h            |  6 +-
+ include/hermes/VM/Runtime.h                   | 30 +++++-
+ .../hermes/VM/RuntimeHermesValueFields.def    |  3 +
+ lib/InternalJavaScript/01-Promise.js          | 32 +++++--
+ lib/VM/JSLib/HermesInternal.cpp               | 39 +++++++-
+ lib/VM/Runtime.cpp                            | 87 ++++++++++++++++-
+ test/hermes/hermes-internal.js                |  3 +-
+ test/hermes/promise-job-callbacks.js          | 95 +++++++++++++++++++
+ unittests/API/APITest.cpp                     | 80 ++++++++++++++++
+ 11 files changed, 405 insertions(+), 17 deletions(-)
+ create mode 100644 test/hermes/promise-job-callbacks.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index db0e2bf4..30d60dce 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -284,7 +284,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 private InstallHermesFatalErrorHandler,
+                                 private jsi::Instrumentation,
+                                 public ISetEventLoopControl,
+-                                public IHermesRealms
++                                public IHermesRealms,
++                                public IHermesPromiseJobs
+ #ifdef JSI_UNSTABLE
+     ,
+                                 public jsi::ISerialization,
+@@ -1376,6 +1377,10 @@ class HermesRuntimeImpl final : public HermesRuntime,
+   void runInRealm(
+       const jsi::Object &realmGlobal,
+       const std::function<void()> &fn) override;
++  void setPromiseJobCallbacks(
++      const jsi::Value &capture,
++      const jsi::Value &before,
++      const jsi::Value &after) override;
+ 
+   ManagedValues<vm::PinnedHermesValue> hermesValues_;
+   ManagedValues<vm::WeakRoot<vm::JSObject>> weakHermesValues_;
+@@ -1642,6 +1647,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<ISetEventLoopControl *>(this);
+   } else if (interfaceUUID == IHermesRealms::uuid) {
+     return static_cast<IHermesRealms *>(this);
++  } else if (interfaceUUID == IHermesPromiseJobs::uuid) {
++    return static_cast<IHermesPromiseJobs *>(this);
+   }
+   return nullptr;
+ }
+@@ -1671,6 +1678,18 @@ void HermesRuntimeImpl::runInRealm(
+   fn();
+ }
+ 
++void HermesRuntimeImpl::setPromiseJobCallbacks(
++    const jsi::Value &capture,
++    const jsi::Value &before,
++    const jsi::Value &after) {
++  vm::GCScope gcScope(runtime_);
++  vm::PinnedHermesValue numbers[3];
++  runtime_.setPromiseJobCallbacks(
++      vmHandleFromValue(capture, &numbers[0]),
++      vmHandleFromValue(before, &numbers[1]),
++      vmHandleFromValue(after, &numbers[2]));
++}
++
+ #ifdef JSI_UNSTABLE
+ std::shared_ptr<jsi::Serialized> HermesRuntimeImpl::serialize(
+     const jsi::Value &value) {
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index e8275bd3..34fdf657 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -199,6 +199,32 @@ class HERMES_EXPORT IHermesRealms : public jsi::ICast {
+   ~IHermesRealms() = default;
+ };
+ 
++/// Interface for the host's part in promise jobs, as in the HTML standard's
++/// HostMakeJobCallback, HostCallJobCallback, and HostEnqueuePromiseJob.
++class HERMES_EXPORT IHermesPromiseJobs : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x6b3e2a51,
++      0x9c47,
++      0x4f0d,
++      0xa8e2,
++      0x31d5c07f4b96};
++
++  /// Set the callbacks that run for promise jobs. \p capture runs with no
++  /// arguments whenever a promise reaction (including an await) or a thenable
++  /// job is created, and its result becomes that job's context. \p before
++  /// runs before each promise job with the context and the global object of
++  /// the job's realm (the realm of its handler, or null), and \p after runs
++  /// once the job returns. Pass undefined to remove a callback.
++  virtual void setPromiseJobCallbacks(
++      const jsi::Value &capture,
++      const jsi::Value &before,
++      const jsi::Value &after) = 0;
++
++ protected:
++  ~IHermesPromiseJobs() = default;
++};
++
+ #ifdef JSI_UNSTABLE
+ // Interface for methods that are exposed for tracing purposes.
+ class IHermesTracingHelpers : public jsi::ICast {
+diff --git a/include/hermes/VM/Runtime-inline.h b/include/hermes/VM/Runtime-inline.h
+index 8793016d..ed5afef2 100644
+--- a/include/hermes/VM/Runtime-inline.h
++++ b/include/hermes/VM/Runtime-inline.h
+@@ -29,7 +29,11 @@ void Runtime::registerBuiltin(
+ }
+ 
+ inline void Runtime::enqueueJob(Callable *job) {
+-  jobQueue_.push_back(job);
++  jobQueue_.push_back(
++      {job,
++       HermesValue::encodeNullValue(),
++       HermesValue::encodeUndefinedValue(),
++       false});
+ }
+ 
+ inline Handle<HiddenClass> Runtime::getHiddenClassForPrototype(
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index 33101381..cb29e928 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -471,6 +471,23 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// See \c jobQueue_ for how the Jobs and Job Queues are set up in Hermes.
+   inline void enqueueJob(Callable *job);
+ 
++  /// ES2025 9.5.5 HostEnqueuePromiseJob ( job, realm ). The job's realm is
++  /// the one of \p handler (GetFunctionRealm), or none when \p handler isn't
++  /// callable. \p context is the value the host's capture callback returned
++  /// when the reaction was created (HostMakeJobCallback).
++  void enqueuePromiseJob(Handle<Callable> job, Handle<> handler, Handle<> context);
++
++  /// Set the host's promise job callbacks. \p capture runs whenever a promise
++  /// reaction or a thenable job is created, and its result is the job's
++  /// context. \p before runs before each promise job with the context and the
++  /// global object of the job's realm (or null), and \p after runs once the
++  /// job returns. An undefined value removes a callback.
++  void setPromiseJobCallbacks(Handle<> capture, Handle<> before, Handle<> after);
++
++  /// The object through which the internal Promise reads the capture
++  /// callback, or undefined outside the internal bytecode's setup.
++  CallResult<HermesValue> getPromiseJobHooks();
++
+   /// ES6-ES11 8.6 RunJobs ( )
+   /// Draining the job queue by invoking the queued jobs in FIFO order.
+   ///
+@@ -1561,7 +1578,18 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// approach, similar to other engines, e.g. V8/JSC, which is more efficient
+   /// (being able to batch the job invocations) and sufficient to express the
+   /// HTML spec specified "perform a microtask checkpoint" algorithm.
+-  std::deque<Callable *> jobQueue_{};
++  struct QueuedJob {
++    Callable *job;
++    /// For a promise job, the global object of its realm (or null) and the
++    /// context the host captured for it.
++    PinnedHermesValue realmGlobal;
++    PinnedHermesValue context;
++    bool isPromiseJob;
++  };
++  std::deque<QueuedJob> jobQueue_{};
++
++  /// Whether the internal bytecode is running its setup.
++  bool isRunningInternalJavaScript_{false};
+ 
+ #ifdef HERMESVM_PROFILER_BB
+   BasicBlockExecutionInfo basicBlockExecInfo_;
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index bc92b612..3dab7d3b 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -132,6 +132,9 @@ RUNTIME_HV_FIELD(intlNumberFormatPrototype, JSObject)
+ #endif
+ 
+ RUNTIME_SHARED_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(promiseJobBefore_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(promiseJobAfter_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(promiseJobHooks_, HermesValue)
+ 
+ // The value storage of the current realm and of the first realm, which are
+ // always alive.
+diff --git a/lib/InternalJavaScript/01-Promise.js b/lib/InternalJavaScript/01-Promise.js
+index c1750825..a7c9f776 100644
+--- a/lib/InternalJavaScript/01-Promise.js
++++ b/lib/InternalJavaScript/01-Promise.js
+@@ -2,13 +2,26 @@
+   'use strict';
+   var useEngineQueue = HermesInternal.useEngineQueue();
+   var engineEnqueueJob = useEngineQueue ? HermesInternal.enqueueJob : null;
+-  function enqueueJob(job) {
++  // Per spec §9.5.5 HostEnqueuePromiseJob: the engine finds the job's realm
++  // from its handler, and runs the host's callbacks around it with the
++  // context captured when the job's reaction was created.
++  function enqueueJob(job, handler, context) {
+     if (engineEnqueueJob !== null) {
+-      engineEnqueueJob(job);
++      engineEnqueueJob(job, handler, context);
+     } else {
+       setImmediate(job);
+     }
+   }
++  // Per spec §9.5.2 HostMakeJobCallback: the host's capture callback, read
++  // from an object that only the engine and this file can reach.
++  var jobHooks = HermesInternal.getPromiseJobHooks?.();
++  function captureJobContext() {
++    if (jobHooks !== undefined) {
++      var capture = jobHooks[0];
++      if (capture !== undefined) return capture();
++    }
++    return undefined;
++  }
+   var reflectApply = Reflect.apply;
+   function noop() {}
+ 
+@@ -578,8 +591,9 @@
+   }
+ 
+   function handleResolved(self, deferred) {
++    var handler = self._y === 1 ? deferred.onFulfilled : deferred.onRejected;
+     enqueueJob(function() {
+-      var cb = self._y === 1 ? deferred.onFulfilled : deferred.onRejected;
++      var cb = handler;
+       var promise = deferred.promise;
+       if (promise === null) {
+         // Internal reaction: its result is discarded, so only a failure of
+@@ -603,7 +617,7 @@
+       } else {
+         resolve(promise, ret);
+       }
+-    });
++    }, handler, deferred.context);
+   }
+   function resolve(self, newValue) {
+     // Promise Resolution Procedure: https://github.com/promises-aplus/promises-spec#the-promise-resolution-procedure
+@@ -626,7 +640,7 @@
+         // then runs in a later job, even for a native Promise.
+         enqueueJob(function () {
+           doResolve((res, rej) => reflectApply(then, newValue, [res, rej]), self);
+-        });
++        }, then, captureJobContext());
+         return;
+       }
+     }
+@@ -682,6 +696,9 @@
+       // rejecting `errorPromise`.
+       this.promise = promise;
+       this.errorPromise = null;
++      // An internal reaction captures its context each time
++      // performInternalThen attaches it.
++      this.context = promise === null ? undefined : captureJobContext();
+     }
+   }
+ 
+@@ -915,7 +932,10 @@
+   // read when the caller has already done its own check.
+   // Note: keys not declared in Builtins.def are ignored by the
+   // JS-builtins registration loop, so this is safe to attach here.
+-  internalBytecodeResult.performInternalThen = handle;
++  internalBytecodeResult.performInternalThen = function (promise, handler) {
++    handler.context = captureJobContext();
++    handle(promise, handler);
++  };
+   // A reaction with no result Promise, reusable for every await of one
+   // async function invocation. `errorPromise` is rejected if a callback
+   // throws, and is required: nothing else can report that failure.
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 345f0dd7..3e56d61a 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -435,8 +435,10 @@ CallResult<HermesValue> hermesInternalUseEngineQueue(void *, Runtime &runtime) {
+ }
+ 
+ /// \code
+-///   HermesInternal.enqueueJob = function (func) {}
++///   HermesInternal.enqueueJob = function (func, handler, context) {}
+ /// \endcode
++/// With a handler argument, the job is a promise job: see
++/// Runtime::enqueuePromiseJob.
+ CallResult<HermesValue> hermesInternalEnqueueJob(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto callable = args.dyncastArg<Callable>(0);
+@@ -444,7 +446,36 @@ CallResult<HermesValue> hermesInternalEnqueueJob(void *, Runtime &runtime) {
+     return runtime.raiseTypeError(
+         "Argument to HermesInternal.enqueueJob must be callable");
+   }
+-  runtime.enqueueJob(callable.get());
++  if (args.getArgCount() >= 2) {
++    runtime.enqueuePromiseJob(
++        callable, args.getArgHandle(1), args.getArgHandle(2));
++  } else {
++    runtime.enqueueJob(callable.get());
++  }
++  return HermesValue::encodeUndefinedValue();
++}
++
++/// \code
++///   HermesInternal.getPromiseJobHooks = function () {}
++/// \endcode
++/// The object through which the internal Promise reads the host's capture
++/// callback; undefined once the internal bytecode's setup has finished.
++CallResult<HermesValue> hermesInternalGetPromiseJobHooks(
++    void *,
++    Runtime &runtime) {
++  return runtime.getPromiseJobHooks();
++}
++
++/// \code
++///   HermesInternal.setPromiseJobCallbacks = function (capture, before, after) {}
++/// \endcode
++/// Test-only access to Runtime::setPromiseJobCallbacks.
++CallResult<HermesValue> hermesInternalSetPromiseJobCallbacks(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  runtime.setPromiseJobCallbacks(
++      args.getArgHandle(0), args.getArgHandle(1), args.getArgHandle(2));
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
+@@ -828,6 +859,8 @@ HermesValue createHermesInternalObject(
+   // where HermesInternal might be explicitly disabled.
+   defineInternMethod(P::hasPromise, hermesInternalHasPromise);
+   defineInternMethod(P::enqueueJob, hermesInternalEnqueueJob);
++  defineInternMethodAndSymbol(
++      "getPromiseJobHooks", hermesInternalGetPromiseJobHooks);
+   defineInternMethod(
+       P::setPromiseRejectionTrackingHook,
+       hermesInternalSetPromiseRejectionTrackingHook);
+@@ -883,6 +916,8 @@ HermesValue createHermesInternalObject(
+     defineInternMethodAndSymbol("isProxy", hermesInternalIsProxy);
+     defineInternMethodAndSymbol("isLazy", hermesInternalIsLazy);
+     defineInternMethod(P::drainJobs, hermesInternalDrainJobs);
++    defineInternMethodAndSymbol(
++        "setPromiseJobCallbacks", hermesInternalSetPromiseJobCallbacks, 3);
+     defineInternMethodAndSymbol("getCallStack", hermesInternalGetCallStack, 0);
+   }
+ 
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index db5e0d68..5169c75d 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -696,8 +696,11 @@ void Runtime::markRoots(RootAcceptorWithNames &acceptor, bool markLongLived) {
+   {
+     MarkRootsPhaseTimer timer(*this, RootAcceptor::Section::Jobs);
+     acceptor.beginRootSection(RootAcceptor::Section::Jobs);
+-    for (Callable *&f : jobQueue_)
+-      acceptor.acceptPtr(f);
++    for (QueuedJob &queued : jobQueue_) {
++      acceptor.acceptPtr(queued.job);
++      acceptor.accept(queued.realmGlobal);
++      acceptor.accept(queued.context);
++    }
+     acceptor.endRootSection();
+   }
+ 
+@@ -1278,8 +1281,11 @@ ExecutionStatus Runtime::loadSegment(
+ Handle<JSObject> Runtime::runInternalJavaScript() {
+ #ifdef HERMESVM_INTERNAL_JAVASCRIPT_NATIVE
+   SHLegacyValue resOrExc;
+-  if (_sh_unit_init_guarded(
+-          getSHRuntime(*this), &sh_export_internal_unit, &resOrExc))
++  isRunningInternalJavaScript_ = true;
++  bool initialized = _sh_unit_init_guarded(
++      getSHRuntime(*this), &sh_export_internal_unit, &resOrExc);
++  isRunningInternalJavaScript_ = false;
++  if (initialized)
+     return makeHandle<JSObject>(HermesValue::fromRaw(resOrExc.raw));
+   hermes_fatal("Error evaluating internal unit.");
+ #else
+@@ -1326,11 +1332,13 @@ Handle<JSObject> Runtime::runInternalJavaScript() {
+   // is enabled, because the Promise implementation is a built-in.
+   flags.funcsAreBuiltins = hasMicrotaskQueue();
+ 
++  isRunningInternalJavaScript_ = true;
+   auto res = runBytecode(
+       std::move(bcResult.first),
+       flags,
+       /*sourceURL*/ "InternalBytecode.js",
+       makeNullHandle<Environment>());
++  isRunningInternalJavaScript_ = false;
+   // It is a fatal error for the internal bytecode to throw an exception.
+   assert(
+       res != ExecutionStatus::EXCEPTION && "Internal bytecode threw exception");
+@@ -2379,20 +2387,89 @@ void Runtime::freezeBuiltins() {
+   builtinsFrozen_ = true;
+ }
+ 
++void Runtime::enqueuePromiseJob(
++    Handle<Callable> job,
++    Handle<> handler,
++    Handle<> context) {
++  auto callable = Handle<Callable>::dyn_vmcast(handler);
++  HermesValue realmGlobal = callable && vmisa<Callable>(*promiseJobBefore_)
++      ? getRealmGlobal(getFunctionRealm(*callable))
++      : HermesValue::encodeNullValue();
++  jobQueue_.push_back({*job, realmGlobal, *context, true});
++}
++
++void Runtime::setPromiseJobCallbacks(
++    Handle<> capture,
++    Handle<> before,
++    Handle<> after) {
++  promiseJobBefore_ = before.getHermesValue();
++  promiseJobAfter_ = after.getHermesValue();
++  if (vmisa<JSObject>(*promiseJobHooks_)) {
++    (void)JSObject::putComputed_RJS(
++        Handle<JSObject>::vmcast(&promiseJobHooks_),
++        *this,
++        makeHandle(HermesValue::encodeTrustedNumberValue(0)),
++        capture);
++  }
++}
++
++CallResult<HermesValue> Runtime::getPromiseJobHooks() {
++  if (!isRunningInternalJavaScript_)
++    return HermesValue::encodeUndefinedValue();
++  if (!vmisa<JSObject>(*promiseJobHooks_))
++    promiseJobHooks_ = JSObject::create(*this).getHermesValue();
++  return *promiseJobHooks_;
++}
++
+ ExecutionStatus Runtime::drainJobs() {
+   GCScope gcScope{*this};
+   MutableHandle<Callable> job{*this};
++  MutableHandle<> realmGlobal{*this};
++  MutableHandle<> context{*this};
++  MutableHandle<> thrown{*this};
+   // Note that new jobs can be enqueued during the draining.
+   while (!jobQueue_.empty()) {
+     GCScopeMarkerRAII marker{gcScope};
+ 
+-    job = jobQueue_.front();
++    QueuedJob &front = jobQueue_.front();
++    job = front.job;
++    realmGlobal = front.realmGlobal;
++    context = front.context;
++    bool isWatched =
++        front.isPromiseJob && vmisa<Callable>(*promiseJobBefore_);
+     jobQueue_.pop_front();
+ 
++    if (isWatched) {
++      auto beforeRes = Callable::executeCall2(
++          Handle<Callable>::vmcast(&promiseJobBefore_),
++          *this,
++          Runtime::getUndefinedValue(),
++          *context,
++          *realmGlobal);
++      if (LLVM_UNLIKELY(beforeRes == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++    }
++
+     // Jobs are guaranteed to behave as thunks.
+     auto callRes =
+         Callable::executeCall0(job, *this, Runtime::getUndefinedValue());
+ 
++    if (isWatched && vmisa<Callable>(*promiseJobAfter_)) {
++      bool threw = callRes == ExecutionStatus::EXCEPTION;
++      if (threw) {
++        thrown = getThrownValue();
++        clearThrownValue();
++      }
++      auto afterRes = Callable::executeCall0(
++          Handle<Callable>::vmcast(&promiseJobAfter_),
++          *this,
++          Runtime::getUndefinedValue());
++      if (LLVM_UNLIKELY(afterRes == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      if (threw)
++        setThrownValue(*thrown);
++    }
++
+     // Early return to signal the caller. Note that the exceptional job has been
+     // popped, so re-invocation would pick up from the next available job.
+     if (LLVM_UNLIKELY(callRes == ExecutionStatus::EXCEPTION)) {
+diff --git a/test/hermes/hermes-internal.js b/test/hermes/hermes-internal.js
+index 22c9468b..795d3731 100644
+--- a/test/hermes/hermes-internal.js
++++ b/test/hermes/hermes-internal.js
+@@ -20,7 +20,8 @@
+ // enablePromiseRejectionTracker
+ // enqueueJob
+ // useEngineQueue
+-var SAFE_FIELDS_COUNT = 6;
++// getPromiseJobHooks
++var SAFE_FIELDS_COUNT = 7;
+ 
+ // Check that we can disable unsafe fields of HermesInternal.
+ print(Object.getOwnPropertyNames(HermesInternal).length)
+diff --git a/test/hermes/promise-job-callbacks.js b/test/hermes/promise-job-callbacks.js
+new file mode 100644
+index 00000000..faa5332d
+--- /dev/null
++++ b/test/hermes/promise-job-callbacks.js
+@@ -0,0 +1,95 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xmicrotask-queue -Xhermes-internal-test-methods -Xasync-generators -test262 %s | %FileCheck --match-full-lines %s
++
++// The host's promise job callbacks: capture runs when a reaction (including an
++// await) or a thenable job is created, and before and after run around each
++// promise job with that context and the global object of the job's realm.
++
++print(HermesInternal.getPromiseJobHooks());
++// CHECK: undefined
++
++var otherRealm = $262.createRealm();
++var other = otherRealm.global;
++var current = 'none';
++var log = [];
++
++function name(realm) {
++  return realm === globalThis ? 'main' : realm === other ? 'other' : realm;
++}
++
++HermesInternal.setPromiseJobCallbacks(
++  function capture() {
++    return current;
++  },
++  function before(context, realm) {
++    log.push('before ' + context + ' ' + name(realm));
++    current = context;
++  },
++  function after() {
++    log.push('after');
++    current = 'none';
++  },
++);
++
++current = 'then';
++Promise.resolve(1).then(function (v) {
++  log.push('callback ' + v + ' in ' + current);
++});
++current = 'none';
++
++var otherThen = otherRealm.evalScript('(function (v) { return v; })');
++current = 'other';
++Promise.resolve(2).then(otherThen);
++current = 'none';
++
++async function waits() {
++  log.push('start in ' + current);
++  await null;
++  log.push('resumed in ' + current);
++}
++current = 'await';
++waits();
++current = 'none';
++
++// A job that isn't a promise job, such as a queueMicrotask callback.
++HermesInternal.enqueueJob(function () {
++  log.push('microtask in ' + current);
++});
++
++current = 'thenable';
++Promise.resolve({
++  then: function (resolve) {
++    log.push('thenable in ' + current);
++    resolve(3);
++  },
++});
++current = 'none';
++
++setTimeout(function () {
++  HermesInternal.setPromiseJobCallbacks(undefined, undefined, undefined);
++  Promise.resolve().then(function () {
++    log.push('removed in ' + current);
++    print(log.join('\n'));
++  });
++}, 0);
++
++// CHECK-NEXT: start in await
++// CHECK-NEXT: before then main
++// CHECK-NEXT: callback 1 in then
++// CHECK-NEXT: after
++// CHECK-NEXT: before other other
++// CHECK-NEXT: after
++// CHECK-NEXT: before await main
++// CHECK-NEXT: resumed in await
++// CHECK-NEXT: after
++// CHECK-NEXT: microtask in none
++// CHECK-NEXT: before thenable main
++// CHECK-NEXT: thenable in thenable
++// CHECK-NEXT: after
++// CHECK-NEXT: removed in none
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index c7ea463a..0c4f096a 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -1224,6 +1224,86 @@ TEST_F(HermesRuntimeTestWithRealms, RealmsAreCollected) {
+       "false,true,1000,true");
+ }
+ 
++class HermesRuntimeTestWithPromiseJobs : public HermesRuntimeCustomConfigTest {
++ public:
++  HermesRuntimeTestWithPromiseJobs()
++      : HermesRuntimeCustomConfigTest(::hermes::vm::RuntimeConfig::Builder()
++                                          .withMicrotaskQueue(true)
++                                          .build()) {}
++};
++
++TEST_F(HermesRuntimeTestWithPromiseJobs, PromiseJobCallbacks) {
++  auto *jobs = castInterface<IHermesPromiseJobs>(rt.get());
++  ASSERT_NE(jobs, nullptr);
++  auto *realms = castInterface<IHermesRealms>(rt.get());
++  ASSERT_NE(realms, nullptr);
++  Object other = realms->createRealm();
++  realms->runInRealm(other, [&] {
++    rt->evaluateJavaScript(
++        std::make_unique<StringBuffer>("function handler() {}"), "");
++  });
++  rt->global().setProperty(
++      *rt, "otherHandler", other.getProperty(*rt, "handler"));
++  std::vector<std::string> log;
++  int captures = 0;
++  auto capture = Function::createFromHostFunction(
++      *rt,
++      PropNameID::forAscii(*rt, "capture"),
++      0,
++      [&](Runtime &, const Value &, const Value *, size_t) {
++        return Value(++captures);
++      });
++  auto before = Function::createFromHostFunction(
++      *rt,
++      PropNameID::forAscii(*rt, "before"),
++      2,
++      [&](Runtime &runtime, const Value &, const Value *args, size_t count) {
++        EXPECT_EQ(count, 2u);
++        std::string realm = args[1].isNull()
++            ? "none"
++            : Object::strictEquals(runtime, args[1].getObject(runtime), other)
++            ? "other"
++            : "main";
++        log.push_back(
++            "before " + std::to_string((int)args[0].getNumber()) + " " +
++            realm);
++        return Value::undefined();
++      });
++  auto after = Function::createFromHostFunction(
++      *rt,
++      PropNameID::forAscii(*rt, "after"),
++      0,
++      [&](Runtime &, const Value &, const Value *, size_t) {
++        log.push_back("after");
++        return Value::undefined();
++      });
++  jobs->setPromiseJobCallbacks(
++      Value(*rt, capture), Value(*rt, before), Value(*rt, after));
++  eval(
++      "Promise.resolve().then(function () {});"
++      "Promise.resolve().then(otherHandler);"
++      "Promise.reject().then(function () {});");
++  rt->drainMicrotasks();
++  EXPECT_EQ(captures, 3);
++  EXPECT_EQ(
++      log,
++      (std::vector<std::string>{
++          "before 1 main",
++          "after",
++          "before 2 other",
++          "after",
++          "before 3 none",
++          "after"}));
++
++  jobs->setPromiseJobCallbacks(
++      Value::undefined(), Value::undefined(), Value::undefined());
++  log.clear();
++  eval("Promise.resolve().then(function () {});");
++  rt->drainMicrotasks();
++  EXPECT_EQ(captures, 3);
++  EXPECT_TRUE(log.empty());
++}
++
+ class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
+  public:
+   HermesRuntimeTestWithTDZ()

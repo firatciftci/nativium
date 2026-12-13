@@ -1,6 +1,7 @@
 import type { TaskPriority } from "./events.ts";
 import { AbortSignal, onAbort, taskPriority, TaskSignal } from "./events.ts";
 import { idl } from "./idl.ts";
+import { JobVariable } from "./job-context.ts";
 
 type State = {
   priority: TaskPriority | TaskSignal;
@@ -21,10 +22,8 @@ const nativeClearTimeout: (id?: number) => void = Reflect.get(
   globalThis,
   "clearTimeout",
 );
-const loop: { current: State | null; isScheduled: boolean } = {
-  current: null,
-  isScheduled: false,
-};
+const task = new JobVariable<State | null>();
+const loop = { isScheduled: false };
 
 function rankOf(source: TaskPriority | TaskSignal): number {
   return RANKS[typeof source === "string" ? source : source.priority];
@@ -41,7 +40,7 @@ function runNext(): void {
   }
   const [entry] = best < 0 ? [] : queue.splice(best, 1);
   if (entry == null) return;
-  inState(null, entry.run);
+  task.run(null, entry.run);
 }
 
 function schedule(): void {
@@ -67,32 +66,6 @@ function remove(entry: Entry): void {
   if (index !== -1) queue.splice(index, 1);
 }
 
-function carry<A extends Array<unknown>, R>(
-  state: State,
-  callback: unknown,
-): unknown {
-  if (typeof callback !== "function") return callback;
-  return function (this: unknown, ...args: A): R {
-    const previous = loop.current;
-    loop.current = state;
-    try {
-      return Reflect.apply(callback, this, args) as R;
-    } finally {
-      loop.current = previous;
-    }
-  };
-}
-
-function inState(state: State | null, run: () => void): void {
-  const previous = loop.current;
-  loop.current = state;
-  try {
-    run();
-  } finally {
-    loop.current = previous;
-  }
-}
-
 function settle(
   state: State,
   result: unknown,
@@ -112,48 +85,13 @@ function settle(
     return;
   }
   queueMicrotask(() => {
-    inState(state, () => {
+    task.run(state, () => {
       try {
         Reflect.apply(then, result, [resolve, reject]);
       } catch (error) {
         reject(error);
       }
     });
-  });
-}
-
-function propagate(): void {
-  const original: unknown = Reflect.get(Promise.prototype, "then");
-  if (typeof original !== "function") return;
-  Reflect.defineProperty(Promise.prototype, "then", {
-    value: function then(
-      this: Promise<unknown>,
-      onFulfilled?: unknown,
-      onRejected?: unknown,
-    ): unknown {
-      const state = loop.current;
-      return Reflect.apply(
-        original,
-        this,
-        state == null
-          ? [onFulfilled, onRejected]
-          : [carry(state, onFulfilled), carry(state, onRejected)],
-      );
-    },
-    writable: true,
-    configurable: true,
-  });
-  const microtask: unknown = Reflect.get(globalThis, "queueMicrotask");
-  if (typeof microtask !== "function") return;
-  Reflect.defineProperty(globalThis, "queueMicrotask", {
-    value: function queueMicrotask(callback: unknown): void {
-      const state = loop.current;
-      Reflect.apply(microtask, globalThis, [
-        state == null ? callback : carry(state, callback),
-      ]);
-    },
-    writable: true,
-    configurable: true,
   });
 }
 
@@ -268,7 +206,7 @@ function post(
     const entry: Entry = {
       rank: () => rankOf(source) + 1,
       run: () => {
-        inState(state, () => {
+        task.run(state, () => {
           try {
             settle(
               state,
@@ -330,7 +268,7 @@ export class Scheduler {
           "Failed to execute 'yield' on 'Scheduler': Illegal invocation",
         ),
       );
-    const state = loop.current;
+    const state = task.get();
     const source = state?.priority ?? "user-visible";
     const signal = state?.signal ?? null;
     if (signal?.aborted === true) return Promise.reject(signal.reason);
@@ -356,9 +294,6 @@ export class Scheduler {
 idl(Scheduler);
 
 export function installScheduler(isRouted: boolean): Scheduler {
-  if (isRouted) {
-    propagate();
-    routeTimers();
-  }
+  if (isRouted) routeTimers();
   return new Scheduler(SCHEDULER);
 }
