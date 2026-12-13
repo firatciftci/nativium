@@ -10,7 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -179,5 +179,29 @@ async function rendersOnVm(name: string): Promise<void> {
   "release bundles on the Hermes VM",
   () => {
     it.each(apps)("renders %s's first frame", rendersOnVm, 600_000);
+
+    it("keeps the frames of small functions in release stacks", async () => {
+      const bundle = mkdtempSync(path.join(tmpdir(), "nativium-inline-"));
+      try {
+        writeFileSync(
+          path.join(bundle, "main.js"),
+          [
+            "(() => {",
+            "  function inner() { return new Error().stack; }",
+            "  function outer() { return inner(); }",
+            "  print(outer());",
+            "})();",
+          ].join("\n"),
+        );
+        compile(bundle);
+        const lines = await runOnVm(bundle);
+        const frames = lines
+          .filter((line) => line.trimStart().startsWith("at "))
+          .map((line) => line.trim().split(" ", 2)[1]);
+        expect(frames.slice(0, 2)).toEqual(["inner", "outer"]);
+      } finally {
+        rmSync(bundle, { recursive: true, force: true });
+      }
+    }, 60_000);
   },
 );
