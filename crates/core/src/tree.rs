@@ -1058,6 +1058,10 @@ impl Tree {
         self.get(root).and_then(|node| node.host)
     }
 
+    pub fn flat_parent(&self, id: NodeId) -> Option<NodeId> {
+        self.get(id).and_then(|node| node.parent)
+    }
+
     pub fn composed_parent(&self, id: NodeId) -> Option<NodeId> {
         let node = self.node(id);
         node.dom.parent.or(node.host)
