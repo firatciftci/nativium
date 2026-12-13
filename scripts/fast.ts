@@ -9,30 +9,61 @@ type Step = {
   name: string;
   command: string;
   args: Array<string>;
+  limit?: number;
   summary?: (output: string) => string;
 };
 
 const failures: Array<string> = [];
+const running = new Set<number>();
+
+function stop(pid: number): void {
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {}
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
+  process.on(signal, () => {
+    for (const pid of running) stop(pid);
+    process.exit(1);
+  });
 
 async function didPass({
   name,
   command,
   args,
+  limit = 120,
   summary,
 }: Step): Promise<boolean> {
   const started = performance.now();
   const chunks: Array<Buffer> = [];
-  const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(command, args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
   for (const stream of [child.stdout, child.stderr])
     stream.on("data", (chunk: Buffer) => {
       chunks.push(chunk);
     });
+  const { pid } = child;
+  if (pid != null) running.add(pid);
+  const timing = { isOverdue: false };
+  const timer = setTimeout(() => {
+    timing.isOverdue = true;
+    if (pid != null) stop(pid);
+  }, limit * 1000);
   const code = await new Promise<number>((resolve) => {
     child.on("close", (exit) => resolve(exit ?? 1));
   });
+  clearTimeout(timer);
+  if (pid != null) running.delete(pid);
   const output = Buffer.concat(chunks).toString("utf8");
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
-  const details = code === 0 && summary != null ? `: ${summary(output)}` : "";
+  const details = timing.isOverdue
+    ? `: stopped at its ${limit} s limit`
+    : code === 0 && summary != null
+      ? `: ${summary(output)}`
+      : "";
   process.stdout.write(
     `${code === 0 ? "ok" : "FAIL"} ${name} ${seconds} s${details}\n`,
   );
@@ -137,6 +168,7 @@ const results = await Promise.all([
     name: "gl glue",
     command: "node",
     args: ["scripts/gpu/generate-gl.ts", "--check"],
+    limit: 300,
   }),
   didPassInOrder([
     { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
@@ -158,7 +190,12 @@ const results = await Promise.all([
   ]),
   (async () => {
     const isReady = await didPassInOrder([
-      { name: "build:node", command: "node", args: ["scripts/build-node.ts"] },
+      {
+        name: "build:node",
+        command: "node",
+        args: ["scripts/build-node.ts"],
+        limit: 900,
+      },
       {
         name: "kit sync",
         command: "pnpm",
@@ -167,12 +204,18 @@ const results = await Promise.all([
     ]);
     const done = await Promise.all([
       isReady &&
-        didPass({ name: "check", command: "pnpm", args: ["run", "check"] }),
+        didPass({
+          name: "check",
+          command: "pnpm",
+          args: ["run", "check"],
+          limit: 600,
+        }),
       isReady &&
         didPass({
           name: "vitest",
           command: "pnpm",
           args: ["exec", "vitest", "run"],
+          limit: 900,
           summary: vitestSummary,
         }),
       didPassInOrder([
@@ -187,11 +230,13 @@ const results = await Promise.all([
             "-D",
             "warnings",
           ],
+          limit: 900,
         },
         {
           name: "cargo test",
           command: "cargo",
           args: ["test", "--workspace"],
+          limit: 900,
           summary: cargoSummary,
         },
       ]),
