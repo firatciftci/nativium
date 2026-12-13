@@ -1250,29 +1250,43 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         canvas.restore()
       }
     }
-    drawInk(canvas, text, ink, tint, null, null)
+    drawInk(canvas, text, ink, tint, null, null, shadows)
   }
 
-  private fun drawInk(canvas: Canvas, text: String, ink: TextInk?, glyphColor: Int, shadowColor: Int?, mask: MaskFilter?) {
+  private fun drawInk(
+    canvas: Canvas,
+    text: String,
+    ink: TextInk?,
+    glyphColor: Int,
+    shadowColor: Int?,
+    mask: MaskFilter?,
+    highlighted: Boolean = false,
+  ) {
     val density = root.density
     val lines = ink?.lines.orEmpty()
+    val highlights = if (highlighted) decor?.highlights.orEmpty() else emptyList()
+    val extent = if (orientation in 1..4) boxWidth else boxHeight
+    for (span in highlights) {
+      if (span.isText) continue
+      fill.color = span.color
+      canvas.drawRect(span.x * density, 0f, (span.x + span.width) * density, extent * density, fill)
+    }
     fill.maskFilter = mask
     for (line in lines) if (!line.overText) drawInkLine(canvas, line, shadowColor)
     val paint = textPaint()
-    paint.color = glyphColor
     paint.maskFilter = mask
     val gaps = ink?.decor?.gaps ?: IntArray(0)
     val gapSizes = ink?.decor?.gapSizes?.let { sizes -> FloatArray(sizes.size) { sizes[it] * density } } ?: FloatArray(0)
-    glyphs(canvas, text, paint, gaps, gapSizes)
-    val stroke = ink?.decor?.strokeWidth ?: 0f
-    if (stroke > 0f) {
-      paint.style = Paint.Style.STROKE
-      paint.strokeWidth = stroke * density
-      paint.strokeJoin = Paint.Join.MITER
-      paint.color = shadowColor ?: ink?.decor?.strokeColor ?: glyphColor
-      glyphs(canvas, text, paint, gaps, gapSizes)
-      paint.style = Paint.Style.FILL
-      paint.strokeWidth = 0f
+    val texts = highlights.filter { it.isText }
+    canvas.save()
+    for (span in texts) canvas.clipOutRect(span.x * density, -REACH, (span.x + span.width) * density, REACH)
+    drawGlyphRun(canvas, text, paint, glyphColor, shadowColor ?: ink?.decor?.strokeColor, gaps, gapSizes)
+    canvas.restore()
+    for (span in texts) {
+      canvas.save()
+      canvas.clipRect(span.x * density, -REACH, (span.x + span.width) * density, REACH)
+      drawGlyphRun(canvas, text, paint, span.color, ink?.decor?.strokeColor, gaps, gapSizes)
+      canvas.restore()
     }
     paint.maskFilter = null
     for (line in lines) if (line.overText) drawInkLine(canvas, line, shadowColor)
@@ -1289,6 +1303,29 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     marker.maskFilter = null
   }
 
+  private fun drawGlyphRun(
+    canvas: Canvas,
+    text: String,
+    paint: TextPaint,
+    color: Int,
+    strokeColor: Int?,
+    gaps: IntArray,
+    gapSizes: FloatArray,
+  ) {
+    paint.color = color
+    glyphs(canvas, text, paint, gaps, gapSizes)
+    val stroke = decor?.strokeWidth ?: 0f
+    if (stroke > 0f) {
+      paint.style = Paint.Style.STROKE
+      paint.strokeWidth = stroke * root.density
+      paint.strokeJoin = Paint.Join.MITER
+      paint.color = strokeColor ?: color
+      glyphs(canvas, text, paint, gaps, gapSizes)
+      paint.style = Paint.Style.FILL
+      paint.strokeWidth = 0f
+    }
+  }
+
   private fun drawInkLine(canvas: Canvas, line: InkLine, shadowColor: Int?) {
     fill.color = shadowColor ?: line.color
     canvas.drawPath(line.path, fill)
@@ -1296,6 +1333,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   companion object {
     const val NONE = -1
+    private const val REACH = 1e6f
     private const val RESIZER_LEFT = 4
     private const val RESIZER_DARK = 0x99000000.toInt()
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()

@@ -7176,7 +7176,7 @@
     "member:Window.open": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:Window.opener": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},
     "member:Window.orientation": {"chromium":true,"bcd":false,"core":true,"status":"supported","group":"window"},
-    "member:Window.origin": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},
+    "member:Window.origin": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:Window.originAgentCluster": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},
     "member:Window.outerHeight": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:Window.outerWidth": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},

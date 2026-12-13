@@ -425,6 +425,7 @@ pub struct Core {
     shape_asks: Vec<Rc<str>>,
     layout: LayoutState,
     changes: Changes,
+    highlights: Vec<(u32, NodeId, u32, u32)>,
     render: Vec<RenderNode>,
     render_index: rustc_hash::FxHashMap<NodeId, usize>,
     main_len: usize,
@@ -513,6 +514,7 @@ impl Core {
                 layout: true,
                 ..Changes::default()
             },
+            highlights: Vec::new(),
             render: Vec::new(),
             render_index: rustc_hash::FxHashMap::default(),
             main_len: 0,
