@@ -273,6 +273,16 @@ export type Host = Backend & {
   ) => void;
   setGlobalIndex?: (global: object, index: number, value?: unknown) => void;
   createWindowProxy?: (global: object) => object;
+  setDynamicImportCallback?: (
+    callback:
+      | ((
+          specifier: string,
+          attributes: Record<string, string>,
+          referrer: string | undefined,
+          global: object,
+        ) => unknown)
+      | undefined,
+  ) => void;
   setWindowProxyTarget?: (proxy: object, global: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
