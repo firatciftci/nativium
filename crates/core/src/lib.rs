@@ -2205,8 +2205,8 @@ impl Core {
                         force_children = true;
                     }
                 }
-                if self.styles[id].as_ref() != Some(&style)
-                    && self.tree.element(id).is_some_and(|element| element.svg)
+                if self.tree.element(id).is_some_and(|element| element.svg)
+                    && self.styles[id].as_ref() != Some(&style)
                     && let Some(root) = self.tree.svg_root(id)
                 {
                     self.redraw.insert(root);
