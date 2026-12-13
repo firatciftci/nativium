@@ -8,13 +8,13 @@ A SvelteKit app runs on iOS and Android with the routes, `load` functions, and f
 pnpm create nativium my-app --template sveltekit
 ```
 
-If you already have an app, import `sveltekit` from `@nativium/sveltekit/vite` with the same config as before, and add `nativium` after it:
+If you already have an app, add `@nativium/sveltekit` to your dependencies. Put `nativium` after SvelteKit's own plugin, which keeps the config it had. `nativium` finds the integration in your `package.json`:
 
 ```ts
 /// file: vite.config.ts
-import { sveltekit } from "@nativium/sveltekit/vite";
 import { nativium } from "@nativium/vite";
 import adapter from "@sveltejs/adapter-node";
+import { sveltekit } from "@sveltejs/kit/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({

@@ -1,6 +1,6 @@
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
-import { svelte } from "@nativium/svelte/vite";
 import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";

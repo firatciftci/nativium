@@ -35,7 +35,7 @@ const label = `${root}/label.ts`;
 const config = `${root}/vite.config.ts`;
 writeFileSync(
   config,
-  'import { svelte } from "@nativium/svelte/vite";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
+  'import { svelte } from "@sveltejs/vite-plugin-svelte";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
 );
 
 function find(tree: Tree, isMatch: (node: Tree) => boolean): Tree | null {

@@ -33,6 +33,7 @@ import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
 import { documentSource, headScripts } from "./document-markup.ts";
 import { Hub } from "./hub.ts";
+import { integrate } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
 import { mirrorLoopback } from "./loopback.ts";
 import { lazyParts } from "./parts.ts";
@@ -144,12 +145,12 @@ function scopedConfigEnvironment(
   return typeof hook === "function" ? wrapped : { ...hook, handler: wrapped };
 }
 
-export function scoped(
-  plugins: Array<Plugin>,
+function scopedHooks(
+  plugin: Plugin,
   environment: Environment | "web",
-): Array<Plugin> {
-  return plugins.map((plugin) => ({
-    ...plugin,
+): Pick<Plugin, "applyToEnvironment" | "configEnvironment"> {
+  const applies = plugin.applyToEnvironment;
+  return {
     ...(plugin.configEnvironment != null && {
       configEnvironment: scopedConfigEnvironment(
         plugin.configEnvironment,
@@ -158,9 +159,27 @@ export function scoped(
     }),
     applyToEnvironment(env): Applies {
       if (!isInScope(environment, env.name, env.config.mode)) return false;
-      return plugin.applyToEnvironment?.(env) ?? true;
+      return applies?.(env) ?? true;
     },
+  };
+}
+
+export function scoped(
+  plugins: Array<Plugin>,
+  environment: Environment | "web",
+): Array<Plugin> {
+  return plugins.map((plugin) => ({
+    ...plugin,
+    ...scopedHooks(plugin, environment),
   }));
+}
+
+export function restrict(
+  plugins: Array<Plugin>,
+  environment: Environment | "web",
+): void {
+  for (const plugin of plugins)
+    Object.assign(plugin, scopedHooks(plugin, environment));
 }
 
 const WEB_VIEW_TARGET = "chrome66";
@@ -749,7 +768,7 @@ function native(
   };
 }
 
-export function nativium({
+export async function nativium({
   entry = "/src/main.ts",
   intl = {},
   app = {},
@@ -758,7 +777,8 @@ export function nativium({
   entry?: string;
   intl?: IntlOptions;
   app?: AppOptions;
-} = {}): Array<Plugin> {
+} = {}): Promise<Array<Plugin>> {
+  const integrations = await integrate(process.cwd());
   const source: Source = { entry };
   const capabilities = capabilitiesPlugin(config.capabilities);
   const workers: WorkerFiles = {
@@ -767,6 +787,7 @@ export function nativium({
     serve: (file) => file,
   };
   return [
+    ...integrations,
     webViewScripts(),
     nativeSpecs(),
     ...scoped(

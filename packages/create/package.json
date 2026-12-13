@@ -20,6 +20,7 @@
   "devDependencies": {
     "@sveltejs/adapter-node": "6.0.7",
     "@sveltejs/kit": "3.4.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^26.6.11",
     "bits-ui": "2.24.0",

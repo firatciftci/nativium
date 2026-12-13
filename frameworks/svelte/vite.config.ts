@@ -1,4 +1,4 @@
-import { svelte } from "@nativium/svelte/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { nativium } from "@nativium/vite";
 import { defineConfig } from "vite";
 

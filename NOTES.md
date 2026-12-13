@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: nativium() finds integrations automatically
+
+- An app uses its framework's own Vite plugin (`svelte()` from `@sveltejs/vite-plugin-svelte`, `sveltekit()` from `@sveltejs/kit/vite`) and puts `nativium()` after it. The `svelte` and `sveltekit` exports, which wrapped those plugins, are gone.
+- `nativium()` reads the `package.json` in the folder Vite runs in. It imports the `/vite` entry of every `@nativium/*` package listed there, and that entry's `integration()` returns the integrations the package declares, each of which names the plugin of its framework that it pairs with. `@nativium/vite` keeps no list of frameworks.
+- In a `pre` config hook, `nativium:integrations` finds the entry of `plugins` that holds that plugin and hands the integration its plugins. If an integration's framework plugin is missing, Vite stops with a message that names the plugin to add. If two integrations pair with the same plugin, Vite stops and names both. When Vite's root is another folder (a test fixture inside the repo, say) and its config has no such plugin, the integration's own plugins stay off instead.
+- The Svelte integration changes the Svelte plugin's objects in place. The plugin's own compile step runs for the native environment, which is a `client` consumer, so it compiles client code with the app's options. The integration inlines component CSS only in the native environment and in Vitest.
+- The integration reads Kit's own validated config and leaves SvelteKit's plugins in the web environments. `version.pollInterval` is now whatever the app sets in SvelteKit, not 0.
+- The `ui` option is gone. When `@nativium/ui` is installed, its native components always replace Bits UI and Vaul in the native build. The automatic `customElement` detection is gone too. If an app compiles custom elements, it sets that option in Svelte's own plugin.
+
 ### 2026-12-13: every framework with its own plugin and nothing else
 
 - The native environment is a `client` consumer for every app. Before, it was a `server` consumer unless an integration said otherwise, and Vue and Solid compiled components for server rendering, which rendered nothing on a device. The change leaves Svelte, Preact, and SvelteKit as they were: Svelte forces client output itself, Preact has no plugin, and SvelteKit already sets `client`. The Vue and Solid docs lost their `consumer` setting.

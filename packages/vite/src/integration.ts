@@ -1,8 +1,10 @@
 export { CAPABILITIES_FILE } from "./capabilities.ts";
 export type { Capabilities, Location } from "./capabilities.ts";
+export type { Integration } from "./integrations.ts";
 export {
   lowerCss,
   NATIVE,
+  restrict,
   scoped,
   sheetSource,
   warnUnsupported,

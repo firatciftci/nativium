@@ -45,8 +45,8 @@ it("creates the files that the project structure page lists", () => {
     "vite.config.ts",
   ]);
   expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
-    `import { svelte } from "@nativium/svelte/vite";
-import { nativium } from "@nativium/vite";
+    `import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite";
 
 export default defineConfig({
@@ -66,9 +66,9 @@ it("writes a SvelteKit config with the plugins on their own lines", () => {
     ui: true,
   });
   expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toBe(
-    `import { sveltekit } from "@nativium/sveltekit/vite";
-import { nativium } from "@nativium/vite";
+    `import { nativium } from "@nativium/vite";
 import adapter from "@sveltejs/adapter-node";
+import { sveltekit } from "@sveltejs/kit/vite";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 

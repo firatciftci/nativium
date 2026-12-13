@@ -73,9 +73,9 @@ type Framework = {
 const FRAMEWORKS: Record<Template, Framework> = {
   svelte: {
     runtime: ["@nativium/svelte", "svelte"],
-    tools: ["svelte-check"],
+    tools: ["@sveltejs/vite-plugin-svelte", "svelte-check"],
     check: "svelte-check",
-    imports: { "@nativium/svelte/vite": "{ svelte }" },
+    imports: { "@sveltejs/vite-plugin-svelte": "{ svelte }" },
     plugins: ["svelte()"],
   },
   sveltekit: {
@@ -84,12 +84,13 @@ const FRAMEWORKS: Record<Template, Framework> = {
       "@nativium/sveltekit",
       "@sveltejs/adapter-node",
       "@sveltejs/kit",
+      "@sveltejs/vite-plugin-svelte",
       "svelte-check",
     ],
     check: "svelte-kit sync && svelte-check",
     imports: {
-      "@nativium/sveltekit/vite": "{ sveltekit }",
       "@sveltejs/adapter-node": "adapter",
+      "@sveltejs/kit/vite": "{ sveltekit }",
     },
     plugins: ["sveltekit({ adapter: adapter() })"],
   },

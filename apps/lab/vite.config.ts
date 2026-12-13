@@ -1,5 +1,5 @@
-import { svelte } from "@nativium/svelte/vite";
 import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 
