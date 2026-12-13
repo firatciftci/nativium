@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: style sharing between siblings, declarations expanded once, and rule keys
+
+- An element now takes the computed style of a sibling styled earlier in the same pass, when both have the same tag, namespace, classes, attributes, and element state. Neither may have an `id`, a `style` attribute, presentational hints, a shadow root, or a slot, and neither may be a form control, a media element, `bdi`, or an element with `dir="auto"`. Rules whose selectors look at siblings or children (`+`, `~`, `:first-child`, `:last-child`, `:only-child`, `:nth-*`, `*-of-type`, `:empty`, `:has()`, or `:focus-within`) run again on both elements, and the style is shared only when the results agree. Servo's `StyleSharingCache` works the same way, with its revalidation selectors.
+- Each declaration expands its shorthand only once, the first time an element uses it, unless its value contains `var()` or `env()`. Before this, every element parsed every matched declaration again.
+- Rules are now found through the class, tag, attribute, or element state that the subject of each selector requires, as the buckets of Blink's `RuleSet` do (`attr_rules_` and `focus_visible_pseudo_class_rules_`, for example). A list of plain tags in `:is()` or `:where()` counts as a tag. Before this, selectors such as `[hidden]` and `:focus-visible` ran against every element, which made up most of the matching work.
+- The matched properties cache used only the declarations and the parent as its key, so two `dir="auto"` siblings with different text could get the same direction. Its key now also holds the element's auto direction, and whether the element is a capability element or a date or time input.
+- With 120 `container-type: size` cells (1,201 nodes), the first style and layout went from 2.5 ms to 1.7 ms (1.5 ms without containers), against 1.0 ms in headless Chromium. About 40% of what remains is layout. The `StyleSharing` oracle fixture covers the cases that must not share.
+- Checked against prior art: Servo's `style/sharing` (`StyleSharingCache` and its revalidation), and Blink's `RuleSet` buckets and `MatchedPropertiesCache`.
+
 ### 2026-12-13: the Navigation API
 
 - `navigation` and its interfaces (`Navigation`, `NavigateEvent`, `NavigationHistoryEntry`, `NavigationDestination`, `NavigationTransition`, `NavigationActivation`, `NavigationCurrentEntryChangeEvent`, and `NavigationPrecommitController`) work in the app's window. Every navigation fires `navigate` and `currententrychange` the way Chromium does: `pushState()`, `replaceState()`, fragment navigations, link clicks, form submissions, `location` changes, reloads, and traversals. Session history, `History`, and `Location` now live in `dom/navigation.ts`, next to the rest of the API.
