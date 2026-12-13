@@ -5553,7 +5553,10 @@ function requestFrame(): void {
 const fixup = { isPending: false, isPosted: false };
 
 function canKeepFocus(element: SNElement): boolean {
-  if (!isFocusable(element) || !isRendered(element)) return false;
+  const isOpenDialog =
+    slots(element).tag === "dialog" && slots(element).attributes.has("open");
+  if (!(isOpenDialog || isFocusable(element)) || !isRendered(element))
+    return false;
   for (
     let current: SNElement = element, parent = nodeTree.element(current);
     parent != null;

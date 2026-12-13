@@ -80,7 +80,7 @@ impl Fonts {
         let key = FontKey {
             family: style.font_family.clone(),
             size: style.font_size.to_bits(),
-            weight: style.font_weight,
+            weight: style.font_weight.round() as u16,
             italic: style.italic,
             letter_spacing: style.letter_spacing.to_bits(),
             numeric: style.numeric,

@@ -106,6 +106,27 @@ fn close(actual: f32, expected: f32) -> bool {
 }
 
 #[test]
+fn range_paints_no_box_of_its_own() {
+    let mut b = Builder::new();
+    let range = b.element(
+        "input",
+        &[
+            ("type", "range"),
+            ("style", "background: blue; border: 2px solid green"),
+        ],
+    );
+    let plain = b.element("input", &[("type", "range"), ("style", "appearance: none")]);
+    let mut core = b.core();
+    core.frame(range);
+    let themed = core.computed(range).expect("style").clone();
+    let look = core.theme(range, &themed, [133.0, 20.0]).expect("look");
+    assert_eq!(look.fill, Rgba::TRANSPARENT);
+    assert_eq!(look.border, None);
+    let bare = core.computed(plain).expect("style").clone();
+    assert!(core.theme(plain, &bare, [129.0, 16.0]).is_none());
+}
+
+#[test]
 fn range_draws_chromium_track_value_and_thumb() {
     let mut b = Builder::new();
     let range = b.element("input", &[("type", "range")]);
