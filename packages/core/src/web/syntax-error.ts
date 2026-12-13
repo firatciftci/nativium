@@ -46,7 +46,7 @@ const CLOSERS = new Set([")", "]", "}"]);
 const ASSIGNMENTS = new Set(["=", "_="]);
 const STATEMENT_HEADS = new Set([")", "else", "do"]);
 const BINDING_STARTS = new Set(["name", "[", "{"]);
-const NOT_OPERANDS = new Set(["eof", "}", ")", "]", ";", ",", ":"]);
+const NOT_OPERANDS = new Set(["eof", "}", ")", "]", ";", ",", ":", "=", "_="]);
 const LINE_BREAK = /\r\n?|[\n\u{2028}\u{2029}]/gu;
 const NUMBER_PART = /[\w$.]/;
 
@@ -683,7 +683,6 @@ export function syntaxFailure(
   }
 }
 
-const FUNCTION_HEAD = "(function anonymous(";
 const PARAMETER_ENDS = new Set(["name", "]", "}", ")", "num", "string"]);
 
 function isPastEnd(source: string, end: number): boolean {
@@ -705,10 +704,10 @@ function isPastEnd(source: string, end: number): boolean {
   return comments.some(([start, stop]) => start < end && stop > end);
 }
 
-function isClosedEarly(source: string, end: number): boolean {
+function isClosedEarly(source: string, end: number, head: number): boolean {
   const { before } = placeOf(source, end, false);
   let depth = 0;
-  for (const token of before.slice(4)) {
+  for (const token of before.slice(head)) {
     const { label } = token.type;
     if (OPENERS.has(label)) depth += 1;
     else if (depth === 0 && label === ")") return true;
@@ -717,7 +716,7 @@ function isClosedEarly(source: string, end: number): boolean {
   return false;
 }
 
-function isStoppedEarly(source: string, end: number): boolean {
+function isStoppedEarly(source: string, end: number, head: number): boolean {
   try {
     parse(source, options(false));
     return false;
@@ -726,7 +725,7 @@ function isStoppedEarly(source: string, end: number): boolean {
     if (at >= end || !message.startsWith("Unexpected token")) return false;
     const { before } = placeOf(source, at, false);
     return (
-      enclosing(before.slice(4)) == null &&
+      enclosing(before.slice(head)) == null &&
       PARAMETER_ENDS.has(before.at(-1)?.type.label ?? "")
     );
   }
@@ -742,11 +741,17 @@ function isSingleFunction(source: string): boolean {
   );
 }
 
-export function functionFailure(parameters: string, body: string): string {
-  const source = `${FUNCTION_HEAD}${parameters}\n) {\n${body}\n})`;
-  const end = FUNCTION_HEAD.length + parameters.length + 1;
+export function functionFailure(
+  kind: string,
+  parameters: string,
+  body: string,
+): string {
+  const head = `(${kind} anonymous(`;
+  const source = `${head}${parameters}\n) {\n${body}\n})`;
+  const end = head.length + parameters.length + 1;
   if (isPastEnd(source, end)) return "Unexpected end of arg string";
-  if (isClosedEarly(source, end) || isStoppedEarly(source, end))
+  const tokens = [...tokenizer(head, options(false))].length;
+  if (isClosedEarly(source, end, tokens) || isStoppedEarly(source, end, tokens))
     return "Arg string terminates parameters early";
   return (
     syntaxFailure(source, false)?.message ??

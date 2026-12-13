@@ -285,6 +285,18 @@ export type Host = Backend & {
         ) => unknown)
       | undefined,
   ) => void;
+  setSyntaxErrorCallback?: (
+    callback:
+      | ((
+          kind: string,
+          source: string,
+          message: string,
+          isStrict: boolean,
+          parameters: string | undefined,
+          body: string | undefined,
+        ) => string | undefined)
+      | undefined,
+  ) => void;
   setWindowProxyTarget?: (proxy: object, global: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
