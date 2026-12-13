@@ -1,0 +1,427 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 15:32:37 -0500
+Subject: [PATCH] Let the host make a resizable ArrayBuffer over memory it
+ grows in place
+
+A WebAssembly memory's resizable buffer aliases linear memory that the host reserves up front and grows in place, from JavaScript or from WebAssembly code. IHermesResizableBuffers::createResizableArrayBuffer(data, maxSize, length, resize, release) makes one. Its byteLength is the host's atomic length, so the buffer and its length-tracking views follow the memory whenever the host grows it. ArrayBuffer.prototype.resize calls resize, which returns whether the host resized the memory, and throws a RangeError when it didn't. release runs once no buffer uses the memory. HermesInternal has it as a test method, along with a method that grows such a buffer as its host would.
+
+ArrayBufferCopyAndDetach now copies the current size of an external buffer, and detaching a buffer forgets the length it tracked.
+---
+ API/hermes/hermes.cpp                         | 34 ++++++++
+ API/hermes/hermes.h                           | 31 ++++++++
+ include/hermes/VM/JSArrayBuffer.h             | 20 ++++-
+ lib/VM/JSArrayBuffer.cpp                      | 46 ++++++++++-
+ lib/VM/JSLib/HermesInternal.cpp               | 78 +++++++++++++++++++
+ .../hermes/external-resizable-array-buffer.js | 53 +++++++++++++
+ 6 files changed, 258 insertions(+), 4 deletions(-)
+ create mode 100644 test/hermes/external-resizable-array-buffer.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 500d7275..d46e9db6 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -293,6 +293,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesWindowProxy,
+                                 public IHermesDynamicImport,
+                                 public IHermesSyntaxErrors,
++                                public IHermesResizableBuffers,
+                                 public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+@@ -1410,6 +1411,12 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       std::function<void()> release) override;
+   int waitAtomics(void *address, uint64_t expected, bool is64, double timeout)
+       override;
++  jsi::ArrayBuffer createResizableArrayBuffer(
++      uint8_t *data,
++      size_t maxSize,
++      std::shared_ptr<std::atomic<uint32_t>> length,
++      std::function<bool(size_t)> resize,
++      std::function<void()> release) override;
+   uint32_t notifyAtomics(void *address, double count) override;
+   std::shared_ptr<void> getSharedArrayBufferBlock(
+       const jsi::Object &object) override;
+@@ -1692,6 +1699,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesHTMLDDA *>(this);
+   } else if (interfaceUUID == IHermesGlobalIndices::uuid) {
+     return static_cast<IHermesGlobalIndices *>(this);
++  } else if (interfaceUUID == IHermesResizableBuffers::uuid) {
++    return static_cast<IHermesResizableBuffers *>(this);
+   } else if (interfaceUUID == IHermesWindowProxy::uuid) {
+     return static_cast<IHermesWindowProxy *>(this);
+   } else if (interfaceUUID == IHermesDynamicImport::uuid) {
+@@ -1834,6 +1843,31 @@ jsi::Object HermesRuntimeImpl::createSharedArrayBuffer(
+       data, size, std::move(release)));
+ }
+ 
++jsi::ArrayBuffer HermesRuntimeImpl::createResizableArrayBuffer(
++    uint8_t *data,
++    size_t maxSize,
++    std::shared_ptr<std::atomic<uint32_t>> length,
++    std::function<bool(size_t)> resize,
++    std::function<void()> release) {
++  vm::GCScope gcScope(runtime_);
++  struct : public vm::Locals {
++    vm::PinnedValue<vm::JSArrayBuffer> buf;
++  } lv;
++  vm::LocalsRAII lraii(runtime_, &lv);
++  lv.buf = vm::JSArrayBuffer::create(
++      runtime_,
++      vm::Handle<vm::JSObject>::vmcast(&runtime_.arrayBufferPrototype));
++  vm::JSArrayBuffer::setExternalResizableDataBlock(
++      runtime_,
++      lv.buf,
++      data,
++      static_cast<double>(maxSize),
++      std::move(length),
++      std::move(resize),
++      std::move(release));
++  return add<jsi::ArrayBuffer>(lv.buf.getHermesValue());
++}
++
+ int HermesRuntimeImpl::waitAtomics(
+     void *address,
+     uint64_t expected,
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index a364a830..13ff918c 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -8,6 +8,7 @@
+ #pragma once
+ 
+ #include <exception>
++#include <atomic>
+ #include <functional>
+ #include <list>
+ #include <map>
+@@ -352,6 +353,36 @@ class HERMES_EXPORT IHermesSyntaxErrors : public jsi::ICast {
+   ~IHermesSyntaxErrors() = default;
+ };
+ 
++/// Interface for resizable ArrayBuffers over memory that the host owns and
++/// grows in place, such as a WebAssembly memory.
++class HERMES_EXPORT IHermesResizableBuffers : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x3f6d2a81,
++      0x9c47,
++      0x4b15,
++      0xb2e8,
++      0x7d40c19a53e6};
++
++  /// Create a resizable ArrayBuffer over memory at \p data that the host
++  /// reserved up to \p maxSize bytes. Its byteLength is \p length, which the
++  /// host may change at any time, so the buffer and its views follow the
++  /// memory when the host grows it. ArrayBuffer.prototype.resize calls
++  /// \p resize with the new size on the runtime's thread, and \p resize
++  /// returns whether the host resized the memory and stored the new size in
++  /// \p length. When it returns false, resize throws a RangeError. \p release
++  /// runs once no buffer uses the memory.
++  virtual jsi::ArrayBuffer createResizableArrayBuffer(
++      uint8_t *data,
++      size_t maxSize,
++      std::shared_ptr<std::atomic<uint32_t>> length,
++      std::function<bool(size_t)> resize,
++      std::function<void()> release) = 0;
++
++ protected:
++  ~IHermesResizableBuffers() = default;
++};
++
+ /// Interface for the HTML standard's WindowProxy: one object that stands for
+ /// a browsing context's Window across navigations, while each navigation
+ /// gives the browsing context a new realm.
+diff --git a/include/hermes/VM/JSArrayBuffer.h b/include/hermes/VM/JSArrayBuffer.h
+index 07d102c7..1642cb8c 100644
+--- a/include/hermes/VM/JSArrayBuffer.h
++++ b/include/hermes/VM/JSArrayBuffer.h
+@@ -99,6 +99,21 @@ class JSArrayBuffer final : public JSObject {
+       size_type size,
+       double maxSize);
+ 
++  /// Makes \p self a resizable ArrayBuffer over memory that the host owns at
++  /// \p data, which grows in place up to \p maxSize bytes. Its size is
++  /// \p length, which the host may change at any time. resize calls
++  /// \p resize with the new size, which returns whether the host resized the
++  /// memory and stored the new size in \p length. \p release runs once the
++  /// buffer no longer uses the memory.
++  static void setExternalResizableDataBlock(
++      Runtime &runtime,
++      Handle<JSArrayBuffer> self,
++      uint8_t *data,
++      double maxSize,
++      std::shared_ptr<std::atomic<size_type>> length,
++      std::function<bool(size_type)> resize,
++      std::function<void()> release);
++
+   /// Makes the attached ArrayBuffer \p self resizable up to \p maxSize bytes.
+   /// \pre !self->shared() && self->size() <= maxSize
+   static void makeResizable(JSArrayBuffer *self, double maxSize) {
+@@ -109,7 +124,7 @@ class JSArrayBuffer final : public JSObject {
+ 
+   /// ES2024 HostResizeArrayBuffer: changes the size of the data
+   /// block of the resizable ArrayBuffer \p self to \p newSize, zeroing any
+-  /// new bytes. The data block may move.
++  /// new bytes. The data block may move, unless the host owns it.
+   /// \pre resizable() && !shared() && attached() && newSize <= maxSize()
+   static ExecutionStatus
+   resize(Runtime &runtime, Handle<JSArrayBuffer> self, size_type newSize);
+@@ -273,7 +288,8 @@ class JSArrayBuffer final : public JSObject {
+   /// The largest size of a resizable buffer.
+   double maxSize_;
+   /// The size of a growable SharedArrayBuffer, owned by its shared block and
+-  /// changed by any agent; null for every other buffer.
++  /// changed by any agent, or of a resizable ArrayBuffer over memory that the
++  /// host owns; null for every other buffer.
+   std::atomic<size_type> *sharedSize_;
+   bool external_;
+   bool attached_;
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index 45cd49a7..652baf38 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -214,6 +214,7 @@ void JSArrayBuffer::detach(Runtime &runtime, Handle<JSArrayBuffer> self) {
+   // it has allocated data.
+   self->data_ = nullptr;
+   self->size_ = 0;
++  self->sharedSize_ = nullptr;
+   self->external_ = false;
+   self->attached_ = false;
+ }
+@@ -230,6 +231,7 @@ void JSArrayBuffer::ejectBufferUnsafe(
+   }
+   self->data_ = nullptr;
+   self->size_ = 0;
++  self->sharedSize_ = nullptr;
+   self->external_ = false;
+   self->attached_ = false;
+ }
+@@ -337,6 +339,39 @@ struct SharedDataBlock {
+ };
+ } // namespace
+ 
++namespace {
++/// The block of a resizable ArrayBuffer over memory that the host owns.
++struct ExternalResizableDataBlock {
++  std::shared_ptr<std::atomic<JSArrayBuffer::size_type>> length;
++  std::function<bool(JSArrayBuffer::size_type)> resize;
++  std::function<void()> release;
++  ~ExternalResizableDataBlock() {
++    if (release)
++      release();
++  }
++};
++} // namespace
++
++void JSArrayBuffer::setExternalResizableDataBlock(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    uint8_t *data,
++    double maxSize,
++    std::shared_ptr<std::atomic<size_type>> length,
++    std::function<bool(size_type)> resize,
++    std::function<void()> release) {
++  auto *size = length.get();
++  auto block = std::make_shared<ExternalResizableDataBlock>();
++  block->length = std::move(length);
++  block->resize = std::move(resize);
++  block->release = std::move(release);
++  setExternalDataBlock(
++      runtime, self, data, size->load(std::memory_order_seq_cst), block);
++  self->sharedSize_ = size;
++  self->resizable_ = true;
++  self->maxSize_ = maxSize;
++}
++
+ std::shared_ptr<void> JSArrayBuffer::createExternalSharedDataBlock(
+     uint8_t *data,
+     size_type size,
+@@ -397,7 +432,7 @@ ExecutionStatus JSArrayBuffer::moveDataBlock(
+         ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+     }
+-    size_type count = std::min(newSize, src->size_);
++    size_type count = std::min(newSize, src->size());
+     if (count != 0)
+       memcpy(dst->data_, src->data_, count);
+     detach(runtime, src);
+@@ -471,8 +506,15 @@ ExecutionStatus JSArrayBuffer::resize(
+     size_type newSize) {
+   assert(
+       self->resizable() && !self->shared() && self->attached() &&
+-      !self->external() && "Only an attached resizable ArrayBuffer resizes");
++      "Only an attached resizable ArrayBuffer resizes");
+   assert(newSize <= self->maxSize_ && "Cannot resize past maxByteLength");
++  if (self->external()) {
++    auto block = std::static_pointer_cast<ExternalResizableDataBlock>(
++        getExternalDataContext(runtime, self));
++    if (!block->resize(newSize))
++      return runtime.raiseRangeError("Array buffer allocation failed");
++    return ExecutionStatus::RETURNED;
++  }
+   size_type oldSize = self->size_;
+   if (newSize == oldSize)
+     return ExecutionStatus::RETURNED;
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 487cd5cd..ca40da53 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -25,6 +25,7 @@
+ 
+ #include <cstring>
+ #include <random>
++#include <unordered_map>
+ 
+ namespace hermes {
+ namespace vm {
+@@ -146,6 +147,77 @@ CallResult<HermesValue> hermesInternalCreateExternalSharedArrayBuffer(
+   return lv.buf.getHermesValue();
+ }
+ 
++namespace {
++/// The sizes of the buffers that createExternalResizableArrayBuffer made, by
++/// their memory.
++std::unordered_map<uint8_t *, std::weak_ptr<std::atomic<uint32_t>>>
++    &externalLengths() {
++  static std::unordered_map<uint8_t *, std::weak_ptr<std::atomic<uint32_t>>>
++      lengths;
++  return lengths;
++}
++} // namespace
++
++/// HermesInternal.createExternalResizableArrayBuffer(size, maxSize) makes a
++/// resizable ArrayBuffer over memory that the host reserves and grows only,
++/// as IHermesResizableBuffers does, and prints when it releases the memory.
++CallResult<HermesValue> hermesInternalCreateExternalResizableArrayBuffer(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  if (!args.getArg(0).isNumber() || !args.getArg(1).isNumber())
++    return runtime.raiseTypeError(
++        "createExternalResizableArrayBuffer needs a size and a maximum size");
++  auto maxSize = static_cast<uint32_t>(args.getArg(1).getNumber());
++  auto *data = static_cast<uint8_t *>(calloc(1, maxSize ? maxSize : 1));
++  auto length = std::make_shared<std::atomic<uint32_t>>(
++      static_cast<uint32_t>(args.getArg(0).getNumber()));
++  externalLengths()[data] = length;
++  struct : public Locals {
++    PinnedValue<JSArrayBuffer> buf;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.buf = JSArrayBuffer::create(
++      runtime, Handle<JSObject>::vmcast(&runtime.arrayBufferPrototype));
++  JSArrayBuffer::setExternalResizableDataBlock(
++      runtime,
++      lv.buf,
++      data,
++      maxSize,
++      length,
++      [length](uint32_t size) {
++        if (size < length->load())
++          return false;
++        length->store(size);
++        return true;
++      },
++      [data, maxSize] {
++        externalLengths().erase(data);
++        free(data);
++        llvh::outs() << "released " << maxSize << "\n";
++        llvh::outs().flush();
++      });
++  return lv.buf.getHermesValue();
++}
++
++/// HermesInternal.growExternalArrayBuffer(buffer, size) grows a buffer that
++/// createExternalResizableArrayBuffer made, as its host can at any time.
++CallResult<HermesValue> hermesInternalGrowExternalArrayBuffer(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto *buffer = dyn_vmcast<JSArrayBuffer>(args.getArg(0));
++  auto found = buffer && buffer->attached()
++      ? externalLengths().find(buffer->getDataBlock())
++      : externalLengths().end();
++  if (found == externalLengths().end() || !args.getArg(1).isNumber())
++    return runtime.raiseTypeError(
++        "growExternalArrayBuffer needs an external buffer and a size");
++  found->second.lock()->store(
++      static_cast<uint32_t>(args.getArg(1).getNumber()));
++  return HermesValue::encodeUndefinedValue();
++}
++
+ /// HermesInternal.notifyAtomics(typedArray, index, count) wakes the waiters at
+ /// an element as a host can, through the process-wide waiter list.
+ CallResult<HermesValue> hermesInternalNotifyAtomics(void *, Runtime &runtime) {
+@@ -1107,6 +1179,12 @@ HermesValue createHermesInternalObject(
+         "createExternalSharedArrayBuffer",
+         hermesInternalCreateExternalSharedArrayBuffer,
+         1);
++    defineInternMethodAndSymbol(
++        "createExternalResizableArrayBuffer",
++        hermesInternalCreateExternalResizableArrayBuffer,
++        2);
++    defineInternMethodAndSymbol(
++        "growExternalArrayBuffer", hermesInternalGrowExternalArrayBuffer, 2);
+     defineInternMethodAndSymbol(
+         "notifyAtomics", hermesInternalNotifyAtomics, 3);
+     defineInternMethodAndSymbol("waitAtomics", hermesInternalWaitAtomics, 4);
+diff --git a/test/hermes/external-resizable-array-buffer.js b/test/hermes/external-resizable-array-buffer.js
+new file mode 100644
+index 00000000..267e4ada
+--- /dev/null
++++ b/test/hermes/external-resizable-array-buffer.js
+@@ -0,0 +1,53 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -w -Xhermes-internal-test-methods -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -w -Xhermes-internal-test-methods -O %s | %FileCheck --match-full-lines %s
++
++// A host can make a resizable ArrayBuffer over memory that it reserves and
++// grows in place. The buffer and its views follow the size the host sets, and
++// resize asks the host, which here only grows the memory.
++
++(function () {
++  var buffer = HermesInternal.createExternalResizableArrayBuffer(8, 64);
++  print(
++    Object.prototype.toString.call(buffer),
++    buffer.byteLength,
++    buffer.resizable,
++    buffer.maxByteLength,
++  );
++  // CHECK: [object ArrayBuffer] 8 true 64
++
++  var tracking = new Uint8Array(buffer);
++  var fixed = new Uint8Array(buffer, 4, 4);
++  tracking.set([1, 2, 3, 4, 5, 6, 7, 8]);
++  HermesInternal.growExternalArrayBuffer(buffer, 16);
++  print(buffer.byteLength, tracking.length, fixed.length, tracking[7], tracking[15]);
++  // CHECK-NEXT: 16 16 4 8 0
++
++  buffer.resize(32);
++  print(buffer.byteLength, tracking.length, new Uint8Array(buffer.slice(6, 9))[1]);
++  // CHECK-NEXT: 32 32 8
++
++  for (var size of [8, 65]) {
++    try {
++      buffer.resize(size);
++    } catch (e) {
++      print(e.name + ": " + e.message);
++    }
++  }
++  // CHECK-NEXT: RangeError: Array buffer allocation failed
++  // CHECK-NEXT: RangeError: {{.+}}
++  print(buffer.byteLength);
++  // CHECK-NEXT: 32
++
++  var copy = buffer.transfer();
++  print(buffer.detached, buffer.byteLength, tracking.length, copy.byteLength, copy.resizable, new Uint8Array(copy)[7]);
++  // CHECK-NEXT: true 0 0 32 true 8
++})();
++
++// CHECK-NEXT: released 64
