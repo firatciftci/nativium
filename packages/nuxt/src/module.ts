@@ -50,10 +50,14 @@ export default defineNuxtModule<Options>({
           config: { public: runtimeConfig.public, app: runtimeConfig.app },
         };
         return [
+          'import { serverData } from "@nativium/core/integration";',
           `window.__NUXT__ = ${JSON.stringify(payload)};`,
           `const root = document.createElement(${JSON.stringify(app.rootTag)});`,
           `root.id = ${JSON.stringify(app.rootAttrs.id ?? "__nuxt")};`,
           "document.body.append(root);",
+          "serverData({",
+          '  refresh: () => root.__vue_app__?.$nuxt.hooks.callHookParallel("app:data:refresh"),',
+          "});",
         ].join("\n");
       };
       config.environments = {

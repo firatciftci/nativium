@@ -38,6 +38,10 @@ The phone takes the place of the browser, but your server stays a server:
 
 In development, the server is `nativium dev`. In a release app, it's the Nuxt app you deployed at `app.origin`, such as `node .output/server/index.mjs`. `useFetch` and `$fetch` call your server routes on that server with the same requests a browser sends.
 
+## The first page
+
+When you run `nativium build`, Nativium opens your app's first page against your production build and puts the server route responses that the page loads into the app. A release app shows its first page from those responses right away, even without a connection. It then asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+
 ## What's different on the phone
 
 - The server renders nothing for a phone, so the app renders every page itself and runs `useFetch` and `useAsyncData` for the first page as a browser does after a client-side navigation.

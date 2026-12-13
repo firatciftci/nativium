@@ -6,9 +6,11 @@ Server and universal `load` functions, streamed promises, `invalidate`, and `dep
 
 ## From your server
 
-When someone opens a page that has a server `load`, the app asks your server for the page's `__data.json`. A browser does this only after its first page. The app does it for the first page too, which is why the first screen waits for your server.
+When someone opens a page that has a server `load`, the app asks your server for the page's `__data.json`. A browser only does this after its first page, but the app does it for the first page too.
 
-A page with `export const prerender = true` doesn't wait, since the build puts its data in the app.
+In a release app, the first page still doesn't wait for your server. When you run `nativium build`, Nativium opens the app's first page against your production build and puts the `__data.json` that the page loads into the app. The app shows that first page from the data right away, even without a connection. Then it asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
+
+A page with `export const prerender = true` doesn't wait either, since the build puts its data in the app.
 
 ## Offline data
 
@@ -27,10 +29,10 @@ export const load: PageServerLoad = async ({ setHeaders }) => {
 };
 ```
 
-- The app asks the server first, and if the request fails, it uses the data it stored last time.
+- The app asks the server first. If the request fails, it uses the data it stored last time.
 - With `stale-while-revalidate`, the first screen doesn't wait at all; it shows the stored data and updates when the server answers.
 
-The app stores the 50 most recent responses and deletes them when a new version of the app starts. SvelteKit sends `no-store` by default, so nothing is stored unless you ask. Leave it that way for data that someone shouldn't see after signing out.
+The app stores the 50 most recent responses and deletes them when a new version of the app starts. By default SvelteKit sends `no-store`, so nothing is stored unless you ask for it. Leave it that way for data that someone shouldn't see after signing out.
 
 ## From other servers
 

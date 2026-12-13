@@ -1,0 +1,20 @@
+{
+  "name": "framework-sveltekit",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "svelte": "^5.60.2"
+  },
+  "devDependencies": {
+    "@nativium/sveltekit": "workspace:*",
+    "@nativium/vite": "workspace:*",
+    "@sveltejs/adapter-node": "6.0.7",
+    "@sveltejs/kit": "3.4.1",
+    "nativium": "workspace:*"
+  }
+}

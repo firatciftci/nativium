@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: A release build's first page comes from the bundle
+
+- On a release build, `nativium build` calls the integration's `prerender`, which starts the production server: Vite's preview server through `previewOrigin` for SvelteKit, React Router, TanStack Start, and vinext, and `.output/server/index.mjs` for Nuxt. Then it opens the first page on the headless host through a recording proxy, and keeps every same-origin `GET` response with status 200 that isn't binary until no request has been pending for 500 ms (30 s at most). The responses go into `main.js` as `globalThis.__nativium_routes` keyed by path and query.
+- Recording the requests that the page makes needs no code per framework. The same run records vinext's RSC request with its `_rsc` hash, React Router's `.data`, a TanStack Start server function URL, the Nuxt server route that `useFetch` calls, and SvelteKit's `env.js` and `__data.json`.
+- `serverData` on `@nativium/core/integration` replaces SvelteKit's `cacheData`. While the app is on the page it launched at, the first request for a recorded or stored URL gets that response. The app then revalidates it from `app.origin`. If the body changed, it calls the integration's `refresh`: `invalidateAll` for SvelteKit, `router.revalidate()` for React Router, `router.invalidate()` for TanStack Start, the `app:data:refresh` hook for Nuxt, and `appRouterInstance.refresh()` for vinext.
+- The proxy rewrites `Origin` and `Referer` to the server's origin, because TanStack Start's CSRF check rejects a server function call whose referer names another origin.
+- The headless host now clears the app's timers when it stops. Nuxt's app manifest check had left an hour-long timer that kept the build process alive.
+- Each metaframework's release test, including `frameworks/sveltekit`, first launches the bundle with `app.origin` unreachable, then checks the first page's heading and list.
+
 ### 2026-12-13: Next.js on native through vinext
 
 - Next.js runs on vinext 1.4.8 with `@vitejs/plugin-rsc`. `@nativium/next` pairs with `vinext:config` and gives vinext's plugins the native environment named `client`, as TanStack Start does.
