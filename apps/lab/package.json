@@ -14,7 +14,6 @@
   "dependencies": {
     "@nativium/svelte": "workspace:*",
     "@nativium/ui": "workspace:*",
-    "bits-ui": "2.24.0",
     "chart.js": "4.6.3",
     "clsx": "2.1.1",
     "idb": "8.0.4",
