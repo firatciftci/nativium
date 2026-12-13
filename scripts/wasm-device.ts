@@ -19,10 +19,11 @@ const platform = serial == null ? "ios" : "android";
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
 const PORT = 5390;
+const app = path.join(root, "apps/counter");
+const modules = await assemble();
 
-function asJson(value: unknown): unknown {
-  const text = JSON.stringify(value ?? null);
-  return JSON.parse(text) as unknown;
+function probe(code: string): string {
+  return `Promise.resolve((${code})(${JSON.stringify(modules)})).then((value) => JSON.parse(JSON.stringify(value ?? null, (_, item) => (typeof item === "bigint" ? \`\${item}n\` : item))))`;
 }
 
 function say(line: string): void {
@@ -33,7 +34,7 @@ function drive(code: string): unknown {
   const output = execFileSync(
     process.execPath,
     [CLI, "drive", "eval", code, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    { cwd: app, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   return JSON.parse(output) as unknown;
 }
@@ -42,7 +43,7 @@ async function startServer(): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
     [CLI, "dev", platform, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: path.join(root, "apps/counter"), stdio: ["ignore", "pipe", "pipe"] },
+    { cwd: app, stdio: ["ignore", "pipe", "pipe"] },
   );
   const output: Array<string> = [];
   await new Promise<void>((resolve, reject) => {
@@ -90,7 +91,6 @@ if (process.env.DEVAPP === "1")
     ],
     { cwd: root, stdio: "inherit" },
   );
-const modules = await assemble();
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route("http://localhost/", async (route) =>
@@ -109,11 +109,11 @@ try {
       say(`${name} skipped: devices aren't cross-origin isolated`);
       continue;
     }
-    const evaluated: unknown = await page.evaluate(run, modules);
-    const expected = asJson(evaluated);
+    const code = probe(run.toString());
+    const expected: unknown = await page.evaluate(code);
     let actual: unknown;
     try {
-      actual = drive(`(${run.toString()})(${JSON.stringify(modules)})`);
+      actual = drive(code);
     } catch (error) {
       actual = String(error);
     }
