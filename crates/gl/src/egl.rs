@@ -63,6 +63,26 @@ const ROBUST_RESOURCE_INITIALIZATION: i32 = 0x3453;
 const BACKWARDS_COMPATIBLE: i32 = 0x3483;
 const VENDOR: i32 = 0x3053;
 const VERSION: i32 = 0x3054;
+#[cfg(target_os = "ios")]
+const IOSURFACE: u32 = 0x3454;
+#[cfg(target_os = "ios")]
+const IOSURFACE_PLANE: i32 = 0x345A;
+#[cfg(target_os = "ios")]
+const TEXTURE_TYPE: i32 = 0x345C;
+#[cfg(target_os = "ios")]
+const TEXTURE_INTERNAL_FORMAT: i32 = 0x345D;
+#[cfg(target_os = "ios")]
+const TEXTURE_FORMAT: i32 = 0x3080;
+#[cfg(target_os = "ios")]
+const TEXTURE_RGBA: i32 = 0x305E;
+#[cfg(target_os = "ios")]
+const TEXTURE_TARGET: i32 = 0x3081;
+#[cfg(target_os = "ios")]
+const TEXTURE_2D: i32 = 0x305F;
+#[cfg(target_os = "ios")]
+const BGRA: i32 = 0x80E1;
+#[cfg(target_os = "ios")]
+const UNSIGNED_BYTE: i32 = 0x1401;
 
 type GetProcAddress = unsafe extern "C" fn(*const c_char) -> *const c_void;
 type GetPlatformDisplay = unsafe extern "C" fn(u32, *mut c_void, *const i32) -> Display;
@@ -71,11 +91,18 @@ type ChooseConfig = unsafe extern "C" fn(Display, *const i32, *mut Handle, i32, 
 type CreateContext = unsafe extern "C" fn(Display, Handle, Handle, *const i32) -> Handle;
 type MakeCurrent = unsafe extern "C" fn(Display, Handle, Handle, Handle) -> u32;
 type DestroyContext = unsafe extern "C" fn(Display, Handle) -> u32;
+#[cfg(not(target_os = "ios"))]
 type CreateWindowSurface = unsafe extern "C" fn(Display, Handle, *mut c_void, *const i32) -> Handle;
 type DestroySurface = unsafe extern "C" fn(Display, Handle) -> u32;
+#[cfg(not(target_os = "ios"))]
 type SwapBuffers = unsafe extern "C" fn(Display, Handle) -> u32;
 type QueryString = unsafe extern "C" fn(Display, i32) -> *const c_char;
 type CreatePbufferSurface = unsafe extern "C" fn(Display, Handle, *const i32) -> Handle;
+#[cfg(target_os = "ios")]
+type CreatePbufferFromClientBuffer =
+    unsafe extern "C" fn(Display, u32, *mut c_void, Handle, *const i32) -> Handle;
+#[cfg(target_os = "ios")]
+type WaitUntilWorkScheduled = unsafe extern "C" fn(Display);
 
 pub struct Egl {
     _egl: Library,
@@ -86,10 +113,16 @@ pub struct Egl {
     create_context: CreateContext,
     make_current: MakeCurrent,
     destroy_context: DestroyContext,
+    #[cfg(not(target_os = "ios"))]
     create_window_surface: CreateWindowSurface,
     destroy_surface: DestroySurface,
+    #[cfg(not(target_os = "ios"))]
     swap_buffers: SwapBuffers,
     query_string: QueryString,
+    #[cfg(target_os = "ios")]
+    create_pbuffer_from_client_buffer: CreatePbufferFromClientBuffer,
+    #[cfg(target_os = "ios")]
+    wait_until_work_scheduled: WaitUntilWorkScheduled,
     idle: Handle,
     is_robust: bool,
 }
@@ -187,10 +220,23 @@ impl Egl {
                 create_context: *egl.get(b"eglCreateContext\0").ok()?,
                 make_current: *egl.get(b"eglMakeCurrent\0").ok()?,
                 destroy_context: *egl.get(b"eglDestroyContext\0").ok()?,
+                #[cfg(not(target_os = "ios"))]
                 create_window_surface: *egl.get(b"eglCreateWindowSurface\0").ok()?,
                 destroy_surface: *egl.get(b"eglDestroySurface\0").ok()?,
+                #[cfg(not(target_os = "ios"))]
                 swap_buffers: *egl.get(b"eglSwapBuffers\0").ok()?,
                 query_string,
+                #[cfg(target_os = "ios")]
+                create_pbuffer_from_client_buffer: *egl
+                    .get(b"eglCreatePbufferFromClientBuffer\0")
+                    .ok()?,
+                #[cfg(target_os = "ios")]
+                wait_until_work_scheduled: core::mem::transmute::<
+                    *const c_void,
+                    WaitUntilWorkScheduled,
+                >(nonnull(lookup(
+                    c"eglWaitUntilWorkScheduledANGLE",
+                ))?),
                 idle,
                 is_robust,
                 display,
@@ -258,6 +304,7 @@ impl Egl {
         unsafe { (self.destroy_context)(self.display, context) };
     }
 
+    #[cfg(not(target_os = "ios"))]
     pub unsafe fn create_window_surface(&self, window: *mut c_void) -> Handle {
         let attributes = [NONE];
         unsafe {
@@ -269,6 +316,47 @@ impl Egl {
         unsafe { (self.destroy_surface)(self.display, surface) };
     }
 
+    #[cfg(target_os = "ios")]
+    pub unsafe fn create_iosurface_pbuffer(
+        &self,
+        surface: *mut c_void,
+        width: u32,
+        height: u32,
+    ) -> Handle {
+        let attributes = [
+            WIDTH,
+            width as i32,
+            HEIGHT,
+            height as i32,
+            IOSURFACE_PLANE,
+            0,
+            TEXTURE_TARGET,
+            TEXTURE_2D,
+            TEXTURE_INTERNAL_FORMAT,
+            BGRA,
+            TEXTURE_FORMAT,
+            TEXTURE_RGBA,
+            TEXTURE_TYPE,
+            UNSIGNED_BYTE,
+            NONE,
+        ];
+        unsafe {
+            (self.create_pbuffer_from_client_buffer)(
+                self.display,
+                IOSURFACE,
+                surface,
+                self.config,
+                attributes.as_ptr(),
+            )
+        }
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn wait_until_scheduled(&self) {
+        unsafe { (self.wait_until_work_scheduled)(self.display) };
+    }
+
+    #[cfg(not(target_os = "ios"))]
     pub unsafe fn swap(&self, surface: Handle) -> bool {
         unsafe { (self.swap_buffers)(self.display, surface) != 0 }
     }

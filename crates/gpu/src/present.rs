@@ -3,20 +3,83 @@ use core::ffi::c_void;
 use std::collections::HashMap;
 
 use crate::ffi::*;
+#[cfg(not(target_os = "ios"))]
+use crate::instance;
 use crate::ops::scope_ignored;
 use crate::wire::Reader;
-use crate::{Kind, Procs, get, insert, instance, release, shared, view};
+use crate::{Kind, Procs, get, insert, release, shared, view};
 
 struct Presenter {
     window: usize,
-    surface: WGPUSurface,
     device: WGPUDevice,
-    format: WGPUTextureFormat,
     width: u32,
     height: u32,
-    opaque: bool,
     front: u32,
     front_format: WGPUTextureFormat,
+    #[cfg(not(target_os = "ios"))]
+    surface: WGPUSurface,
+    #[cfg(not(target_os = "ios"))]
+    format: WGPUTextureFormat,
+    #[cfg(not(target_os = "ios"))]
+    opaque: bool,
+    #[cfg(target_os = "ios")]
+    ring: nativium_layer::Ring<Imported>,
+}
+
+#[cfg(target_os = "ios")]
+struct Imported {
+    memory: WGPUSharedTextureMemory,
+    texture: WGPUTexture,
+}
+
+#[cfg(target_os = "ios")]
+impl Drop for Imported {
+    fn drop(&mut self) {
+        if let Some(shared) = shared() {
+            let p = &shared.procs;
+            unsafe {
+                p.texture_release.unwrap()(self.texture);
+                p.shared_texture_memory_release.unwrap()(self.memory);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "ios")]
+unsafe extern "C" {
+    fn sn_gpu_wait_scheduled(device: WGPUDevice);
+}
+
+#[cfg(target_os = "ios")]
+unsafe fn import(
+    p: &Procs,
+    device: WGPUDevice,
+    surface: &nativium_layer::Surface,
+) -> Option<Imported> {
+    let mut source = WGPUSharedTextureMemoryIOSurfaceDescriptor {
+        chain: WGPUChainedStruct {
+            next: core::ptr::null_mut(),
+            sType: WGPUSType_SharedTextureMemoryIOSurfaceDescriptor,
+        },
+        ioSurface: surface.as_ptr(),
+        allowStorageBinding: 0,
+    };
+    let descriptor = WGPUSharedTextureMemoryDescriptor {
+        nextInChain: (&raw mut source).cast(),
+        label: view(""),
+    };
+    unsafe {
+        let memory = p.device_import_shared_texture_memory.unwrap()(device, &descriptor);
+        if memory.is_null() {
+            return None;
+        }
+        let texture = p.shared_texture_memory_create_texture.unwrap()(memory, core::ptr::null());
+        if texture.is_null() {
+            p.shared_texture_memory_release.unwrap()(memory);
+            return None;
+        }
+        Some(Imported { memory, texture })
+    }
 }
 
 thread_local! {
@@ -25,15 +88,18 @@ thread_local! {
 }
 
 unsafe fn drop_presenter(p: &Procs, presenter: Presenter) {
+    #[cfg(not(target_os = "ios"))]
     unsafe {
         p.surface_unconfigure.unwrap()(presenter.surface);
         p.surface_release.unwrap()(presenter.surface);
     }
+    #[cfg(target_os = "ios")]
+    let _ = p;
     release(presenter.front);
 }
 
 /// # Safety
-/// `window` must be null or a `CAMetalLayer` (iOS) or `ANativeWindow` (Android)
+/// `window` must be null or a `CALayer` (iOS) or `ANativeWindow` (Android)
 /// that stays alive until it is replaced or removed for `canvas`.
 pub unsafe fn set_window(canvas: u32, window: *mut c_void) {
     WINDOWS.with_borrow_mut(|windows| {
@@ -58,6 +124,7 @@ pub unsafe fn set_window(canvas: u32, window: *mut c_void) {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 unsafe fn create_surface(p: &Procs, window: *mut c_void) -> WGPUSurface {
     let mut source = WGPUSurfaceSourceMetalLayer {
         chain: WGPUChainedStruct {
@@ -77,6 +144,7 @@ unsafe fn create_surface(p: &Procs, window: *mut c_void) -> WGPUSurface {
     unsafe { p.instance_create_surface.unwrap()(instance(), &descriptor) }
 }
 
+#[cfg(not(target_os = "ios"))]
 fn pick<T: Copy + PartialEq>(available: &[T], wanted: &[T]) -> Option<T> {
     wanted
         .iter()
@@ -85,6 +153,7 @@ fn pick<T: Copy + PartialEq>(available: &[T], wanted: &[T]) -> Option<T> {
         .or_else(|| available.first().copied())
 }
 
+#[cfg(not(target_os = "ios"))]
 unsafe fn configure(
     p: &Procs,
     surface: WGPUSurface,
@@ -240,57 +309,90 @@ unsafe fn presented(
             if let Some(old) = other {
                 unsafe { drop_presenter(p, old) };
             }
+            #[cfg(not(target_os = "ios"))]
             let surface = unsafe { create_surface(p, window as *mut c_void) };
+            #[cfg(not(target_os = "ios"))]
             if surface.is_null() {
                 return 0;
             }
             Presenter {
                 window,
-                surface,
                 device,
-                format: 0,
                 width: 0,
                 height: 0,
-                opaque,
                 front: 0,
                 front_format: 0,
+                #[cfg(not(target_os = "ios"))]
+                surface,
+                #[cfg(not(target_os = "ios"))]
+                format: 0,
+                #[cfg(not(target_os = "ios"))]
+                opaque,
+                #[cfg(target_os = "ios")]
+                ring: nativium_layer::Ring::default(),
             }
         }
     };
+    #[cfg(target_os = "ios")]
+    let _ = opaque;
     unsafe {
-        if presenter.format == 0
-            || presenter.width != width
-            || presenter.height != height
-            || presenter.opaque != opaque
-        {
+        let resized = presenter.width != width || presenter.height != height;
+        #[cfg(not(target_os = "ios"))]
+        if presenter.format == 0 || resized || presenter.opaque != opaque {
             let Some(chosen) = configure(p, presenter.surface, device, width, height, opaque)
             else {
                 drop_presenter(p, presenter);
                 return 0;
             };
             presenter.format = chosen;
-            presenter.width = width;
-            presenter.height = height;
             presenter.opaque = opaque;
         }
-        if presenter.front == 0
-            || presenter.front_format != format
-            || presenter.width != width
-            || presenter.height != height
-        {
+        if presenter.front == 0 || presenter.front_format != format || resized {
             release(presenter.front);
             presenter.front = front_texture(p, device, format, width, height);
             presenter.front_format = format;
         }
-        let mut target: WGPUSurfaceTexture = core::mem::zeroed();
-        p.surface_get_current_texture.unwrap()(presenter.surface, &mut target);
-        let ok = target.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
-            || target.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
-        if !ok || target.texture.is_null() {
-            presenter.format = 0;
+        presenter.width = width;
+        presenter.height = height;
+        #[cfg(not(target_os = "ios"))]
+        let target = {
+            let mut target: WGPUSurfaceTexture = core::mem::zeroed();
+            p.surface_get_current_texture.unwrap()(presenter.surface, &mut target);
+            let ok = target.status == WGPUSurfaceGetCurrentTextureStatus_SuccessOptimal
+                || target.status == WGPUSurfaceGetCurrentTextureStatus_SuccessSuboptimal;
+            if !ok || target.texture.is_null() {
+                presenter.format = 0;
+                PRESENTERS.with_borrow_mut(|presenters| presenters.insert(canvas, presenter));
+                return 0;
+            }
+            target.texture
+        };
+        #[cfg(target_os = "ios")]
+        let Some(slot) = presenter
+            .ring
+            .next(width, height, |surface| import(p, device, surface))
+        else {
             PRESENTERS.with_borrow_mut(|presenters| presenters.insert(canvas, presenter));
             return 0;
-        }
+        };
+        #[cfg(target_os = "ios")]
+        let target = {
+            let access = WGPUSharedTextureMemoryBeginAccessDescriptor {
+                nextInChain: core::ptr::null_mut(),
+                concurrentRead: 0,
+                initialized: 1,
+                fenceCount: 0,
+                fences: core::ptr::null(),
+                signaledValueCount: 0,
+                signaledValues: core::ptr::null(),
+            };
+            p.shared_texture_memory_begin_access.unwrap()(
+                slot.value.memory,
+                slot.value.texture,
+                &access,
+            );
+            slot.value.texture
+        };
         let size = WGPUExtent3D {
             width,
             height,
@@ -310,7 +412,7 @@ unsafe fn presented(
         p.queue_copy_texture_for_browser.unwrap()(
             queue,
             &texel(texture),
-            &texel(target.texture),
+            &texel(target),
             &size,
             &options,
         );
@@ -336,8 +438,20 @@ unsafe fn presented(
         p.queue_submit.unwrap()(queue, 1, &commands);
         p.command_buffer_release.unwrap()(commands);
         p.command_encoder_release.unwrap()(encoder);
-        p.surface_present.unwrap()(presenter.surface);
-        p.texture_release.unwrap()(target.texture);
+        #[cfg(not(target_os = "ios"))]
+        {
+            p.surface_present.unwrap()(presenter.surface);
+            p.texture_release.unwrap()(target);
+        }
+        #[cfg(target_os = "ios")]
+        {
+            let mut state: WGPUSharedTextureMemoryEndAccessState = core::mem::zeroed();
+            p.shared_texture_memory_end_access.unwrap()(slot.value.memory, target, &mut state);
+            p.shared_texture_memory_end_access_state_free_members
+                .unwrap()(state);
+            sn_gpu_wait_scheduled(device);
+            nativium_layer::show(window as *mut c_void, &slot.surface);
+        }
         let front = presenter.front;
         PRESENTERS.with_borrow_mut(|presenters| presenters.insert(canvas, presenter));
         front

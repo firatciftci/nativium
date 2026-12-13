@@ -15,16 +15,16 @@ pub use present::set_window;
 use wire::Writer;
 
 macro_rules! procs {
-    ($($field:ident: $kind:ident = $name:literal,)*) => {
+    ($($(#[$meta:meta])* $field:ident: $kind:ident = $name:literal,)*) => {
         pub(crate) struct Procs {
-            $(pub $field: $kind,)*
+            $($(#[$meta])* pub $field: $kind,)*
         }
 
         impl Procs {
             unsafe fn load(get: WGPUProcGetProcAddress) -> Option<Procs> {
                 let get = get?;
                 Some(Procs {
-                    $($field: unsafe {
+                    $($(#[$meta])* $field: unsafe {
                         core::mem::transmute::<WGPUProc, $kind>(get(view($name)))
                     },)*
                 })
@@ -165,16 +165,44 @@ procs! {
     shader_module_release: WGPUProcShaderModuleRelease = "wgpuShaderModuleRelease",
     texture_release: WGPUProcTextureRelease = "wgpuTextureRelease",
     texture_view_release: WGPUProcTextureViewRelease = "wgpuTextureViewRelease",
+    #[cfg(not(target_os = "ios"))]
     instance_create_surface: WGPUProcInstanceCreateSurface = "wgpuInstanceCreateSurface",
+    #[cfg(not(target_os = "ios"))]
     surface_configure: WGPUProcSurfaceConfigure = "wgpuSurfaceConfigure",
+    #[cfg(not(target_os = "ios"))]
     surface_get_capabilities: WGPUProcSurfaceGetCapabilities = "wgpuSurfaceGetCapabilities",
+    #[cfg(not(target_os = "ios"))]
     surface_get_current_texture: WGPUProcSurfaceGetCurrentTexture = "wgpuSurfaceGetCurrentTexture",
+    #[cfg(not(target_os = "ios"))]
     surface_present: WGPUProcSurfacePresent = "wgpuSurfacePresent",
+    #[cfg(not(target_os = "ios"))]
     surface_unconfigure: WGPUProcSurfaceUnconfigure = "wgpuSurfaceUnconfigure",
+    #[cfg(not(target_os = "ios"))]
     surface_release: WGPUProcSurfaceRelease = "wgpuSurfaceRelease",
+    #[cfg(not(target_os = "ios"))]
     surface_capabilities_free_members: WGPUProcSurfaceCapabilitiesFreeMembers =
         "wgpuSurfaceCapabilitiesFreeMembers",
+    #[cfg(not(target_os = "ios"))]
     device_get_adapter: WGPUProcDeviceGetAdapter = "wgpuDeviceGetAdapter",
+    #[cfg(target_os = "ios")]
+    device_import_shared_texture_memory: WGPUProcDeviceImportSharedTextureMemory =
+        "wgpuDeviceImportSharedTextureMemory",
+    #[cfg(target_os = "ios")]
+    shared_texture_memory_create_texture: WGPUProcSharedTextureMemoryCreateTexture =
+        "wgpuSharedTextureMemoryCreateTexture",
+    #[cfg(target_os = "ios")]
+    shared_texture_memory_begin_access: WGPUProcSharedTextureMemoryBeginAccess =
+        "wgpuSharedTextureMemoryBeginAccess",
+    #[cfg(target_os = "ios")]
+    shared_texture_memory_end_access: WGPUProcSharedTextureMemoryEndAccess =
+        "wgpuSharedTextureMemoryEndAccess",
+    #[cfg(target_os = "ios")]
+    shared_texture_memory_end_access_state_free_members:
+        WGPUProcSharedTextureMemoryEndAccessStateFreeMembers =
+        "wgpuSharedTextureMemoryEndAccessStateFreeMembers",
+    #[cfg(target_os = "ios")]
+    shared_texture_memory_release: WGPUProcSharedTextureMemoryRelease =
+        "wgpuSharedTextureMemoryRelease",
 }
 
 pub(crate) fn view(text: &str) -> WGPUStringView {
