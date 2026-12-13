@@ -3,7 +3,11 @@ import { createCipheriv, createECDH, hkdfSync, randomBytes } from "node:crypto";
 
 type Emit = (event: string, detail: unknown) => void;
 
-function encrypt(p256dh: Buffer, auth: Buffer, plaintext: Buffer): Buffer {
+export function encryptPush(
+  p256dh: Buffer,
+  auth: Buffer,
+  plaintext: Buffer,
+): Buffer {
   const ecdh = createECDH("prime256v1");
   const senderKey = ecdh.generateKeys();
   const secret = ecdh.computeSecret(p256dh);
@@ -63,7 +67,7 @@ export class HeadlessPush {
     const payload =
       data == null
         ? ""
-        : encrypt(
+        : encryptPush(
             Buffer.from(subscription.keys.p256dh, "base64url"),
             Buffer.from(subscription.keys.auth, "base64url"),
             Buffer.from(data),

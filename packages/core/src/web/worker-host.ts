@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import type { DeclaredPolicy } from "./csp.ts";
+import type { LocalService } from "./service-worker-local.ts";
 import type { BrowserIdentity } from "./user-agent.ts";
 import { NETWORK, post } from "./messaging.ts";
 import { setRelay } from "./relay.ts";
@@ -23,6 +24,7 @@ export type WorkerSettings = {
     client: unknown;
     worker: unknown;
     permission: NotificationPermission;
+    local?: LocalService;
   };
 };
 
@@ -38,12 +40,14 @@ native.baseURL = settings.url;
 native.platform = settings.platform;
 native.languages = settings.languages;
 native.scriptBase = settings.runtime;
-native.request = (id, method, url, headers, body, hasCredentials) => {
-  send(["request", id, method, url, headers, body, hasCredentials]);
-};
-native.cancelRequest = (id) => {
-  send(["cancel", id]);
-};
+if (settings.service?.local == null) {
+  native.request = (id, method, url, headers, body, hasCredentials) => {
+    send(["request", id, method, url, headers, body, hasCredentials]);
+  };
+  native.cancelRequest = (id) => {
+    send(["cancel", id]);
+  };
+}
 setRelay((name, member, [id, ...args]) => {
   send(["spec", id, name, member, ...args]);
 });

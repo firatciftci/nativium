@@ -45,6 +45,8 @@ export type IosConfig = {
   backgroundModes?: Array<string>;
   urlSchemes?: Array<string>;
   extensions?: Array<IosExtension>;
+  appGroup?: string;
+  pushService?: boolean;
 };
 
 export type IntentFilter = {

@@ -9,6 +9,7 @@ export type HeadlessNotification = {
   buttons: Array<{ action: string; title: string }>;
   timestamp: number;
   showAt: number;
+  record: string;
 };
 
 type Emit = (event: string, detail: unknown) => void;
@@ -30,8 +31,17 @@ export class HeadlessNotifications {
     if (index !== -1) list.splice(index, 1);
   }
 
+  private recordOf(id: string): string {
+    return this.shown.find((request) => request.id === id)?.record ?? "";
+  }
+
   click(id: string, action = ""): void {
-    this.emit("responded", { id, action, isClosed: false });
+    this.emit("responded", {
+      id,
+      action,
+      isClosed: false,
+      record: this.recordOf(id),
+    });
   }
 
   trigger(now = Date.now()): void {
@@ -44,9 +54,10 @@ export class HeadlessNotifications {
   }
 
   dismiss(id: string): void {
+    const record = this.recordOf(id);
     const index = this.shown.findIndex((request) => request.id === id);
     if (index !== -1) this.shown.splice(index, 1);
-    this.emit("responded", { id, action: "", isClosed: true });
+    this.emit("responded", { id, action: "", isClosed: true, record });
   }
 
   stubs(): Record<string, (...args: Array<never>) => unknown> {
@@ -58,7 +69,8 @@ export class HeadlessNotifications {
         if (request.showAt > Date.now()) this.scheduled.push(request);
         else this.shown.push(request);
       },
-      displayed: async () => this.shown.map((request) => request.id),
+      displayed: async () =>
+        this.shown.map(({ id, record }) => ({ id, record })),
       scheduled: async () => this.scheduled.map((request) => request.id),
       close: (keys: Array<string>) => {
         for (const key of keys) {

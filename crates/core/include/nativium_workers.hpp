@@ -98,6 +98,7 @@ struct WorkerPlatform {
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
   std::function<std::unique_ptr<WorkerNative>(std::shared_ptr<WorkerPort> port)> native;
+  std::function<void(facebook::jsi::Runtime &rt, facebook::jsi::Object &host, std::shared_ptr<WorkerPort> port)> extend;
   std::vector<std::pair<std::string, std::string>> units;
 };
 
@@ -304,6 +305,11 @@ class WorkerPort {
     });
   }
 
+  void post(Task task) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (post_) post_(std::move(task));
+  }
+
   std::optional<std::vector<uint8_t>> emit(uint32_t slot, double object, const uint8_t *bytes, size_t length) {
     if (std::this_thread::get_id() == thread_ && runtime_ != nullptr) return emitHere(*runtime_, slot, object, bytes, length);
     std::optional<std::vector<uint8_t>> data;
@@ -316,11 +322,6 @@ class WorkerPort {
 
  private:
   friend class Worker;
-
-  void post(Task task) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (post_) post_(std::move(task));
-  }
 
   std::optional<std::vector<uint8_t>> emitHere(facebook::jsi::Runtime &rt, uint32_t slot, double object,
                                                const uint8_t *bytes, size_t length) {
@@ -559,6 +560,7 @@ class Worker {
     }));
     installNative(rt, host);
     for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library);
+    if (platform_->extend) platform_->extend(rt, host, port_);
     global.setProperty(rt, "__nativium", host);
 
     auto timer = [this](bool repeats) {

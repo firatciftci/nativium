@@ -17,6 +17,7 @@ let package = Package(
   products: [
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
+    .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
   ] + gpu.map { .library(name: $0, targets: [$0]) },
   dependencies: [
@@ -35,8 +36,14 @@ let package = Package(
       linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
     ),
     .target(
+      name: "NativiumServiceExtension",
+      dependencies: ["NativiumEngine"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("UserNotifications")]
+    ),
+    .target(
       name: "Nativium",
-      dependencies: ["NativiumEngine", "NativiumCore", .product(name: "Nuke", package: "Nuke")],
+      dependencies: ["NativiumEngine", "NativiumCore", "NativiumServiceExtension", .product(name: "Nuke", package: "Nuke")],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3")]
     ),

@@ -66,7 +66,7 @@ private let measure: SnMeasure = { context, text, font in
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache")]
+    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
     self.baseURL = baseURL
     self.url = url ?? baseURL

@@ -602,6 +602,7 @@ export type HeadlessNotification = {
   buttons: Array<{ action: string; title: string }>;
   timestamp: number;
   showAt: number;
+  record: string;
 };
 ```
 

@@ -245,3 +245,45 @@ it("subscribes, delivers encrypted pushes to the worker, and unsubscribes", asyn
     await app.destroy();
   }
 }, 30_000);
+
+it("shows Chrome's generic notification when a hidden app's pushes run out of budget", async () => {
+  const app = render(Counter, { url: `${origin}/` });
+  app.permissions.set("notifications", "granted");
+  try {
+    const container = navigator.serviceWorker;
+    const registration = await container.register("/sw.js");
+    await container.ready;
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: KEY,
+    });
+    const json = subscription.toJSON();
+    const encoded = {
+      endpoint: json.endpoint ?? "",
+      keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" },
+    };
+    app.setHidden(true);
+    for (let index = 0; index < 24; index++) await app.push.send(encoded);
+    expect(app.notifications.shown).toEqual([]);
+    await app.push.send(encoded);
+    expect(
+      app.notifications.shown.map(({ title, body, isSilent, record }) => [
+        title,
+        body,
+        isSilent,
+        record,
+      ]),
+    ).toEqual([
+      [
+        new URL(origin).host,
+        "This site has been updated in the background.",
+        true,
+        "",
+      ],
+    ]);
+    expect(await registration.getNotifications()).toEqual([]);
+    await registration.unregister();
+  } finally {
+    await app.destroy();
+  }
+}, 30_000);
