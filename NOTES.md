@@ -32,6 +32,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The script runs before `fixRealm()`, because core-js replaces `Function.prototype.toString`, and `fixRealm()` has to install the native-looking `toString` after it.
 - On sn-shared and sn-android, `Intl`, the locale methods, and the frame's built-ins match Chromium's frame results.
 
+### 2026-12-13: `IsPromise` in Hermes
+
+- Patch `0024` changes Hermes's internal `Promise` check to look for [[PromiseState]], where the spec calls IsPromise. Because the old check used `instanceof`, an object that only inherits from `Promise.prototype` counted as a promise: `Promise.resolve` and `await` returned it unchanged instead of calling its `then`. React's Flight chunks have this shape, so a Next.js app running through vinext never rendered its first frame on devices.
+- A private field of the `Promise` class now marks the objects its constructor creates, subclass instances included. `Promise.resolve`, `Promise.prototype.then`, `await`, and `for await` (over a sync iterator) and `yield` (in an async generator) check it.
+- `Promise.try` returns a promise of the same constructor unchanged, as Chromium does. `Promise.resolve` returns a new promise for every primitive and keeps `-0`.
+- Because the rejection tracker's callbacks are no longer static fields of `Promise`, `Object.keys(Promise)` is empty. test262 no longer skips `staging/sm/Promise/methods-non-enumerable.js` and has 240 failures (242 before). The new lit test (`promise-is-promise.js`) expects V8's output. A probe of the same cases gives Chromium's output on sn-shared and sn-android-2.
+- A promise still has four enumerable own properties (`_x`, `_y`, `_z`, and `_A`) that Chromium's promises don't have. IsPromise still returns false for a promise from another realm.
+
 ### 2026-12-13: well-known symbols and resizable buffers in Hermes
 
 - Patch `0023` adds `Symbol.species`, `Symbol.unscopables`, `Symbol.dispose`, and `Symbol.asyncDispose` to Hermes. With them, `Symbol` now has Chromium's 15 well-known symbols, in V8's order. Before that, a library that reads every well-known symbol when it loads (seroval, which TanStack Start uses in development) threw on devices.

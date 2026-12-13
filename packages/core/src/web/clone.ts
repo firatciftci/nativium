@@ -2,7 +2,6 @@ import { DOMException, Event, EventTarget } from "./events.ts";
 import { Blob, blobBytes, File } from "./form-data.ts";
 import { hostHookNamed, hostHookOf } from "./host-types.ts";
 import { fromCodeUnits } from "./keys.ts";
-import { detachBuffer } from "./transfer.ts";
 
 const Tag = {
   Undefined: 0,
@@ -205,7 +204,7 @@ export function pin(buffer: ArrayBuffer): void {
 
 export function detach(buffer: ArrayBuffer): void {
   pinned.delete(buffer);
-  detachBuffer(buffer);
+  buffer.transfer();
 }
 
 type ViewShape = { offset: number; length: number; tracking: boolean };

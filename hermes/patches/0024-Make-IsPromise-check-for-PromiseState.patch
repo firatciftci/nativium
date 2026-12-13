@@ -1,0 +1,400 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 05:44:07 -0500
+Subject: [PATCH] Make IsPromise check for [[PromiseState]]
+
+The internal Promise approximated IsPromise with instanceof, so an object that only inherits from Promise.prototype counted as a promise. Promise.resolve and await returned such an object unchanged instead of resolving it as a thenable, and Promise.prototype.then ran on it. React's Flight chunks have this shape. A private field of the Promise class now brands the objects its constructor creates, including subclass instances, and Promise.resolve, Promise.prototype.then, Await, AsyncFromSyncIteratorContinuation, and the async generator's PromiseResolve check it.
+
+Promise.try returns PromiseResolve(C, result), so a promise of C comes back unchanged, as in V8 and the current test262. Promise.resolve returns a new promise for every primitive and keeps -0. The rejection tracker's callbacks are no longer static fields of Promise, so Object.keys(Promise) is empty.
+---
+ lib/InternalJavaScript/01-Promise.js       | 102 ++++++++++++---------
+ lib/InternalJavaScript/02-AsyncFn.js       |   6 +-
+ lib/InternalJavaScript/04-AsyncIterator.js |   6 +-
+ test/hermes/promise-is-promise.js          |  84 +++++++++++++++++
+ utils/testsuite/skiplist.json              |   1 -
+ 5 files changed, 147 insertions(+), 52 deletions(-)
+ create mode 100644 test/hermes/promise-is-promise.js
+
+diff --git a/lib/InternalJavaScript/01-Promise.js b/lib/InternalJavaScript/01-Promise.js
+index a7c9f776..08bc9469 100644
+--- a/lib/InternalJavaScript/01-Promise.js
++++ b/lib/InternalJavaScript/01-Promise.js
+@@ -24,6 +24,14 @@
+   }
+   var reflectApply = Reflect.apply;
+   function noop() {}
++  // The rejection tracker's callbacks for a promise that gets a handler and
++  // for a rejected promise, set by enable().
++  var onHandle = null;
++  var onReject = null;
++  // Per spec §27.2.1.6 IsPromise: whether a value has [[PromiseState]], which
++  // only objects that the Promise constructor created have. Defined in the
++  // class body, where its private name is in scope.
++  var isPromise;
+ 
+   // States:
+   //
+@@ -79,9 +87,17 @@
+   //   writable, with NamedEvaluation-derived `.name`, and has no
+   //   [[Construct]] (so `new Promise.prototype.then()` throws).
+   class Promise {
+-    static _B = null;
+-    static _C = null;
+-    static _D = noop;
++    #promiseState;
++
++    static {
++      isPromise = function (value) {
++        return (
++          value !== null &&
++          (typeof value === 'object' || typeof value === 'function') &&
++          #promiseState in value
++        );
++      };
++    }
+ 
+     constructor(fn) {
+       if (typeof fn !== 'function') {
+@@ -110,20 +126,18 @@
+       // actual promises — reading it on arbitrary thenables/objects
+       // would be user-observable and break the thenable resolution
+       // path.
+-      if (value instanceof core && value.constructor === C) {
++      if (isPromise(value) && value.constructor === C) {
+         return value;
+       }
+ 
+       if (C === core) {
+-        // Fast path for core Promise.
+-        if (value === null) return NULL;
+-        if (value === undefined) return UNDEFINED;
+-        if (value === true) return TRUE;
+-        if (value === false) return FALSE;
+-        if (value === 0) return ZERO;
+-        if (value === '') return EMPTYSTRING;
+-
+-        if (typeof value === 'object' || typeof value === 'function') {
++        // Fast path for core Promise. Every call returns a new promise, and
++        // -0 stays -0, so the cached value promises that await uses don't
++        // apply here.
++        if (
++          (typeof value === 'object' && value !== null) ||
++          typeof value === 'function'
++        ) {
+           var promise = new core(noop);
+           resolve(promise, value);
+           return promise;
+@@ -397,23 +411,17 @@
+     // Per spec §27.2.4.9 Promise.try ( callback, ...args )
+     static try(callbackfn) {
+       var C = this;
+-      // Step 2-3: NewPromiseCapability(C).
+-      var capability = newPromiseCapability(C);
+-      var capResolve = capability.resolve;
+-      var capReject = capability.reject;
+-      // Step 4-6: Call the callback. If it throws (abrupt), reject;
+-      // otherwise resolve. Throws from resolve/reject themselves
+-      // propagate per spec §27.2.4.9 steps 5.a / 6.a.
++      if (C === null || (typeof C !== 'object' && typeof C !== 'function')) {
++        throw new TypeError('Promise.try called on non-object');
++      }
++      // Call the callback. If it throws, return a promise of C rejected with
++      // the exception; otherwise return PromiseResolve(C, result), so a
++      // promise of C comes back as is.
+       var ret;
+       try {
+         if (arguments.length <= 1) {
+-          // Fast path: no extra args. Per spec step 4 args would be
+-          // an empty List; Call(callbackfn, undefined, «») is
+-          // equivalent to callbackfn(). Skips the args-array
+-          // allocation and .apply dispatch.
+           ret = callbackfn();
+         } else {
+-          // Collect extra arguments beyond the first.
+           var args = [];
+           for (var i = 1; i < arguments.length; i++) {
+             args.push(arguments[i]);
+@@ -421,23 +429,26 @@
+           ret = callbackfn.apply(undefined, args);
+         }
+       } catch (e) {
+-        capReject(e);
++        var capability = newPromiseCapability(C);
++        capability.reject(e);
+         return capability.promise;
+       }
+-      capResolve(ret);
+-      return capability.promise;
++      if (isPromise(ret) && ret.constructor === C) {
++        return ret;
++      }
++      var resolved = newPromiseCapability(C);
++      resolved.resolve(ret);
++      return resolved.promise;
+     }
+ 
+     /* Prototype Methods */
+ 
+     then(onFulfilled, onRejected) {
+       // Per spec §27.2.5.4 step 2: If IsPromise(this) is false, throw
+-      // TypeError. We approximate IsPromise via instanceof Promise (no
+-      // real [[PromiseState]] internal slot in pure JS). The check
+-      // must happen BEFORE reading this.constructor — otherwise a
+-      // hostile `constructor` getter would observe the call before
+-      // validation.
+-      if (!(this instanceof Promise)) {
++      // TypeError. The check must happen BEFORE reading this.constructor —
++      // otherwise a hostile `constructor` getter would observe the call
++      // before validation.
++      if (!isPromise(this)) {
+         throw new TypeError('Promise.prototype.then called on non-Promise');
+       }
+       // Per spec §27.2.5.4 step 3: SpeciesConstructor(promise, %Promise%).
+@@ -570,8 +581,8 @@
+     return { promise: promise, resolve: resolve, reject: reject };
+   }
+   function handle(self, deferred) {
+-    if (Promise._B) {
+-      Promise._B(self);
++    if (onHandle) {
++      onHandle(self);
+     }
+     if (self._y === 0) {
+       if (self._x === 0) {
+@@ -652,8 +663,8 @@
+   function reject(self, newValue) {
+     self._y = 2;
+     self._z = newValue;
+-    if (Promise._C) {
+-      Promise._C(self, newValue);
++    if (onReject) {
++      onReject(self, newValue);
+     }
+     finale(self);
+   }
+@@ -749,7 +760,7 @@
+   var EMPTYSTRING = valuePromise('');
+ 
+   function valuePromise(value) {
+-    var p = new core(core._D);
++    var p = new core(noop);
+     p._y = 1;
+     p._z = value;
+     return p;
+@@ -778,8 +789,8 @@
+   var disable_1 = disable;
+   function disable() {
+     enabled = false;
+-    core._B = null;
+-    core._C = null;
++    onHandle = null;
++    onReject = null;
+   }
+ 
+   var enable_1 = enable;
+@@ -789,13 +800,13 @@
+     enabled = true;
+     var host = options.hostPromiseRejectionTracker;
+     if (typeof host === 'function') {
+-      core._B = function (promise) {
++      onHandle = function (promise) {
+         if (promise._y === 2 && promise._F === 1) {
+           promise._F = 0;
+           host(promise, 'handle', promise._z);
+         }
+       };
+-      core._C = function (promise, err) {
++      onReject = function (promise, err) {
+         if (promise._x === 0) {
+           promise._F = 1;
+           host(promise, 'reject', err);
+@@ -806,7 +817,7 @@
+     var id = 0;
+     var displayId = 0;
+     var rejections = {};
+-    core._B = function (promise) {
++    onHandle = function (promise) {
+       if (
+         promise._y === 2 && // IS REJECTED
+         rejections[promise._E]
+@@ -819,7 +830,7 @@
+         delete rejections[promise._E];
+       }
+     };
+-    core._C = function (promise, err) {
++    onReject = function (promise, err) {
+       if (promise._x === 0) { // not yet handled
+         promise._E = id++;
+         rejections[promise._E] = {
+@@ -962,6 +973,7 @@
+     return new Promise(noop);
+   };
+   internalBytecodeResult.resolvePromiseCore = resolveCore;
++  internalBytecodeResult.isPromise = isPromise;
+   internalBytecodeResult.rejectPromiseCore = rejectCore;
+   // PromiseResolve(%Promise%, value) for a caller that has already ruled out
+   // the exact-Promise short-circuit of §27.2.1.6 step 1. Shares
+diff --git a/lib/InternalJavaScript/02-AsyncFn.js b/lib/InternalJavaScript/02-AsyncFn.js
+index 9f8239d8..e003f5da 100644
+--- a/lib/InternalJavaScript/02-AsyncFn.js
++++ b/lib/InternalJavaScript/02-AsyncFn.js
+@@ -50,6 +50,7 @@ function initAsyncFn() {
+   // PromiseResolve after the exact-Promise check below has failed.
+   var promiseResolveCoreNonExact =
+     internalBytecodeResult.promiseResolveCoreNonExact;
++  var isPromise = internalBytecodeResult.isPromise;
+ 
+   // Build the reaction pair for one invocation. Kept out of resume() so that
+   // resume() captures nothing and so needs no environment of its own.
+@@ -109,10 +110,7 @@ function initAsyncFn() {
+       var val = next.value;
+       var p;
+       try {
+-        if (
+-          val instanceof HermesPromise &&
+-          val.constructor === HermesPromise
+-        ) {
++        if (isPromise(val) && val.constructor === HermesPromise) {
+           p = val;
+         } else {
+           p = promiseResolveCoreNonExact(val);
+diff --git a/lib/InternalJavaScript/04-AsyncIterator.js b/lib/InternalJavaScript/04-AsyncIterator.js
+index 2b573af5..c4257761 100644
+--- a/lib/InternalJavaScript/04-AsyncIterator.js
++++ b/lib/InternalJavaScript/04-AsyncIterator.js
+@@ -16,6 +16,7 @@ function initAsyncIterators() {
+     var resolvePromiseCore = internalBytecodeResult.resolvePromiseCore;
+     var rejectPromiseCore = internalBytecodeResult.rejectPromiseCore;
+     var promiseResolveCoreNonExact = internalBytecodeResult.promiseResolveCoreNonExact;
++    var isPromise = internalBytecodeResult.isPromise;
+ 
+     function isObject(value) {
+         return value !== null && (typeof value === 'object' || typeof value === 'function');
+@@ -63,7 +64,7 @@ function initAsyncIterators() {
+             var value = result.value;
+             var valueWrapper;
+             try {
+-                valueWrapper = value instanceof HermesPromise && value.constructor === HermesPromise
++                valueWrapper = isPromise(value) && value.constructor === HermesPromise
+                     ? value
+                     : promiseResolveCoreNonExact(value);
+             } catch (e) {
+@@ -188,6 +189,7 @@ function initAsyncGenerators() {
+     var createInternalHandler = internalBytecodeResult.createInternalHandler;
+     var createPendingPromiseCore = internalBytecodeResult.createPendingPromiseCore;
+     var promiseResolveCoreNonExact = internalBytecodeResult.promiseResolveCoreNonExact;
++    var isPromise = internalBytecodeResult.isPromise;
+ 
+     var SUSPENDED_START = 0;
+     var SUSPENDED_YIELD = 1;
+@@ -217,7 +219,7 @@ function initAsyncGenerators() {
+ 
+     // ES2024 27.2.4.7.1 PromiseResolve(%Promise%, value).
+     function promiseResolve(value) {
+-        if (value instanceof HermesPromise && value.constructor === HermesPromise) {
++        if (isPromise(value) && value.constructor === HermesPromise) {
+             return value;
+         }
+         return promiseResolveCoreNonExact(value);
+diff --git a/test/hermes/promise-is-promise.js b/test/hermes/promise-is-promise.js
+new file mode 100644
+index 00000000..ab569e2a
+--- /dev/null
++++ b/test/hermes/promise-is-promise.js
+@@ -0,0 +1,84 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xasync-generators -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -Xasync-generators -O %s | %FileCheck --match-full-lines %s
++
++// IsPromise is true only for objects that the Promise constructor created,
++// so an object that only inherits from Promise.prototype is a thenable to
++// PromiseResolve, Await, and Promise.prototype.then. The expected output is
++// V8's.
++
++var log = [];
++function attempt(run) {
++  try {
++    return String(run());
++  } catch (error) {
++    return error.name;
++  }
++}
++
++function Chunk(value) {
++  this.value = value;
++}
++Chunk.prototype = Object.create(Promise.prototype);
++Chunk.prototype.then = function (resolve) {
++  log.push('then ' + this.value);
++  resolve(this.value);
++};
++
++var chunk = new Chunk(1);
++print(Promise.resolve(chunk) === chunk, chunk instanceof Promise);
++print(attempt(() => Promise.prototype.then.call(chunk)));
++print(attempt(() => Promise.prototype.finally.call(chunk, () => {}) === undefined));
++var settled = Promise.resolve();
++print(Promise.try(() => settled) === settled);
++class SubPromise extends Promise {}
++var sub = SubPromise.resolve(2);
++print(SubPromise.try(() => sub) === sub, Promise.try(() => sub) === sub);
++print(Promise.resolve(sub) === sub, Promise.resolve(sub) instanceof SubPromise);
++print(Promise.resolve(null) === Promise.resolve(null), Promise.resolve(1) === Promise.resolve(1));
++print(JSON.stringify(Object.keys(Promise)), Object.getOwnPropertyNames(Promise).sort().join());
++
++async function returnsChunk() {
++  return new Chunk(3);
++}
++async function awaitsChunk() {
++  return (await new Chunk(4)) + 10;
++}
++async function* yieldsChunk() {
++  yield new Chunk(5);
++}
++async function forAwait() {
++  var values = [];
++  for await (var value of [new Chunk(6)]) values.push(value);
++  return values.join();
++}
++Promise.all([
++  Promise.resolve(chunk),
++  returnsChunk(),
++  awaitsChunk(),
++  yieldsChunk().next().then((result) => result.value),
++  forAwait(),
++  Promise.all([new Chunk(7)]).then((values) => values[0]),
++  Promise.race([new Chunk(8)]),
++  Promise.resolve(-0).then((value) => Object.is(value, -0)),
++]).then((values) => {
++  print(values.join());
++  print(log.join());
++});
++
++// CHECK: false true
++// CHECK-NEXT: TypeError
++// CHECK-NEXT: true
++// CHECK-NEXT: true
++// CHECK-NEXT: true false
++// CHECK-NEXT: false false
++// CHECK-NEXT: false false
++// CHECK-NEXT: [] all,allSettled,any,length,name,prototype,race,reject,resolve,try,withResolvers
++// CHECK-NEXT: 1,3,14,5,6,7,8,true
++// CHECK-NEXT: then 1,then 1,then 1,then 3,then 4,then 5,then 6,then 7,then 8
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index d5efb519..9eb8ba00 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -2443,7 +2443,6 @@
+     "test262/test/staging/sm/class/superPropNoOverwriting.js",
+     "test262/test/staging/sm/ArrayBuffer/getter-name.js",
+     "test262/test/staging/sm/ArrayBuffer/CloneArrayBuffer.js",
+-    "test262/test/staging/sm/Promise/methods-non-enumerable.js",
+     "test262/test/staging/sm/Promise/bug-1289040.js",
+     "test262/test/staging/sm/Promise/for-of-iterator-uses-getv.js",
+     "test262/test/staging/sm/fields/numeric-fields.js",
