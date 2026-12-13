@@ -23,6 +23,7 @@ import type { PromiseJobCallbacks } from "./web/job-context.ts";
 import { decode, tree } from "./a11y.ts";
 import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
+import { setDeclaredPolicies } from "./dom/csp.ts";
 import { installFonts } from "./dom/fonts.ts";
 import { flushTextSelection } from "./dom/text-selection.ts";
 import {
@@ -72,6 +73,7 @@ import {
   hostScrolled,
   hostScrollEnded,
   html,
+  isBlockedImage,
   isTextControl,
   nativeHost,
   nodesOf,
@@ -101,10 +103,12 @@ import { promiseJobHost } from "./web/job-context.ts";
 import { connectMessaging, messagingGlobals } from "./web/messaging.ts";
 import { transformModule } from "./web/module-transform.ts";
 import { part } from "./web/parts.ts";
+import { routeStringTimers } from "./web/scheduling.ts";
 import { analyzeScript } from "./web/script-parser.ts";
 import { serveEngine } from "./web/storage-server.ts";
 import { createStorage, hostDataStore } from "./web/storage.ts";
 import { functionFailure, syntaxFailure } from "./web/syntax-error.ts";
+import { WebSocket } from "./web/websocket.ts";
 import {
   XMLHttpRequest,
   XMLHttpRequestEventTarget,
@@ -277,6 +281,8 @@ export type HeadlessOptions = {
   modules?: Record<string, HeadlessStub>;
   views?: Record<string, HeadlessStub>;
   crossOriginIsolated?: boolean;
+  contentSecurityPolicy?: string;
+  contentSecurityPolicyReportOnly?: string;
 };
 
 function forbidMainThreadWait(): void {
@@ -414,6 +420,8 @@ class Headless {
       modules,
       views,
       crossOriginIsolated,
+      contentSecurityPolicy,
+      contentSecurityPolicyReportOnly,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -552,6 +560,7 @@ class Headless {
       XMLHttpRequestEventTarget,
       XMLHttpRequestUpload,
       XMLHttpRequest,
+      WebSocket,
       structuredClone,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
@@ -593,6 +602,20 @@ class Headless {
     ).now;
     this.core.animations(JSON.stringify({ op: "clock", time: this.time }));
     installWindow();
+    routeStringTimers();
+    setDeclaredPolicies([
+      ...(contentSecurityPolicy == null
+        ? []
+        : [{ text: contentSecurityPolicy, disposition: "enforce" as const }]),
+      ...(contentSecurityPolicyReportOnly == null
+        ? []
+        : [
+            {
+              text: contentSecurityPolicyReportOnly,
+              disposition: "report" as const,
+            },
+          ]),
+    ]);
     if (crossOriginIsolated != null)
       setCrossOriginIsolated(crossOriginIsolated);
     forbidMainThreadWait();
@@ -643,7 +666,7 @@ class Headless {
       const src = isImage ? slots(element).attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
-      const size = this.images(src);
+      const size = isBlockedImage(element) ? null : this.images(src);
       if (size == null) hostFailed(slots(element).nodeId);
       else {
         const [

@@ -134,6 +134,7 @@ import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
+import { installPolicies, SecurityPolicyViolationEvent } from "./csp.ts";
 import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
@@ -783,6 +784,7 @@ export function installWindow(): void {
   installCanvas();
   installMedia();
   installReferrerPolicy();
+  installPolicies();
   installScripts();
   installCrossOriginIsolated();
   const define = (name: string, value: unknown): void => {
@@ -1015,6 +1017,7 @@ export function installWindow(): void {
     PopStateEvent,
     HashChangeEvent,
     PageTransitionEvent,
+    SecurityPolicyViolationEvent,
     ...navigationGlobals,
     ErrorEvent,
     EventTarget,

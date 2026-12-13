@@ -21,6 +21,7 @@ import {
 } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl } from "#web/idl";
+import { trustedString } from "#web/trusted-types";
 import { renderDocument } from "./document-members.ts";
 import { createCData, newDocument } from "./documents.ts";
 import { HTML_NAMESPACE, SVG_NAMESPACE } from "./interfaces.ts";
@@ -827,7 +828,13 @@ export class DOMParser {
       throw new TypeError(
         `${context}2 arguments required, but only ${args.length} present.`,
       );
-    const source = String(args[0]);
+    const source = trustedString(
+      "TrustedHTML",
+      args[0],
+      String(args[0]),
+      "DOMParser parseFromString",
+      context,
+    );
     const type = String(args[1]);
     if (!SUPPORTED.has(type))
       throw new TypeError(

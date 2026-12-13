@@ -7,6 +7,12 @@ import type { AbortSignal } from "./events.ts";
 import type { ResourceRecord } from "./performance.ts";
 import { resolveBlobURL } from "./blob-url.ts";
 import {
+  isAllowedURL,
+  isConnectExempt,
+  policyState,
+  sourceLocation,
+} from "./csp.ts";
+import {
   Blob,
   blobBytes,
   bytesOfView,
@@ -1698,6 +1704,18 @@ export function createFetch(
     const request = new Request(input, init);
     const { signal } = request;
     signal?.throwIfAborted();
+    const policies = isConnectExempt() ? null : policyState.current();
+    const location =
+      policies == null || policies.policies.length === 0
+        ? null
+        : sourceLocation();
+    if (
+      policies != null &&
+      !isAllowedURL(policies, "connect-src", request.url, { location })
+    )
+      throw failed(
+        `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
+      );
     if (blobs.has(request)) return blobResponse(request, true).response;
     if (request.url.startsWith("data:"))
       return dataResponse(request, true).response;
@@ -1753,6 +1771,11 @@ export function createFetch(
     while (step.done !== true) step = steps.next(await send(step.value));
     const response = responseOf(step.value);
     if (response.status === 0) step.value.wire.discard();
+    if (policies != null)
+      isAllowedURL(policies, "connect-src", request.url, {
+        disposition: "report",
+        location,
+      });
     return response;
   };
 

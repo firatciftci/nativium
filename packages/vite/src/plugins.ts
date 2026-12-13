@@ -34,7 +34,12 @@ import { capabilitiesPlugin } from "./capabilities.ts";
 import { documentSource } from "./document-markup.ts";
 import { Hub } from "./hub.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
-import { documentHeaders, isCrossOriginIsolated } from "./isolation.ts";
+import {
+  documentHeaders,
+  isCrossOriginIsolated,
+  responseHeaders,
+  securityPolicies,
+} from "./isolation.ts";
 import { mirrorLoopback } from "./loopback.ts";
 import { lazyParts } from "./parts.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
@@ -70,6 +75,11 @@ const REMOTE = modulePath("dev/remote");
 const GLOBALS = modulePath("web/globals");
 const ISOLATION = modulePath("web/isolation");
 const UNDECLARED_ISOLATION = "const IS_DECLARED = false;";
+const POLICIES = modulePath("dom/csp");
+const UNDECLARED_POLICIES =
+  "const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;";
+const UNDECLARED_RESPONSE_POLICIES =
+  "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
 const DOM = modulePath("dom/index");
 const ELEMENT_BASE = modulePath("dom/html-element");
 const VITE_CLIENT = modulePath("dev/vite-client");
@@ -286,11 +296,19 @@ function nativeSource(source: Source): Plugin {
   let isTest = false;
   let hasDriver = false;
   let isIsolated = false;
+  let policies: Record<
+    "document" | "response",
+    ReturnType<typeof securityPolicies>
+  > = { document: [], response: [] };
   return {
     name: "nativium:native-source",
     enforce: "pre",
     configResolved(config) {
       isIsolated = isCrossOriginIsolated(documentHeaders(config));
+      policies = {
+        document: securityPolicies(documentHeaders(config)),
+        response: securityPolicies(responseHeaders(config)),
+      };
       entryFile = normalizePath(path.join(config.root, source.entry));
       page = path.join(config.root, "index.html");
       isBuild = config.command === "build";
@@ -311,6 +329,21 @@ function nativeSource(source: Source): Plugin {
       if (isIsolated && file === ISOLATION)
         return {
           code: code.replace(UNDECLARED_ISOLATION, "const IS_DECLARED = true;"),
+          map: null,
+        };
+      if (file === POLICIES && policies.document.length > 0)
+        return {
+          code: code
+            .replace(
+              UNDECLARED_POLICIES,
+              () =>
+                `const DECLARED_POLICIES = ${JSON.stringify(policies.document)} as Array<DeclaredPolicy>;`,
+            )
+            .replace(
+              UNDECLARED_RESPONSE_POLICIES,
+              () =>
+                `const RESPONSE_POLICIES = ${JSON.stringify(policies.response)} as Array<DeclaredPolicy>;`,
+            ),
           map: null,
         };
       if (isTest) return null;

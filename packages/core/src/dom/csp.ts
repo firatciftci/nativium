@@ -1,0 +1,127 @@
+import type { SNDocument } from "#renderer";
+import type { DeclaredPolicy, PolicyList } from "#web/csp";
+import {
+  document,
+  frameHostOf,
+  ownerOf,
+  policyHooks,
+  SNElement,
+  watchElements,
+} from "#renderer";
+import {
+  declaredPolicies,
+  isAllowedInline,
+  isAllowedURL,
+  parsePolicies,
+  policyState,
+} from "#web/csp";
+import { dispatch } from "#web/events";
+import { incumbentGlobal } from "./realms.ts";
+import { nonceOf, setNonce } from "./svg-dom.ts";
+
+const DECLARED_POLICIES = [] as Array<DeclaredPolicy>;
+const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;
+const lists = new WeakMap<SNDocument, PolicyList>();
+const metas = watchElements("meta");
+const applied = new WeakSet<SNElement>();
+const state = { declared: DECLARED_POLICIES };
+
+function parentDocument(owner: SNDocument): SNDocument | null {
+  const host = frameHostOf(owner);
+  return host == null ? null : ownerOf(host);
+}
+
+function selfURL(owner: SNDocument): string {
+  const parent = parentDocument(owner);
+  const isLocal = owner.URL === "about:srcdoc" || owner.URL === "about:blank";
+  return parent != null && isLocal ? selfURL(parent) : owner.URL;
+}
+
+function create(owner: SNDocument): PolicyList {
+  const parent = parentDocument(owner);
+  const inherited =
+    parent == null
+      ? owner === document
+        ? declaredPolicies(state.declared)
+        : []
+      : [...policiesOf(parent).policies];
+  return {
+    policies: inherited,
+    url: () => owner.URL,
+    self: () => selfURL(owner),
+    referrer: () => owner.referrer,
+    deliver: (event, target) => {
+      const isElementTarget =
+        target instanceof SNElement &&
+        target.isConnected &&
+        target.ownerDocument === owner;
+      dispatch(isElementTarget ? target : owner, event);
+    },
+  };
+}
+
+export function policiesOf(owner: SNDocument): PolicyList {
+  const found = lists.get(owner);
+  if (found != null) return found;
+  const list = create(owner);
+  lists.set(owner, list);
+  return list;
+}
+
+export function currentPolicies(): PolicyList {
+  const global = incumbentGlobal();
+  if (global === globalThis) return policiesOf(document);
+  const owner: unknown = Reflect.get(global, "document");
+  return policiesOf(owner instanceof Object ? (owner as SNDocument) : document);
+}
+
+export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
+  state.declared = declared;
+  policyState.response = declared;
+  lists.delete(document);
+}
+
+function applyMeta(meta: SNElement): void {
+  if (applied.has(meta) || !meta.isConnected) return;
+  const owner = meta.ownerDocument;
+  if (owner?.head == null || meta.parentNode !== owner.head) return;
+  const equiv = meta.getAttribute("http-equiv")?.toLowerCase();
+  const content = meta.getAttribute("content");
+  if (equiv !== "content-security-policy" || content == null) return;
+  applied.add(meta);
+  policiesOf(owner).policies.push(...parsePolicies(content, "enforce", true));
+}
+
+export function elementPolicies(element: SNElement): PolicyList {
+  return policiesOf(ownerOf(element));
+}
+
+export function hideNonce(element: SNElement): void {
+  const attribute = element.getAttribute("nonce");
+  if (attribute == null || attribute === "" || !element.isConnected) return;
+  const isHeader = elementPolicies(element).policies.some(
+    (policy) => !policy.isMeta,
+  );
+  if (!isHeader) return;
+  const value = nonceOf(element);
+  element.setAttribute("nonce", "");
+  setNonce(element, value);
+}
+
+export function installPolicies(): void {
+  policyState.current = currentPolicies;
+  policyState.response = RESPONSE_POLICIES;
+  policyHooks.inserted = () => {
+    for (const meta of metas) applyMeta(meta);
+  };
+  policyHooks.allowsURL = (element, directive, url) =>
+    isAllowedURL(elementPolicies(element), directive, url);
+  policyHooks.allowsStyle = (element, text) =>
+    isAllowedInline(elementPolicies(element), "style-src-attr", text, {
+      element,
+    });
+  policyHooks.inserted();
+}
+
+export { SecurityPolicyViolationEvent } from "#web/csp";
+export { nonceOf } from "./svg-dom.ts";

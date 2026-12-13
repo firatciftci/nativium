@@ -19,6 +19,7 @@ export default antfu(
       "packages/core/test/fixtures/specs/golden/**",
       "packages/core/test/fixtures/subtle/**",
       "packages/core/test/fixtures/navigation/**",
+      "packages/core/test/fixtures/csp/**",
       "packages/svelte/test/fixtures/golden/**",
     ],
     stylistic: false,
