@@ -1931,6 +1931,53 @@ fn destroying_pinned_nodes_before_layout_is_safe() {
 }
 
 #[test]
+fn scrolling_under_a_sticky_header_moves_it_without_rebuilding_the_paint_tree() {
+    let mut b = Builder::new();
+    let scroller = b.element(
+        BODY,
+        "div",
+        &[("style", "height: 50px; overflow: auto; margin: 0")],
+    );
+    let header = b.element(
+        scroller,
+        "div",
+        &[("style", "position: sticky; top: 0; height: 10px")],
+    );
+    let content = b.element(scroller, "div", &[("style", "height: 200px")]);
+    let mut core = b.core();
+    assert_eq!(core.hit_test(20.0, 12.0), Some(header));
+    core.take_changes();
+    core.take_stats();
+    assert!(core.set_scroll(scroller, 0.0, 30.0));
+    assert_eq!(core.hit_test(20.0, 12.0), Some(header));
+    assert_eq!(core.hit_test(20.0, 40.0), Some(content));
+    assert!(core.take_changes().touched.contains(&header));
+    assert_eq!(core.take_stats().painted, 0);
+}
+
+#[test]
+fn a_style_change_beside_a_css_mask_builds_one_paint_tree() {
+    let mut b = Builder::new();
+    b.element(
+        BODY,
+        "div",
+        &[(
+            "style",
+            "width: 40px; height: 40px; mask-image: linear-gradient(black, transparent)",
+        )],
+    );
+    let other = b.element(BODY, "div", &[("style", "width: 40px; height: 40px")]);
+    let mut core = b.core();
+    core.hit_test(20.0, 20.0);
+    core.take_stats();
+    let strings = ["style", "width: 40px; height: 40px; color: red"].map(str::to_owned);
+    core.apply(&[op::SET_ATTR, other, 0, 1], &strings)
+        .expect("restyling applies");
+    assert_eq!(core.hit_test(20.0, 60.0), Some(other));
+    assert_eq!(core.take_stats().painted, 1);
+}
+
+#[test]
 fn hit_testing_follows_scrolling_and_mutations() {
     let mut b = Builder::new();
     let scroller = b.element(
