@@ -2369,6 +2369,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- In `packages/cli/test/web.test.ts`, the web device's verify fixture page has an empty body.
+- The web device fails to start when the dev server restarts during its first `goto`.
+- `apps/kit/src/routes.test.ts` flakes now and then in its Navigation API case under load.
+
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
 - Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
