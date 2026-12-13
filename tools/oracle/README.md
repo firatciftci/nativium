@@ -47,6 +47,8 @@ A probe in `src/platform-probes.ts` builds a few elements, acts on them, and ret
 pnpm capture-platform
 ```
 
+To capture only some probes, name them (`pnpm capture-platform printEvents`). The other probes in each file keep their old results.
+
 It needs a running Android emulator and a booted iOS simulator. `platform.test.ts` runs the same probes in the headless host and compares the results with the captures. Take new captures after a browser update or after you add a probe.
 
 Because Safari on the simulator can't take hardware keys from a script, the iOS keyboard probe runs in Playwright's WebKit instead. `platform/ios-source.json` lists each case where iOS takes another path in WebKit's code. `NOTES.md` cites the source.

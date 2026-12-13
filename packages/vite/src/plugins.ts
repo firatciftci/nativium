@@ -23,10 +23,8 @@ import {
   build,
   DevEnvironment,
   normalizePath,
-  parseSync,
   searchForWorkspaceRoot,
   transformWithOxc,
-  Visitor,
 } from "vite";
 import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
@@ -43,6 +41,7 @@ import {
   securityPolicies,
 } from "./isolation.ts";
 import { mirrorLoopback } from "./loopback.ts";
+import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
@@ -114,8 +113,6 @@ const DOCUMENT_MODULE = "virtual:nativium/document";
 const PREAMBLE_MODULE = "virtual:nativium/preamble";
 const PREAMBLE_PART = `${PREAMBLE_MODULE}-`;
 const SERVED = "\0nativium-served:";
-const NO_IMPORT =
-  "var __nativium_import = (id) => Promise.reject(new Error('dynamic import is not supported: ' + id));";
 const NATIVE_CONDITIONS = [
   "nativium",
   "browser",
@@ -610,20 +607,6 @@ function inlineCss(): Plugin {
   };
 }
 
-function withoutDynamicImports(code: string): string {
-  const starts: Array<number> = [];
-  new Visitor({
-    ImportExpression(node) {
-      starts.push(node.start);
-    },
-  }).visit(parseSync("client.js", code).program);
-  const descending = starts.toSorted((a, b) => b - a);
-  let out = code;
-  for (const start of descending)
-    out = `${out.slice(0, start)}__nativium_import${out.slice(start + "import".length)}`;
-  return out;
-}
-
 async function buildDevClient(): Promise<string> {
   const output = await build({
     configFile: false,
@@ -641,7 +624,7 @@ async function buildDevClient(): Promise<string> {
   const result = Array.isArray(output) ? output[0] : output;
   if (result == null || !("output" in result))
     throw new Error("the dev client did not build");
-  return `"use strict";\n${NO_IMPORT}\n${withoutDynamicImports(result.output[0].code)}`;
+  return `"use strict";\n${result.output[0].code}`;
 }
 
 const devClient = cached(buildDevClient);
@@ -793,7 +776,7 @@ function native(
                       ...browser?.rolldownOptions,
                       plugins: [
                         browser?.rolldownOptions?.plugins,
-                        {
+                        optimizerPlugin(import.meta.filename, {
                           name: "nativium:without-cssstyle",
                           resolveId: (id) =>
                             id === "cssstyle" ? ABSENT_CSSSTYLE : null,
@@ -801,15 +784,15 @@ function native(
                             id === ABSENT_CSSSTYLE
                               ? "module.exports = {};"
                               : null,
-                        },
+                        }),
                         originalMetaURL,
-                        {
+                        optimizerPlugin(import.meta.filename, {
                           name: "nativium:runtime-shims",
                           transform: (code, id) => {
                             const shimmed = shimRuntime(id, code);
                             return shimmed === code ? null : shimmed;
                           },
-                        },
+                        }),
                       ],
                     },
                   }

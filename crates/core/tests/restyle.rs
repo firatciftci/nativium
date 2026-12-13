@@ -430,6 +430,10 @@ fn a_root_custom_property_reaches_generated_content() {
 }
 
 fn cells_page(sized: bool) -> (Core, u32) {
+    cells_page_with(sized, "")
+}
+
+fn cells_page_with(sized: bool, sheet: &str) -> (Core, u32) {
     let mut page = Page {
         words: Vec::new(),
         strings: Vec::new(),
@@ -442,7 +446,7 @@ fn cells_page(sized: bool) -> (Core, u32) {
         ""
     };
     let css = page.string(&format!(
-        ".grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }}
+        "{sheet} .grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }}
          .cell {{ height: 60px; padding: 2px; }} {containment}
          .label {{ font-size: 12cqi; padding: 2cqi; }} .bar {{ height: 4cqb; width: 50cqi; }}"
     ));
@@ -473,11 +477,16 @@ fn container_size_benchmark() {
         .ok()
         .and_then(|runs| runs.parse().ok())
         .unwrap_or(50);
+    let sheet = if std::env::var("TAILWIND").is_ok() {
+        TAILWIND
+    } else {
+        ""
+    };
     for sized in [false, true] {
         let mut first = 0.0;
         let mut resize = 0.0;
         for run in 0..runs {
-            let (mut core, nodes) = cells_page(sized);
+            let (mut core, nodes) = cells_page_with(sized, sheet);
             let start = Instant::now();
             core.update();
             first += start.elapsed().as_secs_f64() * 1000.0;
@@ -557,4 +566,33 @@ fn hidden_size_containers_still_style_their_contents() {
         .map(|style| style.font_size)
         .expect("styled");
     assert!((size - 39.0).abs() < 0.01, "{size}");
+}
+
+#[test]
+fn same_class_children_of_different_containers_keep_their_own_query_units() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let css = page.string(
+        ".box { container-type: inline-size; } .narrow { width: 100px; } .wide { width: 200px; } .label { font-size: 10cqi; }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let narrow = page.element(BODY, "div", "box narrow");
+    let wide = page.element(BODY, "div", "box wide");
+    let first = page.element(narrow, "span", "label");
+    let second = page.element(wide, "span", "label");
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    let size = |id| core.style(id).map(|style| style.font_size).expect("styled");
+    assert!((size(first) - 10.0).abs() < 0.01, "{}", size(first));
+    assert!((size(second) - 20.0).abs() < 0.01, "{}", size(second));
 }

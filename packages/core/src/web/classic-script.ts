@@ -5,7 +5,7 @@ import type { ModuleTransform } from "./module-transform.ts";
 import type { ScriptAnalysis } from "./script-parser.ts";
 import type { SyntaxFailure } from "./syntax-error.ts";
 import { installToString, looksNative } from "./idl.ts";
-import { REALM_HANDOFF, REALM_PATH } from "./runtime-path.ts";
+import { REALM_HANDOFF, REALM_PATH, withImports } from "./runtime-path.ts";
 
 export const PARSER_PATH = "/__nativium/script-parser.js";
 
@@ -36,7 +36,6 @@ export const scriptHost: {
 
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const REDECLARED = /^Identifier '(.+)' has already been declared$/;
-export const IMPORT_FUNCTION = "$snimp";
 const state: { parser: string | null; isWarned: boolean } = {
   parser: null,
   isWarned: false,
@@ -125,13 +124,6 @@ export function syntaxError(
     value: `${error.name}: ${error.message}\n    at ${url}:${line}:${column}`,
   });
   return error;
-}
-
-function withImports(source: string, imports: Array<number>): string {
-  let code = source;
-  for (const index of imports)
-    code = `${code.slice(0, index)}${IMPORT_FUNCTION}${code.slice(index + 6)}`;
-  return code;
 }
 
 export function runClassicScript(

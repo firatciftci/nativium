@@ -28,6 +28,7 @@ import {
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createBuilder, normalizePath, parseSync, Visitor } from "vite";
+import { optimizerPlugin } from "./optimizer.ts";
 import { lazyPartsModule } from "./parts.ts";
 import { buildNative } from "./top-level-await.ts";
 
@@ -153,7 +154,7 @@ function nameOf(file: string): string {
 
 const META_URL = /\bimport\.meta\.url\b/gu;
 
-export const originalMetaURL: Rolldown.Plugin = {
+export const originalMetaURL = optimizerPlugin(import.meta.filename, {
   name: "nativium:original-meta-url",
   transform: (code, id) => {
     if (!id.includes("/node_modules/") || !code.includes("import.meta.url"))
@@ -165,7 +166,7 @@ export const originalMetaURL: Rolldown.Plugin = {
     const original = `new URL(${JSON.stringify(file)}, import.meta.url).href`;
     return code.replaceAll(META_URL, () => original);
   },
-};
+});
 
 export type WorkerFiles = {
   assets: Map<string, string | Uint8Array>;

@@ -15,6 +15,11 @@ function open(options?: HeadlessOptions) {
   }, options);
 }
 
+async function frame(app: ReturnType<typeof open>): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  app.settle();
+}
+
 it("adds, pins, edits, finds, and deletes notes", async () => {
   const localStorage = new Map<string, string>();
   const app = open({ localStorage });
@@ -31,9 +36,10 @@ it("adds, pins, edits, finds, and deletes notes", async () => {
   }
   expect(texts()).toEqual(["Bread", "Milk"]);
 
-  app.tap(find("li:last-child .pin"));
+  app.tap(find("li:last-child .more"));
+  app.select("Pin");
   expect(texts()).toEqual(["Milk", "Bread"]);
-  expect(find(".pin").ariaPressed).toBe("true");
+  expect(app.text(find(".pin"))).toBe("Unpin");
 
   app.tap(find("li:first-child .edit"));
   app.type(find("li textarea"), ", two pints");
@@ -44,8 +50,19 @@ it("adds, pins, edits, finds, and deletes notes", async () => {
   expect(texts()).toEqual(["Milk, two pints"]);
   expect(app.text(find(".found"))).toBe("1 note");
 
-  app.tap(find(".delete"));
+  app.tap(find(".more"));
+  app.select("Delete");
+  expect(app.surfaces().map((surface) => surface.name)).toEqual(["alert"]);
+  app.tap(find(".cancel"));
+  await frame(app);
+  expect(texts()).toEqual(["Milk, two pints"]);
+  app.tap(find(".more"));
+  app.select("Delete");
+  expect(app.surfaces().map((surface) => surface.name)).toEqual(["alert"]);
+  app.tap(find(".confirm"));
+  await frame(app);
   expect(texts()).toEqual([]);
+  expect(app.surfaces()).toEqual([]);
   await app.destroy();
 
   const relaunched = open({ localStorage });

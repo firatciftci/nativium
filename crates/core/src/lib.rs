@@ -26,6 +26,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod multicol;
+pub mod page;
 pub mod paint;
 pub mod palette;
 pub mod parts;
@@ -91,6 +92,7 @@ pub mod op {
     pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const SET_INTRINSIC_SIZE: u32 = 25;
     pub const ATTACH_FRAME: u32 = 26;
+    pub const SET_ARIA_ELEMENTS: u32 = 27;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -481,6 +483,7 @@ pub struct Core {
     ids_changed: bool,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
+    screen: Option<Env>,
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
@@ -574,6 +577,7 @@ impl Core {
             ids_changed: false,
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
+            screen: None,
             exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
@@ -1105,7 +1109,12 @@ impl Core {
             .element(id)
             .is_some_and(|element| element.attr(SURFACE).is_some());
         if is_surface != self.layout.surfaces.contains(&id) {
-            if let Some(parent) = self.tree.node(id).parent {
+            let parent = if self.layout.top_layer.contains(&id) {
+                Some(HTML)
+            } else {
+                self.tree.node(id).parent
+            };
+            if let Some(parent) = parent {
                 self.layout.invalidate(&self.tree, parent);
             }
             if is_surface {
@@ -1374,6 +1383,7 @@ impl Core {
                 | op::SET_NATURAL_SIZE
                 | op::ADD_SCOPED_SHEET
                 | op::CREATE_ELEMENT_NS => 3,
+                op::SET_ARIA_ELEMENTS => 3,
                 op::SET_INTRINSIC_SIZE => 4,
                 _ => return Err(OpError::Unknown(code, at)),
             };
@@ -1389,6 +1399,7 @@ impl Core {
                 | op::SET_INTRINSIC_SIZE
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA
+                | op::SET_ARIA_ELEMENTS
                 | op::ASSIGN_SLOT
                     if self.tree.get(args[0]).is_none() =>
                 {
@@ -1687,6 +1698,32 @@ impl Core {
                         .collect();
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
+                    }
+                    self.a11y.relink();
+                    self.a11y.mark(&self.tree, args[0], true);
+                }
+                op::SET_ARIA_ELEMENTS => {
+                    let lists: Vec<(String, Vec<NodeId>)> = text(args[2])?
+                        .lines()
+                        .filter_map(|line| line.split_once('='))
+                        .map(|(name, ids)| {
+                            let targets = ids
+                                .split_ascii_whitespace()
+                                .filter_map(|id| id.parse().ok())
+                                .collect();
+                            (name.to_owned(), targets)
+                        })
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        let mut elements = element.aria_elements.take().unwrap_or_default();
+                        if args[1] == 0 {
+                            elements.explicit = lists;
+                        } else {
+                            elements.defaults = lists;
+                        }
+                        element.aria_elements = (!elements.explicit.is_empty()
+                            || !elements.defaults.is_empty())
+                        .then_some(elements);
                     }
                     self.a11y.relink();
                     self.a11y.mark(&self.tree, args[0], true);
@@ -2173,8 +2210,8 @@ impl Core {
                         force_children = true;
                     }
                 }
-                if self.styles[id].as_ref() != Some(&style)
-                    && self.tree.element(id).is_some_and(|element| element.svg)
+                if self.tree.element(id).is_some_and(|element| element.svg)
+                    && self.styles[id].as_ref() != Some(&style)
                     && let Some(root) = self.tree.svg_root(id)
                 {
                     self.redraw.insert(root);
@@ -4531,6 +4568,78 @@ impl Core {
                 })
             }
         }
+    }
+
+    pub fn begin_print(&mut self, paper: page::Paper) -> page::Pages {
+        let screen = *self.screen.get_or_insert(self.env);
+        let [width, height] = page::PageBox {
+            size: paper.size,
+            margins: paper.margins,
+        }
+        .content();
+        let mut env = Env {
+            print: true,
+            dark: false,
+            width,
+            height,
+            ..screen
+        };
+        self.restyle_quietly(env);
+        let (em, rtl) = self
+            .style(HTML)
+            .map_or((16.0, false), |style| (style.font_size, style.rtl));
+        let at = |index: usize| {
+            self.styler
+                .page_box(&env, &page::Context { index, rtl }, paper, em)
+        };
+        let pages = page::Pages {
+            first: at(0),
+            odd: at(1),
+            even: at(2),
+        };
+        [env.width, env.height] = pages.first.content();
+        self.layout.pages = Some(pages);
+        self.restyle_quietly(env);
+        pages
+    }
+
+    pub fn page_geometry(&self) -> Vec<[f32; 7]> {
+        let Some(pages) = self.layout.pages else {
+            return Vec::new();
+        };
+        let mut top = 0.0;
+        (0..self.layout.page_count)
+            .map(|index| {
+                let page = pages.at(index);
+                let [mt, mr, mb, ml] = page.margins;
+                let entry = [top, page.size[0], page.size[1], mt, mr, mb, ml];
+                top += page.size[1];
+                entry
+            })
+            .collect()
+    }
+
+    pub fn page_repeats(&self) -> Vec<NodeId> {
+        self.layout.page_repeats()
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.layout.page_count
+    }
+
+    pub fn end_print(&mut self) {
+        if let Some(screen) = self.screen.take() {
+            self.layout.pages = None;
+            self.layout.page_count = 0;
+            self.restyle_quietly(screen);
+        }
+    }
+
+    fn restyle_quietly(&mut self, env: Env) {
+        self.set_env(env);
+        self.animation.quiet = true;
+        self.update();
+        self.animation.quiet = false;
     }
 
     pub fn rendered(&self) -> &[RenderNode] {

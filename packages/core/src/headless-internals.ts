@@ -79,6 +79,10 @@ export type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   matches: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches: (query: string, scope: number) => boolean;
+  beginPrint: (width: number, height: number, margins: Array<number>) => void;
+  pageGeometry: () => Array<number>;
+  pageRepeats: () => Array<number>;
+  endPrint: () => void;
   svg: (id: number) => SvgDrawing | null;
   paint: (
     id: number,
@@ -203,3 +207,17 @@ export function finishShare(app: App, isDone: boolean): void {
   internals(app).web.finishShare(isDone);
 }
 export type { DeviceSystem } from "./web/user-agent.ts";
+
+const CENTIMETER = 96 / 2.54;
+
+export const printing: {
+  paper: { width: number; height: number; margins: Array<number> };
+  inspect: ((pages: Array<number>, repeats: Array<number>) => void) | null;
+} = {
+  paper: {
+    width: 816,
+    height: 1056,
+    margins: [CENTIMETER, CENTIMETER, CENTIMETER, CENTIMETER],
+  },
+  inspect: null,
+};

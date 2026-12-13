@@ -1,3 +1,4 @@
+import "@nativium/ui/elements.css";
 import { mount } from "svelte";
 import Draw from "./Draw.svelte";
 import Lab from "./Lab.svelte";

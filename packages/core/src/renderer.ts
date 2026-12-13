@@ -234,6 +234,7 @@ const OP = {
   createElementNS: 24,
   setIntrinsicSize: 25,
   attachFrame: 26,
+  setAriaElements: 27,
 } as const;
 
 const NONE = 0xff_ff_ff_ff;
@@ -905,6 +906,27 @@ export function setDefaultAria(
   bridge.emit(
     OP.setDefaultAria,
     slots(element).nodeId,
+    bridge.string(lines.join("\n")),
+  );
+}
+
+export function setAriaElements(
+  element: SNElement,
+  isDefault: boolean,
+  lists: Map<string, Iterable<SNElement>>,
+): void {
+  const lines: Array<string> = [];
+  for (const [name, targets] of lists) {
+    const ids: Array<number> = Array.from(
+      targets,
+      (target) => slots(target).nodeId,
+    );
+    lines.push(`${name}=${ids.join(" ")}`);
+  }
+  bridge.emit(
+    OP.setAriaElements,
+    slots(element).nodeId,
+    isDefault ? 1 : 0,
     bridge.string(lines.join("\n")),
   );
 }
@@ -6248,15 +6270,17 @@ export function scrollports(
 ): Array<[SNElement, DOMRectLike]> {
   bridge.flush();
   const out: Array<[SNElement, DOMRectLike]> = [];
-  let current = slots(element).parent;
-  while (current !== body && current !== html && current instanceof SNElement) {
+  let current = flatParentElement(element);
+  while (current != null && current !== body && current !== html) {
     if (slots(current).attributes.has("data-nativium-surface")) return out;
     if (
-      SCROLLING.has(computedOf(current, "overflow-x")) ||
-      SCROLLING.has(computedOf(current, "overflow-y"))
+      computedOf(current, "display") !== "contents" &&
+      (SCROLLING.has(computedOf(current, "overflow-x")) ||
+        SCROLLING.has(computedOf(current, "overflow-y")))
     )
       out.push([current, scrollport(current)]);
-    current = slots(current).parent;
+    if (dialogs.layer.includes(current)) return out;
+    current = flatParentElement(current);
   }
   const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
   out.push([html, rectFrom(0, 0, width, height)]);
@@ -7400,7 +7424,7 @@ function placeNode(
     slots(node).nodeId,
     slots(anchor)?.nodeId ?? NONE,
   );
-  markValidity();
+  markValidityAround(node, parent, previous);
   sheetTextChanged(previous);
   styleChanged(node);
   if (hooks != null && isConnectedAnywhere(node))
@@ -7531,7 +7555,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
   detach(node);
   if (parent != null) optionsRemoved(parent, node);
   bridge.emit(OP.remove, slots(node).nodeId);
-  markValidity();
+  markValidityAround(node, parent);
   sheetTextChanged(parent);
   styleChanged(node);
   if (hooks != null && wasConnected) customWalk(node, hooks.disconnected);
@@ -8031,6 +8055,23 @@ const NEVER_MISSING = new Set([
 
 function markValidity(): void {
   if (validated.size > 0) validation.isStale = true;
+}
+
+function markValidityAround(
+  node: SNNode,
+  ...parents: Array<SNNode | null>
+): void {
+  if (validated.size === 0 || validation.isStale) return;
+  if (validated.size > 64) return markValidity();
+  for (const element of validated)
+    if (node.contains(element)) return markValidity();
+  for (const parent of parents)
+    for (let at = parent; at != null; at = slots(at).parent)
+      if (
+        at instanceof SNElement &&
+        (slots(at).tag === "select" || slots(at).tag === "fieldset")
+      )
+        return markValidity();
 }
 
 const PICKER_ATTRIBUTES = new Set(["type", "value"]);

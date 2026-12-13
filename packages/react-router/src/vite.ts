@@ -1,6 +1,11 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Plugin, ResolvedConfig } from "vite";
-import { previewOrigin, restrict, scoped } from "@nativium/vite/integration";
+import {
+  optimizerPlugin,
+  previewOrigin,
+  restrict,
+  scoped,
+} from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,12 +49,9 @@ const RUNTIME = /[/\\]react-router[/\\]dist[/\\].*\.js$/;
 const SCRIPTS = "isHydrated || isRSCRouterContext ? null";
 const SCROLL_SCRIPT =
   "if (!remixContext || remixContext.isSpaMode) return null;";
-const DYNAMIC_IMPORT =
-  /\bimport\(\s*\/\*\s*@vite-ignore\s*\*\/\s*\/\*\s*webpackIgnore: true\s*\*\/\s*([\w.]+)\s*\)/g;
 
 function nativeRuntime(code: string): string | null {
   const rewritten = code
-    .replaceAll(DYNAMIC_IMPORT, "globalThis.__nativium_import($1)")
     .replace(SCRIPTS, "true ? null")
     .replace(SCROLL_SCRIPT, "return null;");
   return rewritten === code ? null : rewritten;
@@ -181,13 +183,13 @@ function settings(): Plugin {
       const plugins = options.optimizeDeps.rolldownOptions.plugins;
       options.optimizeDeps.rolldownOptions.plugins = [
         ...(Array.isArray(plugins) ? plugins : [plugins]),
-        {
-          name: "nativium:react-router-imports",
+        optimizerPlugin(import.meta.filename, {
+          name: "nativium:react-router-runtime",
           transform(code, id) {
             if (!RUNTIME.test(id)) return null;
             return nativeRuntime(code);
           },
-        },
+        }),
       ];
     },
   };

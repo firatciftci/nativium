@@ -1,3 +1,4 @@
+const write = print;
 const files = globalThis.__vmFiles ?? {};
 const TYPES = {
   css: "text/css",
@@ -76,7 +77,7 @@ function sha256(buffer) {
 
 const ARITY = [
   0, 2, 2, 1, 1, 3, 1, 2, 3, 2, 2, 2, 1, 1, 3, 1, 1, 2, 3, 2, 2, 2, 2, 1, 3, 4,
-  2,
+  2, 3,
 ];
 const nodes = new Map();
 
@@ -254,7 +255,7 @@ function step() {
       next = timer;
   if (next == null || next.at > LIMIT) {
     clock.isPumping = false;
-    print(`vm body ${JSON.stringify(document.body.getHTML())}`);
+    write(`vm body ${JSON.stringify(document.body.getHTML())}`);
     return;
   }
   clock.now = Math.max(clock.now, next.at);
@@ -278,11 +279,11 @@ globalThis.cancelAnimationFrame = clearTimeout;
 globalThis.queueMicrotask = (callback) => HermesInternal.enqueueJob(callback);
 globalThis.performance = { now: () => clock.now };
 globalThis.console = {
-  log: print,
-  info: print,
+  log: write,
+  info: write,
   debug() {},
-  warn: (...args) => print("console.warn", ...args),
-  error: (...args) => print("console.error", ...args),
+  warn: (...args) => write("console.warn", ...args),
+  error: (...args) => write("console.error", ...args),
 };
 globalThis.__nativium = {
   platform: "ios",
@@ -296,8 +297,8 @@ globalThis.__nativium = {
     const { pathname, search } = new URL(url);
     const key = files[pathname + search] == null ? pathname : pathname + search;
     const file = files[key];
-    if (file != null) print(`vm used ${key}`);
-    print(
+    if (file != null) write(`vm used ${key}`);
+    write(
       `fetch ${method} ${pathname}${search} ${file == null ? 404 : 200} ${JSON.stringify(headers)}`,
     );
     schedule(
@@ -328,7 +329,7 @@ globalThis.__nativium = {
     const { pathname } = new URL(url);
     const file = files[pathname];
     if (file == null) return false;
-    print(`vm used ${pathname}`);
+    write(`vm used ${pathname}`);
     (0, eval)(file.body);
     return true;
   },
@@ -346,6 +347,6 @@ globalThis.__nativium = {
   query,
   matches: (id, selector) => matcher(selector)?.(node(id)) ?? false,
   uncaught(error) {
-    print(`Uncaught ${error?.stack ?? error}`);
+    write(`Uncaught ${error?.stack ?? error}`);
   },
 };

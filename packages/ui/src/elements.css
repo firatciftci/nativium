@@ -1,0 +1,13 @@
+:is(
+  nv-dialog,
+  nv-alert-dialog,
+  nv-sheet,
+  nv-popover,
+  nv-tooltip,
+  nv-link-preview,
+  nv-menu,
+  nv-select,
+  nv-combobox
+):not(:defined) {
+  display: none;
+}

@@ -109,6 +109,7 @@ function compileFile(source: string, flags: Array<string>): void {
     hermesc(),
     [
       "-O",
+      "-fno-inline",
       "-w",
       "-Xes6-block-scoping",
       "-Xenable-tdz",
