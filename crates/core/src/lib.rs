@@ -52,6 +52,7 @@ pub mod tree;
 pub mod typography;
 pub mod values;
 pub mod variant;
+pub mod vars;
 pub mod vector;
 
 use std::rc::Rc;
@@ -1858,8 +1859,8 @@ impl Core {
                 match self.inherit_vars(id, inherited) {
                     Some(change) => {
                         changed_vars = change;
-                        if changed_vars.is_some() {
-                            self.generate(id, rem, &initial);
+                        if let Some(change) = changed_vars.clone() {
+                            self.inherit_generated(id, &change, rem, &initial);
                         }
                     }
                     None => needs_compute = true,
