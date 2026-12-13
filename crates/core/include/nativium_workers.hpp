@@ -832,6 +832,17 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     realms->runInRealm(args[0].getObject(rt), [&] { result = detail::evaluateSource(rt, args[1], args[2]); });
     return result;
   }));
+  host.setProperty(rt, "setPromiseJobCallbacks", detail::hostFunction(rt, "setPromiseJobCallbacks", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto *jobs = jsi::castInterface<facebook::hermes::IHermesPromiseJobs>(&rt);
+    if (jobs == nullptr || count < 3) return jsi::Value(false);
+    jobs->setPromiseJobCallbacks(args[0], args[1], args[2]);
+    return jsi::Value(true);
+  }));
+  host.setProperty(rt, "setIsHTMLDDA", detail::hostFunction(rt, "setIsHTMLDDA", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto *dda = jsi::castInterface<facebook::hermes::IHermesHTMLDDA>(&rt);
+    if (dda != nullptr && count >= 1 && args[0].isObject()) dda->setIsHTMLDDA(args[0].getObject(rt));
+    return jsi::Value::undefined();
+  }));
   host.setProperty(rt, "canvas", detail::hostFunction(rt, "canvas", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 3 || !args[0].isObject() || !args[2].isObject()) return jsi::Value::null();
     jsi::ArrayBuffer commands = args[0].getObject(rt).getArrayBuffer(rt);

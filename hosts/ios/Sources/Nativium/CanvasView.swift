@@ -6,7 +6,7 @@ import UIKit
 
 final class SnCanvasView: UIView, SnCanvasViewSpec {
   private let content = CALayer()
-  private var surface: CAMetalLayer?
+  private var surface: CALayer?
   private var pixels = CGSize.zero
   private var canvas = UInt32(0)
   private var version = UInt64(0)
@@ -69,10 +69,9 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
 
   private func attach(_ id: UInt32) {
     guard surface == nil else { return }
-    let next = CAMetalLayer()
+    let next = CALayer()
     next.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "transform": NSNull()]
-    next.contentsScale = 1
-    next.isOpaque = false
+    next.contentsGravity = .resize
     next.magnificationFilter = content.magnificationFilter
     next.minificationFilter = content.minificationFilter
     layer.addSublayer(next)

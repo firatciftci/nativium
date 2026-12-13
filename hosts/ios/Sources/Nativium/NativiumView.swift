@@ -452,7 +452,7 @@ private let measure: SnMeasure = { context, text, font in
     }
     if let id = pendingFocus, let control = renderer.view(id)?.control {
       pendingFocus = nil
-      programmatic { _ = control.becomeFirstResponder() }
+      focusKeepingSelection(control)
     }
     if overlays.didRender() || loadWanted() { render() }
     accessibility.refresh()
@@ -1149,7 +1149,16 @@ private let measure: SnMeasure = { context, text, font in
     }
     pendingFocus = nil
     guard !control.isFirstResponder else { return }
+    focusKeepingSelection(control)
+  }
+
+  private func focusKeepingSelection(_ control: any TextControl) {
+    let kept = modules.instance(FormsHost.self)?.selection(of: control.nodeID)
+    let wasSilent = control.isSilent
+    control.isSilent = wasSilent || kept != nil
     programmatic { _ = control.becomeFirstResponder() }
+    control.isSilent = wasSilent
+    if let kept { control.select(kept) }
   }
 
   public func engineBlur(_ target: UInt32) {

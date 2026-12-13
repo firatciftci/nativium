@@ -1,0 +1,1104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 02:45:55 -0500
+Subject: [PATCH] Add [[IsHTMLDDA]] host objects
+
+An object with [[IsHTMLDDA]] (ES2025 B.3.6), such as the HTML standard's document.all, converts to false, has a typeof of "undefined", and is loosely equal to undefined and null. Nullish checks (??, ?., ??=, and destructuring) now compile to a TypeOfIs test for undefined and null instead of == null, so they still see such an object as an object, and TypeOfIs gets an HTMLDDA bit (bytecode version 102). IHermesHTMLDDA lets a host mark an object, and the console host provides $262.IsHTMLDDA, which unskips test262's IsHTMLDDA feature.
+---
+ API/hermes/hermes.cpp                         |  10 +-
+ API/hermes/hermes.h                           |  20 ++++
+ include/hermes/BCGen/HBC/BytecodeVersion.h    |   2 +-
+ include/hermes/FrontEndDefs/Typeof.h          |   3 +-
+ include/hermes/VM/JSObject.h                  |   6 +
+ include/hermes/VM/sh_legacy_value.h           |   7 +-
+ lib/ConsoleHost/ConsoleHost.cpp               |  25 +++++
+ lib/IRGen/ESTreeIRGen-expr.cpp                |  34 ++----
+ lib/IRGen/ESTreeIRGen-legacy-class.cpp        |   3 +-
+ lib/IRGen/ESTreeIRGen.cpp                     |   7 +-
+ lib/IRGen/ESTreeIRGen.h                       |   4 +
+ lib/Optimizer/Scalar/InstSimplify.cpp         |   3 +-
+ lib/VM/JIT/arm64/JitEmitter.cpp               |  39 ++++++-
+ lib/VM/JSLib/Array.cpp                        |   1 +
+ lib/VM/Operations.cpp                         |  21 +++-
+ .../RA/phi_regress_no_deadcode_liveness.js    |  61 +++++-----
+ .../es6/object-computed-destructuring.js      |   4 +-
+ test/IRGen/es6/rest-property.js               |   4 +-
+ test/IRGen/logical-assignment.js              |   4 +-
+ test/IRGen/nullish-coalescing.js              |   8 +-
+ test/IRGen/optional-chaining.js               |  48 ++++----
+ test/IRGen/regress-optional-chaining-this.js  |  12 +-
+ .../regress-optional-chaining-await.js        | 104 +++++++++---------
+ test/Optimizer/typeof-check.js                |   6 +-
+ test/hermes/is-html-dda.js                    |  50 +++++++++
+ utils/testsuite/skiplist.json                 |   1 -
+ 26 files changed, 326 insertions(+), 161 deletions(-)
+ create mode 100644 test/hermes/is-html-dda.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 30d60dce..4149b62e 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -285,7 +285,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 private jsi::Instrumentation,
+                                 public ISetEventLoopControl,
+                                 public IHermesRealms,
+-                                public IHermesPromiseJobs
++                                public IHermesPromiseJobs,
++                                public IHermesHTMLDDA
+ #ifdef JSI_UNSTABLE
+     ,
+                                 public jsi::ISerialization,
+@@ -1381,6 +1382,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       const jsi::Value &capture,
+       const jsi::Value &before,
+       const jsi::Value &after) override;
++  void setIsHTMLDDA(const jsi::Object &object) override;
+ 
+   ManagedValues<vm::PinnedHermesValue> hermesValues_;
+   ManagedValues<vm::WeakRoot<vm::JSObject>> weakHermesValues_;
+@@ -1649,6 +1651,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesRealms *>(this);
+   } else if (interfaceUUID == IHermesPromiseJobs::uuid) {
+     return static_cast<IHermesPromiseJobs *>(this);
++  } else if (interfaceUUID == IHermesHTMLDDA::uuid) {
++    return static_cast<IHermesHTMLDDA *>(this);
+   }
+   return nullptr;
+ }
+@@ -1690,6 +1694,10 @@ void HermesRuntimeImpl::setPromiseJobCallbacks(
+       vmHandleFromValue(after, &numbers[2]));
+ }
+ 
++void HermesRuntimeImpl::setIsHTMLDDA(const jsi::Object &object) {
++  vm::vmcast<vm::JSObject>(phv(object))->setIsHTMLDDA();
++}
++
+ #ifdef JSI_UNSTABLE
+ std::shared_ptr<jsi::Serialized> HermesRuntimeImpl::serialize(
+     const jsi::Value &value) {
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 34fdf657..bff39bb8 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -225,6 +225,26 @@ class HERMES_EXPORT IHermesPromiseJobs : public jsi::ICast {
+   ~IHermesPromiseJobs() = default;
+ };
+ 
++/// Interface for host objects with an [[IsHTMLDDA]] internal slot, such as
++/// the HTML standard's document.all.
++class HERMES_EXPORT IHermesHTMLDDA : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x2f8d61c4,
++      0x5a03,
++      0x4b7e,
++      0x9d21,
++      0x7c4e18a9f305};
++
++  /// Give \p object an [[IsHTMLDDA]] internal slot (ES2025 B.3.6): it
++  /// converts to false, its typeof is "undefined", and it is loosely equal to
++  /// undefined and null.
++  virtual void setIsHTMLDDA(const jsi::Object &object) = 0;
++
++ protected:
++  ~IHermesHTMLDDA() = default;
++};
++
+ #ifdef JSI_UNSTABLE
+ // Interface for methods that are exposed for tracing purposes.
+ class IHermesTracingHelpers : public jsi::ICast {
+diff --git a/include/hermes/BCGen/HBC/BytecodeVersion.h b/include/hermes/BCGen/HBC/BytecodeVersion.h
+index 8232d8d2..7a9129ec 100644
+--- a/include/hermes/BCGen/HBC/BytecodeVersion.h
++++ b/include/hermes/BCGen/HBC/BytecodeVersion.h
+@@ -20,7 +20,7 @@ namespace hbc {
+ 
+ // Bytecode version generated by this version of the compiler.
+ // Updated: Feb 12, 2026
+-const static uint32_t BYTECODE_VERSION = 101;
++const static uint32_t BYTECODE_VERSION = 102;
+ 
+ } // namespace hbc
+ } // namespace hermes
+diff --git a/include/hermes/FrontEndDefs/Typeof.h b/include/hermes/FrontEndDefs/Typeof.h
+index daf7288e..c2bfe935 100644
+--- a/include/hermes/FrontEndDefs/Typeof.h
++++ b/include/hermes/FrontEndDefs/Typeof.h
+@@ -25,7 +25,8 @@ namespace hermes {
+   HERMES_TYPEOF_IS_TYPES_TYPE(Number)    \
+   HERMES_TYPEOF_IS_TYPES_TYPE(Bigint)    \
+   HERMES_TYPEOF_IS_TYPES_TYPE(Function)  \
+-  HERMES_TYPEOF_IS_TYPES_TYPE(Null)
++  HERMES_TYPEOF_IS_TYPES_TYPE(Null)      \
++  HERMES_TYPEOF_IS_TYPES_TYPE(HTMLDDA)
+ 
+ /// Bitfield for the flags in the TypeOfIs IR and bytecode instructions.
+ /// Guaranteed to fit in a uint16_t.
+diff --git a/include/hermes/VM/JSObject.h b/include/hermes/VM/JSObject.h
+index a9411786..bb04ab1a 100644
+--- a/include/hermes/VM/JSObject.h
++++ b/include/hermes/VM/JSObject.h
+@@ -414,6 +414,12 @@ class JSObject : public GCCell {
+     return flags_;
+   }
+ 
++  /// Give this object an [[IsHTMLDDA]] internal slot (ES2025 B.3.6), as a
++  /// host does for document.all.
++  void setIsHTMLDDA() {
++    flags_.isHTMLDDA = 1;
++  }
++
+   /// ES9 9.1 O.[[Extensible]] internal slot
+   bool isExtensible() const {
+     return !flags_.noExtend;
+diff --git a/include/hermes/VM/sh_legacy_value.h b/include/hermes/VM/sh_legacy_value.h
+index f4adc441..10a7168a 100644
+--- a/include/hermes/VM/sh_legacy_value.h
++++ b/include/hermes/VM/sh_legacy_value.h
+@@ -485,10 +485,15 @@ typedef union {
+     /// is in dictionary mode.
+     uint32_t isCachedUsingEpoch : 1;
+ 
++    /// The object has an [[IsHTMLDDA]] internal slot (ES2025 B.3.6): it
++    /// converts to false, its typeof is "undefined", and it is loosely equal
++    /// to undefined and null.
++    uint32_t isHTMLDDA : 1;
++
+     /// A non-zero object id value, assigned lazily. It is 0 before it is
+     /// assigned. If an object started out as lazy, the objectID is the lazy
+     /// object index used to identify when it gets initialized.
+-    uint32_t objectID : 23;
++    uint32_t objectID : 22;
+   };
+   uint32_t bits;
+ } SHObjectFlags;
+diff --git a/lib/ConsoleHost/ConsoleHost.cpp b/lib/ConsoleHost/ConsoleHost.cpp
+index 95dd7a8b..3cc4c318 100644
+--- a/lib/ConsoleHost/ConsoleHost.cpp
++++ b/lib/ConsoleHost/ConsoleHost.cpp
+@@ -469,6 +469,31 @@ static void initTest262Harness(vm::Runtime &runtime) {
+             test262Obj, runtime, name, nonEnumerableDPF, createRealmFn));
+   }
+ 
++  // Define $262.IsHTMLDDA: an object with [[IsHTMLDDA]] that returns null
++  // when called.
++  {
++    auto name = runtime
++                    .ignoreAllocationFailure(
++                        runtime.getIdentifierTable().getSymbolHandle(
++                            runtime, llvh::createASCIIRef("IsHTMLDDA")))
++                    .get();
++    auto htmlDDA = vm::NativeFunction::create(
++        runtime,
++        runtime.functionPrototype,
++        vm::Runtime::makeNullHandle<vm::Environment>(),
++        nullptr,
++        [](void *, vm::Runtime &) -> vm::CallResult<vm::HermesValue> {
++          return vm::HermesValue::encodeNullValue();
++        },
++        name,
++        0,
++        vm::Runtime::makeNullHandle<vm::JSObject>());
++    htmlDDA->setIsHTMLDDA();
++    runtime.ignoreAllocationFailure(
++        vm::JSObject::defineOwnProperty(
++            test262Obj, runtime, name, nonEnumerableDPF, htmlDDA));
++  }
++
+   // Define $262.detachArrayBuffer
+   auto prop = tryGetDefinedProperty(
+       global, vm::Predefined::getSymbolID(vm::Predefined::HermesInternal));
+diff --git a/lib/IRGen/ESTreeIRGen-expr.cpp b/lib/IRGen/ESTreeIRGen-expr.cpp
+index ed3a4f84..3ec790cc 100644
+--- a/lib/IRGen/ESTreeIRGen-expr.cpp
++++ b/lib/IRGen/ESTreeIRGen-expr.cpp
+@@ -277,8 +277,7 @@ void ESTreeIRGen::genExpressionBranch(
+ 
+   Value *condVal = genExpression(expr);
+   if (onNullish) {
+-    Value *isNullish = Builder.createBinaryOperatorInst(
+-        condVal, Builder.getLiteralNull(), ValueKind::BinaryEqualInstKind);
++    Value *isNullish = genIsNullish(condVal);
+     BasicBlock *notNullishBB = Builder.createBasicBlock(Builder.getFunction());
+     Builder.createCondBranchInst(isNullish, onNullish, notNullishBB);
+     Builder.setInsertionBlock(notNullishBB);
+@@ -286,6 +285,13 @@ void ESTreeIRGen::genExpressionBranch(
+   Builder.createCondBranchInst(condVal, onTrue, onFalse);
+ }
+ 
++Value *ESTreeIRGen::genIsNullish(Value *value) {
++  return Builder.createTypeOfIsInst(
++      value,
++      Builder.getLiteralTypeOfIsTypes(
++          TypeOfIsTypes{}.withUndefined(true).withNull(true)));
++}
++
+ Value *ESTreeIRGen::genArrayFromElements(ESTree::NodeList &list) {
+   LLVM_DEBUG(llvh::dbgs() << "Initializing a new array\n");
+   AllocArrayInst::ArrayValueList elements;
+@@ -613,12 +619,8 @@ Value *ESTreeIRGen::genOptionalCallExpr(
+     BasicBlock *evalRHSBB = Builder.createBasicBlock(Builder.getFunction());
+ 
+     // If callee is undefined or null, then return undefined.
+-    // NOTE: We use `obj == null` to account for both null and undefined.
+     Builder.createCondBranchInst(
+-        Builder.createBinaryOperatorInst(
+-            callee, Builder.getLiteralNull(), ValueKind::BinaryEqualInstKind),
+-        shortCircuitBB,
+-        evalRHSBB);
++        genIsNullish(callee), shortCircuitBB, evalRHSBB);
+ 
+     // baseValue is not undefined or null.
+     Builder.setInsertionBlock(evalRHSBB);
+@@ -1321,14 +1323,8 @@ ESTreeIRGen::MemberExpressionResult ESTreeIRGen::genOptionalMemberExpression(
+     BasicBlock *evalRHSBB = Builder.createBasicBlock(Builder.getFunction());
+ 
+     // If baseValue is undefined or null, then return undefined.
+-    // NOTE: We use `obj == null` to account for both null and undefined.
+     Builder.createCondBranchInst(
+-        Builder.createBinaryOperatorInst(
+-            baseValue,
+-            Builder.getLiteralNull(),
+-            ValueKind::BinaryEqualInstKind),
+-        shortCircuitBB,
+-        evalRHSBB);
++        genIsNullish(baseValue), shortCircuitBB, evalRHSBB);
+ 
+     // baseValue is not undefined, look up the property properly.
+     Builder.setInsertionBlock(evalRHSBB);
+@@ -2695,11 +2691,7 @@ Value *ESTreeIRGen::genLogicalAssignmentExpr(
+       Builder.createCondBranchInst(lhs, assignBB, continueBB);
+       break;
+     case LogicalAssignmentOp::NullishCoalesceKind:
+-      Builder.createCondBranchInst(
+-          Builder.createBinaryOperatorInst(
+-              lhs, Builder.getLiteralNull(), ValueKind::BinaryEqualInstKind),
+-          assignBB,
+-          continueBB);
++      Builder.createCondBranchInst(genIsNullish(lhs), assignBB, continueBB);
+       break;
+     default:
+       llvm_unreachable("invalid AssignmentKind in this branch");
+@@ -2992,10 +2984,8 @@ Value *ESTreeIRGen::genLogicalExpression(
+       break;
+     case Kind::Coalesce:
+       // Evaluate RHS only if the value is undefined or null.
+-      // Use == instead of === to account for both values at once.
+       Builder.createCondBranchInst(
+-          Builder.createBinaryOperatorInst(
+-              LHS, Builder.getLiteralNull(), ValueKind::BinaryEqualInstKind),
++          genIsNullish(LHS),
+           evalRHSBlock,
+           continueBlock);
+ 
+diff --git a/lib/IRGen/ESTreeIRGen-legacy-class.cpp b/lib/IRGen/ESTreeIRGen-legacy-class.cpp
+index 412ab0f5..45fc887c 100644
+--- a/lib/IRGen/ESTreeIRGen-legacy-class.cpp
++++ b/lib/IRGen/ESTreeIRGen-legacy-class.cpp
+@@ -827,7 +827,8 @@ Value *ESTreeIRGen::genLegacyDerivedConstructorRet(
+   auto *canUseRetVal = Builder.createTypeOfIsInst(
+       returnValue,
+       Builder.getLiteralTypeOfIsTypes(
+-          TypeOfIsTypes{}.withFunction(true).withObject(true)));
++          TypeOfIsTypes{}.withFunction(true).withObject(true).withHTMLDDA(
++              true)));
+ 
+   // 10.a. If result.[[Value]] is an Object, return result.[[Value]].
+   Builder.createCondBranchInst(canUseRetVal, returnBB, checkIfUndefBB);
+diff --git a/lib/IRGen/ESTreeIRGen.cpp b/lib/IRGen/ESTreeIRGen.cpp
+index d467081a..946144bb 100644
+--- a/lib/IRGen/ESTreeIRGen.cpp
++++ b/lib/IRGen/ESTreeIRGen.cpp
+@@ -1193,12 +1193,7 @@ void ESTreeIRGen::emitDestructuringObject(
+     auto *throwBB = Builder.createBasicBlock(Builder.getFunction());
+     auto *doneBB = Builder.createBasicBlock(Builder.getFunction());
+ 
+-    // Use == instead of === to account for both undefined and null.
+-    Builder.createCondBranchInst(
+-        Builder.createBinaryOperatorInst(
+-            source, Builder.getLiteralNull(), ValueKind::BinaryEqualInstKind),
+-        throwBB,
+-        doneBB);
++    Builder.createCondBranchInst(genIsNullish(source), throwBB, doneBB);
+ 
+     Builder.setInsertionBlock(throwBB);
+     Builder.createThrowTypeErrorInst(
+diff --git a/lib/IRGen/ESTreeIRGen.h b/lib/IRGen/ESTreeIRGen.h
+index a996d3d5..6e254502 100644
+--- a/lib/IRGen/ESTreeIRGen.h
++++ b/lib/IRGen/ESTreeIRGen.h
+@@ -920,6 +920,10 @@ class ESTreeIRGen {
+       BasicBlock *onFalse,
+       BasicBlock *onNullish);
+ 
++  /// Generate IR that tests whether \p value is undefined or null. Unlike
++  /// `value == null`, it is false for an object with [[IsHTMLDDA]].
++  Value *genIsNullish(Value *value);
++
+   /// Generate IR to push \p element onto the end of \p array. If it is a
+   /// SpreadElement, append its result to the end of the array.
+   void genFastArrayPush(Value *array, ESTree::Node &element);
+diff --git a/lib/Optimizer/Scalar/InstSimplify.cpp b/lib/Optimizer/Scalar/InstSimplify.cpp
+index d30dfe61..2691260a 100644
+--- a/lib/Optimizer/Scalar/InstSimplify.cpp
++++ b/lib/Optimizer/Scalar/InstSimplify.cpp
+@@ -345,7 +345,8 @@ class InstSimplifyImpl {
+     UniqueString *str = strLit->getValue().getUnderlyingPointer();
+     const Keywords &kw = builder_.getModule()->getContext().keywords();
+     if (str == kw.identUndefined) {
+-      types = TypeOfIsTypes{}.withUndefined(true);
++      // typeof of an object with [[IsHTMLDDA]] is "undefined" too.
++      types = TypeOfIsTypes{}.withUndefined(true).withHTMLDDA(true);
+     } else if (str == kw.identObject) {
+       // TypeOfIs supports null and object separately.
+       // typeof null is "object", so we have to put both.
+diff --git a/lib/VM/JIT/arm64/JitEmitter.cpp b/lib/VM/JIT/arm64/JitEmitter.cpp
+index 011e0993..df6830fb 100644
+--- a/lib/VM/JIT/arm64/JitEmitter.cpp
++++ b/lib/VM/JIT/arm64/JitEmitter.cpp
+@@ -5290,13 +5290,32 @@ void Emitter::getByValWithReceiver(
+   frUpdatedWithHW(frRes, hwRes);
+ }
+ 
++/// \return whether the inline TypeOfIs checks, which test an object's
++/// CellKind, give the right answer for an object with [[IsHTMLDDA]].
++static bool inlinesHTMLDDA(TypeOfIsTypes types) {
++  return types.hasHTMLDDA() == types.hasObject() &&
++      types.hasHTMLDDA() == types.hasFunction();
++}
++
+ void Emitter::jmpTypeOfIs(
+     const asmjit::Label &target,
+     FR frInput,
+     TypeOfIsTypes origTypes) {
+   comment("// jTypeOfIs r%u, %u", frInput.index(), origTypes.getRaw());
+ 
+-  TypeOfIsTypes invertedTypes = origTypes.invert();
++  if (LLVM_UNLIKELY(!inlinesHTMLDDA(origTypes))) {
++    syncAllFRTempExcept({});
++    movHWFromFR(HWReg::gpX(0), frInput);
++    freeAllFRTempExcept({});
++    a.mov(a64::w1, origTypes.getRaw());
++    EMIT_RUNTIME_CALL(
++        *this, bool (*)(SHLegacyValue, uint16_t), _sh_ljs_typeof_is);
++    a.cbnz(a64::w0, target);
++    return;
++  }
++  origTypes = origTypes.withHTMLDDA(false);
++
++  TypeOfIsTypes invertedTypes = origTypes.invert().withHTMLDDA(false);
+ 
+   // Do this always because it's the end of a basic block.
+   // The freeAllFRTempExcept calls are within fast paths because we may want to
+@@ -5461,6 +5480,22 @@ void Emitter::typeOfIs(FR frRes, FR frInput, TypeOfIsTypes origTypes) {
+       frInput.index(),
+       origTypes.getRaw());
+ 
++  if (LLVM_UNLIKELY(!inlinesHTMLDDA(origTypes))) {
++    syncAndFreeTempReg(HWReg::gpX(0));
++    movHWFromFR(HWReg::gpX(0), frInput);
++    syncAllFRTempExcept(frRes);
++    freeAllFRTempExcept({});
++    a.mov(a64::w1, origTypes.getRaw());
++    EMIT_RUNTIME_CALL(
++        *this, bool (*)(SHLegacyValue, uint16_t), _sh_ljs_typeof_is);
++    HWReg hwRes = getOrAllocFRInGpX(frRes, false);
++    a.mov(hwRes.a64GpX(), a64::x0);
++    emit_sh_ljs_bool(a, hwRes.a64GpX());
++    frUpdatedWithHW(frRes, hwRes, FRType::Bool);
++    return;
++  }
++  origTypes = origTypes.withHTMLDDA(false);
++
+   // Store the input in hwInputTemp for the duration of the instruction.
+   // Needed because it's possible frRes == frInput, and we want to write to
+   // frRes at the top of the instruction.
+@@ -5484,7 +5519,7 @@ void Emitter::typeOfIs(FR frRes, FR frInput, TypeOfIsTypes origTypes) {
+   auto wTemp = xTemp.w();
+   auto xRes = hwRes.a64GpX();
+ 
+-  TypeOfIsTypes invertedTypes = origTypes.invert();
++  TypeOfIsTypes invertedTypes = origTypes.invert().withHTMLDDA(false);
+ 
+   // Try and see if inverting will result in fewer checks.
+   // If so, flip it and set invert=true.
+diff --git a/lib/VM/JSLib/Array.cpp b/lib/VM/JSLib/Array.cpp
+index 7f400555..b821e08d 100644
+--- a/lib/VM/JSLib/Array.cpp
++++ b/lib/VM/JSLib/Array.cpp
+@@ -388,6 +388,7 @@ static constexpr void setArrayFastPathObjectFlags(SHObjectFlags &res) {
+   res.lazyObject = 0;
+   res.proxyObject = 0;
+   res.isCachedUsingEpoch = 0;
++  res.isHTMLDDA = 0;
+   res.objectID = 0;
+ }
+ 
+diff --git a/lib/VM/Operations.cpp b/lib/VM/Operations.cpp
+index 027e2a68..97f4d3e4 100644
+--- a/lib/VM/Operations.cpp
++++ b/lib/VM/Operations.cpp
+@@ -79,6 +79,11 @@ HermesValue typeOf(Runtime &runtime, Handle<> valueHandle) {
+           runtime.getPredefinedString(Predefined::symbol));
+     case HermesValue::ETag::Object1:
+     case HermesValue::ETag::Object2:
++      // ES2025 B.3.6.3: the typeof of an object with [[IsHTMLDDA]] is
++      // "undefined".
++      if (LLVM_UNLIKELY(vmcast<JSObject>(*valueHandle)->getFlags().isHTMLDDA))
++        return HermesValue::encodeStringValue(
++            runtime.getPredefinedString(Predefined::undefined));
+       if (vmisa<Callable>(*valueHandle))
+         return HermesValue::encodeStringValue(
+             runtime.getPredefinedString(Predefined::function));
+@@ -109,6 +114,8 @@ bool matchTypeOfIs(HermesValue arg, TypeOfIsTypes types) {
+       return types.hasSymbol();
+     case HermesValue::ETag::Object1:
+     case HermesValue::ETag::Object2: {
++      if (LLVM_UNLIKELY(vmcast<JSObject>(arg)->getFlags().isHTMLDDA))
++        return types.hasHTMLDDA();
+       CellKind kind = static_cast<GCCell *>(arg.getObject())->getKind();
+       // Check the CellKind to avoid having to include Callable.h here.
+       if (CellKind::CallableKind_first <= kind &&
+@@ -264,9 +271,11 @@ bool toBoolean(HermesValue value) {
+     case HermesValue::ETag::Bool:
+       return value.getBool();
+     case HermesValue::ETag::Symbol:
++      return true;
+     case HermesValue::ETag::Object1:
+     case HermesValue::ETag::Object2:
+-      return true;
++      // ES2025 B.3.6.1: an object with [[IsHTMLDDA]] converts to false.
++      return !vmcast<JSObject>(value)->getFlags().isHTMLDDA;
+     case HermesValue::ETag::BigInt1:
+     case HermesValue::ETag::BigInt2:
+       return value.getBigInt()->compare(0) != 0;
+@@ -1102,6 +1111,16 @@ abstractEqualityTest_RJS(Runtime &runtime, Handle<> xHandle, Handle<> yHandle) {
+       CASE_S_S(Null, Undefined) {
+         return true;
+       }
++      // ES2025 B.3.6.2: an object with [[IsHTMLDDA]] is loosely equal to
++      // undefined and null.
++      CASE_M_S(Object, Undefined)
++      CASE_M_S(Object, Null) {
++        return vmcast<JSObject>(*x)->getFlags().isHTMLDDA;
++      }
++      CASE_S_M(Undefined, Object)
++      CASE_S_M(Null, Object) {
++        return vmcast<JSObject>(*y)->getFlags().isHTMLDDA;
++      }
+       // 4. If Type(x) is Number and Type(y) is String, return the result of the
+       // comparison x == ! ToNumber(y).
+       CASE_S_M(NUMBER_TAG, Str) {
+diff --git a/test/BCGen/HBC/RA/phi_regress_no_deadcode_liveness.js b/test/BCGen/HBC/RA/phi_regress_no_deadcode_liveness.js
+index cec1bcbd..77d9b82e 100644
+--- a/test/BCGen/HBC/RA/phi_regress_no_deadcode_liveness.js
++++ b/test/BCGen/HBC/RA/phi_regress_no_deadcode_liveness.js
+@@ -218,19 +218,19 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
+ // CHKRA-NEXT:                 BranchInst %BB39
+ // CHKRA-NEXT:%BB41:
+ // CHKRA-NEXT:  {r1}     %153 = LoadStackInst (:any) {r1} %139: any
+-// CHKRA-NEXT:  {r1}     %154 = IteratorNextInst (:any) {r10} %138: any, {r1} %153: any
+-// CHKRA-NEXT:  {r11}    %155 = LoadStackInst (:any) {r10} %138: any
+-// CHKRA-NEXT:  {r11}    %156 = BinaryStrictlyEqualInst (:boolean) {r11} %155: any, {r0} %1: undefined
+-// CHKRA-NEXT:  {r12}    %157 = MovInst (:undefined) {r0} %1: undefined
++// CHKRA-NEXT:  {r12}    %154 = IteratorNextInst (:any) {r10} %138: any, {r1} %153: any
++// CHKRA-NEXT:  {r1}     %155 = LoadStackInst (:any) {r10} %138: any
++// CHKRA-NEXT:  {r11}    %156 = BinaryStrictlyEqualInst (:boolean) {r1} %155: any, {r0} %1: undefined
++// CHKRA-NEXT:  {r1}     %157 = MovInst (:undefined) {r0} %1: undefined
+ // CHKRA-NEXT:                 CondBranchInst {r11} %156: boolean, %BB44, %BB43
+ // CHKRA-NEXT:%BB42:
+ // CHKRA-NEXT:                 TryEndInst %BB40, %BB41
+ // CHKRA-NEXT:%BB43:
+-// CHKRA-NEXT:  {r12}    %160 = MovInst (:any) {r1} %154: any
++// CHKRA-NEXT:  {r1}     %160 = MovInst (:any) {r12} %154: any
+ // CHKRA-NEXT:                 BranchInst %BB44
+ // CHKRA-NEXT:%BB44:
+-// CHKRA-NEXT:  {r12}    %162 = PhiInst (:any) {r12} %157: undefined, %BB41, {r12} %160: any, %BB43
+-// CHKRA-NEXT:  {r12}    %163 = MovInst (:any) {r12} %162: any
++// CHKRA-NEXT:  {r1}     %162 = PhiInst (:any) {r1} %157: undefined, %BB41, {r1} %160: any, %BB43
++// CHKRA-NEXT:  {r1}     %163 = MovInst (:any) {r1} %162: any
+ // CHKRA-NEXT:                 TryStartInst %BB45, %BB47
+ // CHKRA-NEXT:%BB45:
+ // CHKRA-NEXT:  {r1}     %165 = CatchInst (:any)
+@@ -240,69 +240,68 @@ function b(d=([[[[{z:[{}]}]]]]=arguments)) {}
+ // CHKRA-NEXT:%BB46:
+ // CHKRA-NEXT:                 CondBranchInst {r11} %156: boolean, %BB51, %BB50
+ // CHKRA-NEXT:%BB47:
+-// CHKRA-NEXT:  {r1}     %170 = LIRLoadConstInst (:null) null: null
+-// CHKRA-NEXT:                 CmpBrEqualInst {r12} %163: any, {r1} %170: null, %BB48, %BB49
++// CHKRA-NEXT:                 HBCCmpBrTypeOfIsInst {r1} %163: any, typeOfIs(Undefined,Null), %BB48, %BB49
+ // CHKRA-NEXT:%BB48:
+-// CHKRA-NEXT:  {r1}     %172 = LIRLoadConstInst (:string) "Cannot destructure 'undefined' or 'null'.": string
+-// CHKRA-NEXT:  {r1}     %173 = CallBuiltinInst (:any) [HermesBuiltin.throwTypeError]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, {r1} %172: string
++// CHKRA-NEXT:  {r1}     %171 = LIRLoadConstInst (:string) "Cannot destructure 'undefined' or 'null'.": string
++// CHKRA-NEXT:  {r1}     %172 = CallBuiltinInst (:any) [HermesBuiltin.throwTypeError]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, {r1} %171: string
+ // CHKRA-NEXT:                 UnreachableInst
+ // CHKRA-NEXT:%BB49:
+ // CHKRA-NEXT:                 TryEndInst %BB45, %BB46
+ // CHKRA-NEXT:%BB50:
+-// CHKRA-NEXT:  {r1}     %176 = LoadStackInst (:any) {r10} %138: any
+-// CHKRA-NEXT:  {r1}     %177 = IteratorCloseInst (:any) {r1} %176: any, false: boolean
++// CHKRA-NEXT:  {r1}     %175 = LoadStackInst (:any) {r10} %138: any
++// CHKRA-NEXT:  {r1}     %176 = IteratorCloseInst (:any) {r1} %175: any, false: boolean
+ // CHKRA-NEXT:                 BranchInst %BB51
+ // CHKRA-NEXT:%BB51:
+ // CHKRA-NEXT:                 TryEndInst %BB36, %BB37
+ // CHKRA-NEXT:%BB52:
+-// CHKRA-NEXT:  {r10}    %180 = LoadStackInst (:any) {r10} %138: any
+-// CHKRA-NEXT:  {r10}    %181 = IteratorCloseInst (:any) {r10} %180: any, true: boolean
++// CHKRA-NEXT:  {r10}    %179 = LoadStackInst (:any) {r10} %138: any
++// CHKRA-NEXT:  {r10}    %180 = IteratorCloseInst (:any) {r10} %179: any, true: boolean
+ // CHKRA-NEXT:                 BranchInst %BB53
+ // CHKRA-NEXT:%BB53:
+ // CHKRA-NEXT:                 ThrowInst {r1} %146: any, %BB36
+ // CHKRA-NEXT:%BB54:
+-// CHKRA-NEXT:  {r1}     %184 = LoadStackInst (:any) {r8} %105: any
+-// CHKRA-NEXT:  {r1}     %185 = IteratorCloseInst (:any) {r1} %184: any, false: boolean
++// CHKRA-NEXT:  {r1}     %183 = LoadStackInst (:any) {r8} %105: any
++// CHKRA-NEXT:  {r1}     %184 = IteratorCloseInst (:any) {r1} %183: any, false: boolean
+ // CHKRA-NEXT:                 BranchInst %BB55
+ // CHKRA-NEXT:%BB55:
+ // CHKRA-NEXT:                 TryEndInst %BB27, %BB28
+ // CHKRA-NEXT:%BB56:
+-// CHKRA-NEXT:  {r8}     %188 = LoadStackInst (:any) {r8} %105: any
+-// CHKRA-NEXT:  {r8}     %189 = IteratorCloseInst (:any) {r8} %188: any, true: boolean
++// CHKRA-NEXT:  {r8}     %187 = LoadStackInst (:any) {r8} %105: any
++// CHKRA-NEXT:  {r8}     %188 = IteratorCloseInst (:any) {r8} %187: any, true: boolean
+ // CHKRA-NEXT:                 BranchInst %BB57
+ // CHKRA-NEXT:%BB57:
+ // CHKRA-NEXT:                 ThrowInst {r1} %113: any, %BB27
+ // CHKRA-NEXT:%BB58:
+-// CHKRA-NEXT:  {r1}     %192 = LoadStackInst (:any) {r6} %73: any
+-// CHKRA-NEXT:  {r1}     %193 = IteratorCloseInst (:any) {r1} %192: any, false: boolean
++// CHKRA-NEXT:  {r1}     %191 = LoadStackInst (:any) {r6} %73: any
++// CHKRA-NEXT:  {r1}     %192 = IteratorCloseInst (:any) {r1} %191: any, false: boolean
+ // CHKRA-NEXT:                 BranchInst %BB59
+ // CHKRA-NEXT:%BB59:
+ // CHKRA-NEXT:                 TryEndInst %BB18, %BB19
+ // CHKRA-NEXT:%BB60:
+-// CHKRA-NEXT:  {r6}     %196 = LoadStackInst (:any) {r6} %73: any
+-// CHKRA-NEXT:  {r6}     %197 = IteratorCloseInst (:any) {r6} %196: any, true: boolean
++// CHKRA-NEXT:  {r6}     %195 = LoadStackInst (:any) {r6} %73: any
++// CHKRA-NEXT:  {r6}     %196 = IteratorCloseInst (:any) {r6} %195: any, true: boolean
+ // CHKRA-NEXT:                 BranchInst %BB61
+ // CHKRA-NEXT:%BB61:
+ // CHKRA-NEXT:                 ThrowInst {r1} %81: any, %BB18
+ // CHKRA-NEXT:%BB62:
+-// CHKRA-NEXT:  {r1}     %200 = LoadStackInst (:any) {r4} %41: any
+-// CHKRA-NEXT:  {r1}     %201 = IteratorCloseInst (:any) {r1} %200: any, false: boolean
++// CHKRA-NEXT:  {r1}     %199 = LoadStackInst (:any) {r4} %41: any
++// CHKRA-NEXT:  {r1}     %200 = IteratorCloseInst (:any) {r1} %199: any, false: boolean
+ // CHKRA-NEXT:                 BranchInst %BB63
+ // CHKRA-NEXT:%BB63:
+ // CHKRA-NEXT:                 TryEndInst %BB9, %BB10
+ // CHKRA-NEXT:%BB64:
+-// CHKRA-NEXT:  {r4}     %204 = LoadStackInst (:any) {r4} %41: any
+-// CHKRA-NEXT:  {r4}     %205 = IteratorCloseInst (:any) {r4} %204: any, true: boolean
++// CHKRA-NEXT:  {r4}     %203 = LoadStackInst (:any) {r4} %41: any
++// CHKRA-NEXT:  {r4}     %204 = IteratorCloseInst (:any) {r4} %203: any, true: boolean
+ // CHKRA-NEXT:                 BranchInst %BB65
+ // CHKRA-NEXT:%BB65:
+ // CHKRA-NEXT:                 ThrowInst {r1} %49: any, %BB9
+ // CHKRA-NEXT:%BB66:
+-// CHKRA-NEXT:  {r1}     %208 = LoadStackInst (:any) {r2} %5: any
+-// CHKRA-NEXT:  {r1}     %209 = IteratorCloseInst (:any) {r1} %208: any, false: boolean
++// CHKRA-NEXT:  {r1}     %207 = LoadStackInst (:any) {r2} %5: any
++// CHKRA-NEXT:  {r1}     %208 = IteratorCloseInst (:any) {r1} %207: any, false: boolean
+ // CHKRA-NEXT:                 BranchInst %BB2
+ // CHKRA-NEXT:%BB67:
+-// CHKRA-NEXT:  {r2}     %211 = LoadStackInst (:any) {r2} %5: any
+-// CHKRA-NEXT:  {r2}     %212 = IteratorCloseInst (:any) {r2} %211: any, true: boolean
++// CHKRA-NEXT:  {r2}     %210 = LoadStackInst (:any) {r2} %5: any
++// CHKRA-NEXT:  {r2}     %211 = IteratorCloseInst (:any) {r2} %210: any, true: boolean
+ // CHKRA-NEXT:                 BranchInst %BB68
+ // CHKRA-NEXT:%BB68:
+ // CHKRA-NEXT:                 ThrowInst {r1} %17: any
+diff --git a/test/IRGen/es6/object-computed-destructuring.js b/test/IRGen/es6/object-computed-destructuring.js
+index c46cb5ab..fd9bcf3c 100644
+--- a/test/IRGen/es6/object-computed-destructuring.js
++++ b/test/IRGen/es6/object-computed-destructuring.js
+@@ -52,8 +52,8 @@ var {} = x;
+ // CHECK-NEXT:  %28 = CallBuiltinInst (:any) [HermesBuiltin.copyDataProperties]: number, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined, %27: object, %17: any, %24: object
+ // CHECK-NEXT:        StorePropertyLooseInst %28: any, globalObject: object, "rest": string
+ // CHECK-NEXT:  %30 = TryLoadGlobalPropertyInst (:any) globalObject: object, "x": string
+-// CHECK-NEXT:  %31 = BinaryEqualInst (:any) %30: any, null: null
+-// CHECK-NEXT:        CondBranchInst %31: any, %BB1, %BB2
++// CHECK-NEXT:  %31 = TypeOfIsInst (:boolean) %30: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %31: boolean, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:        ThrowTypeErrorInst "Cannot destructure 'undefined' or 'null'.": string
+ // CHECK-NEXT:%BB2:
+diff --git a/test/IRGen/es6/rest-property.js b/test/IRGen/es6/rest-property.js
+index 0c9bca25..50833f20 100644
+--- a/test/IRGen/es6/rest-property.js
++++ b/test/IRGen/es6/rest-property.js
+@@ -70,8 +70,8 @@ function f5(o) {
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.t]: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, undefined: undefined, [%VS1.a]: any
+ // CHECK-NEXT:  %5 = LoadFrameInst (:any) %1: environment, [%VS1.t]: any
+-// CHECK-NEXT:  %6 = BinaryEqualInst (:any) %5: any, null: null
+-// CHECK-NEXT:       CondBranchInst %6: any, %BB1, %BB2
++// CHECK-NEXT:  %6 = TypeOfIsInst (:boolean) %5: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %6: boolean, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:       ThrowTypeErrorInst "Cannot destructure 'undefined' or 'null'.": string
+ // CHECK-NEXT:%BB2:
+diff --git a/test/IRGen/logical-assignment.js b/test/IRGen/logical-assignment.js
+index 8cb9b578..50f6d38e 100644
+--- a/test/IRGen/logical-assignment.js
++++ b/test/IRGen/logical-assignment.js
+@@ -104,8 +104,8 @@ function testComplex(x, y, z) {
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS3.y]: any
+ // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS3.x]: any
+ // CHECK-NEXT:  %7 = LoadPropertyInst (:any) %6: any, "foo": string
+-// CHECK-NEXT:  %8 = BinaryEqualInst (:any) %7: any, null: null
+-// CHECK-NEXT:       CondBranchInst %8: any, %BB1, %BB2
++// CHECK-NEXT:  %8 = TypeOfIsInst (:boolean) %7: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %8: boolean, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %10 = LoadFrameInst (:any) %1: environment, [%VS3.y]: any
+ // CHECK-NEXT:        StorePropertyLooseInst %10: any, %6: any, "foo": string
+diff --git a/test/IRGen/nullish-coalescing.js b/test/IRGen/nullish-coalescing.js
+index dc1c37c7..665e0beb 100644
+--- a/test/IRGen/nullish-coalescing.js
++++ b/test/IRGen/nullish-coalescing.js
+@@ -51,8 +51,8 @@ function f2(a, b) {
+ // CHECK-NEXT:  %6 = AllocStackInst (:any) $?anon_0_logical: any
+ // CHECK-NEXT:  %7 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
+ // CHECK-NEXT:       StoreStackInst %7: any, %6: any
+-// CHECK-NEXT:  %9 = BinaryEqualInst (:any) %7: any, null: null
+-// CHECK-NEXT:        CondBranchInst %9: any, %BB1, %BB2
++// CHECK-NEXT:  %9 = TypeOfIsInst (:boolean) %7: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %9: boolean, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %11 = LoadFrameInst (:any) %1: environment, [%VS1.b]: any
+ // CHECK-NEXT:        StoreStackInst %11: any, %6: any
+@@ -73,8 +73,8 @@ function f2(a, b) {
+ // CHECK-NEXT:  %4 = LoadParamInst (:any) %b: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %4: any, [%VS2.b]: any
+ // CHECK-NEXT:  %6 = LoadFrameInst (:any) %1: environment, [%VS2.a]: any
+-// CHECK-NEXT:  %7 = BinaryEqualInst (:any) %6: any, null: null
+-// CHECK-NEXT:       CondBranchInst %7: any, %BB3, %BB4
++// CHECK-NEXT:  %7 = TypeOfIsInst (:boolean) %6: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %7: boolean, %BB3, %BB4
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:       ReturnInst 1: number
+ // CHECK-NEXT:%BB2:
+diff --git a/test/IRGen/optional-chaining.js b/test/IRGen/optional-chaining.js
+index 4b7c8635..1d4496c9 100644
+--- a/test/IRGen/optional-chaining.js
++++ b/test/IRGen/optional-chaining.js
+@@ -92,8 +92,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %11: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %4: any, %BB3
+@@ -114,8 +114,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %f: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.f]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.f]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %10: any, %BB3
+ // CHECK-NEXT:       ReturnInst %7: any
+@@ -135,8 +135,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS3.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS3.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %12: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %11: any, %BB3
+@@ -158,8 +158,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS4.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS4.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %13: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %12: any, %BB3
+@@ -182,8 +182,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS5.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS5.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %12: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %11: any, %BB3
+@@ -205,8 +205,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS6.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS6.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %13: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %12: any, %BB3
+@@ -229,8 +229,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS7.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS7.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %15: any, %BB4
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %14: any, %BB4
+@@ -239,8 +239,8 @@ function f9(a) {
+ // CHECK-NEXT:        BranchInst %BB1
+ // CHECK-NEXT:%BB3:
+ // CHECK-NEXT:  %11 = LoadPropertyInst (:any) %4: any, "b": string
+-// CHECK-NEXT:  %12 = BinaryEqualInst (:any) %11: any, null: null
+-// CHECK-NEXT:        CondBranchInst %12: any, %BB2, %BB4
++// CHECK-NEXT:  %12 = TypeOfIsInst (:boolean) %11: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %12: boolean, %BB2, %BB4
+ // CHECK-NEXT:%BB4:
+ // CHECK-NEXT:  %14 = CallInst (:any) %11: any, empty: any, false: boolean, empty: any, undefined: undefined, %4: any
+ // CHECK-NEXT:  %15 = LoadPropertyInst (:any) %14: any, "c": string
+@@ -256,8 +256,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS8.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS8.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %16: any, %BB5
+ // CHECK-NEXT:       ReturnInst %7: any
+@@ -265,12 +265,12 @@ function f9(a) {
+ // CHECK-NEXT:       BranchInst %BB1
+ // CHECK-NEXT:%BB3:
+ // CHECK-NEXT:  %10 = LoadPropertyInst (:any) %4: any, "b": string
+-// CHECK-NEXT:  %11 = BinaryEqualInst (:any) %10: any, null: null
+-// CHECK-NEXT:        CondBranchInst %11: any, %BB2, %BB4
++// CHECK-NEXT:  %11 = TypeOfIsInst (:boolean) %10: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %11: boolean, %BB2, %BB4
+ // CHECK-NEXT:%BB4:
+ // CHECK-NEXT:  %13 = LoadPropertyInst (:any) %10: any, "c": string
+-// CHECK-NEXT:  %14 = BinaryEqualInst (:any) %13: any, null: null
+-// CHECK-NEXT:        CondBranchInst %14: any, %BB2, %BB5
++// CHECK-NEXT:  %14 = TypeOfIsInst (:boolean) %13: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %14: boolean, %BB2, %BB5
+ // CHECK-NEXT:%BB5:
+ // CHECK-NEXT:  %16 = CallInst (:any) %13: any, empty: any, false: boolean, empty: any, undefined: undefined, %10: any
+ // CHECK-NEXT:        BranchInst %BB1
+@@ -285,8 +285,8 @@ function f9(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS9.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS9.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %11: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %4: any, %BB3
+diff --git a/test/IRGen/regress-optional-chaining-this.js b/test/IRGen/regress-optional-chaining-this.js
+index 420c9731..f3dc8660 100644
+--- a/test/IRGen/regress-optional-chaining-this.js
++++ b/test/IRGen/regress-optional-chaining-this.js
+@@ -43,8 +43,8 @@ function f2(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS1.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS1.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %13: any, %BB3
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %12: any, %BB3
+@@ -67,8 +67,8 @@ function f2(a) {
+ // CHECK-NEXT:  %2 = LoadParamInst (:any) %a: any
+ // CHECK-NEXT:       StoreFrameInst %1: environment, %2: any, [%VS2.a]: any
+ // CHECK-NEXT:  %4 = LoadFrameInst (:any) %1: environment, [%VS2.a]: any
+-// CHECK-NEXT:  %5 = BinaryEqualInst (:any) %4: any, null: null
+-// CHECK-NEXT:       CondBranchInst %5: any, %BB2, %BB3
++// CHECK-NEXT:  %5 = TypeOfIsInst (:boolean) %4: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:       CondBranchInst %5: boolean, %BB2, %BB3
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %7 = PhiInst (:any) undefined: undefined, %BB2, %15: any, %BB4
+ // CHECK-NEXT:  %8 = PhiInst (:any) undefined: undefined, %BB2, %12: any, %BB4
+@@ -78,8 +78,8 @@ function f2(a) {
+ // CHECK-NEXT:        BranchInst %BB1
+ // CHECK-NEXT:%BB3:
+ // CHECK-NEXT:  %12 = LoadPropertyInst (:any) %4: any, "b": string
+-// CHECK-NEXT:  %13 = BinaryEqualInst (:any) %12: any, null: null
+-// CHECK-NEXT:        CondBranchInst %13: any, %BB2, %BB4
++// CHECK-NEXT:  %13 = TypeOfIsInst (:boolean) %12: any, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %13: boolean, %BB2, %BB4
+ // CHECK-NEXT:%BB4:
+ // CHECK-NEXT:  %15 = LoadPropertyInst (:any) %12: any, "c": string
+ // CHECK-NEXT:        BranchInst %BB1
+diff --git a/test/Optimizer/regress-optional-chaining-await.js b/test/Optimizer/regress-optional-chaining-await.js
+index 8349e65e..1a4e0619 100644
+--- a/test/Optimizer/regress-optional-chaining-await.js
++++ b/test/Optimizer/regress-optional-chaining-await.js
+@@ -60,91 +60,97 @@ async function thisFn() {
+ // CHECK-NEXT:  %4 = LoadFrameInst (:number) %3: environment, [%VS1.generator_state]: number
+ // CHECK-NEXT:       StoreStackInst %4: number, %2: number
+ // CHECK-NEXT:  %6 = FEqualInst (:boolean) %4: number, 2: number
+-// CHECK-NEXT:       CondBranchInst %6: boolean, %BB13, %BB14
++// CHECK-NEXT:       CondBranchInst %6: boolean, %BB15, %BB16
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %8 = FEqualInst (:boolean) %1: number, 1: number
+-// CHECK-NEXT:       CondBranchInst %8: boolean, %BB7, %BB8
++// CHECK-NEXT:       CondBranchInst %8: boolean, %BB9, %BB10
+ // CHECK-NEXT:%BB2:
+ // CHECK-NEXT:  %10 = LoadFrameInst (:any) %3: environment, [%VS1.<this>]: any
+ // CHECK-NEXT:  %11 = CoerceThisNSInst (:object) %10: any
+-// CHECK-NEXT:  %12 = LoadPropertyInst (:any) %11: object, "a": string
+-// CHECK-NEXT:        StoreFrameInst %3: environment, 1: number, [%VS1.idx]: number
+-// CHECK-NEXT:        StoreStackInst 1: number, %2: number
+-// CHECK-NEXT:        StoreFrameInst %3: environment, 1: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        TryEndInst %BB20, %BB22
++// CHECK-NEXT:  %12 = TypeOfIsInst (:boolean) %11: object, typeOfIs(Undefined,Null)
++// CHECK-NEXT:        CondBranchInst %12: boolean, %BB4, %BB5
+ // CHECK-NEXT:%BB3:
+ // CHECK-NEXT:        StoreStackInst 3: number, %2: number
+ // CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        TryEndInst %BB20, %BB21
++// CHECK-NEXT:        TryEndInst %BB22, %BB23
+ // CHECK-NEXT:%BB4:
+-// CHECK-NEXT:  %20 = FEqualInst (:boolean) %1: number, 1: number
+-// CHECK-NEXT:        CondBranchInst %20: boolean, %BB9, %BB10
++// CHECK-NEXT:  %17 = PhiInst (:any) %22: any, %BB5, undefined: undefined, %BB2
++// CHECK-NEXT:        StoreFrameInst %3: environment, 1: number, [%VS1.idx]: number
++// CHECK-NEXT:        StoreStackInst 1: number, %2: number
++// CHECK-NEXT:        StoreFrameInst %3: environment, 1: number, [%VS1.generator_state]: number
++// CHECK-NEXT:        TryEndInst %BB22, %BB24
+ // CHECK-NEXT:%BB5:
+-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
+-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        TryEndInst %BB20, %BB23
++// CHECK-NEXT:  %22 = LoadPropertyInst (:any) %11: object, "a": string
++// CHECK-NEXT:        BranchInst %BB4
+ // CHECK-NEXT:%BB6:
+-// CHECK-NEXT:        StoreStackInst 3: number, %2: number
+-// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        TryEndInst %BB20, %BB24
++// CHECK-NEXT:  %24 = FEqualInst (:boolean) %1: number, 1: number
++// CHECK-NEXT:        CondBranchInst %24: boolean, %BB11, %BB12
+ // CHECK-NEXT:%BB7:
+ // CHECK-NEXT:        StoreStackInst 3: number, %2: number
+ // CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        ThrowInst %0: any, %BB20
++// CHECK-NEXT:        TryEndInst %BB22, %BB25
+ // CHECK-NEXT:%BB8:
+-// CHECK-NEXT:  %31 = FEqualInst (:boolean) %1: number, 2: number
+-// CHECK-NEXT:        CondBranchInst %31: boolean, %BB3, %BB2
++// CHECK-NEXT:        StoreStackInst 3: number, %2: number
++// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
++// CHECK-NEXT:        TryEndInst %BB22, %BB26
+ // CHECK-NEXT:%BB9:
+ // CHECK-NEXT:        StoreStackInst 3: number, %2: number
+ // CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        ThrowInst %0: any, %BB20
++// CHECK-NEXT:        ThrowInst %0: any, %BB22
+ // CHECK-NEXT:%BB10:
+-// CHECK-NEXT:  %36 = FEqualInst (:boolean) %1: number, 2: number
+-// CHECK-NEXT:        CondBranchInst %36: boolean, %BB6, %BB5
++// CHECK-NEXT:  %35 = FEqualInst (:boolean) %1: number, 2: number
++// CHECK-NEXT:        CondBranchInst %35: boolean, %BB3, %BB2
+ // CHECK-NEXT:%BB11:
+-// CHECK-NEXT:        TryStartInst %BB20, %BB12
++// CHECK-NEXT:        StoreStackInst 3: number, %2: number
++// CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
++// CHECK-NEXT:        ThrowInst %0: any, %BB22
+ // CHECK-NEXT:%BB12:
++// CHECK-NEXT:  %40 = FEqualInst (:boolean) %1: number, 2: number
++// CHECK-NEXT:        CondBranchInst %40: boolean, %BB8, %BB7
++// CHECK-NEXT:%BB13:
++// CHECK-NEXT:        TryStartInst %BB22, %BB14
++// CHECK-NEXT:%BB14:
+ // CHECK-NEXT:        StoreStackInst 2: number, %2: number
+ // CHECK-NEXT:        StoreFrameInst %3: environment, 2: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:  %41 = LoadFrameInst (:number) %3: environment, [%VS1.idx]: number
+-// CHECK-NEXT:        SwitchInst %41: number, %BB4, 0: number, %BB1
+-// CHECK-NEXT:%BB13:
++// CHECK-NEXT:  %45 = LoadFrameInst (:number) %3: environment, [%VS1.idx]: number
++// CHECK-NEXT:        SwitchInst %45: number, %BB6, 0: number, %BB1
++// CHECK-NEXT:%BB15:
+ // CHECK-NEXT:        StoreStackInst 3: number, %2: number
+ // CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+ // CHECK-NEXT:        ThrowTypeErrorInst "Generator functions may not be called on executing generators": string
+-// CHECK-NEXT:%BB14:
+-// CHECK-NEXT:  %46 = LoadStackInst (:number) %2: number
+-// CHECK-NEXT:  %47 = FEqualInst (:boolean) %46: number, 3: number
+-// CHECK-NEXT:        CondBranchInst %47: boolean, %BB15, %BB11
+-// CHECK-NEXT:%BB15:
+-// CHECK-NEXT:  %49 = FEqualInst (:boolean) %1: number, 1: number
+-// CHECK-NEXT:        CondBranchInst %49: boolean, %BB16, %BB17
+ // CHECK-NEXT:%BB16:
+-// CHECK-NEXT:        ThrowInst %0: any
++// CHECK-NEXT:  %50 = LoadStackInst (:number) %2: number
++// CHECK-NEXT:  %51 = FEqualInst (:boolean) %50: number, 3: number
++// CHECK-NEXT:        CondBranchInst %51: boolean, %BB17, %BB13
+ // CHECK-NEXT:%BB17:
+-// CHECK-NEXT:  %52 = FEqualInst (:boolean) %1: number, 2: number
+-// CHECK-NEXT:        CondBranchInst %52: boolean, %BB18, %BB19
++// CHECK-NEXT:  %53 = FEqualInst (:boolean) %1: number, 1: number
++// CHECK-NEXT:        CondBranchInst %53: boolean, %BB18, %BB19
+ // CHECK-NEXT:%BB18:
+-// CHECK-NEXT:  %54 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+-// CHECK-NEXT:        ReturnInst %54: object
++// CHECK-NEXT:        ThrowInst %0: any
+ // CHECK-NEXT:%BB19:
+-// CHECK-NEXT:  %56 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
+-// CHECK-NEXT:        ReturnInst %56: object
++// CHECK-NEXT:  %56 = FEqualInst (:boolean) %1: number, 2: number
++// CHECK-NEXT:        CondBranchInst %56: boolean, %BB20, %BB21
+ // CHECK-NEXT:%BB20:
+-// CHECK-NEXT:  %58 = CatchInst (:any)
++// CHECK-NEXT:  %58 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
++// CHECK-NEXT:        ReturnInst %58: object
++// CHECK-NEXT:%BB21:
++// CHECK-NEXT:  %60 = AllocObjectLiteralInst (:object) empty: any, "value": string, undefined: undefined, "done": string, true: boolean
++// CHECK-NEXT:        ReturnInst %60: object
++// CHECK-NEXT:%BB22:
++// CHECK-NEXT:  %62 = CatchInst (:any)
+ // CHECK-NEXT:        StoreStackInst 3: number, %2: number
+ // CHECK-NEXT:        StoreFrameInst %3: environment, 3: number, [%VS1.generator_state]: number
+-// CHECK-NEXT:        ThrowInst %58: any
+-// CHECK-NEXT:%BB21:
+-// CHECK-NEXT:  %62 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+-// CHECK-NEXT:        ReturnInst %62: object
+-// CHECK-NEXT:%BB22:
+-// CHECK-NEXT:  %64 = AllocObjectLiteralInst (:object) empty: any, "value": string, %12: any, "done": string, false: boolean
+-// CHECK-NEXT:        ReturnInst %64: object
++// CHECK-NEXT:        ThrowInst %62: any
+ // CHECK-NEXT:%BB23:
+ // CHECK-NEXT:  %66 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
+ // CHECK-NEXT:        ReturnInst %66: object
+ // CHECK-NEXT:%BB24:
+-// CHECK-NEXT:  %68 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
++// CHECK-NEXT:  %68 = AllocObjectLiteralInst (:object) empty: any, "value": string, %17: any, "done": string, false: boolean
+ // CHECK-NEXT:        ReturnInst %68: object
++// CHECK-NEXT:%BB25:
++// CHECK-NEXT:  %70 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
++// CHECK-NEXT:        ReturnInst %70: object
++// CHECK-NEXT:%BB26:
++// CHECK-NEXT:  %72 = AllocObjectLiteralInst (:object) empty: any, "value": string, %0: any, "done": string, true: boolean
++// CHECK-NEXT:        ReturnInst %72: object
+ // CHECK-NEXT:function_end
+diff --git a/test/Optimizer/typeof-check.js b/test/Optimizer/typeof-check.js
+index 9cafc16f..a1d0718f 100644
+--- a/test/Optimizer/typeof-check.js
++++ b/test/Optimizer/typeof-check.js
+@@ -28,7 +28,7 @@ function t(x) {
+ // CHECK:function t(x: any): undefined
+ // CHECK-NEXT:%BB0:
+ // CHECK-NEXT:  %0 = LoadParamInst (:any) %x: any
+-// CHECK-NEXT:  %1 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined)
++// CHECK-NEXT:  %1 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined,HTMLDDA)
+ // CHECK-NEXT:       CondBranchInst %1: boolean, %BB1, %BB2
+ // CHECK-NEXT:%BB1:
+ // CHECK-NEXT:  %3 = TryLoadGlobalPropertyInst (:any) globalObject: object, "f1": string
+@@ -42,7 +42,7 @@ function t(x) {
+ // CHECK-NEXT:  %9 = CallInst (:any) %8: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:        BranchInst %BB4
+ // CHECK-NEXT:%BB4:
+-// CHECK-NEXT:  %11 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined,String,Symbol,Boolean,Number,Bigint,Function)
++// CHECK-NEXT:  %11 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined,String,Symbol,Boolean,Number,Bigint,Function,HTMLDDA)
+ // CHECK-NEXT:        CondBranchInst %11: boolean, %BB5, %BB6
+ // CHECK-NEXT:%BB5:
+ // CHECK-NEXT:  %13 = TryLoadGlobalPropertyInst (:any) globalObject: object, "f3": string
+@@ -56,7 +56,7 @@ function t(x) {
+ // CHECK-NEXT:  %19 = CallInst (:any) %18: any, empty: any, false: boolean, empty: any, undefined: undefined, undefined: undefined
+ // CHECK-NEXT:        BranchInst %BB8
+ // CHECK-NEXT:%BB8:
+-// CHECK-NEXT:  %21 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined,Object,String,Symbol,Boolean,Number,Function,Null)
++// CHECK-NEXT:  %21 = TypeOfIsInst (:boolean) %0: any, typeOfIs(Undefined,Object,String,Symbol,Boolean,Number,Function,Null,HTMLDDA)
+ // CHECK-NEXT:        CondBranchInst %21: boolean, %BB9, %BB10
+ // CHECK-NEXT:%BB9:
+ // CHECK-NEXT:  %23 = TryLoadGlobalPropertyInst (:any) globalObject: object, "f5": string
+diff --git a/test/hermes/is-html-dda.js b/test/hermes/is-html-dda.js
+new file mode 100644
+index 00000000..9c8259c8
+--- /dev/null
++++ b/test/hermes/is-html-dda.js
+@@ -0,0 +1,50 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -test262 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -test262 %s | %FileCheck --match-full-lines %s
++
++// An object with [[IsHTMLDDA]] (ES2025 B.3.6) converts to false, has a typeof
++// of "undefined", and is loosely equal to undefined and null, but nullish
++// checks (??, ?., ??=, destructuring, and default values) still see an object.
++// The expected output is Chromium's for document.all.
++
++var dda = $262.IsHTMLDDA;
++print(typeof dda, !dda, Boolean(dda), dda ? 'truthy' : 'falsy');
++print(dda == null, dda == undefined, null == dda, undefined == dda, dda != null);
++print(dda === null, dda === undefined, dda == 0, dda == false, dda == dda);
++print((dda ?? 'nullish') === dda, typeof dda?.length, dda?.(), dda(''));
++print((dda || 'or'), (dda && 'and') === dda, !!dda);
++var x = dda;
++x ??= 'assigned';
++print(x === dda);
++var {length} = dda;
++print(typeof length);
++print(typeof dda === 'undefined', typeof dda !== 'undefined', typeof dda === 'object', typeof dda === 'function', typeof dda !== 'function');
++function f(a = 'default') { return a === dda; }
++print(f(dda), [dda].filter(Boolean).length);
++if (dda) print('if true'); else print('if false');
++while (dda) { print('loop'); break; }
++print(dda ? 1 : 2, dda == null ? 'eq' : 'ne');
++function g(v) { return typeof v === 'undefined' ? 'u' : 'd'; }
++print(g(dda), g(undefined), g(null), g({}));
++function h(v) { return v?.length === undefined ? 'skip' : 'read'; }
++print(h(dda), h(null), h(undefined));
++
++// CHECK: undefined true false falsy
++// CHECK-NEXT: true true true true false
++// CHECK-NEXT: false false false false true
++// CHECK-NEXT: true number null null
++// CHECK-NEXT: or true false
++// CHECK-NEXT: true
++// CHECK-NEXT: number
++// CHECK-NEXT: true false false false true
++// CHECK-NEXT: true 0
++// CHECK-NEXT: if false
++// CHECK-NEXT: 2 eq
++// CHECK-NEXT: u u d d
++// CHECK-NEXT: read skip skip
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 0898aae1..b4d6dd13 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -4183,7 +4183,6 @@
+   ],
+   "permanent_unsupported_features": [
+     "Atomics",
+-    "IsHTMLDDA",
+     "SharedArrayBuffer",
+     "error-stack-accessor"
+   ],

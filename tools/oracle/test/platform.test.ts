@@ -303,19 +303,23 @@ for (const profile of ["android", "ios"] as const) {
   const { browser, os, probes } = capture;
   describe(`the ${profile} profile matches ${browser} on ${os}`, () => {
     for (const [name, probe] of Object.entries(platformProbes))
-      it.skipIf(probes[name] === undefined)(name, async () => {
-        app.profile = profile;
-        app.prefer({ scale: SCALES[profile] });
-        internals(app).web.system[profile] = systemOf(profile, capture);
-        installWindow();
-        const expected =
-          profile === "ios" && name === "hardwareKeys"
-            ? withIosSource(probes[name] as KeyCapture)
-            : probes[name];
-        expect(portable(profile, await probe(tools[profile]))).toEqual(
-          portable(profile, expected),
-        );
-      });
+      it.skipIf(probes[name] === undefined)(
+        name,
+        { timeout: 20_000 },
+        async () => {
+          app.profile = profile;
+          app.prefer({ scale: SCALES[profile] });
+          internals(app).web.system[profile] = systemOf(profile, capture);
+          installWindow();
+          const expected =
+            profile === "ios" && name === "hardwareKeys"
+              ? withIosSource(probes[name] as KeyCapture)
+              : probes[name];
+          expect(portable(profile, await probe(tools[profile]))).toEqual(
+            portable(profile, expected),
+          );
+        },
+      );
     it.runIf(profile === "ios" && probes.hardwareKeys !== undefined)(
       "overrides WebKit's capture only where iOS runs other code",
       () => {

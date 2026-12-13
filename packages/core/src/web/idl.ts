@@ -378,11 +378,10 @@ export function withSourceText(value: object, text: string): void {
   sourceTexts.set(value, text);
 }
 
-function installToString(): void {
-  const descriptor = Object.getOwnPropertyDescriptor(
-    Function.prototype,
-    "toString",
-  );
+export function installToString(scope: object = globalThis): void {
+  const prototype = (Reflect.get(scope, "Function") as FunctionConstructor)
+    .prototype;
+  const descriptor = Object.getOwnPropertyDescriptor(prototype, "toString");
   const native: unknown = descriptor?.value;
   if (typeof native !== "function" || interfaceNames.has(native)) return;
   const toString = function toString(this: unknown): string {
@@ -393,7 +392,8 @@ function installToString(): void {
     return sourceTexts.get(this) ?? String(Reflect.apply(native, this, []));
   };
   interfaceNames.set(toString, "toString");
-  Reflect.defineProperty(Function.prototype, "toString", {
+  Object.setPrototypeOf(toString, prototype);
+  Reflect.defineProperty(prototype, "toString", {
     ...descriptor,
     value: toString,
   });

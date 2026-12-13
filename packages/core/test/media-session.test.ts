@@ -267,10 +267,14 @@ it("publishes the session of audible media and runs its actions", async () => {
     duration: 30,
     rate: 1,
   });
+  const paused = new Promise((resolve) => {
+    audio.addEventListener("pause", resolve, { once: true });
+  });
   app.mediaSession.act({ action: "nexttrack", seekTime: 0, seekOffset: 0 });
   app.mediaSession.act({ action: "seekto", seekTime: 12, seekOffset: 0 });
   app.mediaSession.act({ action: "pause", seekTime: 0, seekOffset: 0 });
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await paused;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(seen).toEqual([
     { action: "nexttrack" },
     { action: "seekto", seekTime: 12 },

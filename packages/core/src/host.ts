@@ -245,6 +245,12 @@ export type Host = Backend & {
   evaluate?: (source: string, url: string) => unknown;
   createRealm?: () => object | null;
   evaluateInRealm?: (global: object, source: string, url: string) => unknown;
+  setPromiseJobCallbacks?: (
+    capture: () => unknown,
+    before: (context: unknown, realm: object | null) => void,
+    after: () => void,
+  ) => boolean;
+  setIsHTMLDDA?: (object: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;

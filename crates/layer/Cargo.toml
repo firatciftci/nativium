@@ -1,0 +1,5 @@
+[package]
+name = "nativium-layer"
+edition.workspace = true
+license.workspace = true
+version.workspace = true

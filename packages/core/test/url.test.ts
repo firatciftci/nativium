@@ -6,11 +6,12 @@ import { urlProbes } from "./fixtures/url-probes.ts";
 
 const { context: PHONE, args: PHONE_ARGS } = inject("phone");
 
-const browser = await chromium.launch({ args: PHONE_ARGS });
+const server = await chromium.launchServer({ args: PHONE_ARGS });
+const browser = await chromium.connect(server.wsEndpoint());
 const page = await browser.newPage(PHONE);
 
 afterAll(async () => {
-  await browser.close();
+  await server.kill();
 });
 
 function parseAll(
