@@ -5259,6 +5259,7 @@ function linkDocumentChild(
     if (root != null) bridge.emit(OP.insert, root, slots(node).nodeId, NONE);
   }
   treeChanged();
+  for (const hook of treeHooks.attached) hook(node);
 }
 
 function setDocumentRoot(
@@ -5277,6 +5278,7 @@ function setDocumentRoot(
 function unlinkDocumentChild(node: SNNode): void {
   const owner = documentParents.get(node);
   if (owner == null) return;
+  for (const hook of treeHooks.detaching) hook(node);
   documentParents.delete(node);
   const state = slots(owner);
   const { prev, next } = slots(node);
@@ -6852,7 +6854,7 @@ function detach(node: SNChild): void {
     if (node !== roots().html) unlinkDocumentChild(node);
     return;
   }
-  treeHooks.detaching?.(node);
+  for (const hook of treeHooks.detaching) hook(node);
   journal.log?.push({ kind: "tree", node, parent, next, isInsert: false });
   treeChanged();
   slotTreeChanged(parent);
@@ -6886,7 +6888,7 @@ function attach(parent: SNParent, node: SNChild, anchor: SNChild | null): void {
     next: anchor,
     isInsert: true,
   });
-  treeHooks.attached?.(node);
+  for (const hook of treeHooks.attached) hook(node);
 }
 
 export const moving = { isActive: false };

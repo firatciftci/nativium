@@ -114,3 +114,150 @@ it("resolves named properties on Window like Chromium", async () => {
 it("posts messages to its own window like Chromium", async () => {
   expect(await messages()).toEqual(await page.evaluate(messages));
 });
+
+type Evaluate = (source: string) => unknown;
+
+function shape(): Record<string, unknown> {
+  const root = document.createElement("div");
+  root.innerHTML =
+    '<div id="foo"></div><iframe name="fr"></iframe><div id="addEventListener"></div><div id="Window"></div><div id="constructor"></div><div id="TEMPORARY"></div><div id="dispatchEvent"></div>';
+  document.body.append(root);
+  const tag = (value: unknown): string => Object.prototype.toString.call(value);
+  const attempt = (run: () => unknown): Array<string> => {
+    try {
+      return ["ok", String(run())];
+    } catch (error) {
+      return error instanceof Error ? [error.name, error.message] : ["?"];
+    }
+  };
+  const properties = Object.getPrototypeOf(Window.prototype) as object;
+  const keys = (value: object): Array<string> =>
+    Reflect.ownKeys(value)
+      .map(String)
+      .toSorted((left, right) => left.localeCompare(right));
+  const foo = document.querySelector("#foo");
+  const read = (name: string): unknown => Reflect.get(globalThis, name);
+  const described = Object.getOwnPropertyDescriptor(properties, "foo");
+  const out: Record<string, unknown> = {
+    tag: tag(globalThis),
+    string: String(globalThis),
+    chain: [
+      Object.getPrototypeOf(globalThis) === Window.prototype,
+      tag(properties),
+      Object.getPrototypeOf(properties) === EventTarget.prototype,
+    ],
+    prototypeKeys: keys(Window.prototype),
+    interfaceKeys: keys(Window),
+    propertiesKeys: keys(properties),
+    isExtensible: Object.isExtensible(properties),
+    instances: [
+      globalThis instanceof Window,
+      globalThis instanceof EventTarget,
+    ],
+    listeners: [
+      Object.hasOwn(globalThis, "addEventListener"),
+      read("addEventListener") ===
+        Reflect.get(EventTarget.prototype, "addEventListener"),
+      typeof read("addEventListener"),
+      typeof read("dispatchEvent"),
+    ],
+    constructor: read("constructor") === Window,
+    interface: [
+      Window.name,
+      Window.length,
+      Object.getPrototypeOf(Window) === EventTarget,
+      Reflect.get(Window, "TEMPORARY"),
+      Reflect.get(Window.prototype, "PERSISTENT"),
+    ],
+    call: attempt(() => Reflect.apply(Window, undefined, [])),
+    construct: attempt(() => Reflect.construct(Window, [])),
+    sameParent: Reflect.setPrototypeOf(globalThis, Window.prototype),
+    propertiesParent: Reflect.setPrototypeOf(properties, {}),
+    propertiesSameParent: Reflect.setPrototypeOf(
+      properties,
+      EventTarget.prototype,
+    ),
+    define: attempt(() =>
+      Object.defineProperty(properties, "zz", { value: 1 }),
+    ),
+    assignNamed: attempt(() => {
+      const assign = (Reflect.get(globalThis, "eval") as Evaluate)(
+        '"use strict"; (function (target) { target.foo = 1; })',
+      ) as (target: object) => void;
+      assign(properties);
+    }),
+    deleteNamed: Reflect.deleteProperty(properties, "foo"),
+    preventExtensions: Reflect.preventExtensions(properties),
+    descriptor:
+      described == null
+        ? null
+        : [
+            described.value === foo,
+            described.writable,
+            described.enumerable,
+            described.configurable,
+          ],
+    has: [
+      "foo" in globalThis,
+      Object.hasOwn(globalThis, "foo"),
+      "foo" in properties,
+      Object.hasOwn(properties, "foo"),
+      Object.getOwnPropertyNames(globalThis).includes("foo"),
+    ],
+    hidden: ["addEventListener", "constructor", "dispatchEvent"].map(
+      (name) => Object.getOwnPropertyDescriptor(properties, name) == null,
+    ),
+    shown: ["Window", "TEMPORARY"].map(
+      (name) =>
+        Object.getOwnPropertyDescriptor(properties, name)?.value instanceof
+        Element,
+    ),
+    reads: [read("Window") === Window, typeof read("TEMPORARY")],
+    frame: read("fr") === root.querySelector("iframe")?.contentWindow,
+    missing: Object.getOwnPropertyDescriptor(properties, "nope") == null,
+    unresolved: attempt(() =>
+      (Reflect.get(globalThis, "eval") as Evaluate)("nopeName"),
+    ),
+    resolved: attempt(
+      () => (Reflect.get(globalThis, "eval") as Evaluate)("foo") === foo,
+    ),
+    toString: attempt(() => String(properties)),
+  };
+  Reflect.set(globalThis, "foo", 1);
+  out.assigned = [read("foo"), Object.hasOwn(globalThis, "foo")];
+  Reflect.deleteProperty(globalThis, "foo");
+  out.deleted = read("foo") === foo;
+  root.remove();
+  out.gone = [typeof read("foo"), "foo" in globalThis];
+  return out;
+}
+
+it("puts named properties on WindowProperties in the prototype chain like Chromium", async () => {
+  expect(shape()).toEqual(await page.evaluate(shape));
+});
+
+function listenOnWindow(): Array<unknown> {
+  const seen: Array<string> = [];
+  const listener = (event: Event): void => {
+    seen.push(
+      `${event.type} ${event.currentTarget === globalThis} ${event.target === globalThis}`,
+    );
+  };
+  const method = (name: string): ((...args: Array<unknown>) => unknown) =>
+    Reflect.get(EventTarget.prototype, name) as (
+      ...args: Array<unknown>
+    ) => unknown;
+  Reflect.apply(method("addEventListener"), undefined, ["custom", listener]);
+  Reflect.apply(method("addEventListener"), globalThis, ["other", listener]);
+  dispatchEvent(new Event("custom"));
+  Reflect.apply(method("dispatchEvent"), globalThis, [new Event("other")]);
+  Reflect.apply(method("removeEventListener"), undefined, ["custom", listener]);
+  removeEventListener("other", listener);
+  dispatchEvent(new Event("custom"));
+  dispatchEvent(new Event("other"));
+  return seen;
+}
+
+it("adds listeners to the window through EventTarget.prototype like Chromium", async () => {
+  expect(listenOnWindow()).toEqual(await page.evaluate(listenOnWindow));
+});

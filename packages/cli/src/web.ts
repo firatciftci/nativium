@@ -1,6 +1,11 @@
 import type { AXNode, Rect } from "@nativium/core/internal/a11y";
 import type { HostEnv, Log, Message, Op } from "@nativium/core/internal/dev";
-import type { Browser, CDPSession, FileChooser, Page } from "playwright-core";
+import type {
+  BrowserServer,
+  CDPSession,
+  FileChooser,
+  Page,
+} from "playwright-core";
 import {
   dragOf,
   HUB_PATH,
@@ -30,9 +35,9 @@ const STYLES = [
   "opacity",
 ];
 
-async function launch(): Promise<Browser> {
+async function launch(): Promise<BrowserServer> {
   try {
-    return await chromium.launch();
+    return await chromium.launchServer();
   } catch (error) {
     if (!(
       error instanceof Error &&
@@ -54,7 +59,7 @@ async function launch(): Promise<Browser> {
     ],
     { stdio: "inherit" },
   );
-  return chromium.launch();
+  return chromium.launchServer();
 }
 
 function advanceAnimations(milliseconds: number): void {
@@ -441,7 +446,7 @@ async function drag(
 export class WebDevice {
   private readonly url: string;
   private readonly logs: Array<Log> = [];
-  private browser: Browser | null = null;
+  private server: BrowserServer | null = null;
   private started: Started | null = null;
   private socket: WebSocket | null = null;
   private chooser: FileChooser | null = null;
@@ -720,9 +725,10 @@ export class WebDevice {
   }
 
   async start(): Promise<void> {
-    this.browser = await launch();
+    this.server = await launch();
+    const browser = await chromium.connect(this.server.wsEndpoint());
     const { userAgent, deviceScaleFactor } = devices["Pixel 7"];
-    const context = await this.browser.newContext({
+    const context = await browser.newContext({
       viewport: { width: 390, height: 844 },
       userAgent,
       deviceScaleFactor,
@@ -749,9 +755,11 @@ export class WebDevice {
       new URL(HUB_PATH, this.url.replace(/^http/, "ws")),
     );
     this.socket = socket;
+    const started = Promise.withResolvers<void>();
     socket.addEventListener("message", (event: MessageEvent<string>) => {
       const message = JSON.parse(event.data) as Message;
-      if (message.channel === "drive")
+      if (message.channel === "start") started.resolve();
+      else if (message.channel === "drive")
         void this.answer(message.id, message.op, message.args);
     });
     socket.addEventListener("open", () => {
@@ -761,10 +769,11 @@ export class WebDevice {
         device: { name: "chromium", platform: "web" },
       });
     });
+    await started.promise;
   }
 
   async close(): Promise<void> {
     this.socket?.close();
-    await this.browser?.close();
+    await this.server?.kill();
   }
 }

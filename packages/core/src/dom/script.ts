@@ -22,7 +22,7 @@ import {
   modulesOf,
   registerImportMap,
 } from "#web/modules";
-import { documentLoads, documentRealms, inRealm } from "./realms.ts";
+import { delayLoad, documentRealms, inRealm } from "./realms.ts";
 import { addSpeculationRules } from "./speculation.ts";
 
 const JAVASCRIPT = new Set([
@@ -240,12 +240,6 @@ async function nextTask(): Promise<void> {
   await new Promise((resolve) => {
     setTimeout(resolve, 0);
   });
-}
-
-function delayLoad(owner: SNDocument, run: Promise<void>): void {
-  const delays = documentLoads.get(owner);
-  if (delays == null) documentLoads.set(owner, [run]);
-  else delays.push(run);
 }
 
 function frameImportMap(

@@ -12,12 +12,12 @@ export function treeChanged(): void {
 }
 
 export const treeHooks: {
-  attached: ((node: SNNode) => void) | null;
-  detaching: ((node: SNNode) => void) | null;
+  attached: Array<(node: SNNode) => void>;
+  detaching: Array<(node: SNNode) => void>;
   attribute:
     | ((owner: object, name: string, previous: string | undefined) => void)
     | null;
-} = { attached: null, detaching: null, attribute: null };
+} = { attached: [], detaching: [], attribute: null };
 
 type ListState = {
   source: (() => Array<unknown>) | null;

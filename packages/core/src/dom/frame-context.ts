@@ -4,6 +4,7 @@ import {
   document,
   documentSelection,
   SNElement as ElementClass,
+  frameHooks,
   frameRootOf,
   frameViewport,
   hitElement,
@@ -28,18 +29,22 @@ import {
   setHandler,
   trust,
 } from "#web/events";
+import { exposeInterfaces } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
+import { childFrames } from "./frame.ts";
+import { isIndex } from "./lists.ts";
 import {
   addRealm,
+  delayLoad,
   documentLoads,
   documentRealms,
   incumbentGlobal,
   schedulers,
 } from "./realms.ts";
 import { clearSelection } from "./selection.ts";
-import { matchMediaIn, WINDOW_EVENTS } from "./window.ts";
+import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
 
 const OWN = new Set([
   "window",
@@ -159,6 +164,7 @@ function realmWindow(frame: FrameWindow): object | null {
   for (const name of Object.getOwnPropertyNames(globalThis))
     if (
       !name.startsWith("on") &&
+      !isIndex(name) &&
       (RUNTIME_GLOBALS.has(name) || !Reflect.has(global, name))
     )
       descriptors[name] = readThrough(global, name);
@@ -166,6 +172,14 @@ function realmWindow(frame: FrameWindow): object | null {
   for (const name of [...OWN, ...EVENT_TARGET])
     descriptors[name] = forwarded(frame, name);
   Object.defineProperties(global, descriptors);
+  const type = windowInterface(() => frame.document);
+  Object.defineProperty(global, "Window", {
+    value: type,
+    writable: true,
+    configurable: true,
+  });
+  exposeInterfaces(global);
+  Object.setPrototypeOf(global, type.prototype);
   installDynamicImport(global, modulesOf(global), () =>
     Reflect.get(Reflect.get(frame, "document"), "baseURI"),
   );
@@ -183,7 +197,12 @@ export class FrameWindow extends EventTarget {
     this.global = realmWindow(this) ?? this;
     if (this.global !== this) return;
     for (const name of Object.getOwnPropertyNames(globalThis)) {
-      if (OWN.has(name) || name.startsWith("on") || Reflect.has(this, name))
+      if (
+        OWN.has(name) ||
+        name.startsWith("on") ||
+        isIndex(name) ||
+        Reflect.has(this, name)
+      )
         continue;
       Object.defineProperty(this, name, {
         configurable: true,
@@ -250,7 +269,7 @@ export class FrameWindow extends EventTarget {
   }
 
   get length(): number {
-    return this.#context.document.querySelectorAll("iframe").length;
+    return childFrames(this.#context.document).length;
   }
 
   get name(): string {
@@ -355,6 +374,7 @@ export class FrameWindow extends EventTarget {
 
 export class FrameContext {
   private srcdoc: string | null = null;
+  private loaded: () => void = () => {};
   readonly element: SNElement;
   document: SNDocument;
   window: FrameWindow | null = null;
@@ -388,6 +408,7 @@ export class FrameContext {
   }
 
   private load(): void {
+    this.loaded();
     if (this.window != null) {
       const event = new Event("load");
       trust(event);
@@ -397,6 +418,14 @@ export class FrameContext {
   }
 
   start(): void {
+    const owner = ownerOf(this.element);
+    if (owner !== document && Reflect.get(owner, "readyState") !== "complete")
+      delayLoad(
+        owner,
+        new Promise((resolve) => {
+          this.loaded = resolve;
+        }),
+      );
     this.document = this.blank();
     if (this.element.hasAttribute("srcdoc")) this.sync();
     else this.load();
@@ -420,6 +449,7 @@ export class FrameContext {
         renderDocument(next, srcdoc ?? "");
       });
       if (srcdoc != null) setDocumentMode(next, "no-quirks");
+      frameHooks.inserted();
       scriptHooks.inserted();
       this.advance(next, "interactive");
       void Promise.allSettled(documentLoads.get(next) ?? []).then(() => {

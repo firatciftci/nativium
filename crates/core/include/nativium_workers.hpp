@@ -40,7 +40,7 @@ inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorke
                                                  .withEnableTDZ(true)
                                                  .withEnableAsyncGenerators(true)
                                                  .withGlobalLexicalScope(true)
-                                                 .withSettableGlobalPrototype(isWorker)
+                                                 .withSettableGlobalPrototype(true)
                                                  .withEnableHermesInternalTestMethods(true)
                                                  .build());
   auto *memory = facebook::jsi::castInterface<facebook::hermes::IHermesSharedMemory>(runtime.get());
