@@ -6,7 +6,7 @@ import type { WptResult } from "./wasm-wpt.ts";
 import Counter from "./fixtures/Counter.svelte";
 import { hasWpt, wptBundle, wptCases, wptDifferences } from "./wasm-wpt.ts";
 
-const cases = hasWpt() ? wptCases() : [];
+const cases = hasWpt() ? wptCases() : ["(no checkout; run pnpm wasm:wpt)"];
 const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.route("http://localhost/", async (route) =>
@@ -21,7 +21,7 @@ afterAll(async () => {
   await browser.close();
 });
 
-it.skipIf(cases.length === 0).for(cases)(
+it.skipIf(!hasWpt()).for(cases)(
   "wPT wasm/jsapi/%s matches Chromium",
   { timeout: 120_000 },
   async (name) => {
