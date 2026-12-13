@@ -4956,11 +4956,7 @@ impl Core {
 
     pub fn end_print(&mut self) {
         if let Some(screen) = self.screen.take() {
-            self.layout.pages = None;
-            self.layout.page_scope = None;
-            self.layout.page_box = None;
-            self.layout.page_count = 0;
-            self.layout.page_names.clear();
+            self.layout.end_pages();
             if let Some(host) = self
                 .print_scope
                 .take()

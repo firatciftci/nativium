@@ -9,11 +9,31 @@ use taffy::{
 use super::{Content, EdgePaint, Layout, Part, TablePaint, edges, resolve_calc};
 use crate::multicol::{Break, Multicol};
 use crate::style::{BorderStyle, ComputedStyle};
+use crate::tree::NodeId;
 use crate::values::Rgba;
+use rustc_hash::FxHashMap as HashMap;
 
 const EPSILON: f32 = 0.01;
 
 pub(super) const UNTAGGED: u64 = u64::MAX;
+
+pub(super) const LIVE: u32 = u32::MAX;
+
+pub(super) const HOIST: u32 = u32::MAX - 1;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Resume {
+    None,
+    Box(usize),
+    Line(NodeId, u32, u32),
+}
+
+pub(super) struct Snapshot {
+    pub layout: taffy::Layout,
+    pub fragments: Vec<super::inline::Fragment>,
+    pub lines: Vec<[f32; 4]>,
+    pub columns: Option<Box<Columns>>,
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Frag {
@@ -23,6 +43,7 @@ pub(super) struct Frag {
     pub pin: Option<usize>,
     pub shift: (f32, f32),
     pub lane: Option<usize>,
+    pub run: u32,
 }
 
 #[derive(Clone)]
@@ -34,6 +55,7 @@ pub(super) struct Piece {
     pub from: f32,
     pub span: [f32; 2],
     pub cut: u8,
+    pub open: bool,
 }
 
 impl Frag {
@@ -57,8 +79,27 @@ impl Frag {
         clone: bool,
         fill: bool,
     ) -> Vec<Piece> {
-        let flow = y - self.origin.1;
+        let mut flow = y - self.origin.1;
         let base = self.origin.1 + self.shift.1;
+        let mut height = height;
+        let mut trim = (false, false);
+        if let Some(&[low, high]) = columns.limits.get(self.item) {
+            if flow >= high - EPSILON
+                || height > 0.0 && flow + height <= low + EPSILON
+                || flow < low - EPSILON && height == 0.0
+            {
+                return Vec::new();
+            }
+            if flow < low - EPSILON {
+                height -= low - flow;
+                flow = low;
+                trim.0 = true;
+            }
+            if flow + height > high + EPSILON {
+                height = high - flow;
+                trim.1 = true;
+            }
+        }
         if columns.segments.is_empty() {
             return vec![Piece {
                 segment: 0,
@@ -68,6 +109,7 @@ impl Frag {
                 from: flow,
                 span: [flow, flow + height],
                 cut: 0,
+                open: false,
             }];
         }
         let start = |segment: usize| columns.start(segment, self.lane);
@@ -85,6 +127,7 @@ impl Frag {
                 from: flow,
                 span: [flow, flow + height],
                 cut: 0,
+                open: false,
             }];
         }
         let range = columns.segments_of(self.item, self.lane, flow, flow + height);
@@ -105,14 +148,16 @@ impl Frag {
                 } else {
                     f32::INFINITY
                 };
-                let top = if segment == first {
+                let top = if segment == first && !trim.0 {
                     content(segment, flow)
+                } else if segment == first {
+                    found.top
                 } else {
                     found.top + outer(start(segment) + EPSILON, |clone| clone.2)
                 };
-                let bottom = if segment == last {
+                let bottom = if segment == last && !trim.1 {
                     content(segment, flow + height)
-                } else if fill {
+                } else if fill || segment == last {
                     found.top + found.height - outer(next - EPSILON, |clone| clone.3)
                 } else {
                     (found.top + found.height).min(content(segment, next))
@@ -120,8 +165,15 @@ impl Frag {
                 let cut = if clone {
                     0
                 } else {
-                    (if segment > first { super::CUT_TOP } else { 0 })
-                        | if segment < last { super::CUT_BOTTOM } else { 0 }
+                    (if segment > first || trim.0 {
+                        super::CUT_TOP
+                    } else {
+                        0
+                    }) | if segment < last || trim.1 {
+                        super::CUT_BOTTOM
+                    } else {
+                        0
+                    }
                 };
                 Piece {
                     segment,
@@ -138,6 +190,7 @@ impl Frag {
                         if segment == last { flow + height } else { next },
                     ],
                     cut,
+                    open: segment == last && trim.1,
                 }
             })
             .collect()
@@ -160,6 +213,7 @@ pub(super) struct Columns {
     pub clones: Vec<(f32, f32, f32, f32)>,
     pub lanes: Vec<(usize, usize, f32)>,
     pub boxes: Vec<[f32; 4]>,
+    pub limits: Vec<[f32; 2]>,
 }
 
 impl Columns {
@@ -218,6 +272,7 @@ struct Point_ {
     orphan: f32,
     lead: f32,
     tail: f32,
+    resume: Resume,
 }
 
 impl Point_ {
@@ -306,7 +361,19 @@ impl Flow {
     }
 }
 
+#[derive(Default)]
+struct Run {
+    spans: Vec<[f32; 2]>,
+    leads: Vec<f32>,
+    lanes: Vec<(usize, usize, f32)>,
+    names: Vec<Option<Rc<str>>>,
+    clones: Vec<(f32, f32, f32, f32)>,
+    low: f32,
+    high: f32,
+}
+
 struct Fill {
+    resume: Option<Point_>,
     columns: Vec<[f32; 2]>,
     leads: Vec<f32>,
     lanes: Vec<(usize, usize, f32)>,
@@ -315,17 +382,24 @@ struct Fill {
 }
 
 fn fill(flow: &Flow, height: f32, strict: bool) -> Fill {
-    fill_pages(flow, &|_, _| height, strict)
+    fill_pages(flow, &|_, _| height, strict, (0.0, 0.0), &|_, _| false)
 }
 
-fn fill_pages(flow: &Flow, height: &dyn Fn(usize, f32) -> f32, strict: bool) -> Fill {
+fn fill_pages(
+    flow: &Flow,
+    height: &dyn Fn(usize, f32) -> f32,
+    strict: bool,
+    (origin, origin_lead): (f32, f32),
+    stop: &dyn Fn(usize, f32) -> bool,
+) -> Fill {
+    let mut resume = None;
     let mut columns = Vec::new();
     let mut leads = Vec::new();
     let mut lanes: Vec<(usize, usize, f32)> = Vec::new();
     let mut shortage = f32::INFINITY;
     let mut overflowed = false;
-    let mut start = 0.0f32;
-    let mut lead = 0.0f32;
+    let mut start = origin;
+    let mut lead = origin_lead;
     let mut short = |need: f32| {
         if need > EPSILON {
             shortage = shortage.min(need);
@@ -473,10 +547,15 @@ fn fill_pages(flow: &Flow, height: &dyn Fn(usize, f32) -> f32, strict: bool) -> 
             }
         };
         columns.push([start, chosen.end]);
+        if chosen.resume != Resume::None && stop(columns.len(), chosen.pos) {
+            resume = Some(chosen);
+            break;
+        }
         start = chosen.pos;
         lead = chosen.lead;
     }
     Fill {
+        resume,
         columns,
         leads,
         lanes,
@@ -592,6 +671,29 @@ impl Layout<'_> {
             })
     }
 
+    fn leading_margin(&self, b: usize) -> f32 {
+        let node = &self.state.boxes[b];
+        let own = node.layout.margin.top;
+        if node.layout.border.top > 0.0
+            || node.layout.padding.top > 0.0
+            || node.inline.is_some()
+            || node.style.display != TaffyDisplay::Block
+            || self.is_monolithic(b)
+        {
+            return own;
+        }
+        node.children
+            .iter()
+            .find(|&&child| {
+                let style = &self.state.boxes[child].style;
+                !matches!(
+                    style.position,
+                    TaffyPosition::Absolute | TaffyPosition::Fixed
+                ) && style.float == taffy::Float::None
+            })
+            .map_or(own, |&child| own.max(self.leading_margin(child)))
+    }
+
     fn gather(&self, b: usize, top: f32, avoid: bool, flow: &mut Flow) {
         let node = &self.state.boxes[b];
         let parallel = node.part == Part::Row
@@ -647,7 +749,7 @@ impl Layout<'_> {
             };
             let first = &self.state.boxes[row[0]].layout;
             let mut row_top = top + first.location.y;
-            let mut margin = first.margin.top;
+            let mut margin = self.leading_margin(row[0]);
             let mut row_bottom = f32::NEG_INFINITY;
             let mut before = Break::Auto;
             let mut after = Break::Auto;
@@ -655,7 +757,7 @@ impl Layout<'_> {
                 let layout = self.state.boxes[child].layout;
                 if top + layout.location.y < row_top {
                     row_top = top + layout.location.y;
-                    margin = layout.margin.top;
+                    margin = self.leading_margin(child);
                 }
                 row_bottom = row_bottom.max(top + layout.location.y + layout.size.height);
                 let (child_before, child_after) = breaks(child);
@@ -682,6 +784,7 @@ impl Layout<'_> {
                         orphan: f32::INFINITY,
                         lead: 0.0,
                         tail: 0.0,
+                        resume: Resume::Box(row[0]),
                     });
                 }
                 None if before.forces(pages) => {
@@ -694,6 +797,7 @@ impl Layout<'_> {
                         orphan: f32::INFINITY,
                         lead: 0.0,
                         tail: 0.0,
+                        resume: Resume::Box(row[0]),
                     });
                 }
                 None => {}
@@ -848,6 +952,11 @@ impl Layout<'_> {
                         .map_or(f32::NEG_INFINITY, |line| child_top + lines[line][1]),
                     lead: 0.0,
                     tail: 0.0,
+                    resume: inline
+                        .line_start(index)
+                        .map_or(Resume::None, |(node, piece, byte)| {
+                            Resume::Line(node, piece, byte)
+                        }),
                 });
             }
         } else if self.state.paging {
@@ -1033,68 +1142,116 @@ impl Layout<'_> {
             return taffy::compute_block_layout(self, taffy::NodeId::from(b), inputs, None);
         };
         self.state.page_box = Some(b);
+        self.state.fragmented = true;
         let first = self.edge_page(b, None, false);
         let [width, height] = pages.at(0, first.as_deref()).content();
-        self.state.fragmented = true;
         let children = self.state.boxes[b].children.clone();
+        if !self.state.page_runs.is_empty() {
+            self.clear_caches(b);
+        }
         let found = self.lay_out_flow(b, children.clone(), width, &inputs);
-        let mut columns = Columns::default();
-        let (filled, mut names) = loop {
-            self.state.paging = true;
-            let mut flow = self.flow(b, &children, 0.0);
-            self.state.paging = false;
-            flow.names.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let name_at = |start: f32| {
-                flow.names
-                    .iter()
-                    .rfind(|(pos, _)| *pos <= start + EPSILON)
-                    .map_or_else(|| first.clone(), |(_, name)| name.clone())
-            };
-            let filled = fill_pages(
-                &flow,
-                &|index, start| pages.at(index, name_at(start).as_deref()).content()[1],
-                false,
-            );
-            if self.unalign_broken_cells(&flow, &filled.columns) {
-                continue;
+        let runs = match self.paginate(b, &children, &pages, &first, &inputs, true) {
+            Some(runs) => runs,
+            None => {
+                self.clear_caches(b);
+                self.lay_out_flow(b, children.clone(), width, &inputs);
+                self.paginate(b, &children, &pages, &first, &inputs, false)
+                    .unwrap_or_default()
             }
-            self.grow_tracks(&flow, &filled.columns);
-            let names: Vec<Option<Rc<str>>> =
-                filled.columns.iter().map(|span| name_at(span[0])).collect();
-            columns.clones = flow.clones;
-            break (filled, names);
         };
-        columns.lanes = filled.lanes;
-        let spans = if filled.columns.is_empty() {
-            vec![[0.0, height]]
-        } else {
-            filled.columns
-        };
+        let mut segments = Vec::new();
+        let mut boxes = Vec::new();
+        let mut names = Vec::new();
         let mut top = 0.0;
-        if names.is_empty() {
-            names.push(first.clone());
+        let mut ranges = Vec::new();
+        for run in &runs {
+            let from = segments.len();
+            let spans = if run.spans.is_empty() {
+                vec![[run.low.max(0.0), run.low.max(0.0) + height]]
+            } else {
+                run.spans.clone()
+            };
+            for (local, span) in spans.iter().enumerate() {
+                let index = segments.len();
+                let name = run
+                    .names
+                    .get(local)
+                    .cloned()
+                    .unwrap_or_else(|| first.clone());
+                let page = pages.at(index, name.as_deref());
+                let [content_width, content_height] = page.content();
+                segments.push(Segment {
+                    start: span[0],
+                    top: top + page.margins[0],
+                    height: content_height,
+                    dx: page.margins[3],
+                    lead: run.leads.get(local).copied().unwrap_or(0.0),
+                });
+                boxes.push([
+                    page.margins[3],
+                    top + page.margins[0],
+                    content_width,
+                    content_height,
+                ]);
+                names.push(name);
+                top += page.size[1];
+            }
+            ranges.push((from, segments.len()));
         }
-        for (index, span) in spans.iter().enumerate() {
-            let page = pages.at(index, names.get(index).and_then(|name| name.as_deref()));
-            let [_, height] = page.content();
-            columns.segments.push(Segment {
-                start: span[0],
-                top: top + page.margins[0],
-                height,
-                dx: page.margins[3],
-                lead: filled.leads.get(index).copied().unwrap_or(0.0),
-            });
-            columns
-                .boxes
-                .push([page.margins[3], top + page.margins[0], width, height]);
-            top += page.size[1];
+        let multiple = runs.len() > 1;
+        let count = segments.len();
+        self.state.page_hoist = multiple.then(|| {
+            let mut consumed = 0.0;
+            Box::new(Columns {
+                segments: segments
+                    .iter()
+                    .map(|segment| {
+                        let start = consumed;
+                        consumed += segment.height;
+                        Segment {
+                            start,
+                            lead: 0.0,
+                            ..*segment
+                        }
+                    })
+                    .collect(),
+                items: vec![(children.clone(), 0, count)],
+                boxes: boxes.clone(),
+                ..Columns::default()
+            })
+        });
+        let mut live = None;
+        for (index, (run, (from, to))) in runs.into_iter().zip(ranges).enumerate() {
+            let columns = Columns {
+                segments: segments.clone(),
+                items: vec![(children.clone(), from, to)],
+                clones: run.clones,
+                lanes: run
+                    .lanes
+                    .into_iter()
+                    .map(|(owner, column, at)| (owner, column + from, at))
+                    .collect(),
+                boxes: boxes.clone(),
+                limits: if multiple {
+                    vec![[run.low, run.high]]
+                } else {
+                    Vec::new()
+                },
+            };
+            match self.state.page_runs.get_mut(index) {
+                Some(snapshots) => {
+                    if let Some(own) = snapshots.get_mut(&b) {
+                        own.columns = Some(Box::new(columns));
+                    }
+                }
+                None => live = Some(columns),
+            }
         }
-        let count = columns.segments.len();
-        columns.items.push((children.clone(), 0, count));
         self.state.boxes[b].children = children;
         self.state.page_count = count;
         self.state.page_names = names;
-        self.state.boxes[b].columns = Some(Box::new(columns));
+        self.state.line_stop = None;
+        self.state.boxes[b].columns = live.map(Box::new);
         let mut output = LayoutOutput::from_outer_size(Size {
             width: pages.at(0, first.as_deref()).size[0],
             height: top,
@@ -1105,6 +1262,150 @@ impl Layout<'_> {
             offset: Point { x: 0.0, y: 0.0 },
         });
         output
+    }
+
+    fn paginate(
+        &mut self,
+        b: usize,
+        children: &[usize],
+        pages: &crate::page::Pages,
+        first: &Option<Rc<str>>,
+        inputs: &LayoutInput,
+        relayout: bool,
+    ) -> Option<Vec<Run>> {
+        self.state.page_runs.clear();
+        self.state.line_stop = None;
+        let mut runs = Vec::new();
+        let mut resume: Option<Point_> = None;
+        let mut index0 = 0;
+        let mut run_width = pages.at(0, first.as_deref()).content()[0];
+        loop {
+            let (filled, names, clones, low, end) = loop {
+                self.state.paging = true;
+                let mut flow = self.flow(b, children, 0.0);
+                self.state.paging = false;
+                flow.names.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let name_at = |start: f32| {
+                    flow.names
+                        .iter()
+                        .rfind(|(pos, _)| *pos <= start + EPSILON)
+                        .map_or_else(|| first.clone(), |(_, name)| name.clone())
+                };
+                let origin = match resume {
+                    None => (0.0, 0.0),
+                    Some(point) => {
+                        let found = flow.points.iter().find(|at| at.resume == point.resume)?;
+                        (found.pos, found.lead)
+                    }
+                };
+                let filled = fill_pages(
+                    &flow,
+                    &|index, start| {
+                        pages
+                            .at(index0 + index, name_at(start).as_deref())
+                            .content()[1]
+                    },
+                    false,
+                    origin,
+                    &|index, start| {
+                        relayout
+                            && (pages
+                                .at(index0 + index, name_at(start).as_deref())
+                                .content()[0]
+                                - run_width)
+                                .abs()
+                                > EPSILON
+                    },
+                );
+                if self.unalign_broken_cells(&flow, &filled.columns) {
+                    continue;
+                }
+                self.grow_tracks(&flow, &filled.columns);
+                let names: Vec<Option<Rc<str>>> =
+                    filled.columns.iter().map(|span| name_at(span[0])).collect();
+                let next = filled.resume.map(|point| name_at(point.pos));
+                break (filled, (names, next), flow.clones, origin.0, flow.end);
+            };
+            let (names, next) = names;
+            let count = filled.columns.len();
+            let high = match filled.resume {
+                Some(_) => filled.columns.last().map_or(end, |span| span[1]),
+                None => f32::INFINITY,
+            };
+            runs.push(Run {
+                spans: filled.columns,
+                leads: filled.leads,
+                lanes: filled.lanes,
+                names,
+                clones,
+                low: if resume.is_some() {
+                    low
+                } else {
+                    f32::NEG_INFINITY
+                },
+                high,
+            });
+            let Some(point) = filled.resume else {
+                return Some(runs);
+            };
+            let snapshots = self.snapshot(b);
+            self.state.page_runs.push(snapshots);
+            index0 += count;
+            run_width = pages.at(index0, next.flatten().as_deref()).content()[0];
+            resume = Some(point);
+            self.state.line_stop = match point.resume {
+                Resume::Line(node, piece, byte) => Some((node, piece, byte)),
+                _ => None,
+            };
+            self.clear_caches(b);
+            self.lay_out_flow(b, children.to_vec(), run_width, inputs);
+        }
+    }
+
+    fn subtree(&self, b: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut stack = vec![b];
+        while let Some(current) = stack.pop() {
+            out.push(current);
+            let node = &self.state.boxes[current];
+            stack.extend(&node.children);
+            stack.extend(&node.hoisted);
+        }
+        out
+    }
+
+    fn snapshot(&self, b: usize) -> HashMap<usize, Snapshot> {
+        self.subtree(b)
+            .into_iter()
+            .map(|current| {
+                let node = &self.state.boxes[current];
+                (
+                    current,
+                    Snapshot {
+                        layout: node.layout,
+                        fragments: node
+                            .inline
+                            .as_deref()
+                            .map_or_else(Vec::new, |inline| inline.fragments.clone()),
+                        lines: node
+                            .inline
+                            .as_deref()
+                            .map_or_else(Vec::new, |inline| inline.lines.clone()),
+                        columns: node.columns.clone(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    fn clear_caches(&mut self, b: usize) {
+        for current in self.subtree(b) {
+            let node = &mut self.state.boxes[current];
+            node.cache.clear();
+            if let Some(inline) = node.inline.as_deref_mut() {
+                inline.arranged = None;
+            }
+        }
     }
 
     pub(super) fn compute_multicol(&mut self, b: usize, inputs: LayoutInput) -> LayoutOutput {
@@ -1433,6 +1734,7 @@ mod tests {
                     .map_or(f32::NEG_INFINITY, |line| line as f32 * 10.0),
                 lead: 0.0,
                 tail: 0.0,
+                resume: Resume::None,
             });
         }
         flow

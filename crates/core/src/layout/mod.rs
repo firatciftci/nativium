@@ -818,6 +818,9 @@ pub struct LayoutState {
     pub page_box: Option<usize>,
     pub page_count: usize,
     pub page_names: Vec<Option<Rc<str>>>,
+    page_runs: Vec<HashMap<usize, columns::Snapshot>>,
+    page_hoist: Option<Box<columns::Columns>>,
+    line_stop: Option<(NodeId, u32, u32)>,
     paging: bool,
 }
 
@@ -893,6 +896,29 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    fn columns_of(&self, b: usize, run: u32) -> Option<&columns::Columns> {
+        if run == columns::HOIST && self.page_box == Some(b) {
+            return self.page_hoist.as_deref();
+        }
+        match self.page_runs.get(run as usize) {
+            Some(snapshots) => snapshots
+                .get(&b)
+                .and_then(|snapshot| snapshot.columns.as_deref()),
+            None => self.boxes[b].columns.as_deref(),
+        }
+    }
+
+    pub fn end_pages(&mut self) {
+        self.pages = None;
+        self.page_scope = None;
+        self.page_box = None;
+        self.page_count = 0;
+        self.page_names.clear();
+        self.page_runs.clear();
+        self.page_hoist = None;
+        self.line_stop = None;
+    }
+
     pub fn page_name(&self, index: usize) -> Option<&str> {
         self.page_names.get(index).and_then(|name| name.as_deref())
     }
@@ -4611,28 +4637,37 @@ impl<'a> Layout<'a> {
             vec![(root, 0.0, 0.0, None, (writing::Mode::Horizontal, [0.0; 2]))];
         while let Some((b, px, py, frag, (mode, size))) = stack.pop() {
             let before = out.len();
+            let run = frag.map_or(columns::LIVE, |frag| frag.run);
+            let snapshot = self
+                .state
+                .page_runs
+                .get(run as usize)
+                .and_then(|snapshots| snapshots.get(&b));
             let node = &self.state.boxes[b];
             let inner = if b == root {
                 writing::Mode::Horizontal
             } else {
                 self.mode(node.style_of)
             };
-            let used = writing::physical_layout(node.layout, mode, size);
+            let used = writing::physical_layout(
+                snapshot.map_or(node.layout, |snapshot| snapshot.layout),
+                mode,
+                size,
+            );
             let own = (inner, [used.size.width, used.size.height]);
             let (x, y) = (px + used.location.x, py + used.location.y);
             let mut shift = (0.0, 0.0);
             let mut pin = None;
             let lane = frag.and_then(|frag| {
-                self.state.boxes[frag.container]
-                    .columns
-                    .as_deref()
+                self.state
+                    .columns_of(frag.container, frag.run)
                     .is_some_and(|columns| columns.has_lane(b))
                     .then_some(b)
                     .or(frag.lane)
             });
             match frag.as_ref() {
                 Some(frag) => {
-                    let columns = self.state.boxes[frag.container].columns.as_deref();
+                    let columns = self.state.columns_of(frag.container, frag.run);
                     let content = columns::Frag { lane, ..*frag };
                     let clone = node
                         .element
@@ -4644,10 +4679,13 @@ impl<'a> Layout<'a> {
                     });
                     if let Some(element) = node.element {
                         let base = self.box_node(b, used, element, x, y, viewport_content);
-                        let lines = node
-                            .inline
-                            .as_deref()
-                            .map_or(&[][..], |inline| &inline.lines[..]);
+                        let lines = match snapshot {
+                            Some(snapshot) => &snapshot.lines[..],
+                            None => node
+                                .inline
+                                .as_deref()
+                                .map_or(&[][..], |inline| &inline.lines[..]),
+                        };
                         let flow = y - frag.origin.1;
                         let spans = if lane == frag.lane {
                             pieces.clone()
@@ -4671,7 +4709,7 @@ impl<'a> Layout<'a> {
                             fragment.frame.y = piece.y;
                             fragment.frame.height = piece.height;
                             out.push(fragment);
-                            let last = index + 1 == pieces.len();
+                            let last = index + 1 == pieces.len() && !piece.open;
                             let own = lines
                                 .iter()
                                 .filter(|line| {
@@ -4692,8 +4730,15 @@ impl<'a> Layout<'a> {
                             pin = Some(first.segment);
                         }
                     }
-                    if let Some(inline) = &node.inline {
-                        for fragment in &inline.fragments {
+                    let fragments = match snapshot {
+                        Some(snapshot) => &snapshot.fragments[..],
+                        None => node
+                            .inline
+                            .as_deref()
+                            .map_or(&[][..], |inline| &inline.fragments[..]),
+                    };
+                    {
+                        for fragment in fragments {
                             let mut placed = fragment_node(fragment, x, y, node.hidden, own);
                             let piece = columns.and_then(|columns| {
                                 content
@@ -4724,6 +4769,8 @@ impl<'a> Layout<'a> {
                                     placed.frame.y += first.y - own.y;
                                 }
                                 tags.push((frag.tag(piece.segment), 0, Vec::new()));
+                            } else if columns.is_some() {
+                                continue;
                             } else {
                                 tags.push((columns::UNTAGGED, 0, Vec::new()));
                             }
@@ -4745,13 +4792,16 @@ impl<'a> Layout<'a> {
                 }
             }
             let emitted = (out.len() - before) as u32;
-            let node = &mut self.state.boxes[b];
-            node.shown = Some(used);
-            node.emitted = emitted;
-            node.epoch = epoch;
-            node.inline_nodes = inline_nodes(node.inline.as_deref());
+            if run == columns::LIVE {
+                let node = &mut self.state.boxes[b];
+                node.shown = Some(used);
+                node.emitted = emitted;
+                node.epoch = epoch;
+                node.inline_nodes = inline_nodes(node.inline.as_deref());
+            }
             let node = &self.state.boxes[b];
-            let inner = |child: usize| match node.columns.as_deref() {
+            let own_columns = self.state.columns_of(b, run);
+            let inner = |child: usize| match own_columns {
                 Some(columns) => Some(columns::Frag {
                     container: b,
                     origin: (x, y),
@@ -4759,6 +4809,7 @@ impl<'a> Layout<'a> {
                     pin: None,
                     shift,
                     lane: None,
+                    run,
                 }),
                 None => frag.map(|frag| columns::Frag {
                     lane,
@@ -4766,17 +4817,45 @@ impl<'a> Layout<'a> {
                 }),
             };
             let from = stack.len();
-            for &child in node.children.iter().rev() {
-                let position = self.state.boxes[child].style.position;
-                if position != TaffyPosition::Absolute && position != TaffyPosition::Fixed {
-                    stack.push((child, x, y, inner(child), own));
+            let paged = self.state.pages.is_some() && self.state.page_box == Some(b);
+            let runs = if paged { self.state.page_runs.len() } else { 0 };
+            for run in (0..=runs).rev() {
+                for &child in node.children.iter().rev() {
+                    let position = self.state.boxes[child].style.position;
+                    if position != TaffyPosition::Absolute && position != TaffyPosition::Fixed {
+                        let placed = if run == runs {
+                            inner(child)
+                        } else {
+                            self.state
+                                .columns_of(b, run as u32)
+                                .map(|columns| columns::Frag {
+                                    container: b,
+                                    origin: (x, y),
+                                    item: columns.item_of(child),
+                                    pin: None,
+                                    shift,
+                                    lane: None,
+                                    run: run as u32,
+                                })
+                        };
+                        stack.push((child, x, y, placed, own));
+                    }
                 }
             }
             let hoisted_from = stack.len();
-            let paged = self.state.pages.is_some() && self.state.page_box == Some(b);
             for &child in node.hoisted.iter().rev() {
                 let placed = if node.columns.is_some() && !paged {
                     frag.map(|frag| frag.with_pin(pin))
+                } else if paged && runs > 0 {
+                    Some(columns::Frag {
+                        container: b,
+                        origin: (x, y),
+                        item: 0,
+                        pin: None,
+                        shift,
+                        lane: None,
+                        run: columns::HOIST,
+                    })
                 } else {
                     inner(child)
                 };
