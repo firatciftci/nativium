@@ -26,6 +26,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod multicol;
+pub mod page;
 pub mod paint;
 pub mod palette;
 pub mod parts;
@@ -480,6 +481,7 @@ pub struct Core {
     ids_changed: bool,
     a11y: a11y::Accessibility,
     animation: animation::Engine,
+    screen: Option<Env>,
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
@@ -571,6 +573,7 @@ impl Core {
             ids_changed: false,
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
+            screen: None,
             exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
@@ -4553,6 +4556,78 @@ impl Core {
                 })
             }
         }
+    }
+
+    pub fn begin_print(&mut self, paper: page::Paper) -> page::Pages {
+        let screen = *self.screen.get_or_insert(self.env);
+        let [width, height] = page::PageBox {
+            size: paper.size,
+            margins: paper.margins,
+        }
+        .content();
+        let mut env = Env {
+            print: true,
+            dark: false,
+            width,
+            height,
+            ..screen
+        };
+        self.restyle_quietly(env);
+        let (em, rtl) = self
+            .style(HTML)
+            .map_or((16.0, false), |style| (style.font_size, style.rtl));
+        let at = |index: usize| {
+            self.styler
+                .page_box(&env, &page::Context { index, rtl }, paper, em)
+        };
+        let pages = page::Pages {
+            first: at(0),
+            odd: at(1),
+            even: at(2),
+        };
+        [env.width, env.height] = pages.first.content();
+        self.layout.pages = Some(pages);
+        self.restyle_quietly(env);
+        pages
+    }
+
+    pub fn page_geometry(&self) -> Vec<[f32; 7]> {
+        let Some(pages) = self.layout.pages else {
+            return Vec::new();
+        };
+        let mut top = 0.0;
+        (0..self.layout.page_count)
+            .map(|index| {
+                let page = pages.at(index);
+                let [mt, mr, mb, ml] = page.margins;
+                let entry = [top, page.size[0], page.size[1], mt, mr, mb, ml];
+                top += page.size[1];
+                entry
+            })
+            .collect()
+    }
+
+    pub fn page_repeats(&self) -> Vec<NodeId> {
+        self.layout.page_repeats()
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.layout.page_count
+    }
+
+    pub fn end_print(&mut self) {
+        if let Some(screen) = self.screen.take() {
+            self.layout.pages = None;
+            self.layout.page_count = 0;
+            self.restyle_quietly(screen);
+        }
+    }
+
+    fn restyle_quietly(&mut self, env: Env) {
+        self.set_env(env);
+        self.animation.quiet = true;
+        self.update();
+        self.animation.quiet = false;
     }
 
     pub fn rendered(&self) -> &[RenderNode] {

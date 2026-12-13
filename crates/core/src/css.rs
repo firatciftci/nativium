@@ -56,6 +56,56 @@ pub struct Sheet {
     pub keyframes: Vec<Keyframes>,
     pub feature_values: Vec<FeatureValues>,
     pub palette_values: Vec<(String, Vec<String>, std::rc::Rc<crate::palette::Values>)>,
+    pub pages: Vec<PageRule>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageSelector {
+    pub name: Option<String>,
+    pub first: bool,
+    pub blank: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl PageSelector {
+    pub fn specificity(&self) -> u32 {
+        (u32::from(self.name.is_some()) << 16)
+            + (u32::from(self.first) + u32::from(self.blank) << 8)
+            + u32::from(self.left)
+            + u32::from(self.right)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PageRule {
+    pub selectors: Vec<PageSelector>,
+    pub media: Vec<String>,
+    pub declarations: Vec<Declaration>,
+}
+
+fn page_selector<'i>(input: &mut Parser<'i>) -> Result<PageSelector, Fail<'i>> {
+    let mut selector = PageSelector {
+        name: input
+            .try_parse(|i| i.expect_ident().map(|name| name.to_string()))
+            .ok(),
+        ..PageSelector::default()
+    };
+    while input.try_parse(|i| i.expect_colon().map(|_| ())).is_ok() {
+        let ident = input.expect_ident()?.to_ascii_lowercase();
+        let slot = match ident.as_str() {
+            "first" => &mut selector.first,
+            "blank" => &mut selector.blank,
+            "left" => &mut selector.left,
+            "right" => &mut selector.right,
+            _ => return Err(ParseError::custom(())),
+        };
+        *slot = true;
+    }
+    if selector.name.is_none() && selector.specificity() == 0 {
+        return Err(ParseError::custom(()));
+    }
+    Ok(selector)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -332,6 +382,7 @@ enum Prelude {
     FontPaletteValues(String),
     Keyframes(String),
     Namespace(Option<String>, String),
+    Page(Vec<PageSelector>),
     StartingStyle,
     Skip,
 }
@@ -640,6 +691,18 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 Prelude::FontPaletteValues(name)
             }
             "starting-style" => Prelude::StartingStyle,
+            "page" => Prelude::Page(if input.is_exhausted() {
+                Vec::new()
+            } else {
+                input.parse_comma_separated(|i| {
+                    let selector = page_selector(i)?;
+                    if i.is_exhausted() {
+                        Ok(selector)
+                    } else {
+                        Err(ParseError::custom(()))
+                    }
+                })?
+            }),
             "namespace" => {
                 let prefix = input
                     .try_parse(|i| i.expect_ident().map(|p| p.to_string()))
@@ -776,6 +839,14 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             Prelude::Keyframes(name) => {
                 let keyframes = motion::parse_keyframes(name, input);
                 self.sheet.keyframes.push(keyframes);
+            }
+            Prelude::Page(selectors) => {
+                let declarations = parse_declarations(input);
+                self.sheet.pages.push(PageRule {
+                    selectors,
+                    media: self.media.clone(),
+                    declarations,
+                });
             }
             Prelude::Supports(false) | Prelude::Skip | Prelude::Namespace(..) => {}
         }

@@ -155,6 +155,7 @@ export type Host = Backend & {
   query?: (scope: number, selector: string) => Array<number> | null;
   matches?: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches?: (query: string, scope: number) => boolean;
+  print?: (scope: number) => void;
   screenshot?: () => string | Promise<string>;
   sweep?: (
     target: number,

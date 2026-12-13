@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: print layout and the print events
+
+- `window.print()` and a frame's `contentWindow.print()` fire `beforeprint` and then `afterprint` before they return, as in Chromium. The events go to the window that prints and to every frame inside it, in tree order: first all the `beforeprint` events, then all the `afterprint` events. Neither event bubbles nor can be canceled, and while they run, `matchMedia("print")` stays `false`. A document that hasn't finished loading prints after its `load` event.
+- Between the two events, the core lays the document out for print. `Core::begin_print` restyles it with the `print` media type and with the page's content box as the viewport, then splits the root into pages with the same fragmentation code that multicol uses. The root box is the page's fragmentainer, with the pages stacked from top to bottom. Transitions don't start during either restyle, and `Core::end_print` puts back the screen styles and layout.
+- The core reads the `@page` rules with their `:first`, `:left`, `:right`, and `:blank` selectors. It resolves `size` (named sizes, orientation, and lengths) and the page margins, including percentages and the logical and shorthand forms. Page 0 is a right page, as in Chromium for a left-to-right document. `em` in `@page` uses the root's font size. A CSS page size is rounded to whole points, as Chromium does (A5 landscape is 560px tall). `break-before`, `break-after`, and `break-inside` apply to pages as they do to columns. A fixed-position box repeats on every page. On each page, the core places it against that page's content box.
+- `tools/oracle/test/print.test.ts` prints 15 documents in Chromium with `page.pdf()`, and reads back each word's page and position with `pdfjs-dist` 6.5.438 (from the npm registry, Apache-2.0). It compares them with the word rectangles that the headless host gets from the core's print layout. Chromium's `page.pdf()` rounds its `margin` option to whole points, so the tests set the margins with `@page` and pass a margin of 0. Another test checks the events against Chromium.
+- The hosts don't show a print dialog yet. For now, on a device, `print()` fires the events and does nothing else.
+
 ### 2026-12-13: import.meta in the native build
 
 - The native build is an IIFE, and Rolldown replaces any `import.meta` left in an IIFE with `{}` and logs `EMPTY_IMPORT_META`. Vite's preload helper reads `import.meta.url` and `import.meta.resolve`, and so do plugin-rsc and Nuxt's generated modules, so those reads got `undefined` in release builds.

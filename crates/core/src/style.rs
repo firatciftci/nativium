@@ -45,6 +45,7 @@ pub struct Env {
     pub scale: f32,
     pub profile: Profile,
     pub mode: Mode,
+    pub print: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -85,6 +86,7 @@ impl Default for Env {
             safe_area: [0.0; 4],
             scale: 1.0,
             mode: Mode::NoQuirks,
+            print: false,
             profile: if cfg!(target_os = "ios") {
                 Profile::Ios
             } else {
@@ -4839,7 +4841,10 @@ fn media_feature_value(name: &str, env: &Env) -> Option<(MediaValue, bool)> {
         "pointer" | "any-pointer" => (MediaValue::Ident(pointer), false),
         "color-gamut" => (MediaValue::Ident("srgb"), false),
         "dynamic-range" => (MediaValue::Ident("standard"), false),
-        "update" => (MediaValue::Ident("fast"), false),
+        "update" => (
+            MediaValue::Ident(if env.print { "none" } else { "fast" }),
+            false,
+        ),
         "overflow-block" | "overflow-inline" => (MediaValue::Ident("scroll"), false),
         "display-mode" => (MediaValue::Ident("standalone"), false),
         "scan" => (MediaValue::Ident(""), false),
@@ -4957,7 +4962,12 @@ fn media_query(input: &mut Parser, env: &Env, agent: bool) -> Result<bool, Parse
     let negate = input.try_parse(|i| i.expect_ident_matching("not")).is_ok();
     let _ = input.try_parse(|i| i.expect_ident_matching("only"));
     let media_type = input.expect_ident()?.to_ascii_lowercase();
-    let mut result = Some(matches!(media_type.as_str(), "all" | "screen"));
+    let mut result = Some(match media_type.as_str() {
+        "all" => true,
+        "print" => env.print,
+        "screen" => !env.print,
+        _ => false,
+    });
     while input.try_parse(|i| i.expect_ident_matching("and")).is_ok() {
         result = match (media_in_parens(input, env, agent)?, result) {
             (Some(false), _) | (_, Some(false)) => Some(false),
@@ -6106,6 +6116,33 @@ impl Styler {
 
     pub fn invalidation(&self) -> &crate::invalidation::Map {
         &self.measured().1
+    }
+
+    pub fn page_box(
+        &self,
+        env: &Env,
+        context: &crate::page::Context,
+        paper: crate::page::Paper,
+        em: f32,
+    ) -> crate::page::PageBox {
+        let rules = self
+            .entries
+            .iter()
+            .filter(|entry| entry.scope.is_none())
+            .flat_map(|entry| {
+                let agent = entry.origin == Origin::Agent;
+                entry
+                    .sheet
+                    .pages
+                    .iter()
+                    .filter(move |rule| {
+                        rule.media
+                            .iter()
+                            .all(|query| media_list_matches(query, env, agent))
+                    })
+                    .map(move |rule| (rule, u32::from(!agent)))
+            });
+        crate::page::resolve(rules, context, paper, em)
     }
 
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
