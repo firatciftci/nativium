@@ -1,56 +1,88 @@
 import "./setup.ts";
-import { render } from "@nativium/svelte/headless";
+import type { Headless } from "@nativium/core/headless";
+import { launch } from "@nativium/core/headless";
 import { afterEach, expect, it } from "vitest";
-import Combobox from "./fixtures/Combobox.svelte";
+import "@nativium/ui/combobox";
 
-type App = ReturnType<typeof render>;
-const apps: Array<App> = [];
+const apps: Array<Headless> = [];
+const COUNTRIES = ["Australia", "Austria", "Brazil"];
 
 afterEach(async () => {
   for (const app of apps.splice(0)) await app.destroy();
 });
 
-function byClass(target: App, name: string): HTMLElement {
-  return target.find((element) =>
-    (element.getAttribute("class") ?? "").split(" ").includes(name),
+function open(): Headless {
+  const app = launch((body) => {
+    body.innerHTML = `<form><input id="country" class="input"><nv-combobox for="country" name="country"></nv-combobox><p class="picked"></p></form>`;
+    const input = body.querySelector("input");
+    const combobox = body.querySelector("nv-combobox");
+    const render = (query: string): void => {
+      combobox?.replaceChildren(
+        ...COUNTRIES.filter((name) =>
+          name.toLowerCase().includes(query.toLowerCase()),
+        ).map((name) => {
+          const option = document.createElement("option");
+          option.className = "option";
+          option.textContent = name;
+          return option;
+        }),
+      );
+    };
+    render("");
+    input?.addEventListener("input", () => {
+      render(input.value);
+    });
+    combobox?.addEventListener("change", () => {
+      const picked = body.querySelector(".picked");
+      if (picked != null) picked.textContent = combobox.value;
+    });
+  });
+  apps.push(app);
+  return app;
+}
+
+it("filters as the user types and picks with a tap, keeping the input focused", () => {
+  const app = open();
+  const input = app.find((element) => element.matches(".input"));
+  const combobox = app.find(
+    (element) => element.localName === "nv-combobox",
+  ) as HTMLElementTagNameMap["nv-combobox"];
+  app.tap(input);
+  app.type(input, "au");
+  expect(combobox.open).toBe(true);
+  expect(input.getAttribute("aria-expanded")).toBe("true");
+  expect(
+    [...app.elements()]
+      .filter((element) => element.matches(".option"))
+      .map((element) => app.text(element)),
+  ).toEqual(["Australia", "Austria"]);
+  app.tap(app.find((element) => element.matches(".option")));
+  expect(combobox.value).toBe("Australia");
+  expect((input as HTMLInputElement).value).toBe("Australia");
+  expect(app.text(app.find((element) => element.matches(".picked")))).toBe(
+    "Australia",
   );
-}
-
-async function frames(target: App): Promise<void> {
-  for (let index = 0; index < 4; index++) {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    target.settle();
-  }
-}
-
-it("shrinks visualViewport by the keyboard and fires resize", () => {
-  const target = render(Combobox);
-  apps.push(target);
-  let resizes = 0;
-  visualViewport?.addEventListener("resize", () => resizes++);
-  const height = visualViewport?.height ?? 0;
-  target.keyboard(300);
-  expect(visualViewport?.height).toBe(height - 300);
-  expect(resizes).toBe(1);
-  target.keyboard(0);
-  expect(visualViewport?.height).toBe(height);
+  expect(combobox.open).toBe(false);
+  expect(app.focused()).toBe(input);
+  const form = app.find((element) => element.localName === "form");
+  expect(new FormData(form as HTMLFormElement).get("country")).toBe(
+    "Australia",
+  );
 });
 
-it("keeps combobox suggestions above the keyboard and focus in the input on tap", async () => {
-  const target = render(Combobox);
-  apps.push(target);
-  const input = byClass(target, "fruit-input");
-  target.tap(input);
-  target.keyboard(300);
-  target.type(input, "ap");
-  await frames(target);
-  const list = byClass(target, "fruit-list");
-  const visible = visualViewport?.height ?? 0;
-  const rect = target.rect(list);
-  expect(rect.height).toBeGreaterThan(0);
-  expect(rect.y + rect.height).toBeLessThanOrEqual(visible);
-  target.tap(byClass(target, "fruit-option"));
-  await frames(target);
-  expect(target.text(byClass(target, "state")).trim()).toBe("Apple");
-  expect(target.focused()).toBe(input);
+it("moves through options with the arrow keys and picks with Enter", () => {
+  const app = open();
+  const input = app.find((element) => element.matches(".input"));
+  const combobox = app.find(
+    (element) => element.localName === "nv-combobox",
+  ) as HTMLElementTagNameMap["nv-combobox"];
+  app.tap(input);
+  app.press(input, "ArrowDown");
+  app.press(input, "ArrowDown");
+  expect(
+    app.find((element) => Object.hasOwn(element.dataset, "active")).textContent,
+  ).toBe("Austria");
+  app.press(input, "Enter");
+  expect(combobox.value).toBe("Austria");
+  expect(combobox.open).toBe(false);
 });

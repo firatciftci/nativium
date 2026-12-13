@@ -149,3 +149,16 @@ nv-select optgroup::before {
   font-size: 0.75rem;
   color: var(--muted-foreground);
 }
+
+nv-combobox option {
+  display: flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding-inline: 0.5rem;
+  border-radius: 0.125rem;
+  font-size: 0.875rem;
+
+  &[data-active] {
+    background: var(--accent);
+  }
+}

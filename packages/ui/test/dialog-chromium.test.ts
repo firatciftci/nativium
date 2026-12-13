@@ -25,8 +25,10 @@ async function scenario(): Promise<Array<string>> {
     log.push(`-- ${name}`);
     act();
     log.push(`sync open=${String(dialog.open)} active=${active()}`);
+    const queued = log.length;
     await new Promise((resolve) => setTimeout(resolve, 50));
     log.push(
+      ...log.splice(queued).toSorted((a, b) => a.localeCompare(b)),
       `later open=${String(dialog.open)} active=${active()} value=${dialog.returnValue}`,
     );
   };

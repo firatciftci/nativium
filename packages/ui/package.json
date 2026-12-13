@@ -12,11 +12,7 @@
     "node": ">=26"
   },
   "exports": {
-    ".": {
-      "nativium": "./src/native/index.ts",
-      "svelte": "./src/web/index.ts",
-      "default": "./src/web/index.ts"
-    },
+    ".": "./src/index.ts",
     "./dialog": "./src/dialog.ts",
     "./sheet": "./src/sheet.ts",
     "./popover": "./src/popover.ts",
@@ -24,6 +20,7 @@
     "./link-preview": "./src/link-preview.ts",
     "./menu": "./src/menu.ts",
     "./select": "./src/select.ts",
+    "./combobox": "./src/combobox.ts",
     "./alert-dialog": "./src/alert-dialog.ts",
     "./elements.css": "./src/elements.css",
     "./svelte": {
@@ -32,37 +29,20 @@
     "./preact": {
       "types": "./src/preact.d.ts"
     },
-    "./internal/bits": {
-      "nativium": "./src/native/bits.ts",
-      "svelte": "./src/web/bits.ts",
-      "default": "./src/web/bits.ts"
-    },
-    "./internal/vaul": {
-      "nativium": "./src/native/vaul.ts",
-      "svelte": "./src/web/vaul.ts",
-      "default": "./src/web/vaul.ts"
-    },
     "./package.json": "./package.json"
   },
   "peerDependencies": {
+    "preact": "^11.3.0",
     "svelte": "^5.60.0"
   },
   "dependencies": {
-    "@nativium/core": "workspace:*",
-    "@nativium/svelte": "workspace:*",
-    "bits-ui": "2.24.0",
-    "svelte-toolbelt": "0.7.1",
-    "vaul-svelte": "1.0.0-next.7"
+    "@nativium/core": "workspace:*"
   },
   "imports": {
     "#present": {
       "nativium": "./src/present/native.ts",
       "default": "./src/present/web.ts"
-    },
-    "#shared": "./src/native/shared.ts",
-    "#presentation": "./src/native/presentation.svelte.ts",
-    "#menu-state": "./src/native/menu/state.svelte.ts",
-    "#*": "./src/native/*"
+    }
   },
   "files": [
     "src"
@@ -72,11 +52,14 @@
     "linkDirectory": false
   },
   "devDependencies": {
-    "@nativium/vite": "workspace:*",
-    "preact": "^11.3.0"
+    "preact": "^11.3.0",
+    "svelte": "^5.60.2"
   },
   "peerDependenciesMeta": {
     "preact": {
+      "optional": true
+    },
+    "svelte": {
       "optional": true
     }
   }

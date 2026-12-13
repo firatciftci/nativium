@@ -27,6 +27,6 @@ The semantics carry over too: A `<button>` is a button to VoiceOver and TalkBack
 
 Some controls exist only on the platform: a map, a camera preview, or a vendor's SDK. [Native views](native-views) put one in the page as an element that CSS can size. [Native modules](native-modules) let your code call Swift and Kotlin.
 
-In a Svelte app, [Bits UI on native](bits-ui) swaps out dialogs, sheets, menus, and popovers for the platform's own.
+[Native components](native-components) gives you the platform's own dialogs, sheets, menus, and popovers in any framework.
 
 [HTML elements](html-elements) lists every element, input type, and attribute that Nativium supports.
