@@ -64,15 +64,11 @@ ol {
   list-style-type: decimal;
 }
 
-ul ul,
-ol ul {
+:is(dir, menu, ol, ul) :is(dir, menu, ul) {
   list-style-type: circle;
 }
 
-ol ol ul,
-ol ul ul,
-ul ol ul,
-ul ul ul {
+:is(dir, menu, ol, ul) :is(dir, menu, ol, ul) :is(dir, menu, ul) {
   list-style-type: square;
 }
 
@@ -236,6 +232,10 @@ dd {
   margin-inline-start: 40px;
 }
 
+:is(dir, dl, menu, ol, ul) :is(dir, dl, menu, ol, ul) {
+  margin-block: 0;
+}
+
 pre,
 xmp,
 plaintext,
@@ -351,7 +351,7 @@ bdo {
 }
 
 a[href] {
-  color: #0000ee;
+  color: LinkText;
   text-decoration: underline;
   cursor: pointer;
 }

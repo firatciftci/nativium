@@ -44,6 +44,11 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .flex b { height: 20px; margin: 0; }
 .cols table { width: 80px; border-collapse: separate; border-spacing: 2.66667px; background: rgb(220 220 220); }
 .cols td { height: 25px; padding: 0; background: rgb(200 60 60); }
+.g > :nth-child(n+5) { order: 1; }
+.g > .list { order: 0; margin: 0; list-style: disc outside; font: 16px/20px sans-serif; }
+.list li { background: rgb(40 40 40); margin-bottom: 2px; }
+.list li::marker { color: transparent; }
+.list .dark { color-scheme: dark; background: Canvas; border-top: 4px solid ButtonBorder; }
 </style>
 <div class="g">
 <div class="probe"><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b><b></b></div>
@@ -54,6 +59,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe lines"><span>wide words wrap over several lines here</span></div>
 <div class="probe cols"><div class="frag flex">${"<b></b>".repeat(7)}</div></div>
 <div class="probe cols"><table>${"<tr><td></td><td></td></tr>".repeat(5)}</table></div>
+<ul class="probe list"><li></li><li><div></div></li><li class="dark"></li><li><span></span></li><li><div style="height: 6px"></div></li></ul>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
