@@ -165,3 +165,24 @@ export default defineConfig({
   ) as { devDependencies: Record<string, string> };
   expect(manifest.devDependencies["@nativium/react-router"]).toBeDefined();
 });
+
+it("writes a TanStack Start app with its routes in src/routes", () => {
+  const app = scaffold("start", {
+    template: "tanstack-start",
+    tailwind: true,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toContain(
+    "    tanstackStart(),\n    react(),\n    nativium({",
+  );
+  for (const file of [
+    "src/router.tsx",
+    "src/routeTree.gen.ts",
+    "src/routes/index.tsx",
+    "src/app.css",
+  ])
+    expect(readFileSync(path.join(app, file), "utf8")).not.toBe("");
+  expect(
+    readFileSync(path.join(app, "src/routes/__root.tsx"), "utf8"),
+  ).toContain('} from "@tanstack/react-router";\nimport "../app.css";\n');
+});

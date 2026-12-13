@@ -458,8 +458,16 @@ function nativeModules(): Plugin {
       if (id.endsWith("/vite/dist/client/client.mjs")) {
         const defines = Object.entries(this.environment.config.define ?? {})
           .filter(([key]) => !key.startsWith("import.meta.env."))
-          .map(([key, value]) => `${JSON.stringify(key)}: ${String(value)}`);
-        return `Object.assign(globalThis, { ${defines.join(", ")} });\nexport * from ${JSON.stringify(VITE_CLIENT)};`;
+          .map(([key, value]) => `[${JSON.stringify(key)}, ${String(value)}]`);
+        return [
+          `for (const [key, value] of [${defines.join(", ")}]) {`,
+          '  const segments = key.split(".");',
+          "  let target = globalThis;",
+          "  for (const segment of segments.slice(0, -1)) target = target[segment] || (target[segment] = {});",
+          "  target[segments[segments.length - 1]] = value;",
+          "}",
+          `export * from ${JSON.stringify(VITE_CLIENT)};`,
+        ].join("\n");
       }
       if (!id.startsWith("\0nativium-css:")) return null;
       const file = id.slice("\0nativium-css:".length, -".js".length);

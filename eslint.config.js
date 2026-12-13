@@ -20,6 +20,7 @@ export default antfu(
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",
       "packages/create/template/react-router/**",
+      "packages/create/template/tanstack-start/**",
     ],
     stylistic: false,
     markdown: false,

@@ -20,6 +20,10 @@ import { findServer } from "nativium/internal/servers";
 
 const CLI = fileURLToPath(new URL("../../src/cli.ts", import.meta.url));
 const BUNDLE = fileURLToPath(new URL("bundle.ts", import.meta.url));
+const VITE = path.join(
+  path.dirname(fileURLToPath(import.meta.resolve("vite/package.json"))),
+  "bin/vite.js",
+);
 
 const FIND = `((selector) => {
   const search = (root) => {
@@ -111,6 +115,40 @@ export function devServer(
     { timeout: 120_000, interval: 100 },
   );
   return { child, output, started };
+}
+
+export function webServer(
+  root: string,
+  args: Array<string>,
+): { child: ChildProcess; output: Array<string>; started: Promise<string> } {
+  const output: Array<string> = [];
+  const child = spawn(process.execPath, [VITE, ...args], {
+    cwd: root,
+    env: ENV,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Buffer) => {
+      output.push(chunk.toString());
+    });
+  const started = vi.waitFor(
+    () => {
+      expect(child.exitCode, output.join("")).toBeNull();
+      const url = /Local:\s+(http:\/\/\S+)/.exec(output.join(""))?.[1];
+      expect(url).toBeDefined();
+      return url ?? "";
+    },
+    { timeout: 120_000, interval: 100 },
+  );
+  return { child, output, started };
+}
+
+export async function buildWeb(root: string): Promise<void> {
+  await promisify(execFile)(process.execPath, [VITE, "build"], {
+    cwd: root,
+    env: ENV,
+    maxBuffer: 64 * 1024 * 1024,
+  });
 }
 
 export async function bundleApp(root: string, out: string): Promise<string> {

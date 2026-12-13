@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: TanStack Start on native
+
+- `@nativium/tanstack-start` pairs with `tanstackStart()` through its `tanstack-start-core:config` plugin. Start's plugins pick their work by environment name: the server function compiler, the code splitter, and the route tree plugin each run only in the environment named `client`. In the native environment, the integration hands each of those plugins an environment that reports the name `client`, so that the native build gets the client's transforms, which turn server functions into fetch calls and remove server-only route options. It also copies the client environment's `optimizeDeps.exclude`, which keeps Start's packages out of the dependency optimizer, because they import Start's virtual entry modules.
+- The native entry renders Start's own `StartClient` with `createRoot(document)`. Start's `hydrate` needs the dehydrated router that SSR writes to `window.$_TSR`, so the entry sets an empty one first. With no dehydrated matches, `hydrate` loads every match on the client, as it does for a match that SSR skipped.
+- The post-build, dev server, preview server, base rewrite, and client manifest plugins stay on the web.
+- In a release build, server function IDs are SHA-256 hashes of the file and the export, so that the native app and the web build agree on them. The release test therefore runs `vite build` and `vite preview` as the origin instead of `nativium dev`, whose IDs encode the file path.
+- The native dev client set each `define` as one global named after the whole key, such as `globalThis["process.env.TSS_SERVER_FN_BASE"]`. It now nests dotted keys the way Vite's `/@vite/env` does in a browser.
+- `frameworks/tanstack-start` runs in development and in a release build on the headless host in `pnpm fast`.
+
 ### 2026-12-13: React Router on native
 
 - `@nativium/react-router` pairs with `reactRouter()` through its `react-router:virtual-modules` plugin, which React Router's child compiler keeps. Because the child compiler loads the Vite config again without React Router's main plugin, pairing with that plugin's name would fail there.

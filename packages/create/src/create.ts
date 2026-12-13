@@ -14,6 +14,7 @@ export const TEMPLATES = [
   "sveltekit",
   "preact",
   "react-router",
+  "tanstack-start",
 ] as const;
 
 export const OPTIONS = {
@@ -125,6 +126,26 @@ const FRAMEWORKS: Record<Template, Framework> = {
     imports: { "@react-router/dev/vite": "{ reactRouter }" },
     plugins: ["reactRouter()"],
   },
+  "tanstack-start": {
+    runtime: [
+      "@tanstack/react-router",
+      "@tanstack/react-start",
+      "react",
+      "react-dom",
+    ],
+    tools: [
+      "@nativium/tanstack-start",
+      "@types/react",
+      "@types/react-dom",
+      "@vitejs/plugin-react",
+    ],
+    check: "tsc",
+    imports: {
+      "@tanstack/react-start/plugin/vite": "{ tanstackStart }",
+      "@vitejs/plugin-react": "react",
+    },
+    plugins: ["tanstackStart()", "react()"],
+  },
 };
 
 function packageJson(
@@ -178,26 +199,22 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
   };
   const title = `name: ${JSON.stringify(name)}`;
   const id = `id: ${JSON.stringify(`com.example.${slug(name) || "app"}`)}`;
-  const app: Record<Template, string> = {
-    svelte: `{ app: { ${title}, ${id} } }`,
-    sveltekit: `{
+  const withOrigin = `{
       app: {
         ${title},
         ${id},
         origin: "https://example.com",
       },
-    }`,
+    }`;
+  const app: Record<Template, string> = {
+    svelte: `{ app: { ${title}, ${id} } }`,
+    sveltekit: withOrigin,
     preact: `{
       entry: "/src/main.tsx",
       app: { ${title}, ${id} },
     }`,
-    "react-router": `{
-      app: {
-        ${title},
-        ${id},
-        origin: "https://example.com",
-      },
-    }`,
+    "react-router": withOrigin,
+    "tanstack-start": withOrigin,
   };
   const plugins = [
     ...(tailwind ? ["tailwindcss()"] : []),
@@ -243,14 +260,11 @@ function indexHtml(name: string, entry: string): string {
     .replace("%entry%", () => entry);
 }
 
-function rootTsx(hasTailwind: boolean): string {
-  const root = read("react-router/root.tsx");
-  return hasTailwind
-    ? root.replace(
-        'from "react-router";\n',
-        'from "react-router";\nimport "./app.css";\n',
-      )
-    : root;
+function withCss(file: string, css: string | null): string {
+  const source = read(file);
+  if (css == null) return source;
+  const end = source.indexOf("\n\n") + 1;
+  return `${source.slice(0, end)}import "${css}";\n${source.slice(end)}`;
 }
 
 function files(name: string, options: Options): Record<string, File> {
@@ -258,11 +272,15 @@ function files(name: string, options: Options): Record<string, File> {
   const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
   const shared = {
     ".gitignore":
-      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.nativium/\n",
+      "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nativium/\n",
     "package.json": packageJson(name, options),
     "pnpm-workspace.yaml": "allowBuilds:\n  core-js: false\n",
     "vite.config.ts": viteConfig(name, options),
-    ...(tailwind && { "src/app.css": { from: "app.css" } }),
+    ...(tailwind && {
+      [template === "react-router" ? "app/app.css" : "src/app.css"]: {
+        from: "app.css",
+      },
+    }),
   };
   if (template === "sveltekit")
     return {
@@ -290,10 +308,27 @@ function files(name: string, options: Options): Record<string, File> {
         include: [".react-router/types/**/*", "app", "*.ts"],
       }),
       "react-router.config.ts": { from: "react-router/react-router.config.ts" },
-      "app/root.tsx": rootTsx(tailwind),
+      "app/root.tsx": withCss(
+        "react-router/root.tsx",
+        tailwind ? "./app.css" : null,
+      ),
       "app/routes.ts": { from: "react-router/routes.ts" },
       "app/routes/home.tsx": { from: "react-router/home.tsx" },
-      ...(tailwind && { "app/app.css": { from: "app.css" } }),
+    };
+  if (template === "tanstack-start")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: { ...TSCONFIG.compilerOptions, jsx: "react-jsx" },
+      }),
+      "src/router.tsx": { from: "tanstack-start/router.tsx" },
+      "src/routeTree.gen.ts": { from: "tanstack-start/routeTree.gen.ts" },
+      "src/routes/__root.tsx": withCss(
+        "tanstack-start/root.tsx",
+        tailwind ? "../app.css" : null,
+      ),
+      "src/routes/index.tsx": { from: "tanstack-start/index.tsx" },
     };
   if (template === "preact")
     return {
