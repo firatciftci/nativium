@@ -6250,13 +6250,13 @@ impl Core {
             return false;
         };
         let start = self.tree.originating(id);
-        !std::iter::successors(Some(start), |&current| self.tree.composed_parent(current))
+        !std::iter::successors(Some(start), |&current| self.tree.flat_parent(current))
             .any(|current| current == modal)
     }
 
     pub fn holds_modal(&self, id: NodeId) -> bool {
         self.top_modal().is_some_and(|modal| {
-            std::iter::successors(Some(modal), |&current| self.tree.composed_parent(current))
+            std::iter::successors(Some(modal), |&current| self.tree.flat_parent(current))
                 .any(|current| current == id)
         })
     }
