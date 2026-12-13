@@ -471,10 +471,11 @@ pub struct Core {
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
+    trees: std::cell::RefCell<rustc_hash::FxHashMap<(usize, usize), Rc<stack::PaintTree>>>,
 }
 
 struct HitPlan {
-    tree: stack::PaintTree,
+    tree: Rc<stack::PaintTree>,
     placements: Vec<paint::Projective>,
     reach: Vec<Option<[f32; 4]>>,
 }
@@ -557,6 +558,7 @@ impl Core {
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
+            trees: std::cell::RefCell::default(),
         }
     }
 
@@ -2327,6 +2329,7 @@ impl Core {
         }
         self.tree.recycle();
         self.hits.get_mut().clear();
+        self.trees.get_mut().clear();
         self.dirty = false;
     }
 
@@ -5323,9 +5326,22 @@ impl Core {
             .find_map(|&root| self.hit_node(&plan, root, x, y, sink))
     }
 
+    pub(crate) fn shared_paint_tree(&self, range: std::ops::Range<usize>) -> Rc<stack::PaintTree> {
+        if self.dirty {
+            return Rc::new(self.paint_tree(range));
+        }
+        let key = (range.start, range.end);
+        if let Some(tree) = self.trees.borrow().get(&key) {
+            return Rc::clone(tree);
+        }
+        let tree = Rc::new(self.paint_tree(range));
+        self.trees.borrow_mut().insert(key, Rc::clone(&tree));
+        tree
+    }
+
     fn hit_plan(&self, root: NodeId) -> Option<HitPlan> {
         let range = self.range_of(root)?;
-        let tree = self.paint_tree(range.clone());
+        let tree = self.shared_paint_tree(range.clone());
         let mut placements = vec![paint::IDENTITY_PROJECTIVE; range.len()];
         for index in range.clone() {
             let node = &self.render[index];
