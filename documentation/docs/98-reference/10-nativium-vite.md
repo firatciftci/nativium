@@ -184,6 +184,8 @@ export type AppConfig = {
         info?: Record<string, PlistValue>;
         entitlements?: Record<string, PlistValue>;
       }>;
+      appGroup?: string;
+      pushService?: boolean;
     };
     android?: {
       sources?: string;
