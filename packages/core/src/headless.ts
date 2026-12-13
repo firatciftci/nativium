@@ -41,6 +41,7 @@ import {
   isElement,
   native,
   own,
+  printing,
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
@@ -417,20 +418,6 @@ function memoryStorage(map: Map<string, string>): HostStorage {
     },
   };
 }
-
-const CENTIMETER = 96 / 2.54;
-
-export const printing: {
-  paper: { width: number; height: number; margins: Array<number> };
-  inspect: ((pages: Array<number>, repeats: Array<number>) => void) | null;
-} = {
-  paper: {
-    width: 816,
-    height: 1056,
-    margins: [CENTIMETER, CENTIMETER, CENTIMETER, CENTIMETER],
-  },
-  inspect: null,
-};
 
 class Headless {
   private readonly stop: unknown;

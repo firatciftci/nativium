@@ -1,4 +1,4 @@
-import { printing } from "@nativium/core/headless";
+import { printing } from "@nativium/core/internal/headless";
 import { elementById, flush } from "@nativium/core/internal/renderer";
 import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
@@ -112,12 +112,16 @@ async function nativeWords(
     const pages = Array.from({ length: geometry.length / 7 }, (_, index) =>
       geometry.slice(index * 7, index * 7 + 7),
     );
-    const repeated = repeats.map((id) => elementById(id));
+    const repeated = new Set<unknown>(repeats.map((id) => elementById(id)));
     const walker = document.createTreeWalker(document.body, 4);
     for (let node = walker.nextNode(); node != null; node = walker.nextNode()) {
-      const isRepeated = repeated.some(
-        (element) => element?.contains(node) === true,
-      );
+      let isRepeated = false;
+      for (
+        let parent = node.parentNode;
+        parent != null;
+        parent = parent.parentNode
+      )
+        if (repeated.has(parent)) isRepeated = true;
       words.push(...textWords(node, pages, isRepeated));
     }
   };

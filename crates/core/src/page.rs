@@ -66,7 +66,7 @@ pub struct Context {
 
 impl Context {
     fn matches(&self, selector: &PageSelector) -> bool {
-        let right = (self.index % 2 == 0) != self.rtl;
+        let right = self.index.is_multiple_of(2) != self.rtl;
         selector.name.is_none()
             && (!selector.first || self.index == 0)
             && !selector.blank
@@ -176,13 +176,15 @@ fn expand(declaration: &Declaration) -> Vec<(&'static str, String)> {
     }
 }
 
+type Rank = (bool, u32, u32, usize);
+
 pub fn resolve<'a>(
     rules: impl Iterator<Item = (&'a PageRule, u32)>,
     context: &Context,
     paper: Paper,
     em: f32,
 ) -> PageBox {
-    let mut winners: Vec<(&'static str, String, (bool, u32, u32, usize))> = Vec::new();
+    let mut winners: Vec<(&'static str, String, Rank)> = Vec::new();
     for (sequence, (rule, origin)) in rules.enumerate() {
         let specificity = if rule.selectors.is_empty() {
             Some(0)

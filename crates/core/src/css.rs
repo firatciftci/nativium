@@ -71,7 +71,7 @@ pub struct PageSelector {
 impl PageSelector {
     pub fn specificity(&self) -> u32 {
         (u32::from(self.name.is_some()) << 16)
-            + (u32::from(self.first) + u32::from(self.blank) << 8)
+            + ((u32::from(self.first) + u32::from(self.blank)) << 8)
             + u32::from(self.left)
             + u32::from(self.right)
     }

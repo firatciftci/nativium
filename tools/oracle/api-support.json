@@ -7187,7 +7187,7 @@
     "member:Window.personalbar": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},
     "member:Window.portalHost": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","group":"window"},
     "member:Window.postMessage": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
-    "member:Window.print": {"chromium":true,"bcd":true,"core":false,"status":"PRINT","group":"window"},
+    "member:Window.print": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:Window.prompt": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},
     "member:Window.pushManager": {"chromium":false,"bcd":false,"core":false,"status":"unshipped","group":"window"},
     "member:Window.queryLocalFonts": {"chromium":true,"bcd":true,"core":false,"status":"gap","group":"window"},

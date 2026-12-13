@@ -990,9 +990,7 @@ export function installWindow(): void {
   );
   define("reportError", reportError);
   define("postMessage", postMessage);
-  define("print", () => {
-    printDocument(document);
-  });
+  define("print", print);
   define("open", (url: string) => {
     connected().openURL?.(new URL(url, location.href).href);
     return null;
@@ -1096,4 +1094,8 @@ export function installWindow(): void {
       }),
     );
   };
+}
+
+function print(): void {
+  printDocument(document);
 }

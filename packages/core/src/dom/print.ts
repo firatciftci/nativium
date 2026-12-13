@@ -60,7 +60,9 @@ export function printDocument(owner: SNDocument): void {
   fire(windows, "beforeprint");
   flush();
   nativeHost()?.print?.(
-    owner === document ? WHOLE_VIEWPORT : frameRootOf(owner),
+    owner === document
+      ? WHOLE_VIEWPORT
+      : (frameRootOf(owner) ?? WHOLE_VIEWPORT),
   );
   fire(windows, "afterprint");
 }
