@@ -263,6 +263,15 @@ export type Host = Backend & {
       | undefined,
   ) => boolean;
   setIsHTMLDDA?: (object: object) => void;
+  setGlobalIndexHandler?: (
+    global: object,
+    canApply: (
+      operation: "defineProperty" | "set" | "deleteProperty",
+      index: number,
+      shouldThrow: boolean,
+    ) => boolean,
+  ) => void;
+  setGlobalIndex?: (global: object, index: number, value?: unknown) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;

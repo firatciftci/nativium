@@ -1,0 +1,483 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 05:44:08 -0500
+Subject: [PATCH] Let the host handle a global object's array index properties
+
+The HTML standard's WindowProxy exposes a window's child frames as its array index properties, and script can't define, set, or delete them. IHermesGlobalIndices::setGlobalIndexHandler gives the array index properties of a realm's global object to a host function: when script defines, sets, or deletes one, the operation calls the handler with its name, the index, and whether it throws, and returns the handler's result. setGlobalIndex defines or deletes one of them without calling the handler. HermesInternal has both as test methods.
+---
+ API/hermes/hermes.cpp               |  32 +++++++++
+ API/hermes/hermes.h                 |  33 +++++++++
+ include/hermes/VM/Runtime.h         |  20 ++++++
+ lib/VM/JSLib/HermesInternal.cpp     |  34 ++++++++++
+ lib/VM/JSObject.cpp                 |  66 ++++++++++++++++++
+ lib/VM/Runtime.cpp                  |  45 +++++++++++++
+ test/hermes/global-index-handler.js | 101 ++++++++++++++++++++++++++++
+ 7 files changed, 331 insertions(+)
+ create mode 100644 test/hermes/global-index-handler.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 192a6c6f..f2cdbe1b 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -288,6 +288,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesPromiseJobs,
+                                 public IHermesCodeGeneration,
+                                 public IHermesHTMLDDA,
++                                public IHermesGlobalIndices,
+                                 public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+@@ -1386,6 +1387,13 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       const jsi::Value &after) override;
+   void setCodeGenerationCallback(const jsi::Value &callback) override;
+   void setIsHTMLDDA(const jsi::Object &object) override;
++  void setGlobalIndexHandler(
++      const jsi::Object &global,
++      const jsi::Function &handler) override;
++  void setGlobalIndex(
++      const jsi::Object &global,
++      uint32_t index,
++      const jsi::Value &value) override;
+   std::shared_ptr<void> getSharedArrayBufferBlock(
+       const jsi::Object &object) override;
+   jsi::Object createSharedArrayBuffer(
+@@ -1665,6 +1673,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesCodeGeneration *>(this);
+   } else if (interfaceUUID == IHermesHTMLDDA::uuid) {
+     return static_cast<IHermesHTMLDDA *>(this);
++  } else if (interfaceUUID == IHermesGlobalIndices::uuid) {
++    return static_cast<IHermesGlobalIndices *>(this);
+   } else if (interfaceUUID == IHermesSharedMemory::uuid) {
+     return static_cast<IHermesSharedMemory *>(this);
+   }
+@@ -1718,6 +1728,28 @@ void HermesRuntimeImpl::setIsHTMLDDA(const jsi::Object &object) {
+   vm::vmcast<vm::JSObject>(phv(object))->setIsHTMLDDA();
+ }
+ 
++void HermesRuntimeImpl::setGlobalIndexHandler(
++    const jsi::Object &global,
++    const jsi::Function &handler) {
++  vm::Realm *realm =
++      runtime_.realmOfGlobal(vm::vmcast<vm::JSObject>(phv(global)));
++  if (!realm)
++    throw jsi::JSINativeException("setGlobalIndexHandler needs a global object");
++  runtime_.setGlobalIndexHandler(
++      realm, vm::vmcast<vm::Callable>(phv(handler)));
++}
++
++void HermesRuntimeImpl::setGlobalIndex(
++    const jsi::Object &global,
++    uint32_t index,
++    const jsi::Value &value) {
++  vm::GCScope gcScope(runtime_);
++  checkStatus(runtime_.setGlobalIndex(
++      vm::Handle<vm::JSObject>::vmcast(&phv(global)),
++      index,
++      runtime_.makeHandle(hvFromValue(value))));
++}
++
+ std::shared_ptr<void> HermesRuntimeImpl::getSharedArrayBufferBlock(
+     const jsi::Object &object) {
+   vm::GCScope gcScope(runtime_);
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 397ad446..f8603438 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -272,6 +272,39 @@ class HERMES_EXPORT IHermesHTMLDDA : public jsi::ICast {
+   ~IHermesHTMLDDA() = default;
+ };
+ 
++/// Interface for a global object whose array index properties belong to the
++/// host, such as the HTML standard's WindowProxy, whose indices are the
++/// window's child frames.
++class HERMES_EXPORT IHermesGlobalIndices : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x7e2b94d1,
++      0x0c6a,
++      0x4f38,
++      0x8b5e,
++      0x2d9a61f4c073};
++
++  /// Give the array index properties of \p global, a realm's global object,
++  /// to \p handler. When script defines, sets, or deletes an array index
++  /// property of \p global, the operation calls \p handler with its name
++  /// ("defineProperty", "set", or "deleteProperty"), the index, and whether
++  /// it throws on failure, and returns the handler's result as a boolean.
++  virtual void setGlobalIndexHandler(
++      const jsi::Object &global,
++      const jsi::Function &handler) = 0;
++
++  /// Make \p value the read-only, enumerable, configurable property \p index
++  /// of \p global, or delete that property when \p value is undefined,
++  /// without calling the handler.
++  virtual void setGlobalIndex(
++      const jsi::Object &global,
++      uint32_t index,
++      const jsi::Value &value) = 0;
++
++ protected:
++  ~IHermesGlobalIndices() = default;
++};
++
+ /// Interface for sharing the memory of a SharedArrayBuffer between runtimes,
+ /// such as a page and its workers, and for the host's part in Atomics.
+ class HERMES_EXPORT IHermesSharedMemory : public jsi::ICast {
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index 3fed35f0..c3db0155 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -744,6 +744,24 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// \return the realm whose global object is \p global, or nullptr.
+   Realm *realmOfGlobal(JSObject *global);
+ 
++  /// Whether a realm's global object has a handler for its array index
++  /// properties (setGlobalIndexHandler).
++  bool hasGlobalIndexHandlers_{false};
++
++  /// Give the array index properties of the global object of \p realm to
++  /// \p handler (IHermesGlobalIndices).
++  void setGlobalIndexHandler(Realm *realm, Callable *handler);
++
++  /// Make \p value the read-only, enumerable, configurable property \p index
++  /// of \p global, or delete that property when \p value is undefined,
++  /// without calling the handler of its array index properties.
++  ExecutionStatus
++  setGlobalIndex(Handle<JSObject> global, uint32_t index, Handle<> value);
++
++  /// \return the handler of the array index properties of \p object if it
++  /// is a realm's global object that has one, or null.
++  Callable *getGlobalIndexHandler(JSObject *object);
++
+   /// \return the global object of \p realm.
+   HermesValue getRealmGlobal(Realm *realm);
+ 
+@@ -1442,6 +1460,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// once.
+   const bool hasSettableGlobalPrototype_;
+ 
++
+   /// Set to true if we should enable ECMA-402 Intl APIs.
+   const bool hasIntl_;
+ 
+@@ -1464,6 +1483,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+ #include "hermes/VM/RuntimeHermesValueFields.def"
+     RealmSlotGlobal,
+     RealmSlotGlobalLexicalRecord,
++    RealmSlotGlobalIndexHandler,
+     RealmSlotBuiltins,
+     RealmSlotCount = RealmSlotBuiltins + BuiltinMethod::_count,
+   };
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 8ea7f33c..98562564 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -50,6 +50,36 @@ CallResult<HermesValue> hermesInternalDetachArrayBuffer(
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++/// HermesInternal.setGlobalIndexHandler(handler) gives the array index
++/// properties of the current realm's global object to \p handler, as
++/// IHermesGlobalIndices does.
++CallResult<HermesValue> hermesInternalSetGlobalIndexHandler(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto handler = args.dyncastArg<Callable>(0);
++  if (!handler)
++    return runtime.raiseTypeError("setGlobalIndexHandler needs a function");
++  runtime.setGlobalIndexHandler(
++      runtime.realmOfGlobal(runtime.getGlobal().get()), handler.get());
++  return HermesValue::encodeUndefinedValue();
++}
++
++/// HermesInternal.setGlobalIndex(index, value) sets or deletes an array index
++/// property of the current realm's global object without calling its handler.
++CallResult<HermesValue> hermesInternalSetGlobalIndex(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto index = toArrayIndexFastPath(args.getArg(0));
++  if (!index)
++    return runtime.raiseTypeError("setGlobalIndex needs an array index");
++  if (LLVM_UNLIKELY(
++          runtime.setGlobalIndex(
++              runtime.getGlobal(), *index, args.getArgHandle(1)) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
++}
++
+ CallResult<HermesValue> hermesInternalGetEpilogues(void *, Runtime &runtime) {
+   // Create outer array with one element per module.
+   auto eps = runtime.getEpilogues();
+@@ -935,6 +965,10 @@ HermesValue createHermesInternalObject(
+         hermesInternalSetCodeGenerationCallback,
+         1);
+     defineInternMethodAndSymbol("getCallStack", hermesInternalGetCallStack, 0);
++    defineInternMethodAndSymbol(
++        "setGlobalIndexHandler", hermesInternalSetGlobalIndexHandler, 1);
++    defineInternMethodAndSymbol(
++        "setGlobalIndex", hermesInternalSetGlobalIndex, 2);
+   }
+ 
+   JSObject::preventExtensions(*lv.intern);
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index 344fcbc1..13ccd445 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -859,6 +859,37 @@ CallResult<Handle<JSArray>> JSObject::getOwnPropertyKeys(
+     }                                                           \
+   } while (0)
+ 
++/// If \p selfHandle is a realm's global object whose array index properties
++/// belong to the host (Runtime::setGlobalIndexHandler) and \p nameValHandle,
++/// a property key, is an array index, call the host's handler with
++/// \p operation, the index, and whether the operation throws.
++/// \return the handler's result, or None if there is no handler to call.
++static CallResult<OptValue<bool>> callGlobalIndexHandler(
++    Handle<JSObject> selfHandle,
++    Runtime &runtime,
++    Handle<> nameValHandle,
++    Predefined::Str operation,
++    PropOpFlags opFlags) {
++  Callable *handler = runtime.getGlobalIndexHandler(selfHandle.get());
++  if (!handler)
++    return OptValue<bool>{};
++  OptValue<uint32_t> index = toArrayIndexFastPath(*nameValHandle);
++  if (!index && nameValHandle->isString())
++    index = toArrayIndex(nameValHandle->getString());
++  if (!index)
++    return OptValue<bool>{};
++  auto res = Callable::executeCall3(
++      runtime.makeHandle(handler),
++      runtime,
++      Runtime::getUndefinedValue(),
++      HermesValue::encodeStringValue(runtime.getPredefinedString(operation)),
++      HermesValue::encodeTrustedNumberValue(*index),
++      HermesValue::encodeBoolValue(opFlags.getThrowOnError()));
++  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return OptValue<bool>{toBoolean(res->get())};
++}
++
+ /// \return true if the flags of a new property make it suitable for indexed
+ ///   storage. All new indexed properties are enumerable, writable and
+ ///   configurable and have no accessors.
+@@ -1778,6 +1809,19 @@ CallResult<bool> JSObject::putComputedWithReceiver_RJS(
+   }
+   auto nameValPrimitiveHandle = *converted;
+ 
++  if (selfHandle.getHermesValue().getRaw() == receiver->getRaw()) {
++    auto handled = callGlobalIndexHandler(
++        selfHandle,
++        runtime,
++        nameValPrimitiveHandle,
++        Predefined::set,
++        opFlags);
++    if (LLVM_UNLIKELY(handled == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    if (handled->hasValue())
++      return **handled;
++  }
++
+   ComputedPropertyDescWithSymStorage desc{MutableHandle<SymbolID>{runtime}};
+ 
+   // Look for the property in this object or along the prototype chain.
+@@ -2103,6 +2147,17 @@ CallResult<bool> JSObject::deleteComputed(
+ 
+   auto nameValPrimitiveHandle = *converted;
+ 
++  auto handled = callGlobalIndexHandler(
++      selfHandle,
++      runtime,
++      nameValPrimitiveHandle,
++      Predefined::deleteProperty,
++      opFlags);
++  if (LLVM_UNLIKELY(handled == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (handled->hasValue())
++    return **handled;
++
+   // If the name is a valid integer array index, store it here.
+   OptValue<uint32_t> arrayIndex;
+ 
+@@ -2330,6 +2385,17 @@ CallResult<bool> JSObject::defineOwnComputedPrimitive(
+   }
+ #endif
+ 
++  auto handled = callGlobalIndexHandler(
++      selfHandle,
++      runtime,
++      nameValHandle,
++      Predefined::defineProperty,
++      opFlags);
++  if (LLVM_UNLIKELY(handled == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (handled->hasValue())
++    return **handled;
++
+   // If the name is a valid integer array index, store it here.
+   OptValue<uint32_t> arrayIndex;
+ 
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 6ba48f8e..81f3c262 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -1577,6 +1577,51 @@ Realm *Runtime::realmOfGlobal(JSObject *global) {
+   return nullptr;
+ }
+ 
++void Runtime::setGlobalIndexHandler(Realm *realm, Callable *handler) {
++  realmValues(*realm)->set(
++      RealmSlotGlobalIndexHandler,
++      HermesValue::encodeObjectValue(handler),
++      getHeap());
++  hasGlobalIndexHandlers_ = true;
++}
++
++Callable *Runtime::getGlobalIndexHandler(JSObject *object) {
++  if (LLVM_LIKELY(!hasGlobalIndexHandlers_))
++    return nullptr;
++  Realm *realm = realmOfGlobal(object);
++  if (!realm)
++    return nullptr;
++  HermesValue handler = realmValues(*realm)->at(RealmSlotGlobalIndexHandler);
++  return handler.isObject() ? vmcast<Callable>(handler) : nullptr;
++}
++
++ExecutionStatus Runtime::setGlobalIndex(
++    Handle<JSObject> global,
++    uint32_t index,
++    Handle<> value) {
++  auto idRes = valueToSymbolID(
++      *this, makeHandle(HermesValue::encodeTrustedNumberValue(index)));
++  if (LLVM_UNLIKELY(idRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (value->isUndefined())
++    return JSObject::deleteNamed(global, *this, **idRes).getStatus();
++  DefinePropertyFlags dpf{};
++  dpf.setValue = 1;
++  dpf.setWritable = 1;
++  dpf.setEnumerable = 1;
++  dpf.enumerable = 1;
++  dpf.setConfigurable = 1;
++  dpf.configurable = 1;
++  return JSObject::defineOwnProperty(
++             global,
++             *this,
++             **idRes,
++             dpf,
++             value,
++             PropOpFlags().plusThrowOnError())
++      .getStatus();
++}
++
+ HermesValue Runtime::getRealmGlobal(Realm *realm) {
+   return realm == currentRealm_ ? *toPHV(&global_)
+                                 : realmValues(*realm)->at(RealmSlotGlobal);
+diff --git a/test/hermes/global-index-handler.js b/test/hermes/global-index-handler.js
+new file mode 100644
+index 00000000..728db510
+--- /dev/null
++++ b/test/hermes/global-index-handler.js
+@@ -0,0 +1,101 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xhermes-internal-test-methods -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -Xhermes-internal-test-methods -O %s | %FileCheck --match-full-lines %s
++
++// A global object whose array index properties belong to the host, as the
++// HTML standard's WindowProxy owns a window's child frames. The handler
++// throws Chromium's messages, and the expected output is Chromium's for a
++// window with one child frame.
++
++var frames = [{}];
++HermesInternal.setGlobalIndexHandler(function (operation, index, throws) {
++  if (operation === 'deleteProperty') {
++    if (index >= frames.length) return true;
++    if (throws)
++      throw new TypeError(
++        'Failed to delete an indexed property [' + index +
++          "] from 'Window': Index property deleter is not supported.",
++      );
++    return false;
++  }
++  if (throws)
++    throw new TypeError(
++      'Failed to set an indexed property [' + index + "] on 'Window': " +
++        (operation === 'set' ? 'Indexed' : 'Index') +
++        ' property setter is not supported.',
++    );
++  return true;
++});
++HermesInternal.setGlobalIndex(0, frames[0]);
++
++function attempt(run) {
++  try {
++    return String(run());
++  } catch (error) {
++    return error.name + ': ' + error.message;
++  }
++}
++
++print(attempt(() => JSON.stringify(Object.getOwnPropertyDescriptor(globalThis, 0), (key, value) => key === 'value' ? value === frames[0] : value)));
++print(attempt(() => delete globalThis[0]));
++print(attempt(() => { 'use strict'; return delete globalThis[0]; }));
++print(attempt(() => Reflect.deleteProperty(globalThis, 0)));
++print(attempt(() => Reflect.deleteProperty(globalThis, 1)));
++print(attempt(() => delete globalThis[1]));
++print(attempt(() => Object.defineProperty(globalThis, 0, { value: 1 })));
++print(attempt(() => Object.defineProperty(globalThis, 1, { value: 1, configurable: true })));
++print(attempt(() => Object.defineProperty(globalThis, '4294967294', { value: 1, configurable: true }) && Object.getOwnPropertyDescriptor(globalThis, '4294967294').value));
++print(attempt(() => Object.defineProperty(globalThis, '4294967295', { value: 1, configurable: true }) && Object.getOwnPropertyDescriptor(globalThis, '4294967295').value));
++print(attempt(() => Reflect.defineProperty(globalThis, 0, { value: 1 })));
++print(attempt(() => Reflect.defineProperty(globalThis, 2, { value: 1 })));
++print(attempt(() => { globalThis[0] = 5; return globalThis[0] === frames[0]; }));
++print(attempt(() => { 'use strict'; globalThis[0] = 5; return 'no throw'; }));
++print(attempt(() => { globalThis[3] = 5; return globalThis[3]; }));
++print(attempt(() => { 'use strict'; globalThis[3] = 5; return 'no throw'; }));
++print(attempt(() => Reflect.set(globalThis, 3, 5)));
++print(attempt(() => Object.keys(globalThis)[0]));
++print(attempt(() => Object.getOwnPropertyNames(globalThis).indexOf('0')));
++print(attempt(() => 0 in globalThis));
++print(attempt(() => 1 in globalThis));
++print(attempt(() => Object.hasOwn(globalThis, 1)));
++print(attempt(() => Object.assign(globalThis, { 7: 1 }) && globalThis[7]));
++frames.pop();
++HermesInternal.setGlobalIndex(0, undefined);
++print(attempt(() => JSON.stringify(Object.getOwnPropertyDescriptor(globalThis, 0))));
++print(attempt(() => delete globalThis[0]));
++print(attempt(() => Object.defineProperty(globalThis, 0, { value: 1, configurable: true })));
++print(attempt(() => { var o = Object.create(globalThis); o[0] = 1; return Object.hasOwn(o, 0); }));
++
++// CHECK: {"value":true,"writable":false,"enumerable":true,"configurable":true}
++// CHECK-NEXT: false
++// CHECK-NEXT: TypeError: Failed to delete an indexed property [0] from 'Window': Index property deleter is not supported.
++// CHECK-NEXT: false
++// CHECK-NEXT: true
++// CHECK-NEXT: true
++// CHECK-NEXT: TypeError: Failed to set an indexed property [0] on 'Window': Index property setter is not supported.
++// CHECK-NEXT: TypeError: Failed to set an indexed property [1] on 'Window': Index property setter is not supported.
++// CHECK-NEXT: TypeError: Failed to set an indexed property [4294967294] on 'Window': Index property setter is not supported.
++// CHECK-NEXT: 1
++// CHECK-NEXT: true
++// CHECK-NEXT: true
++// CHECK-NEXT: true
++// CHECK-NEXT: TypeError: Failed to set an indexed property [0] on 'Window': Indexed property setter is not supported.
++// CHECK-NEXT: undefined
++// CHECK-NEXT: TypeError: Failed to set an indexed property [3] on 'Window': Indexed property setter is not supported.
++// CHECK-NEXT: true
++// CHECK-NEXT: 0
++// CHECK-NEXT: 0
++// CHECK-NEXT: true
++// CHECK-NEXT: false
++// CHECK-NEXT: false
++// CHECK-NEXT: TypeError: Failed to set an indexed property [7] on 'Window': Indexed property setter is not supported.
++// CHECK-NEXT: undefined
++// CHECK-NEXT: true
++// CHECK-NEXT: TypeError: Failed to set an indexed property [0] on 'Window': Index property setter is not supported.
++// CHECK-NEXT: true
