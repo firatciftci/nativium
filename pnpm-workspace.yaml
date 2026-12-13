@@ -14,6 +14,7 @@ engineStrict: true
 packages:
   - packages/*
   - apps/*
+  - frameworks/*
   - tools/*
   - hosts/*
   - crates/node/npm/*
@@ -30,6 +31,9 @@ patchedDependencies:
   "@formatjs/intl-numberformat@10.2.1": patches/@formatjs__intl-numberformat@10.2.1.patch
   "@formatjs/intl-pluralrules@7.2.1": patches/@formatjs__intl-pluralrules@7.2.1.patch
 allowBuilds:
+  "@parcel/watcher": false
   core-js: false
   esbuild: true
+  lmdb: false
+  msgpackr-extract: false
   simple-git-hooks: true

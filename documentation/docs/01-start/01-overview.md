@@ -35,5 +35,5 @@ On the web, you don't need any of this: Vite builds an ordinary web app.
 
 - Chromium is the spec. If the app looks or behaves differently from Chrome on a phone, that's a bug. Only text editing, form controls, and the keyboard follow each platform's own browser (Safari on iOS and Chrome on Android).
 - When you use CSS that the core doesn't support yet, the build [warns you](compiler-warnings) and names the file and the line.
-- Nothing is tied to a framework. A framework that renders to the DOM runs as it is, and [Svelte, SvelteKit, and Preact](other-frameworks) have templates.
+- Nothing is tied to a framework: any framework that renders to the DOM runs as it is. [Svelte, SvelteKit, React Router, TanStack Start, and Preact](other-frameworks) have templates.
 - When HTML isn't enough, you can call [Swift and Kotlin](native-modules) from your code, or put a [native view](native-views) in the page.

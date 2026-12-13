@@ -1,8 +1,8 @@
 import { nativium } from "@nativium/vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
-import { svelte } from "#vite";
 
 it.each([
   [

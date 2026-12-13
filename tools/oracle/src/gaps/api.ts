@@ -72,7 +72,7 @@ const APP = {
     'import { mount } from "svelte";\nimport App from "./App.svelte";\n\nmount(App, { target: document.body });\n',
   "App.svelte": "<p>gaps</p>\n",
   "vite.config.ts":
-    'import { svelte } from "@nativium/svelte/vite";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
+    'import { svelte } from "@sveltejs/vite-plugin-svelte";\nimport { nativium } from "@nativium/vite";\n\nexport default { plugins: [svelte(), nativium({ entry: "/main.ts" })] };\n',
 };
 const cache: { definitions?: Array<Definition> } = {};
 

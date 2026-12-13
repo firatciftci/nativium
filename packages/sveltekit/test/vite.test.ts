@@ -1,26 +1,41 @@
 import type { Plugin, UserConfig } from "vite";
 import { nativium } from "@nativium/vite";
+import { sveltekit } from "@sveltejs/kit/vite";
 import { fileURLToPath } from "node:url";
 import { createBuilder, createServer } from "vite";
 import { expect, it } from "vitest";
 import { templateOf } from "#template";
-import { sveltekit } from "#vite";
+
+async function paired(): Promise<Array<Plugin>> {
+  const kit = (await sveltekit()) as Array<Plugin>;
+  const plugins = [...kit, ...(await nativium())];
+  const hook = plugins.find(
+    (plugin) => plugin.name === "nativium:integrations",
+  )?.config;
+  if (hook == null || typeof hook === "function")
+    throw new TypeError("no pairing hook");
+  await Reflect.apply(hook.handler, {}, [
+    { plugins: [kit] },
+    { command: "build", mode: "production" },
+  ]);
+  return plugins;
+}
 
 it("keeps the Kit entry rewrites out of the web client environment", async () => {
   const cwd = process.cwd();
   process.chdir(fileURLToPath(new URL("../../../apps/kit", import.meta.url)));
   try {
-    const plugins = [...(await sveltekit()), ...nativium()];
+    const plugins = await paired();
     const entry = plugins.find(
       (plugin) => plugin.name === "nativium:kit-entry",
     );
-    const applies = (name: string): unknown =>
+    const applies = async (name: string): Promise<unknown> =>
       entry?.applyToEnvironment?.({
         name,
         config: { mode: "development" },
       } as Parameters<NonNullable<Plugin["applyToEnvironment"]>>[0]);
-    expect(applies("client")).toBe(false);
-    expect(applies("native")).toBe(true);
+    expect(await applies("client")).toBe(false);
+    expect(await applies("native")).toBe(true);
   } finally {
     process.chdir(cwd);
   }
@@ -31,7 +46,7 @@ it("stubs Node built-ins in a Kit app's native build, as the web client build do
   const root = fileURLToPath(new URL("../../../apps/kit", import.meta.url));
   process.chdir(root);
   try {
-    const plugins = [...(await sveltekit()), ...nativium()];
+    const plugins = await paired();
     const native = plugins.find((plugin) => plugin.name === "nativium:native");
     const kit = plugins.find((plugin) => plugin.name === "nativium:kit");
     const apply = async (plugin: Plugin | undefined, config: UserConfig) => {
@@ -120,7 +135,7 @@ it("scans the routes for the native environment's dependencies, as SvelteKit doe
       configFile: false,
       logLevel: "silent",
       server: { port: 0, ws: false },
-      plugins: [...(await sveltekit()), ...nativium()],
+      plugins: [...(await sveltekit()), ...(await nativium())],
     });
     const { entries } = server.environments.native?.config.optimizeDeps ?? {};
     await server.close();

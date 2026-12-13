@@ -91,6 +91,26 @@ pub enum PseudoClass {
     Never(&'static str),
 }
 
+impl PseudoClass {
+    pub fn state(&self) -> u32 {
+        match self {
+            Self::Hover => State::HOVER,
+            Self::Active => State::ACTIVE,
+            Self::Focus => State::FOCUS,
+            Self::FocusVisible => State::FOCUS_VISIBLE,
+            Self::Valid | Self::UserValid => State::VALID,
+            Self::Invalid | Self::UserInvalid => State::INVALID,
+            Self::InRange => State::IN_RANGE,
+            Self::OutOfRange => State::OUT_OF_RANGE,
+            Self::Modal => State::MODAL,
+            Self::Fullscreen => State::FULLSCREEN,
+            Self::PopoverOpen => State::POPOVER_OPEN,
+            Self::Granted => State::GRANTED,
+            _ => 0,
+        }
+    }
+}
+
 const HOST_CONTEXT: &str = ":host-context(";
 
 pub fn rewrite_host_context(text: &str) -> std::borrow::Cow<'_, str> {
