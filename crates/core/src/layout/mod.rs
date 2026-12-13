@@ -1,3 +1,4 @@
+mod anchored;
 mod autospace;
 mod breaks;
 mod columns;
@@ -123,6 +124,7 @@ pub struct RenderNode {
     pub origin: [f32; 2],
     pub paint: Paint,
     pub hidden: bool,
+    pub veiled: bool,
 }
 
 impl RenderNode {
@@ -618,6 +620,7 @@ struct BoxNode {
     lend: f32,
     columns: Option<Box<columns::Columns>>,
     item: Option<Box<Style>>,
+    laid_in: usize,
     cross: bool,
     cell: [f32; 2],
     grown: Vec<[f32; 2]>,
@@ -665,6 +668,7 @@ impl BoxNode {
             lend: 0.0,
             columns: None,
             item: None,
+            laid_in: usize::MAX,
             cross: false,
             cell: [0.0; 2],
             grown: Vec::new(),
@@ -783,6 +787,11 @@ pub struct LayoutState {
     collapsed: HashSet<NodeId>,
     pub surfaces: HashSet<NodeId>,
     pub top_layer: Vec<NodeId>,
+    anchor_index: anchored::Index,
+    pub scrolled: HashMap<NodeId, (f32, f32)>,
+    anchored: HashMap<NodeId, anchored::Anchored>,
+    implicit_anchors: HashMap<NodeId, NodeId>,
+    last_try: HashMap<NodeId, Option<usize>>,
     viewports: HashMap<NodeId, (usize, SurfaceSpec)>,
     performed: Vec<usize>,
     hoisted: Vec<usize>,
@@ -983,6 +992,7 @@ impl LayoutState {
         let remembered = std::mem::take(&mut self.remembered);
         let letters = std::mem::take(&mut self.letters);
         let scroll = std::mem::take(&mut self.scroll);
+        let scrolled = std::mem::take(&mut self.scrolled);
         *self = Self {
             stats: self.stats,
             fonts,
@@ -990,6 +1000,7 @@ impl LayoutState {
             remembered,
             letters,
             scroll,
+            scrolled,
             restructured: true,
             ..Self::default()
         };
@@ -1124,7 +1135,9 @@ impl LayoutState {
     }
 
     pub fn forget(&mut self, nodes: impl IntoIterator<Item = NodeId>) {
+        let start = self.dead.len();
         self.dead.extend(nodes);
+        self.forget_anchoring(start);
     }
 
     pub fn restructure(&mut self) {
@@ -3826,6 +3839,7 @@ impl<'a> Layout<'a> {
             );
             self.include_root_hoisted(root);
             self.adopt(root);
+            self.prune_anchored();
             let restructured = std::mem::take(&mut self.state.restructured);
             let patched = match previous {
                 Some((render, index))
@@ -4544,6 +4558,7 @@ impl<'a> Layout<'a> {
             origin,
             paint: Paint::Box,
             hidden: self.state.boxes[b].hidden,
+            veiled: false,
         }
     }
 
@@ -4980,6 +4995,7 @@ fn fragment_node(
         origin: [0.0, 0.0],
         paint,
         hidden: hidden || fragment.hidden,
+        veiled: false,
     }
 }
 
@@ -5206,6 +5222,27 @@ impl LayoutContainingBlock for Layout<'_> {
 
     fn get_oof_item_style(&self, node: taffy::NodeId) -> Self::OofItemStyle<'_> {
         self.item_style(usize::from(node))
+    }
+
+    fn layout_oof_child(
+        &mut self,
+        containing_block: taffy::NodeId,
+        candidate: taffy::tree::OofCandidate,
+        area_size: Size<f32>,
+        area_offset: Point<f32>,
+        direction: taffy::Direction,
+        container_overflow: Point<taffy::style::Overflow>,
+        grid_owner: Option<taffy::NodeId>,
+    ) -> taffy::compute::OofBoxLayout {
+        self.layout_oof(
+            usize::from(containing_block),
+            candidate,
+            area_size,
+            area_offset,
+            direction,
+            container_overflow,
+            grid_owner,
+        )
     }
 
     fn clear_hoisted_children(&mut self, node: taffy::NodeId) {

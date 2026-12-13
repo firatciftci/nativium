@@ -8963,6 +8963,7 @@ export function setTopLayer(
     isModal: boolean;
     isPopover: boolean;
     isFullscreen: boolean;
+    anchor: SNElement | null;
   }>,
 ): void {
   const next = entries.map(({ element }) => element);
@@ -8980,7 +8981,15 @@ export function setTopLayer(
   dialogs.layer = next;
   bridge.emit(
     OP.setTopLayer,
-    bridge.string(next.map((element) => slots(element).nodeId).join(" ")),
+    bridge.string(
+      entries
+        .map(({ element, anchor }) =>
+          anchor == null
+            ? String(slots(element).nodeId)
+            : `${slots(element).nodeId}:${slots(anchor).nodeId}`,
+        )
+        .join(" "),
+    ),
   );
 }
 

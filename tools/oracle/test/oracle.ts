@@ -51,7 +51,7 @@ const RTL_SCROLL_FIXTURES = new Map([
   ["RtlRoot", "rtl"],
 ]);
 
-const POSITIONED_SCROLL_FIXTURES = new Set(["Fixed", "Sticky"]);
+const POSITIONED_SCROLL_FIXTURES = new Set(["AnchorScroll", "Fixed", "Sticky"]);
 const SIZE_SCROLL_FIXTURES = new Set(["ScrollSize"]);
 
 const FALLBACK_FONT_FIXTURES = new Set(["SelectionWords"]);
@@ -857,6 +857,7 @@ type Scrolled = {
   scrollers: Array<Array<number>>;
   rects: Array<Array<number>>;
   heights: Array<string>;
+  hits: Array<number>;
 };
 
 type Scrollable = {
@@ -919,6 +920,15 @@ async function chromiumScrolled(
         return [rect.x, rect.y, rect.width, rect.height];
       }),
       heights: all.map((element) => getComputedStyle(element).height),
+      hits: all.map((element) => {
+        if (element.dataset.hit == null) return -2;
+        const rect = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.x + rect.width / 2,
+          rect.y + rect.height / 2,
+        );
+        return hit == null ? -1 : all.indexOf(hit as HTMLElement);
+      }),
     };
   });
 }
@@ -959,6 +969,17 @@ async function headlessScrolled(
       return [x, y, width, height];
     }),
     heights: all.map((element) => app.style(element, "height") ?? ""),
+    hits: all.map((element) => {
+      if (!Object.hasOwn(element.dataset, "hit")) return -2;
+      const { x, y, width, height } = app.rect(element);
+      return headlessHit(
+        app,
+        all,
+        all.map((item) => nodeIdOf(item)),
+        x + width / 2,
+        y + height / 2,
+      );
+    }),
   };
   html.removeAttribute("dir");
   await app.destroy();
@@ -983,6 +1004,10 @@ function scrolledDifferences(want: Scrolled, got: Scrolled): Array<string> {
     if (want.heights[index] !== got.heights[index])
       out.push(
         `#${index} height: chromium ${want.heights[index]}; core ${got.heights[index]}`,
+      );
+    if (want.hits[index] !== got.hits[index])
+      out.push(
+        `#${index} hit at center: chromium #${want.hits[index]}; core #${got.hits[index]}`,
       );
   }
   return out;
