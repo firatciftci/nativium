@@ -120,6 +120,10 @@ import {
 import { installPermissions } from "#web/permissions";
 import { installRenderTiming, runScript } from "#web/rendering";
 import { installSensors, sensorsVisibility } from "#web/sensors";
+import {
+  installServiceWorkers,
+  serviceWorkerInterfaces,
+} from "#web/service-workers";
 import { installSharing } from "#web/share";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
@@ -916,6 +920,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
@@ -1068,6 +1073,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...installGamepad(windowTarget, watchWindowListeners),
   };

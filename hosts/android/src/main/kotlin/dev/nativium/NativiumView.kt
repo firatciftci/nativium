@@ -243,7 +243,8 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun workerScript(url: String): ByteArray? {
-    val bytecode = if (url.substringBefore('?').endsWith(".js")) appFiles.asset("${url.substringBefore('?').removeSuffix(".js")}.hbc") else null
+    val script = url.substringBefore('?')
+    val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) appFiles.asset("${script.substringBeforeLast('.')}.hbc") else null
     if (bytecode != null) return runCatching { context.assets.open(bytecode).use { it.readBytes() } }.getOrNull()
     val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
     val done = CountDownLatch(1)

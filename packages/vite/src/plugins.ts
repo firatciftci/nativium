@@ -50,6 +50,7 @@ import {
   unsupportedStylesheet,
 } from "./web-support.ts";
 import {
+  computedURLs,
   emitWorkers,
   originalMetaURL,
   serveWorkers,
@@ -899,6 +900,7 @@ export async function nativium({
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
+    computedURLs(workers),
     ...scoped(
       [
         intlPolyfills(intl, TARGET),

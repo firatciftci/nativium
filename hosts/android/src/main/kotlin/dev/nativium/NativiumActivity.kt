@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
@@ -22,7 +23,13 @@ public open class NativiumActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    NotificationResponses.take(this, intent)
     load(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    NotificationResponses.take(this, intent)
   }
 
   override fun onDestroy() {
