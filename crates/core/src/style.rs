@@ -794,43 +794,38 @@ impl Independent {
     const POINTER_EVENTS: u8 = 1;
     const VISIBILITY: u8 = 2;
 
-    pub fn between(
-        previous: &ComputedStyle,
-        style: &ComputedStyle,
-        initial: &ComputedStyle,
-    ) -> Option<Self> {
+    pub fn between(previous: &ComputedStyle, style: &ComputedStyle) -> Option<Self> {
         let visibility = (style.visible, style.collapse);
         let change = Self {
             pointer_events: (previous.pointer_events != style.pointer_events)
                 .then_some(style.pointer_events),
             visibility: ((previous.visible, previous.collapse) != visibility).then_some(visibility),
         };
-        if (change.pointer_events.is_none() && change.visibility.is_none())
-            || previous.display != style.display
-        {
-            return None;
-        }
-        if !Rc::ptr_eq(&previous.vars, &style.vars) && previous.vars != style.vars {
-            return None;
-        }
-        let mut before = ComputedStyle::inheriting(previous, initial);
-        before.pointer_events = style.pointer_events;
-        before.visible = style.visible;
-        before.collapse = style.collapse;
-        (before == ComputedStyle::inheriting(style, initial)).then_some(change)
+        (change.pointer_events.is_some() || change.visibility.is_some()).then_some(change)
+    }
+
+    pub fn applied(self, style: &ComputedStyle) -> ComputedStyle {
+        let mut style = style.clone();
+        self.set(&mut style, 0);
+        style
     }
 
     pub fn inherit(self, style: &mut ComputedStyle) -> bool {
+        let declared = style.declares_independent;
+        self.set(style, declared)
+    }
+
+    fn set(self, style: &mut ComputedStyle, declared: u8) -> bool {
         let mut changed = false;
         if let Some(value) = self.pointer_events
-            && style.declares_independent & Self::POINTER_EVENTS == 0
+            && declared & Self::POINTER_EVENTS == 0
             && style.pointer_events != value
         {
             style.pointer_events = value;
             changed = true;
         }
         if let Some((visible, collapse)) = self.visibility
-            && style.declares_independent & Self::VISIBILITY == 0
+            && declared & Self::VISIBILITY == 0
             && (style.visible, style.collapse) != (visible, collapse)
         {
             style.visible = visible;

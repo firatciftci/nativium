@@ -257,8 +257,10 @@ fn pointer_events_and_visibility_reach_descendants_without_a_cascade() {
         nodes: 0,
     };
     let sheet = page.string(
-        ".off { pointer-events: none; visibility: hidden } .keep { pointer-events: auto } \
-         .slow { transition: visibility 1s } .follow { pointer-events: inherit }",
+        ".off { pointer-events: none; visibility: hidden; --tint: red } \
+         .keep { pointer-events: auto } .slow { transition: visibility 1s } \
+         .follow { pointer-events: inherit } .fade { transition: opacity 1s } \
+         .reader { color: var(--tint, blue) }",
     );
     page.words.extend([op::ADD_SHEET, 1, sheet]);
     let parent = page.element(BODY, "div", "");
@@ -273,13 +275,15 @@ fn pointer_events_and_visibility_reach_descendants_without_a_cascade() {
     let kept = page.element(keep, "span", "");
     let slow = page.element(parent, "div", "slow");
     let follow = page.element(parent, "span", "follow");
+    let fade = page.element(parent, "span", "fade");
+    let reader = page.element(parent, "span", "reader");
     let mut core = Core::new(Box::new(Ahem));
     core.apply(&page.words, &page.strings).expect("ops apply");
     core.update();
     core.take_stats();
     let value = |core: &mut Core, id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
     set_class(&mut core, parent, "off");
-    assert_eq!(restyled(&mut core), 2);
+    assert_eq!(restyled(&mut core), 3);
     for &leaf in &leaves {
         assert_eq!(value(&mut core, leaf, "pointer-events"), "none");
         assert_eq!(value(&mut core, leaf, "visibility"), "hidden");
@@ -289,8 +293,11 @@ fn pointer_events_and_visibility_reach_descendants_without_a_cascade() {
     assert_eq!(value(&mut core, kept, "visibility"), "hidden");
     assert_eq!(value(&mut core, slow, "pointer-events"), "none");
     assert_eq!(value(&mut core, follow, "pointer-events"), "none");
+    assert_eq!(value(&mut core, fade, "visibility"), "hidden");
+    assert_eq!(value(&mut core, reader, "pointer-events"), "none");
+    assert_eq!(value(&mut core, reader, "color"), "rgb(255, 0, 0)");
     set_class(&mut core, parent, "");
-    assert_eq!(restyled(&mut core), 2);
+    assert_eq!(restyled(&mut core), 3);
     assert_eq!(value(&mut core, leaves[11], "pointer-events"), "auto");
     assert_eq!(value(&mut core, leaves[11], "visibility"), "visible");
     assert_eq!(value(&mut core, kept, "visibility"), "visible");

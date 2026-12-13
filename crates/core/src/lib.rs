@@ -2093,15 +2093,6 @@ impl Core {
                 || self.styles[id]
                     .as_ref()
                     .is_none_or(|style| reset && style.explicit_inherit);
-            let mut inherited_only = None;
-            let mut independent_children = None;
-            if let Some(change) = independent.filter(|_| !needs_compute) {
-                match self.inherit_independent(id, change) {
-                    Some(Some(style)) => inherited_only = Some(style),
-                    Some(None) => {}
-                    None => needs_compute = true,
-                }
-            }
             if let Some(inherited) = inherited.as_ref().filter(|_| !needs_compute) {
                 match self.inherit_vars(id, inherited) {
                     Some(change) => {
@@ -2110,6 +2101,15 @@ impl Core {
                             self.inherit_generated(id, &change, rem, &initial);
                         }
                     }
+                    None => needs_compute = true,
+                }
+            }
+            let mut inherited_only = None;
+            let mut independent_children = None;
+            if let Some(change) = independent.filter(|_| !needs_compute) {
+                match self.inherit_independent(id, change) {
+                    Some(Some(style)) => inherited_only = Some(style),
+                    Some(None) => {}
                     None => needs_compute = true,
                 }
             }
@@ -2300,13 +2300,11 @@ impl Core {
                                 reset_children = true;
                             } else if force_children {
                                 force_children = true;
-                            } else if let Some(change) =
-                                style::Independent::between(previous, &style, &initial)
-                            {
-                                independent_children = Some(change);
                             } else {
+                                let independent = style::Independent::between(previous, &style);
+                                let normalized = independent.map(|change| change.applied(previous));
                                 match style::VarsChange::between(
-                                    previous,
+                                    normalized.as_ref().unwrap_or(previous),
                                     &style,
                                     &initial,
                                     self.styler.registered(),
@@ -2323,6 +2321,7 @@ impl Core {
                                         changed_vars = Some(change);
                                     }
                                 }
+                                independent_children = independent.filter(|_| !force_children);
                             }
                         }
                         self.changes.styles.push(id);
@@ -2456,7 +2455,7 @@ impl Core {
         if matches!(&*element.tag, "input" | "textarea")
             || previous.explicit_inherit
             || self.animation.has_base(id)
-            || !previous.motion.is_still()
+            || previous.motion.may_animate_independent()
         {
             return None;
         }

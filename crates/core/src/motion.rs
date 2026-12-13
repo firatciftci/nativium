@@ -45,11 +45,15 @@ const EASINGS: [&str; 5] = ["ease", "linear", "ease-in", "ease-out", "ease-in-ou
 pub struct Motion(pub [Vec<String>; 22]);
 
 impl Motion {
-    pub fn is_still(&self) -> bool {
-        let none = |name: &str, idle: &str| {
-            index(name).is_none_or(|at| self.0[at].iter().all(|value| value == idle))
-        };
-        none("transition-duration", "0s") && none("animation-name", "none")
+    pub fn may_animate_independent(&self) -> bool {
+        let column = |name: &str| &self.0[index(name).expect("motion name")];
+        column("animation-name").iter().any(|name| name != "none")
+            || (column("transition-duration")
+                .iter()
+                .any(|value| value != "0s")
+                && column("transition-property")
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "all" | "visibility" | "pointer-events")))
     }
 }
 
