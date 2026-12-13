@@ -32,6 +32,15 @@
       </tbody>
     </table>
   </div>
+  <div class="probe cols" data-pixels>
+    <table class="collapsed">
+      <tbody>
+        {#each { length: 5 } as _, index (index)}<tr
+            ><td class={{ wide: index === 2 }}></td><td></td></tr
+          >{/each}
+      </tbody>
+    </table>
+  </div>
 </div>
 
 <style>
@@ -119,5 +128,19 @@
     height: 25px;
     padding: 0;
     background: rgb(200 60 60);
+  }
+
+  .cols .collapsed {
+    border-collapse: collapse;
+    border: 3px solid rgb(30 60 200);
+    margin-left: 0.4px;
+  }
+
+  .collapsed td {
+    border: 1px solid rgb(30 200 60);
+  }
+
+  .collapsed .wide {
+    border: 4px solid rgb(40 40 40);
   }
 </style>

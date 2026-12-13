@@ -8,14 +8,19 @@ import type { Jwk } from "./jwk.ts";
 import {
   call,
   copy,
+  DECAPSULATE_BITS,
+  DECAPSULATE_KEY,
   DECRYPT,
   DERIVE_BITS,
   DERIVE_KEY,
   digest,
+  ENCAPSULATE_BITS,
+  ENCAPSULATE_KEY,
   ENCRYPT,
   FAMILIES,
   modeOf,
   SIGN,
+  TAG_LENGTHS,
   UNWRAP_KEY,
   VERIFY,
   WRAP_KEY,
@@ -209,7 +214,9 @@ type Op =
   | "deriveBits"
   | "wrapKey"
   | "unwrapKey"
-  | "exportKey";
+  | "exportKey"
+  | "encapsulate"
+  | "decapsulate";
 
 type Table = Partial<Record<Op, string>>;
 
@@ -236,6 +243,22 @@ function rsaTable(operations: Table): Table {
 }
 
 const RSA_OAEP = "RsaOaepParams";
+
+const KEM: Table = {
+  generateKey: "None",
+  importKey: "None",
+  exportKey: "None",
+  encapsulate: "None",
+  decapsulate: "None",
+};
+
+const DSA: Table = {
+  sign: "ContextParams",
+  verify: "ContextParams",
+  generateKey: "None",
+  importKey: "None",
+  exportKey: "None",
+};
 
 const ALGORITHMS: Record<string, Table> = {
   "AES-CBC": cipher("AesCbcParams"),
@@ -304,6 +327,16 @@ const ALGORITHMS: Record<string, Table> = {
     importKey: "None",
     deriveBits: "EcdhKeyDeriveParams",
     exportKey: "None",
+  },
+  "ML-KEM-768": KEM,
+  "ML-KEM-1024": KEM,
+  "ML-DSA-44": DSA,
+  "ML-DSA-65": DSA,
+  "ML-DSA-87": DSA,
+  "ChaCha20-Poly1305": {
+    ...cipher("AeadParams"),
+    generateKey: "None",
+    "get key length": "None",
   },
 };
 
@@ -425,6 +458,9 @@ const PARSERS: Record<
     params.iv = buffer(dict, "iv", context, true);
     params.additionalData = buffer(dict, "additionalData", context, false);
     params.tagLength = integer(dict, "tagLength", context, 0xff, false);
+  },
+  ContextParams: (dict, context, params) => {
+    params.context = buffer(dict, "context", context, false);
   },
   RsaOaepParams: (dict, context, params) => {
     params.label = buffer(dict, "label", context, false);
@@ -682,6 +718,11 @@ const REQUIRED: Record<string, number> = {
   unwrapKey: 7,
   verify: 4,
   wrapKey: 4,
+  encapsulateKey: 5,
+  encapsulateBits: 2,
+  decapsulateKey: 6,
+  decapsulateBits: 3,
+  getPublicKey: 2,
 };
 
 const subtles = new WeakSet<object>();
@@ -771,6 +812,14 @@ function crypt(
 }
 
 export class SubtleCrypto {
+  static supports(...args: Array<unknown>): boolean {
+    if (args.length < 2)
+      throw new TypeError(
+        `Failed to execute 'supports' on 'SubtleCrypto': 2 arguments required, but only ${args.length} present.`,
+      );
+    return isSupported(idlString(args[0]), args[1], args[2]);
+  }
+
   constructor() {
     throw new TypeError("Illegal constructor");
   }
@@ -904,6 +953,101 @@ export class SubtleCrypto {
     });
   }
 
+  async encapsulateKey(...args: Array<unknown>): Promise<EncapsulatedKey> {
+    return run("encapsulateKey", this, args, () => {
+      const algorithm = identifier(args[0]);
+      const key = keyArgument(args[1], 2);
+      const sharedAlgorithm = identifier(args[2]);
+      const isExtractable = Boolean(args[3]);
+      const usages = usageMask(sequence(args[4]));
+      const params = normalize(algorithm, "encapsulate");
+      const importParams = normalize(sharedAlgorithm, "importKey");
+      assertUsable(key, params, ENCAPSULATE_KEY);
+      const [ciphertext, shared] = encapsulate(
+        key,
+        importParams,
+        isExtractable,
+      );
+      return {
+        ciphertext,
+        sharedKey: sharedKey(importParams, shared, isExtractable, usages),
+      };
+    });
+  }
+
+  async encapsulateBits(...args: Array<unknown>): Promise<EncapsulatedBits> {
+    return run("encapsulateBits", this, args, () => {
+      const algorithm = identifier(args[0]);
+      const key = keyArgument(args[1], 2);
+      const params = normalize(algorithm, "encapsulate");
+      assertUsable(key, params, ENCAPSULATE_BITS);
+      const [ciphertext, shared] = encapsulate(key, null, false);
+      if (!isArrayBuffer(shared)) throw new DOMException("", "OperationError");
+      return { ciphertext, sharedKey: shared };
+    });
+  }
+
+  async decapsulateKey(...args: Array<unknown>): Promise<CryptoKey> {
+    return run("decapsulateKey", this, args, () => {
+      const algorithm = identifier(args[0]);
+      const key = keyArgument(args[1], 2);
+      const ciphertext = bufferSource(args[2]);
+      const sharedAlgorithm = identifier(args[3]);
+      const isExtractable = Boolean(args[4]);
+      const usages = usageMask(sequence(args[5]));
+      const params = normalize(algorithm, "decapsulate");
+      const importParams = normalize(sharedAlgorithm, "importKey");
+      const bytes = snapshot(ciphertext);
+      assertUsable(key, params, DECAPSULATE_KEY);
+      const shared = decapsulate(key, bytes, importParams, isExtractable);
+      return sharedKey(importParams, shared, isExtractable, usages);
+    });
+  }
+
+  async decapsulateBits(...args: Array<unknown>): Promise<ArrayBuffer> {
+    return run("decapsulateBits", this, args, () => {
+      const algorithm = identifier(args[0]);
+      const key = keyArgument(args[1], 2);
+      const ciphertext = bufferSource(args[2]);
+      const params = normalize(algorithm, "decapsulate");
+      const bytes = snapshot(ciphertext);
+      assertUsable(key, params, DECAPSULATE_BITS);
+      const shared = decapsulate(key, bytes, null, false);
+      if (!isArrayBuffer(shared)) throw new DOMException("", "OperationError");
+      return shared;
+    });
+  }
+
+  async getPublicKey(...args: Array<unknown>): Promise<CryptoKey> {
+    return run("getPublicKey", this, args, () => {
+      const key = keyArgument(args[0], 1);
+      const usages = usageMask(sequence(args[1]));
+      const family = familyOf(key.algorithm.name);
+      if (family.publicOf == null || family.publicUsages == null)
+        throw new Rejection(
+          "NotSupportedError",
+          "getPublicKey can only be called with keys from an asymmetric algorithm",
+        );
+      if (key.type !== "private")
+        throw new Rejection(
+          "InvalidAccessError",
+          "getPublicKey can only be called with a private key",
+        );
+      if (usages & ~family.publicUsages)
+        throw new DOMException(
+          "Cannot create a key using the specified key usages.",
+          "SyntaxError",
+        );
+      return createKey({
+        type: "public",
+        isExtractable: true,
+        algorithm: key.algorithm,
+        usages,
+        handle: family.publicOf(key),
+      });
+    });
+  }
+
   async unwrapKey(...args: Array<unknown>): Promise<CryptoKey> {
     return run("unwrapKey", this, args, () => {
       const rawFormat = idlString(args[0]);
@@ -977,7 +1121,217 @@ for (const [name, length] of Object.entries(REQUIRED)) {
     Object.defineProperty(method, "length", { value: length });
 }
 
+Object.defineProperty(Reflect.get(SubtleCrypto, "supports"), "length", {
+  value: 2,
+});
+
 idl(SubtleCrypto);
+
+type EncapsulatedKey = { ciphertext: ArrayBuffer; sharedKey: CryptoKey };
+type EncapsulatedBits = { ciphertext: ArrayBuffer; sharedKey: ArrayBuffer };
+
+function sharedMode(
+  importParams: Params | null,
+  isExtractable: boolean,
+): number {
+  return importParams != null &&
+    familyOf(importParams.name).importSecret != null
+    ? modeOf(isExtractable)
+    : 0;
+}
+
+function encapsulate(
+  key: KeyData,
+  importParams: Params | null,
+  isExtractable: boolean,
+): [ArrayBuffer, ArrayBuffer | KeyHandle] {
+  const operation = familyOf(key.algorithm.name).encapsulate;
+  if (operation == null) throw new DOMException("", "NotSupportedError");
+  return operation(key, sharedMode(importParams, isExtractable));
+}
+
+function decapsulate(
+  key: KeyData,
+  ciphertext: Uint8Array,
+  importParams: Params | null,
+  isExtractable: boolean,
+): ArrayBuffer | KeyHandle {
+  const operation = familyOf(key.algorithm.name).decapsulate;
+  if (operation == null) throw new DOMException("", "NotSupportedError");
+  return operation(key, ciphertext, sharedMode(importParams, isExtractable));
+}
+
+function sharedKey(
+  params: Params,
+  shared: ArrayBuffer | KeyHandle,
+  isExtractable: boolean,
+  usages: number,
+): CryptoKey {
+  if (!isArrayBuffer(shared)) {
+    const target = familyOf(params.name).importSecret;
+    if (target == null) throw new DOMException("", "NotSupportedError");
+    const created = target(params, 32, () => shared, isExtractable, usages);
+    checkCreated(created);
+    return createKey(created);
+  }
+  const bytes = new Uint8Array(shared);
+  return importKeyData("raw-secret", bytes, params, isExtractable, usages);
+}
+
+const OPERATIONS = new Set([
+  "encrypt",
+  "decrypt",
+  "sign",
+  "verify",
+  "digest",
+  "generateKey",
+  "deriveKey",
+  "deriveBits",
+  "importKey",
+  "exportKey",
+  "wrapKey",
+  "unwrapKey",
+  "encapsulateKey",
+  "encapsulateBits",
+  "decapsulateKey",
+  "decapsulateBits",
+  "getPublicKey",
+]);
+
+function attempt<T>(body: () => T): T | null {
+  try {
+    return body();
+  } catch {
+    return null;
+  }
+}
+
+function lengthArgument(value: unknown): number | null | undefined {
+  if (value == null) return null;
+  if (typeof value !== "number") return undefined;
+  return Number.isSafeInteger(value) && value >= 0 && value <= 0xff_ff_ff_ff
+    ? value
+    : undefined;
+}
+
+function exponentValue(bytes: Uint8Array): number {
+  let value = 0;
+  for (const byte of bytes) value = value * 256 + byte;
+  return bytes.length > 4 ? -1 : value;
+}
+
+function isCipherSupported(params: Params): boolean {
+  const { name, iv, tagLength, counter, length = 0 } = params;
+  if (name === "AES-CBC") return iv?.length === 16;
+  if (name === "AES-CTR")
+    return counter?.length === 16 && length > 0 && length <= 128;
+  if (name === "AES-GCM")
+    return tagLength == null || TAG_LENGTHS.has(tagLength);
+  if (name === "ChaCha20-Poly1305")
+    return iv?.length === 12 && (tagLength ?? 128) === 128;
+  return true;
+}
+
+function isGenerateSupported(params: Params): boolean {
+  const { name, length, modulusLength } = params;
+  if (name.startsWith("AES-")) return length === 128 || length === 256;
+  if (name === "HMAC") return length !== 0;
+  if (modulusLength == null) return true;
+  const exponent = exponentValue(params.publicExponent ?? new Uint8Array(0));
+  return (
+    modulusLength % 8 === 0 &&
+    modulusLength >= 256 &&
+    modulusLength <= 8192 &&
+    (exponent === 3 || exponent === 65_537)
+  );
+}
+
+function isDeriveSupported(params: Params, length: number | null): boolean {
+  const { name, iterations = 0 } = params;
+  const isWhole = length != null && length % 8 === 0;
+  if (name === "HKDF") return isWhole;
+  if (name === "PBKDF2") return isWhole && iterations > 0;
+  if (name === "X25519") return length == null || length <= 256;
+  return true;
+}
+
+const SUPPORT: Record<
+  string,
+  (params: Params, length: number | null) => boolean
+> = {
+  encrypt: isCipherSupported,
+  decrypt: isCipherSupported,
+  wrapKey: isCipherSupported,
+  unwrapKey: isCipherSupported,
+  generateKey: isGenerateSupported,
+  deriveBits: isDeriveSupported,
+  sign: (params) => (params.context?.length ?? 0) <= 255,
+  verify: (params) => (params.context?.length ?? 0) <= 255,
+  getPublicKey: (params) => FAMILIES[params.name]?.publicOf != null,
+};
+
+const TARGETS: Record<string, Op> = {
+  encapsulateKey: "encapsulate",
+  encapsulateBits: "encapsulate",
+  decapsulateKey: "decapsulate",
+  decapsulateBits: "decapsulate",
+  getPublicKey: "exportKey",
+};
+
+const FALLBACKS: Record<string, Op> = {
+  wrapKey: "encrypt",
+  unwrapKey: "decrypt",
+};
+
+function isAlgorithmSupported(
+  op: string,
+  algorithm: unknown,
+  length: number | null,
+): boolean {
+  const id = isObject(algorithm) ? algorithm : String(algorithm);
+  const target = TARGETS[op] ?? (op as Op);
+  const fallback = FALLBACKS[op];
+  const params =
+    attempt(() => normalize(id, target)) ??
+    (fallback == null ? null : attempt(() => normalize(id, fallback)));
+  if (params == null) return false;
+  return SUPPORT[op]?.(params, length) ?? true;
+}
+
+function isAdditionalSupported(
+  op: string,
+  additional: object | string,
+): boolean {
+  if (op === "deriveKey" || op === "unwrapKey")
+    return isAlgorithmSupported("importKey", additional, null);
+  if (op === "wrapKey")
+    return isAlgorithmSupported("exportKey", additional, null);
+  if (op === "encapsulateKey" || op === "decapsulateKey")
+    return attempt(() => normalize(additional, "importKey")) != null;
+  return true;
+}
+
+function isSupported(op: string, algorithm: unknown, extra: unknown): boolean {
+  if (!OPERATIONS.has(op)) return false;
+  if (extra == null || (typeof extra !== "string" && !isObject(extra))) {
+    const length = lengthArgument(extra);
+    return (
+      op !== "deriveKey" &&
+      length !== undefined &&
+      isAlgorithmSupported(op, algorithm, length)
+    );
+  }
+  if (!isAdditionalSupported(op, extra)) return false;
+  if (op !== "deriveKey") return isAlgorithmSupported(op, algorithm, null);
+  const lengthParams = attempt(() => normalize(extra, "get key length"));
+  if (lengthParams == null) return false;
+  const length = attempt(
+    () => familyOf(lengthParams.name).keyLength?.(lengthParams) ?? null,
+  );
+  return (
+    length != null && isAlgorithmSupported("deriveBits", algorithm, length)
+  );
+}
 
 function optionalLength(value: unknown): number | null {
   if (value == null) return null;
@@ -1044,6 +1398,8 @@ registerHostType({
       modulusLength,
       exponent.length,
       ...exponent,
+      data.spki?.length ?? 0,
+      ...(data.spki ?? []),
       ...new Uint8Array(sealed),
     ];
   },
@@ -1053,7 +1409,12 @@ registerHostType({
     const [hash = -1, curve = -1, modulusLength = -1, exponentLength = 0] =
       values.slice(5, 9);
     const exponent = Uint8Array.from(values.slice(9, 9 + exponentLength));
-    const sealed = Uint8Array.from(values.slice(9 + exponentLength));
+    const spkiAt = 9 + exponentLength;
+    const spkiLength = values[spkiAt] ?? 0;
+    const spki = Uint8Array.from(
+      values.slice(spkiAt + 1, spkiAt + 1 + spkiLength),
+    );
+    const sealed = Uint8Array.from(values.slice(spkiAt + 1 + spkiLength));
     const [handle] = call("unseal", [sealed]);
     if (handle == null || isArrayBuffer(handle))
       throw new DOMException("", "DataCloneError");
@@ -1071,6 +1432,7 @@ registerHostType({
       algorithm,
       usages,
       handle,
+      spki: spkiLength > 0 ? spki : undefined,
     });
   },
 });

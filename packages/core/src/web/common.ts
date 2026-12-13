@@ -30,7 +30,6 @@ import {
   TextDecoderStream,
   TextEncoderStream,
 } from "./streams.ts";
-import { installTransfer } from "./transfer.ts";
 import {
   TrustedHTML,
   TrustedScript,
@@ -51,7 +50,6 @@ export const native = (globalThis as typeof globalThis & { __nativium?: Host })
   .__nativium;
 
 installConsole();
-installTransfer();
 installPerformance();
 
 const randomBytes = native?.randomBytes;

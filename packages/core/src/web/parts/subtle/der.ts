@@ -3,6 +3,11 @@ export const OID = {
   ec: "2a8648ce3d0201",
   ed25519: "2b6570",
   x25519: "2b656e",
+  mlKem768: "608648016503040402",
+  mlKem1024: "608648016503040403",
+  mlDsa44: "608648016503040311",
+  mlDsa65: "608648016503040312",
+  mlDsa87: "608648016503040313",
 };
 
 export type Curve = {
@@ -533,14 +538,25 @@ export function parseOkpPkcs8(info: KeyInfo): Uint8Array | null {
   return seed == null || !reader.isDone || seed.length !== 32 ? null : seed;
 }
 
-export function parseOkpSpki(info: KeyInfo): Uint8Array | null {
-  return info.params.length > 0 || info.key.length !== 32 ? null : info.key;
-}
-
 export function okpPkcs8(id: string, seed: Uint8Array): Uint8Array {
   return pkcs8(id, new Uint8Array(0), der(0x04, seed));
 }
 
 export function okpSpki(id: string, key: Uint8Array): Uint8Array {
   return spki(id, new Uint8Array(0), key);
+}
+
+export function parseSeedPkcs8(info: KeyInfo, size: number): Uint8Array | null {
+  if (info.params.length > 0) return null;
+  const reader = new Reader(info.key);
+  const seed = reader.element(0x80);
+  return seed == null || !reader.isDone || seed.length !== size ? null : seed;
+}
+
+export function parseSizedSpki(info: KeyInfo, size: number): Uint8Array | null {
+  return info.params.length > 0 || info.key.length !== size ? null : info.key;
+}
+
+export function seedPkcs8(id: string, seed: Uint8Array): Uint8Array {
+  return pkcs8(id, new Uint8Array(0), der(0x80, seed));
 }

@@ -10,7 +10,6 @@ import {
   didRequestClose,
   document,
   elementById,
-  elementWithId,
   flush,
   handlerDescriptors,
   html,
@@ -22,7 +21,6 @@ import {
   onFlush,
   onLayout,
   pseudoNodeOf,
-  scrollToFragment,
   selection,
   slots,
   SNCharacterData,
@@ -44,12 +42,7 @@ import {
   installClipboard,
 } from "#web/clipboard";
 import Clipboard from "#web/clipboard.native";
-import {
-  deserialize,
-  markPlatform,
-  serialize,
-  serializeMessage,
-} from "#web/clone";
+import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
 import { createStorageManager, StorageManager } from "#web/data-store";
@@ -68,7 +61,6 @@ import {
   currentEvent,
   CustomEvent,
   dispatch,
-  DOMException,
   ErrorEvent,
   Event,
   EventTarget,
@@ -112,7 +104,6 @@ import {
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
 import { installCrossOriginIsolated } from "#web/isolation";
-import { fromCodeUnits } from "#web/keys";
 import { lockManager } from "#web/locks";
 import {
   installMediaSession,
@@ -127,11 +118,10 @@ import {
   visibilityChanged,
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
-import { installRenderTiming, runScript, urlChanged } from "#web/rendering";
+import { installRenderTiming, runScript } from "#web/rendering";
 import { installSensors, sensorsVisibility } from "#web/sensors";
 import { installSharing } from "#web/share";
 import { hostDataStore, StorageEvent } from "#web/storage";
-import Storage from "#web/storage.native";
 import System from "#web/system.native";
 import {
   browserIdentity,
@@ -140,7 +130,6 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
-import type { SavedFormState } from "./form-state.ts";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -150,7 +139,6 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
-import { restoreFormState, saveFormState } from "./form-state.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
@@ -158,6 +146,16 @@ import {
   installNamedProperties,
   windowProperties,
 } from "./named-properties.ts";
+import {
+  didNavigateBack,
+  history,
+  History,
+  installNavigation,
+  Location,
+  location,
+  navigation,
+  navigationGlobals,
+} from "./navigation.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
@@ -170,24 +168,12 @@ import { installSvg } from "./svg-dom.ts";
 import { DOMTokenList } from "./token-list.ts";
 import { installTraversal } from "./traversal.ts";
 import { ValidityState } from "./validity-state.ts";
-import { watchWindowListeners, windowTarget } from "./window-target.ts";
+import {
+  fireOnWindow,
+  watchWindowListeners,
+  windowTarget,
+} from "./window-target.ts";
 import { xmlGlobals } from "./xml.ts";
-
-type Entry = {
-  url: URL;
-  state: unknown;
-  document: number;
-  scrollRestoration: ScrollRestoration;
-  formState?: SavedFormState | undefined;
-};
-type Saved = {
-  entries: Array<Omit<Entry, "url"> & { url: string }>;
-  index: number;
-  document: number;
-  isTraversal: boolean;
-};
-
-const SESSION_HISTORY = "nativium:history";
 
 function connected(): Host {
   const host = nativeHost();
@@ -195,397 +181,13 @@ function connected(): Host {
   return host;
 }
 
-function initialURL(): URL {
-  const host = nativeHost();
-  return new URL(host?.url ?? host?.baseURL ?? "about:blank");
-}
-
 const framed = new WeakSet<(callback: FrameRequestCallback) => number>();
-
-function withoutHash(url: URL): string {
-  return url.href.split("#", 1)[0] ?? url.href;
-}
-
-export function fireOnWindow(event: Event): void {
-  trust(event);
-  dispatch(windowTarget, event);
-}
-
-function followFragment(url: URL): void {
-  const id = decodeURIComponent(url.hash.slice(1));
-  const target = id === "" ? null : elementWithId(html, id);
-  scrollToFragment(target, id === "" || id === "top");
-}
 
 function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
 }
 
 const INTERNAL = Symbol("window");
-
-class SessionHistory {
-  entries: Array<Entry> = [];
-  index = 0;
-  document = 0;
-  isTraversal = false;
-
-  get current(): Entry {
-    return (
-      this.entries[this.index] ?? {
-        url: initialURL(),
-        state: null,
-        document: this.document,
-        scrollRestoration: "auto",
-      }
-    );
-  }
-
-  get length(): number {
-    return this.entries.length;
-  }
-
-  get state(): unknown {
-    return this.current.state;
-  }
-
-  get scrollRestoration(): ScrollRestoration {
-    return this.current.scrollRestoration;
-  }
-
-  set scrollRestoration(value: string) {
-    if (value !== "auto" && value !== "manual") return;
-    this.current.scrollRestoration = value;
-    this.save();
-  }
-
-  add(
-    state: unknown,
-    url: string | URL | null | undefined,
-    isReplace: boolean,
-  ): void {
-    const prefix = `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': `;
-    const { bytes } = serializeMessage(state, [], prefix, null, "storage");
-    const next =
-      url == null ? this.current.url : URL.parse(String(url), this.current.url);
-    if (next?.origin !== this.current.url.origin)
-      throw new DOMException(
-        `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${this.current.url.origin}' and URL '${this.current.url.href}'.`,
-        "SecurityError",
-      );
-    if (next.href !== this.current.url.href)
-      urlChanged(next.href, isReplace ? "replace" : "push");
-    this.put(
-      {
-        url: next,
-        state: deserialize(bytes, []),
-        document: this.document,
-        scrollRestoration: this.current.scrollRestoration,
-      },
-      isReplace,
-    );
-  }
-
-  put(entry: Entry, isReplace: boolean): void {
-    if (isReplace) this.entries[this.index] = entry;
-    else {
-      this.entries.splice(this.index + 1, Infinity, entry);
-      this.index += 1;
-    }
-    this.save();
-  }
-
-  load(url: URL): void {
-    this.document = 1;
-    const history = Storage.supported
-      ? Storage.session(SESSION_HISTORY).history
-      : undefined;
-    if (history != null) {
-      const { entries, index, document, isTraversal } = deserialize(
-        Uint8Array.from(atob(history), (unit) => unit.codePointAt(0) ?? 0),
-      ) as Saved;
-      this.document = document + 1;
-      this.entries = entries.map((entry) => ({
-        ...entry,
-        url: new URL(entry.url),
-      }));
-      this.index = index;
-      if (this.current.url.href === url.href) {
-        this.current.document = this.document;
-        if (isTraversal) restoreFormState(this.current.formState);
-        this.save();
-        return;
-      }
-    }
-    this.put(
-      { url, state: null, document: this.document, scrollRestoration: "auto" },
-      this.entries.length === 0,
-    );
-  }
-
-  save(): void {
-    const saved: Saved = {
-      entries: this.entries.map((entry) => ({ ...entry, url: entry.url.href })),
-      index: this.index,
-      document: this.document,
-      isTraversal: this.isTraversal,
-    };
-    if (Storage.supported)
-      Storage.setSession(
-        SESSION_HISTORY,
-        "history",
-        btoa(fromCodeUnits(serialize(saved))),
-      );
-  }
-
-  back(): void {
-    this.go(-1);
-  }
-
-  forward(): void {
-    this.go(1);
-  }
-
-  go(delta = 0): void {
-    if (delta === 0) {
-      unload(this.current.url, () => {});
-      return;
-    }
-    setTimeout(() => {
-      const index = this.index + delta;
-      const target = this.entries[index];
-      if (target == null) return;
-      if (target.document !== this.document) {
-        unload(target.url, () => {
-          this.index = index;
-          this.isTraversal = true;
-          this.save();
-        });
-        return;
-      }
-      const previous = this.current.url;
-      this.index = index;
-      this.save();
-      if (previous.href !== target.url.href)
-        urlChanged(target.url.href, "traverse");
-      fireOnWindow(new PopStateEvent("popstate", { state: target.state }));
-      if (
-        withoutHash(previous) === withoutHash(target.url) &&
-        previous.hash !== target.url.hash
-      )
-        queueHashChange(previous, target.url);
-    }, 0);
-  }
-}
-
-const session = new SessionHistory();
-const histories = slotted<SessionHistory>();
-
-class History {
-  constructor(token?: symbol) {
-    if (token !== INTERNAL) throw illegalConstructor("History");
-    histories.slots.set(this, session);
-  }
-
-  get length(): number {
-    return histories.slot(this).length;
-  }
-
-  get scrollRestoration(): ScrollRestoration {
-    return histories.slot(this).scrollRestoration;
-  }
-
-  set scrollRestoration(value: string) {
-    histories.slot(this).scrollRestoration = value;
-  }
-
-  get state(): unknown {
-    return histories.slot(this).state;
-  }
-
-  back(): void {
-    histories.slot(this).back();
-  }
-
-  forward(): void {
-    histories.slot(this).forward();
-  }
-
-  go(delta = 0): void {
-    histories.slot(this).go(delta);
-  }
-
-  pushState(state: unknown, unused: string, url?: string | URL | null): void {
-    histories.slot(this).add(state, url, false);
-    void unused;
-  }
-
-  replaceState(
-    state: unknown,
-    unused: string,
-    url?: string | URL | null,
-  ): void {
-    histories.slot(this).add(state, url, true);
-    void unused;
-  }
-}
-
-idl(History);
-
-const history = new History(INTERNAL);
-
-function queueHashChange(oldURL: URL, newURL: URL): void {
-  setTimeout(() => {
-    fireOnWindow(
-      new HashChangeEvent("hashchange", {
-        oldURL: oldURL.href,
-        newURL: newURL.href,
-      }),
-    );
-  }, 0);
-}
-
-function unload(url: URL, commit: () => void): void {
-  fireOnWindow(new Event("beforeunload", { cancelable: true }));
-  session.current.formState = saveFormState();
-  commit();
-  fireOnWindow(new PageTransitionEvent("pagehide", { persisted: false }));
-  connected().reload?.(url.href);
-}
-
-function navigate(href: string, isReplace: boolean): void {
-  const current = session.current.url;
-  const next = new URL(href, current);
-  if (next.origin !== current.origin) {
-    connected().openURL?.(next.href);
-    return;
-  }
-  if (withoutHash(next) === withoutHash(current) && next.hash !== "") {
-    session.add(null, next, isReplace);
-    followFragment(next);
-    fireOnWindow(new PopStateEvent("popstate", { state: null }));
-    if (next.hash !== current.hash) queueHashChange(current, next);
-    return;
-  }
-  unload(next, () => {
-    session.put(
-      { url: next, state: null, document: 0, scrollRestoration: "auto" },
-      isReplace,
-    );
-  });
-}
-
-function navigateTo(edit: (url: URL) => void): void {
-  const next = new URL(session.current.url);
-  edit(next);
-  navigate(next.href, false);
-}
-
-const LOCATION_MEMBERS: PropertyDescriptorMap =
-  Object.getOwnPropertyDescriptors({
-    get ancestorOrigins(): Array<string> {
-      return [];
-    },
-    get href(): string {
-      return session.current.url.href;
-    },
-    set href(value: string) {
-      navigate(value, false);
-    },
-    get origin(): string {
-      return session.current.url.origin;
-    },
-    get protocol(): string {
-      return session.current.url.protocol;
-    },
-    set protocol(value: string) {
-      navigateTo((url) => {
-        url.protocol = value;
-      });
-    },
-    get host(): string {
-      return session.current.url.host;
-    },
-    set host(value: string) {
-      navigateTo((url) => {
-        url.host = value;
-      });
-    },
-    get hostname(): string {
-      return session.current.url.hostname;
-    },
-    set hostname(value: string) {
-      navigateTo((url) => {
-        url.hostname = value;
-      });
-    },
-    get port(): string {
-      return session.current.url.port;
-    },
-    set port(value: string) {
-      navigateTo((url) => {
-        url.port = value;
-      });
-    },
-    get pathname(): string {
-      return session.current.url.pathname;
-    },
-    set pathname(value: string) {
-      navigateTo((url) => {
-        url.pathname = value;
-      });
-    },
-    get search(): string {
-      return session.current.url.search;
-    },
-    set search(value: string) {
-      navigateTo((url) => {
-        url.search = value;
-      });
-    },
-    get hash(): string {
-      return session.current.url.hash;
-    },
-    set hash(value: string) {
-      navigateTo((url) => {
-        url.hash = value;
-      });
-    },
-    assign(url: string | URL): void {
-      navigate(String(url), false);
-    },
-    reload(): void {
-      session.go(0);
-    },
-    replace(url: string | URL): void {
-      navigate(String(url), true);
-    },
-    toString(): string {
-      return session.current.url.href;
-    },
-  });
-
-for (const descriptor of Object.values(LOCATION_MEMBERS)) {
-  descriptor.configurable = false;
-  if ("value" in descriptor) descriptor.writable = false;
-}
-
-class Location {
-  constructor(token?: symbol) {
-    if (token !== INTERNAL) throw illegalConstructor("Location");
-    Object.defineProperties(this, {
-      valueOf: { value: Reflect.get(Object.prototype, "valueOf") as unknown },
-      ...LOCATION_MEMBERS,
-      [Symbol.toPrimitive]: { value: undefined },
-    });
-  }
-}
-
-idl(Location);
-
-const location = new Location(INTERNAL) as Location & {
-  href: string;
-  origin: string;
-};
 
 const reporting = { isActive: false };
 
@@ -966,10 +568,6 @@ idl(VisualViewport);
 
 const visualViewport = new VisualViewport(INTERNAL);
 
-export function hasHistoryEntry(delta: number): boolean {
-  return session.entries[session.index + delta] != null;
-}
-
 export function keyboardChanged(inset: number): void {
   if (inset === keyboard.inset) return;
   keyboard.inset = inset;
@@ -1175,7 +773,7 @@ function paintLevel(): number {
 
 export function installWindow(): void {
   const host = nativeHost();
-  session.load(initialURL());
+  installNavigation();
   installFrames();
   installNamedProperties();
   if (Object.getPrototypeOf(globalThis) !== Window.prototype)
@@ -1246,6 +844,19 @@ export function installWindow(): void {
   define("document", document);
   define("location", location);
   define("history", history);
+  Object.defineProperty(globalThis, "navigation", {
+    get: () => navigation,
+    set: (value: unknown) => {
+      Object.defineProperty(globalThis, "navigation", {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    },
+    enumerable: true,
+    configurable: true,
+  });
   const languages = Object.freeze(
     host?.languages != null && host.languages.length > 0
       ? [...host.languages]
@@ -1404,6 +1015,7 @@ export function installWindow(): void {
     PopStateEvent,
     HashChangeEvent,
     PageTransitionEvent,
+    ...navigationGlobals,
     ErrorEvent,
     EventTarget,
     ToggleEvent,
@@ -1435,12 +1047,7 @@ export function installWindow(): void {
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
   if (host == null) return;
-  host.back = () => {
-    if (didRequestClose()) return true;
-    if (session.index === 0) return false;
-    session.back();
-    return true;
-  };
+  host.back = () => didRequestClose() || didNavigateBack();
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);

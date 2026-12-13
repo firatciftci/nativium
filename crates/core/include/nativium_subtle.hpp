@@ -193,6 +193,65 @@ inline std::vector<std::vector<uint8_t>> generic(const std::string &op, const Ar
     std::fill(out, out + 32, 0);
     return {std::move(shared)};
   }
+  if (op == "ml-kem-public" || op == "ml-dsa-public") {
+    std::vector<uint8_t> result(2592);
+    uint32_t level = static_cast<uint32_t>(numberAt(args, 0));
+    size_t length = op == "ml-kem-public" ? sn_ml_kem_public(level, handleAt(args, 1), result.data(), result.size())
+                                          : sn_ml_dsa_public(level, handleAt(args, 1), result.data(), result.size());
+    if (length == SIZE_MAX) throw Failure{"OperationError"};
+    result.resize(length);
+    return {std::move(result)};
+  }
+  if (op == "ml-kem-encapsulate") {
+    const std::vector<uint8_t> &key = at(args, 1);
+    std::vector<uint8_t> ciphertext(1568);
+    std::vector<uint8_t> shared(32);
+    size_t length = sn_ml_kem_encapsulate(static_cast<uint32_t>(numberAt(args, 0)), key.data(), key.size(),
+                                          ciphertext.data(), ciphertext.size(), shared.data());
+    if (length == SIZE_MAX) throw Failure{"OperationError"};
+    ciphertext.resize(length);
+    return {std::move(ciphertext), std::move(shared)};
+  }
+  if (op == "ml-kem-decapsulate") {
+    const std::vector<uint8_t> &ciphertext = at(args, 2);
+    std::vector<uint8_t> shared(32);
+    if (!sn_ml_kem_decapsulate(static_cast<uint32_t>(numberAt(args, 0)), handleAt(args, 1), ciphertext.data(),
+                               ciphertext.size(), shared.data()))
+      throw Failure{"OperationError"};
+    return {std::move(shared)};
+  }
+  if (op == "ml-dsa-sign") {
+    const std::vector<uint8_t> &data = at(args, 2);
+    const std::vector<uint8_t> &context = at(args, 3);
+    std::vector<uint8_t> signature(4627);
+    size_t length = sn_ml_dsa_sign(static_cast<uint32_t>(numberAt(args, 0)), handleAt(args, 1), data.data(), data.size(),
+                                   context.data(), context.size(), signature.data(), signature.size());
+    if (length == SIZE_MAX) throw Failure{"OperationError"};
+    signature.resize(length);
+    return {std::move(signature)};
+  }
+  if (op == "ml-dsa-verify") {
+    const std::vector<uint8_t> &key = at(args, 1);
+    const std::vector<uint8_t> &data = at(args, 2);
+    const std::vector<uint8_t> &context = at(args, 3);
+    const std::vector<uint8_t> &signature = at(args, 4);
+    bool isValid = sn_ml_dsa_verify(static_cast<uint32_t>(numberAt(args, 0)), key.data(), key.size(), data.data(),
+                                    data.size(), context.data(), context.size(), signature.data(), signature.size());
+    return {{static_cast<uint8_t>(isValid ? 1 : 0)}};
+  }
+  if (op == "chacha20-poly1305-encrypt" || op == "chacha20-poly1305-decrypt") {
+    bool encrypt = op == "chacha20-poly1305-encrypt";
+    const std::vector<uint8_t> &key = at(args, 0);
+    const std::vector<uint8_t> &iv = at(args, 1);
+    const std::vector<uint8_t> &aad = at(args, 2);
+    const std::vector<uint8_t> &data = at(args, 3);
+    if (!encrypt && data.size() < 16) throw Failure{"OperationError"};
+    std::vector<uint8_t> result(encrypt ? data.size() + 16 : data.size() - 16);
+    if (sn_chacha20_poly1305(key.data(), key.size(), iv.data(), iv.size(), aad.data(), aad.size(), data.data(),
+                             data.size(), encrypt, result.data(), result.size()) == SIZE_MAX)
+      throw Failure{"OperationError"};
+    return {std::move(result)};
+  }
   if ((op == "aes-gcm-encrypt" || op == "aes-gcm-decrypt") && at(args, 1).size() != 12) {
     bool encrypt = op == "aes-gcm-encrypt";
     const std::vector<uint8_t> &key = at(args, 0);

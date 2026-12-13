@@ -399,6 +399,8 @@ fn run_commands(
         .collect()
 }
 
+type DeviceFrames = rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])>;
+
 pub struct Core {
     tree: Tree,
     styler: Styler,
@@ -444,6 +446,7 @@ pub struct Core {
     snap_containers: rustc_hash::FxHashSet<NodeId>,
     snap_target: Option<NodeId>,
     containers: rustc_hash::FxHashMap<NodeId, [f32; 2]>,
+    deferred: Vec<NodeId>,
     frame_envs: rustc_hash::FxHashMap<NodeId, Env>,
     base_url: Option<url::Url>,
     title: String,
@@ -531,6 +534,7 @@ impl Core {
             snap_containers: rustc_hash::FxHashSet::default(),
             snap_target: None,
             containers: rustc_hash::FxHashMap::default(),
+            deferred: Vec::new(),
             frame_envs: rustc_hash::FxHashMap::default(),
             base_url: None,
             title: String::new(),
@@ -919,9 +923,37 @@ impl Core {
         if !resized || self.viewport_sensitive(&old) {
             self.full_restyle = true;
             self.a11y.invalidate();
+        } else if self.uses_query_units() {
+            self.restyle_outside_size_containers();
         }
         self.layout.invalidate(&self.tree, HTML);
         self.dirty = true;
+    }
+
+    fn uses_query_units(&self) -> bool {
+        self.styler.dependencies().query_units
+            || (0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+    }
+
+    fn restyle_outside_size_containers(&mut self) {
+        let mut stack = vec![HTML];
+        while let Some(id) = stack.pop() {
+            self.invalidate(id, RESTYLE_SELF);
+            if self
+                .style(id)
+                .is_none_or(|style| style.container_type != container::SIZE)
+            {
+                stack.extend(
+                    self.tree
+                        .children(id)
+                        .filter(|&child| self.tree.element(child).is_some()),
+                );
+            }
+        }
     }
 
     fn viewport_sensitive(&self, old: &Env) -> bool {
@@ -1811,7 +1843,7 @@ impl Core {
         style::line_unit(&ComputedStyle::initial(&self.env), self.measurer.as_ref())
     }
 
-    fn restyle(&mut self) {
+    fn restyle(&mut self, defer: bool) {
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
         let full = std::mem::take(&mut self.full_restyle);
@@ -2149,7 +2181,14 @@ impl Core {
                 || self.styles[id]
                     .as_ref()
                     .is_some_and(|style| style.display == style::Display::None);
-            if force_children
+            let deferred = defer
+                && !self.containers.contains_key(&id)
+                && self.styles[id]
+                    .as_ref()
+                    .is_some_and(|style| style.container_type == container::SIZE);
+            if deferred {
+                self.deferred.push(id);
+            } else if force_children
                 || reset_children
                 || changed_vars.is_some()
                 || flags & RESTYLE_DESCENDANTS != 0
@@ -2218,8 +2257,8 @@ impl Core {
         }
         self.sync_timelines();
         let mut anchoring = None;
-        for _ in 0..CONTAINER_PASSES {
-            self.restyle();
+        for pass in 0..CONTAINER_PASSES {
+            self.restyle(pass == 0 && self.styler.dependencies().containers);
             if self.layout.needs_layout() {
                 if anchoring.is_none() {
                     anchoring = Some(self.note_anchors());
@@ -2569,7 +2608,13 @@ impl Core {
             roots.extend(
                 self.render
                     .iter()
-                    .filter(|node| node.id == node.style_of && node.paint == layout::Paint::Box)
+                    .filter(|node| {
+                        node.id == node.style_of
+                            && matches!(
+                                node.paint,
+                                layout::Paint::Box | layout::Paint::Inline { .. }
+                            )
+                    })
                     .map(|node| node.id)
                     .filter(|&id| is_svg(&self.tree, id) || self.glyph(id).is_some()),
             );
@@ -2591,8 +2636,11 @@ impl Core {
         }
         roots.sort_unstable();
         roots.dedup();
+        let mut device_frames = None;
         for id in roots {
-            let glyph = self.glyph(id);
+            let glyph = self
+                .glyph(id)
+                .map(|(glyph, color)| (self.place_glyph(id, glyph, &mut device_frames), color));
             let (Some(node), Some(style)) = (self.render_node(id), self.style(id)) else {
                 continue;
             };
@@ -3282,10 +3330,7 @@ impl Core {
         device_frames.map(|(tree, _)| tree)
     }
 
-    fn device_frames(
-        &self,
-        tree: &stack::PaintTree,
-    ) -> rustc_hash::FxHashMap<NodeId, ([f32; 2], [f32; 2])> {
+    fn device_frames(&self, tree: &stack::PaintTree) -> DeviceFrames {
         self.render
             .iter()
             .zip(ffi::placements(self, tree))
@@ -3407,21 +3452,40 @@ impl Core {
         let element = self.tree.element(id)?;
         match element.tag.as_str() {
             "::marker" => {
-                let symbol = style
-                    .generated
-                    .symbol()
-                    .filter(|symbol| generated::is_disclosure(symbol))?;
-                let side = generated::symbol_size(symbol, style.font_size, 0.0);
+                let symbol = style.generated.symbol()?;
+                let node = self.render_node(id)?;
                 let text = self
                     .tree
                     .children(id)
                     .flat_map(|child| self.fragments(child))
                     .find_map(|fragment| match fragment.paint {
-                        layout::Paint::Text { baseline, .. } => Some(fragment.frame.y + baseline),
+                        layout::Paint::Text { baseline, .. } if fragment.parent == Some(id) => {
+                            Some([fragment.frame.x, fragment.frame.y + baseline])
+                        }
+                        layout::Paint::Text { baseline, .. } => Some([
+                            fragment.frame.x - node.frame.x,
+                            fragment.frame.y + baseline - node.frame.y,
+                        ]),
                         _ => None,
                     });
-                let node = self.render_node(id)?;
-                let baseline = text.map_or(node.frame.height, |baseline| baseline - node.frame.y);
+                if !generated::is_disclosure(symbol) {
+                    let kind = match symbol {
+                        "circle" => glyph::Symbol::Circle,
+                        "square" => glyph::Symbol::Square,
+                        _ => glyph::Symbol::Disc,
+                    };
+                    let [x, baseline] = text?;
+                    return Some((
+                        glyph::Glyph::Symbol {
+                            kind,
+                            rect: [x, baseline, 0.0, 0.0],
+                            stroke: 0.0,
+                        },
+                        style.color,
+                    ));
+                }
+                let side = generated::symbol_size(symbol, style.font_size, 0.0);
+                let baseline = text.map_or(node.frame.height, |[_, baseline]| baseline);
                 Some((
                     glyph::Glyph::Disclosure {
                         is_open: symbol == "disclosure-open",
@@ -3433,6 +3497,50 @@ impl Core {
                 ))
             }
             _ => None,
+        }
+    }
+
+    fn place_glyph(
+        &mut self,
+        id: NodeId,
+        glyph: glyph::Glyph,
+        frames: &mut Option<DeviceFrames>,
+    ) -> glyph::Glyph {
+        let glyph::Glyph::Symbol {
+            kind,
+            rect: [x, baseline, ..],
+            ..
+        } = glyph
+        else {
+            return glyph;
+        };
+        let (Some(style), Some(node)) = (self.style(id).cloned(), self.render_node(id)) else {
+            return glyph;
+        };
+        let inset = [
+            style.border(3) + node.padding[3],
+            style.border(0) + node.padding[0],
+        ];
+        let ascent = self.layout.ascent(&style, self.measurer.as_ref());
+        let scale = self.env.scale;
+        let rounded = (ascent * scale).round();
+        let third = (rounded * 2.0 / 3.0).floor();
+        let side = ((third + 1.0) / 2.0).floor() / scale;
+        let drop = (3.0 * (rounded - third) / 2.0).floor() / scale;
+        let [dx, dy] = frames
+            .get_or_insert_with(|| self.device_frames(&self.paint_tree(0..self.render.len())))
+            .get(&id)
+            .map_or([0.0; 2], |frame| frame.0);
+        let snap = crate::device::snap;
+        glyph::Glyph::Symbol {
+            kind,
+            rect: [
+                snap(dx + x) + 1.0 / scale - inset[0],
+                snap(dy + baseline - rounded / scale) + drop - inset[1],
+                side,
+                side,
+            ],
+            stroke: 1.0 / scale,
         }
     }
 
@@ -3712,22 +3820,18 @@ impl Core {
                 ],
             );
         }
-        if sizes == self.containers {
+        let deferred = std::mem::take(&mut self.deferred);
+        if sizes == self.containers && deferred.is_empty() {
             return false;
         }
-        let changed: Vec<NodeId> = sizes
+        let mut changed: Vec<NodeId> = sizes
             .iter()
             .filter(|(id, size)| self.containers.get(id) != Some(size))
             .map(|(id, _)| *id)
             .collect();
+        changed.extend(deferred);
         self.containers = sizes;
-        if !self.styler.dependencies().containers
-            && !(0..self.tree.capacity() as NodeId).any(|id| {
-                self.tree
-                    .element(id)
-                    .is_some_and(|element| style::uses_query_units(&element.style_attr))
-            })
-        {
+        if !self.styler.dependencies().containers && !self.uses_query_units() {
             return false;
         }
         for id in &changed {

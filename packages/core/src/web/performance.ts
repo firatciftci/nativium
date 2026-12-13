@@ -144,6 +144,8 @@ const TIMED_EVENTS =
 
 const EVENT_THRESHOLD = 104;
 
+export const navigationTiming = { type: "navigate" };
+
 export const clock = {
   source: null as { now: () => number } | null,
   base: 0,

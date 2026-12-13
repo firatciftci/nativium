@@ -54,7 +54,11 @@ fn marker_style(
 
 fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
     let is_inside = style.generated.marker == Some(Marker::Inside);
-    style.display = Display::InlineBlock;
+    style.display = if is_inside {
+        Display::Inline
+    } else {
+        Display::InlineBlock
+    };
     style.width = Some(Len::px(generated::symbol_size(
         symbol,
         style.font_size,

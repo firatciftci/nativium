@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { internals } from "#headless-internals";
 import { nativeHost } from "#renderer";
@@ -145,28 +145,59 @@ describe("structuredClone", () => {
     );
   });
 
-  it("detaches transferred buffers through Hermes, which has no transfer()", () => {
-    const detached: Array<ArrayBuffer> = [];
-    vi.stubGlobal("HermesInternal", {
-      detachArrayBuffer: (buffer: ArrayBuffer) => {
-        detached.push(buffer);
-        buffer.transfer();
-      },
-    });
-    try {
-      const buffer = new Uint8Array([3]).buffer;
-      const moved = structuredClone({ buffer }, { transfer: [buffer] }) as {
-        buffer: ArrayBuffer;
-      };
-      expect(detached).toEqual([buffer]);
-      expect(buffer.detached).toBe(true);
-      expect([...new Uint8Array(moved.buffer)]).toEqual([3]);
-      expect(() => structuredClone(1, { transfer: [buffer] })).toThrow(
-        "ArrayBuffer at index 0 is already detached.",
-      );
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it("keeps resizable buffers and length-tracking views", () => {
+    const buffer = new ArrayBuffer(4, { maxByteLength: 8 });
+    new Uint8Array(buffer).set([1, 2, 3, 4]);
+    const copy = structuredClone(buffer) as ArrayBuffer;
+    expect([copy.resizable, copy.byteLength, copy.maxByteLength]).toEqual([
+      true,
+      4,
+      8,
+    ]);
+    expect([...new Uint8Array(copy)]).toEqual([1, 2, 3, 4]);
+    const views = structuredClone({
+      buffer,
+      tracking: new Uint8Array(buffer, 1),
+      fixed: new Uint8Array(buffer, 1, 2),
+      trackingData: new DataView(buffer, 1),
+      fixedData: new DataView(buffer, 1, 1),
+    }) as {
+      buffer: ArrayBuffer;
+      tracking: Uint8Array;
+      fixed: Uint8Array;
+      trackingData: DataView;
+      fixedData: DataView;
+    };
+    views.buffer.resize(8);
+    expect([
+      views.tracking.length,
+      views.fixed.length,
+      views.trackingData.byteLength,
+      views.fixedData.byteLength,
+      views.tracking.buffer === views.buffer,
+    ]).toEqual([7, 2, 7, 1, true]);
+    expect([...new Uint8Array(buffer)]).toEqual([1, 2, 3, 4]);
+    const shrinking = new ArrayBuffer(4, { maxByteLength: 8 });
+    const outside = new Uint8Array(shrinking, 2, 2);
+    shrinking.resize(1);
+    expect(() => structuredClone(outside)).toThrow(
+      "Failed to execute 'structuredClone' on 'Window': [object Object] could not be cloned.",
+    );
+    shrinking.resize(4);
+    const outsideData = new DataView(shrinking, 0, 3);
+    shrinking.resize(1);
+    expect(() => structuredClone(outsideData)).toThrow(
+      "Failed to execute 'structuredClone' on 'Window': #<DataView> could not be cloned.",
+    );
+    const transferred = new ArrayBuffer(4, { maxByteLength: 8 });
+    const moved = structuredClone(transferred, {
+      transfer: [transferred],
+    }) as ArrayBuffer;
+    expect([
+      moved.resizable,
+      moved.maxByteLength,
+      transferred.detached,
+    ]).toEqual([true, 8, true]);
   });
 });
 
