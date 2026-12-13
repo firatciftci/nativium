@@ -91,6 +91,7 @@ pub mod op {
     pub const CREATE_ELEMENT_NS: u32 = 24;
     pub const SET_INTRINSIC_SIZE: u32 = 25;
     pub const ATTACH_FRAME: u32 = 26;
+    pub const SET_ARIA_ELEMENTS: u32 = 27;
     pub const NONE: u32 = u32::MAX;
 }
 
@@ -1374,6 +1375,7 @@ impl Core {
                 | op::SET_NATURAL_SIZE
                 | op::ADD_SCOPED_SHEET
                 | op::CREATE_ELEMENT_NS => 3,
+                op::SET_ARIA_ELEMENTS => 3,
                 op::SET_INTRINSIC_SIZE => 4,
                 _ => return Err(OpError::Unknown(code, at)),
             };
@@ -1389,6 +1391,7 @@ impl Core {
                 | op::SET_INTRINSIC_SIZE
                 | op::SET_CUSTOM_STATES
                 | op::SET_DEFAULT_ARIA
+                | op::SET_ARIA_ELEMENTS
                 | op::ASSIGN_SLOT
                     if self.tree.get(args[0]).is_none() =>
                 {
@@ -1687,6 +1690,32 @@ impl Core {
                         .collect();
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         element.aria_defaults = (!defaults.is_empty()).then(|| Box::new(defaults));
+                    }
+                    self.a11y.relink();
+                    self.a11y.mark(&self.tree, args[0], true);
+                }
+                op::SET_ARIA_ELEMENTS => {
+                    let lists: Vec<(String, Vec<NodeId>)> = text(args[2])?
+                        .lines()
+                        .filter_map(|line| line.split_once('='))
+                        .map(|(name, ids)| {
+                            let targets = ids
+                                .split_ascii_whitespace()
+                                .filter_map(|id| id.parse().ok())
+                                .collect();
+                            (name.to_owned(), targets)
+                        })
+                        .collect();
+                    if let Some(element) = self.tree.element_mut(args[0]) {
+                        let mut elements = element.aria_elements.take().unwrap_or_default();
+                        if args[1] == 0 {
+                            elements.explicit = lists;
+                        } else {
+                            elements.defaults = lists;
+                        }
+                        element.aria_elements = (!elements.explicit.is_empty()
+                            || !elements.defaults.is_empty())
+                        .then_some(elements);
                     }
                     self.a11y.relink();
                     self.a11y.mark(&self.tree, args[0], true);
