@@ -2143,7 +2143,7 @@
     "selector:::checkmark": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"::checkmark"},
     "selector:::clear-icon": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"::clear-icon"},
     "selector:::color-swatch": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"::color-swatch"},
-    "selector:::column": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"::column"},
+    "selector:::column": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"::column"},
     "selector:::cue": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"::cue"},
     "selector:::cue-region": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"::cue-region"},
     "selector:::cue-region()": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"::cue-region(a)"},

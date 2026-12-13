@@ -6269,36 +6269,71 @@ function revealIn(
   );
   for (const [scroller, port] of scrollports(element)) {
     const box = element.getBoundingClientRect();
-    const target = rectFrom(
-      box.left - (margin[3] ?? 0),
-      box.top - (margin[0] ?? 0),
-      box.right + (margin[1] ?? 0),
-      box.bottom + (margin[2] ?? 0),
-    );
-    const padding = SIDES.map((side, index) =>
-      lengthOf(
-        computedOf(scroller, `scroll-padding-${side}`),
-        index % 2 === 0 ? port.height : port.width,
-      ),
-    );
-    const dx = alignment(
+    const [dx, dy] = alignTo(scroller, port, box, margin, block, inline);
+    scrollTargeted(scroller, element, dx, dy);
+    if (scroller === limit) return;
+  }
+}
+
+function alignTo(
+  scroller: SNElement,
+  port: DOMRectLike,
+  box: DOMRectLike,
+  margin: Array<number>,
+  block: ScrollAlignment,
+  inline: ScrollAlignment,
+): [number, number] {
+  const target = rectFrom(
+    box.left - (margin[3] ?? 0),
+    box.top - (margin[0] ?? 0),
+    box.right + (margin[1] ?? 0),
+    box.bottom + (margin[2] ?? 0),
+  );
+  const padding = SIDES.map((side, index) =>
+    lengthOf(
+      computedOf(scroller, `scroll-padding-${side}`),
+      index % 2 === 0 ? port.height : port.width,
+    ),
+  );
+  return [
+    alignment(
       target.left,
       target.right,
       port.left + (padding[3] ?? 0),
       port.right - (padding[1] ?? 0),
       inline,
-    );
-    const dy = alignment(
+    ),
+    alignment(
       target.top,
       target.bottom,
       port.top + (padding[0] ?? 0),
       port.bottom - (padding[2] ?? 0),
       block,
-    );
-    scrollTargeted(scroller, element, dx, dy);
-    if (scroller === limit) return;
-  }
+    ),
+  ];
 }
+
+function revealColumn(owner: SNElement, column: ColumnTarget): void {
+  const port = scrollport(owner);
+  const [x = 0, y = 0, width = 0, height = 0] = column.rect;
+  const [block, inline] = column.align;
+  const [dx, dy] = alignTo(
+    owner,
+    port,
+    rectFrom(x, y, x + width, y + height),
+    column.margin,
+    snapAlignment(block),
+    snapAlignment(inline),
+  );
+  if (dx !== 0 || dy !== 0)
+    owner.scrollTo(owner.scrollLeft + dx, owner.scrollTop + dy);
+}
+
+type ColumnTarget = {
+  rect: Array<number>;
+  margin: Array<number>;
+  align: [string, string];
+};
 
 type ScrollPseudoHit =
   | {
@@ -6316,6 +6351,7 @@ type ScrollPseudoHit =
       tabs: boolean;
       markers: Array<number>;
       selected: number | null;
+      column: ColumnTarget | null;
     };
 
 const PAGE_FRACTION = 0.875;
@@ -6421,21 +6457,24 @@ function activateScrollPseudo(hit: ScrollPseudoHit, isKeyboard: boolean): void {
     focusScrollPseudo(holder, hit.node, isKeyboard);
     return;
   }
-  const [block, inline = block] = computedOf(owner, "scroll-snap-align").split(
-    " ",
-    2,
-  );
-  revealIn(
-    owner,
-    snapAlignment(block),
-    snapAlignment(inline),
-    elementById(hit.scroller) ?? null,
-  );
+  if (hit.column == null) {
+    const [block, inline = block] = computedOf(
+      owner,
+      "scroll-snap-align",
+    ).split(" ", 2);
+    revealIn(
+      owner,
+      snapAlignment(block),
+      snapAlignment(inline),
+      elementById(hit.scroller) ?? null,
+    );
+  } else revealColumn(owner, hit.column);
   askCore({ op: "scrollPin", node: hit.node });
   if (hit.tabs) focusScrollPseudo(holder, hit.node, isKeyboard);
   else {
     focusElement(null, false);
-    focus.start = owner;
+    focus.start =
+      hit.column == null ? owner : (owner.firstElementChild ?? owner);
   }
 }
 

@@ -16,10 +16,11 @@ pub enum Pseudo {
     ScrollButtonInlineEnd,
     ScrollButtonBlockEnd,
     ScrollMarker,
+    ColumnMarker,
 }
 
 impl Pseudo {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Marker,
         Self::Before,
         Self::After,
@@ -30,6 +31,7 @@ impl Pseudo {
         Self::ScrollButtonInlineEnd,
         Self::ScrollButtonBlockEnd,
         Self::ScrollMarker,
+        Self::ColumnMarker,
     ];
 
     pub const BUTTONS: [Self; 4] = [
@@ -51,6 +53,7 @@ impl Pseudo {
             Self::ScrollButtonInlineEnd => "::scroll-button(inline-end)",
             Self::ScrollButtonBlockEnd => "::scroll-button(block-end)",
             Self::ScrollMarker => "::scroll-marker",
+            Self::ColumnMarker => "::column::scroll-marker",
         }
     }
 
@@ -71,6 +74,7 @@ impl Pseudo {
                 | Self::ScrollButtonInlineEnd
                 | Self::ScrollButtonBlockEnd
                 | Self::ScrollMarker
+                | Self::ColumnMarker
         )
     }
 
@@ -557,6 +561,22 @@ impl Tree {
         std::iter::successors(node.last_child, |&child| self.node(child).prev)
             .take_while(|&child| self.is_trailing(child))
             .find(|&child| is_kind(child))
+    }
+
+    pub fn pseudos(&self, id: NodeId, pseudo: Pseudo) -> Vec<NodeId> {
+        let Some(node) = self.get(id) else {
+            return Vec::new();
+        };
+        let mut found: Vec<NodeId> =
+            std::iter::successors(node.last_child, |&child| self.node(child).prev)
+                .take_while(|&child| self.is_trailing(child))
+                .filter(|&child| {
+                    self.element(child)
+                        .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                })
+                .collect();
+        found.reverse();
+        found
     }
 
     fn is_trailing(&self, child: NodeId) -> bool {

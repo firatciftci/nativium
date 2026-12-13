@@ -137,6 +137,19 @@ async function buttonKind(nodeId: number): Promise<string | undefined> {
   return mark == null ? undefined : `scroll-button(${mark.value.trim()})`;
 }
 
+async function nodeStyles(nodeId: number): Promise<Record<string, string>> {
+  await cdp.send("DOM.enable");
+  await cdp.send("CSS.enable");
+  const { computedStyle } = (await cdp.send("CSS.getComputedStyleForNode", {
+    nodeId,
+  })) as { computedStyle: Array<{ name: string; value: string }> };
+  const styles: Record<string, string> = {};
+  for (const property of PSEUDO_PROPERTIES)
+    styles[property] =
+      computedStyle.find((entry) => entry.name === property)?.value ?? "";
+  return styles;
+}
+
 function hasButtons(element: DomNode): boolean {
   return (element.pseudoElements ?? []).some(
     (node) => node.pseudoType === "scroll-button",
@@ -167,6 +180,27 @@ async function markButtons(): Promise<void> {
   );
 }
 
+async function columnMarkers(
+  index: number,
+  pseudos: Array<DomNode>,
+): Promise<Array<Pseudo>> {
+  const out: Array<Pseudo> = [];
+  const columns = pseudos.filter((node) => node.pseudoType === "column");
+  for (const [column, node] of columns.entries()) {
+    const marker = node.pseudoElements?.find(
+      (child) => child.pseudoType === "scroll-marker",
+    );
+    const rect = marker == null ? null : bounds(await quadsOf(marker.nodeId));
+    if (marker == null || rect == null) continue;
+    out.push({
+      where: `#${index} ::column::scroll-marker#${column}`,
+      rect,
+      styles: await nodeStyles(marker.nodeId),
+    });
+  }
+  return out;
+}
+
 async function chromiumPseudos(): Promise<Array<Pseudo>> {
   const { root } = (await cdp.send("DOM.getDocument", {
     depth: -1,
@@ -193,6 +227,7 @@ async function chromiumPseudos(): Promise<Array<Pseudo>> {
       );
       out.push({ where: `#${index} ::${kind}`, rect, styles });
     }
+    out.push(...(await columnMarkers(index, pseudos)));
   }
   await page.evaluate(
     `document.getElementById("oracle-scroll-buttons")?.remove()`,
@@ -271,6 +306,17 @@ function headlessPseudos(
       styles[property] =
         internals(app).core.computed(id, property) ?? "(unsupported)";
     out.push({ where: `#${index} ::${kind}`, rect, styles });
+  }
+  for (let column = 0; ; column++) {
+    const where = `::column::scroll-marker#${column}`;
+    const id = pseudo(app, element, where);
+    const rect = id == null ? null : internals(app).core.rect(id);
+    if (id == null || rect == null) break;
+    const styles: Record<string, string> = {};
+    for (const property of PSEUDO_PROPERTIES)
+      styles[property] =
+        internals(app).core.computed(id, property) ?? "(unsupported)";
+    out.push({ where: `#${index} ${where}`, rect, styles });
   }
   return out;
 }

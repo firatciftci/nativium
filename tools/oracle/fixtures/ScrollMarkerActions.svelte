@@ -29,6 +29,22 @@
   </div>
 </div>
 
+<div class="row" data-row>
+  <div class="s cols" data-scroll>
+    {#each [1, 2, 3, 4, 5] as item (item)}
+      <div><button data-label={item}>{item}</button></div>
+    {/each}
+  </div>
+</div>
+
+<div class="row" data-row>
+  <div class="s cols snap" data-scroll>
+    {#each [1, 2, 3, 4, 5] as item (item)}
+      <div></div>
+    {/each}
+  </div>
+</div>
+
 <style>
   .row {
     display: flex;
@@ -66,7 +82,7 @@
     height: 20px;
   }
 
-  .s > div::scroll-marker {
+  .s:not(.cols) > div::scroll-marker {
     content: "";
     flex: none;
     width: 20px;
@@ -99,6 +115,34 @@
 
   .s::scroll-button(*):disabled {
     background: rgb(200 200 200);
+  }
+
+  .s.cols {
+    display: block;
+    columns: 2;
+    column-gap: 0;
+    column-fill: auto;
+  }
+
+  .cols > div {
+    width: auto;
+    height: 50px;
+  }
+
+  .cols::column {
+    scroll-snap-align: start;
+  }
+
+  .cols::column::scroll-marker {
+    content: "";
+    flex: none;
+    width: 20px;
+    height: 20px;
+    background: rgb(0 0 255);
+  }
+
+  .cols::column::scroll-marker:target-current {
+    background: rgb(255 0 0);
   }
 
   .tabs {

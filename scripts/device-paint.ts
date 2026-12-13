@@ -70,6 +70,12 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .carousel > b::scroll-marker:target-current { background: rgb(40 40 40); }
 .carousel::scroll-button(left), .carousel::scroll-button(right) { content: ""; appearance: none; width: 18px; height: 12px; padding: 0; border: 2px solid rgb(30 200 60); background: rgb(40 40 40); }
 .carousel::scroll-button(*):disabled { background: rgb(220 220 220); }
+.g > .paged { order: 4; width: 60px; padding: 2px; border: 0; background: none; }
+.pages { width: 60px; height: 20px; columns: 2; column-gap: 4px; column-fill: auto; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
+.pages i { display: block; height: 20px; background: rgb(40 40 40); }
+.pages::scroll-marker-group { display: flex; gap: 2px; height: 11px; margin-top: 2px; }
+.pages::column::scroll-marker { content: ""; width: 7px; height: 7px; border: 2px solid rgb(30 60 200); background: rgb(250 220 220); }
+.pages::column::scroll-marker:target-current { background: rgb(40 40 40); }
 .g > .spilled { order: 4; width: 60px; padding: 2px; border: 0; background: none; }
 .spilled p { margin: 0; height: 4px; font-size: 0; line-height: 0; }
 .spilled i { display: inline-block; width: 28px; height: 30px; vertical-align: top; background: rgb(40 40 40); }
@@ -93,6 +99,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <details class="probe marks" open><summary><i></i></summary></details>
 <div class="probe scrolled"><div class="carousel"><b></b><b></b><b></b></div></div>
 <div class="probe spilled"><p><i></i><i></i></p><div class="scroller"><div><i></i></div></div></div>
+<div class="probe paged"><div class="pages"><i></i><i></i><i></i><i></i></div></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";

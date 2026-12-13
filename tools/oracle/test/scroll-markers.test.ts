@@ -31,10 +31,12 @@ type Snapshot = {
 function snapshot(scrollers: Array<Element>): Snapshot {
   const color = (element: Element, pseudo: string): string =>
     getComputedStyle(element, pseudo).backgroundColor;
+  const items = (scroller: Element): Array<Element> =>
+    scroller.classList.contains("cols") ? [] : [...scroller.children];
   return {
     positions: scrollers.map((scroller) => scroller.scrollLeft),
     markers: scrollers.map((scroller) =>
-      [...scroller.children].map((child) => color(child, "::scroll-marker")),
+      items(scroller).map((child) => color(child, "::scroll-marker")),
     ),
     buttons: scrollers.map((scroller) => [
       color(scroller, "::scroll-button(left)"),
@@ -44,7 +46,7 @@ function snapshot(scrollers: Array<Element>): Snapshot {
       [
         getComputedStyle(scroller, "::scroll-button(left)").color,
         getComputedStyle(scroller, "::scroll-button(right)").color,
-        ...[...scroller.children].map(
+        ...items(scroller).map(
           (child) => getComputedStyle(child, "::scroll-marker").color,
         ),
       ].map((value) => value === "rgb(1, 2, 3)"),
@@ -153,6 +155,17 @@ const CASES: Array<[string, Array<Step>]> = [
     ],
   ],
   ["tap moves the tab start", [{ tap: 180, row: 3 }, { key: "Tab" }]],
+  ["column marker", [{ marker: 3, row: 4 }]],
+  ["column marker then tab", [{ marker: 3, row: 4 }, { key: "Tab" }]],
+  [
+    "column marker then shift tab",
+    [
+      { marker: 3, row: 4 },
+      { key: "Tab", shift: true },
+    ],
+  ],
+  ["column snap", [{ left: 130, row: 5 }]],
+  ["snapped column marker", [{ marker: 2, row: 5 }]],
   [
     "tap moves the shift tab start",
     [

@@ -174,7 +174,6 @@ const NEVER_PSEUDO_CLASSES: &[&str] = &[
 ];
 
 const UNRENDERED_PSEUDO_ELEMENTS: &[&str] = &[
-    "column",
     "first-line",
     "cue",
     "grammar-error",
@@ -409,7 +408,9 @@ impl PseudoElement {
             }
             crate::tree::Pseudo::ScrollButtonInlineEnd => Self::ScrollButton(ButtonArg::InlineEnd),
             crate::tree::Pseudo::ScrollButtonBlockEnd => Self::ScrollButton(ButtonArg::BlockEnd),
-            crate::tree::Pseudo::ScrollMarker => Self::ScrollMarker,
+            crate::tree::Pseudo::ScrollMarker | crate::tree::Pseudo::ColumnMarker => {
+                Self::ScrollMarker
+            }
         }
     }
 

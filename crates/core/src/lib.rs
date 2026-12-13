@@ -958,6 +958,16 @@ impl Core {
         if tag == tree::FIRST_LETTER {
             return self.letter_of(id);
         }
+        if let Some(index) = tag
+            .strip_prefix(tree::Pseudo::ColumnMarker.tag())
+            .and_then(|rest| rest.strip_prefix('#')?.parse::<usize>().ok())
+        {
+            return self
+                .tree
+                .pseudos(id, tree::Pseudo::ColumnMarker)
+                .get(index)
+                .copied();
+        }
         let pseudo = match (input, tag) {
             (Some(tree::LabeledInput::File), "::file-selector-button") => tree::Pseudo::Before,
             (Some(_), _) => return None,
@@ -2442,7 +2452,9 @@ impl Core {
             let frames = self.sync_frames();
             let relevance = self.sync_relevance();
             let states = self.sync_scroll_states();
-            if !self.sync_timelines() && !containers && !frames && !relevance && !states {
+            let columns = self.sync_column_markers();
+            if !self.sync_timelines() && !containers && !frames && !relevance && !states && !columns
+            {
                 break;
             }
         }
@@ -4710,6 +4722,29 @@ impl Core {
             stack[start..].reverse();
         }
         let mut areas = Vec::with_capacity(found.len());
+        if let Some(column) = self
+            .scroll_markers
+            .columns
+            .get(&id)
+            .filter(|snap| snap.is_area())
+        {
+            let [top, right, bottom, left] = column.margin;
+            for &[x, y, width, height] in self.layout.column_boxes(id) {
+                areas.push(snap::Area {
+                    id,
+                    rect: snap::Rect {
+                        x: x - min_x - left,
+                        y: y - min_y - top,
+                        width: width + left + right,
+                        height: height + top + bottom,
+                    },
+                    align: column.physical_align(rtl),
+                    always: column.always,
+                    parent: None,
+                    focus_within: false,
+                });
+            }
+        }
         let mut indices = Vec::with_capacity(found.len());
         for (node, parent) in found {
             let Some(frame) = self.absolute_frame(node) else {

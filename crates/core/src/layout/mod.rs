@@ -1082,6 +1082,12 @@ impl LayoutState {
         Some(&self.boxes[self.box_of(id)?].detailed)
     }
 
+    pub fn column_boxes(&self, id: NodeId) -> &[[f32; 4]] {
+        self.box_of(id)
+            .and_then(|b| self.boxes[b].columns.as_deref())
+            .map_or(&[], |columns| &columns.boxes)
+    }
+
     pub fn grown(&self, id: NodeId) -> &[[f32; 2]] {
         self.box_of(id).map_or(&[], |b| &self.boxes[b].grown)
     }

@@ -15,10 +15,12 @@ pub struct ScrollMarkers {
     pub pinned: Vec<NodeId>,
     pub focused: Option<NodeId>,
     pub target_groups: std::collections::BTreeSet<NodeId>,
+    pub columns: rustc_hash::FxHashMap<NodeId, std::rc::Rc<crate::snap::Snap>>,
     anchors: Vec<(NodeId, NodeId, NodeId)>,
 }
 
 struct Port {
+    id: NodeId,
     corner: [f32; 2],
     offset: [f32; 2],
     range: [f32; 4],
@@ -118,6 +120,12 @@ impl Core {
                 hoist.after.insert(child, after);
             }
             self.collect_hoist(child, own.or(group), hoist);
+            if let Some(group) = own.or(group) {
+                for marker in self.tree.pseudos(child, Pseudo::ColumnMarker) {
+                    hoist.markers.entry(group).or_default().push(marker);
+                    hoist.parent.insert(marker, group);
+                }
+            }
         }
     }
 }
@@ -309,7 +317,13 @@ impl Core {
                 }
             }
         }
-        let groups: Vec<Vec<NodeId>> = self.layout.scroll.markers.values().cloned().collect();
+        let groups: Vec<Vec<NodeId>> = self
+            .layout
+            .scroll
+            .markers
+            .values()
+            .map(|markers| self.tree_ordered(markers))
+            .collect();
         for markers in groups {
             let pinned = markers
                 .iter()
@@ -391,7 +405,7 @@ impl Core {
                 "disabled": disabled,
             });
         }
-        if pseudo != Pseudo::ScrollMarker {
+        if !matches!(pseudo, Pseudo::ScrollMarker | Pseudo::ColumnMarker) {
             return serde_json::Value::Null;
         }
         let Some(group) = self.layout.scroll.parent.get(&node).copied() else {
@@ -414,6 +428,29 @@ impl Core {
                 .element(marker)
                 .is_some_and(|element| element.state.has(State::TARGET_CURRENT))
         });
+        let column = self.column_target(node).and_then(|(_, rect)| {
+            let frame = self.frame_now(owner)?;
+            let snap = self.scroll_markers.columns.get(&owner)?;
+            let offset = self
+                .scrollport(owner)
+                .map_or([0.0, 0.0], |port| port.offset);
+            let name = |align: Align| match align {
+                Align::None => "none",
+                Align::Start => "start",
+                Align::End => "end",
+                Align::Center => "center",
+            };
+            Some(serde_json::json!({
+                "rect": [
+                    frame.x + rect[0] - offset[0],
+                    frame.y + rect[1] - offset[1],
+                    rect[2],
+                    rect[3],
+                ],
+                "margin": snap.margin,
+                "align": [name(snap.align[0]), name(snap.align[1])],
+            }))
+        });
         serde_json::json!({
             "kind": "marker",
             "owner": owner,
@@ -422,6 +459,7 @@ impl Core {
             "tabs": tabs,
             "markers": markers,
             "selected": selected,
+            "column": column,
         })
     }
 
@@ -523,6 +561,7 @@ impl Core {
         };
         let (x, y) = self.scroll_offset(scroller);
         Some(Port {
+            id: scroller,
             corner,
             offset: [x, y],
             range: self.scroll_range(node),
@@ -545,10 +584,53 @@ impl Core {
         .find(|&id| !self.fragments(id).is_empty() && self.is_scroll_container(id))
     }
 
+    fn tree_ordered(&self, markers: &[NodeId]) -> Vec<NodeId> {
+        let (columns, mut ordered): (Vec<NodeId>, Vec<NodeId>) = markers
+            .iter()
+            .partition(|&&marker| self.column_target(marker).is_some());
+        for column in columns.into_iter().rev() {
+            let owner = self.tree.originating(column);
+            let at = ordered
+                .iter()
+                .position(|&marker| {
+                    let target = self.tree.originating(marker);
+                    target != owner && self.is_inclusive_ancestor(owner, target)
+                })
+                .unwrap_or(ordered.len());
+            ordered.insert(at, column);
+        }
+        ordered
+    }
+
+    pub(crate) fn column_target(&self, marker: NodeId) -> Option<(NodeId, [f32; 4])> {
+        let is_column = self
+            .tree
+            .element(marker)
+            .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(Pseudo::ColumnMarker));
+        if !is_column {
+            return None;
+        }
+        let owner = self.tree.originating(marker);
+        let index = self
+            .tree
+            .pseudos(owner, Pseudo::ColumnMarker)
+            .iter()
+            .position(|&node| node == marker)?;
+        Some((owner, *self.layout.column_boxes(owner).get(index)?))
+    }
+
     fn choose_marker(&self, markers: &[(NodeId, NodeId)]) -> Option<NodeId> {
         let entries: Vec<(NodeId, NodeId, Option<NodeId>)> = markers
             .iter()
             .filter_map(|&(marker, target)| {
+                if let Some((owner, _)) = self.column_target(marker) {
+                    let nearest = if self.is_scroll_container(owner) {
+                        Some(owner)
+                    } else {
+                        self.nearest_scroller(owner)
+                    };
+                    return Some((marker, marker, nearest));
+                }
                 self.fragments(target).first()?;
                 Some((marker, target, self.nearest_scroller(target)))
             })
@@ -692,14 +774,43 @@ impl Core {
         before
     }
 
-    fn target_position(&self, port: &Port, axis: usize, target: NodeId) -> Option<f32> {
+    fn target_rect(
+        &self,
+        port: &Port,
+        target: NodeId,
+    ) -> Option<([f32; 4], &crate::snap::Snap, bool)> {
+        if let Some((owner, column)) = self.column_target(target) {
+            let frame = self.frame_now(owner)?;
+            let snap = self.scroll_markers.columns.get(&owner)?;
+            let shift = if owner == port.id {
+                port.offset
+            } else {
+                [0.0, 0.0]
+            };
+            let rect = [
+                frame.x + column[0] - shift[0],
+                frame.y + column[1] - shift[1],
+                column[2],
+                column[3],
+            ];
+            return Some((rect, snap, self.style(owner)?.rtl));
+        }
         let frame = self.frame_now(target)?;
         let style = self.style(target)?;
-        let [top, right, bottom, left] = style.snap.margin;
+        Some((
+            [frame.x, frame.y, frame.width, frame.height],
+            &style.snap,
+            style.rtl,
+        ))
+    }
+
+    fn target_position(&self, port: &Port, axis: usize, target: NodeId) -> Option<f32> {
+        let (rect, snap, flip) = self.target_rect(port, target)?;
+        let [top, right, bottom, left] = snap.margin;
         let (start, size, margin_start, margin_end, pad_start, pad_end) = if axis == 0 {
             (
-                frame.x,
-                frame.width,
+                rect[0],
+                rect[2],
                 left,
                 right,
                 port.padding[3],
@@ -707,16 +818,15 @@ impl Core {
             )
         } else {
             (
-                frame.y,
-                frame.height,
+                rect[1],
+                rect[3],
                 top,
                 bottom,
                 port.padding[0],
                 port.padding[2],
             )
         };
-        let flip = style.rtl;
-        let align = style.snap.physical_align(flip)[axis];
+        let align = snap.physical_align(flip)[axis];
         let content = start - port.corner[axis] - port.border[axis] + port.offset[axis];
         let low = content - margin_start;
         let high = content + size + margin_end;

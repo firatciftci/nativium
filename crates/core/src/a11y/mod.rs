@@ -13,7 +13,7 @@ use accesskit::{
 
 use crate::Core;
 use crate::style::{ComputedStyle, Display};
-use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, State, Tree, is_pseudo};
+use crate::tree::{Element, HTML, Kind, NodeId, NodeVec, Pseudo, State, Tree, is_pseudo};
 use name::{NameSource, Names, has_text};
 
 pub const POPUP: NodeId = 0x8000_0000;
@@ -498,11 +498,7 @@ fn natively_focusable(tree: &Tree, id: NodeId, element: &Element) -> bool {
         "button" | "select" | "textarea" | "iframe" => true,
         "input" => role::input_type(element) != "hidden",
         "summary" => is_first_summary(tree, id),
-        tag if is_pseudo(id)
-            && (tag == "::scroll-marker" || tag.starts_with("::scroll-button(")) =>
-        {
-            true
-        }
+        tag if is_pseudo(id) && (is_marker_tag(tag) || tag.starts_with("::scroll-button(")) => true,
         _ => element
             .attr("contenteditable")
             .is_some_and(|value| !value.eq_ignore_ascii_case("false")),
@@ -1479,7 +1475,7 @@ impl Accessibility {
             && names
                 .tree
                 .element(id)
-                .is_some_and(|element| element.tag == "::scroll-marker")
+                .is_some_and(|element| is_marker_tag(&element.tag))
         {
             return out;
         }
@@ -1670,8 +1666,9 @@ impl Accessibility {
             .then_some(Role::GenericContainer)
         } else if element.svg && tag != "svg" {
             svg_implicit(tree, id, element)
-        } else if is_pseudo(id) && tag.starts_with("::scroll-marker") {
-            let group = if tag == "::scroll-marker" {
+        } else if is_pseudo(id) && (tag.starts_with("::scroll-marker") || is_marker_tag(tag)) {
+            let is_marker = is_marker_tag(tag);
+            let group = if is_marker {
                 core.layout.scroll.parent.get(&id).copied()
             } else {
                 Some(id)
@@ -1680,7 +1677,7 @@ impl Accessibility {
                 .and_then(|group| core.style(tree.originating(group)))
                 .and_then(|style| style.scroll_marker_group)
                 .is_some_and(|mode| mode.tabs);
-            Some(match (tag == "::scroll-marker", tabs) {
+            Some(match (is_marker, tabs) {
                 (true, true) => Role::Tab,
                 (true, false) => Role::Link,
                 (false, true) => Role::TabList,
@@ -2556,4 +2553,8 @@ fn links(tree: &Tree, id: NodeId) -> bool {
         stack.extend(tree.children(current));
     }
     false
+}
+
+fn is_marker_tag(tag: &str) -> bool {
+    tag == Pseudo::ScrollMarker.tag() || tag == Pseudo::ColumnMarker.tag()
 }

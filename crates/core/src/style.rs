@@ -5300,7 +5300,7 @@ pub struct Styler {
     by_state: Vec<(u32, usize)>,
     unkeyed: Vec<usize>,
     unkeyed_pseudo: Vec<usize>,
-    content_rules: [Vec<(usize, usize)>; 10],
+    content_rules: [Vec<(usize, usize)>; 11],
     parsed: HashMap<String, Rc<Sheet>>,
     scoped: HashMap<NodeId, Vec<(usize, u8)>>,
     parts: Vec<usize>,
@@ -6270,6 +6270,10 @@ impl Styler {
                 }
             }
         }
+    }
+
+    pub fn may_have(&self, pseudo: Pseudo) -> bool {
+        !self.content_rules[pseudo as usize].is_empty()
     }
 
     pub fn may_generate(

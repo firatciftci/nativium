@@ -614,6 +614,139 @@ impl Core {
         }
     }
 
+    pub(crate) fn sync_column_markers(&mut self) -> bool {
+        if !self.styler.may_have(Pseudo::ColumnMarker) {
+            return false;
+        }
+        let rem = self.styles[crate::tree::HTML]
+            .as_ref()
+            .map_or(self.env.medium(), |style| style.font_size);
+        let initial = ComputedStyle::initial(&self.env);
+        let owners: Vec<NodeId> = self
+            .subtree(crate::tree::HTML)
+            .into_iter()
+            .filter(|&id| {
+                !is_pseudo(id)
+                    && self.tree.pseudos(id, Pseudo::ColumnMarker).len()
+                        != self.layout.column_boxes(id).len()
+            })
+            .collect();
+        let mut changed = false;
+        for id in owners {
+            changed |= self.generate_columns(id, rem, &initial);
+        }
+        changed
+    }
+
+    fn generate_columns(&mut self, id: NodeId, rem: f32, initial: &ComputedStyle) -> bool {
+        let existing = self.tree.pseudos(id, Pseudo::ColumnMarker);
+        let column = self.styles[id]
+            .as_ref()
+            .filter(|style| {
+                style.multicol.is_container()
+                    && !matches!(style.display, Display::None | Display::Contents)
+            })
+            .map(|style| {
+                self.column_style(id, style, rem, initial)
+                    .unwrap_or_else(|| style.clone())
+            });
+        match &column {
+            Some(column) => {
+                self.scroll_markers
+                    .columns
+                    .insert(id, Rc::clone(&column.snap));
+            }
+            None => {
+                self.scroll_markers.columns.remove(&id);
+            }
+        }
+        let count = column
+            .as_ref()
+            .map_or(0, |_| self.layout.column_boxes(id).len());
+        for index in 0..count.max(existing.len()) {
+            let node = existing.get(index).copied();
+            let wanted = column
+                .as_ref()
+                .filter(|_| index < count)
+                .and_then(|column| {
+                    let state = node
+                        .and_then(|node| self.tree.element(node))
+                        .map_or_else(State::default, |element| element.state);
+                    self.column_marker_style(id, column, state, rem, initial)
+                });
+            match (node, wanted) {
+                (None, None) => {}
+                (Some(node), None) => self.drop_pseudo(id, Pseudo::ColumnMarker, node),
+                (node, Some(style)) => self.place_pseudo(id, Pseudo::ColumnMarker, node, style),
+            }
+        }
+        self.tree.pseudos(id, Pseudo::ColumnMarker).len() != existing.len()
+    }
+
+    fn virtual_lookup(&self, rem: f32) -> container::Lookup<'_> {
+        container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            rlh: self.rlh,
+            viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
+        }
+    }
+
+    fn column_style(
+        &self,
+        id: NodeId,
+        style: &ComputedStyle,
+        rem: f32,
+        initial: &ComputedStyle,
+    ) -> Option<ComputedStyle> {
+        self.styler.compute_virtual(
+            &self.virtual_lookup(rem),
+            id,
+            PseudoElement::Column,
+            Virtual {
+                kind: Generated::Column,
+                state: State::default(),
+            },
+            style,
+            initial,
+            &self.env,
+        )
+    }
+
+    fn column_marker_style(
+        &self,
+        id: NodeId,
+        column: &ComputedStyle,
+        state: State,
+        rem: f32,
+        initial: &ComputedStyle,
+    ) -> Option<ComputedStyle> {
+        let virt = Virtual {
+            kind: Generated::ColumnMarker,
+            state,
+        };
+        if !self
+            .styler
+            .may_generate(&self.tree, id, Pseudo::ColumnMarker, Some(virt))
+        {
+            return None;
+        }
+        let mut resolved = self.styler.compute_virtual(
+            &self.virtual_lookup(rem),
+            id,
+            PseudoElement::ScrollMarker,
+            virt,
+            column,
+            initial,
+            &self.env,
+        )?;
+        resolve_attributes(&mut resolved, self.tree.element(id)?);
+        wants_box(&resolved).then_some(resolved)
+    }
+
     pub(crate) fn inherit_generated(
         &mut self,
         id: NodeId,
@@ -622,7 +755,8 @@ impl Core {
         initial: &ComputedStyle,
     ) {
         for pseudo in Pseudo::ALL {
-            if let Some(node) = self.tree.pseudo(id, pseudo)
+            if pseudo != Pseudo::ColumnMarker
+                && let Some(node) = self.tree.pseudo(id, pseudo)
                 && let Some(style) = self.styles[node].as_mut()
                 && let Some(inherited) = change.inherit(style)
             {
@@ -636,56 +770,72 @@ impl Core {
     }
 
     fn generate_one(&mut self, id: NodeId, pseudo: Pseudo, rem: f32, initial: &ComputedStyle) {
+        if pseudo == Pseudo::ColumnMarker {
+            if self.styler.may_have(pseudo) || self.tree.pseudo(id, pseudo).is_some() {
+                self.generate_columns(id, rem, initial);
+            }
+            return;
+        }
         let wanted = self.pseudo_style(id, pseudo, rem, initial);
         let existing = self.tree.pseudo(id, pseudo);
         match (existing, wanted) {
             (None, None) => {}
-            (Some(node), None) => {
-                if pseudo.is_hoisted() {
-                    self.hoisted_changed(false);
-                }
-                self.a11y.detach(&self.tree, node);
-                self.layout.forget(self.subtree(node));
-                self.tree.destroy(node);
-                self.layout.restructure();
-                self.pseudo_changed(id);
+            (Some(node), None) => self.drop_pseudo(id, pseudo, node),
+            (existing, Some(style)) => self.place_pseudo(id, pseudo, existing, style),
+        }
+    }
+
+    fn drop_pseudo(&mut self, id: NodeId, pseudo: Pseudo, node: NodeId) {
+        if pseudo.is_hoisted() {
+            self.hoisted_changed(false);
+        }
+        self.a11y.detach(&self.tree, node);
+        self.layout.forget(self.subtree(node));
+        self.tree.destroy(node);
+        self.layout.restructure();
+        self.pseudo_changed(id);
+    }
+
+    fn place_pseudo(
+        &mut self,
+        id: NodeId,
+        pseudo: Pseudo,
+        existing: Option<NodeId>,
+        mut style: ComputedStyle,
+    ) {
+        style.settle_flow();
+        let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
+        self.styles.ensure(&self.tree, None);
+        self.restyle.ensure(&self.tree, 0);
+        let initial = if pseudo == Pseudo::ScrollMarkerGroup
+            || pseudo.is_button() && !matches!(style.generated.content, Content::Items(..))
+        {
+            Vec::new()
+        } else {
+            texts(&style, &mut Counters::default())
+        };
+        if is_ordered(pseudo, &style) {
+            self.ordered.insert(id);
+            self.numbering = true;
+        }
+        let is_changed = self.styles[node].as_ref() != Some(&style);
+        if is_changed {
+            self.changes.styles.push(node);
+            if self.styles[node]
+                .as_ref()
+                .is_none_or(|previous| crate::layout::affects_layout(previous, &style))
+            {
+                self.pseudo_changed(node);
             }
-            (existing, Some(mut style)) => {
-                style.settle_flow();
-                let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
-                self.styles.ensure(&self.tree, None);
-                self.restyle.ensure(&self.tree, 0);
-                let initial = if pseudo == Pseudo::ScrollMarkerGroup
-                    || pseudo.is_button() && !matches!(style.generated.content, Content::Items(..))
-                {
-                    Vec::new()
-                } else {
-                    texts(&style, &mut Counters::default())
-                };
-                if is_ordered(pseudo, &style) {
-                    self.ordered.insert(id);
-                    self.numbering = true;
-                }
-                let is_changed = self.styles[node].as_ref() != Some(&style);
-                if is_changed {
-                    self.changes.styles.push(node);
-                    if self.styles[node]
-                        .as_ref()
-                        .is_none_or(|previous| crate::layout::affects_layout(previous, &style))
-                    {
-                        self.pseudo_changed(node);
-                    }
-                    self.styles[node] = Some(style);
-                }
-                let count = self
-                    .tree
-                    .children(node)
-                    .filter(|&child| !self.tree.is_first_letter(child))
-                    .count();
-                if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
-                    self.set_pseudo_texts(node, initial);
-                }
-            }
+            self.styles[node] = Some(style);
+        }
+        let count = self
+            .tree
+            .children(node)
+            .filter(|&child| !self.tree.is_first_letter(child))
+            .count();
+        if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
+            self.set_pseudo_texts(node, initial);
         }
     }
 
