@@ -1,6 +1,6 @@
 use wasmtime::{
-    ExternType, FuncType, GlobalType, HeapType, MemoryType, Module, Mutability, RefType, TableType,
-    ValType,
+    ArrayType, ExternType, FieldType, FuncType, GlobalType, HeapType, MemoryType, Module,
+    Mutability, RefType, StorageType, TableType, ValType,
 };
 
 fn quote(text: &str, out: &mut String) {
@@ -21,6 +21,14 @@ fn quote(text: &str, out: &mut String) {
     out.push('"');
 }
 
+fn is_char_array(array: &ArrayType) -> bool {
+    let codes = ArrayType::new(
+        array.engine(),
+        FieldType::new(Mutability::Var, StorageType::I16),
+    );
+    ArrayType::eq(array, &codes)
+}
+
 fn heap_name(heap: &HeapType) -> &'static str {
     match heap {
         HeapType::Extern => "extern",
@@ -32,6 +40,7 @@ fn heap_name(heap: &HeapType) -> &'static str {
         HeapType::Eq => "eq",
         HeapType::I31 => "i31",
         HeapType::Array => "array",
+        HeapType::ConcreteArray(array) if is_char_array(array) => "i16-array",
         HeapType::ConcreteArray(_) => "concrete-array",
         HeapType::Struct => "struct",
         HeapType::ConcreteStruct(_) => "concrete-struct",

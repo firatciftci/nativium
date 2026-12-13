@@ -13,10 +13,12 @@ function heapOf(type: string): string {
 }
 
 const KIND_I31 = 1;
+const CODES_PER_CALL = 1024;
 const KIND_GC = 2;
 const I31_LIMIT = 2 ** 30;
 const ANY_HEAPS = new Set([
   "any",
+  "i16-array",
   "eq",
   "i31",
   "struct",
@@ -82,6 +84,7 @@ export class Runtime {
   readonly #f32: Float32Array;
   readonly #i32: Int32Array;
   readonly #u32: Uint32Array;
+  readonly #u16: Uint16Array;
   readonly #i64: BigInt64Array;
   readonly host: WasmHost;
   onGrow: () => void = () => {};
@@ -96,6 +99,7 @@ export class Runtime {
     this.#f32 = new Float32Array(scratch);
     this.#i32 = new Int32Array(scratch);
     this.#u32 = new Uint32Array(scratch);
+    this.#u16 = new Uint16Array(scratch);
     this.#i64 = new BigInt64Array(scratch);
   }
 
@@ -201,6 +205,28 @@ export class Runtime {
     }
     this.#u32[base * 2] = this.#externId(error);
     return STATUS.js;
+  }
+
+  #copyCodes(
+    handle: number,
+    start: number,
+    count: number,
+    isWrite: boolean,
+    each: (codes: Uint16Array, done: number) => void,
+  ): void {
+    for (let done = 0; done < count; done += CODES_PER_CALL) {
+      const size = Math.min(CODES_PER_CALL, count - done);
+      const base = this.reserve(Math.ceil(size / 4));
+      try {
+        const codes = this.#u16.subarray(base * 4, base * 4 + size);
+        if (isWrite) each(codes, done);
+        if (!this.host.arrayCopy(handle, start + done, size, base, isWrite))
+          this.trap("array element access out of bounds");
+        if (!isWrite) each(codes, done);
+      } finally {
+        this.restore(base);
+      }
+    }
   }
 
   #writeResults(base: number, results: Array<string>, value: unknown): void {
@@ -351,6 +377,35 @@ export class Runtime {
     } finally {
       this.restore(base);
     }
+  }
+
+  trap(message: string): never {
+    const error = new this.#runtimeError(message);
+    this.#uncatchable.add(error);
+    throw error;
+  }
+
+  gcHandle(value: unknown): number | undefined {
+    return isObject(value) ? this.#gcHandles.get(value) : undefined;
+  }
+
+  arrayLength(handle: number): number {
+    return this.host.arrayLength(handle);
+  }
+
+  arrayText(handle: number, start: number, count: number): string {
+    const parts: Array<string> = [];
+    this.#copyCodes(handle, start, count, false, (codes) => {
+      parts.push(String.fromCharCode(...codes));
+    });
+    return parts.join("");
+  }
+
+  setArrayText(handle: number, start: number, text: string): void {
+    this.#copyCodes(handle, start, text.length, true, (codes, done) => {
+      for (const index of codes.keys())
+        codes[index] = text.charCodeAt(done + index);
+    });
   }
 
   functionHandle(value: unknown): number | undefined {
