@@ -1,0 +1,51 @@
+import type { Buffer } from "node:buffer";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { expect, it } from "vitest";
+
+const root = path.resolve(import.meta.dirname, "..");
+
+it("names a holder that has kept its budget for over 30 minutes while it waits", async () => {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const holders = path.join(home, ".cache", "nativium", "heavy");
+  mkdirSync(holders, { recursive: true });
+  const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+  const file = path.join(holders, String(holder.pid));
+  writeFileSync(`${file}.protocol`, "3");
+  writeFileSync(file, "1000");
+  const since = new Date(Date.now() - 31 * 60_000);
+  utimesSync(file, since, since);
+  const waiter = spawn(
+    process.execPath,
+    ["scripts/heavy.ts", "--mem=500", "true"],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        HOME: home,
+        SN_HEAVY_LOCK: undefined,
+        SN_HEAVY_MEMORY: "1000",
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    },
+  );
+  try {
+    const report = await new Promise<string>((resolve, reject) => {
+      let text = "";
+      waiter.stderr.on("data", (chunk: Buffer) => {
+        text += chunk.toString("utf8");
+        const line = /^heavy: pid .* has held .*$/m.exec(text)?.[0];
+        if (line != null) resolve(line);
+      });
+      waiter.on("exit", () => reject(new Error(text)));
+      setTimeout(() => reject(new Error(text)), 20_000);
+    });
+    expect(report).toContain(`pid ${holder.pid}`);
+    expect(report).toContain("has held 1000 MB for 31 min: sleep 60");
+  } finally {
+    waiter.kill("SIGKILL");
+    holder.kill("SIGKILL");
+  }
+}, 30_000);

@@ -1,6 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -758,25 +767,22 @@ function formatted(
   command: string,
   args: Array<string>,
   input: string,
-  isRetry = false,
 ): string {
+  const folder = mkdtempSync(path.join(tmpdir(), "nativium-gl-"));
+  const file = path.join(folder, "input");
+  writeFileSync(file, input);
+  const stdin = openSync(file, "r");
   try {
     return execFileSync(command, args, {
       cwd: root,
-      input,
+      stdio: [stdin, "pipe", "pipe"],
       encoding: "utf8",
       timeout: 60_000,
       killSignal: "SIGKILL",
     });
-  } catch (error) {
-    const isTimeout = (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
-    if (!isTimeout) throw error;
-    if (isRetry)
-      throw new Error(`${path.basename(command)} timed out twice`, {
-        cause: error,
-      });
-    console.warn(`${path.basename(command)} timed out, retrying once`);
-    return formatted(command, args, input, true);
+  } finally {
+    closeSync(stdin);
+    rmSync(folder, { recursive: true, force: true });
   }
 }
 
