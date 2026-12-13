@@ -108,6 +108,10 @@ export function hideNonce(element: SNElement): void {
   setNonce(element, value);
 }
 
+export function canLoad(directive: string, url: string): boolean {
+  return isAllowedURL(policiesOf(document), directive, url, { location: null });
+}
+
 export function installPolicies(): void {
   policyState.current = currentPolicies;
   policyState.response = RESPONSE_POLICIES;

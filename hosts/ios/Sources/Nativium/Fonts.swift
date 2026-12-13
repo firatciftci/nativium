@@ -145,6 +145,7 @@ final class FontLoader {
   var onLoad: () -> Void = {}
   var onStatus: (WebFace) -> Void = { _ in }
   var local: (URL) -> URL? = { _ in nil }
+  var allows: (String, String) -> Bool = { _, _ in true }
   private let base: URL?
   private var isScheduled = false
 
@@ -176,7 +177,8 @@ final class FontLoader {
       return
     }
     guard supportedFormats.contains(source.format),
-      let remote = URL(string: source.url, relativeTo: base)?.absoluteURL
+      let remote = URL(string: source.url, relativeTo: base)?.absoluteURL,
+      allows("font-src", remote.absoluteString)
     else {
       attempt(face, from: index + 1)
       return

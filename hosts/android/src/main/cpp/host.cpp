@@ -2438,6 +2438,16 @@ struct Host {
     return result;
   }
 
+  bool allowsLoad(const std::string& directive, const std::string& url) {
+    bool result = true;
+    enter([&] {
+      jsi::Value value = callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime, directive),
+                                    jsi::String::createFromUtf8(*runtime, url));
+      if (value.isBool()) result = value.getBool();
+    });
+    return result;
+  }
+
   void keyboard(float inset) {
     enter([&] { callBridge("keyboard", static_cast<double>(inset)); });
   }
@@ -2751,6 +2761,17 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFocused(JNIEnv*, jobje
 
 JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobject, jlong handle) {
   return from(handle)->back();
+}
+
+JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeAllowsLoad(JNIEnv* env, jobject, jlong handle,
+                                                                             jstring directive, jstring url) {
+  const char* directiveChars = env->GetStringUTFChars(directive, nullptr);
+  std::string directiveText = directiveChars;
+  env->ReleaseStringUTFChars(directive, directiveChars);
+  const char* urlChars = env->GetStringUTFChars(url, nullptr);
+  std::string urlText = urlChars;
+  env->ReleaseStringUTFChars(url, urlChars);
+  return from(handle)->allowsLoad(directiveText, urlText);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {

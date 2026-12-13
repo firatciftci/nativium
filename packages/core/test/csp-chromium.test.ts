@@ -166,3 +166,7 @@ it("checks images against img-src like Chromium", async () => {
 it("checks media and frames against media-src and child-src like Chromium", async () => {
   await compare("embeds");
 });
+
+it("checks CSS images and fonts against img-src and font-src like Chromium", async () => {
+  await compare("loads");
+});

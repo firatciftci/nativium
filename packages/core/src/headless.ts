@@ -644,10 +644,21 @@ class Headless {
     hostScrolled(id, left, top);
   }
 
+  private allowsImage(url: string): boolean {
+    const href = new URL(url, nativeHost()?.url ?? "http://localhost/").href;
+    return nativeHost()?.allowsLoad?.("img-src", href) ?? true;
+  }
+
   private loadCssImages(): boolean {
     let hasLoaded = false;
     for (const url of this.core.wantedImages()) this.pendingImages.add(url);
     for (const url of this.pendingImages) {
+      if (!this.allowsImage(url)) {
+        this.pendingImages.delete(url);
+        this.core.setImageData(url, null);
+        hasLoaded = true;
+        continue;
+      }
       const data = this.cssImages?.(url);
       if (data === undefined) continue;
       this.pendingImages.delete(url);

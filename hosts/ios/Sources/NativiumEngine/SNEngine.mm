@@ -1229,6 +1229,15 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
   return handled;
 }
 
+- (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url {
+  bool allowed = true;
+  enter(self, [&](jsi::Runtime &rt) {
+    jsi::Value result = callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url));
+    allowed = !result.isBool() || result.getBool();
+  });
+  return allowed;
+}
+
 - (void)keyboard:(double)inset {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "keyboard", inset); });
 }

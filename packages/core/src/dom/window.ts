@@ -134,7 +134,11 @@ import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
 import { installCollections } from "./collections.ts";
-import { installPolicies, SecurityPolicyViolationEvent } from "./csp.ts";
+import {
+  canLoad,
+  installPolicies,
+  SecurityPolicyViolationEvent,
+} from "./csp.ts";
 import { installCustomElements } from "./custom-elements.ts";
 import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
@@ -1051,6 +1055,7 @@ export function installWindow(): void {
   exposeInterfaces();
   if (host == null) return;
   host.back = () => didRequestClose() || didNavigateBack();
+  host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
