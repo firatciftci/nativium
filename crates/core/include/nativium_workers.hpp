@@ -453,9 +453,15 @@ class Worker {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();
       }
+      units_ = new UnitQueue([this] {
+        post([this](facebook::jsi::Runtime &rt) {
+          units_->drain([&](auto &&body) { call(rt, [&] { body(rt); }); });
+        });
+      });
       {
         Workers children(platform_, runtime_);
         if (active_ != nullptr) loop(*runtime, children);
+        units_->close();
         children.terminateAll();
         timers_.clear();
         native_.reset();
@@ -558,7 +564,7 @@ class Worker {
       return detail::arrayBuffer(rt, bytes.data(), bytes.size());
     }));
     installNative(rt, host);
-    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library);
+    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library, units_);
     global.setProperty(rt, "__nativium", host);
 
     auto timer = [this](bool repeats) {
@@ -744,6 +750,7 @@ class Worker {
   std::map<uint32_t, Timer> timers_;
   uint32_t nextTimer_ = 0;
   std::deque<WorkerPort::Task> tasks_;
+  UnitQueue *units_ = nullptr;
   std::shared_ptr<WorkerPort> port_;
   std::unique_ptr<WorkerNative> native_;
 };

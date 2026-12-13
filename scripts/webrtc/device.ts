@@ -1,0 +1,238 @@
+import type { ChildProcess } from "node:child_process";
+import type { Page } from "playwright-core";
+import { execFileSync, spawn } from "node:child_process";
+import { homedir } from "node:os";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
+import { chromium } from "playwright-core";
+import {
+  answer,
+  exchange,
+  loopback,
+  offer,
+  pairs,
+  validation,
+} from "../../packages/core/test/fixtures/webrtc-probes.ts";
+
+const serial = process.env.ANDROID_SERIAL;
+const device = process.env.SN_DEVICE;
+if (device == null || (serial == null && process.env.SN_SIMULATOR_UDID == null))
+  throw new Error(
+    "run this under heavy.ts with --device so that SN_DEVICE and ANDROID_SERIAL or SN_SIMULATOR_UDID name the device",
+  );
+const platform = serial == null ? "ios" : "android";
+const root = path.resolve(import.meta.dirname, "..", "..");
+const CLI = path.join(root, "packages/cli/src/cli.ts");
+const lab = path.join(root, "apps/lab");
+const PORT = platform === "ios" ? 5390 : 5391;
+const adb = path.join(
+  process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk"),
+  "platform-tools",
+  "adb",
+);
+const CHROME = "com.android.chrome";
+const MEDIA = [
+  "--use-fake-ui-for-media-stream",
+  "--use-fake-device-for-media-stream",
+];
+const FLAGS = "/data/local/tmp/chrome-command-line";
+
+function shell(...args: Array<string>): string {
+  return execFileSync(adb, ["-s", serial ?? "", "shell", ...args], {
+    encoding: "utf8",
+  });
+}
+
+function drive(code: string): unknown {
+  const output = execFileSync(
+    process.execPath,
+    [CLI, "drive", "eval", code, "--on", device ?? "", "--port", String(PORT)],
+    { cwd: lab, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  return JSON.parse(output) as unknown;
+}
+
+function call(
+  fn: (...args: Array<string>) => unknown,
+  ...args: Array<string>
+): unknown {
+  return drive(
+    `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(", ")})`,
+  );
+}
+
+function retried(name: string, probe: () => Promise<unknown>): unknown {
+  let tries = 1;
+  while (tries < 3) {
+    try {
+      return call(probe);
+    } catch (error) {
+      if (!String(error).includes("ICE failed")) throw error;
+      process.stdout.write(`${name}: ICE failed on try ${tries}\n`);
+      tries += 1;
+    }
+  }
+  return call(probe);
+}
+
+async function server(): Promise<ChildProcess> {
+  const child = spawn(
+    process.execPath,
+    [CLI, "dev", platform, "--on", device ?? "", "--port", String(PORT)],
+    { cwd: lab, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  for (const stream of [child.stdout, child.stderr])
+    stream.on("data", (chunk: Uint8Array) => {
+      output += String(chunk);
+    });
+  const deadline = Date.now() + 600_000;
+  for (;;) {
+    if (child.exitCode != null) throw new Error(`dev exited:\n${output}`);
+    try {
+      if (drive("typeof RTCPeerConnection") === "function") return child;
+    } catch {}
+    if (Date.now() > deadline)
+      throw new Error(`the app didn't start:\n${output}`);
+    await delay(2000);
+  }
+}
+
+async function androidChrome(): Promise<{
+  page: Page;
+  close: () => Promise<void>;
+}> {
+  shell(
+    `echo '_ --disable-fre --no-default-browser-check --no-first-run --disable-features=WebRtcHideLocalIpsWithMdns ${MEDIA.join(" ")}' > ${FLAGS}`,
+  );
+  shell("am", "set-debug-app", "--persistent", CHROME);
+  const forward = execFileSync(
+    adb,
+    [
+      "-s",
+      serial ?? "",
+      "forward",
+      "tcp:0",
+      "localabstract:chrome_devtools_remote",
+    ],
+    { encoding: "utf8" },
+  ).trim();
+  shell("am", "force-stop", CHROME);
+  const url = `http://localhost:${PORT}/@vite/client?peer=${Date.now()}`;
+  shell(
+    "am",
+    "start",
+    "-a",
+    "android.intent.action.VIEW",
+    "-d",
+    `'${url}'`,
+    CHROME,
+  );
+  const deadline = Date.now() + 90_000;
+  for (;;) {
+    try {
+      const browser = await chromium.connectOverCDP(
+        `http://127.0.0.1:${forward}`,
+      );
+      const page = browser
+        .contexts()
+        .flatMap((context) => context.pages())
+        .find((each) => each.url() === url);
+      if (page != null)
+        return {
+          page,
+          close: async () => {
+            await browser.close();
+            shell("am", "force-stop", CHROME);
+            shell("am", "clear-debug-app");
+            shell("rm", "-f", FLAGS);
+            execFileSync(adb, [
+              "-s",
+              serial ?? "",
+              "forward",
+              "--remove",
+              `tcp:${forward}`,
+            ]);
+          },
+        };
+      await browser.close();
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+    await delay(1000);
+  }
+}
+
+async function desktopChromium(): Promise<{
+  page: Page;
+  close: () => Promise<void>;
+}> {
+  const browser = await chromium.launch({
+    args: ["--disable-features=WebRtcHideLocalIpsWithMdns", ...MEDIA],
+  });
+  const context = await browser.newContext({
+    permissions: ["camera", "microphone"],
+  });
+  const page = await context.newPage();
+  await page.route("http://localhost/peer", async (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await page.goto("http://localhost/peer");
+  return { page, close: async () => browser.close() };
+}
+
+execFileSync(
+  process.execPath,
+  [
+    path.join(root, "scripts", `build-dev-${platform}.ts`),
+    lab,
+    "--device",
+    device,
+  ],
+  { cwd: root, stdio: "inherit" },
+);
+const dev = await server();
+const results: Array<[string, boolean]> = [];
+const expected = { replies: ["ping:echo", [2, 4, 6]], state: "connected" };
+try {
+  const reference = await desktopChromium();
+  const peer = platform === "ios" ? reference : await androidChrome();
+  try {
+    const browsers = new Set([reference, peer]);
+    for (const { page } of browsers)
+      await page.evaluate(async () => {
+        await navigator.mediaDevices.getUserMedia({ video: true });
+      });
+    for (const [name, probe] of [
+      ["loopback", loopback],
+      ["validation", validation],
+    ] as Array<[string, () => Promise<unknown>]>) {
+      const ours = retried(name, probe);
+      const theirs = await reference.page.evaluate(probe);
+      const isSame = JSON.stringify(ours) === JSON.stringify(theirs);
+      if (!isSame)
+        process.stdout.write(
+          `${name}\n  ours ${JSON.stringify(ours)}\n  chromium ${JSON.stringify(theirs)}\n`,
+        );
+      results.push([name, isSame]);
+    }
+    const remote = await peer.page.evaluate(answer, call(offer) as string);
+    const echoed = call(exchange, remote);
+    const isEchoed = isDeepStrictEqual(echoed, expected);
+    if (!isEchoed)
+      process.stdout.write(
+        `chromium peer\n  ours ${JSON.stringify(echoed)}\n  chromium ${JSON.stringify(await peer.page.evaluate(pairs))}\n`,
+      );
+    results.push(["chromium peer", isEchoed]);
+  } finally {
+    await reference.close();
+    if (peer !== reference) await peer.close();
+  }
+} finally {
+  dev.kill("SIGINT");
+}
+for (const [name, isPassing] of results)
+  process.stdout.write(`${isPassing ? "pass" : "FAIL"} ${device} ${name}\n`);
+process.exitCode = results.every(([, isPassing]) => isPassing) ? 0 : 1;

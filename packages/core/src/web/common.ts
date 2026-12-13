@@ -176,6 +176,28 @@ defineFrom("webgpu", [
   "WGSLLanguageFeatures",
 ]);
 
+if (native?.tracks != null)
+  defineFrom("mediastream", [
+    "MediaStream",
+    "MediaStreamTrack",
+    "MediaStreamTrackEvent",
+  ]);
+
+if (native?.webrtc != null)
+  defineFrom("webrtc", [
+    "RTCDataChannel",
+    "RTCDataChannelEvent",
+    "RTCDtlsTransport",
+    "RTCError",
+    "RTCErrorEvent",
+    "RTCIceCandidate",
+    "RTCPeerConnection",
+    "RTCPeerConnectionIceErrorEvent",
+    "RTCPeerConnectionIceEvent",
+    "RTCSctpTransport",
+    "RTCSessionDescription",
+  ]);
+
 if (native?.request != null) {
   define("fetch", createFetch(native));
   defineFrom("eventsource", ["EventSource"]);

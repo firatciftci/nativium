@@ -15,6 +15,7 @@
   import Frames from "./Frames.svelte";
   import Graphics from "./Graphics.svelte";
   import Media from "./Media.svelte";
+  import Peers from "./Peers.svelte";
   import Workers from "./Workers.svelte";
 
   let name = $state("Ada Lovelace");
@@ -546,6 +547,8 @@
   <Graphics />
 
   <Media />
+
+  <Peers />
 
   <NotesCard />
 </main>

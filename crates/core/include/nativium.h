@@ -465,6 +465,67 @@ typedef struct {
   float ratio;
 } SnImageSize;
 
+typedef struct {
+  void *context;
+  void (*stop)(void*);
+  void (*release)(void*);
+} SnTrackSource;
+
+typedef struct {
+  uint32_t format;
+  uint32_t width;
+  uint32_t height;
+  uint32_t rotation;
+  int64_t timestamp_us;
+  const uint8_t *planes[3];
+  int32_t strides[3];
+  void *handle;
+} SnVideoFrame;
+
+typedef struct {
+  const int16_t *samples;
+  uint32_t frames;
+  uint32_t channels;
+  uint32_t sample_rate;
+  int64_t timestamp_us;
+} SnAudioFrame;
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  double frame_rate;
+  uint32_t sample_rate;
+  uint32_t channel_count;
+} SnTrackSettings;
+
+typedef struct {
+  void *context;
+  void (*video)(void*, const SnVideoFrame*);
+  void (*audio)(void*, const SnAudioFrame*);
+  void (*event)(void*, uint32_t);
+  void (*release)(void*);
+} SnTrackSink;
+
+typedef struct {
+  uint32_t version;
+  uint32_t (*source_create)(uint32_t, SnTrackSource);
+  void (*source_push_video)(uint32_t, const SnVideoFrame*);
+  void (*source_push_audio)(uint32_t, const SnAudioFrame*);
+  void (*source_set_muted)(uint32_t, bool);
+  void (*source_set_settings)(uint32_t, SnTrackSettings);
+  void (*source_end)(uint32_t);
+  uint32_t (*track_create)(uint32_t);
+  uint32_t (*track_clone)(uint32_t);
+  void (*track_stop)(uint32_t);
+  void (*track_release)(uint32_t);
+  void (*track_set_enabled)(uint32_t, bool);
+  uint32_t (*track_state)(uint32_t);
+  uint32_t (*track_kind)(uint32_t);
+  SnTrackSettings (*track_settings)(uint32_t);
+  uint32_t (*track_add_sink)(uint32_t, SnTrackSink);
+  void (*track_remove_sink)(uint32_t, uint32_t);
+} SnMediaTracks;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -729,6 +790,8 @@ const uint8_t *sn_codec_output(const SnCodec *codec);
 SnStr sn_codec_error(const SnCodec *codec);
 
 void sn_codec_free(SnCodec *codec);
+
+const SnMediaTracks *sn_media_tracks(void);
 
 #ifdef __cplusplus
 }  // extern "C"

@@ -2,8 +2,10 @@ import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
+import type { TrackHost } from "./web/parts/mediastream.ts";
 import type { GLHost } from "./web/parts/webgl/context.ts";
 import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
+import type { WebRTCHost } from "./web/parts/webrtc/wire.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -73,6 +75,8 @@ export type Host = Backend & {
   ) => ArrayBuffer;
   gl?: () => GLHost | null;
   webgpu?: () => WebGPUHost | null;
+  webrtc?: () => WebRTCHost | null;
+  tracks?: TrackHost;
   canvas?: (
     commands: ArrayBuffer,
     count: number,

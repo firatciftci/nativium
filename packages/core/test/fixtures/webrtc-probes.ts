@@ -1,0 +1,291 @@
+export async function loopback(): Promise<Record<string, unknown>> {
+  const logs: Record<string, Array<string>> = {
+    a: [],
+    b: [],
+    sent: [],
+    got: [],
+  };
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  const watch = (name: "a" | "b", pc: RTCPeerConnection): void => {
+    const log = logs[name] ?? [];
+    pc.addEventListener("signalingstatechange", () =>
+      log.push(`signaling ${pc.signalingState}`),
+    );
+    pc.addEventListener("negotiationneeded", () =>
+      log.push("negotiationneeded"),
+    );
+  };
+  watch("a", a);
+  watch("b", b);
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  const channel = a.createDataChannel("chat", { protocol: "proto" });
+  const created = [
+    channel.label,
+    channel.protocol,
+    channel.readyState,
+    channel.ordered,
+    channel.negotiated,
+    channel.id,
+    channel.maxRetransmits,
+    channel.maxPacketLifeTime,
+    Reflect.get(channel, "priority"),
+    channel.binaryType,
+    channel.bufferedAmount,
+  ];
+  const remote = new Promise<RTCDataChannel>((resolve) => {
+    b.ondatachannel = (event) => {
+      logs.got?.push(
+        `datachannel ${event.channel.label} ${event.channel.protocol} ${event.channel.readyState}`,
+      );
+      event.channel.addEventListener("open", () =>
+        logs.got?.push("remote open"),
+      );
+      resolve(event.channel);
+    };
+  });
+  const opened = new Promise<void>((resolve, reject) => {
+    channel.onopen = () => {
+      logs.sent?.push(`open ${channel.readyState}`);
+      resolve();
+    };
+    a.onconnectionstatechange = () => {
+      if (a.connectionState === "failed") reject(new Error("ICE failed"));
+    };
+  });
+  await a.setLocalDescription();
+  const offer = a.localDescription;
+  await b.setRemoteDescription(offer as RTCSessionDescriptionInit);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription as RTCSessionDescriptionInit);
+  await opened;
+  const other = await remote;
+  const messages = new Promise<void>((resolve) => {
+    other.onmessage = (event: MessageEvent) => {
+      const data: unknown = event.data;
+      logs.got?.push(
+        typeof data === "string"
+          ? `text ${data}`
+          : `binary ${[...new Uint8Array(data as ArrayBuffer)].join(",")}`,
+      );
+      if ((logs.got?.length ?? 0) >= 5) resolve();
+    };
+  });
+  channel.send("hello");
+  logs.sent?.push(`buffered ${channel.bufferedAmount}`);
+  channel.send(new Uint8Array([1, 2, 3]));
+  channel.send(new Uint8Array([4, 5]).buffer);
+  await messages;
+  const closed = new Promise<void>((resolve) => {
+    other.onclosing = () => logs.got?.push(`closing ${other.readyState}`);
+    other.addEventListener("close", () => {
+      logs.got?.push(`close ${other.readyState}`);
+      resolve();
+    });
+  });
+  channel.onclosing = () => logs.sent?.push("closing");
+  channel.addEventListener("close", () =>
+    logs.sent?.push(`close ${channel.readyState}`),
+  );
+  channel.close();
+  logs.sent?.push(`after close ${channel.readyState}`);
+  await closed;
+  const sctp = a.sctp;
+  const result = {
+    logs,
+    created,
+    id: channel.id === other.id,
+    sctp: [sctp?.state, sctp?.maxMessageSize, sctp?.transport.state],
+    states: [
+      a.connectionState,
+      ["connected", "completed"].includes(a.iceConnectionState),
+      a.signalingState,
+    ],
+    tags: [
+      Object.prototype.toString.call(a),
+      Object.prototype.toString.call(channel),
+      Object.prototype.toString.call(offer),
+    ],
+  };
+  a.close();
+  b.close();
+  result.states.push(a.connectionState, a.iceConnectionState, a.signalingState);
+  return result;
+}
+
+export async function validation(): Promise<Array<string>> {
+  async function outcome(promise: Promise<unknown>): Promise<string> {
+    try {
+      await promise;
+      return "ok";
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  }
+
+  const results: Array<string> = [];
+  const attempt = (run: () => unknown): void => {
+    try {
+      run();
+      results.push("ok");
+    } catch (error) {
+      results.push(`${(error as Error).name}: ${(error as Error).message}`);
+    }
+  };
+  attempt(() => new RTCPeerConnection({ iceServers: [{ urls: "foo" }] }));
+  attempt(() => new RTCPeerConnection({ iceServers: [{ urls: "stun:x?y" }] }));
+  attempt(() => new RTCPeerConnection({ iceServers: [{ urls: "turn:x" }] }));
+  attempt(() => new RTCPeerConnection({ iceServers: [{} as RTCIceServer] }));
+  attempt(
+    () => new RTCPeerConnection({ bundlePolicy: "nope" as RTCBundlePolicy }),
+  );
+  attempt(() => new RTCPeerConnection({ iceCandidatePoolSize: 256 }));
+  const pc = new RTCPeerConnection();
+  attempt(() => pc.createDataChannel("x", { negotiated: true }));
+  attempt(() =>
+    pc.createDataChannel("x", { maxRetransmits: 1, maxPacketLifeTime: 1 }),
+  );
+  attempt(() => pc.createDataChannel("x", { negotiated: true, id: 65_535 }));
+  attempt(() => pc.createDataChannel("x", { maxRetransmits: -1 }));
+  attempt(() => pc.createDataChannel("x".repeat(65_536)));
+  const channel = pc.createDataChannel("x");
+  attempt(() => channel.send("early"));
+  attempt(() => new RTCIceCandidate({ candidate: "" }));
+  attempt(
+    () => new RTCSessionDescription({ sdp: "" } as RTCSessionDescriptionInit),
+  );
+  results.push(
+    JSON.stringify(
+      new RTCIceCandidate({
+        candidate:
+          "candidate:1 1 udp 2122260223 192.168.1.2 54321 typ host generation 0 ufrag abcd network-id 1",
+        sdpMLineIndex: 0,
+      }),
+    ),
+  );
+  const candidate = new RTCIceCandidate({
+    candidate:
+      "candidate:1 1 udp 2122260223 192.168.1.2 54321 typ host generation 0 ufrag abcd network-id 1",
+    sdpMid: "0",
+  });
+  results.push(
+    [
+      candidate.foundation,
+      candidate.component,
+      candidate.priority,
+      candidate.address,
+      candidate.port,
+      candidate.protocol,
+      candidate.type,
+      candidate.usernameFragment,
+    ].join(" "),
+  );
+  const rejections: Array<Promise<string>> = [
+    pc.setRemoteDescription({ type: "offer", sdp: "garbage" }),
+    pc.addIceCandidate({ candidate: "candidate:x", sdpMid: "0" }),
+    pc.setRemoteDescription({ sdp: "" } as RTCSessionDescriptionInit),
+    pc.setLocalDescription({ type: "answer" }),
+  ].map(async (promise) => outcome(promise));
+  results.push(...(await Promise.all(rejections)));
+  pc.close();
+  attempt(() => pc.createDataChannel("late"));
+  results.push(`${pc.signalingState} ${channel.readyState}`);
+  results.push(await outcome(pc.createOffer()));
+  return results;
+}
+
+export async function offer(): Promise<string> {
+  const pc = new RTCPeerConnection();
+  const channel = pc.createDataChannel("bridge");
+  channel.binaryType = "arraybuffer";
+  Reflect.set(globalThis, "bridge", { pc, channel });
+  const gathered = new Promise<void>((resolve) => {
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    };
+  });
+  await pc.setLocalDescription();
+  await gathered;
+  return pc.localDescription?.sdp ?? "";
+}
+
+export async function answer(remote: string): Promise<string> {
+  const peer = new RTCPeerConnection();
+  Reflect.set(globalThis, "peer", peer);
+  peer.ondatachannel = (event) => {
+    const channel = event.channel;
+    channel.binaryType = "arraybuffer";
+    channel.onmessage = (message: MessageEvent) => {
+      const data: unknown = message.data;
+      if (typeof data === "string") channel.send(`${data}:echo`);
+      else
+        channel.send(
+          new Uint8Array(data as ArrayBuffer).map((value) => value * 2),
+        );
+    };
+  };
+  const done = new Promise<void>((resolve) => {
+    peer.onicegatheringstatechange = () => {
+      if (peer.iceGatheringState === "complete") resolve();
+    };
+  });
+  await peer.setRemoteDescription({ type: "offer", sdp: remote });
+  await peer.setLocalDescription();
+  await done;
+  return peer.localDescription?.sdp ?? "";
+}
+
+export async function exchange(remote: string): Promise<unknown> {
+  const { pc, channel } = Reflect.get(globalThis, "bridge") as {
+    pc: RTCPeerConnection;
+    channel: RTCDataChannel;
+  };
+  const opened = new Promise<boolean>((resolve) => {
+    channel.onopen = () => resolve(true);
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") resolve(false);
+    };
+  });
+  await pc.setRemoteDescription({ type: "answer", sdp: remote });
+  if (!(await opened)) {
+    pc.close();
+    return { replies: [], state: "failed" };
+  }
+  const replies: Array<unknown> = [];
+  const echoed = new Promise<void>((resolve) => {
+    channel.onmessage = (event: MessageEvent) => {
+      const data: unknown = event.data;
+      replies.push(
+        typeof data === "string"
+          ? data
+          : [...new Uint8Array(data as ArrayBuffer)],
+      );
+      if (replies.length === 2) resolve();
+    };
+  });
+  channel.send("ping");
+  channel.send(new Uint8Array([1, 2, 3]));
+  await echoed;
+  const state = pc.connectionState;
+  pc.close();
+  return { replies, state };
+}
+
+export async function pairs(): Promise<unknown> {
+  const peer = Reflect.get(globalThis, "peer") as RTCPeerConnection;
+  const found: Array<unknown> = [];
+  const stats = await peer.getStats();
+  for (const stat of stats.values() as Iterable<{ type: string }>)
+    if (
+      ["candidate-pair", "local-candidate", "remote-candidate"].includes(
+        stat.type,
+      )
+    )
+      found.push(stat);
+  return found;
+}
