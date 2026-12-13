@@ -1118,7 +1118,7 @@ export class RTCPeerConnection extends EventTarget {
             "RTCPriorityType",
             where("priority"),
           );
-    if (priority !== "" && slot.signalingState === "closed")
+    if (PRIORITIES.includes(priority) && slot.signalingState === "closed")
       throw new DOMException(`${prefix}${CLOSED_MESSAGE}`, "InvalidStateError");
     const isNegotiated = Boolean(init.negotiated);
     const isOrdered = init.ordered === undefined || Boolean(init.ordered);

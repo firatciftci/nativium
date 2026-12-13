@@ -105,7 +105,7 @@ export async function loopback(): Promise<Record<string, unknown>> {
       a.connectionState,
       ["connected", "completed"].includes(a.iceConnectionState),
       a.signalingState,
-    ],
+    ] as Array<boolean | string>,
     tags: [
       Object.prototype.toString.call(a),
       Object.prototype.toString.call(channel),

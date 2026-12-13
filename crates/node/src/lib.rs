@@ -946,7 +946,7 @@ impl NodeCodec {
     }
 }
 
-mod tracks {
+pub mod tracks {
     use napi::bindgen_prelude::{Function, Result};
     use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
     use napi_derive::napi;
