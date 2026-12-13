@@ -17,6 +17,10 @@ export type WasmHost = {
   ) => number;
   memoryBuffer: (memory: number) => ArrayBuffer;
   memoryGrow: (memory: number, delta: number) => number;
+  memoryResizable: (memory: number) => ArrayBuffer | null;
+  memoryResize?: (memory: number, length: number) => boolean;
+  detach: (buffer: ArrayBuffer) => boolean;
+  isDetachable: (buffer: ArrayBuffer) => boolean;
   memoryType: (memory: number) => boolean;
   globalNew: (type: string, isMutable: boolean, base: number) => number;
   globalType: (global: number) => boolean;
@@ -69,6 +73,6 @@ export const FIRST_SLOT = 2;
 export const IMPORT_JS = 1;
 export const CREATE = Symbol("create");
 
-export function detach(buffer: ArrayBuffer): void {
-  if (!buffer.detached) buffer.transfer(0);
+export function detach(host: WasmHost, buffer: ArrayBuffer): void {
+  if (!buffer.detached && !host.detach(buffer)) buffer.transfer(0);
 }

@@ -45,6 +45,16 @@ uint32_t sn_wasm_exception_new(SnWasmContext *context, uint32_t tag, uint32_t ba
 uint32_t sn_wasm_exception_tag(SnWasmContext *context, uint32_t exception);
 uint32_t sn_wasm_exception_get(SnWasmContext *context, uint32_t exception, uint32_t index, uint32_t base);
 
+typedef struct SnWasmRegion {
+  uint8_t *data;
+  size_t maximum;
+  const uint32_t *length;
+  const void *owner;
+} SnWasmRegion;
+
+bool sn_wasm_memory_region(SnWasmContext *context, uint32_t memory, SnWasmRegion *region);
+void sn_wasm_region_free(const void *owner);
+bool sn_wasm_memory_resize(SnWasmContext *context, uint32_t memory, double length);
 void *sn_wasm_memory_owner(SnWasmContext *context, uint32_t memory);
 void sn_wasm_owner_free(void *owner);
 double sn_wasm_share(SnWasmContext *context, uint32_t handle);

@@ -1,6 +1,7 @@
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -88,9 +89,20 @@ std::pair<const uint8_t *, size_t> view(jsi::Runtime &rt, const jsi::Value *args
   return {bytes.data(rt) + offset, length};
 }
 
+facebook::hermes::IHermesDetachableBuffers &detachables(jsi::Runtime &rt) {
+  auto *detachable = jsi::castInterface<facebook::hermes::IHermesDetachableBuffers>(&rt);
+  if (detachable == nullptr) throw jsi::JSError(rt, "WebAssembly memory needs Hermes's IHermesDetachableBuffers");
+  return *detachable;
+}
+
+jsi::Value pinned(jsi::Runtime &rt, jsi::ArrayBuffer buffer) {
+  detachables(rt).setDetachable(buffer, false);
+  return jsi::Value(rt, buffer);
+}
+
 jsi::Value external(jsi::Runtime &rt, uint8_t *data, size_t size) {
-  if (data == nullptr || size == 0) return jsi::ArrayBuffer(rt, std::make_shared<Borrowed>(nullptr, 0));
-  return jsi::ArrayBuffer(rt, std::make_shared<Borrowed>(data, size));
+  if (data == nullptr || size == 0) return pinned(rt, jsi::ArrayBuffer(rt, std::make_shared<Borrowed>(nullptr, 0)));
+  return pinned(rt, jsi::ArrayBuffer(rt, std::make_shared<Borrowed>(data, size)));
 }
 
 jsi::Value text(jsi::Runtime &rt, SnWasmContext *wasm) {
@@ -158,6 +170,35 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
       throw jsi::JSError(rt, "shared memory needs Hermes's IHermesSharedMemory");
     }
     return jsi::Value(rt, shared->createSharedArrayBuffer(data, length, [owner] { sn_wasm_owner_free(owner); }));
+  });
+  define(rt, host, "memoryResizable", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    uint32_t memory = whole(args, count, 0);
+    SnWasmRegion region{};
+    if (!sn_wasm_memory_region(wasm, memory, &region)) return jsi::Value::null();
+    auto *resizable = jsi::castInterface<facebook::hermes::IHermesResizableBuffers>(&rt);
+    if (resizable == nullptr) {
+      sn_wasm_region_free(region.owner);
+      throw jsi::JSError(rt, "resizable buffers need Hermes's IHermesResizableBuffers");
+    }
+    const void *owner = region.owner;
+    std::shared_ptr<std::atomic<uint32_t>> length(
+        reinterpret_cast<std::atomic<uint32_t> *>(const_cast<uint32_t *>(region.length)),
+        [owner](std::atomic<uint32_t> *) { sn_wasm_region_free(owner); });
+    return pinned(rt, resizable->createResizableArrayBuffer(
+                          region.data, region.maximum, std::move(length),
+                          [wasm, memory](size_t size) {
+                            return sn_wasm_memory_resize(wasm, memory, static_cast<double>(size));
+                          },
+                          [] {}));
+  });
+  define(rt, host, "detach", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    if (count > 0 && args[0].isObject() && args[0].getObject(rt).isArrayBuffer(rt))
+      detachables(rt).detach(args[0].getObject(rt).getArrayBuffer(rt));
+    return jsi::Value(true);
+  });
+  define(rt, host, "isDetachable", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    if (count == 0 || !args[0].isObject() || !args[0].getObject(rt).isArrayBuffer(rt)) return jsi::Value(true);
+    return jsi::Value(detachables(rt).isDetachable(args[0].getObject(rt).getArrayBuffer(rt)));
   });
   define(rt, host, "customSections", 2, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     std::string name = utf8(rt, args, count, 1);

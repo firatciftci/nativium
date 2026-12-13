@@ -167,6 +167,68 @@ pub unsafe extern "C" fn sn_wasm_memory_owner(context: *mut Context, memory: u32
     }
 }
 
+#[repr(C)]
+pub struct Region {
+    data: *mut u8,
+    maximum: usize,
+    length: *const std::sync::atomic::AtomicU32,
+    owner: *const c_void,
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new` and `region` is writable. The caller
+/// frees `owner` with `sn_wasm_region_free` once nothing reads `length`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_region(
+    context: *mut Context,
+    memory: u32,
+    region: *mut Region,
+) -> bool {
+    #[cfg(unix)]
+    {
+        let context = unsafe { self::context(context) };
+        let Some(found) = context.memory_region(memory) else {
+            return false;
+        };
+        let (data, _) = context.memory_data(memory);
+        unsafe {
+            *region = Region {
+                data,
+                maximum: found.maximum,
+                length: std::sync::Arc::as_ptr(&found.length),
+                owner: std::sync::Arc::into_raw(found).cast(),
+            };
+        }
+        true
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (context, memory, region);
+        false
+    }
+}
+
+/// # Safety
+/// `owner` came from `sn_wasm_memory_region`, on any thread, once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_region_free(owner: *const c_void) {
+    #[cfg(unix)]
+    if !owner.is_null() {
+        drop(unsafe { std::sync::Arc::from_raw(owner.cast::<crate::linear::Region>()) });
+    }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_memory_resize(
+    context: *mut Context,
+    memory: u32,
+    length: f64,
+) -> bool {
+    unsafe { self::context(context) }.memory_resize(memory, length as u64)
+}
+
 /// # Safety
 /// `owner` came from `sn_wasm_memory_owner`, on any thread, once.
 #[unsafe(no_mangle)]

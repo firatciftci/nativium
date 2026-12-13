@@ -2,7 +2,7 @@ import { registerHostType } from "#web/host-types";
 import { looksNative } from "#web/idl";
 import { isCrossOriginIsolated } from "#web/isolation";
 import type { Callable } from "./wasm/convert.ts";
-import type { WasmFactory } from "./wasm/host.ts";
+import type { WasmFactory, WasmHost } from "./wasm/host.ts";
 import type { FuncType } from "./wasm/runtime.ts";
 import { copyBytes, headerError } from "./wasm/binary.ts";
 import {
@@ -182,6 +182,28 @@ function receiverError(context: string, name: string): TypeError {
   return new TypeError(`${context}: Receiver is not a WebAssembly.${name}`);
 }
 
+function resizeThrough(
+  host: WasmHost,
+  resizables: WeakMap<ArrayBuffer, number>,
+): void {
+  if (host.memoryResize == null) return;
+  const prototype: object = ArrayBuffer.prototype;
+  const original: unknown = Reflect.get(prototype, "resize");
+  function resize(this: ArrayBuffer, length: unknown): void {
+    const handle = resizables.get(this);
+    if (handle === undefined) {
+      Reflect.apply(original as Callable, this, [length]);
+      return;
+    }
+    if (host.memoryResize?.(handle, Number(length)) !== true)
+      throw new RangeError(
+        "ArrayBuffer.prototype.resize: Invalid length parameter",
+      );
+  }
+  looksNative(resize, "resize");
+  Object.defineProperty(prototype, "resize", { value: resize });
+}
+
 export function createWebAssembly(
   factory: WasmFactory,
   isWindow: boolean,
@@ -191,6 +213,7 @@ export function createWebAssembly(
   const RuntimeError = defineError("RuntimeError");
   const runtime = new Runtime(factory, RuntimeError);
   const { host } = runtime;
+  const resizables = new WeakMap<ArrayBuffer, number>();
   const { internal } = factory;
   const forward = (name: string): Callable | null =>
     internal?.isCaller() === true
@@ -273,12 +296,13 @@ export function createWebAssembly(
         if (
           buffer == null ||
           memory.#isShared ||
+          memory.#isResizable ||
           host.memoryBuffer(memory.#handle).byteLength === buffer.byteLength
         ) {
           continue;
         }
 
-        detach(buffer);
+        detach(host, buffer);
         memory.#buffer = null;
       }
     }
@@ -319,14 +343,18 @@ export function createWebAssembly(
 
     readonly #handle: number;
     readonly #isShared: boolean;
+    readonly #hasMaximum: boolean;
     #buffer: ArrayBuffer | null = null;
+    #isResizable = false;
 
     constructor(...args: Array<unknown>) {
       this.#handle =
         args[0] === CREATE ? Number(args[1]) : RawMemory.#create(args[0]);
-      this.#isShared = runtime.json<{ shared: boolean }>(
+      const type = runtime.json<{ shared: boolean; maximum?: number }>(
         host.memoryType(this.#handle),
-      ).shared;
+      );
+      this.#isShared = type.shared;
+      this.#hasMaximum = type.maximum != null;
       RawMemory.#known.set(this.#handle, this);
     }
 
@@ -334,6 +362,7 @@ export function createWebAssembly(
       const memory = RawMemory.#check(this, "WebAssembly.Memory.buffer");
       runtime.drain();
       const current = memory.#buffer;
+      if (current != null && memory.#isResizable) return current;
       if (memory.#isShared) {
         const fresh = host.memoryBuffer(memory.#handle);
         if (current?.byteLength === fresh.byteLength) return current;
@@ -352,14 +381,50 @@ export function createWebAssembly(
       runtime.drain();
       if (old < 0)
         throw new RangeError(`${context}: Maximum memory size exceeded`);
-      if (memory.#buffer != null && !memory.#isShared) detach(memory.#buffer);
+      if (memory.#isResizable) return old;
+      if (memory.#buffer != null && !memory.#isShared)
+        detach(host, memory.#buffer);
       memory.#buffer = null;
       return old;
+    }
+
+    toFixedLengthBuffer(): ArrayBuffer {
+      const memory = RawMemory.#check(
+        this,
+        "WebAssembly.Memory.toFixedLengthBuffer()",
+      );
+      if (memory.#isResizable) {
+        if (memory.#buffer != null && !memory.#isShared)
+          detach(host, memory.#buffer);
+        memory.#buffer = null;
+        memory.#isResizable = false;
+      }
+      return memory.buffer;
+    }
+
+    toResizableBuffer(): ArrayBuffer {
+      const context = "WebAssembly.Memory.toResizableBuffer()";
+      const memory = RawMemory.#check(this, context);
+      runtime.drain();
+      if (memory.#isResizable && memory.#buffer != null) return memory.#buffer;
+      if (!memory.#hasMaximum)
+        throw new TypeError(`${context}: Memory must have a maximum`);
+      const resizable = memory.#isShared
+        ? null
+        : host.memoryResizable(memory.#handle);
+      if (resizable == null)
+        throw new RangeError(`${context}: could not allocate memory`);
+      if (memory.#buffer != null) detach(host, memory.#buffer);
+      resizables.set(resizable, memory.#handle);
+      memory.#buffer = resizable;
+      memory.#isResizable = true;
+      return resizable;
     }
   }
   runtime.onGrow = () => {
     RawMemory.refresh();
   };
+  resizeThrough(host, resizables);
 
   class RawGlobal {
     static readonly #known = new Map<number, RawGlobal>();

@@ -558,6 +558,24 @@ impl Context {
         }
     }
 
+    #[cfg(unix)]
+    pub fn memory_region(&mut self, handle: u32) -> Option<Arc<linear::Region>> {
+        match self.object(handle) {
+            Some(Object::Memory(memory)) => linear::region(memory.data_ptr(store!(self))),
+            _ => None,
+        }
+    }
+
+    pub fn memory_resize(&mut self, handle: u32, length: u64) -> bool {
+        let (_, current) = self.memory_data(handle);
+        let current = current as u64;
+        let page = 1 << 16;
+        if !length.is_multiple_of(page) || length < current {
+            return false;
+        }
+        length == current || self.memory_grow(handle, (length - current) / page) >= 0
+    }
+
     pub fn memory_owner(&mut self, handle: u32) -> Option<SharedMemory> {
         match self.object(handle) {
             Some(Object::SharedMemory(memory)) => Some(memory),

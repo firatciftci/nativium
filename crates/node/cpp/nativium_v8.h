@@ -21,7 +21,8 @@ bool nativium_v8_detach(napi_value buffer);
 typedef struct NativiumResizableBuffer NativiumResizableBuffer;
 
 NativiumResizableBuffer *nativium_v8_resizable_buffer_new(size_t length, size_t max_length);
-napi_value nativium_v8_resizable_buffer_value(const NativiumResizableBuffer *buffer);
+void nativium_v8_capture_resize(void);
+napi_value nativium_v8_resizable_buffer_value(NativiumResizableBuffer *buffer);
 uint8_t *nativium_v8_resizable_buffer_data(const NativiumResizableBuffer *buffer);
 size_t nativium_v8_resizable_buffer_length(const NativiumResizableBuffer *buffer);
 bool nativium_v8_resizable_buffer_resize(NativiumResizableBuffer *buffer, size_t length);

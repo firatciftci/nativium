@@ -26,8 +26,8 @@ fn config() -> Config {
         config.memory_reservation_for_growth(16 << 20);
     } else {
         config.wasm_threads(true);
-        config.shared_memory(true);
     }
+    config.shared_memory(true);
     config
 }
 

@@ -34,6 +34,44 @@ unsafe extern "C" fn call_import(user: *mut c_void, import: u32, base: u32) -> u
     }
 }
 
+#[cfg(not(windows))]
+struct V8Backing(crate::v8::ResizableBuffer);
+
+#[cfg(not(windows))]
+unsafe impl Send for V8Backing {}
+
+#[cfg(not(windows))]
+impl nativium_wasm::linear::Backing for V8Backing {
+    fn raw(&self) -> *mut c_void {
+        ptr::from_ref(self).cast_mut().cast()
+    }
+
+    fn data(&self) -> *mut u8 {
+        self.0.data()
+    }
+
+    fn resize(&mut self, length: usize) -> bool {
+        self.0.resize(length)
+    }
+}
+
+#[cfg(not(windows))]
+fn allocate(length: usize, maximum: usize) -> Option<Box<dyn nativium_wasm::linear::Backing>> {
+    let buffer = unsafe { crate::v8::ResizableBuffer::new(length, maximum) }?;
+    Some(Box::new(V8Backing(buffer)))
+}
+
+#[cfg(not(windows))]
+fn pin(value: sys::napi_value) -> sys::napi_value {
+    unsafe { crate::v8::set_detachable(value, false) };
+    value
+}
+
+#[cfg(windows)]
+fn pin(value: sys::napi_value) -> sys::napi_value {
+    value
+}
+
 unsafe extern "C" fn keep(_env: sys::napi_env, _data: *mut c_void, _hint: *mut c_void) {}
 
 fn external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
@@ -56,7 +94,7 @@ fn external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
     if status != sys::Status::napi_ok {
         return Err(napi::Error::from_reason("couldn't create an ArrayBuffer"));
     }
-    Ok(unsafe { Unknown::from_raw_unchecked(raw, value) })
+    Ok(unsafe { Unknown::from_raw_unchecked(raw, pin(value)) })
 }
 
 #[napi]
@@ -95,6 +133,11 @@ impl WasmContext {
             env: Cell::new(env.raw()),
             callback: reference,
         });
+        #[cfg(not(windows))]
+        unsafe {
+            crate::v8::capture_resize();
+            nativium_wasm::linear::set_allocator(allocate);
+        }
         let pointer = (&mut *user as *mut User).cast::<c_void>();
         let context = unsafe { nativium_wasm::sn_wasm_new(Some(call_import), pointer) };
         Ok(WasmContext { context, user })
@@ -182,6 +225,43 @@ impl WasmContext {
             }
             _ => external(&env, data, len),
         }
+    }
+
+    #[napi]
+    pub fn memory_resizable(&self, env: Env, memory: u32) -> Result<Unknown<'static>> {
+        #[cfg(not(windows))]
+        if let Some(region) = self.inner(&env).memory_region(memory)
+            && region.backing != 0
+        {
+            let backing = unsafe { &*(region.backing as *const V8Backing) };
+            let value = pin(unsafe { backing.0.value() });
+            return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+        }
+        let _ = memory;
+        let mut null = ptr::null_mut();
+        unsafe { sys::napi_get_null(env.raw(), &mut null) };
+        Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+    }
+
+    #[napi]
+    pub fn memory_resize(&self, env: Env, memory: u32, length: f64) -> bool {
+        self.inner(&env).memory_resize(memory, length as u64)
+    }
+
+    #[napi]
+    pub fn detach(&self, buffer: Unknown<'_>) -> bool {
+        #[cfg(not(windows))]
+        return unsafe { crate::v8::detach(buffer.raw()) };
+        #[cfg(windows)]
+        false
+    }
+
+    #[napi]
+    pub fn is_detachable(&self, buffer: Unknown<'_>) -> bool {
+        #[cfg(not(windows))]
+        return unsafe { crate::v8::is_detachable(buffer.raw()) };
+        #[cfg(windows)]
+        true
     }
 
     #[napi]

@@ -310,13 +310,7 @@ export const SCENARIOS: Record<string, Entry> = {
     title: "exposes the interfaces like Chromium",
     isolation: [false],
     run: async () => {
-      const pending = new Set([
-        "toFixedLengthBuffer",
-        "toResizableBuffer",
-        "promising",
-        "Suspending",
-        "SuspendError",
-      ]);
+      const pending = new Set(["promising", "Suspending", "SuspendError"]);
       const describe = (value: object): unknown =>
         Object.getOwnPropertyNames(value)
           .filter((key) => !pending.has(key))
@@ -691,6 +685,94 @@ export const SCENARIOS: Record<string, Entry> = {
           ),
         ],
       };
+    },
+  },
+  resizable: {
+    title: "turns memory buffers resizable and back like Chromium",
+    isolation: [false],
+    run: async () => {
+      const settle = (run: () => unknown): unknown => {
+        try {
+          return ["ok", run()];
+        } catch (error) {
+          return error instanceof Error
+            ? [error.constructor.name, error.message]
+            : ["thrown"];
+        }
+      };
+      const shape = (buffer: ArrayBuffer): unknown => [
+        Object.prototype.toString.call(buffer),
+        buffer.byteLength,
+        buffer.resizable,
+        buffer.maxByteLength,
+        buffer.detached,
+      ];
+      const page = 65_536;
+      const memory = new WebAssembly.Memory({ initial: 1, maximum: 4 });
+      const first = memory.buffer;
+      const result: Record<string, unknown> = {
+        first: shape(first),
+        fixedSame: memory.toFixedLengthBuffer() === first,
+      };
+      const resizable = memory.toResizableBuffer();
+      result.toResizable = [
+        shape(first),
+        shape(resizable),
+        memory.buffer === resizable,
+        memory.toResizableBuffer() === resizable,
+      ];
+      const view = new Uint8Array(resizable);
+      result.grow = [memory.grow(1), shape(resizable), view.length];
+      result.resizeUp = settle(() => {
+        resizable.resize(3 * page);
+        return [shape(resizable), view.length, memory.buffer === resizable];
+      });
+      result.resizeOdd = settle(() => resizable.resize(3 * page + 1));
+      result.resizeDown = settle(() => resizable.resize(page));
+      result.resizeSame = settle(() => {
+        resizable.resize(3 * page);
+        return shape(resizable);
+      });
+      result.resizeBeyond = settle(() => resizable.resize(5 * page));
+      result.transfer = settle(() => resizable.transfer());
+      result.transferFixed = settle(() => resizable.transferToFixedLength());
+      result.postMessage = settle(() =>
+        structuredClone(resizable, { transfer: [resizable] }),
+      );
+      const fixed = memory.toFixedLengthBuffer();
+      result.toFixed = [
+        shape(resizable),
+        shape(fixed),
+        memory.buffer === fixed,
+      ];
+      result.growFixed = [
+        memory.grow(0),
+        shape(fixed),
+        memory.buffer === fixed,
+      ];
+      result.again = settle(() => {
+        const next = memory.toResizableBuffer();
+        return [shape(next), next === resizable];
+      });
+      const unbounded = new WebAssembly.Memory({ initial: 1 });
+      result.fixedTransfer = settle(() => unbounded.buffer.transfer());
+      result.fixedPost = settle(() =>
+        structuredClone(unbounded.buffer, { transfer: [unbounded.buffer] }),
+      );
+      result.fixedAfter = shape(unbounded.buffer);
+      result.unbounded = settle(() => unbounded.toResizableBuffer());
+      const method = (name: string): ((...args: Array<unknown>) => unknown) =>
+        Reflect.get(WebAssembly.Memory.prototype, name) as (
+          ...args: Array<unknown>
+        ) => unknown;
+      result.lengths = [
+        method("toResizableBuffer").length,
+        method("toFixedLengthBuffer").length,
+      ];
+      result.receiver = settle(() =>
+        Reflect.apply(method("toResizableBuffer"), {}, []),
+      );
+      return result;
     },
   },
   sharing: {
