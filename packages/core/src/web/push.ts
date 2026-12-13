@@ -1,53 +1,63 @@
 import type { HostStorage } from "#host";
 import { nativeHost } from "#connection";
 import { useFamily } from "#native/linked";
-import type { SubscriptionRecord } from "./push-objects.ts";
+import type {
+  PushBudget,
+  StoredSubscription,
+  SubscriptionRecord,
+  VisibilityHost,
+} from "./push-objects.ts";
 import type { PushDelivery } from "./push.native.ts";
 import { DOMException } from "./events.ts";
+import { fromBase64, toBase64 } from "./notification-objects.ts";
+import Notifications from "./notifications.native.ts";
 import {
-  fromBase64,
   notificationPermission,
   requestNotificationPermission,
-  toBase64,
 } from "./notifications.ts";
+import { decryptPush, enforceUserVisible } from "./push-objects.ts";
 import Native from "./push.native.ts";
 
-type Stored = {
-  id: string;
-  scope: string;
-  endpoint: string;
-  key: string;
-  p256dh: string;
-  auth: string;
-  privateKey: JsonWebKey;
-};
+type Stored = StoredSubscription;
 type Deliver = (
   scope: string,
   data: Uint8Array<ArrayBuffer> | null,
 ) => Promise<void>;
 
 const STORE_KEY = "nativium:push";
+const BUDGET_KEY = "nativium:push-budget";
 const FAILED = "Registration failed - ";
 const VISIBLE_ONLY =
   "Chrome currently only supports the Push API for subscriptions that will result in user-visible messages. You can indicate this by calling pushManager.subscribe({userVisibleOnly: true}) instead. See https://goo.gl/yqv4Q4 for more details.";
 
-const state: { subscriptions: Array<Stored> | null; deliver: Deliver | null } =
-  { subscriptions: null, deliver: null };
+const state: {
+  subscriptions: Array<Stored> | null;
+  deliver: Deliver | null;
+  budget: PushBudget | null;
+} = { subscriptions: null, deliver: null, budget: null };
 
 function store(): HostStorage | null {
   return nativeHost()?.cache ?? null;
 }
 
-function subscriptions(): Array<Stored> {
-  if (state.subscriptions != null) return state.subscriptions;
-  let loaded: Array<Stored> = [];
+function storedValue(key: string): string | null {
   try {
     const text = store()?.load();
     const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
       string,
       string
     >;
-    loaded = JSON.parse(all[STORE_KEY] ?? "[]") as Array<Stored>;
+    return all[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function subscriptions(): Array<Stored> {
+  if (state.subscriptions != null) return state.subscriptions;
+  let loaded: Array<Stored> = [];
+  try {
+    loaded = JSON.parse(storedValue(STORE_KEY) ?? "[]") as Array<Stored>;
   } catch {}
   state.subscriptions = loaded;
   return loaded;
@@ -160,102 +170,25 @@ export function forgetPush(scope: string): void {
   void isUnsubscribed(scope);
 }
 
-async function derive(
-  ikm: Uint8Array<ArrayBuffer>,
-  salt: Uint8Array<ArrayBuffer>,
-  info: Uint8Array<ArrayBuffer>,
-  bits: number,
-): Promise<Uint8Array<ArrayBuffer>> {
-  const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, [
-    "deriveBits",
-  ]);
-  return new Uint8Array(
-    await crypto.subtle.deriveBits(
-      { name: "HKDF", hash: "SHA-256", salt, info },
-      key,
-      bits,
-    ),
-  );
-}
-
-function joined(...parts: Array<Uint8Array>): Uint8Array<ArrayBuffer> {
-  let length = 0;
-  for (const part of parts) length += part.length;
-  const out = new Uint8Array(length);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.length;
-  }
-  return out;
-}
-
-export async function decryptPush(
-  stored: { p256dh: string; auth: string; privateKey: JsonWebKey },
-  body: Uint8Array<ArrayBuffer>,
-): Promise<Uint8Array<ArrayBuffer>> {
-  const text = new TextEncoder();
-  const salt = body.slice(0, 16);
-  const idLength = body[20] ?? 0;
-  const senderKey = body.slice(21, 21 + idLength);
-  const ciphertext = body.slice(21 + idLength);
-  const privateKey = await crypto.subtle.importKey(
-    "jwk",
-    stored.privateKey,
-    { name: "ECDH", namedCurve: "P-256" },
-    false,
-    ["deriveBits"],
-  );
-  const sender = await crypto.subtle.importKey(
-    "raw",
-    senderKey,
-    { name: "ECDH", namedCurve: "P-256" },
-    false,
-    [],
-  );
-  const secret = new Uint8Array(
-    await crypto.subtle.deriveBits(
-      { name: "ECDH", public: sender },
-      privateKey,
-      256,
-    ),
-  );
-  const ikm = await derive(
-    secret,
-    fromBase64(stored.auth),
-    joined(
-      text.encode("WebPush: info\0"),
-      fromBase64(stored.p256dh),
-      senderKey,
-    ),
-    256,
-  );
-  const cek = await derive(
-    ikm,
-    salt,
-    text.encode("Content-Encoding: aes128gcm\0"),
-    128,
-  );
-  const nonce = await derive(
-    ikm,
-    salt,
-    text.encode("Content-Encoding: nonce\0"),
-    96,
-  );
-  const key = await crypto.subtle.importKey("raw", cek, "AES-GCM", false, [
-    "decrypt",
-  ]);
-  const padded = new Uint8Array(
-    await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: nonce },
-      key,
-      ciphertext,
-    ),
-  );
-  let end = padded.length - 1;
-  while (end >= 0 && padded[end] === 0) end--;
-  return padded.slice(0, end);
-}
+const visibilityHost: VisibilityHost = {
+  shownCount: async () => {
+    const shown = await Notifications.displayed();
+    return shown.length;
+  },
+  loadBudget: () => {
+    if (store() == null) return state.budget;
+    const text = storedValue(BUDGET_KEY);
+    return text == null ? null : (JSON.parse(text) as PushBudget);
+  },
+  saveBudget: (budget) => {
+    state.budget = budget;
+    store()?.set(BUDGET_KEY, JSON.stringify(budget));
+  },
+  show: async (request) => Notifications.show(request),
+  close: (key) => {
+    Notifications.close([key]);
+  },
+};
 
 async function received(delivery: PushDelivery): Promise<void> {
   const list = subscriptions();
@@ -267,6 +200,8 @@ async function received(delivery: PushDelivery): Promise<void> {
     const body = delivery.payload === "" ? null : fromBase64(delivery.payload);
     const data = body == null ? null : await decryptPush(stored, body);
     await state.deliver?.(stored.scope, data);
+    if (document.visibilityState !== "visible")
+      await enforceUserVisible(visibilityHost, stored.scope, location.origin);
   } catch (error) {
     reportError(error);
   } finally {

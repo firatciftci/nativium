@@ -49,6 +49,7 @@
     "@awesome.me/webawesome": "3.15.0",
     "@emotion/sheet": "1.4.0",
     "@formatjs/intl-datetimeformat": "8.2.3",
+    "@nativium/push": "workspace:*",
     "@nativium/svelte": "workspace:*",
     "@nativium/vite": "workspace:*",
     "@tanstack/query-async-storage-persister": "5.108.7",

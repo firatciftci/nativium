@@ -1,3 +1,4 @@
+import type { NotificationRequest } from "./notifications.native.ts";
 import { deserialize, serializeMessage } from "./clone.ts";
 import { EventTarget, missingArguments, withEventHandlers } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
@@ -336,4 +337,55 @@ export function noActiveWorker(): TypeError {
   return new TypeError(
     `${SHOW}No active registration available on the ServiceWorkerRegistration.`,
   );
+}
+
+export type StoredNotification = Omit<NotificationRecord, "data"> & {
+  key: string;
+  data: string;
+};
+
+export function toBase64(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCodePoint(byte);
+  return btoa(text);
+}
+
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (const [index, char] of [...binary].entries())
+    bytes[index] = char.codePointAt(0) ?? 0;
+  return bytes;
+}
+
+export function storedNotification(
+  scope: string,
+  record: NotificationRecord,
+): StoredNotification {
+  const id = crypto.randomUUID();
+  const key = record.tag === "" ? id : `${scope}#${record.tag}`;
+  return { ...record, id, scope, key, data: toBase64(record.data) };
+}
+
+export function storedRecord(stored: StoredNotification): NotificationRecord {
+  const { key: _key, data, ...rest } = stored;
+  return { ...rest, data: fromBase64(data) };
+}
+
+export function notificationRequest(
+  stored: StoredNotification,
+): NotificationRequest {
+  return {
+    id: stored.id,
+    key: stored.key,
+    title: stored.title,
+    body: stored.body,
+    isSilent: stored.silent === true,
+    isRenotify: stored.renotify,
+    requiresInteraction: stored.requireInteraction,
+    buttons: stored.actions.map(({ action, title }) => ({ action, title })),
+    timestamp: stored.timestamp,
+    showAt: stored.showTrigger ?? 0,
+    record: JSON.stringify(stored),
+  };
 }

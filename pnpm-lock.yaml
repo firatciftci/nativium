@@ -954,6 +954,9 @@ importers:
       '@formatjs/intl-datetimeformat':
         specifier: 8.2.3
         version: 8.2.3(patch_hash=b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4)
+      '@nativium/push':
+        specifier: workspace:*
+        version: link:../push
       '@nativium/svelte':
         specifier: workspace:*
         version: link:../svelte
@@ -1175,6 +1178,8 @@ importers:
         version: 3.5.47(typescript@6.0.3)
     linkDirectory: false
     publishDirectory: dist
+
+  packages/push: {}
 
   packages/react-router:
     dependencies:

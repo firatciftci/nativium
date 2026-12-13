@@ -602,6 +602,7 @@ export type HeadlessNotification = {
   buttons: Array<{ action: string; title: string }>;
   timestamp: number;
   showAt: number;
+  record: string;
 };
 ```
 
@@ -641,6 +642,7 @@ export interface HeadlessPush {
     subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
     data?: string | Uint8Array,
   ): Promise<void>;
+  deliver(subscription: string, payload: string): Promise<void>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```

@@ -22,6 +22,7 @@ import dev.nativium.specs.NotificationRequest
 import dev.nativium.specs.NotificationResponse
 import dev.nativium.specs.NotificationsHostPermission
 import dev.nativium.specs.NotificationsHostPermissionState
+import dev.nativium.specs.ShownNotification
 import dev.nativium.specs.SnNotificationsObservable
 import dev.nativium.specs.SnNotificationsSpec
 import java.util.UUID
@@ -36,6 +37,7 @@ internal object NotificationResponses {
   const val ID = "dev.nativium.notification"
   const val ACTION = "dev.nativium.notification.action"
   const val CLOSED = "dev.nativium.notification.closed"
+  const val RECORD = "dev.nativium.notification.record"
   private const val STORE = "nativium.notifications"
   private const val QUEUE = "queue"
   private val main = Handler(Looper.getMainLooper())
@@ -48,6 +50,7 @@ internal object NotificationResponses {
         id = id,
         action = intent.getStringExtra(ACTION) ?: "",
         isClosed = intent.getBooleanExtra(CLOSED, false),
+        record = "",
       )
     intent.removeExtra(ID)
     main.post { deliver(context.applicationContext, response) }
@@ -72,7 +75,7 @@ internal object NotificationResponses {
     main.post {
       for (index in 0 until queue.length()) {
         val item = queue.getJSONObject(index)
-        next(NotificationResponse(item.getString("id"), item.getString("action"), item.getBoolean("isClosed")))
+        next(NotificationResponse(item.getString("id"), item.getString("action"), item.getBoolean("isClosed"), ""))
       }
     }
   }
@@ -93,6 +96,19 @@ internal object NotificationTriggers {
     return PendingIntent.getBroadcast(context, key.hashCode(), intent, flags or PendingIntent.FLAG_IMMUTABLE)
   }
 
+  private fun arm(context: Context, key: String, showAt: Long) {
+    val intent = pending(context, key, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+    context.getSystemService(AlarmManager::class.java).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, showAt, intent)
+  }
+
+  fun rescheduleAll(context: Context) {
+    val now = System.currentTimeMillis()
+    for ((key, value) in context.getSharedPreferences(STORE, 0).all) {
+      val showAt = (value as? String)?.let { runCatching { JSONObject(it).getDouble("showAt").toLong() }.getOrNull() } ?: continue
+      if (showAt <= now) show(context, key) else arm(context, key, showAt)
+    }
+  }
+
   fun schedule(context: Context, request: NotificationRequest) {
     val buttons = JSONArray()
     for (button in request.buttons) buttons.put(JSONObject().put("action", button.action).put("title", button.title))
@@ -107,10 +123,9 @@ internal object NotificationTriggers {
         .put("buttons", buttons)
         .put("timestamp", request.timestamp)
         .put("showAt", request.showAt)
+        .put("record", request.record)
     context.getSharedPreferences(STORE, 0).edit().putString(request.key, stored.toString()).apply()
-    val alarm = context.getSystemService(AlarmManager::class.java)
-    val intent = pending(context, request.key, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-    alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, request.showAt.toLong(), intent)
+    arm(context, request.key, request.showAt.toLong())
   }
 
   fun ids(context: Context): List<String> =
@@ -125,7 +140,10 @@ internal object NotificationTriggers {
   }
 
   fun fire(context: Context, intent: Intent) {
-    val key = intent.getStringExtra(KEY) ?: return
+    show(context, intent.getStringExtra(KEY) ?: return)
+  }
+
+  private fun show(context: Context, key: String) {
     val preferences = context.getSharedPreferences(STORE, 0)
     val stored = preferences.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
     preferences.edit().remove(key).apply()
@@ -143,6 +161,7 @@ internal object NotificationTriggers {
         buttons = buttons,
         timestamp = stored.getDouble("timestamp"),
         showAt = stored.getDouble("showAt"),
+        record = stored.optString("record"),
       )
     try {
       NotificationPoster.post(context, request)
@@ -154,6 +173,12 @@ internal object NotificationTriggers {
 public class NotificationTriggerReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     NotificationTriggers.fire(context, intent)
+  }
+}
+
+public class NotificationRescheduleReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    NotificationTriggers.rescheduleAll(context)
   }
 }
 
@@ -203,7 +228,12 @@ internal object NotificationPoster {
         .setDeleteIntent(
           PendingIntent.getBroadcast(context, code, dismissed, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE),
         )
-        .addExtras(android.os.Bundle().apply { putString(NotificationResponses.ID, request.id) })
+        .addExtras(
+          android.os.Bundle().apply {
+            putString(NotificationResponses.ID, request.id)
+            putString(NotificationResponses.RECORD, request.record)
+          },
+        )
     for ((index, button) in request.buttons.withIndex())
       builder.addAction(0, button.title, opening(context, request, button.action, code + index + 1))
     NotificationManagerCompat.from(context).notify(request.key, 0, builder.build())
@@ -269,9 +299,10 @@ internal class NotificationsHost : SnNotificationsSpec() {
     }
   }
 
-  override suspend fun displayed(): List<String> =
+  override suspend fun displayed(): List<ShownNotification> =
     context.getSystemService(NotificationManager::class.java).activeNotifications.mapNotNull {
-      it.notification.extras.getString(NotificationResponses.ID)
+      val extras = it.notification.extras
+      extras.getString(NotificationResponses.ID)?.let { id -> ShownNotification(id, extras.getString(NotificationResponses.RECORD) ?: "") }
     }
 
   override suspend fun scheduled(): List<String> = NotificationTriggers.ids(context)
@@ -285,8 +316,10 @@ internal class NotificationsHost : SnNotificationsSpec() {
 
   override fun observe(member: SnNotificationsObservable, active: Boolean) {
     when (member) {
-      SnNotificationsObservable.Responded ->
+      SnNotificationsObservable.Responded -> {
+        if (active) NotificationTriggers.rescheduleAll(context.applicationContext)
         NotificationResponses.listen(context.applicationContext, if (active) ::emitResponded else null)
+      }
     }
   }
 
