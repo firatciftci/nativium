@@ -884,6 +884,17 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
       return jsi::Value::undefined();
     }));
   }
+  if (auto *windows = jsi::castInterface<facebook::hermes::IHermesWindowProxy>(&rt)) {
+    host.setProperty(rt, "createWindowProxy", detail::hostFunction(rt, "createWindowProxy", 1, [windows](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1 || !args[0].isObject()) throw jsi::JSError(rt, "createWindowProxy needs a global object");
+      return jsi::Value(windows->createWindowProxy(args[0].getObject(rt)));
+    }));
+    host.setProperty(rt, "setWindowProxyTarget", detail::hostFunction(rt, "setWindowProxyTarget", 2, [windows](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 2 || !args[0].isObject() || !args[1].isObject()) throw jsi::JSError(rt, "setWindowProxyTarget needs a WindowProxy and a global object");
+      windows->setWindowProxyTarget(args[0].getObject(rt), args[1].getObject(rt));
+      return jsi::Value::undefined();
+    }));
+  }
   if (auto *memory = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt)) {
     memory->setAtomicsWake([runtime = runtime_] { sn_ports_wake(runtime); });
     host.setProperty(rt, "shareBuffer", detail::hostFunction(rt, "shareBuffer", 1, [memory](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {

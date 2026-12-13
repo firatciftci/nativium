@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: WindowProxy identity in Hermes
+
+- A navigation gives a frame a new realm, while script keeps one WindowProxy for the frame. Patch `0033` adds `IHermesWindowProxy`. `createWindowProxy(global)` makes a proxy with an empty handler around a realm's global object, so every operation (property access, the prototype, `defineProperty`, and enumeration) reaches the current global. `setWindowProxyTarget(proxy, global)` points it at the next realm's global, and the shared host exposes both as `createWindowProxy` and `setWindowProxyTarget`.
+- Each realm now has a [[GlobalThisValue]] apart from its global object. Hermes used the global object as `this` in global code, in `eval` code, and in sloppy functions called without a `this`. Once a realm has one, these now get the WindowProxy; a function from a frame's old realm sees the new Window through its `this`, as in Chromium. Global variable lookups still go to the realm's own global object, as the standard requires. The host defines `globalThis`, `window`, and similar properties to return the proxy.
+- The new lit test (`window-proxy.js`) runs Chromium's steps for an iframe navigated with `srcdoc` on two realms and gives Chromium's output. A probe of the same steps through the host gives that output on sn-intl and sn-android-2. test262 still fails the same 240 tests. check-hermes also stays at its baseline of 18.
+
 ### 2026-12-13: unresolvable references in Hermes
 
 - Patch `0032` makes an unresolved reference raise V8's message, `x is not defined`, instead of Hermes's `Property 'x' doesn't exist`. Hermes raises this error only for global reads and strict writes that miss (including a miss through a proxy in the global object's prototype chain), so one helper on `Runtime` covers all three places that raised it.
