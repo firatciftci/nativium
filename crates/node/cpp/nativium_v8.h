@@ -18,6 +18,8 @@ bool nativium_v8_set_detachable(napi_value buffer, bool detachable);
 bool nativium_v8_is_detachable(napi_value buffer);
 bool nativium_v8_detach(napi_value buffer);
 
+napi_value nativium_v8_borrowed_array_buffer(uint8_t *data, size_t length);
+
 typedef struct NativiumResizableBuffer NativiumResizableBuffer;
 
 NativiumResizableBuffer *nativium_v8_resizable_buffer_new(size_t length, size_t max_length);

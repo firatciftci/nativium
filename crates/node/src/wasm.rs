@@ -67,11 +67,6 @@ fn pin(value: sys::napi_value) -> sys::napi_value {
     value
 }
 
-#[cfg(windows)]
-fn pin(value: sys::napi_value) -> sys::napi_value {
-    value
-}
-
 unsafe extern "C" fn keep(_env: sys::napi_env, _data: *mut c_void, _hint: *mut c_void) {}
 
 fn external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
@@ -94,7 +89,18 @@ fn external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
     if status != sys::Status::napi_ok {
         return Err(napi::Error::from_reason("couldn't create an ArrayBuffer"));
     }
-    Ok(unsafe { Unknown::from_raw_unchecked(raw, pin(value)) })
+    Ok(unsafe { Unknown::from_raw_unchecked(raw, value) })
+}
+
+#[cfg(not(windows))]
+fn memory_external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
+    let value = pin(unsafe { crate::v8::borrowed_array_buffer(data, len) });
+    Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) })
+}
+
+#[cfg(windows)]
+fn memory_external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
+    external(env, data, len)
 }
 
 #[napi]
@@ -223,7 +229,7 @@ impl WasmContext {
                 let value = unsafe { crate::v8::external_shared_array_buffer(data, len, owner) };
                 Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) })
             }
-            _ => external(&env, data, len),
+            _ => memory_external(&env, data, len),
         }
     }
 

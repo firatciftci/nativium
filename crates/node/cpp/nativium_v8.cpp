@@ -36,11 +36,12 @@ struct Release {
   void *context;
 };
 
-thread_local v8::Global<v8::Function> originalResize;
+thread_local v8::Isolate *resizeIsolate = nullptr;
+thread_local v8::Eternal<v8::Function> originalResize;
 
 v8::MaybeLocal<v8::Function> resizeOf(v8::Isolate *isolate, v8::Local<v8::Context> context,
                                       v8::Local<v8::ArrayBuffer> buffer) {
-  if (!originalResize.IsEmpty()) return originalResize.Get(isolate);
+  if (resizeIsolate == isolate) return originalResize.Get(isolate);
   v8::Local<v8::Value> resize;
   if (!buffer->Get(context, v8::String::NewFromUtf8Literal(isolate, "resize")).ToLocal(&resize) ||
       !resize->IsFunction())
@@ -68,6 +69,13 @@ extern "C" napi_value nativium_v8_external_shared_array_buffer(uint8_t *data, si
       },
       new Release{release, context});
   return toNapi(v8::SharedArrayBuffer::New(isolate, std::move(store)));
+}
+
+extern "C" napi_value nativium_v8_borrowed_array_buffer(uint8_t *data, size_t length) {
+  v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  std::unique_ptr<v8::BackingStore> store =
+      v8::ArrayBuffer::NewBackingStore(data, length, [](void *, size_t, void *) {}, nullptr);
+  return toNapi(v8::ArrayBuffer::New(isolate, std::move(store)));
 }
 
 extern "C" bool nativium_v8_set_detachable(napi_value value, bool detachable) {
@@ -116,13 +124,14 @@ extern "C" NativiumResizableBuffer *nativium_v8_resizable_buffer_new(size_t leng
 }
 
 extern "C" void nativium_v8_capture_resize(void) {
-  if (!originalResize.IsEmpty()) return;
   v8::Isolate *isolate = v8::Isolate::GetCurrent();
+  if (resizeIsolate == isolate) return;
   v8::HandleScope scope(isolate);
   v8::Local<v8::Context> context = isolate->GetCurrentContext();
   v8::Local<v8::Function> resize;
-  if (resizeOf(isolate, context, v8::ArrayBuffer::New(isolate, 0)).ToLocal(&resize))
-    originalResize.Reset(isolate, resize);
+  if (!resizeOf(isolate, context, v8::ArrayBuffer::New(isolate, 0)).ToLocal(&resize)) return;
+  originalResize.Set(isolate, resize);
+  resizeIsolate = isolate;
 }
 
 static v8::Local<v8::ArrayBuffer> current(NativiumResizableBuffer *buffer, v8::Isolate *isolate) {
