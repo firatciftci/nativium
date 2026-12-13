@@ -17,6 +17,9 @@ unsafe extern "C" {
         release: Release,
         context: *mut c_void,
     ) -> napi_value;
+    fn nativium_v8_set_detachable(buffer: napi_value, detachable: bool) -> bool;
+    fn nativium_v8_is_detachable(buffer: napi_value) -> bool;
+    fn nativium_v8_detach(buffer: napi_value) -> bool;
     fn nativium_v8_resizable_buffer_new(length: usize, max_length: usize) -> *mut RawResizable;
     fn nativium_v8_resizable_buffer_value(buffer: *const RawResizable) -> napi_value;
     fn nativium_v8_resizable_buffer_data(buffer: *const RawResizable) -> *mut u8;
@@ -39,6 +42,24 @@ pub unsafe fn external_shared_array_buffer<T: Send + 'static>(
 ) -> napi_value {
     let context = Box::into_raw(Box::new(owner)).cast::<c_void>();
     unsafe { nativium_v8_external_shared_array_buffer(data, length, release_box::<T>, context) }
+}
+
+/// # Safety
+/// `buffer` must be a live value in a Node-API call on its JS thread.
+pub unsafe fn set_detachable(buffer: napi_value, detachable: bool) -> bool {
+    unsafe { nativium_v8_set_detachable(buffer, detachable) }
+}
+
+/// # Safety
+/// `buffer` must be a live value in a Node-API call on its JS thread.
+pub unsafe fn is_detachable(buffer: napi_value) -> bool {
+    unsafe { nativium_v8_is_detachable(buffer) }
+}
+
+/// # Safety
+/// `buffer` must be a live value in a Node-API call on its JS thread.
+pub unsafe fn detach(buffer: napi_value) -> bool {
+    unsafe { nativium_v8_detach(buffer) }
 }
 
 pub struct ResizableBuffer(NonNull<RawResizable>);

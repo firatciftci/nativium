@@ -231,6 +231,7 @@ export type Host = Backend & {
   portStart?: (port: number) => void;
   portClose?: (port: number) => void;
   portJoin?: (name: string) => number;
+  isDetachable?: (buffer: ArrayBuffer) => boolean;
   shareBuffer?: (buffer: object) => number;
   sharedBuffer?: (id: number) => object | null;
   portMessage?: (
