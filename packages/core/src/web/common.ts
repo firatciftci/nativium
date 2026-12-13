@@ -7,7 +7,7 @@ import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
-import { installTransfer, structuredClone } from "./clone.ts";
+import { structuredClone } from "./clone.ts";
 import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
@@ -41,7 +41,6 @@ export const native = (globalThis as typeof globalThis & { __nativium?: Host })
   .__nativium;
 
 installConsole();
-installTransfer();
 installPerformance();
 
 const randomBytes = native?.randomBytes;

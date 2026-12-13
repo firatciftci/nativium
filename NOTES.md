@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: well-known symbols and resizable buffers in Hermes
+
+- Patch `0023` adds `Symbol.species`, `Symbol.unscopables`, `Symbol.dispose`, and `Symbol.asyncDispose` to Hermes. With them, `Symbol` now has Chromium's 15 well-known symbols, in V8's order. Before that, a library that reads every well-known symbol when it loads (seroval, which TanStack Start uses in development) threw on devices.
+- `Array`, `ArrayBuffer`, `SharedArrayBuffer`, `Map`, `Set`, `Promise`, `RegExp`, and `%TypedArray%` have a `get [Symbol.species]` accessor. The `Array` methods `concat`, `filter`, `flat`, `flatMap`, `map`, `slice`, and `splice`, the `slice` methods of both buffers, `RegExp`'s `split` and `matchAll`, and the typed array methods `map`, `filter`, `slice`, and `subarray` create their results with the species constructor and throw V8's messages. `Array.prototype[Symbol.unscopables]` has Chromium's names and descriptor.
+- `Symbol.dispose` and `Symbol.asyncDispose` come without `DisposableStack`, `AsyncDisposableStack`, `using`, or `Iterator.prototype[Symbol.dispose]`. A native module's `close` method is now also its `[Symbol.dispose]` on every host.
+- Patch `0022` adds resizable `ArrayBuffer`s and growable `SharedArrayBuffer`s, with `transfer`, `transferToFixedLength`, and `detached`. A view without a length tracks its buffer's length. When the view is out of bounds, it behaves like a detached one. The runtime's `transfer` polyfill is gone; `structuredClone` doesn't keep a buffer resizable yet.
+- test262's `Symbol.species`, `Symbol.unscopables`, `resizable-arraybuffer`, and `arraybuffer-transfer` features now run, with 242 failures (243 before). Tests that need the `with` statement, `toSorted`, or the typed array `toReversed`, `toSorted`, and `with` methods are skipped. The new lit test (`species.js`) expects V8's output.
+- On sn-shared and sn-android-2, a probe of 39 lines (the descriptors, species in each constructor, and the error messages) gives Chromium's output.
+- Prior art checked: ES2025's ArraySpeciesCreate, SpeciesConstructor, and TypedArraySpeciesCreate, V8's messages, and static_h, which still lacks `Symbol.species` (7c26c505 records it as a known issue).
+
 ### 2026-12-13: `window` in Chromium's prototype shape, and child frames
 
 - Every Hermes runtime now turns on `SettableGlobalPrototype` (patch `0016`). `installWindow()` builds Chromium's chain: `window`, then `Window.prototype`, then the named properties object (`WindowProperties`), then `EventTarget.prototype`. `window` prints `[object Window]`, `window instanceof EventTarget` is `true`, and `Window` has Chromium's constants and constructor errors. The headless host sets the same chain on Node's global and removes Node's own `"global"` tag.

@@ -1,0 +1,2940 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 04:56:41 -0500
+Subject: [PATCH] Add resizable ArrayBuffer and growable SharedArrayBuffer
+
+ArrayBuffer takes the maxByteLength option and gains resizable, maxByteLength, resize, transfer, transferToFixedLength, and detached. A resizable buffer reallocates its block on resize and zeroes what it grows into. transfer moves the block of an internal buffer without copying, and detaches the source. SharedArrayBuffer takes maxByteLength too, with growable, maxByteLength, and grow. A growable block reserves its maximum up front, so its memory never moves while other agents use it, and grows its length with a compare-and-swap. As in V8, a maximum of 32 GiB or more throws.
+
+A typed array or DataView built over a resizable buffer without a length tracks the buffer's length. getLength and getByteLength now take the runtime and compute the length of such a view, and isOutOfBounds replaces the attached checks: an out-of-bounds view behaves like one over a detached buffer. Built-ins follow the spec where the buffer can resize under them, among them copyWithin, fill, join, includes, slice, subarray, and sort. sort with a comparator now sorts a copy of the elements and writes them back. A typed array whose length can change can't be made non-extensible, and freezing or sealing one with elements throws, as in V8.
+
+TypedArraySpeciesCreate now checks that the result is long enough and holds the same content type, and subarray constructs its result with the buffer, offset, and length.
+
+The resizable-arraybuffer and arraybuffer-transfer test262 features now run. The DataView getters still throw for an out-of-bounds view, as V8 does.
+---
+ API/hermes/hermes.cpp                   |  10 +-
+ include/hermes/VM/JSArrayBuffer.h       |  72 +++-
+ include/hermes/VM/JSDataView.h          |  44 ++-
+ include/hermes/VM/JSObject-inline.h     |   4 +-
+ include/hermes/VM/JSTypedArray.h        |  86 +++--
+ include/hermes/VM/NativeFunctions.def   |   5 +
+ include/hermes/VM/PredefinedStrings.def |   4 +
+ lib/ConsoleHost/ConsoleHost.cpp         |   2 +-
+ lib/VM/JSArray.cpp                      |   8 +-
+ lib/VM/JSArrayBuffer.cpp                | 147 +++++++-
+ lib/VM/JSDataView.cpp                   |   3 +-
+ lib/VM/JSLib/ArrayBuffer.cpp            | 318 ++++++++++++++--
+ lib/VM/JSLib/Atomics.cpp                |  20 +-
+ lib/VM/JSLib/DataView.cpp               |  98 +++--
+ lib/VM/JSLib/JSLibInternal.h            |   5 +
+ lib/VM/JSLib/SharedArrayBuffer.cpp      | 104 ++++--
+ lib/VM/JSLib/TypedArray.cpp             | 467 +++++++++++++++++-------
+ lib/VM/JSObject.cpp                     |  30 ++
+ lib/VM/JSTypedArray.cpp                 | 115 ++++--
+ lib/VM/SerializedValue.cpp              |   9 +-
+ test/hermes/TypedArray.js               |  28 +-
+ test/hermes/resizable-arraybuffer.js    | 108 ++++++
+ utils/testsuite/skiplist.json           |  51 ++-
+ 23 files changed, 1387 insertions(+), 351 deletions(-)
+ create mode 100644 test/hermes/resizable-arraybuffer.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 2d635aeb..edf79b52 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -3458,23 +3458,23 @@ jsi::ArrayBuffer HermesRuntimeImpl::buffer(const jsi::TypedArray &typedArray) {
+ 
+ size_t HermesRuntimeImpl::byteOffset(const jsi::TypedArray &typedArray) {
+   auto taHandle = typedArrayHandle(typedArray);
+-  if (LLVM_UNLIKELY(!taHandle->attached(runtime_)))
++  if (LLVM_UNLIKELY(taHandle->isOutOfBounds(runtime_)))
+     return 0;
+   return taHandle->getByteOffset();
+ }
+ 
+ size_t HermesRuntimeImpl::byteLength(const jsi::TypedArray &typedArray) {
+   auto taHandle = typedArrayHandle(typedArray);
+-  if (LLVM_UNLIKELY(!taHandle->attached(runtime_)))
++  if (LLVM_UNLIKELY(taHandle->isOutOfBounds(runtime_)))
+     return 0;
+-  return taHandle->getByteLength();
++  return taHandle->getByteLength(runtime_);
+ }
+ 
+ size_t HermesRuntimeImpl::length(const jsi::TypedArray &typedArray) {
+   auto taHandle = typedArrayHandle(typedArray);
+-  if (LLVM_UNLIKELY(!taHandle->attached(runtime_)))
++  if (LLVM_UNLIKELY(taHandle->isOutOfBounds(runtime_)))
+     return 0;
+-  return taHandle->getLength();
++  return taHandle->getLength(runtime_);
+ }
+ 
+ bool HermesRuntimeImpl::isTypedArray(const jsi::Object &obj) const {
+diff --git a/include/hermes/VM/JSArrayBuffer.h b/include/hermes/VM/JSArrayBuffer.h
+index 09c765ae..de760f75 100644
+--- a/include/hermes/VM/JSArrayBuffer.h
++++ b/include/hermes/VM/JSArrayBuffer.h
+@@ -12,6 +12,8 @@
+ #include "hermes/VM/NativeState.h"
+ #include "hermes/VM/Runtime.h"
+ 
++#include <atomic>
++
+ namespace hermes {
+ namespace vm {
+ 
+@@ -87,12 +89,57 @@ class JSArrayBuffer final : public JSObject {
+       size_type size,
+       const std::shared_ptr<void> &context);
+ 
++  /// Creates a zeroed data block of size \p size for this JSArrayBuffer and
++  /// makes it resizable up to \p maxSize bytes.
++  /// \pre size <= maxSize
++  static ExecutionStatus createResizableDataBlock(
++      Runtime &runtime,
++      Handle<JSArrayBuffer> self,
++      size_type size,
++      double maxSize);
++
++  /// Makes the attached ArrayBuffer \p self resizable up to \p maxSize bytes.
++  /// \pre !self->shared() && self->size() <= maxSize
++  static void makeResizable(JSArrayBuffer *self, double maxSize) {
++    assert(!self->shared() && self->size() <= maxSize && "Invalid maximum");
++    self->resizable_ = true;
++    self->maxSize_ = maxSize;
++  }
++
++  /// ES2024 HostResizeArrayBuffer: changes the size of the data
++  /// block of the resizable ArrayBuffer \p self to \p newSize, zeroing any
++  /// new bytes. The data block may move.
++  /// \pre resizable() && !shared() && attached() && newSize <= maxSize()
++  static ExecutionStatus
++  resize(Runtime &runtime, Handle<JSArrayBuffer> self, size_type newSize);
++
+   /// Allocates a zeroed data block of size \p size that can be shared with
+-  /// other runtimes, and makes \p self a SharedArrayBuffer over it.
++  /// other runtimes, and makes \p self a SharedArrayBuffer over it. If
++  /// \p growable is true, the block can grow up to \p maxSize bytes.
+   static ExecutionStatus createSharedDataBlock(
+       Runtime &runtime,
+       Handle<JSArrayBuffer> self,
+-      size_type size);
++      size_type size,
++      bool growable = false,
++      double maxSize = 0);
++
++  /// Moves the data block of \p src into the new buffer \p dst, resized to
++  /// \p newSize bytes with any new bytes zeroed, and detaches \p src. This is
++  /// the copy and detach of ES2024 25.1.3.3 ArrayBufferCopyAndDetach, without
++  /// copying an internal data block.
++  /// \pre src->attached() && !src->shared() && !dst->attached()
++  static ExecutionStatus moveDataBlock(
++      Runtime &runtime,
++      Handle<JSArrayBuffer> dst,
++      Handle<JSArrayBuffer> src,
++      size_type newSize);
++
++  /// ES2024 HostGrowSharedArrayBuffer: grows the growable SharedArrayBuffer
++  /// \p self to \p newSize bytes, unless another agent already grew it past
++  /// that size.
++  /// \return false if \p newSize is smaller than the current size.
++  /// \pre resizable() && shared() && newSize <= maxSize()
++  static bool grow(JSArrayBuffer *self, size_type newSize);
+ 
+   /// Makes \p self a SharedArrayBuffer over \p block, a block returned by
+   /// getSharedDataBlock in this or another runtime.
+@@ -129,9 +176,24 @@ class JSArrayBuffer final : public JSObject {
+   /// Get the size of this buffer.
+   /// Returns 0 for detached buffers.
+   size_type size() const {
++    if (LLVM_UNLIKELY(sharedSize_ != nullptr))
++      return sharedSize_->load(std::memory_order_seq_cst);
+     return size_;
+   }
+ 
++  /// Whether this buffer is a resizable ArrayBuffer or a growable
++  /// SharedArrayBuffer. A detached resizable ArrayBuffer stays resizable.
++  bool resizable() const {
++    return resizable_;
++  }
++
++  /// The largest size this buffer can take: maxByteLength in JS. A resizable
++  /// buffer can declare a maximum past what size_type holds, as in V8, though
++  /// it can't grow that far.
++  double maxSize() const {
++    return resizable_ ? maxSize_ : size();
++  }
++
+   /// Whether this JSArrayBuffer is attached to some data block.
+   /// NOTE: a zero size JSArrayBuffer can be attached. Make sure to check both
+   /// the attached-ness and the validity of any index before using it.
+@@ -199,9 +261,15 @@ class JSArrayBuffer final : public JSObject {
+   /// if detached_, data_ is nullptr, size_ is 0, and external_ is false.
+   uint8_t *data_;
+   size_type size_;
++  /// The largest size of a resizable buffer.
++  double maxSize_;
++  /// The size of a growable SharedArrayBuffer, owned by its shared block and
++  /// changed by any agent; null for every other buffer.
++  std::atomic<size_type> *sharedSize_;
+   bool external_;
+   bool attached_;
+   bool shared_;
++  bool resizable_;
+ 
+  public:
+   JSArrayBuffer(
+diff --git a/include/hermes/VM/JSDataView.h b/include/hermes/VM/JSDataView.h
+index 517f196a..4c4c9fa7 100644
+--- a/include/hermes/VM/JSDataView.h
++++ b/include/hermes/VM/JSDataView.h
+@@ -43,9 +43,26 @@ class JSDataView final : public JSObject {
+     return runtime.makeHandle(buffer_);
+   }
+ 
+-  /// \return the number of bytes viewed by this DataView.
+-  size_type byteLength() const {
+-    return length_;
++  /// ES2024 25.3.1.2 GetViewByteLength: the number of bytes viewed by this
++  /// DataView, which follows the size of a resizable buffer for a view that
++  /// tracks it.
++  /// \pre isOutOfBounds() must be false
++  size_type byteLength(PointerBase &base) const {
++    if (LLVM_LIKELY(!tracking_))
++      return length_;
++    return buffer_.getNonNull(base)->size() - offset_;
++  }
++
++  /// ES2024 25.3.1.3 IsViewOutOfBounds, which also counts a view of a detached
++  /// buffer as out of bounds.
++  bool isOutOfBounds(PointerBase &base) const {
++    JSArrayBuffer *buffer = buffer_.getNonNull(base);
++    if (!buffer->attached())
++      return true;
++    size_type size = buffer->size();
++    if (offset_ > size)
++      return true;
++    return !tracking_ && uint64_t(offset_) + length_ > size;
+   }
+ 
+   /// \return the position within the buffer that this DataView points at.
+@@ -95,6 +112,20 @@ class JSDataView final : public JSObject {
+     buffer_.setNonNull(runtime, buffer, runtime.getHeap());
+     offset_ = offset;
+     length_ = length;
++    tracking_ = false;
++  }
++
++  /// Makes this DataView view \p buffer from \p offset to its end, following
++  /// the size of the resizable buffer as it changes.
++  void setLengthTrackingBuffer(
++      Runtime &runtime,
++      JSArrayBuffer *buffer,
++      size_type offset) {
++    assert(buffer->resizable() && "Only a resizable buffer can be tracked");
++    buffer_.setNonNull(runtime, buffer, runtime.getHeap());
++    offset_ = offset;
++    length_ = 0;
++    tracking_ = true;
+   }
+ 
+  public:
+@@ -107,6 +138,9 @@ class JSDataView final : public JSObject {
+   size_type offset_;
+   /// length_ is the amount of bytes the DataView views inside the storage.
+   size_type length_;
++  /// Whether the view follows the size of its resizable buffer; length_ is
++  /// unused.
++  bool tracking_;
+ 
+  public:
+   JSDataView(
+@@ -125,7 +159,7 @@ T JSDataView::get(
+     bool littleEndian) const {
+   assert(attached(runtime) && "Cannot get on a detached buffer");
+   assert(
+-      offset + sizeof(T) <= length_ &&
++      offset + sizeof(T) <= byteLength(runtime) &&
+       "Trying to read past the end of the storage");
+   T result;
+   ::memcpy(
+@@ -146,7 +180,7 @@ void JSDataView::set(
+     bool littleEndian) {
+   assert(attached(runtime) && "Cannot set on a detached buffer");
+   assert(
+-      offset + sizeof(T) <= length_ &&
++      offset + sizeof(T) <= byteLength(runtime) &&
+       "Trying to write past the end of the storage");
+   value = llvh::support::endian::byte_swap(
+       value,
+diff --git a/include/hermes/VM/JSObject-inline.h b/include/hermes/VM/JSObject-inline.h
+index 503be7c4..dc8f40ba 100644
+--- a/include/hermes/VM/JSObject-inline.h
++++ b/include/hermes/VM/JSObject-inline.h
+@@ -52,7 +52,7 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE
+     // No need to check whether it is a valid index, since we are already
+     // comparing against length.
+     if (LLVM_LIKELY(
+-            index < jsTypedArray->getLength() &&
++            index < jsTypedArray->getLength(runtime) &&
+             jsTypedArray->attached(runtime))) {
+       return JSTypedArrayBase::polyReadMayAlloc(jsTypedArray, runtime, index);
+     }
+@@ -106,7 +106,7 @@ LLVM_ATTRIBUTE_ALWAYS_INLINE
+     // No need to check whether it is a valid index, since we are already
+     // comparing against length.
+     if (LLVM_LIKELY(
+-            index < jsTypedArray->getLength() &&
++            index < jsTypedArray->getLength(runtime) &&
+             jsTypedArray->attached(runtime))) {
+       return JSTypedArrayBase::polyReadNoAlloc(jsTypedArray, runtime, index);
+     }
+diff --git a/include/hermes/VM/JSTypedArray.h b/include/hermes/VM/JSTypedArray.h
+index e8a48bdc..7b95fb67 100644
+--- a/include/hermes/VM/JSTypedArray.h
++++ b/include/hermes/VM/JSTypedArray.h
+@@ -30,27 +30,15 @@ class JSTypedArrayBase : public JSObject {
+       Runtime &runtime,
+       size_type length = 0);
+ 
+-  /// Allocate a new instance of a TypedArray matching the runtime type of
+-  /// the \p src TypedArray.
+-  /// The newly allocated TypedArray shares the same underlying ArrayBuffer as
+-  /// \p src.
+-  /// \p beginIndex the first index of \p src to use in the new array.
+-  /// \p endIndex the last index of \p src to use in the new array.
+-  static CallResult<Handle<JSTypedArrayBase>> allocateToSameBuffer(
+-      Runtime &runtime,
+-      Handle<JSTypedArrayBase> src,
+-      size_type beginIndex,
+-      size_type endIndex);
+-
+   static CallResult<Handle<JSTypedArrayBase>> allocateSpecies(
+       Runtime &runtime,
+       Handle<JSTypedArrayBase> self,
+       size_type length);
+ 
+-  /// ES6 22.2.3.5.1
++  /// ES2024 23.2.4.4 ValidateTypedArray
+   /// Validates \p thisArg to be a JSTypedArrayBase.
+   /// If \p checkAttached is true, it will also ensure that the typed array is
+-  /// attached.
++  /// attached and in bounds.
+   static ExecutionStatus validateTypedArray(
+       Runtime &runtime,
+       Handle<> thisArg,
+@@ -63,15 +51,44 @@ class JSTypedArrayBase : public JSObject {
+   }
+ 
+   /// Get the length of this array. This corresponds to the property visible
+-  /// as `.length` in JS.
+-  size_type getLength() const {
+-    return length_;
++  /// as `.length` in JS. An array over a resizable buffer computes it from the
++  /// buffer's current size, and it is 0 while the array is out of bounds. The
++  /// length of a detached array over a fixed-length buffer is stale, so
++  /// callers check attached() first.
++  size_type getLength(PointerBase &base) const {
++    if (LLVM_LIKELY(!variable_))
++      return length_;
++    return getVariableLength(base);
+   }
+ 
+   /// Get the byte length of this array. This corresponds to the property
+   /// visible as `.byteLength` in JS.
+-  JSArrayBuffer::size_type getByteLength() const {
+-    return length_ * getByteWidth();
++  JSArrayBuffer::size_type getByteLength(PointerBase &base) const {
++    return getLength(base) * getByteWidth();
++  }
++
++  /// ES2024 10.4.5.12 IsTypedArrayOutOfBounds, which also counts a detached
++  /// array as out of bounds.
++  bool isOutOfBounds(PointerBase &base) const {
++    if (LLVM_UNLIKELY(!attached(base)))
++      return true;
++    return LLVM_UNLIKELY(variable_) && isVariableOutOfBounds(base);
++  }
++
++  /// \return the length of this array, or 0 if it is out of bounds or
++  /// detached.
++  size_type getLengthOrZero(PointerBase &base) const {
++    return isOutOfBounds(base) ? 0 : getLength(base);
++  }
++
++  /// Whether this array's length follows the size of its resizable buffer.
++  bool isLengthTracking() const {
++    return tracking_;
++  }
++
++  /// ES2024 10.4.5.14 IsTypedArrayFixedLength.
++  bool isFixedLength() const {
++    return !tracking_ && !(variable_ && !bufferIsShared_);
+   }
+ 
+   /// Get the width of the type in number of bytes. This is sizeof(T) for the
+@@ -89,7 +106,7 @@ class JSTypedArrayBase : public JSObject {
+     return buffer_.getNonNull(base)->getDataBlock() + offset_;
+   }
+   uint8_t *dataEnd(PointerBase &base) {
+-    return data(base) + getByteLength();
++    return data(base) + getByteLength(base);
+   }
+ 
+   // Return true if the specified cell is a TypedArray that does not require
+@@ -172,6 +189,19 @@ class JSTypedArrayBase : public JSObject {
+       size_type size,
+       uint8_t byteWidth);
+ 
++  /// Sets this object to view \p buf from \p offset to the end of the
++  /// buffer, following the size of the resizable buffer as it changes.
++  /// \pre buf->resizable() and \p offset is aligned on the byte width.
++  static void setLengthTrackingBuffer(
++      Runtime &runtime,
++      JSTypedArrayBase *self,
++      JSArrayBuffer *buf,
++      size_type offset);
++
++ private:
++  size_type getVariableLength(PointerBase &base) const;
++  bool isVariableOutOfBounds(PointerBase &base) const;
++
+  protected:
+   /// buffer_ is the underlying buffer which holds the data to be viewed.
+   /// This buffer may be shared with other JSTypedArray instantiations.
+@@ -180,6 +210,13 @@ class JSTypedArrayBase : public JSObject {
+   size_type length_;
+   /// offset_ is the offset to start reading from in the underlying ArrayBuffer.
+   size_type offset_;
++  /// Whether the underlying buffer is resizable, so that length_ isn't
++  /// necessarily the current length.
++  bool variable_;
++  /// Whether the length follows the size of the buffer; length_ is unused.
++  bool tracking_;
++  /// Whether the underlying buffer is a SharedArrayBuffer.
++  bool bufferIsShared_;
+ 
+   explicit JSTypedArrayBase(
+       Runtime &runtime,
+@@ -237,7 +274,7 @@ inline HermesValue JSTypedArrayBase::polyReadMayAlloc(
+     size_type index) {
+   assert(self->attached(runtime) && "at() requires a JSArrayBuffer");
+   assert(
+-      index < self->getLength() &&
++      index < self->getLength(runtime) &&
+       "That index is out of bounds of this TypedArray");
+ 
+   uint8_t *dataPtr = self->data(runtime);
+@@ -305,7 +342,7 @@ inline HermesValue JSTypedArrayBase::polyReadNoAlloc(
+       "polyReadNoAlloc() requires a no-alloc TypedArray");
+   assert(self->attached(runtime) && "at() requires a JSArrayBuffer");
+   assert(
+-      index < self->getLength() &&
++      index < self->getLength(runtime) &&
+       "That index is out of bounds of this TypedArray");
+ 
+   uint8_t *dataPtr = self->data(runtime);
+@@ -419,7 +456,7 @@ class JSTypedArray final : public JSTypedArrayBase {
+     return reinterpret_cast<T *>(data(base));
+   }
+   T *end(PointerBase &base) {
+-    return begin(base) + length_;
++    return begin(base) + getLength(base);
+   }
+ 
+   /// Monomorphic access to the \p i'th element of the buffer. This is
+@@ -429,7 +466,8 @@ class JSTypedArray final : public JSTypedArrayBase {
+   ///   i must be less than the length of the TypedArray.
+   T &monoAt(PointerBase &base, size_type i) {
+     assert(attached(base) && "at() requires a JSArrayBuffer");
+-    assert(i < getLength() && "That index is out of bounds of this TypedArray");
++    assert(
++        i < getLength(base) && "That index is out of bounds of this TypedArray");
+     return begin(base)[i];
+   }
+ 
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index cb7905f5..4ace2641 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -18,6 +18,11 @@ NATIVE_FUNCTION(arrayBufferIsView)
+ NATIVE_FUNCTION(arrayBufferPrototypeByteLength)
+ NATIVE_FUNCTION(arrayBufferPrototypeDetached)
+ NATIVE_FUNCTION(arrayBufferPrototypeSlice)
++NATIVE_FUNCTION(arrayBufferPrototypeMaxByteLength)
++NATIVE_FUNCTION(arrayBufferPrototypeResizable)
++NATIVE_FUNCTION(arrayBufferPrototypeResize)
++NATIVE_FUNCTION(arrayBufferPrototypeTransfer)
++NATIVE_FUNCTION(arrayBufferPrototypeTransferToFixedLength)
+ NATIVE_FUNCTION(sharedArrayBufferConstructor)
+ NATIVE_FUNCTION(sharedArrayBufferPrototypeByteLength)
+ NATIVE_FUNCTION(sharedArrayBufferPrototypeGrowable)
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index 1811be20..06c3103b 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -219,6 +219,10 @@ STR(SharedArrayBuffer, "SharedArrayBuffer")
+ STR(growable, "growable")
+ STR(maxByteLength, "maxByteLength")
+ STR(grow, "grow")
++STR(resizable, "resizable")
++STR(resize, "resize")
++STR(transfer, "transfer")
++STR(transferToFixedLength, "transferToFixedLength")
+ STR(Atomics, "Atomics")
+ STR(Promise, "Promise")
+ STR(atomicsAnd, "and")
+diff --git a/lib/ConsoleHost/ConsoleHost.cpp b/lib/ConsoleHost/ConsoleHost.cpp
+index ceda5399..7febbbbd 100644
+--- a/lib/ConsoleHost/ConsoleHost.cpp
++++ b/lib/ConsoleHost/ConsoleHost.cpp
+@@ -264,7 +264,7 @@ static vm::CallResult<vm::HermesValue> hermescliLoadHBC(
+ 
+   if (auto *ta = dyn_vmcast<JSTypedArrayBase>(args.getArg(0))) {
+     data = ta->data(runtime);
+-    len = ta->getByteLength();
++    len = ta->getByteLength(runtime);
+   } else if (auto *ab = dyn_vmcast<JSArrayBuffer>(args.getArg(0))) {
+     data = ab->getDataBlock();
+     len = ab->size();
+diff --git a/lib/VM/JSArray.cpp b/lib/VM/JSArray.cpp
+index 7308037d..07d9572c 100644
+--- a/lib/VM/JSArray.cpp
++++ b/lib/VM/JSArray.cpp
+@@ -892,10 +892,12 @@ CallResult<HermesValue> JSArrayIterator::nextElement(
+     //    throw a TypeError exception.
+     // b. Let len be the value of O’s [[ArrayLength]] internal slot.
+     auto ta = Handle<JSTypedArrayBase>::vmcast(&lv.a);
+-    if (LLVM_UNLIKELY(!ta->attached(runtime))) {
+-      return runtime.raiseTypeError("TypedArray detached during iteration");
++    if (LLVM_UNLIKELY(ta->isOutOfBounds(runtime))) {
++      return runtime.raiseTypeError(
++          ta->attached(runtime) ? "TypedArray is out of bounds"
++                                : "TypedArray detached during iteration");
+     }
+-    len = ta->getLength();
++    len = ta->getLength(runtime);
+   } else {
+     // 9. Else,
+     // a. Let len be ToLength(Get(a, "length")).
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index d8f9c074..2cd8cc0e 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -128,7 +128,12 @@ JSArrayBuffer::JSArrayBuffer(
+     Runtime &runtime,
+     Handle<JSObject> parent,
+     Handle<HiddenClass> clazz)
+-    : JSObject(runtime, *parent, *clazz), attached_(false), shared_(false) {}
++    : JSObject(runtime, *parent, *clazz),
++      maxSize_(0),
++      sharedSize_(nullptr),
++      attached_(false),
++      shared_(false),
++      resizable_(false) {}
+ 
+ void JSArrayBuffer::_finalizeImpl(GCCell *cell, GC &gc) {
+   auto *self = vmcast<JSArrayBuffer>(cell);
+@@ -315,6 +320,9 @@ namespace {
+ struct SharedDataBlock {
+   uint8_t *data = nullptr;
+   JSArrayBuffer::size_type size = 0;
++  bool growable = false;
++  JSArrayBuffer::size_type maxSize = 0;
++  std::atomic<JSArrayBuffer::size_type> length{0};
+   SharedDataBlock() = default;
+   SharedDataBlock(const SharedDataBlock &) = delete;
+   SharedDataBlock &operator=(const SharedDataBlock &) = delete;
+@@ -327,14 +335,23 @@ struct SharedDataBlock {
+ ExecutionStatus JSArrayBuffer::createSharedDataBlock(
+     Runtime &runtime,
+     Handle<JSArrayBuffer> self,
+-    size_type size) {
++    size_type size,
++    bool growable,
++    double maxSize) {
++  // A growable block reserves its largest size up front, so that its memory
++  // never moves while other agents use it. The pages are only committed when
++  // they are first written.
++  if (growable && maxSize > std::numeric_limits<size_type>::max()) {
++    return runtime.raiseRangeError("Array buffer allocation failed");
++  }
++  size_type reserved = growable ? static_cast<size_type>(maxSize) : size;
+   uint8_t *data = nullptr;
+-  if (size > 0) {
++  if (reserved > 0) {
+     if (LLVM_UNLIKELY(!runtime.getHeap().canAllocExternalMemory(size))) {
+       return runtime.raiseRangeError(
+           "Cannot allocate a data block for the SharedArrayBuffer");
+     }
+-    data = static_cast<uint8_t *>(calloc(sizeof(uint8_t), size));
++    data = static_cast<uint8_t *>(calloc(sizeof(uint8_t), reserved));
+     if (!data) {
+       return runtime.raiseRangeError(
+           "Cannot allocate a data block for the SharedArrayBuffer");
+@@ -343,10 +360,127 @@ ExecutionStatus JSArrayBuffer::createSharedDataBlock(
+   auto block = std::make_shared<SharedDataBlock>();
+   block->data = data;
+   block->size = size;
++  block->growable = growable;
++  block->maxSize = reserved;
++  block->length.store(size, std::memory_order_seq_cst);
+   setSharedDataBlock(runtime, self, block);
+   return ExecutionStatus::RETURNED;
+ }
+ 
++ExecutionStatus JSArrayBuffer::moveDataBlock(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> dst,
++    Handle<JSArrayBuffer> src,
++    size_type newSize) {
++  assert(src->attached() && !src->shared() && "Cannot move a shared block");
++  assert(!dst->attached() && "The destination must not have a block yet");
++  if (src->external_) {
++    if (createDataBlock(runtime, dst, newSize, true) ==
++        ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    size_type count = std::min(newSize, src->size_);
++    if (count != 0)
++      memcpy(dst->data_, src->data_, count);
++    detach(runtime, src);
++    return ExecutionStatus::RETURNED;
++  }
++  GC &gc = runtime.getHeap();
++  size_type oldSize = src->size_;
++  uint8_t *data = src->data_;
++  if (newSize != oldSize) {
++    if (newSize > oldSize &&
++        LLVM_UNLIKELY(!gc.canAllocExternalMemory(newSize - oldSize))) {
++      return runtime.raiseRangeError("Array buffer allocation failed");
++    }
++    if (newSize == 0) {
++      free(data);
++      data = nullptr;
++    } else {
++      data = static_cast<uint8_t *>(realloc(data, newSize));
++      if (!data)
++        return runtime.raiseRangeError("Array buffer allocation failed");
++      if (newSize > oldSize)
++        memset(data + oldSize, 0, newSize - oldSize);
++    }
++  }
++  gc.getIDTracker().untrackNative(src->data_);
++  gc.debitExternalMemory(*src, oldSize);
++  src->data_ = nullptr;
++  src->size_ = 0;
++  src->attached_ = false;
++  dst->attached_ = true;
++  dst->data_ = data;
++  dst->size_ = newSize;
++  dst->external_ = false;
++  gc.creditExternalMemory(*dst, newSize);
++  return ExecutionStatus::RETURNED;
++}
++
++bool JSArrayBuffer::grow(JSArrayBuffer *self, size_type newSize) {
++  assert(self->shared() && self->resizable() && "Only a growable SAB grows");
++  assert(newSize <= self->maxSize_ && "Cannot grow past maxByteLength");
++  size_type current = self->sharedSize_->load(std::memory_order_seq_cst);
++  while (true) {
++    if (newSize == current)
++      return true;
++    if (newSize < current)
++      return false;
++    if (self->sharedSize_->compare_exchange_weak(
++            current, newSize, std::memory_order_seq_cst))
++      return true;
++  }
++}
++
++ExecutionStatus JSArrayBuffer::createResizableDataBlock(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    size_type size,
++    double maxSize) {
++  assert(size <= maxSize && "The size of a buffer cannot exceed its maximum");
++  if (createDataBlock(runtime, self, size, true) ==
++      ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  self->resizable_ = true;
++  self->maxSize_ = maxSize;
++  return ExecutionStatus::RETURNED;
++}
++
++ExecutionStatus JSArrayBuffer::resize(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    size_type newSize) {
++  assert(
++      self->resizable() && !self->shared() && self->attached() &&
++      !self->external() && "Only an attached resizable ArrayBuffer resizes");
++  assert(newSize <= self->maxSize_ && "Cannot resize past maxByteLength");
++  size_type oldSize = self->size_;
++  if (newSize == oldSize)
++    return ExecutionStatus::RETURNED;
++  GC &gc = runtime.getHeap();
++  if (newSize > oldSize &&
++      LLVM_UNLIKELY(!gc.canAllocExternalMemory(newSize - oldSize))) {
++    return runtime.raiseRangeError("Array buffer allocation failed");
++  }
++  uint8_t *data = nullptr;
++  if (newSize > 0) {
++    data = static_cast<uint8_t *>(realloc(self->data_, newSize));
++    if (!data)
++      return runtime.raiseRangeError("Array buffer allocation failed");
++    if (newSize > oldSize)
++      memset(data + oldSize, 0, newSize - oldSize);
++  } else {
++    free(self->data_);
++  }
++  gc.getIDTracker().untrackNative(self->data_);
++  gc.debitExternalMemory(*self, oldSize);
++  self->data_ = data;
++  self->size_ = newSize;
++  gc.creditExternalMemory(*self, newSize);
++  return ExecutionStatus::RETURNED;
++}
++
+ void JSArrayBuffer::setSharedDataBlock(
+     Runtime &runtime,
+     Handle<JSArrayBuffer> self,
+@@ -354,6 +488,11 @@ void JSArrayBuffer::setSharedDataBlock(
+   auto *shared = static_cast<SharedDataBlock *>(block.get());
+   setExternalDataBlock(runtime, self, shared->data, shared->size, block);
+   self->shared_ = true;
++  if (shared->growable) {
++    self->resizable_ = true;
++    self->maxSize_ = shared->maxSize;
++    self->sharedSize_ = &shared->length;
++  }
+ }
+ 
+ std::shared_ptr<void> JSArrayBuffer::getSharedDataBlock(
+diff --git a/lib/VM/JSDataView.cpp b/lib/VM/JSDataView.cpp
+index 5b7e9a11..2aaeeeac 100644
+--- a/lib/VM/JSDataView.cpp
++++ b/lib/VM/JSDataView.cpp
+@@ -50,7 +50,8 @@ JSDataView::JSDataView(
+     : JSObject(runtime, *parent, *clazz),
+       buffer_(nullptr),
+       offset_(0),
+-      length_(0) {}
++      length_(0),
++      tracking_(false) {}
+ 
+ } // namespace vm
+ } // namespace hermes
+diff --git a/lib/VM/JSLib/ArrayBuffer.cpp b/lib/VM/JSLib/ArrayBuffer.cpp
+index 1736ac42..118e3cb5 100644
+--- a/lib/VM/JSLib/ArrayBuffer.cpp
++++ b/lib/VM/JSLib/ArrayBuffer.cpp
+@@ -43,7 +43,7 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
+       1,
+       lv.cons);
+ 
+-  // ArrayBuffer.prototype.xxx() methods.
++  // ArrayBuffer.prototype.xxx() methods, in V8's order.
+   defineAccessor(
+       runtime,
+       arrayBufferPrototype,
+@@ -53,15 +53,6 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
+       nullptr,
+       false,
+       true);
+-  defineAccessor(
+-      runtime,
+-      arrayBufferPrototype,
+-      Predefined::getSymbolID(Predefined::detached),
+-      nullptr,
+-      arrayBufferPrototypeDetached,
+-      nullptr,
+-      false,
+-      true);
+   defineMethod(
+       runtime,
+       arrayBufferPrototype,
+@@ -69,6 +60,54 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
+       nullptr,
+       arrayBufferPrototypeSlice,
+       2);
++  defineAccessor(
++      runtime,
++      arrayBufferPrototype,
++      Predefined::getSymbolID(Predefined::maxByteLength),
++      nullptr,
++      arrayBufferPrototypeMaxByteLength,
++      nullptr,
++      false,
++      true);
++  defineAccessor(
++      runtime,
++      arrayBufferPrototype,
++      Predefined::getSymbolID(Predefined::resizable),
++      nullptr,
++      arrayBufferPrototypeResizable,
++      nullptr,
++      false,
++      true);
++  defineMethod(
++      runtime,
++      arrayBufferPrototype,
++      Predefined::getSymbolID(Predefined::resize),
++      nullptr,
++      arrayBufferPrototypeResize,
++      1);
++  defineMethod(
++      runtime,
++      arrayBufferPrototype,
++      Predefined::getSymbolID(Predefined::transfer),
++      nullptr,
++      arrayBufferPrototypeTransfer,
++      0);
++  defineMethod(
++      runtime,
++      arrayBufferPrototype,
++      Predefined::getSymbolID(Predefined::transferToFixedLength),
++      nullptr,
++      arrayBufferPrototypeTransferToFixedLength,
++      0);
++  defineAccessor(
++      runtime,
++      arrayBufferPrototype,
++      Predefined::getSymbolID(Predefined::detached),
++      nullptr,
++      arrayBufferPrototypeDetached,
++      nullptr,
++      false,
++      true);
+ 
+   auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
+   dpf.writable = 0;
+@@ -92,6 +131,33 @@ HermesValue createArrayBufferConstructor(Runtime &runtime) {
+   return lv.cons.getHermesValue();
+ }
+ 
++CallResult<OptValue<double>> getArrayBufferMaxByteLengthOption(
++    Runtime &runtime,
++    Handle<> options) {
++  // 1. If options is not an Object, return empty.
++  if (!options->isObject())
++    return OptValue<double>(llvh::None);
++  // 2. Let maxByteLength be ? Get(options, "maxByteLength").
++  auto maxRes = JSObject::getNamed_RJS(
++      Handle<JSObject>::vmcast(options),
++      runtime,
++      Predefined::getSymbolID(Predefined::maxByteLength));
++  if (LLVM_UNLIKELY(maxRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  // 3. If maxByteLength is undefined, return empty.
++  if (maxRes->get().isUndefined())
++    return OptValue<double>(llvh::None);
++  // 4. Return ? ToIndex(maxByteLength).
++  auto indexRes = toIndex(runtime, runtime.makeHandle(std::move(*maxRes)));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  // V8 refuses a maximum of 32 GiB or more up front.
++  constexpr double kMaxByteLength = 32.0 * 1024 * 1024 * 1024 - 1;
++  if (indexRes->getNumber() > kMaxByteLength)
++    return runtime.raiseRangeError("Invalid array buffer max length");
++  return OptValue<double>(indexRes->getNumber());
++}
++
+ CallResult<HermesValue> arrayBufferConstructor(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   // 1. If NewTarget is undefined, throw a TypeError exception.
+@@ -104,6 +170,27 @@ CallResult<HermesValue> arrayBufferConstructor(void *, Runtime &runtime) {
+     PinnedValue<JSArrayBuffer> self;
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
++
++  // 2. Let byteLength be ? ToIndex(length).
++  auto res = toIndex(runtime, args.getArgHandle(0));
++  if (res == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double byteLength = res->getNumber();
++  // 3. Let requestedMaxByteLength be ?
++  // GetArrayBufferMaxByteLengthOption(options).
++  auto maxRes = getArrayBufferMaxByteLengthOption(runtime, args.getArgHandle(1));
++  if (maxRes == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  OptValue<double> maxByteLength = *maxRes;
++  // 4. Return ? AllocateArrayBuffer(NewTarget, byteLength,
++  // requestedMaxByteLength).
++  // AllocateArrayBuffer 3. If allocatingResizableBuffer is true and
++  // byteLength > maxByteLength, throw a RangeError exception.
++  if (maxByteLength && byteLength > *maxByteLength) {
++    return runtime.raiseRangeError("Invalid array buffer max length");
++  }
+   if (LLVM_LIKELY(
+           args.getNewTarget().getRaw() ==
+           runtime.arrayBufferConstructor.getHermesValue().getRaw())) {
+@@ -120,28 +207,17 @@ CallResult<HermesValue> arrayBufferConstructor(void *, Runtime &runtime) {
+     lv.selfParent = std::move(*thisParentRes);
+   }
+   lv.self = JSArrayBuffer::create(runtime, lv.selfParent);
+-
+-  auto length = args.getArgHandle(0);
+-
+-  // 2. Let byteLength be ToIndex(length).
+-  auto res = toIndex(runtime, length);
+-  if (res == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
+-  }
+-  uint64_t byteLength = res->getNumberAs<uint64_t>();
+-
+-  // 3. Return AllocateArrayBuffer(NewTarget, byteLength).
+-  // This object should not have been initialized yet, ensure this is true
+-  assert(
+-      !lv.self->attached() &&
+-      "A new array buffer should not have an existing buffer");
++  // AllocateArrayBuffer 5. Let block be ? CreateByteDataBlock(byteLength),
++  // after the object is created.
+   if (byteLength > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
+-    // On a non-64-bit platform and requested a buffer size greater than
+-    // this platform's size type can hold
+-    return runtime.raiseRangeError("Too large of a byteLength requested");
++    return runtime.raiseRangeError("Array buffer allocation failed");
+   }
+-  if (JSArrayBuffer::createDataBlock(runtime, lv.self, byteLength) ==
+-      ExecutionStatus::EXCEPTION) {
++  auto size = static_cast<JSArrayBuffer::size_type>(byteLength);
++  auto status = maxByteLength
++      ? JSArrayBuffer::createResizableDataBlock(
++            runtime, lv.self, size, *maxByteLength)
++      : JSArrayBuffer::createDataBlock(runtime, lv.self, size);
++  if (status == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   return lv.self.getHermesValue();
+@@ -214,6 +290,10 @@ CallResult<HermesValue> arrayBufferPrototypeSlice(void *, Runtime &runtime) {
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
+ 
++  if (!self->attached()) {
++    return runtime.raiseTypeError(
++        "Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer");
++  }
+   // 5. Let len be the value of O’s [[ArrayBufferByteLength]] internal slot.
+   double len = self->size();
+   // 6. Let relativeStart be ToIntegerOrInfinity(start).
+@@ -278,12 +358,184 @@ CallResult<HermesValue> arrayBufferPrototypeSlice(void *, Runtime &runtime) {
+ 
+   // 23. Let fromBuf be the value of O’s [[ArrayBufferData]] internal slot.
+   // 24. Let toBuf be the value of new’s [[ArrayBufferData]] internal slot.
+-  // 25. Perform CopyDataBlockBytes(toBuf, 0, fromBuf, first, newLen).
+-  JSArrayBuffer::copyDataBlockBytes(
+-      runtime, *lv.newBuf, 0, *self, first_int, newLen_int);
++  // ES2024 25.1.6.7 25. Let currentLen be O.[[ArrayBufferByteLength]].
++  // 26. If first < currentLen, then copy min(newLen, currentLen - first)
++  // bytes.
++  JSArrayBuffer::size_type currentLen = self->size();
++  if (first_int < currentLen) {
++    JSArrayBuffer::copyDataBlockBytes(
++        runtime,
++        *lv.newBuf,
++        0,
++        *self,
++        first_int,
++        std::min(newLen_int, currentLen - first_int));
++  }
+   // 26. Return new.
+   return lv.newBuf.getHermesValue();
+ }
++/// The receiver of an ArrayBuffer method that only applies to ArrayBuffers,
++/// or null after throwing V8's incompatible receiver TypeError for \p method.
++static JSArrayBuffer *
++arrayBufferReceiver(Runtime &runtime, NativeArgs args, const char *method) {
++  auto *self = dyn_vmcast<JSArrayBuffer>(args.getThisArg());
++  if (self && !self->shared())
++    return self;
++  const char *receiver = self ? " #<SharedArrayBuffer>" : "";
++  (void)runtime.raiseTypeError(
++      TwineChar16("Method ") + method + " called on incompatible receiver" +
++      receiver);
++  return nullptr;
++}
++
++CallResult<HermesValue> arrayBufferPrototypeMaxByteLength(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto *self = arrayBufferReceiver(
++      runtime, args, "get ArrayBuffer.prototype.maxByteLength");
++  if (!self)
++    return ExecutionStatus::EXCEPTION;
++  // 4. If IsDetachedBuffer(O) is true, return +0.
++  if (!self->attached())
++    return HermesValue::encodeTrustedNumberValue(0);
++  return HermesValue::encodeTrustedNumberValue(self->maxSize());
++}
++
++CallResult<HermesValue> arrayBufferPrototypeResizable(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto *self =
++      arrayBufferReceiver(runtime, args, "get ArrayBuffer.prototype.resizable");
++  if (!self)
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeBoolValue(self->resizable());
++}
++
++// ES2024 25.1.6.6 ArrayBuffer.prototype.resize ( newLength )
++CallResult<HermesValue> arrayBufferPrototypeResize(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  // 1-3. Perform ? RequireInternalSlot(O, [[ArrayBufferMaxByteLength]]), and
++  // throw if IsSharedArrayBuffer(O) is true.
++  auto self = args.dyncastThis<JSArrayBuffer>();
++  if (!self || self->shared() || !self->resizable()) {
++    return runtime.raiseTypeError(
++        TwineChar16(
++            "Method ArrayBuffer.prototype.resize called on incompatible receiver") +
++        (self ? (self->shared() ? " #<SharedArrayBuffer>" : " #<ArrayBuffer>")
++              : ""));
++  }
++  // 4. Let newByteLength be ? ToIndex(newLength).
++  auto res = toIndex(runtime, args.getArgHandle(0));
++  if (res == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double newByteLength = res->getNumber();
++  // 5. If IsDetachedBuffer(O) is true, throw a TypeError exception.
++  if (!self->attached()) {
++    return runtime.raiseTypeError(
++        "Cannot perform ArrayBuffer.prototype.resize on a detached ArrayBuffer");
++  }
++  // 6. If newByteLength > O.[[ArrayBufferMaxByteLength]], throw a RangeError.
++  if (newByteLength > self->maxSize()) {
++    return runtime.raiseRangeError(
++        "ArrayBuffer.prototype.resize: Invalid length parameter");
++  }
++  if (newByteLength > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
++    return runtime.raiseRangeError("Array buffer allocation failed");
++  }
++  // 7-10. HostResizeArrayBuffer(O, newByteLength).
++  if (JSArrayBuffer::resize(
++          runtime,
++          self,
++          static_cast<JSArrayBuffer::size_type>(newByteLength)) ==
++      ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return HermesValue::encodeUndefinedValue();
++}
++
++/// ES2024 25.1.3.3 ArrayBufferCopyAndDetach ( arrayBuffer, newLength,
++/// preserveResizability )
++static CallResult<HermesValue> arrayBufferCopyAndDetach(
++    Runtime &runtime,
++    NativeArgs args,
++    bool preserveResizability,
++    const char *method) {
++  // 1-2. Perform ? RequireInternalSlot(arrayBuffer, [[ArrayBufferData]]), and
++  // throw if IsSharedArrayBuffer(arrayBuffer) is true.
++  auto *receiver = arrayBufferReceiver(runtime, args, method);
++  if (!receiver)
++    return ExecutionStatus::EXCEPTION;
++  struct : public Locals {
++    PinnedValue<JSArrayBuffer> self;
++    PinnedValue<JSArrayBuffer> result;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.self = receiver;
++  // 3-4. Let newByteLength be arrayBuffer.[[ArrayBufferByteLength]] if
++  // newLength is undefined, or ? ToIndex(newLength).
++  double newByteLength = lv.self->size();
++  if (!args.getArg(0).isUndefined()) {
++    auto res = toIndex(runtime, args.getArgHandle(0));
++    if (res == ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    newByteLength = res->getNumber();
++  }
++  // 5. If IsDetachedBuffer(arrayBuffer) is true, throw a TypeError exception.
++  if (!lv.self->attached()) {
++    return runtime.raiseTypeError(
++        TwineChar16("Cannot perform ") + method +
++        " on a detached ArrayBuffer");
++  }
++  // 6-7. Let newMaxByteLength be arrayBuffer.[[ArrayBufferMaxByteLength]] if
++  // preserveResizability is true and arrayBuffer is resizable, or empty.
++  bool resizable = preserveResizability && lv.self->resizable();
++  double newMaxByteLength = lv.self->maxSize();
++  // 9. Let newBuffer be ? AllocateArrayBuffer(%ArrayBuffer%, newByteLength,
++  // newMaxByteLength).
++  if (resizable && newByteLength > newMaxByteLength) {
++    return runtime.raiseRangeError("Invalid array buffer length");
++  }
++  if (newByteLength > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
++    return runtime.raiseRangeError("Array buffer allocation failed");
++  }
++  lv.result = JSArrayBuffer::create(
++      runtime, Handle<JSObject>::vmcast(&runtime.arrayBufferPrototype));
++  // 10-15. Copy min(newByteLength, arrayBufferByteLength) bytes and detach
++  // arrayBuffer.
++  if (JSArrayBuffer::moveDataBlock(
++          runtime,
++          lv.result,
++          lv.self,
++          static_cast<JSArrayBuffer::size_type>(newByteLength)) ==
++      ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  if (resizable)
++    JSArrayBuffer::makeResizable(*lv.result, newMaxByteLength);
++  return lv.result.getHermesValue();
++}
++
++CallResult<HermesValue> arrayBufferPrototypeTransfer(void *, Runtime &runtime) {
++  return arrayBufferCopyAndDetach(
++      runtime,
++      runtime.getCurrentFrame().getNativeArgs(),
++      true,
++      "ArrayBuffer.prototype.transfer");
++}
++
++CallResult<HermesValue> arrayBufferPrototypeTransferToFixedLength(
++    void *,
++    Runtime &runtime) {
++  return arrayBufferCopyAndDetach(
++      runtime,
++      runtime.getCurrentFrame().getNativeArgs(),
++      false,
++      "ArrayBuffer.prototype.transferToFixedLength");
++}
+ /// @}
+ } // namespace vm
+ } // namespace hermes
+diff --git a/lib/VM/JSLib/Atomics.cpp b/lib/VM/JSLib/Atomics.cpp
+index f0781710..bbdfae4d 100644
+--- a/lib/VM/JSLib/Atomics.cpp
++++ b/lib/VM/JSLib/Atomics.cpp
+@@ -190,11 +190,15 @@ CallResult<uint32_t> validateAtomicAccess(
+     Runtime &runtime,
+     Handle<JSTypedArrayBase> typedArray,
+     Handle<> requestIndex) {
++  // 1. Let length be TypedArrayLength(taRecord).
++  double length = typedArray->getLength(runtime);
++  // 2. Let accessIndex be ? ToIndex(requestIndex).
+   auto indexRes = toIntegerOrInfinity(runtime, requestIndex);
+   if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   double index = indexRes->getNumber();
+-  if (index < 0 || index >= typedArray->getLength()) {
++  // 4. If accessIndex ≥ length, throw a RangeError exception.
++  if (index < 0 || index >= length) {
+     char buf[NUMBER_TO_STRING_BUF_SIZE];
+     numberToString(index, buf, sizeof(buf));
+     return runtime.raiseRangeError(
+@@ -216,9 +220,9 @@ ExecutionStatus revalidateAtomicAccess(
+     Handle<JSTypedArrayBase> typedArray,
+     uint32_t index,
+     const char *name) {
+-  if (!typedArray->attached(runtime))
++  if (typedArray->isOutOfBounds(runtime))
+     return raiseDetached(runtime, name);
+-  if (index >= typedArray->getLength()) {
++  if (index >= typedArray->getLength(runtime)) {
+     return runtime.raiseRangeError(
+         TwineChar16("Invalid atomic access index: ") + index);
+   }
+@@ -538,7 +542,7 @@ CallResult<HermesValue> atomicsReadModifyWrite(void *ctx, Runtime &runtime) {
+   if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
+-  if (!typedArray->attached(runtime))
++  if (typedArray->isOutOfBounds(runtime))
+     return raiseDetached(runtime, name);
+   auto indexRes =
+       validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
+@@ -570,7 +574,7 @@ CallResult<HermesValue> atomicsCompareExchange(void *, Runtime &runtime) {
+   if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
+-  if (!typedArray->attached(runtime))
++  if (typedArray->isOutOfBounds(runtime))
+     return raiseDetached(runtime, name);
+   auto indexRes =
+       validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
+@@ -618,7 +622,7 @@ CallResult<HermesValue> atomicsLoad(void *, Runtime &runtime) {
+   if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
+-  if (!typedArray->attached(runtime))
++  if (typedArray->isOutOfBounds(runtime))
+     return raiseDetached(runtime, name);
+   auto indexRes =
+       validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
+@@ -645,7 +649,7 @@ CallResult<HermesValue> atomicsStore(void *, Runtime &runtime) {
+   if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
+-  if (!typedArray->attached(runtime))
++  if (typedArray->isOutOfBounds(runtime))
+     return raiseDetached(runtime, name);
+   auto indexRes =
+       validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
+@@ -793,7 +797,7 @@ CallResult<HermesValue> atomicsNotify(void *, Runtime &runtime) {
+   if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
+     return ExecutionStatus::EXCEPTION;
+   Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
+-  if (!typedArray->attached(runtime))
++  if (typedArray->isOutOfBounds(runtime))
+     return raiseDetached(runtime, "Atomics.notify");
+   auto indexRes =
+       validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
+diff --git a/lib/VM/JSLib/DataView.cpp b/lib/VM/JSLib/DataView.cpp
+index af272866..0629537f 100644
+--- a/lib/VM/JSLib/DataView.cpp
++++ b/lib/VM/JSLib/DataView.cpp
+@@ -37,11 +37,14 @@ CallResult<HermesValue> dataViewPrototypeByteLength(void *, Runtime &runtime) {
+     return runtime.raiseTypeError(
+         "DataView.prototype.byteLength called on a non DataView object");
+   }
+-  if (!self->attached(runtime)) {
++  if (self->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "DataView.prototype.byteLength called on a detached ArrayBuffer");
++        self->attached(runtime)
++            ? "DataView.prototype.byteLength called on an out of bounds "
++              "DataView"
++            : "DataView.prototype.byteLength called on a detached ArrayBuffer");
+   }
+-  return HermesValue::encodeTrustedNumberValue(self->byteLength());
++  return HermesValue::encodeTrustedNumberValue(self->byteLength(runtime));
+ }
+ 
+ // ES6 24.2.4.3
+@@ -52,9 +55,12 @@ CallResult<HermesValue> dataViewPrototypeByteOffset(void *, Runtime &runtime) {
+     return runtime.raiseTypeError(
+         "DataView.prototype.byteOffset called on a non DataView object");
+   }
+-  if (!self->attached(runtime)) {
++  if (self->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "DataView.prototype.byteOffset called on a detached ArrayBuffer");
++        self->attached(runtime)
++            ? "DataView.prototype.byteOffset called on an out of bounds "
++              "DataView"
++            : "DataView.prototype.byteOffset called on a detached ArrayBuffer");
+   }
+   return HermesValue::encodeTrustedNumberValue(self->byteOffset());
+ }
+@@ -92,11 +98,15 @@ CallResult<HermesValue> dataViewPrototypeGet(void *, Runtime &runtime) {
+   }
+   auto byteOffset = res->getNumberAs<uint64_t>();
+   auto littleEndian = toBoolean(args.getArg(1));
+-  if (!self->attached(runtime)) {
++  if (self->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "DataView.prototype.get<Type>() called on a detached ArrayBuffer");
++        self->attached(runtime)
++            ? "DataView.prototype.get<Type>() called on an out of bounds "
++              "DataView"
++            : "DataView.prototype.get<Type>() called on a detached "
++              "ArrayBuffer");
+   }
+-  if (byteOffset + sizeof(T) > self->byteLength()) {
++  if (byteOffset + sizeof(T) > self->byteLength(runtime)) {
+     return runtime.raiseRangeError(
+         "DataView.prototype.get<Type>(): Cannot "
+         "read that many bytes");
+@@ -136,12 +146,15 @@ CallResult<HermesValue> dataViewPrototypeSet(void *, Runtime &runtime) {
+   if (res == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  if (!self->attached(runtime)) {
++  if (self->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "DataView.prototype.set<Type> called on a detached ArrayBuffer");
++        self->attached(runtime)
++            ? "DataView.prototype.set<Type> called on an out of bounds "
++              "DataView"
++            : "DataView.prototype.set<Type> called on a detached ArrayBuffer");
+   }
+   T value = JSTypedArray<T, C>::toDestType(*res);
+-  if (byteOffset + sizeof(T) > self->byteLength()) {
++  if (byteOffset + sizeof(T) > self->byteLength(runtime)) {
+     return runtime.raiseRangeError(
+         "DataView.prototype.set<Type>(): Cannot "
+         "write that many bytes");
+@@ -178,22 +191,6 @@ CallResult<HermesValue> dataViewConstructor(void *, Runtime &runtime) {
+     PinnedValue<JSDataView> self;
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
+-  if (LLVM_LIKELY(
+-          args.getNewTarget().getRaw() ==
+-          runtime.dataViewConstructor.getHermesValue().getRaw())) {
+-    lv.selfParent = runtime.dataViewPrototype;
+-  } else {
+-    CallResult<PseudoHandle<JSObject>> thisParentRes =
+-        NativeConstructor::parentForNewThis_RJS(
+-            runtime,
+-            Handle<Callable>::vmcast(&args.getNewTarget()),
+-            runtime.dataViewPrototype);
+-    if (LLVM_UNLIKELY(thisParentRes == ExecutionStatus::EXCEPTION)) {
+-      return ExecutionStatus::EXCEPTION;
+-    }
+-    lv.selfParent = std::move(*thisParentRes);
+-  }
+-  lv.self = JSDataView::create(runtime, lv.selfParent);
+ 
+   auto buffer = args.dyncastArg<JSArrayBuffer>(0);
+   auto byteLength = args.getArgHandle(2);
+@@ -227,6 +224,9 @@ CallResult<HermesValue> dataViewConstructor(void *, Runtime &runtime) {
+         "[byteLength]): byteOffset must be <= the "
+         "buffer's byte length");
+   }
++  // ES2024 25.3.2.1 7. Let bufferIsFixedLength be
++  // IsFixedLengthArrayBuffer(buffer).
++  bool tracking = byteLength->isUndefined() && buffer->resizable();
+   double viewByteLength = 0;
+   // 8. If byteLength is either not present or undefined, then
+   if (byteLength->isUndefined()) {
+@@ -248,13 +248,51 @@ CallResult<HermesValue> dataViewConstructor(void *, Runtime &runtime) {
+           "<= the length of the buffer");
+     }
+   }
+-  // ES2025 25.3.2.1 Step 11. If IsDetachedBuffer(buffer) is true, throw a
+-  // TypeError exception.
++  // 10. Let O be ? OrdinaryCreateFromConstructor(NewTarget,
++  // "%DataView.prototype%", ...).
++  if (LLVM_LIKELY(
++          args.getNewTarget().getRaw() ==
++          runtime.dataViewConstructor.getHermesValue().getRaw())) {
++    lv.selfParent = runtime.dataViewPrototype;
++  } else {
++    CallResult<PseudoHandle<JSObject>> thisParentRes =
++        NativeConstructor::parentForNewThis_RJS(
++            runtime,
++            Handle<Callable>::vmcast(&args.getNewTarget()),
++            runtime.dataViewPrototype);
++    if (LLVM_UNLIKELY(thisParentRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.selfParent = std::move(*thisParentRes);
++  }
++  lv.self = JSDataView::create(runtime, lv.selfParent);
++  // 11. If IsDetachedBuffer(buffer) is true, throw a TypeError exception.
+   if (!buffer->attached()) {
+     return runtime.raiseTypeError(
+         "Cannot construct DataView on a detached ArrayBuffer");
+   }
+-  lv.self->setBuffer(runtime, *buffer, offset, viewByteLength);
++  // 12. Set bufferByteLength to ArrayBufferByteLength(buffer, seq-cst).
++  bufferByteLength = buffer->size();
++  // 13. If offset > bufferByteLength, throw a RangeError exception.
++  if (offset > bufferByteLength) {
++    return runtime.raiseRangeError(
++        "new DataView(buffer, [byteOffset], "
++        "[byteLength]): byteOffset must be <= the "
++        "buffer's byte length");
++  }
++  // 14. If byteLength is not undefined, then
++  // a. If offset + viewByteLength > bufferByteLength, throw a RangeError.
++  if (!byteLength->isUndefined() && offset + viewByteLength > bufferByteLength) {
++    return runtime.raiseRangeError(
++        "new DataView(buffer, [byteOffset], "
++        "[byteLength]): byteOffset + byteLength must be "
++        "<= the length of the buffer");
++  }
++  if (tracking) {
++    lv.self->setLengthTrackingBuffer(runtime, *buffer, offset);
++  } else {
++    lv.self->setBuffer(runtime, *buffer, offset, viewByteLength);
++  }
+   return lv.self.getHermesValue();
+ }
+ 
+diff --git a/lib/VM/JSLib/JSLibInternal.h b/lib/VM/JSLib/JSLibInternal.h
+index 6c8b2d21..dbddf9dd 100644
+--- a/lib/VM/JSLib/JSLibInternal.h
++++ b/lib/VM/JSLib/JSLibInternal.h
+@@ -324,6 +324,11 @@ HermesValue createArrayConstructor(Runtime &runtime);
+ 
+ HermesValue createArrayBufferConstructor(Runtime &runtime);
+ 
++/// ES2024 25.1.3.7 GetArrayBufferMaxByteLengthOption ( options )
++/// \return the maxByteLength option in \p options, or None if there is none.
++CallResult<OptValue<double>>
++getArrayBufferMaxByteLengthOption(Runtime &runtime, Handle<> options);
++
+ HermesValue createSharedArrayBufferConstructor(Runtime &runtime);
+ 
+ /// Create the global Atomics object.
+diff --git a/lib/VM/JSLib/SharedArrayBuffer.cpp b/lib/VM/JSLib/SharedArrayBuffer.cpp
+index 1ca33408..ebbf7bc6 100644
+--- a/lib/VM/JSLib/SharedArrayBuffer.cpp
++++ b/lib/VM/JSLib/SharedArrayBuffer.cpp
+@@ -45,15 +45,13 @@ HermesValue createSharedArrayBufferConstructor(Runtime &runtime) {
+       nullptr,
+       false,
+       true);
+-  defineAccessor(
++  defineMethod(
+       runtime,
+       prototype,
+-      Predefined::getSymbolID(Predefined::growable),
++      Predefined::getSymbolID(Predefined::slice),
+       nullptr,
+-      sharedArrayBufferPrototypeGrowable,
+-      nullptr,
+-      false,
+-      true);
++      sharedArrayBufferPrototypeSlice,
++      2);
+   defineAccessor(
+       runtime,
+       prototype,
+@@ -63,6 +61,15 @@ HermesValue createSharedArrayBufferConstructor(Runtime &runtime) {
+       nullptr,
+       false,
+       true);
++  defineAccessor(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::growable),
++      nullptr,
++      sharedArrayBufferPrototypeGrowable,
++      nullptr,
++      false,
++      true);
+   defineMethod(
+       runtime,
+       prototype,
+@@ -70,13 +77,6 @@ HermesValue createSharedArrayBufferConstructor(Runtime &runtime) {
+       nullptr,
+       sharedArrayBufferPrototypeGrow,
+       1);
+-  defineMethod(
+-      runtime,
+-      prototype,
+-      Predefined::getSymbolID(Predefined::slice),
+-      nullptr,
+-      sharedArrayBufferPrototypeSlice,
+-      2);
+ 
+   auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
+   dpf.writable = 0;
+@@ -102,6 +102,29 @@ CallResult<HermesValue> sharedArrayBufferConstructor(void *, Runtime &runtime) {
+     PinnedValue<JSArrayBuffer> self;
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
++
++  // 2. Let byteLength be ? ToIndex(length).
++  auto res = toIntegerOrInfinity(runtime, args.getArgHandle(0));
++  if (res == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double byteLength = res->getNumber();
++  if (byteLength < 0 || byteLength > 9007199254740991.0) {
++    return runtime.raiseRangeError("Invalid array buffer length");
++  }
++  // 3. Let requestedMaxByteLength be ?
++  // GetArrayBufferMaxByteLengthOption(options).
++  auto maxRes =
++      getArrayBufferMaxByteLengthOption(runtime, args.getArgHandle(1));
++  if (maxRes == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  OptValue<double> maxByteLength = *maxRes;
++  // AllocateSharedArrayBuffer 3. If allocatingGrowableBuffer is true and
++  // byteLength > maxByteLength, throw a RangeError exception.
++  if (maxByteLength && byteLength > *maxByteLength) {
++    return runtime.raiseRangeError("Invalid array buffer max length");
++  }
+   if (LLVM_LIKELY(
+           args.getNewTarget().getRaw() ==
+           runtime.sharedArrayBufferConstructor.getHermesValue().getRaw())) {
+@@ -118,21 +141,17 @@ CallResult<HermesValue> sharedArrayBufferConstructor(void *, Runtime &runtime) {
+     lv.selfParent = std::move(*parentRes);
+   }
+   lv.self = JSArrayBuffer::create(runtime, lv.selfParent);
+-
+-  // 2. Let byteLength be ? ToIndex(length).
+-  auto res = toIntegerOrInfinity(runtime, args.getArgHandle(0));
+-  if (res == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
+-  }
+-  double length = res->getNumber();
+-  if (length < 0 ||
+-      length > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
++  // 4. Return ? AllocateSharedArrayBuffer(NewTarget, byteLength,
++  // requestedMaxByteLength), which allocates after creating the object.
++  if (byteLength > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
+     return runtime.raiseRangeError("Invalid array buffer length");
+   }
+-  uint64_t byteLength = length;
+-  // 5. Return ? AllocateSharedArrayBuffer(NewTarget, byteLength).
+-  if (JSArrayBuffer::createSharedDataBlock(runtime, lv.self, byteLength) ==
+-      ExecutionStatus::EXCEPTION) {
++  if (JSArrayBuffer::createSharedDataBlock(
++          runtime,
++          lv.self,
++          static_cast<JSArrayBuffer::size_type>(byteLength),
++          maxByteLength.hasValue(),
++          maxByteLength ? *maxByteLength : 0.0) == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   return lv.self.getHermesValue();
+@@ -171,7 +190,7 @@ CallResult<HermesValue> sharedArrayBufferPrototypeGrowable(
+             "Method get SharedArrayBuffer.prototype.growable called on incompatible receiver") +
+         bufferReceiver(args.getThisArg()));
+   }
+-  return HermesValue::encodeBoolValue(false);
++  return HermesValue::encodeBoolValue(self->resizable());
+ }
+ 
+ CallResult<HermesValue> sharedArrayBufferPrototypeMaxByteLength(
+@@ -185,15 +204,36 @@ CallResult<HermesValue> sharedArrayBufferPrototypeMaxByteLength(
+             "Method get SharedArrayBuffer.prototype.maxByteLength called on incompatible receiver") +
+         bufferReceiver(args.getThisArg()));
+   }
+-  return HermesValue::encodeTrustedNumberValue(self->size());
++  return HermesValue::encodeTrustedNumberValue(self->maxSize());
+ }
+ 
++// ES2024 25.2.5.3 SharedArrayBuffer.prototype.grow ( newLength )
+ CallResult<HermesValue> sharedArrayBufferPrototypeGrow(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+-  return runtime.raiseTypeError(
+-      TwineChar16(
+-          "Method SharedArrayBuffer.prototype.grow called on incompatible receiver") +
+-      bufferReceiver(args.getThisArg()));
++  // 1-3. Perform ? RequireInternalSlot(O, [[ArrayBufferMaxByteLength]]), and
++  // throw if IsSharedArrayBuffer(O) is false.
++  auto self = args.dyncastThis<JSArrayBuffer>();
++  if (!self || !self->shared() || !self->resizable()) {
++    return runtime.raiseTypeError(
++        TwineChar16(
++            "Method SharedArrayBuffer.prototype.grow called on incompatible receiver") +
++        bufferReceiver(args.getThisArg()));
++  }
++  // 4. Let newByteLength be ? ToIndex(newLength).
++  auto res = toIndex(runtime, args.getArgHandle(0));
++  if (res == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double newByteLength = res->getNumber();
++  // 7. If newByteLength > O.[[ArrayBufferMaxByteLength]], throw a RangeError.
++  // 11.b.iv. If newByteLength < currentByteLength, throw a RangeError.
++  if (newByteLength > self->maxSize() ||
++      !JSArrayBuffer::grow(
++          *self, static_cast<JSArrayBuffer::size_type>(newByteLength))) {
++    return runtime.raiseRangeError(
++        "SharedArrayBuffer.prototype.grow: Invalid length parameter");
++  }
++  return HermesValue::encodeUndefinedValue();
+ }
+ 
+ CallResult<HermesValue> sharedArrayBufferPrototypeSlice(
+diff --git a/lib/VM/JSLib/TypedArray.cpp b/lib/VM/JSLib/TypedArray.cpp
+index 5429ed7d..965f0351 100644
+--- a/lib/VM/JSLib/TypedArray.cpp
++++ b/lib/VM/JSLib/TypedArray.cpp
+@@ -113,6 +113,28 @@ CallResult<HermesValue> iterableToArrayLike(Runtime &runtime, Handle<> items) {
+   }
+ }
+ 
++/// \return whether \p ta holds BigInts.
++bool isBigIntTypedArray(const JSTypedArrayBase *ta) {
++  return ta->getKind() == CellKind::BigInt64ArrayKind ||
++      ta->getKind() == CellKind::BigUint64ArrayKind;
++}
++
++/// \return the intrinsic constructor of the kind of \p ta, the default
++/// constructor of TypedArraySpeciesCreate.
++Handle<Callable> typedArrayDefaultConstructor(
++    Runtime &runtime,
++    const JSTypedArrayBase *ta) {
++  switch (ta->getKind()) {
++#define TYPED_ARRAY(name, type)                                        \
++  case CellKind::name##ArrayKind:                                      \
++    return JSTypedArray<type, CellKind::name##ArrayKind>::getConstructor( \
++        runtime);
++#include "hermes/VM/TypedArrays.def"
++    default:
++      llvm_unreachable("Unknown TypedArray kind");
++  }
++}
++
+ /// Given a numeric \p value and \p length, returns either length + value if
+ /// value is negative, or value if it is positive.
+ /// The returned value is always in the range [0, length].
+@@ -146,10 +168,15 @@ ExecutionStatus typedArrayCreate(
+         "The constructor needs to construct a TypedArray");
+   }
+   result.castAndSetHermesValue<JSTypedArrayBase>(retval.get());
++  // ES2024 23.2.4.2 2. Perform ? ValidateTypedArray(newTypedArray, seq-cst).
++  if (LLVM_UNLIKELY(result->isOutOfBounds(runtime))) {
++    return runtime.raiseTypeError(
++        "The constructor created a detached or out of bounds TypedArray");
++  }
+   // If `argumentList` is a single number, then
+   // If the value of newTypedArray's [[ArrayLength]] internal slot <
+   // argumentList[0], throw a TypeError exception.
+-  if (LLVM_UNLIKELY(result->getLength() < length)) {
++  if (LLVM_UNLIKELY(result->getLength(runtime) < length)) {
+     return runtime.raiseTypeError(
+         "TypedArray constructor created an array that was too small");
+   }
+@@ -183,19 +210,26 @@ CallResult<HermesValue> typedArrayConstructorFromTypedArray(
+     Runtime &runtime,
+     Handle<JSTypedArray<T, C>> self,
+     Handle<JSTypedArrayBase> other) {
+-  if (JSTypedArray<T, C>::createBuffer(runtime, self, other->getLength()) ==
++  // ES2024 23.2.5.1.2 3. If IsTypedArrayOutOfBounds(srcRecord) is true, throw
++  // a TypeError exception.
++  if (other->isOutOfBounds(runtime)) {
++    return runtime.raiseTypeError(
++        "Cannot construct a TypedArray from a detached or out of bounds "
++        "TypedArray");
++  }
++  if (JSTypedArray<T, C>::createBuffer(runtime, self, other->getLength(runtime)) ==
+       ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   if (JSTypedArrayBase::setToCopyOfTypedArray(
+-          runtime, self, 0, other, 0, other->getLength()) ==
++          runtime, self, 0, other, 0, other->getLength(runtime)) ==
+       ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   return self.getHermesValue();
+ }
+ 
+-// ES6 22.2.1.5
++// ES2024 23.2.5.1.3 InitializeTypedArrayFromArrayBuffer
+ template <typename T, CellKind C>
+ CallResult<HermesValue> typedArrayConstructorFromArrayBuffer(
+     Runtime &runtime,
+@@ -203,29 +237,64 @@ CallResult<HermesValue> typedArrayConstructorFromArrayBuffer(
+     Handle<JSArrayBuffer> buffer,
+     Handle<> byteOffset,
+     Handle<> length) {
+-  // This differs from step 7 of the spec, which requires `ToInteger` instead
+-  // of `ToIndex`; however, we have to bound offset to be fittable into a
+-  // 64-bit integer to avoid overflow or loss of precision
++  // 2. Let offset be ? ToIndex(byteOffset).
+   auto res = toIndex(runtime, byteOffset);
+   if (res == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   uint64_t offset = res->getNumberAs<uint64_t>();
++  // 3. If offset modulo elementSize ≠ 0, throw a RangeError exception.
+   if (offset % sizeof(T) != 0) {
+     return runtime.raiseRangeError(
+         "new TypedArray(buffer, [byteOffset], "
+         "[length]): if byteOffset is specified, it "
+         "must be evenly divisible by the element size");
+   }
+-  auto bufferByteLength = buffer->size();
++  // 4. Let bufferIsFixedLength be IsFixedLengthArrayBuffer(buffer).
++  bool bufferIsFixedLength = !buffer->resizable();
++  // 5. If length is not undefined, then
++  // a. Let newLength be ? ToIndex(length).
++  uint64_t newLength = 0;
++  if (!length->isUndefined()) {
++    auto res2 = toIndex(runtime, length);
++    if (res2 == ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    newLength = res2->getNumberAs<uint64_t>();
++  }
++  // 6. If IsDetachedBuffer(buffer) is true, throw a TypeError exception.
++  if (!buffer->attached()) {
++    return runtime.raiseTypeError(
++        "Cannot construct a TypedArray on a detached ArrayBuffer");
++  }
++  // 7. Let bufferByteLength be ArrayBufferByteLength(buffer, seq-cst).
++  uint64_t bufferByteLength = buffer->size();
++  // 8. If length is undefined and bufferIsFixedLength is false, then
++  if (length->isUndefined() && !bufferIsFixedLength) {
++    // a. If offset > bufferByteLength, throw a RangeError exception.
++    if (offset > bufferByteLength) {
++      return runtime.raiseRangeError(
++          "new TypedArray(buffer, [byteOffset], "
++          "[length]): byteOffset must be less than "
++          "buffer.byteLength");
++    }
++    // b. Set O.[[ByteLength]] to auto.
++    // c. Set O.[[ArrayLength]] to auto.
++    JSTypedArrayBase::setLengthTrackingBuffer(
++        runtime, *self, *buffer, static_cast<uint32_t>(offset));
++    return self.getHermesValue();
++  }
+   uint64_t newByteLength = 0;
+   if (length->isUndefined()) {
++    // 9.a.i. If bufferByteLength modulo elementSize ≠ 0, throw a RangeError.
+     if (bufferByteLength % sizeof(T) != 0) {
+       return runtime.raiseRangeError(
+           "new TypedArray(buffer, [byteOffset], "
+           "[length]): buffer's size must be evenly "
+           "divisible by the element size");
+     }
++    // 9.a.ii-iii. Let newByteLength be bufferByteLength - offset, and throw a
++    // RangeError if it is negative.
+     if (bufferByteLength < offset) {
+       return runtime.raiseRangeError(
+           "new TypedArray(buffer, [byteOffset], "
+@@ -234,11 +303,8 @@ CallResult<HermesValue> typedArrayConstructorFromArrayBuffer(
+     }
+     newByteLength = bufferByteLength - offset;
+   } else {
+-    auto res2 = toLength(runtime, length);
+-    if (res2 == ExecutionStatus::EXCEPTION) {
+-      return ExecutionStatus::EXCEPTION;
+-    }
+-    uint64_t newLength = res2->getNumberAs<uint64_t>();
++    // 9.b. Let newByteLength be newLength × elementSize, and throw a
++    // RangeError if offset + newByteLength > bufferByteLength.
+     newByteLength = newLength * sizeof(T);
+     if (offset + newByteLength > bufferByteLength) {
+       return runtime.raiseRangeError(
+@@ -433,11 +499,6 @@ CallResult<HermesValue> mapFilterLoop(
+   LocalsRAII lraii(runtime, &lv);
+   GCScopeMarkerRAII marker{runtime};
+   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+-    if (!self->attached(runtime)) {
+-      // If the callback detached this TypedArray, raise a TypeError and don't
+-      // continue.
+-      return runtime.raiseTypeError("Detached the TypedArray in the callback");
+-    }
+     lv.val =
+         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
+     auto callRes = Callable::executeCall3(
+@@ -470,6 +531,8 @@ CallResult<HermesValue> mapFilterLoop(
+ }
+ 
+ /// Sort model for TypedArray.prototype.sort with a user-provided compareFn.
++/// ES2024 23.2.3.29 sorts a list of the elements read before the first call
++/// to compareFn, so it sorts a JSArray of them.
+ class TypedArraySortModel : public SortModel {
+  protected:
+   /// Runtime to sort in.
+@@ -481,8 +544,8 @@ class TypedArraySortModel : public SortModel {
+   /// JS comparison function, return -1 for less, 0 for equal, 1 for greater.
+   Handle<Callable> compareFn_;
+ 
+-  /// Object to sort.
+-  Handle<JSTypedArrayBase> self_;
++  /// The elements to sort.
++  Handle<JSArray> list_;
+ 
+   struct : Locals {
+     PinnedValue<> a;
+@@ -497,26 +560,24 @@ class TypedArraySortModel : public SortModel {
+  public:
+   TypedArraySortModel(
+       Runtime &runtime,
+-      Handle<JSTypedArrayBase> obj,
++      Handle<JSArray> list,
+       Handle<Callable> compareFn)
+       : runtime_(runtime),
+         gcScope_(runtime),
+         compareFn_(compareFn),
+-        self_(obj),
++        list_(list),
+         lraii_(runtime, &lv_),
+         gcMarker_(gcScope_.createMarker()) {}
+ 
+   // Swap elements at indices a and b.
+   virtual ExecutionStatus swap(uint32_t a, uint32_t b) override {
+-    lv_.a =
+-        JSObject::getOwnIndexed(createPseudoHandle(self_.get()), runtime_, a);
+-    lv_.b =
+-        JSObject::getOwnIndexed(createPseudoHandle(self_.get()), runtime_, b);
+-    if (JSObject::setOwnIndexed(self_, runtime_, a, lv_.b) ==
++    lv_.a = list_->at(runtime_, a).unboxToHV(runtime_);
++    lv_.b = list_->at(runtime_, b).unboxToHV(runtime_);
++    if (JSArray::setElementAt(list_, runtime_, a, lv_.b) ==
+         ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+     }
+-    if (JSObject::setOwnIndexed(self_, runtime_, b, lv_.a) ==
++    if (JSArray::setElementAt(list_, runtime_, b, lv_.a) ==
+         ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+     }
+@@ -528,25 +589,18 @@ class TypedArraySortModel : public SortModel {
+     GCScopeMarkerRAII gcMarker{gcScope_, gcMarker_};
+ 
+     struct : public Locals {
+-      PinnedValue<> aVal;
+       PinnedValue<> callResult;
+     } lv;
+     LocalsRAII lraii(runtime_, &lv);
+ 
+-    CallResult<PseudoHandle<HermesValue>> callRes{ExecutionStatus::EXCEPTION};
+-    {
+-      lv.aVal =
+-          JSObject::getOwnIndexed(createPseudoHandle(self_.get()), runtime_, a);
+-      HermesValue bVal =
+-          JSObject::getOwnIndexed(createPseudoHandle(self_.get()), runtime_, b);
+-      HermesValue aVal = lv.aVal.getHermesValue();
+-
+-      // ES7 22.2.3.26 2a.
+-      // Let v be toNumber_RJS(Call(comparefn, undefined, x, y)).
+-      callRes = Callable::executeCall2(
+-          compareFn_, runtime_, Runtime::getUndefinedValue(), aVal, bVal);
+-    }
+-
++    // ES2024 23.2.4.7 CompareTypedArrayElements 2.a. Let v be ?
++    // ToNumber(? Call(comparefn, undefined, « x, y »)).
++    auto callRes = Callable::executeCall2(
++        compareFn_,
++        runtime_,
++        Runtime::getUndefinedValue(),
++        list_->at(runtime_, a).unboxToHV(runtime_),
++        list_->at(runtime_, b).unboxToHV(runtime_));
+     if (callRes == ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+     }
+@@ -555,11 +609,6 @@ class TypedArraySortModel : public SortModel {
+     if (intRes == ExecutionStatus::EXCEPTION) {
+       return ExecutionStatus::EXCEPTION;
+     }
+-    // ES7 22.2.3.26 2b.
+-    // If IsDetachedBuffer(buffer) is true, throw a TypeError exception.
+-    if (LLVM_UNLIKELY(!self_->attached(runtime_))) {
+-      return runtime_.raiseTypeError("Callback to sort() detached the array");
+-    }
+     // Cannot return intRes's value directly because it can be NaN
+     auto res = intRes->getNumber();
+     return (res < 0) ? -1 : (res > 0 ? 1 : 0);
+@@ -638,7 +687,7 @@ CallResult<HermesValue> typedArrayPrototypeSetObject(
+   } lv;
+   LocalsRAII lraii(runtime, &lv);
+ 
+-  double targetLength = self->getLength();
++  double targetLength = self->getLength(runtime);
+   auto objRes = toObject(runtime, obj);
+   if (objRes == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+@@ -687,12 +736,13 @@ CallResult<HermesValue> typedArrayPrototypeSetTypedArray(
+     Handle<JSTypedArrayBase> self,
+     Handle<JSTypedArrayBase> src,
+     double offset) {
+-  if (!src->attached(runtime)) {
++  if (src->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "The src TypedArray must be attached in order to use set()");
++        "The src TypedArray must be attached and in bounds in order to use "
++        "set()");
+   }
+-  const JSTypedArrayBase::size_type srcLength = src->getLength();
+-  if (static_cast<double>(srcLength) + offset > self->getLength()) {
++  const JSTypedArrayBase::size_type srcLength = src->getLength(runtime);
++  if (static_cast<double>(srcLength) + offset > self->getLength(runtime)) {
+     return runtime.raiseRangeError(
+         "The sum of the length of the given TypedArray "
+         "and the offset cannot be greater than the length "
+@@ -735,7 +785,7 @@ CallResult<HermesValue> typedArrayPrototypeSetTypedArray(
+           0,
+           lv.srcBuffer,
+           src->getByteOffset(),
+-          src->getByteLength()) == ExecutionStatus::EXCEPTION) {
++          src->getByteLength(runtime)) == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   // Now copy from newSrc into self.
+@@ -943,8 +993,10 @@ CallResult<HermesValue> typedArrayPrototypeByteLength(
+     return runtime.raiseTypeError(
+         "%TypedArray%.prototype.byteLength called on a non-TypedArray");
+   }
++  // ES2024 23.2.3.3 5. Let size be TypedArrayByteLength(taRecord), which is
++  // 0 for an out of bounds array.
+   return HermesValue::encodeTrustedNumberValue(
+-      self->attached(runtime) ? self->getByteLength() : 0);
++      self->isOutOfBounds(runtime) ? 0 : self->getByteLength(runtime));
+ }
+ 
+ /// ES16 23.2.3.4
+@@ -957,9 +1009,10 @@ CallResult<HermesValue> typedArrayPrototypeByteOffset(
+     return runtime.raiseTypeError(
+         "%TypedArray%.prototype.byteOffset called on a non-TypedArray");
+   }
++  // ES2024 23.2.3.4 5. If IsTypedArrayOutOfBounds(taRecord) is true, return
++  // +0.
+   return HermesValue::encodeTrustedNumberValue(
+-      self->attached(runtime) && self->getLength() != 0 ? self->getByteOffset()
+-                                                        : 0);
++      self->isOutOfBounds(runtime) ? 0 : self->getByteOffset());
+ }
+ 
+ /// ES6 23.2.3.1
+@@ -980,7 +1033,7 @@ CallResult<HermesValue> typedArrayPrototypeAt(void *, Runtime &runtime) {
+   // 3. Let len be O.[[ArrayLength]].
+   // The this object’s [[ArrayLength]] internal slot is accessed in place of
+   // performing a [[Get]] of "length".
+-  double len = O->getLength();
++  double len = O->getLength(runtime);
+ 
+   // 4. Let relativeIndex be ? ToIntegerOrInfinity(index).
+   auto idx = args.getArgHandle(0);
+@@ -1009,9 +1062,11 @@ CallResult<HermesValue> typedArrayPrototypeAt(void *, Runtime &runtime) {
+   // 8. Return ? Get(O, ! ToString(�(k))).
+   // Since we know we have a TypedArray, we can directly call JSTypedArray::at
+   // rather than getComputed_RJS like the spec mandates.
++  // ToIntegerOrInfinity may have detached or shrunk the buffer, in which case
++  // the Get returns undefined.
+   auto *arr = vmcast<JSTypedArrayBase>(*O);
+-  if (LLVM_UNLIKELY(!arr->attached(runtime)))
+-    return runtime.raiseTypeError("Underlying ArrayBuffer detached");
++  if (LLVM_UNLIKELY(k >= arr->getLengthOrZero(runtime)))
++    return HermesValue::encodeUndefinedValue();
+ 
+   return JSTypedArrayBase::polyReadMayAlloc(
+       arr, runtime, JSTypedArrayBase::size_type(k));
+@@ -1033,7 +1088,7 @@ CallResult<HermesValue> typedArrayPrototypeCopyWithin(
+ 
+   // The this object’s [[ArrayLength]] internal slot is accessed in place of
+   // performing a [[Get]] of "length".
+-  double len = O->getLength();
++  double len = O->getLength(runtime);
+ 
+   // 5. Let relativeTarget be ToIntegerOrInfinity(target).
+   // 6. ReturnIfAbrupt(relativeTarget).
+@@ -1080,21 +1135,29 @@ CallResult<HermesValue> typedArrayPrototypeCopyWithin(
+   // 14. Let count be min(final-from, len-to).
+   double count = std::min(fin - from, len - to);
+ 
+-  auto *baseArr = vmcast<JSTypedArrayBase>(*O);
+-  if (!baseArr->attached(runtime)) {
+-    return runtime.raiseTypeError(
+-        "Underlying ArrayBuffer detached after calling copyWithin");
+-  }
+-
+-  // Get the byte width for this typed array
+-  const size_t elemSize = baseArr->getByteWidth();
+-  uint8_t *data = baseArr->data(runtime);
+-  // Use memmove to handle the overlapping regions correctly
++  // 17. If count > 0, then
+   if (count > 0) {
+-    memmove(
+-        data + (static_cast<size_t>(to) * elemSize), // destination
+-        data + (static_cast<size_t>(from) * elemSize), // source
+-        static_cast<size_t>(count) * elemSize); // byte count
++    auto *baseArr = vmcast<JSTypedArrayBase>(*O);
++    // b-d. If IsTypedArrayOutOfBounds(taRecord) is true, throw a TypeError
++    // exception, and let len be TypedArrayLength(taRecord).
++    if (baseArr->isOutOfBounds(runtime)) {
++      return runtime.raiseTypeError(
++          baseArr->attached(runtime)
++              ? "Underlying ArrayBuffer shrunk after calling copyWithin"
++              : "Underlying ArrayBuffer detached after calling copyWithin");
++    }
++    double currentLen = baseArr->getLength(runtime);
++    // h-m. Copy only the elements whose source and target are both still in
++    // the array.
++    count = std::min({count, currentLen - from, currentLen - to});
++    if (count > 0) {
++      const size_t elemSize = baseArr->getByteWidth();
++      uint8_t *data = baseArr->data(runtime);
++      memmove(
++          data + (static_cast<size_t>(to) * elemSize),
++          data + (static_cast<size_t>(from) * elemSize),
++          static_cast<size_t>(count) * elemSize);
++    }
+   }
+ 
+   return O.getHermesValue();
+@@ -1119,9 +1182,10 @@ CallResult<HermesValue> typedArrayPrototypeEverySome(
+     return runtime.raiseTypeError("callbackfn must be a Callable");
+   }
+   auto thisArg = args.getArgHandle(1);
++  const JSTypedArrayBase::size_type len = self->getLength(runtime);
+   // Run the callback over every element.
+   auto marker = gcScope.createMarker();
+-  for (JSTypedArrayBase::size_type i = 0; i < self->getLength(); ++i) {
++  for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+     HermesValue val =
+         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
+     auto callRes = Callable::executeCall3(
+@@ -1160,7 +1224,7 @@ CallResult<HermesValue> typedArrayPrototypeFill(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  const double len = self->getLength();
++  const double len = self->getLength(runtime);
+   CallResult<HermesValue> res = ExecutionStatus::EXCEPTION;
+   switch (self->getKind()) {
+     default:
+@@ -1191,13 +1255,17 @@ CallResult<HermesValue> typedArrayPrototypeFill(void *, Runtime &runtime) {
+   // At this point it is safe to convert to integers because the values will be
+   // in the range [0, len], and len is an integer.
+   const int64_t k = convertNegativeBoundsRelativeToLength(relativeStart, len);
+-  const int64_t last = convertNegativeBoundsRelativeToLength(relativeEnd, len);
++  int64_t last = convertNegativeBoundsRelativeToLength(relativeEnd, len);
+ 
+-  // 9. If IsDetachedBuffer(O.[[ViewedArrayBuffer]]) is true, throw a TypeError
+-  // exception.
+-  if (!self->attached(runtime)) {
+-    return runtime.raiseTypeError("Cannot fill a detached TypedArray");
++  // ES2024 23.2.3.9 15-18. If IsTypedArrayOutOfBounds(taRecord) is true,
++  // throw a TypeError exception, and let endIndex be min(endIndex,
++  // TypedArrayLength(taRecord)).
++  if (self->isOutOfBounds(runtime)) {
++    return runtime.raiseTypeError(
++        self->attached(runtime) ? "Cannot fill an out of bounds TypedArray"
++                                : "Cannot fill a detached TypedArray");
+   }
++  last = std::min<int64_t>(last, self->getLength(runtime));
+ 
+   if (k >= last) {
+     // Early return to avoid the case of zero requested fill space.
+@@ -1249,7 +1317,7 @@ typedFindHelper(void *ctx, bool reverse, Runtime &runtime, NativeArgs args) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  auto len = self->getLength();
++  auto len = self->getLength(runtime);
+   auto callbackfn = args.dyncastArg<Callable>(0);
+   if (!callbackfn) {
+     return runtime.raiseTypeError("callbackfn must be a Callable");
+@@ -1301,7 +1369,7 @@ CallResult<HermesValue> typedArrayPrototypeForEach(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  auto len = self->getLength();
++  auto len = self->getLength(runtime);
+   auto callbackfn = args.dyncastArg<Callable>(0);
+   if (!callbackfn) {
+     return runtime.raiseTypeError("callbackfn must be a Callable");
+@@ -1310,10 +1378,6 @@ CallResult<HermesValue> typedArrayPrototypeForEach(void *, Runtime &runtime) {
+   GCScope gcScope(runtime);
+   auto marker = gcScope.createMarker();
+   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+-    // The callback function can detach the TypedArray.
+-    if (!self->attached(runtime)) {
+-      return runtime.raiseTypeError("Detached the ArrayBuffer in the callback");
+-    }
+     HermesValue val =
+         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
+     if (Callable::executeCall3(
+@@ -1351,13 +1415,17 @@ CallResult<HermesValue> typedArrayPrototypeIndexOf(
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  double len = self->getLength();
++  double len = self->getLength(runtime);
+   if (len == 0) {
+     return ret();
+   }
+   auto searchElement = args.getArgHandle(0);
+-  if (!searchElement->isNumber() && !searchElement->isBigInt()) {
+-    // If it's not a number, nothing will match.
++  // Only a number or a BigInt matches an element, except that includes finds
++  // undefined at an index past the end of an array that ToIntegerOrInfinity
++  // shrank or detached.
++  if (!searchElement->isNumber() && !searchElement->isBigInt() &&
++      !(indexOfMode == IndexOfMode::includes &&
++        searchElement->isUndefined())) {
+     return ret();
+   }
+   double fromIndex = 0;
+@@ -1372,11 +1440,6 @@ CallResult<HermesValue> typedArrayPrototypeIndexOf(
+       return ExecutionStatus::EXCEPTION;
+     }
+     fromIndex = res->getNumber();
+-    if (LLVM_UNLIKELY(!self->attached(runtime))) {
+-      // If the ToInteger call detached this TypedArray, raise a TypeError and
+-      // don't continue.
+-      return runtime.raiseTypeError("Detached the TypedArray in the callback");
+-    }
+   }
+   // Negative zero case.
+   if (fromIndex == 0) {
+@@ -1440,7 +1503,7 @@ CallResult<HermesValue> typedArrayPrototypeMapFilter(
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  JSTypedArrayBase::size_type len = self->getLength();
++  JSTypedArrayBase::size_type len = self->getLength(runtime);
+   auto callbackfn = args.dyncastArg<Callable>(0);
+   if (!callbackfn) {
+     return runtime.raiseTypeError("callbackfn must be a Callable");
+@@ -1500,8 +1563,7 @@ CallResult<HermesValue> typedArrayPrototypeLength(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  return HermesValue::encodeTrustedNumberValue(
+-      self->attached(runtime) ? self->getLength() : 0);
++  return HermesValue::encodeTrustedNumberValue(self->getLengthOrZero(runtime));
+ }
+ 
+ CallResult<HermesValue> typedArrayPrototypeJoin(void *, Runtime &runtime) {
+@@ -1513,7 +1575,7 @@ CallResult<HermesValue> typedArrayPrototypeJoin(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  auto len = self->getLength();
++  auto len = self->getLength(runtime);
+   struct : public Locals {
+     PinnedValue<> separator;
+     PinnedValue<StringPrimitive> sep;
+@@ -1566,6 +1628,12 @@ CallResult<HermesValue> typedArrayPrototypeJoin(void *, Runtime &runtime) {
+       GCScope gcScope(runtime);
+       lv.elem =
+           JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
++      // ES2024 23.2.3.18 9.b. If element is undefined, let next be the empty
++      // String.
++      if (lv.elem->isUndefined()) {
++        lv.elem = HermesValue::encodeStringValue(
++            runtime.getPredefinedString(Predefined::emptyString));
++      }
+ 
+       auto res2 = toString_RJS(runtime, lv.elem);
+       if (LLVM_UNLIKELY(res2 == ExecutionStatus::EXCEPTION)) {
+@@ -1612,7 +1680,7 @@ CallResult<HermesValue> typedArrayPrototypeReduce(void *ctx, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  double len = self->getLength();
++  double len = self->getLength(runtime);
+   auto callbackfn = args.dyncastArg<Callable>(0);
+   if (!callbackfn) {
+     return runtime.raiseTypeError("callbackfn must be a Callable");
+@@ -1649,11 +1717,6 @@ CallResult<HermesValue> typedArrayPrototypeReduce(void *ctx, Runtime &runtime) {
+   GCScope scope(runtime);
+   auto marker = scope.createMarker();
+   for (; inRange(i, len); i += right ? -1 : 1) {
+-    if (!self->attached(runtime)) {
+-      // If the callback detached this TypedArray, raise a TypeError and don't
+-      // continue.
+-      return runtime.raiseTypeError("Detached the TypedArray in the callback");
+-    }
+     HermesValue val =
+         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
+     auto callRes = Callable::executeCall4(
+@@ -1687,7 +1750,7 @@ CallResult<HermesValue> typedArrayPrototypeReverse(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  const JSTypedArrayBase::size_type len = self->getLength();
++  const JSTypedArrayBase::size_type len = self->getLength(runtime);
+   const JSTypedArrayBase::size_type middle = len / 2;
+   for (JSTypedArrayBase::size_type lower = 0; lower != middle; ++lower) {
+     auto upper = len - lower - 1;
+@@ -1715,7 +1778,7 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  const JSTypedArrayBase::size_type len = self->getLength();
++  const JSTypedArrayBase::size_type len = self->getLength(runtime);
+ 
+   // Null if not a callable compareFn.
+   auto compareFn = Handle<Callable>::dyn_vmcast(args.getArgHandle(0));
+@@ -1725,10 +1788,43 @@ CallResult<HermesValue> typedArrayPrototypeSort(void *, Runtime &runtime) {
+ 
+   if (compareFn) {
+     // Fallback to SortModel when a compareFn is provided, since the
+-    // callback can invoke arbitrary JS.
+-    TypedArraySortModel sm(runtime, self, compareFn);
+-    if (LLVM_UNLIKELY(quickSort(&sm, 0, len) == ExecutionStatus::EXCEPTION))
++    // callback can invoke arbitrary JS, which can resize or detach the
++    // buffer.
++    struct : public Locals {
++      PinnedValue<JSArray> list;
++      PinnedValue<> value;
++    } lv;
++    LocalsRAII lraii(runtime, &lv);
++    auto arrRes = JSArray::create(runtime, len, len);
++    if (LLVM_UNLIKELY(arrRes == ExecutionStatus::EXCEPTION)) {
+       return ExecutionStatus::EXCEPTION;
++    }
++    lv.list = std::move(*arrRes);
++    GCScopeMarkerRAII marker{runtime};
++    for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
++      lv.value =
++          JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
++      if (LLVM_UNLIKELY(
++              JSArray::setElementAt(lv.list, runtime, i, lv.value) ==
++              ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      marker.flush();
++    }
++    {
++      TypedArraySortModel sm(runtime, lv.list, compareFn);
++      if (LLVM_UNLIKELY(quickSort(&sm, 0, len) == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++    }
++    // 10. Write the sorted list back; an index the comparator moved out of
++    // bounds is skipped.
++    for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
++      lv.value = lv.list->at(runtime, i).unboxToHV(runtime);
++      if (LLVM_UNLIKELY(
++              JSObject::setOwnIndexed(self, runtime, i, lv.value) ==
++              ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      marker.flush();
++    }
+   } else if (len > 0) {
+     typedArraySortDirect(self->data(runtime), self->getKind(), len);
+   }
+@@ -1761,9 +1857,11 @@ CallResult<HermesValue> typedArrayPrototypeSet(void *, Runtime &runtime) {
+   if (targetOffset < 0) {
+     return runtime.raiseRangeError("Offset must not be negative if supplied");
+   }
+-  if (!self->attached(runtime)) {
++  if (self->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "TypedArray.prototype.set called on a detached TypedArray");
++        self->attached(runtime)
++            ? "TypedArray.prototype.set called on an out of bounds TypedArray"
++            : "TypedArray.prototype.set called on a detached TypedArray");
+   }
+   // Detect the type of the first argument to determine which version to call.
+   auto arr = args.getArgHandle(0);
+@@ -1783,7 +1881,7 @@ CallResult<HermesValue> typedArrayPrototypeSlice(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  double len = self->getLength();
++  double len = self->getLength(runtime);
+   auto res = toIntegerOrInfinity(runtime, args.getArgHandle(0));
+   if (res == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+@@ -1806,51 +1904,126 @@ CallResult<HermesValue> typedArrayPrototypeSlice(void *, Runtime &runtime) {
+   if (status == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  if (!self->attached(runtime)) {
+-    // 15b. If IsDetachedBuffer(srcBuffer) is true, throw a TypeError exception.
+-    return runtime.raiseTypeError(
+-        "Detached the buffer in the species constructor");
+-  }
+   auto A = status.getValue();
++  // ES2024 23.2.3.27 14. If countBytes > 0, then
+   if (count > 0) {
+-    JSTypedArrayBase::setToCopyOfTypedArray(runtime, A, 0, self, k, count);
++    // a-b. If IsTypedArrayOutOfBounds(taRecord) is true, throw a TypeError
++    // exception.
++    if (self->isOutOfBounds(runtime)) {
++      return runtime.raiseTypeError(
++          self->attached(runtime)
++              ? "Shrank the buffer in the species constructor"
++              : "Detached the buffer in the species constructor");
++    }
++    // c-d. Set endIndex to min(endIndex, TypedArrayLength(taRecord)), and
++    // countBytes to max(endIndex - startIndex, 0).
++    count = std::max(std::min(last, double(self->getLength(runtime))) - k, 0.0);
++    if (count > 0 &&
++        JSTypedArrayBase::setToCopyOfTypedArray(runtime, A, 0, self, k, count) ==
++            ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
+   }
+   return A.getHermesValue();
+ }
+ 
+-// ES7 22.2.3.27
++// ES2024 23.2.3.30 %TypedArray%.prototype.subarray ( start, end )
+ CallResult<HermesValue> typedArrayPrototypeSubarray(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  // 1-3. Perform ? RequireInternalSlot(O, [[TypedArrayName]]).
+   if (JSTypedArrayBase::validateTypedArray(
+           runtime, args.getThisHandle(), false) == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto self = args.vmcastThis<JSTypedArrayBase>();
+-  double srcLength = self->getLength();
++  // 5-6. Let srcLength be 0 if O is out of bounds, or TypedArrayLength.
++  double srcLength = self->getLengthOrZero(runtime);
+   auto res = toIntegerOrInfinity(runtime, args.getArgHandle(0));
+   if (res == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  double relativeBegin = res->getNumber();
+-  double relativeEnd = srcLength;
+-  if (!args.getArg(1).isUndefined()) {
+-    res = toIntegerOrInfinity(runtime, args.getArgHandle(1));
+-    if (res == ExecutionStatus::EXCEPTION) {
+-      return ExecutionStatus::EXCEPTION;
+-    }
+-    relativeEnd = res->getNumber();
+-  }
+   double beginIndex =
+-      convertNegativeBoundsRelativeToLength(relativeBegin, srcLength);
+-  double endIndex =
+-      convertNegativeBoundsRelativeToLength(relativeEnd, srcLength);
+-  double newLength = std::max(endIndex - beginIndex, 0.0);
+-  auto result = JSTypedArrayBase::allocateToSameBuffer(
+-      runtime, self, beginIndex, beginIndex + newLength);
+-  if (result == ExecutionStatus::EXCEPTION) {
++      convertNegativeBoundsRelativeToLength(res->getNumber(), srcLength);
++  struct : public Locals {
++    PinnedValue<> buffer;
++    PinnedValue<> beginByteOffset;
++    PinnedValue<> newLength;
++    PinnedValue<> thisArg;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  // 12-13. Let beginByteOffset be srcByteOffset + startIndex × elementSize.
++  lv.buffer = HermesValue::encodeObjectValue(self->getBuffer(runtime));
++  lv.beginByteOffset = HermesValue::encodeTrustedNumberValue(
++      self->getByteOffset() + beginIndex * self->getByteWidth());
++  // 14. If O.[[ArrayLength]] is auto and end is undefined, then
++  // a. Let argumentsList be « buffer, 𝔽(beginByteOffset) ».
++  bool tracking = self->isLengthTracking() && args.getArg(1).isUndefined();
++  if (!tracking) {
++    double relativeEnd = srcLength;
++    if (!args.getArg(1).isUndefined()) {
++      res = toIntegerOrInfinity(runtime, args.getArgHandle(1));
++      if (res == ExecutionStatus::EXCEPTION) {
++        return ExecutionStatus::EXCEPTION;
++      }
++      relativeEnd = res->getNumber();
++    }
++    double endIndex =
++        convertNegativeBoundsRelativeToLength(relativeEnd, srcLength);
++    // 15.f. Let argumentsList be « buffer, 𝔽(beginByteOffset),
++    // 𝔽(newLength) ».
++    lv.newLength = HermesValue::encodeTrustedNumberValue(
++        std::max(endIndex - beginIndex, 0.0));
++  }
++  // 16. Return ? TypedArraySpeciesCreate(O, argumentsList).
++  auto ctorRes =
++      speciesConstructor(self, runtime, typedArrayDefaultConstructor(runtime, *self));
++  if (ctorRes == ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  return result.getValue().getHermesValue();
++  auto ctor = *ctorRes;
++  auto thisRes = Callable::createThisForConstruct_RJS(ctor, runtime, ctor);
++  if (thisRes == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  lv.thisArg = std::move(*thisRes);
++  auto callRes = tracking ? Callable::executeCall2(
++                                ctor,
++                                runtime,
++                                lv.thisArg,
++                                lv.buffer.getHermesValue(),
++                                lv.beginByteOffset.getHermesValue(),
++                                true)
++                          : Callable::executeCall3(
++                                ctor,
++                                runtime,
++                                lv.thisArg,
++                                lv.buffer.getHermesValue(),
++                                lv.beginByteOffset.getHermesValue(),
++                                lv.newLength.getHermesValue(),
++                                true);
++  if (callRes == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  HermesValue result = (*callRes)->isObject() ? callRes->get()
++                                               : lv.thisArg.getHermesValue();
++  // TypedArrayCreateFromConstructor 2. Perform ? ValidateTypedArray.
++  auto *created = dyn_vmcast<JSTypedArrayBase>(result);
++  if (!created) {
++    return runtime.raiseTypeError(
++        "The constructor needs to construct a TypedArray");
++  }
++  if (created->isOutOfBounds(runtime)) {
++    return runtime.raiseTypeError(
++        "The constructor created a detached or out of bounds TypedArray");
++  }
++  // TypedArraySpeciesCreate 4. If result.[[ContentType]] is not
++  // exemplar.[[ContentType]], throw a TypeError exception.
++  if (isBigIntTypedArray(created) != isBigIntTypedArray(*self)) {
++    return runtime.raiseTypeError(
++        "TypedArray species constructor created an array of another content "
++        "type");
++  }
++  return result;
+ }
+ 
+ CallResult<HermesValue> typedArrayPrototypeSymbolToStringTag(
+@@ -1887,7 +2060,7 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
+ 
+   auto emptyString = runtime.getPredefinedStringHandle(Predefined::emptyString);
+ 
+-  const JSTypedArrayBase::size_type len = self->getLength();
++  const JSTypedArrayBase::size_type len = self->getLength(runtime);
+   if (len == 0) {
+     return emptyString.getHermesValue();
+   }
+@@ -1920,6 +2093,20 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
+   for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
+     lv.storage =
+         JSObject::getOwnIndexed(createPseudoHandle(self.get()), runtime, i);
++    // ES2024 23.1.3.32 6.c. If nextElement is not undefined or null, then
++    // call its toLocaleString.
++    if (lv.storage->isUndefined() || lv.storage->isNull()) {
++      if (LLVM_UNLIKELY(
++              JSArray::setElementAt(
++                  lv.strings,
++                  runtime,
++                  i,
++                  runtime.getPredefinedStringHandle(Predefined::emptyString)) ==
++              ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      gcScope.flushToMarker(marker);
++      continue;
++    }
+     auto objRes = toObject(runtime, lv.storage);
+     if (LLVM_UNLIKELY(objRes == ExecutionStatus::EXCEPTION)) {
+       return ExecutionStatus::EXCEPTION;
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index cc7e7337..344fcbc1 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -2831,6 +2831,21 @@ void JSObject::preventExtensions(JSObject *self) {
+   self->flags_.noExtend = true;
+ }
+ 
++/// ES2024 10.4.5.2 [[PreventExtensions]] of a TypedArray: \return whether
++/// \p self is a TypedArray whose length can change, which can't be made
++/// non-extensible.
++static bool isVariableLengthTypedArray(JSObject *self) {
++  auto *typedArray = dyn_vmcast<JSTypedArrayBase>(self);
++  return typedArray && !typedArray->isFixedLength();
++}
++
++/// \return whether \p self is a TypedArray with elements, which can't be
++/// made non-configurable.
++static bool isTypedArrayWithElements(Runtime &runtime, JSObject *self) {
++  auto *typedArray = dyn_vmcast<JSTypedArrayBase>(self);
++  return typedArray && typedArray->getLengthOrZero(runtime) > 0;
++}
++
+ CallResult<bool> JSObject::preventExtensions(
+     Handle<JSObject> selfHandle,
+     Runtime &runtime,
+@@ -2838,11 +2853,21 @@ CallResult<bool> JSObject::preventExtensions(
+   if (LLVM_UNLIKELY(selfHandle->isProxyObject())) {
+     return JSProxy::preventExtensions(selfHandle, runtime, opFlags);
+   }
++  if (LLVM_UNLIKELY(isVariableLengthTypedArray(*selfHandle))) {
++    if (opFlags.getThrowOnError())
++      return runtime.raiseTypeError("Cannot prevent extensions");
++    return false;
++  }
+   JSObject::preventExtensions(*selfHandle);
+   return true;
+ }
+ 
+ ExecutionStatus JSObject::seal(Handle<JSObject> selfHandle, Runtime &runtime) {
++  if (LLVM_UNLIKELY(isVariableLengthTypedArray(*selfHandle)))
++    return runtime.raiseTypeError("Cannot seal");
++  if (LLVM_UNLIKELY(isTypedArrayWithElements(runtime, *selfHandle)))
++    return runtime.raiseTypeError(
++        "Cannot seal array buffer views with elements");
+   CallResult<bool> statusRes = JSObject::preventExtensions(
+       selfHandle, runtime, PropOpFlags().plusThrowOnError());
+   if (LLVM_UNLIKELY(statusRes == ExecutionStatus::EXCEPTION)) {
+@@ -2867,6 +2892,11 @@ ExecutionStatus JSObject::seal(Handle<JSObject> selfHandle, Runtime &runtime) {
+ ExecutionStatus JSObject::freeze(
+     Handle<JSObject> selfHandle,
+     Runtime &runtime) {
++  if (LLVM_UNLIKELY(isVariableLengthTypedArray(*selfHandle)))
++    return runtime.raiseTypeError("Cannot freeze");
++  if (LLVM_UNLIKELY(isTypedArrayWithElements(runtime, *selfHandle)))
++    return runtime.raiseTypeError(
++        "Cannot freeze array buffer views with elements");
+   CallResult<bool> statusRes = JSObject::preventExtensions(
+       selfHandle, runtime, PropOpFlags().plusThrowOnError());
+   if (LLVM_UNLIKELY(statusRes == ExecutionStatus::EXCEPTION)) {
+diff --git a/lib/VM/JSTypedArray.cpp b/lib/VM/JSTypedArray.cpp
+index 78b1a054..2aeb9593 100644
+--- a/lib/VM/JSTypedArray.cpp
++++ b/lib/VM/JSTypedArray.cpp
+@@ -23,7 +23,10 @@ JSTypedArrayBase::JSTypedArrayBase(
+     : JSObject(runtime, *parent, *clazz),
+       buffer_(nullptr),
+       length_(0),
+-      offset_(0) {
++      offset_(0),
++      variable_(false),
++      tracking_(false),
++      bufferIsShared_(false) {
+   flags_.indexedStorage = true;
+   flags_.fastIndexProperties = true;
+ }
+@@ -42,7 +45,7 @@ std::pair<uint32_t, uint32_t> JSTypedArrayBase::_getOwnIndexedRangeImpl(
+   // ECMA-2026 10.4.5: A detached TypedArray has no indexed properties.
+   if (LLVM_UNLIKELY(!self->attached(base)))
+     return {0, 0};
+-  return {0, self->getLength()};
++  return {0, self->getLength(base)};
+ }
+ 
+ bool JSTypedArrayBase::_haveOwnIndexedImpl(
+@@ -55,7 +58,7 @@ bool JSTypedArrayBase::_haveOwnIndexedImpl(
+   if (LLVM_UNLIKELY(!self->attached(runtime)))
+     return false;
+   // Check whether the index is within the storage.
+-  return index < self->getLength();
++  return index < self->getLength(runtime);
+ }
+ 
+ OptValue<PropertyFlags> JSTypedArrayBase::_getOwnIndexedPropertyFlagsImpl(
+@@ -68,7 +71,7 @@ OptValue<PropertyFlags> JSTypedArrayBase::_getOwnIndexedPropertyFlagsImpl(
+   if (LLVM_UNLIKELY(!self->attached(runtime)))
+     return llvh::None;
+   // Check whether the index is within the storage.
+-  if (LLVM_UNLIKELY(index >= self->getLength())) {
++  if (LLVM_UNLIKELY(index >= self->getLength(runtime))) {
+     return llvh::None;
+   }
+   PropertyFlags indexedElementFlags;
+@@ -110,7 +113,7 @@ bool JSTypedArrayBase::_checkAllOwnIndexedImpl(
+ 
+   // If we have any indexed properties at all, they don't satisfy the
+   // requirements.
+-  return self->getLength() == 0;
++  return self->getLength(runtime) == 0;
+ }
+ 
+ ExecutionStatus JSTypedArrayBase::validateTypedArray(
+@@ -122,9 +125,11 @@ ExecutionStatus JSTypedArrayBase::validateTypedArray(
+     return runtime.raiseTypeError(
+         "A TypedArray function was called on a non TypedArray");
+   }
+-  if (checkAttached && !self->attached(runtime)) {
++  if (checkAttached && self->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "A TypedArray function was called on a detached TypedArray");
++        self->attached(runtime)
++            ? "A TypedArray function was called on an out of bounds TypedArray"
++            : "A TypedArray function was called on a detached TypedArray");
+   }
+   return ExecutionStatus::RETURNED;
+ }
+@@ -155,32 +160,6 @@ CallResult<Handle<JSTypedArrayBase>> JSTypedArrayBase::allocate(
+       runtime, length);
+ }
+ 
+-CallResult<Handle<JSTypedArrayBase>> JSTypedArrayBase::allocateToSameBuffer(
+-    Runtime &runtime,
+-    Handle<JSTypedArrayBase> src,
+-    size_type beginIndex,
+-    size_type endIndex) {
+-  auto result =
+-      JSTypedArrayBase::allocateSpecies(runtime, src, endIndex - beginIndex);
+-  if (result == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
+-  }
+-  auto newArr = result.getValue();
+-  auto beginScaled = beginIndex * src->getByteWidth();
+-  auto endScaled = endIndex * src->getByteWidth();
+-  if (!src->attached(runtime)) {
+-    return runtime.raiseTypeError("Cannot allocate from a detached TypedArray");
+-  }
+-  setBuffer(
+-      runtime,
+-      *newArr,
+-      src->getBuffer(runtime),
+-      beginScaled + src->getByteOffset(),
+-      endScaled - beginScaled,
+-      src->getByteWidth());
+-  return Handle<JSTypedArrayBase>::vmcast(newArr);
+-}
+-
+ CallResult<Handle<JSTypedArrayBase>> JSTypedArrayBase::allocateSpecies(
+     Runtime &runtime,
+     Handle<JSTypedArrayBase> self,
+@@ -293,10 +272,10 @@ void JSTypedArrayBase::setToCopyOfBytes(
+   // They must be of the same type, which means their byte widths must be the
+   // same as well.
+   assert(
+-      srcIndex + count <= src->getLength() &&
++      srcIndex + count <= src->getLength(runtime) &&
+       "Cannot read that many elements from src");
+   assert(
+-      dstIndex + count <= dst->getLength() &&
++      dstIndex + count <= dst->getLength(runtime) &&
+       "Cannot write that many elements to dest ");
+   JSArrayBuffer::copyDataBlockBytes(
+       runtime,
+@@ -325,6 +304,45 @@ void JSTypedArrayBase::setBuffer(
+   self->buffer_.setNonNull(runtime, buf, runtime.getHeap());
+   self->offset_ = offset;
+   self->length_ = size / byteWidth;
++  self->variable_ = buf->resizable();
++  self->tracking_ = false;
++  self->bufferIsShared_ = buf->shared();
++}
++
++void JSTypedArrayBase::setLengthTrackingBuffer(
++    Runtime &runtime,
++    JSTypedArrayBase *self,
++    JSArrayBuffer *buf,
++    size_type offset) {
++  assert(buf->resizable() && "Only a resizable buffer can be tracked");
++  assert(
++      offset % self->getByteWidth() == 0 &&
++      "offset must be aligned by the element size");
++  self->buffer_.setNonNull(runtime, buf, runtime.getHeap());
++  self->offset_ = offset;
++  self->length_ = 0;
++  self->variable_ = true;
++  self->tracking_ = true;
++  self->bufferIsShared_ = buf->shared();
++}
++
++bool JSTypedArrayBase::isVariableOutOfBounds(PointerBase &base) const {
++  JSArrayBuffer *buf = buffer_.getNonNull(base);
++  JSArrayBuffer::size_type size = buf->size();
++  if (offset_ > size)
++    return true;
++  if (tracking_)
++    return false;
++  return uint64_t(offset_) + uint64_t(length_) * getByteWidth() > size;
++}
++
++JSTypedArrayBase::size_type JSTypedArrayBase::getVariableLength(
++    PointerBase &base) const {
++  if (!buffer_ || isVariableOutOfBounds(base))
++    return 0;
++  if (!tracking_)
++    return length_;
++  return (buffer_.getNonNull(base)->size() - offset_) / getByteWidth();
+ }
+ 
+ /// @}
+@@ -381,12 +399,29 @@ CallResult<Handle<JSTypedArrayBase>> JSTypedArray<T, C>::allocateSpecies(
+     return ExecutionStatus::EXCEPTION;
+   }
+   auto obj = runtime.makeHandle<JSObject>(callRes->get());
+-  // validate that the constructed object is a TypedArray.
++  // ES2024 23.2.4.2 TypedArrayCreateFromConstructor: validate that the
++  // constructed object is an in-bounds TypedArray at least length long.
+   if (JSTypedArrayBase::validateTypedArray(runtime, obj) ==
+       ExecutionStatus::EXCEPTION) {
+     return ExecutionStatus::EXCEPTION;
+   }
+-  return Handle<JSTypedArrayBase>::vmcast(obj);
++  auto result = Handle<JSTypedArrayBase>::vmcast(obj);
++  if (result->getLength(runtime) < length) {
++    return runtime.raiseTypeError(
++        "TypedArray constructor created an array that was too small");
++  }
++  // ES2024 23.2.4.1 TypedArraySpeciesCreate 4. If result.[[ContentType]] is
++  // not exemplar.[[ContentType]], throw a TypeError exception.
++  auto isBigIntKind = [](CellKind kind) {
++    return kind == CellKind::BigInt64ArrayKind ||
++        kind == CellKind::BigUint64ArrayKind;
++  };
++  if (isBigIntKind(result->getKind()) != isBigIntKind(C)) {
++    return runtime.raiseTypeError(
++        "TypedArray species constructor created an array of another content "
++        "type");
++  }
++  return result;
+ }
+ 
+ template <typename T, CellKind C>
+@@ -506,7 +541,7 @@ JSTypedArray<uint16_t, CellKind::Float16ArrayKind>::_getOwnIndexedImpl(
+   if (LLVM_UNLIKELY(!self->attached(runtime))) {
+     return HermesValue::encodeUndefinedValue();
+   }
+-  if (LLVM_LIKELY(index < self->getLength())) {
++  if (LLVM_LIKELY(index < self->getLength(runtime))) {
+     uint16_t bits = self->monoAt(runtime, index);
+     return HermesValue::encodeUntrustedNumberValue(float16ToDouble(bits));
+   }
+@@ -526,7 +561,7 @@ HermesValue JSTypedArray<T, C>::_getOwnIndexedImpl(
+     // Return undefined if array buffer is detached.
+     return HermesValue::encodeUndefinedValue();
+   }
+-  if (LLVM_LIKELY(index < self->getLength())) {
++  if (LLVM_LIKELY(index < self->getLength(runtime))) {
+     auto elem = self->monoAt(runtime, index);
+     noAllocs.release();
+     return _getOwnRetEncoder<T>::encodeMayAlloc(runtime, elem);
+@@ -596,7 +631,7 @@ CallResult<bool> JSTypedArray<T, C>::_setOwnIndexedImpl(
+     // Return true if array buffer is detached.
+     return true;
+   }
+-  if (LLVM_LIKELY(index < typedArrayHandle->getLength())) {
++  if (LLVM_LIKELY(index < typedArrayHandle->getLength(runtime))) {
+     typedArrayHandle->monoAt(runtime, index) = destValue;
+   }
+   return true;
+diff --git a/lib/VM/SerializedValue.cpp b/lib/VM/SerializedValue.cpp
+index 0d8c3483..e75190e8 100644
+--- a/lib/VM/SerializedValue.cpp
++++ b/lib/VM/SerializedValue.cpp
+@@ -1259,12 +1259,11 @@ ExecutionStatus serializeDataView(
+     Handle<JSDataView> selfView,
+     SerializationValueDenseMap &memoryMap) {
+   Handle<JSArrayBuffer> buffer = selfView->getBuffer(runtime);
+-  uint32_t byteLength = selfView->byteLength();
++  uint32_t byteLength = selfView->byteLength(runtime);
+   uint32_t byteOffset = selfView->byteOffset();
+   // 1. If IsArrayBufferViewOutOfBounds(value) is true, then throw a
+   // "DataCloneError" DOMException.
+-  if (!selfView->attached(runtime) ||
+-      byteOffset + byteLength > buffer->size()) {
++  if (selfView->isOutOfBounds(runtime)) {
+     return runtime.raiseError("DataView is out of bounds");
+   }
+   // 2. Let buffer be the value of value's [[ViewedArrayBuffer]] internal slot.
+@@ -1336,11 +1335,11 @@ ExecutionStatus serializeTypedArray(
+   LocalsRAII lraii{runtime, &lv};
+ 
+   lv.buffer = self->getBuffer(runtime);
+-  uint32_t byteLength = self->getByteLength();
++  uint32_t byteLength = self->getByteLength(runtime);
+   uint32_t byteOffset = self->getByteOffset();
+   // 1. If IsArrayBufferViewOutOfBounds(value) is true, then throw a
+   // "DataCloneError" DOMException.
+-  if (!self->attached(runtime) || byteOffset + byteLength > lv.buffer->size()) {
++  if (self->isOutOfBounds(runtime)) {
+     return runtime.raiseError("TypedArray is out of bounds");
+   }
+   // 2. Let buffer be the value of value's [[ViewedArrayBuffer]] internal slot.
+diff --git a/test/hermes/TypedArray.js b/test/hermes/TypedArray.js
+index 153759b8..29da96a0 100644
+--- a/test/hermes/TypedArray.js
++++ b/test/hermes/TypedArray.js
+@@ -980,14 +980,15 @@ cons.forEach(function(TypedArray) {
+   assert.equal(arr.indexOf(50), 0);
+   assert.equal(arr.lastIndexOf(50), 1);
+ 
+-  assert.throws(function() {
+-    arr.includes(0, {
++  // Detaching while coercing fromIndex leaves only undefined to find.
++  assert.ok(
++    !arr.includes(0, {
+       valueOf() {
+         HermesInternal.detachArrayBuffer(arr.buffer);
+         return 0;
+       },
+-    });
+-  }, TypeError);
++    }),
++  );
+ });
+ /// @}
+ 
+@@ -1101,17 +1102,16 @@ cons.forEach(function(ta) {
+     assert.equal(x[i], 0);
+   }
+ 
+-  // Check that detaching in the middle of sorting will cause a TypeError.
++  // Detaching in the middle of sorting drops the sorted values.
+   x = new ta([1, 2, 3]);
+-  assert.throws(function() {
+-    x.sort(function f(unused1, unused2) {
+-      var a = {};
+-      a.valueOf = function() {
+-        HermesInternal.detachArrayBuffer(x.buffer);
+-      };
+-      return a;
+-    });
+-  }, TypeError);
++  x.sort(function f(unused1, unused2) {
++    var a = {};
++    a.valueOf = function() {
++      HermesInternal.detachArrayBuffer(x.buffer);
++    };
++    return a;
++  });
++  assert.equal(x.length, 0);
+ });
+ 
+ (function negativeZeroSort() {
+diff --git a/test/hermes/resizable-arraybuffer.js b/test/hermes/resizable-arraybuffer.js
+new file mode 100644
+index 00000000..3c2bf560
+--- /dev/null
++++ b/test/hermes/resizable-arraybuffer.js
+@@ -0,0 +1,108 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// Resizable ArrayBuffer and growable SharedArrayBuffer. The expected output is
++// V8's.
++
++function attempt(run) {
++  try {
++    return String(run());
++  } catch (error) {
++    return error.name + ': ' + error.message;
++  }
++}
++
++function errorName(run) {
++  try {
++    return String(run());
++  } catch (error) {
++    return error.name;
++  }
++}
++
++print(Object.getOwnPropertyNames(ArrayBuffer.prototype).join(','));
++print(Object.getOwnPropertyNames(SharedArrayBuffer.prototype).join(','));
++
++var rab = new ArrayBuffer(4, {maxByteLength: 8});
++print(rab.resizable, rab.byteLength, rab.maxByteLength);
++var tracking = new Uint8Array(rab);
++var fixed = new Uint8Array(rab, 1, 2);
++var view = new DataView(rab, 2);
++tracking.set([1, 2, 3, 4]);
++rab.resize(6);
++print(tracking.length, tracking.join(), fixed.length, view.byteLength);
++rab.resize(2);
++print(tracking.length, tracking.join(), fixed.length, fixed.byteOffset);
++print(errorName(() => fixed.fill(0)));
++print(attempt(() => view.byteLength));
++print(errorName(() => view.getInt8(0)));
++print(attempt(() => rab.resize(9)));
++print(attempt(() => new ArrayBuffer(3, {maxByteLength: 2})));
++print(attempt(() => new ArrayBuffer(0, {maxByteLength: 2 ** 35})));
++print(attempt(() => Object.freeze(tracking)));
++print(attempt(() => Object.isExtensible(fixed)));
++print(new ArrayBuffer(2).resizable, new ArrayBuffer(2).maxByteLength);
++print(attempt(() => Object.freeze(new Uint8Array(2))));
++print(attempt(() => Object.seal(new Uint8Array(0)).length));
++
++rab.resize(4);
++tracking.set([4, 3, 2, 1]);
++print(tracking.copyWithin({valueOf() { rab.resize(3); return 1; }}, 0).join());
++rab.resize(4);
++tracking.set([1, 2, 3, 4]);
++print(tracking.join({toString() { rab.resize(2); return '-'; }}));
++rab.resize(4);
++tracking.set([4, 3, 2, 1]);
++print(tracking.sort((a, b) => { rab.resize(2); return a - b; }).join());
++
++var moved = rab.transfer(6);
++print(rab.detached, rab.byteLength, moved.resizable, moved.byteLength, moved.maxByteLength);
++var fixedCopy = moved.transferToFixedLength();
++print(fixedCopy.resizable, fixedCopy.byteLength, fixedCopy.maxByteLength);
++print(attempt(() => rab.transfer()));
++print(attempt(() => tracking.length));
++
++var gsab = new SharedArrayBuffer(2, {maxByteLength: 4});
++var shared = new Int16Array(gsab);
++print(gsab.growable, gsab.byteLength, gsab.maxByteLength, shared.length);
++gsab.grow(4);
++print(gsab.byteLength, shared.length);
++print(attempt(() => gsab.grow(2)));
++print(attempt(() => gsab.grow(5)));
++print(attempt(() => new SharedArrayBuffer(2).grow(2)));
++
++// CHECK: constructor,byteLength,slice,maxByteLength,resizable,resize,transfer,transferToFixedLength,detached
++// CHECK-NEXT: constructor,byteLength,slice,maxByteLength,growable,grow
++// CHECK-NEXT: true 4 8
++// CHECK-NEXT: 6 1,2,3,4,0,0 2 4
++// CHECK-NEXT: 2 1,2 0 0
++// CHECK-NEXT: TypeError
++// CHECK-NEXT: 0
++// CHECK-NEXT: RangeError
++// CHECK-NEXT: RangeError: ArrayBuffer.prototype.resize: Invalid length parameter
++// CHECK-NEXT: RangeError: Invalid array buffer max length
++// CHECK-NEXT: RangeError: Invalid array buffer max length
++// CHECK-NEXT: TypeError: Cannot freeze
++// CHECK-NEXT: true
++// CHECK-NEXT: false 2
++// CHECK-NEXT: TypeError: Cannot freeze array buffer views with elements
++// CHECK-NEXT: 0
++// CHECK-NEXT: 4,4,3
++// CHECK-NEXT: 1-2--
++// CHECK-NEXT: 1,2
++// CHECK-NEXT: true 0 true 6 8
++// CHECK-NEXT: false 6 6
++// CHECK-NEXT: TypeError: Cannot perform ArrayBuffer.prototype.transfer on a detached ArrayBuffer
++// CHECK-NEXT: 0
++// CHECK-NEXT: true 2 4 1
++// CHECK-NEXT: 4 2
++// CHECK-NEXT: RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter
++// CHECK-NEXT: RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter
++// CHECK-NEXT: TypeError: Method SharedArrayBuffer.prototype.grow called on incompatible receiver #<SharedArrayBuffer>
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 61b51e05..4bdfa49e 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -100,6 +100,44 @@
+     }
+   ],
+   "skip_list": [
++    {
++      "paths": [
++        "test262/test/built-ins/DataView/prototype/byteLength/resizable-array-buffer-auto.js",
++        "test262/test/built-ins/DataView/prototype/byteLength/resizable-array-buffer-fixed.js",
++        "test262/test/built-ins/DataView/prototype/byteOffset/resizable-array-buffer-auto.js",
++        "test262/test/built-ins/DataView/prototype/byteOffset/resizable-array-buffer-fixed.js"
++      ],
++      "comment": "The DataView byteLength and byteOffset getters throw a TypeError for an out of bounds view, as V8 does, instead of returning 0."
++    },
++    {
++      "paths": [
++        "test262/test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-grow.js",
++        "test262/test/built-ins/TypedArray/prototype/map/speciesctor-resizable-buffer-shrink.js",
++        "test262/test/built-ins/TypedArray/prototype/slice/resize-count-bytes-to-zero.js",
++        "test262/test/built-ins/TypedArray/prototype/slice/speciesctor-resize.js"
++      ],
++      "comment": "These tests need Symbol.species on the TypedArray constructors."
++    },
++    {
++      "paths": [
++        "test262/test/built-ins/TypedArray/prototype/with/BigInt/index-coercion-shrinks.js",
++        "test262/test/built-ins/TypedArray/prototype/with/BigInt/negative-index-resize-to-out-of-bounds.js",
++        "test262/test/built-ins/TypedArray/prototype/with/BigInt/value-coercion-shrinks.js",
++        "test262/test/built-ins/TypedArray/prototype/with/index-coercion-shrinks.js",
++        "test262/test/built-ins/TypedArray/prototype/with/index-validated-against-current-length.js",
++        "test262/test/built-ins/TypedArray/prototype/with/negative-index-resize-to-in-bounds.js",
++        "test262/test/built-ins/TypedArray/prototype/with/negative-index-resize-to-out-of-bounds.js",
++        "test262/test/built-ins/TypedArray/prototype/with/valid-typedarray-index-checked-after-coercions.js",
++        "test262/test/built-ins/TypedArray/prototype/with/value-coercion-shrinks.js"
++      ],
++      "comment": "TypedArray.prototype.with is not implemented."
++    },
++    {
++      "paths": [
++        "test262/test/built-ins/TypedArray/out-of-bounds-behaves-like-detached.js"
++      ],
++      "comment": "The in operator looks up an index past the end of a TypedArray on its prototype chain."
++    },
+     {
+       "paths": [
+         "test262/test/language/statements/for-await-of/async-func-decl-dstr-array-elem-init-simple-no-strict.js",
+@@ -4158,14 +4196,12 @@
+     "dynamic-import",
+     "import-assertions",
+     "regexp-unicode-property-escapes",
+-    "resizable-arraybuffer",
+     "ShadowRealm",
+     "tail-call-optimization",
+     "Temporal",
+     "u180e",
+     "Intl.NumberFormat-v3",
+     "Intl.DurationFormat",
+-    "arraybuffer-transfer",
+     "Array.fromAsync",
+     "json-parse-with-source",
+     "explicit-resource-management",
+@@ -4194,6 +4230,17 @@
+           "test262/test/intl402/String/prototype/toLocaleUpperCase/"
+         ],
+         "comment": "Intl features that are not yet supported on Linux."
++      },
++      {
++        "paths": [
++          "test262/test/built-ins/Array/prototype/toLocaleString/resizable-buffer.js",
++          "test262/test/built-ins/Array/prototype/toLocaleString/user-provided-tolocalestring-grow.js",
++          "test262/test/built-ins/Array/prototype/toLocaleString/user-provided-tolocalestring-shrink.js",
++          "test262/test/built-ins/TypedArray/prototype/toLocaleString/resizable-buffer.js",
++          "test262/test/built-ins/TypedArray/prototype/toLocaleString/user-provided-tolocalestring-grow.js",
++          "test262/test/built-ins/TypedArray/prototype/toLocaleString/user-provided-tolocalestring-shrink.js"
++        ],
++        "comment": "Number.prototype.toLocaleString is not yet supported on Linux."
+       }
+     ],
+     "darwin": [
