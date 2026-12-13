@@ -1,3 +1,4 @@
+import type { Host } from "#host";
 import type { SNParent } from "#renderer";
 import {
   cachedList,
@@ -263,6 +264,8 @@ function allCollection(elements: () => Array<SNElement>): HTMLAllCollection {
     },
   });
   sources.set(proxy, source);
+  const native = Reflect.get(globalThis, "__nativium") as Host | undefined;
+  native?.setIsHTMLDDA?.(proxy);
   return proxy;
 }
 
