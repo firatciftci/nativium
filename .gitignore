@@ -15,3 +15,6 @@ apps/kit/.test/
 .build-lock/
 .nuxt/
 .output/
+.next/
+.vinext/
+next-env.d.ts

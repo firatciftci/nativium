@@ -229,3 +229,23 @@ export default defineNuxtConfig({
   expect(manifest.devDependencies["@nativium/nuxt"]).toBeDefined();
   expect(manifest.devDependencies.vite).toBeUndefined();
 });
+
+it("writes a Next.js app on vinext with its routes in app/", () => {
+  const app = scaffold("next-app", {
+    template: "next",
+    tailwind: true,
+    ui: false,
+  });
+  expect(readFileSync(path.join(app, "vite.config.ts"), "utf8")).toContain(
+    "    vinext(),\n    nativium({",
+  );
+  for (const file of ["app/page.tsx", "app/counter.tsx", "app/app.css"])
+    expect(readFileSync(path.join(app, file), "utf8")).not.toBe("");
+  expect(readFileSync(path.join(app, "app/layout.tsx"), "utf8")).toContain(
+    'import type { ReactNode } from "react";\nimport "./app.css";\n',
+  );
+  const manifest = JSON.parse(
+    readFileSync(path.join(app, "package.json"), "utf8"),
+  ) as { devDependencies: Record<string, string> };
+  expect(manifest.devDependencies["@nativium/next"]).toBeDefined();
+});

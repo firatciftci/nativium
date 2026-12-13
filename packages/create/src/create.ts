@@ -15,6 +15,7 @@ export const TEMPLATES = [
   "preact",
   "react-router",
   "tanstack-start",
+  "next",
   "nuxt",
 ] as const;
 
@@ -147,6 +148,19 @@ const FRAMEWORKS: Record<Template, Framework> = {
     },
     plugins: ["tanstackStart()", "react()"],
   },
+  next: {
+    runtime: ["react", "react-dom", "react-server-dom-webpack", "vinext"],
+    tools: [
+      "@nativium/next",
+      "@types/react",
+      "@types/react-dom",
+      "@vitejs/plugin-react",
+      "@vitejs/plugin-rsc",
+    ],
+    check: "tsc",
+    imports: { vinext: "vinext" },
+    plugins: ["vinext()"],
+  },
   nuxt: {
     runtime: ["nuxt", "vue"],
     tools: ["@nativium/nuxt", "vue-tsc"],
@@ -229,6 +243,7 @@ function viteConfig(name: string, { template, tailwind }: Options): string {
     }`,
     "react-router": withOrigin,
     "tanstack-start": withOrigin,
+    next: withOrigin,
     nuxt: withOrigin,
   };
   const plugins = [
@@ -296,16 +311,16 @@ function indexHtml(name: string, entry: string): string {
     .replace("%entry%", () => entry);
 }
 
-function withCss(file: string, css: string | null): string {
+function withCss(file: string, css: string, hasTailwind: boolean): string {
   const source = read(file);
-  if (css == null) return source;
+  if (!hasTailwind) return source;
   const end = source.indexOf("\n\n") + 1;
   return `${source.slice(0, end)}import "${css}";\n${source.slice(end)}`;
 }
 
 function sharedFiles(name: string, options: Options): Record<string, File> {
   const { template, tailwind } = options;
-  const hasAppFolder = template === "react-router" || template === "nuxt";
+  const hasAppFolder = ["react-router", "next", "nuxt"].includes(template);
   return {
     ".gitignore":
       "node_modules/\ndist/\nbuild/\n.svelte-kit/\n.react-router/\n.tanstack/\n.nuxt/\n.output/\n.nativium/\n",
@@ -324,6 +339,22 @@ function files(name: string, options: Options): Record<string, File> {
   const { template, tailwind, ui } = options;
   const page = { from: ui ? "page-ui.svelte" : "page.svelte" };
   const shared = sharedFiles(name, options);
+  if (template === "next")
+    return {
+      ...shared,
+      "tsconfig.json": json({
+        ...TSCONFIG,
+        compilerOptions: {
+          ...TSCONFIG.compilerOptions,
+          jsx: "react-jsx",
+          types: [...TSCONFIG.compilerOptions.types, "vinext/types"],
+        },
+        include: ["app", "vite.config.ts"],
+      }),
+      "app/layout.tsx": withCss("next/layout.tsx", "./app.css", tailwind),
+      "app/page.tsx": { from: "next/page.tsx" },
+      "app/counter.tsx": { from: "next/counter.tsx" },
+    };
   if (template === "nuxt")
     return {
       ...shared,
@@ -366,10 +397,7 @@ function files(name: string, options: Options): Record<string, File> {
         include: [".react-router/types/**/*", "app", "*.ts"],
       }),
       "react-router.config.ts": { from: "react-router/react-router.config.ts" },
-      "app/root.tsx": withCss(
-        "react-router/root.tsx",
-        tailwind ? "./app.css" : null,
-      ),
+      "app/root.tsx": withCss("react-router/root.tsx", "./app.css", tailwind),
       "app/routes.ts": { from: "react-router/routes.ts" },
       "app/routes/home.tsx": { from: "react-router/home.tsx" },
     };
@@ -384,7 +412,8 @@ function files(name: string, options: Options): Record<string, File> {
       "src/routeTree.gen.ts": { from: "tanstack-start/routeTree.gen.ts" },
       "src/routes/__root.tsx": withCss(
         "tanstack-start/root.tsx",
-        tailwind ? "../app.css" : null,
+        "../app.css",
+        tailwind,
       ),
       "src/routes/index.tsx": { from: "tanstack-start/index.tsx" },
     };

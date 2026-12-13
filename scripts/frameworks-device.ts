@@ -6,7 +6,12 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
-type Release = "dev" | "preview" | "nuxt";
+type Release = "dev" | "preview" | "vinext" | "nuxt";
+type Origin = {
+  args: Array<string>;
+  ready: RegExp;
+  variables: Record<string, string>;
+};
 type App = { title: string; routes: boolean; port: number; release: Release };
 type Server = { processes: Array<ChildProcess>; drive: number };
 
@@ -45,6 +50,7 @@ const APPS: Record<string, App> = {
     port: 5310,
     release: "dev",
   },
+  next: { title: "Next.js", routes: true, port: 5312, release: "vinext" },
   "tanstack-start": {
     title: "TanStack Start",
     routes: true,
@@ -230,6 +236,32 @@ async function devServer(
   );
 }
 
+function originOf(release: Release, port: number, cwd: string): Origin {
+  const at = String(port);
+  if (release === "preview")
+    return {
+      args: [VITE, "preview", "--port", at, "--strictPort"],
+      ready: /Local:/,
+      variables: {},
+    };
+  if (release === "vinext")
+    return {
+      args: [
+        path.join(cwd, "node_modules/vinext/dist/cli.js"),
+        "start",
+        "--port",
+        at,
+      ],
+      ready: /running at/,
+      variables: {},
+    };
+  return {
+    args: [path.join(cwd, ".output/server/index.mjs")],
+    ready: /Listening on/,
+    variables: { PORT: at, HOST: "127.0.0.1" },
+  };
+}
+
 async function releaseServer(
   name: string,
   app: App,
@@ -240,21 +272,8 @@ async function releaseServer(
       processes: [await devServer(`${name}-release`, cwd, app.port)],
       drive: app.port,
     };
-  const origin =
-    app.release === "preview"
-      ? await start(
-          `${name}-origin`,
-          [VITE, "preview", "--port", String(app.port), "--strictPort"],
-          cwd,
-          /Local:/,
-        )
-      : await start(
-          `${name}-origin`,
-          [path.join(cwd, ".output/server/index.mjs")],
-          cwd,
-          /Listening on/,
-          { PORT: String(app.port), HOST: "127.0.0.1" },
-        );
+  const { args, ready, variables } = originOf(app.release, app.port, cwd);
+  const origin = await start(`${name}-origin`, args, cwd, ready, variables);
   const driver = await devServer(`${name}-driver`, cwd, app.port + 1);
   return { processes: [origin, driver], drive: app.port + 1 };
 }
@@ -345,7 +364,8 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
       ],
       cwd,
     );
-    if (app.release === "preview") run(process.execPath, [VITE, "build"], cwd);
+    if (app.release === "preview" || app.release === "vinext")
+      run(process.execPath, [VITE, "build"], cwd);
   } catch (error) {
     say(`${name} build FAILED\n${String(error).slice(-2000)}`);
     return [false];

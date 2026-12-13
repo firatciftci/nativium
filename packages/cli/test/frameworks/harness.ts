@@ -138,7 +138,7 @@ export function webServer(
   const started = vi.waitFor(
     () => {
       expect(child.exitCode, output.join("")).toBeNull();
-      const url = /(?:Local:|Listening on)\s+(http:\/\/\S+)/.exec(
+      const url = /(?:Local:|Listening on|running at)\s+(http:\/\/\S+)/.exec(
         output.join(""),
       )?.[1];
       expect(url).toBeDefined();
@@ -246,4 +246,39 @@ export function testFramework(name: string, title: string): void {
       rmSync(out, { recursive: true, force: true });
     }
   }, 300_000);
+}
+
+export async function walkRoutes(
+  title: string,
+  run: (code: string) => unknown,
+  act: (selector: string) => unknown,
+): Promise<void> {
+  const read = async (selector: string): Promise<unknown> =>
+    run(text(selector));
+  await vi.waitFor(
+    async () => {
+      expect(await read("h1")).toBe(title);
+    },
+    { timeout: 120_000, interval: 50 },
+  );
+  await vi.waitFor(async () => {
+    expect(await run('document.querySelectorAll("li").length')).toBe(2);
+  });
+  expect(await read(".count")).toBe("Count: 0");
+  await act(".count");
+  await vi.waitFor(async () => {
+    expect(await read(".count")).toBe("Count: 1");
+  });
+  await act(".about");
+  await vi.waitFor(async () => {
+    expect(await read(".message")).toBe("From the server");
+  });
+  expect(await run("location.pathname")).toBe("/about");
+  await act(".home");
+  await vi.waitFor(async () => {
+    expect(await read("h1")).toBe(title);
+  });
+  await vi.waitFor(async () => {
+    expect(await run('document.querySelectorAll("li").length')).toBe(2);
+  });
 }

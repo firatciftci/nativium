@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Next.js on native through vinext
+
+- Next.js runs on vinext 1.4.8 with `@vitejs/plugin-rsc`. `@nativium/next` pairs with `vinext:config` and gives vinext's plugins the native environment named `client`, as TanStack Start does.
+- The native entry sets `document.documentElement.id` to `__next_error__` and then imports vinext's browser entry. With that id, vinext renders with `createRoot` instead of hydrating, and it fetches the first page's RSC payload from `location` itself, because no payload is embedded in the page. Because axiom 4 rules out having the first frame wait on that request, the first route's payload should come from a prerender or the bundle.
+- plugin-rsc's `track-bundles` and `assets-manifest` plugins stay on the web, because the native build has no `index` entry chunk for the client manifest. vinext's client reference loaders keep the native name; as `client` they emit a chunk, which an IIFE build can't hold.
+- `frameworks/next` runs Server Components, a Server Function, and `next/link` navigation in development and in a release build on the headless host in `pnpm fast`, with `vinext start` as the release origin.
+- On Hermes, `Promise.resolve` returns an object that inherits `Promise.prototype` as is instead of wrapping it. React Flight's chunks are such objects, so vinext's browser entry throws on a device. The fix belongs in Hermes.
+
 ### 2026-12-13: Nuxt on native, and integrations that start Vite
 
 - An `Integration` can have a `runner` with `dev` and `build`. `nativium dev` and `nativium build` call it instead of starting Vite from `vite.config.ts`, for frameworks whose apps have none. It returns the dev origin, the build's root and native `outDir`, and the Nativium plugin's `api`, which carries the app config the CLI used to read from the Vite config. `@nativium/vite` names no framework.
