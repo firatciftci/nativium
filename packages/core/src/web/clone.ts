@@ -44,6 +44,7 @@ export type PortHooks = {
 export type SharedHooks = {
   share: (buffer: object) => number | null;
   take: (id: number) => object | null;
+  isDetachable: (buffer: ArrayBuffer) => boolean;
 };
 
 export type Sharing = "shared" | "storage" | "unshared";
@@ -913,8 +914,14 @@ function didTransferHost(
 function split(
   transfer: Iterable<unknown>,
   prefix: string,
-): { buffers: Array<ArrayBuffer>; ports: Array<object>; hosts: Array<object> } {
+): {
+  buffers: Array<ArrayBuffer>;
+  indices: Array<number>;
+  ports: Array<object>;
+  hosts: Array<object>;
+} {
   const buffers: Array<ArrayBuffer> = [];
+  const indices: Array<number> = [];
   const ports: Array<object> = [];
   const hosts: Array<object> = [];
   let index = 0;
@@ -934,6 +941,7 @@ function split(
           `${prefix}Provided key doesn't match [[ArrayBufferDetachKey]]`,
         );
       buffers.push(buffer);
+      indices.push(index);
     } else if (id === -1)
       throw cloneError(prefix, `Port at index ${index} is already neutered.`);
     else if (ports.includes(item as object))
@@ -944,7 +952,7 @@ function split(
     else ports.push(item as object);
     index++;
   }
-  return { buffers, ports, hosts };
+  return { buffers, indices, ports, hosts };
 }
 
 export function transferList(options: unknown, prefix: string): Array<unknown> {
@@ -970,7 +978,7 @@ export function serializeMessage(
   source: object | null = null,
   sharing: Sharing = registry.storageDepth > 0 ? "storage" : "shared",
 ): Cloned {
-  const { buffers, ports, hosts } = split(transfer, prefix);
+  const { buffers, indices, ports, hosts } = split(transfer, prefix);
   const sourceIndex = source == null ? -1 : ports.indexOf(source);
   if (sourceIndex !== -1)
     throw cloneError(
@@ -980,7 +988,13 @@ export function serializeMessage(
   const writer = new Writer(prefix, ports, hosts, sharing);
   writer.write(value);
   const ids = ports.map((port) => registry.hooks?.idOf(port) ?? 0);
-  for (const buffer of buffers) detach(buffer);
+  for (const [position, buffer] of buffers.entries()) {
+    if (registry.shared?.isDetachable(buffer) === false)
+      throw new TypeError(
+        `${prefix}ArrayBuffer at index ${indices[position]} is not detachable and could not be transferred.`,
+      );
+    detach(buffer);
+  }
   for (const port of ports) registry.hooks?.detach(port);
   return { bytes: writer.result(), ports: ids };
 }

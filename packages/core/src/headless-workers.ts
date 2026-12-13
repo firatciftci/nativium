@@ -52,6 +52,7 @@ export type WorkerHost = Required<
     | "portStart"
     | "portClose"
     | "portJoin"
+    | "isDetachable"
     | "shareBuffer"
     | "sharedBuffer"
     | "workerStart"
@@ -73,6 +74,7 @@ type Entry = {
 };
 
 const ports = binding as Ports;
+const buffers = binding as { isDetachable: (buffer: ArrayBuffer) => boolean };
 const nodeClone = structuredClone;
 const shared = new Map<number, SharedArrayBuffer>();
 const sharePorts = new Set<MessagePort>();
@@ -307,6 +309,7 @@ export class HeadlessWorkers {
         ports.portsClose(runtime, port);
       },
       portJoin: (name) => ports.portsJoin(runtime, name),
+      isDetachable: (buffer) => buffers.isDetachable(buffer),
       shareBuffer: (buffer) => {
         const id = shareId(runtime);
         shared.set(id, buffer as SharedArrayBuffer);
