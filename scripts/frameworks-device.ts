@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -241,11 +241,17 @@ async function devServer(
   port: number,
   args: Array<string> = [],
 ): Promise<ChildProcess> {
-  return start(
+  const child = await start(
     name,
     [CLI, "dev", ...args, "--port", String(port)],
     cwd,
-    /Local:/,
+    /Local:\s+http:\/\/[^\s:]+:\d+\//,
+  );
+  const output = readFileSync(path.join(logs, `${name}.log`), "utf8");
+  if (output.includes(`:${port}/`)) return child;
+  await stop({ processes: [child], drive: port });
+  throw new Error(
+    `${name} couldn't listen on port ${port}; another run in this worktree may hold it`,
   );
 }
 
