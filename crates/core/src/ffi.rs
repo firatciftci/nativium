@@ -3345,6 +3345,11 @@ pub extern "C" fn sn_char_upright(ch: u32) -> bool {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn sn_ports_wake(runtime: u32) {
+    crate::ports::with(|router| router.wake(runtime));
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn sn_ports_detach(runtime: u32) {
     crate::ports::with(|router| router.detach(runtime));
     if let Ok(mut delivered) = DELIVERED.lock()

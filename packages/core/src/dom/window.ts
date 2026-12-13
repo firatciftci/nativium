@@ -111,6 +111,7 @@ import {
 } from "#web/geolocation";
 import { DOMRectReadOnly } from "#web/geometry";
 import { exposeInterfaces, idl, slotted } from "#web/idl";
+import { installCrossOriginIsolated } from "#web/isolation";
 import { fromCodeUnits } from "#web/keys";
 import {
   installMediaSession,
@@ -259,7 +260,7 @@ class SessionHistory {
     isReplace: boolean,
   ): void {
     const prefix = `Failed to execute '${isReplace ? "replaceState" : "pushState"}' on 'History': `;
-    const { bytes } = serializeMessage(state, [], prefix);
+    const { bytes } = serializeMessage(state, [], prefix, null, "storage");
     const next =
       url == null ? this.current.url : URL.parse(String(url), this.current.url);
     if (next?.origin !== this.current.url.origin)
@@ -1159,6 +1160,7 @@ export function installWindow(): void {
   installMedia();
   installReferrerPolicy();
   installScripts();
+  installCrossOriginIsolated();
   const define = (name: string, value: unknown): void => {
     markPlatform(name, value);
     Object.defineProperty(globalThis, name, {

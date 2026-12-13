@@ -1,0 +1,2533 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 03:27:00 -0500
+Subject: [PATCH] Add SharedArrayBuffer and Atomics
+
+SharedArrayBuffer is an ArrayBuffer whose data block is shared through a reference-counted block, so one block can back buffers in several runtimes on different threads. It can't be detached, transferred, or serialized, and its prototype getters and slice reject non-shared receivers, as ArrayBuffer's reject shared ones. grow throws until growable buffers land.
+
+Atomics implements every operation on integer typed arrays over either kind of buffer, with wait, notify, waitAsync, and pause. Waiters live in a process-wide list keyed by data block and byte index. A runtime that can't block (setAgentCanBlock(false), as on a UI thread) throws from Atomics.wait. A settled waitAsync waiter calls the runtime's wake callback, and the embedder then calls resolveAtomicsWaiters on the runtime's thread; without a callback, the runtime resolves them when it drains its jobs.
+
+IHermesSharedMemory exposes the block of a SharedArrayBuffer, creates one over a block, and sets the blocking and wake behavior. The console host implements test262's $262.agent with one runtime per agent thread, so the Atomics and SharedArrayBuffer suites now run; tests that need a main agent that can't block are skipped.
+---
+ API/hermes/hermes.cpp                         |  50 +-
+ API/hermes/hermes.h                           |  41 +
+ include/hermes/VM/JSArrayBuffer.h             |  32 +-
+ include/hermes/VM/NativeFunctions.def         |  15 +
+ include/hermes/VM/PredefinedStrings.def       |  23 +
+ include/hermes/VM/Runtime.h                   |  37 +
+ .../hermes/VM/RuntimeHermesValueFields.def    |   4 +
+ lib/ConsoleHost/ConsoleHost.cpp               | 319 +++++-
+ lib/VM/CMakeLists.txt                         |   2 +
+ lib/VM/JSArrayBuffer.cpp                      |  56 +-
+ lib/VM/JSLib/ArrayBuffer.cpp                  |  15 +
+ lib/VM/JSLib/Atomics.cpp                      | 949 ++++++++++++++++++
+ lib/VM/JSLib/GlobalObject.cpp                 |  16 +
+ lib/VM/JSLib/HermesInternal.cpp               |   2 +-
+ lib/VM/JSLib/JSLibInternal.h                  |   5 +
+ lib/VM/JSLib/SharedArrayBuffer.cpp            | 258 +++++
+ lib/VM/Runtime.cpp                            |  19 +-
+ lib/VM/SerializedValue.cpp                    |   5 +-
+ test/hermes/atomics.js                        | 127 +++
+ unittests/API/APITest.cpp                     |  67 ++
+ utils/testsuite/skiplist.json                 |  11 +-
+ utils/testsuite/test_run_defs.py              |   6 +
+ 22 files changed, 2040 insertions(+), 19 deletions(-)
+ create mode 100644 lib/VM/JSLib/Atomics.cpp
+ create mode 100644 lib/VM/JSLib/SharedArrayBuffer.cpp
+ create mode 100644 test/hermes/atomics.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 4149b62e..2d635aeb 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -286,7 +286,8 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public ISetEventLoopControl,
+                                 public IHermesRealms,
+                                 public IHermesPromiseJobs,
+-                                public IHermesHTMLDDA
++                                public IHermesHTMLDDA,
++                                public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+                                 public jsi::ISerialization,
+@@ -1383,6 +1384,13 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       const jsi::Value &before,
+       const jsi::Value &after) override;
+   void setIsHTMLDDA(const jsi::Object &object) override;
++  std::shared_ptr<void> getSharedArrayBufferBlock(
++      const jsi::Object &object) override;
++  jsi::Object createSharedArrayBuffer(
++      const std::shared_ptr<void> &block) override;
++  void setAgentCanBlock(bool canBlock) override;
++  void setAtomicsWake(std::function<void()> wake) override;
++  bool resolveAtomicsWaiters() override;
+ 
+   ManagedValues<vm::PinnedHermesValue> hermesValues_;
+   ManagedValues<vm::WeakRoot<vm::JSObject>> weakHermesValues_;
+@@ -1653,6 +1661,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesPromiseJobs *>(this);
+   } else if (interfaceUUID == IHermesHTMLDDA::uuid) {
+     return static_cast<IHermesHTMLDDA *>(this);
++  } else if (interfaceUUID == IHermesSharedMemory::uuid) {
++    return static_cast<IHermesSharedMemory *>(this);
+   }
+   return nullptr;
+ }
+@@ -1698,6 +1708,42 @@ void HermesRuntimeImpl::setIsHTMLDDA(const jsi::Object &object) {
+   vm::vmcast<vm::JSObject>(phv(object))->setIsHTMLDDA();
+ }
+ 
++std::shared_ptr<void> HermesRuntimeImpl::getSharedArrayBufferBlock(
++    const jsi::Object &object) {
++  vm::GCScope gcScope(runtime_);
++  auto buffer = vm::Handle<vm::JSArrayBuffer>::dyn_vmcast(
++      vm::Handle<>(&phv(object)));
++  if (!buffer || !buffer->shared())
++    return nullptr;
++  return vm::JSArrayBuffer::getSharedDataBlock(runtime_, buffer);
++}
++
++jsi::Object HermesRuntimeImpl::createSharedArrayBuffer(
++    const std::shared_ptr<void> &block) {
++  vm::GCScope gcScope(runtime_);
++  struct : public vm::Locals {
++    vm::PinnedValue<vm::JSArrayBuffer> buf;
++  } lv;
++  vm::LocalsRAII lraii(runtime_, &lv);
++  lv.buf = vm::JSArrayBuffer::create(
++      runtime_,
++      vm::Handle<vm::JSObject>::vmcast(&runtime_.sharedArrayBufferPrototype));
++  vm::JSArrayBuffer::setSharedDataBlock(runtime_, lv.buf, block);
++  return add<jsi::Object>(lv.buf.getHermesValue());
++}
++
++void HermesRuntimeImpl::setAgentCanBlock(bool canBlock) {
++  runtime_.setAgentCanBlock(canBlock);
++}
++
++void HermesRuntimeImpl::setAtomicsWake(std::function<void()> wake) {
++  runtime_.setAtomicsWake(std::move(wake));
++}
++
++bool HermesRuntimeImpl::resolveAtomicsWaiters() {
++  return runtime_.resolveAtomicsWaiters();
++}
++
+ #ifdef JSI_UNSTABLE
+ std::shared_ptr<jsi::Serialized> HermesRuntimeImpl::serialize(
+     const jsi::Value &value) {
+@@ -3359,7 +3405,7 @@ std::shared_ptr<jsi::MutableBuffer> HermesRuntimeImpl::tryGetMutableBuffer(
+   if (LLVM_UNLIKELY(!abHandle->attached())) {
+     return nullptr;
+   }
+-  if (LLVM_UNLIKELY(!abHandle->external())) {
++  if (LLVM_UNLIKELY(!abHandle->external() || abHandle->shared())) {
+     return nullptr;
+   }
+ 
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index bff39bb8..dc9930a1 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -245,6 +245,47 @@ class HERMES_EXPORT IHermesHTMLDDA : public jsi::ICast {
+   ~IHermesHTMLDDA() = default;
+ };
+ 
++/// Interface for sharing the memory of a SharedArrayBuffer between runtimes,
++/// such as a page and its workers, and for the host's part in Atomics.
++class HERMES_EXPORT IHermesSharedMemory : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x91c7e4a2,
++      0x3d58,
++      0x4f16,
++      0xb0e9,
++      0x5a2c8d71f364};
++
++  /// \return the data block of \p object, which any runtime in this process
++  /// can pass to createSharedArrayBuffer, or null if \p object is not a
++  /// SharedArrayBuffer.
++  virtual std::shared_ptr<void> getSharedArrayBufferBlock(
++      const jsi::Object &object) = 0;
++
++  /// Create a SharedArrayBuffer over \p block, a block returned by
++  /// getSharedArrayBufferBlock.
++  virtual jsi::Object createSharedArrayBuffer(
++      const std::shared_ptr<void> &block) = 0;
++
++  /// Set whether Atomics.wait may suspend this runtime's thread. A browser's
++  /// window can't, and its workers can. The default is true.
++  virtual void setAgentCanBlock(bool canBlock) = 0;
++
++  /// Set the function that runs, on any thread, when an Atomics.waitAsync
++  /// waiter of this runtime is notified or times out. It runs while a
++  /// process-wide lock is held, so it must only schedule a task on this
++  /// runtime's thread that calls resolveAtomicsWaiters() and then drains the
++  /// microtask queue. Without one, drainMicrotasks resolves the waiters.
++  virtual void setAtomicsWake(std::function<void()> wake) = 0;
++
++  /// Resolve the promises of the Atomics.waitAsync waiters that are ready.
++  /// \return whether there were any.
++  virtual bool resolveAtomicsWaiters() = 0;
++
++ protected:
++  ~IHermesSharedMemory() = default;
++};
++
+ #ifdef JSI_UNSTABLE
+ // Interface for methods that are exposed for tracing purposes.
+ class IHermesTracingHelpers : public jsi::ICast {
+diff --git a/include/hermes/VM/JSArrayBuffer.h b/include/hermes/VM/JSArrayBuffer.h
+index 0b30b185..09c765ae 100644
+--- a/include/hermes/VM/JSArrayBuffer.h
++++ b/include/hermes/VM/JSArrayBuffer.h
+@@ -47,8 +47,8 @@ class JSArrayBuffer final : public JSObject {
+       size_type size);
+ 
+   /// ES7 24.1.1.4
+-  /// NOTE: since SharedArrayBuffer does not exist, this does not use the
+-  /// SpeciesConstructor, it always allocates a normal ArrayBuffer.
++  /// NOTE: this does not use the SpeciesConstructor, it always allocates a
++  /// normal ArrayBuffer.
+   static CallResult<Handle<JSArrayBuffer>> clone(
+       Runtime &runtime,
+       Handle<JSArrayBuffer> src,
+@@ -87,6 +87,27 @@ class JSArrayBuffer final : public JSObject {
+       size_type size,
+       const std::shared_ptr<void> &context);
+ 
++  /// Allocates a zeroed data block of size \p size that can be shared with
++  /// other runtimes, and makes \p self a SharedArrayBuffer over it.
++  static ExecutionStatus createSharedDataBlock(
++      Runtime &runtime,
++      Handle<JSArrayBuffer> self,
++      size_type size);
++
++  /// Makes \p self a SharedArrayBuffer over \p block, a block returned by
++  /// getSharedDataBlock in this or another runtime.
++  static void setSharedDataBlock(
++      Runtime &runtime,
++      Handle<JSArrayBuffer> self,
++      const std::shared_ptr<void> &block);
++
++  /// \return The data block of the SharedArrayBuffer \p self, which another
++  /// runtime can pass to setSharedDataBlock to share its memory.
++  /// \pre shared() must be true
++  static std::shared_ptr<void> getSharedDataBlock(
++      Runtime &runtime,
++      Handle<JSArrayBuffer> self);
++
+   /// \return A shared pointer whose deleter cleans up the external data block,
+   /// specified when the external data was first set. In practice, users should
+   /// always set a valid pointer to clean up the data, so the context ptr should
+@@ -123,6 +144,12 @@ class JSArrayBuffer final : public JSObject {
+     return external_;
+   }
+ 
++  /// Whether this JSArrayBuffer is a SharedArrayBuffer. A SharedArrayBuffer is
++  /// never detached.
++  bool shared() const {
++    return shared_;
++  }
++
+   /// Detaches this buffer from its data block, effectively freeing the storage
+   /// and setting this ArrayBuffer to have zero size.  The \p gc argument allows
+   /// the GC to be informed of this external memory deletion.
+@@ -174,6 +201,7 @@ class JSArrayBuffer final : public JSObject {
+   size_type size_;
+   bool external_;
+   bool attached_;
++  bool shared_;
+ 
+  public:
+   JSArrayBuffer(
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index 13d88cb6..cb7905f5 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -18,6 +18,21 @@ NATIVE_FUNCTION(arrayBufferIsView)
+ NATIVE_FUNCTION(arrayBufferPrototypeByteLength)
+ NATIVE_FUNCTION(arrayBufferPrototypeDetached)
+ NATIVE_FUNCTION(arrayBufferPrototypeSlice)
++NATIVE_FUNCTION(sharedArrayBufferConstructor)
++NATIVE_FUNCTION(sharedArrayBufferPrototypeByteLength)
++NATIVE_FUNCTION(sharedArrayBufferPrototypeGrowable)
++NATIVE_FUNCTION(sharedArrayBufferPrototypeMaxByteLength)
++NATIVE_FUNCTION(sharedArrayBufferPrototypeGrow)
++NATIVE_FUNCTION(sharedArrayBufferPrototypeSlice)
++NATIVE_FUNCTION(atomicsReadModifyWrite)
++NATIVE_FUNCTION(atomicsCompareExchange)
++NATIVE_FUNCTION(atomicsIsLockFree)
++NATIVE_FUNCTION(atomicsLoad)
++NATIVE_FUNCTION(atomicsNotify)
++NATIVE_FUNCTION(atomicsPause)
++NATIVE_FUNCTION(atomicsStore)
++NATIVE_FUNCTION(atomicsWait)
++NATIVE_FUNCTION(atomicsWaitAsync)
+ 
+ NATIVE_FUNCTION(arrayConstructor)
+ NATIVE_FUNCTION(arrayIsArray)
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index 0bf3a5ce..1811be20 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -215,6 +215,29 @@ STR(ArrayBuffer, "ArrayBuffer")
+ STR(byteLength, "byteLength")
+ STR(detached, "detached")
+ STR(isView, "isView")
++STR(SharedArrayBuffer, "SharedArrayBuffer")
++STR(growable, "growable")
++STR(maxByteLength, "maxByteLength")
++STR(grow, "grow")
++STR(Atomics, "Atomics")
++STR(Promise, "Promise")
++STR(atomicsAnd, "and")
++STR(compareExchange, "compareExchange")
++STR(exchange, "exchange")
++STR(isLockFree, "isLockFree")
++STR(load, "load")
++STR(notify, "notify")
++STR(atomicsOr, "or")
++STR(pause, "pause")
++STR(store, "store")
++STR(sub, "sub")
++STR(wait, "wait")
++STR(waitAsync, "waitAsync")
++STR(atomicsXor, "xor")
++STR(async, "async")
++STR(ok, "ok")
++STR(notEqual, "not-equal")
++STR(timedOut, "timed-out")
+ STR(buffer, "buffer")
+ STR(byteOffset, "byteOffset")
+ STR(copyWithin, "copyWithin")
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index cb29e928..5dc7a030 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -89,6 +89,7 @@ class Interpreter;
+ class JSObject;
+ class PropertyAccessor;
+ struct JSLibStorage;
++struct AtomicsAgent;
+ struct RuntimeOffsets;
+ class ScopedNativeDepthReducer;
+ class ScopedNativeDepthTracker;
+@@ -488,6 +489,33 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// callback, or undefined outside the internal bytecode's setup.
+   CallResult<HermesValue> getPromiseJobHooks();
+ 
++  /// Whether Atomics.wait may suspend this agent ([[CanBlock]]).
++  bool agentCanBlock() const {
++    return agentCanBlock_;
++  }
++  void setAgentCanBlock(bool canBlock) {
++    agentCanBlock_ = canBlock;
++  }
++
++  /// Set the function that runs, on any thread, when an Atomics.waitAsync
++  /// waiter of this runtime is notified or times out. The host should then
++  /// call resolveAtomicsWaiters() on this runtime's thread, in a new task.
++  /// It runs while a process-wide lock is held, so it must only schedule that
++  /// task. Without it, drainJobs() resolves the waiters itself.
++  void setAtomicsWake(std::function<void()> wake);
++
++  /// Resolve the promises of the Atomics.waitAsync waiters of this runtime that
++  /// were notified or timed out. \return whether there were any.
++  bool resolveAtomicsWaiters();
++
++  /// Block until an Atomics.waitAsync waiter of this runtime is notified or
++  /// times out. \return false at once if none is waiting.
++  bool waitForAtomicsWaiters();
++
++  /// The Atomics.waitAsync state of this runtime, shared with the process-wide
++  /// waiter list.
++  const std::shared_ptr<AtomicsAgent> &getAtomicsAgent();
++
+   /// ES6-ES11 8.6 RunJobs ( )
+   /// Draining the job queue by invoking the queued jobs in FIFO order.
+   ///
+@@ -1591,6 +1619,15 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// Whether the internal bytecode is running its setup.
+   bool isRunningInternalJavaScript_{false};
+ 
++  bool agentCanBlock_{true};
++  std::shared_ptr<AtomicsAgent> atomicsAgent_;
++
++  /// Remove this runtime's Atomics.waitAsync waiters from the waiter list.
++  void releaseAtomicsAgent();
++
++  /// Whether the host set a wake function with setAtomicsWake().
++  bool hasAtomicsWake();
++
+ #ifdef HERMESVM_PROFILER_BB
+   BasicBlockExecutionInfo basicBlockExecInfo_;
+ #endif
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index 3dab7d3b..0814af40 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -41,6 +41,9 @@ RUNTIME_HV_FIELD(fastArrayPrototype, JSObject)
+ 
+ RUNTIME_HV_FIELD(arrayBufferConstructor, NativeConstructor)
+ RUNTIME_HV_FIELD(arrayBufferPrototype, JSObject)
++RUNTIME_HV_FIELD(sharedArrayBufferConstructor, NativeConstructor)
++RUNTIME_HV_FIELD(sharedArrayBufferPrototype, JSObject)
++RUNTIME_HV_FIELD(promiseConstructor, JSObject)
+ RUNTIME_HV_FIELD(dataViewConstructor, NativeConstructor)
+ RUNTIME_HV_FIELD(dataViewPrototype, JSObject)
+ RUNTIME_HV_FIELD(typedArrayBasePrototype, JSObject)
+@@ -135,6 +138,7 @@ RUNTIME_SHARED_HV_FIELD(promiseRejectionTrackingHook_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobBefore_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobAfter_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobHooks_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(atomicsWaitAsyncResolvers_, HermesValue)
+ 
+ // The value storage of the current realm and of the first realm, which are
+ // always alive.
+diff --git a/lib/ConsoleHost/ConsoleHost.cpp b/lib/ConsoleHost/ConsoleHost.cpp
+index 3cc4c318..ceda5399 100644
+--- a/lib/ConsoleHost/ConsoleHost.cpp
++++ b/lib/ConsoleHost/ConsoleHost.cpp
+@@ -11,6 +11,7 @@
+ #include "hermes/Support/MemoryBuffer.h"
+ #include "hermes/Support/OutputStream.h"
+ #include "hermes/Support/UTF8.h"
++#include "hermes/VM/BigIntPrimitive.h"
+ #include "hermes/VM/Callable.h"
+ #include "hermes/VM/Domain.h"
+ #include "hermes/VM/JSArray.h"
+@@ -30,6 +31,12 @@
+ 
+ #include "jsi/jsi.h"
+ 
++#include <chrono>
++#include <condition_variable>
++#include <deque>
++#include <mutex>
++#include <thread>
++
+ namespace hermes {
+ 
+ ConsoleHostContext::ConsoleHostContext(vm::Runtime &runtime) {
+@@ -356,6 +363,305 @@ static vm::CallResult<vm::HermesValue> createRealm(void *, vm::Runtime &runtime)
+ ///     - detachArrayBuffer, alias to HermesInternal.detachArrayBuffer (if it
+ ///       exists)
+ /// - alert, alias to print
++namespace {
++
++/// The state that test262's $262.agent shares between the main agent and the
++/// agents it starts, each a runtime on its own thread.
++struct AgentHub {
++  std::mutex mutex;
++  std::condition_variable changed;
++  vm::RuntimeConfig config;
++  std::vector<std::thread> threads;
++  std::deque<std::string> reports;
++  /// The last broadcast: the memory, the number, and how many agents got it.
++  std::shared_ptr<void> block;
++  bool isBigInt = false;
++  double number = 0;
++  int64_t bigint = 0;
++  uint64_t generation = 0;
++  size_t received = 0;
++};
++
++AgentHub &agentHub() {
++  static AgentHub *hub = new AgentHub();
++  return *hub;
++}
++
++/// Whether this thread's agent called receiveBroadcast, and the generation of
++/// the broadcast it received.
++thread_local bool agentListening = false;
++thread_local uint64_t agentReceived = 0;
++
++const char *const kAgentCallback = "$262agentCallback";
++
++std::string toUTF8(vm::Runtime &runtime, vm::Handle<vm::StringPrimitive> str) {
++  std::string out;
++  vm::SmallU16String<32> allocator;
++  auto view = vm::StringPrimitive::createStringView(runtime, str);
++  convertUTF16ToUTF8WithReplacements(out, view.getUTF16Ref(allocator));
++  return out;
++}
++
++void runAgent(std::string source);
++
++vm::CallResult<vm::HermesValue> agentStart(void *, vm::Runtime &runtime) {
++  vm::NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto strRes = vm::toString_RJS(runtime, args.getArgHandle(0));
++  if (strRes == vm::ExecutionStatus::EXCEPTION)
++    return vm::ExecutionStatus::EXCEPTION;
++  std::string source = toUTF8(runtime, runtime.makeHandle(std::move(*strRes)));
++  AgentHub &hub = agentHub();
++  std::lock_guard<std::mutex> lock(hub.mutex);
++  hub.threads.emplace_back(runAgent, std::move(source));
++  return vm::HermesValue::encodeUndefinedValue();
++}
++
++vm::CallResult<vm::HermesValue> agentBroadcast(void *, vm::Runtime &runtime) {
++  vm::NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto buffer = args.dyncastArg<vm::JSArrayBuffer>(0);
++  if (!buffer || !buffer->shared())
++    return runtime.raiseTypeError("broadcast needs a SharedArrayBuffer");
++  AgentHub &hub = agentHub();
++  std::unique_lock<std::mutex> lock(hub.mutex);
++  hub.block = vm::JSArrayBuffer::getSharedDataBlock(runtime, buffer);
++  vm::HermesValue number = args.getArg(1);
++  hub.isBigInt = number.isBigInt();
++  if (hub.isBigInt)
++    hub.bigint = static_cast<int64_t>(number.getBigInt()->truncateToSingleDigit());
++  else
++    hub.number = number.isNumber() ? number.getNumber() : 0;
++  ++hub.generation;
++  hub.received = 0;
++  hub.changed.notify_all();
++  hub.changed.wait(lock, [&] { return hub.received >= hub.threads.size(); });
++  return vm::HermesValue::encodeUndefinedValue();
++}
++
++vm::CallResult<vm::HermesValue> agentGetReport(void *, vm::Runtime &runtime) {
++  AgentHub &hub = agentHub();
++  std::string report;
++  {
++    std::lock_guard<std::mutex> lock(hub.mutex);
++    if (hub.reports.empty())
++      return vm::HermesValue::encodeNullValue();
++    report = std::move(hub.reports.front());
++    hub.reports.pop_front();
++  }
++  auto strRes = vm::StringPrimitive::createEfficient(
++      runtime, llvh::createASCIIRef(report.c_str()));
++  if (strRes == vm::ExecutionStatus::EXCEPTION)
++    return vm::ExecutionStatus::EXCEPTION;
++  return *strRes;
++}
++
++vm::CallResult<vm::HermesValue> agentSleep(void *, vm::Runtime &runtime) {
++  vm::NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto msRes = vm::toNumber_RJS(runtime, args.getArgHandle(0));
++  if (msRes == vm::ExecutionStatus::EXCEPTION)
++    return vm::ExecutionStatus::EXCEPTION;
++  double ms = msRes->getNumber();
++  if (ms > 0)
++    std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(ms));
++  return vm::HermesValue::encodeUndefinedValue();
++}
++
++vm::CallResult<vm::HermesValue> agentMonotonicNow(void *, vm::Runtime &) {
++  auto now = std::chrono::steady_clock::now().time_since_epoch();
++  return vm::HermesValue::encodeUntrustedNumberValue(
++      std::chrono::duration<double, std::milli>(now).count());
++}
++
++vm::CallResult<vm::HermesValue> agentReceiveBroadcast(
++    void *,
++    vm::Runtime &runtime) {
++  vm::NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto name = runtime.ignoreAllocationFailure(
++      runtime.getIdentifierTable().getSymbolHandle(
++          runtime, llvh::createASCIIRef(kAgentCallback)));
++  if (vm::JSObject::putNamed_RJS(
++          runtime.getGlobal(), runtime, *name, args.getArgHandle(0)) ==
++      vm::ExecutionStatus::EXCEPTION)
++    return vm::ExecutionStatus::EXCEPTION;
++  agentListening = true;
++  return vm::HermesValue::encodeUndefinedValue();
++}
++
++vm::CallResult<vm::HermesValue> agentReport(void *, vm::Runtime &runtime) {
++  vm::NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto strRes = vm::toString_RJS(runtime, args.getArgHandle(0));
++  if (strRes == vm::ExecutionStatus::EXCEPTION)
++    return vm::ExecutionStatus::EXCEPTION;
++  std::string report = toUTF8(runtime, runtime.makeHandle(std::move(*strRes)));
++  AgentHub &hub = agentHub();
++  std::lock_guard<std::mutex> lock(hub.mutex);
++  hub.reports.push_back(std::move(report));
++  return vm::HermesValue::encodeUndefinedValue();
++}
++
++vm::CallResult<vm::HermesValue> agentLeaving(void *, vm::Runtime &) {
++  return vm::HermesValue::encodeUndefinedValue();
++}
++
++/// Define $262.agent on \p test262Obj.
++void defineAgent(vm::Runtime &runtime, vm::Handle<vm::JSObject> test262Obj) {
++  vm::GCScopeMarkerRAII marker{runtime};
++  vm::DefinePropertyFlags dpf =
++      vm::DefinePropertyFlags::getNewNonEnumerableFlags();
++  vm::Handle<vm::JSObject> agent =
++      runtime.makeHandle(vm::JSObject::create(runtime));
++  auto define = [&](const char *name, vm::NativeFunctionPtr fn, unsigned count) {
++    vm::GCScopeMarkerRAII marker{runtime};
++    auto sym = runtime
++                   .ignoreAllocationFailure(
++                       runtime.getIdentifierTable().getSymbolHandle(
++                           runtime, llvh::createASCIIRef(name)))
++                   .get();
++    auto func = vm::NativeFunction::create(
++        runtime,
++        runtime.functionPrototype,
++        vm::Runtime::makeNullHandle<vm::Environment>(),
++        nullptr,
++        fn,
++        sym,
++        count,
++        vm::Runtime::makeNullHandle<vm::JSObject>());
++    runtime.ignoreAllocationFailure(
++        vm::JSObject::defineOwnProperty(agent, runtime, sym, dpf, func));
++  };
++  define("start", agentStart, 1);
++  define("broadcast", agentBroadcast, 2);
++  define("getReport", agentGetReport, 0);
++  define("sleep", agentSleep, 1);
++  define("monotonicNow", agentMonotonicNow, 0);
++  define("receiveBroadcast", agentReceiveBroadcast, 1);
++  define("report", agentReport, 1);
++  define("leaving", agentLeaving, 0);
++  auto name = runtime
++                  .ignoreAllocationFailure(
++                      runtime.getIdentifierTable().getSymbolHandle(
++                          runtime, llvh::createASCIIRef("agent")))
++                  .get();
++  runtime.ignoreAllocationFailure(
++      vm::JSObject::defineOwnProperty(test262Obj, runtime, name, dpf, agent));
++}
++
++/// Call the agent's broadcast callback once a broadcast it hasn't received
++/// arrives. \return false if it isn't listening or already received one.
++bool receiveBroadcast(vm::Runtime &runtime) {
++  if (!agentListening || agentReceived != 0)
++    return false;
++  AgentHub &hub = agentHub();
++  std::shared_ptr<void> block;
++  bool isBigInt;
++  double number;
++  int64_t bigint;
++  {
++    std::unique_lock<std::mutex> lock(hub.mutex);
++    hub.changed.wait(lock, [&] { return hub.generation != 0; });
++    agentReceived = hub.generation;
++    block = hub.block;
++    isBigInt = hub.isBigInt;
++    number = hub.number;
++    bigint = hub.bigint;
++    ++hub.received;
++    hub.changed.notify_all();
++  }
++  vm::GCScopeMarkerRAII marker{runtime};
++  struct : public vm::Locals {
++    vm::PinnedValue<vm::JSArrayBuffer> buffer;
++    vm::PinnedValue<> number;
++    vm::PinnedValue<> callback;
++  } lv;
++  vm::LocalsRAII lraii(runtime, &lv);
++  lv.buffer = vm::JSArrayBuffer::create(
++      runtime,
++      vm::Handle<vm::JSObject>::vmcast(&runtime.sharedArrayBufferPrototype));
++  vm::JSArrayBuffer::setSharedDataBlock(runtime, lv.buffer, block);
++  if (isBigInt) {
++    lv.number = runtime.ignoreAllocationFailure(
++        vm::BigIntPrimitive::fromSigned(runtime, bigint));
++  } else {
++    lv.number = vm::HermesValue::encodeUntrustedNumberValue(number);
++  }
++  auto name = runtime.ignoreAllocationFailure(
++      runtime.getIdentifierTable().getSymbolHandle(
++          runtime, llvh::createASCIIRef(kAgentCallback)));
++  lv.callback = runtime.ignoreAllocationFailure(
++      vm::JSObject::getNamed_RJS(runtime.getGlobal(), runtime, *name));
++  if (vm::vmisa<vm::Callable>(*lv.callback)) {
++    if (vm::Callable::executeCall2(
++            vm::Handle<vm::Callable>::vmcast(&lv.callback),
++            runtime,
++            vm::Runtime::getUndefinedValue(),
++            lv.buffer.getHermesValue(),
++            *lv.number) == vm::ExecutionStatus::EXCEPTION) {
++      runtime.printException(
++          llvh::errs(), runtime.makeHandle(runtime.getThrownValue()));
++      runtime.clearThrownValue();
++    }
++  }
++  return true;
++}
++
++void runAgent(std::string source) {
++  auto hermesRuntime = facebook::hermes::makeHermesRuntime(agentHub().config);
++  auto *runtime = static_cast<vm::Runtime *>(
++      facebook::jsi::castInterface<facebook::hermes::IHermes>(
++          hermesRuntime.get())
++          ->getVMRuntimeUnsafe());
++  vm::GCScope scope(*runtime);
++  ConsoleHostContext ctx{*runtime};
++  installConsoleBindings(*runtime, ctx);
++  if (vm::evalScript(*runtime, source) == vm::ExecutionStatus::EXCEPTION) {
++    runtime->printException(
++        llvh::errs(), runtime->makeHandle(runtime->getThrownValue()));
++    runtime->clearThrownValue();
++  }
++  microtask::performCheckpoint(*runtime);
++  while (true) {
++    vm::GCScopeMarkerRAII marker{scope};
++    vm::MutableHandle<vm::Callable> task{*runtime};
++    while (auto optTask = ctx.dequeueTask()) {
++      task = std::move(*optTask);
++      if (vm::Callable::executeCall0(
++              task, *runtime, vm::Runtime::getUndefinedValue(), false) ==
++          vm::ExecutionStatus::EXCEPTION) {
++        runtime->printException(
++            llvh::errs(), runtime->makeHandle(runtime->getThrownValue()));
++        runtime->clearThrownValue();
++      }
++      microtask::performCheckpoint(*runtime);
++    }
++    if (receiveBroadcast(*runtime)) {
++      microtask::performCheckpoint(*runtime);
++      continue;
++    }
++    if (!runtime->waitForAtomicsWaiters())
++      break;
++    runtime->resolveAtomicsWaiters();
++    microtask::performCheckpoint(*runtime);
++  }
++}
++
++/// Wait for every agent that $262.agent.start started to finish.
++void joinAgents() {
++  AgentHub &hub = agentHub();
++  while (true) {
++    std::vector<std::thread> threads;
++    {
++      std::lock_guard<std::mutex> lock(hub.mutex);
++      if (hub.threads.empty())
++        return;
++      threads.swap(hub.threads);
++      hub.received = 0;
++    }
++    for (auto &thread : threads)
++      thread.join();
++  }
++}
++
++} // namespace
++
+ static void initTest262Harness(vm::Runtime &runtime) {
+   vm::Handle<vm::JSObject> test262Obj =
+       runtime.makeHandle(vm::JSObject::create(runtime));
+@@ -507,6 +813,8 @@ static void initTest262Harness(vm::Runtime &runtime) {
+         vm::Predefined::getSymbolID(vm::Predefined::detachArrayBuffer));
+   }
+ 
++  defineAgent(runtime, test262Obj);
++
+   // Define global object $262
+   runtime.ignoreAllocationFailure(
+       vm::JSObject::defineOwnProperty(
+@@ -730,6 +1038,7 @@ bool executeHBCBytecodeImpl(
+   // Create HermesRuntime (JSI wrapper) - this installs JSI extensions like
+   // TextEncoder. We then extract the underlying vm::Runtime for low-level
+   // operations.
++  agentHub().config = options.runtimeConfig;
+   auto hermesRuntime =
+       facebook::hermes::makeHermesRuntime(options.runtimeConfig);
+   auto *runtime = static_cast<vm::Runtime *>(
+@@ -836,9 +1145,10 @@ bool executeHBCBytecodeImpl(
+   // Perform a microtask checkpoint after running script.
+   microtask::performCheckpoint(*runtime);
+ 
+-  if (!ctx.tasksEmpty()) {
++  // Run the tasks until there are no more, and then the Atomics.waitAsync
++  // waiters that are still waiting.
++  while (true) {
+     vm::GCScopeMarkerRAII marker{scope};
+-    // Run the tasks until there are no more.
+     vm::MutableHandle<vm::Callable> task{*runtime};
+     while (auto optTask = ctx.dequeueTask()) {
+       task = std::move(*optTask);
+@@ -855,7 +1165,12 @@ bool executeHBCBytecodeImpl(
+       // Perform a microtask checkpoint at the end of every task tick.
+       microtask::performCheckpoint(*runtime);
+     }
++    if (threwException || !runtime->waitForAtomicsWaiters())
++      break;
++    runtime->resolveAtomicsWaiters();
++    microtask::performCheckpoint(*runtime);
+   }
++  joinAgents();
+ 
+ #if HERMESVM_SAMPLING_PROFILER_AVAILABLE
+   if (options.sampleProfiling != ExecuteOptions::SampleProfilingMode::None) {
+diff --git a/lib/VM/CMakeLists.txt b/lib/VM/CMakeLists.txt
+index 80d8e33e..714f6386 100644
+--- a/lib/VM/CMakeLists.txt
++++ b/lib/VM/CMakeLists.txt
+@@ -94,6 +94,8 @@ set(source_files
+   JSLib/BigInt.cpp
+   JSLib/CallSite.cpp
+   JSLib/DataView.cpp
++  JSLib/SharedArrayBuffer.cpp
++  JSLib/Atomics.cpp
+   JSLib/TypedArray.cpp
+   JSLib/Error.cpp
+   JSLib/GeneratorFunction.cpp
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index da9898c7..d8f9c074 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -128,7 +128,7 @@ JSArrayBuffer::JSArrayBuffer(
+     Runtime &runtime,
+     Handle<JSObject> parent,
+     Handle<HiddenClass> clazz)
+-    : JSObject(runtime, *parent, *clazz), attached_(false) {}
++    : JSObject(runtime, *parent, *clazz), attached_(false), shared_(false) {}
+ 
+ void JSArrayBuffer::_finalizeImpl(GCCell *cell, GC &gc) {
+   auto *self = vmcast<JSArrayBuffer>(cell);
+@@ -309,6 +309,60 @@ void JSArrayBuffer::setExternalDataBlock(
+   self->data_ = data;
+ }
+ 
++namespace {
++/// The memory of a SharedArrayBuffer, owned jointly by every SharedArrayBuffer
++/// over it, in any runtime.
++struct SharedDataBlock {
++  uint8_t *data = nullptr;
++  JSArrayBuffer::size_type size = 0;
++  SharedDataBlock() = default;
++  SharedDataBlock(const SharedDataBlock &) = delete;
++  SharedDataBlock &operator=(const SharedDataBlock &) = delete;
++  ~SharedDataBlock() {
++    free(data);
++  }
++};
++} // namespace
++
++ExecutionStatus JSArrayBuffer::createSharedDataBlock(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    size_type size) {
++  uint8_t *data = nullptr;
++  if (size > 0) {
++    if (LLVM_UNLIKELY(!runtime.getHeap().canAllocExternalMemory(size))) {
++      return runtime.raiseRangeError(
++          "Cannot allocate a data block for the SharedArrayBuffer");
++    }
++    data = static_cast<uint8_t *>(calloc(sizeof(uint8_t), size));
++    if (!data) {
++      return runtime.raiseRangeError(
++          "Cannot allocate a data block for the SharedArrayBuffer");
++    }
++  }
++  auto block = std::make_shared<SharedDataBlock>();
++  block->data = data;
++  block->size = size;
++  setSharedDataBlock(runtime, self, block);
++  return ExecutionStatus::RETURNED;
++}
++
++void JSArrayBuffer::setSharedDataBlock(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    const std::shared_ptr<void> &block) {
++  auto *shared = static_cast<SharedDataBlock *>(block.get());
++  setExternalDataBlock(runtime, self, shared->data, shared->size, block);
++  self->shared_ = true;
++}
++
++std::shared_ptr<void> JSArrayBuffer::getSharedDataBlock(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self) {
++  assert(self->shared() && "Only a SharedArrayBuffer has a shared block");
++  return getExternalDataContext(runtime, self);
++}
++
+ PseudoHandle<NativeState> JSArrayBuffer::getExternalFinalizerNativeState(
+     Runtime &runtime,
+     Handle<JSArrayBuffer> self) {
+diff --git a/lib/VM/JSLib/ArrayBuffer.cpp b/lib/VM/JSLib/ArrayBuffer.cpp
+index 7e55d37e..1736ac42 100644
+--- a/lib/VM/JSLib/ArrayBuffer.cpp
++++ b/lib/VM/JSLib/ArrayBuffer.cpp
+@@ -162,6 +162,11 @@ CallResult<HermesValue> arrayBufferPrototypeByteLength(
+     Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto self = args.dyncastThis<JSArrayBuffer>();
++  if (self && self->shared()) {
++    return runtime.raiseTypeError(
++        "Method get ArrayBuffer.prototype.byteLength called on incompatible "
++        "receiver #<SharedArrayBuffer>");
++  }
+   if (!self) {
+     return runtime.raiseTypeError(
+         "byteLength called on a non ArrayBuffer object");
+@@ -172,6 +177,11 @@ CallResult<HermesValue> arrayBufferPrototypeByteLength(
+ CallResult<HermesValue> arrayBufferPrototypeDetached(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto self = args.dyncastThis<JSArrayBuffer>();
++  if (self && self->shared()) {
++    return runtime.raiseTypeError(
++        "Method get ArrayBuffer.prototype.detached called on incompatible "
++        "receiver #<SharedArrayBuffer>");
++  }
+   if (!self) {
+     return runtime.raiseTypeError(
+         "detached called on a non ArrayBuffer object");
+@@ -189,6 +199,11 @@ CallResult<HermesValue> arrayBufferPrototypeSlice(void *, Runtime &runtime) {
+   // 3. If O does not have an [[ArrayBufferData]] internal slot, throw a
+   // TypeError exception. 4. If IsDetachedBuffer(O) is true, throw a TypeError
+   // exception.
++  if (self && self->shared()) {
++    return runtime.raiseTypeError(
++        "Method ArrayBuffer.prototype.slice called on incompatible "
++        "receiver #<SharedArrayBuffer>");
++  }
+   if (!self) {
+     return runtime.raiseTypeError(
+         "Called ArrayBuffer.prototype.slice on a non-ArrayBuffer");
+diff --git a/lib/VM/JSLib/Atomics.cpp b/lib/VM/JSLib/Atomics.cpp
+new file mode 100644
+index 00000000..f0781710
+--- /dev/null
++++ b/lib/VM/JSLib/Atomics.cpp
+@@ -0,0 +1,949 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++//===----------------------------------------------------------------------===//
++/// \file
++/// ES2025 25.4 The Atomics Object
++//===----------------------------------------------------------------------===//
++#include "JSLibInternal.h"
++
++#include "hermes/VM/BigIntPrimitive.h"
++#include "hermes/VM/JSArrayBuffer.h"
++#include "hermes/VM/JSTypedArray.h"
++#include "hermes/VM/Operations.h"
++#include "hermes/VM/StringPrimitive.h"
++
++#include <chrono>
++#include <cmath>
++#include <condition_variable>
++#include <list>
++#include <mutex>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#if defined(__x86_64__) || defined(__i386__)
++#include <immintrin.h>
++#endif
++
++namespace hermes {
++namespace vm {
++
++using Clock = std::chrono::steady_clock;
++
++/// The Atomics.waitAsync state of one runtime. Every field is guarded by the
++/// waiter list's mutex.
++struct AtomicsAgent {
++  /// Waiters that were notified (true) or timed out (false), by id.
++  std::vector<std::pair<uint32_t, bool>> ready;
++  /// The host's wake function, if any.
++  std::function<void()> wake;
++  /// Signaled when a waiter becomes ready, for waitForAtomicsWaiters().
++  std::condition_variable readyChanged;
++  uint32_t nextId = 1;
++  /// Waiters added and not resolved yet.
++  uint32_t pending = 0;
++};
++
++namespace {
++
++/// A waiter in the waiter list, for Atomics.wait (sync) or Atomics.waitAsync.
++struct Waiter {
++  /// Keeps the memory alive while the waiter waits on it.
++  std::shared_ptr<void> block;
++  uint8_t *address;
++  /// Set for a sync waiter, which waits on it.
++  std::condition_variable *wakeup = nullptr;
++  bool notified = false;
++  /// Set for an async waiter.
++  std::shared_ptr<AtomicsAgent> agent;
++  uint32_t id = 0;
++  bool hasDeadline = false;
++  Clock::time_point deadline;
++};
++
++/// ES2025 25.4.3.2 WaiterList Records. Hermes keeps every waiter of the
++/// process in one list, with one critical section.
++struct WaiterList {
++  std::mutex mutex;
++  std::list<Waiter *> waiters;
++  /// Wakes the timeout thread when an async waiter with a deadline is added.
++  std::condition_variable timeoutsChanged;
++  bool timeoutThreadStarted = false;
++};
++
++/// The list is never destroyed, since the timeout thread uses it until the
++/// process exits.
++WaiterList &waiterList() {
++  static WaiterList *list = new WaiterList();
++  return *list;
++}
++
++/// Mark the async waiter \p waiter ready with \p ok, under the list's lock,
++/// and free it.
++void settleAsyncWaiter(Waiter *waiter, bool ok) {
++  AtomicsAgent &agent = *waiter->agent;
++  agent.ready.emplace_back(waiter->id, ok);
++  agent.readyChanged.notify_all();
++  if (agent.wake)
++    agent.wake();
++  delete waiter;
++}
++
++/// Settle async waiters whose deadline passed, for as long as the process runs.
++void runTimeouts() {
++  WaiterList &list = waiterList();
++  std::unique_lock<std::mutex> lock(list.mutex);
++  while (true) {
++    bool hasDeadline = false;
++    Clock::time_point earliest;
++    Clock::time_point now = Clock::now();
++    for (auto it = list.waiters.begin(); it != list.waiters.end();) {
++      Waiter *waiter = *it;
++      if (!waiter->agent || !waiter->hasDeadline) {
++        ++it;
++        continue;
++      }
++      if (waiter->deadline <= now) {
++        it = list.waiters.erase(it);
++        settleAsyncWaiter(waiter, false);
++        continue;
++      }
++      if (!hasDeadline || waiter->deadline < earliest)
++        earliest = waiter->deadline;
++      hasDeadline = true;
++      ++it;
++    }
++    if (hasDeadline)
++      list.timeoutsChanged.wait_until(lock, earliest);
++    else
++      list.timeoutsChanged.wait(lock);
++  }
++}
++
++const char *typedArrayName(CellKind kind) {
++  switch (kind) {
++#define TYPED_ARRAY(name, type) \
++  case CellKind::name##ArrayKind: \
++    return #name "Array";
++#include "hermes/VM/TypedArrays.def"
++    default:
++      return "TypedArray";
++  }
++}
++
++bool isIntegerKind(CellKind kind) {
++  switch (kind) {
++    case CellKind::Int8ArrayKind:
++    case CellKind::Uint8ArrayKind:
++    case CellKind::Int16ArrayKind:
++    case CellKind::Uint16ArrayKind:
++    case CellKind::Int32ArrayKind:
++    case CellKind::Uint32ArrayKind:
++    case CellKind::BigInt64ArrayKind:
++    case CellKind::BigUint64ArrayKind:
++      return true;
++    default:
++      return false;
++  }
++}
++
++bool isBigIntKind(CellKind kind) {
++  return kind == CellKind::BigInt64ArrayKind ||
++      kind == CellKind::BigUint64ArrayKind;
++}
++
++/// ES2025 25.4.3.1 ValidateIntegerTypedArray ( typedArray, waitable ), with
++/// ValidateTypedArray's detached check deferred to the caller.
++CallResult<Handle<JSTypedArrayBase>>
++validateIntegerTypedArray(Runtime &runtime, Handle<> value, bool waitable) {
++  auto typedArray = Handle<JSTypedArrayBase>::dyn_vmcast(value);
++  bool valid = false;
++  if (typedArray) {
++    CellKind kind = typedArray->getKind();
++    valid = waitable ? kind == CellKind::Int32ArrayKind ||
++            kind == CellKind::BigInt64ArrayKind
++                     : isIntegerKind(kind);
++  }
++  if (valid)
++    return typedArray;
++  const char *suffix = waitable ? " is not an int32 or BigInt64 typed array."
++                                : " is not an integer typed array.";
++  if (typedArray) {
++    return runtime.raiseTypeError(
++        TwineChar16("[object ") + typedArrayName(typedArray->getKind()) + "]" +
++        suffix);
++  }
++  if (vmisa<JSArray>(*value)) {
++    return runtime.raiseTypeError(TwineChar16("[object Array]") + suffix);
++  }
++  return runtime.raiseTypeErrorForValue(value, suffix);
++}
++
++/// ES2025 25.4.3.2 ValidateAtomicAccess ( taRecord, requestIndex ).
++/// \return the element index.
++CallResult<uint32_t> validateAtomicAccess(
++    Runtime &runtime,
++    Handle<JSTypedArrayBase> typedArray,
++    Handle<> requestIndex) {
++  auto indexRes = toIntegerOrInfinity(runtime, requestIndex);
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  double index = indexRes->getNumber();
++  if (index < 0 || index >= typedArray->getLength()) {
++    char buf[NUMBER_TO_STRING_BUF_SIZE];
++    numberToString(index, buf, sizeof(buf));
++    return runtime.raiseRangeError(
++        TwineChar16("Invalid atomic access index: ") + buf);
++  }
++  return static_cast<uint32_t>(index);
++}
++
++/// Throw the TypeError for an operation on a detached buffer.
++ExecutionStatus raiseDetached(Runtime &runtime, const char *name) {
++  return runtime.raiseTypeError(
++      TwineChar16("Cannot perform ") + name +
++      " on a detached or out-of-bounds ArrayBuffer");
++}
++
++/// ES2025 25.4.3.4 RevalidateAtomicAccess ( typedArray, byteIndexInBuffer ).
++ExecutionStatus revalidateAtomicAccess(
++    Runtime &runtime,
++    Handle<JSTypedArrayBase> typedArray,
++    uint32_t index,
++    const char *name) {
++  if (!typedArray->attached(runtime))
++    return raiseDetached(runtime, name);
++  if (index >= typedArray->getLength()) {
++    return runtime.raiseRangeError(
++        TwineChar16("Invalid atomic access index: ") + index);
++  }
++  return ExecutionStatus::RETURNED;
++}
++
++/// Convert \p value for an element of \p typedArray: ToBigInt for a BigInt
++/// array, ToIntegerOrInfinity otherwise.
++CallResult<HermesValue> toElementValue(
++    Runtime &runtime,
++    Handle<JSTypedArrayBase> typedArray,
++    Handle<> value) {
++  if (isBigIntKind(typedArray->getKind()))
++    return toBigInt_RJS(runtime, value);
++  return toIntegerOrInfinity(runtime, value);
++}
++
++/// Truncate the converted \p value to the raw 64 bits of an element.
++uint64_t toRawBits(HermesValue value) {
++  if (value.isBigInt())
++    return value.getBigInt()->truncateToSingleDigit();
++  return static_cast<uint64_t>(static_cast<int64_t>(
++      static_cast<uint32_t>(truncateToInt32(value.getNumber()))));
++}
++
++/// Encode the element \p raw of \p kind as a JS value.
++CallResult<HermesValue> fromRaw(Runtime &runtime, CellKind kind, uint64_t raw) {
++  switch (kind) {
++    case CellKind::Int8ArrayKind:
++      return HermesValue::encodeTrustedNumberValue(static_cast<int8_t>(raw));
++    case CellKind::Uint8ArrayKind:
++      return HermesValue::encodeTrustedNumberValue(static_cast<uint8_t>(raw));
++    case CellKind::Int16ArrayKind:
++      return HermesValue::encodeTrustedNumberValue(static_cast<int16_t>(raw));
++    case CellKind::Uint16ArrayKind:
++      return HermesValue::encodeTrustedNumberValue(static_cast<uint16_t>(raw));
++    case CellKind::Int32ArrayKind:
++      return HermesValue::encodeTrustedNumberValue(static_cast<int32_t>(raw));
++    case CellKind::Uint32ArrayKind:
++      return HermesValue::encodeTrustedNumberValue(static_cast<uint32_t>(raw));
++    case CellKind::BigInt64ArrayKind:
++      return BigIntPrimitive::fromSigned(runtime, static_cast<int64_t>(raw));
++    default:
++      return BigIntPrimitive::fromUnsigned(runtime, raw);
++  }
++}
++
++enum class Op : uint8_t { Add, And, Exchange, Or, Sub, Xor, Load, Store };
++
++template <typename T>
++T apply(T *address, Op op, T value) {
++  switch (op) {
++    case Op::Add:
++      return __atomic_fetch_add(address, value, __ATOMIC_SEQ_CST);
++    case Op::And:
++      return __atomic_fetch_and(address, value, __ATOMIC_SEQ_CST);
++    case Op::Exchange:
++      return __atomic_exchange_n(address, value, __ATOMIC_SEQ_CST);
++    case Op::Or:
++      return __atomic_fetch_or(address, value, __ATOMIC_SEQ_CST);
++    case Op::Sub:
++      return __atomic_fetch_sub(address, value, __ATOMIC_SEQ_CST);
++    case Op::Xor:
++      return __atomic_fetch_xor(address, value, __ATOMIC_SEQ_CST);
++    case Op::Load:
++      return __atomic_load_n(address, __ATOMIC_SEQ_CST);
++    case Op::Store:
++      __atomic_store_n(address, value, __ATOMIC_SEQ_CST);
++      return value;
++  }
++  llvm_unreachable("unknown atomic operation");
++}
++
++template <typename T>
++T compareExchange(T *address, T expected, T replacement) {
++  __atomic_compare_exchange_n(
++      address,
++      &expected,
++      replacement,
++      false,
++      __ATOMIC_SEQ_CST,
++      __ATOMIC_SEQ_CST);
++  return expected;
++}
++
++/// Run \p run with the address of element \p index of \p typedArray, typed by
++/// its element size and signedness.
++template <typename Run>
++uint64_t
++withElement(Runtime &runtime, JSTypedArrayBase *typedArray, uint32_t index, Run run) {
++  uint8_t *base = typedArray->data(runtime);
++  switch (typedArray->getKind()) {
++    case CellKind::Int8ArrayKind:
++      return static_cast<uint64_t>(run(reinterpret_cast<int8_t *>(base) + index));
++    case CellKind::Uint8ArrayKind:
++      return run(reinterpret_cast<uint8_t *>(base) + index);
++    case CellKind::Int16ArrayKind:
++      return static_cast<uint64_t>(run(reinterpret_cast<int16_t *>(base) + index));
++    case CellKind::Uint16ArrayKind:
++      return run(reinterpret_cast<uint16_t *>(base) + index);
++    case CellKind::Int32ArrayKind:
++      return static_cast<uint64_t>(run(reinterpret_cast<int32_t *>(base) + index));
++    case CellKind::Uint32ArrayKind:
++      return run(reinterpret_cast<uint32_t *>(base) + index);
++    case CellKind::BigInt64ArrayKind:
++      return static_cast<uint64_t>(run(reinterpret_cast<int64_t *>(base) + index));
++    default:
++      return run(reinterpret_cast<uint64_t *>(base) + index);
++  }
++}
++
++const char *opName(Op op) {
++  switch (op) {
++    case Op::Add:
++      return "Atomics.add";
++    case Op::And:
++      return "Atomics.and";
++    case Op::Exchange:
++      return "Atomics.exchange";
++    case Op::Or:
++      return "Atomics.or";
++    case Op::Sub:
++      return "Atomics.sub";
++    case Op::Xor:
++      return "Atomics.xor";
++    case Op::Load:
++      return "Atomics.load";
++    case Op::Store:
++      return "Atomics.store";
++  }
++  llvm_unreachable("unknown atomic operation");
++}
++
++/// The arguments of Atomics.wait and Atomics.waitAsync after validation.
++struct WaitRequest {
++  uint8_t *address;
++  std::shared_ptr<void> block;
++  bool isBigInt;
++  uint64_t value;
++  /// The timeout in milliseconds, or infinity.
++  double timeout;
++};
++
++/// ES2025 25.4.3.14 DoWait steps 1-6, except the [[CanBlock]] check.
++CallResult<WaitRequest> validateWait(Runtime &runtime, NativeArgs args) {
++  auto typedArrayRes =
++      validateIntegerTypedArray(runtime, args.getArgHandle(0), true);
++  if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
++  JSArrayBuffer *buffer = typedArray->getBuffer(runtime);
++  if (!buffer || !buffer->shared()) {
++    return runtime.raiseTypeError(
++        TwineChar16("[object ") + typedArrayName(typedArray->getKind()) +
++        "] is not a shared typed array.");
++  }
++  auto indexRes =
++      validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  bool isBigInt = typedArray->getKind() == CellKind::BigInt64ArrayKind;
++  uint64_t value;
++  if (isBigInt) {
++    auto res = toBigInt_RJS(runtime, args.getArgHandle(2));
++    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    value = res->getBigInt()->truncateToSingleDigit();
++  } else {
++    auto res = toInt32_RJS(runtime, args.getArgHandle(2));
++    if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    value = static_cast<uint32_t>(static_cast<int32_t>(res->getNumber()));
++  }
++  auto timeoutRes = toNumber_RJS(runtime, args.getArgHandle(3));
++  if (LLVM_UNLIKELY(timeoutRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  double timeout = timeoutRes->getNumber();
++  if (std::isnan(timeout))
++    timeout = INFINITY;
++  else if (timeout < 0)
++    timeout = 0;
++
++  Handle<JSArrayBuffer> bufferHandle = runtime.makeHandle(buffer);
++  uint32_t byteIndex =
++      typedArray->getByteOffset() + *indexRes * typedArray->getByteWidth();
++  return WaitRequest{
++      buffer->getDataBlock() + byteIndex,
++      JSArrayBuffer::getSharedDataBlock(runtime, bufferHandle),
++      isBigInt,
++      value,
++      timeout};
++}
++
++/// Whether the element at \p request's address still holds its value.
++bool holdsValue(const WaitRequest &request) {
++  if (request.isBigInt) {
++    return __atomic_load_n(
++               reinterpret_cast<uint64_t *>(request.address), __ATOMIC_SEQ_CST) ==
++        request.value;
++  }
++  return __atomic_load_n(
++             reinterpret_cast<uint32_t *>(request.address), __ATOMIC_SEQ_CST) ==
++      static_cast<uint32_t>(request.value);
++}
++
++Clock::time_point deadlineAfter(double milliseconds) {
++  auto limit = std::chrono::duration<double, std::milli>(
++      std::chrono::hours(24 * 365 * 100));
++  auto duration = std::chrono::duration<double, std::milli>(milliseconds);
++  return Clock::now() +
++      std::chrono::duration_cast<Clock::duration>(std::min(duration, limit));
++}
++
++/// Create the object { async, value } that Atomics.waitAsync returns.
++CallResult<HermesValue>
++waitAsyncResult(Runtime &runtime, bool async, Handle<> value) {
++  struct : public Locals {
++    PinnedValue<JSObject> result;
++    PinnedValue<> flag;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.result = JSObject::create(runtime);
++  lv.flag = HermesValue::encodeBoolValue(async);
++  if (LLVM_UNLIKELY(
++          JSObject::defineOwnProperty(
++              lv.result,
++              runtime,
++              Predefined::getSymbolID(Predefined::async),
++              DefinePropertyFlags::getDefaultNewPropertyFlags(),
++              lv.flag) == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (LLVM_UNLIKELY(
++          JSObject::defineOwnProperty(
++              lv.result,
++              runtime,
++              Predefined::getSymbolID(Predefined::value),
++              DefinePropertyFlags::getDefaultNewPropertyFlags(),
++              value) == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return lv.result.getHermesValue();
++}
++
++/// The executor of an Atomics.waitAsync promise. It stores the resolve function
++/// under the waiter's id, which is its context.
++CallResult<HermesValue> waitAsyncExecutor(void *context, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto resolvers =
++      Handle<JSObject>::vmcast(&runtime.atomicsWaitAsyncResolvers_);
++  struct : public Locals {
++    PinnedValue<> key;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.key = HermesValue::encodeTrustedNumberValue(
++      static_cast<uint32_t>(reinterpret_cast<uintptr_t>(context)));
++  if (LLVM_UNLIKELY(
++          JSObject::putComputed_RJS(
++              resolvers, runtime, lv.key, args.getArgHandle(0)) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
++}
++
++} // namespace
++
++HermesValue createAtomicsObject(Runtime &runtime) {
++  struct : public Locals {
++    PinnedValue<JSObject> atomics;
++  } lv;
++  LocalsRAII lraii{runtime, &lv};
++  lv.atomics = JSObject::create(runtime);
++
++  auto define = [&](Predefined::Str name, NativeFunctionPtr fn, Op op, unsigned length) {
++    defineMethod(
++        runtime,
++        lv.atomics,
++        Predefined::getSymbolID(name),
++        reinterpret_cast<void *>(static_cast<uintptr_t>(op)),
++        fn,
++        length);
++  };
++  define(Predefined::add, atomicsReadModifyWrite, Op::Add, 3);
++  define(Predefined::atomicsAnd, atomicsReadModifyWrite, Op::And, 3);
++  define(Predefined::compareExchange, atomicsCompareExchange, Op::Load, 4);
++  define(Predefined::exchange, atomicsReadModifyWrite, Op::Exchange, 3);
++  define(Predefined::isLockFree, atomicsIsLockFree, Op::Load, 1);
++  define(Predefined::load, atomicsLoad, Op::Load, 2);
++  define(Predefined::atomicsOr, atomicsReadModifyWrite, Op::Or, 3);
++  define(Predefined::store, atomicsStore, Op::Store, 3);
++  define(Predefined::sub, atomicsReadModifyWrite, Op::Sub, 3);
++  define(Predefined::wait, atomicsWait, Op::Load, 4);
++  define(Predefined::waitAsync, atomicsWaitAsync, Op::Load, 4);
++  define(Predefined::notify, atomicsNotify, Op::Load, 3);
++  define(Predefined::atomicsXor, atomicsReadModifyWrite, Op::Xor, 3);
++  define(Predefined::pause, atomicsPause, Op::Load, 0);
++
++  auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
++  dpf.writable = 0;
++  dpf.enumerable = 0;
++  defineProperty(
++      runtime,
++      lv.atomics,
++      Predefined::getSymbolID(Predefined::SymbolToStringTag),
++      runtime.getPredefinedStringHandle(Predefined::Atomics),
++      dpf);
++
++  return lv.atomics.getHermesValue();
++}
++
++/// ES2025 25.4.3.17 AtomicReadModifyWrite, for add, and, exchange, or, sub,
++/// and xor.
++CallResult<HermesValue> atomicsReadModifyWrite(void *ctx, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  Op op = static_cast<Op>(reinterpret_cast<uintptr_t>(ctx));
++  const char *name = opName(op);
++  auto typedArrayRes =
++      validateIntegerTypedArray(runtime, args.getArgHandle(0), false);
++  if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
++  if (!typedArray->attached(runtime))
++    return raiseDetached(runtime, name);
++  auto indexRes =
++      validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  auto valueRes = toElementValue(runtime, typedArray, args.getArgHandle(2));
++  if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (LLVM_UNLIKELY(
++          revalidateAtomicAccess(runtime, typedArray, *indexRes, name) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  uint64_t raw = toRawBits(*valueRes);
++  uint64_t previous =
++      withElement(runtime, *typedArray, *indexRes, [&](auto *address) {
++        using T = std::remove_pointer_t<decltype(address)>;
++        return apply<T>(address, op, static_cast<T>(raw));
++      });
++  return fromRaw(runtime, typedArray->getKind(), previous);
++}
++
++/// ES2025 25.4.6 Atomics.compareExchange ( typedArray, index,
++/// expectedValue, replacementValue )
++CallResult<HermesValue> atomicsCompareExchange(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  const char *name = "Atomics.compareExchange";
++  auto typedArrayRes =
++      validateIntegerTypedArray(runtime, args.getArgHandle(0), false);
++  if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
++  if (!typedArray->attached(runtime))
++    return raiseDetached(runtime, name);
++  auto indexRes =
++      validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  auto expectedRes = toElementValue(runtime, typedArray, args.getArgHandle(2));
++  if (LLVM_UNLIKELY(expectedRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  uint64_t expected = toRawBits(*expectedRes);
++  auto replacementRes =
++      toElementValue(runtime, typedArray, args.getArgHandle(3));
++  if (LLVM_UNLIKELY(replacementRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  uint64_t replacement = toRawBits(*replacementRes);
++  if (LLVM_UNLIKELY(
++          revalidateAtomicAccess(runtime, typedArray, *indexRes, name) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  uint64_t previous =
++      withElement(runtime, *typedArray, *indexRes, [&](auto *address) {
++        using T = std::remove_pointer_t<decltype(address)>;
++        return compareExchange<T>(
++            address, static_cast<T>(expected), static_cast<T>(replacement));
++      });
++  return fromRaw(runtime, typedArray->getKind(), previous);
++}
++
++/// ES2025 25.4.7 Atomics.isLockFree ( size )
++CallResult<HermesValue> atomicsIsLockFree(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto sizeRes = toIntegerOrInfinity(runtime, args.getArgHandle(0));
++  if (LLVM_UNLIKELY(sizeRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  double size = sizeRes->getNumber();
++  return HermesValue::encodeBoolValue(
++      size == 1 || size == 2 || size == 4 || size == 8);
++}
++
++/// ES2025 25.4.8 Atomics.load ( typedArray, index )
++CallResult<HermesValue> atomicsLoad(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  const char *name = "Atomics.load";
++  auto typedArrayRes =
++      validateIntegerTypedArray(runtime, args.getArgHandle(0), false);
++  if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
++  if (!typedArray->attached(runtime))
++    return raiseDetached(runtime, name);
++  auto indexRes =
++      validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (LLVM_UNLIKELY(
++          revalidateAtomicAccess(runtime, typedArray, *indexRes, name) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  uint64_t value =
++      withElement(runtime, *typedArray, *indexRes, [&](auto *address) {
++        using T = std::remove_pointer_t<decltype(address)>;
++        return apply<T>(address, Op::Load, T{});
++      });
++  return fromRaw(runtime, typedArray->getKind(), value);
++}
++
++/// ES2025 25.4.11 Atomics.store ( typedArray, index, value )
++CallResult<HermesValue> atomicsStore(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  const char *name = "Atomics.store";
++  auto typedArrayRes =
++      validateIntegerTypedArray(runtime, args.getArgHandle(0), false);
++  if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
++  if (!typedArray->attached(runtime))
++    return raiseDetached(runtime, name);
++  auto indexRes =
++      validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  auto valueRes = toElementValue(runtime, typedArray, args.getArgHandle(2));
++  if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  HermesValue value = *valueRes;
++  if (LLVM_UNLIKELY(
++          revalidateAtomicAccess(runtime, typedArray, *indexRes, name) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  uint64_t raw = toRawBits(value);
++  withElement(runtime, *typedArray, *indexRes, [&](auto *address) {
++    using T = std::remove_pointer_t<decltype(address)>;
++    return apply<T>(address, Op::Store, static_cast<T>(raw));
++  });
++  if (value.isNumber() && value.getNumber() == 0)
++    return HermesValue::encodeTrustedNumberValue(0);
++  return value;
++}
++
++/// ES2025 25.4.13 Atomics.wait ( typedArray, index, value, timeout )
++CallResult<HermesValue> atomicsWait(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto requestRes = validateWait(runtime, args);
++  if (LLVM_UNLIKELY(requestRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  WaitRequest &request = *requestRes;
++  if (!runtime.agentCanBlock()) {
++    return runtime.raiseTypeError(
++        "Atomics.wait cannot be called in this context");
++  }
++
++  WaiterList &list = waiterList();
++  std::unique_lock<std::mutex> lock(list.mutex);
++  if (!holdsValue(request)) {
++    return HermesValue::encodeStringValue(
++        runtime.getPredefinedString(Predefined::notEqual));
++  }
++  std::condition_variable wakeup;
++  Waiter waiter;
++  waiter.block = request.block;
++  waiter.address = request.address;
++  waiter.wakeup = &wakeup;
++  list.waiters.push_back(&waiter);
++  if (std::isinf(request.timeout)) {
++    wakeup.wait(lock, [&] { return waiter.notified; });
++  } else {
++    wakeup.wait_until(lock, deadlineAfter(request.timeout), [&] {
++      return waiter.notified;
++    });
++  }
++  if (!waiter.notified) {
++    list.waiters.remove(&waiter);
++    return HermesValue::encodeStringValue(
++        runtime.getPredefinedString(Predefined::timedOut));
++  }
++  return HermesValue::encodeStringValue(
++      runtime.getPredefinedString(Predefined::ok));
++}
++
++/// ES2025 25.4.14 Atomics.waitAsync ( typedArray, index, value, timeout )
++CallResult<HermesValue> atomicsWaitAsync(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto requestRes = validateWait(runtime, args);
++  if (LLVM_UNLIKELY(requestRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  WaitRequest request = std::move(*requestRes);
++
++  struct : public Locals {
++    PinnedValue<> value;
++    PinnedValue<NativeFunction> executor;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++
++  const std::shared_ptr<AtomicsAgent> &agent = runtime.getAtomicsAgent();
++  uint32_t id;
++  {
++    std::lock_guard<std::mutex> lock(waiterList().mutex);
++    if (!holdsValue(request)) {
++      lv.value = HermesValue::encodeStringValue(
++          runtime.getPredefinedString(Predefined::notEqual));
++      return waitAsyncResult(runtime, false, lv.value);
++    }
++    if (request.timeout == 0) {
++      lv.value = HermesValue::encodeStringValue(
++          runtime.getPredefinedString(Predefined::timedOut));
++      return waitAsyncResult(runtime, false, lv.value);
++    }
++    id = agent->nextId++;
++  }
++
++  if (!vmisa<Callable>(runtime.promiseConstructor.getHermesValue())) {
++    return runtime.raiseTypeError("Atomics.waitAsync requires Promise");
++  }
++  if (!vmisa<JSObject>(*runtime.atomicsWaitAsyncResolvers_)) {
++    runtime.atomicsWaitAsyncResolvers_ =
++        JSObject::create(runtime).getHermesValue();
++  }
++  lv.executor = NativeFunction::create(
++      runtime,
++      Handle<JSObject>::vmcast(&runtime.functionPrototype),
++      Runtime::makeNullHandle<Environment>(),
++      reinterpret_cast<void *>(static_cast<uintptr_t>(id)),
++      waitAsyncExecutor,
++      Predefined::getSymbolID(Predefined::emptyString),
++      2,
++      Runtime::makeNullHandle<JSObject>());
++  auto promiseRes = Callable::executeConstruct1(
++      Handle<Callable>::vmcast(&runtime.promiseConstructor), runtime, lv.executor);
++  if (LLVM_UNLIKELY(promiseRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  lv.value = promiseRes->get();
++
++  {
++    WaiterList &list = waiterList();
++    std::lock_guard<std::mutex> lock(list.mutex);
++    auto *waiter = new Waiter();
++    waiter->block = request.block;
++    waiter->address = request.address;
++    waiter->agent = agent;
++    waiter->id = id;
++    if (!std::isinf(request.timeout)) {
++      waiter->hasDeadline = true;
++      waiter->deadline = deadlineAfter(request.timeout);
++      if (!list.timeoutThreadStarted) {
++        list.timeoutThreadStarted = true;
++        std::thread(runTimeouts).detach();
++      }
++      list.timeoutsChanged.notify_one();
++    }
++    list.waiters.push_back(waiter);
++    ++agent->pending;
++  }
++  return waitAsyncResult(runtime, true, lv.value);
++}
++
++/// ES2025 25.4.15 Atomics.notify ( typedArray, index, count )
++CallResult<HermesValue> atomicsNotify(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto typedArrayRes =
++      validateIntegerTypedArray(runtime, args.getArgHandle(0), true);
++  if (LLVM_UNLIKELY(typedArrayRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<JSTypedArrayBase> typedArray = *typedArrayRes;
++  if (!typedArray->attached(runtime))
++    return raiseDetached(runtime, "Atomics.notify");
++  auto indexRes =
++      validateAtomicAccess(runtime, typedArray, args.getArgHandle(1));
++  if (LLVM_UNLIKELY(indexRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  double count = INFINITY;
++  if (!args.getArg(2).isUndefined()) {
++    auto countRes = toIntegerOrInfinity(runtime, args.getArgHandle(2));
++    if (LLVM_UNLIKELY(countRes == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    count = std::max(countRes->getNumber(), 0.0);
++  }
++  JSArrayBuffer *buffer = typedArray->getBuffer(runtime);
++  if (!buffer->shared())
++    return HermesValue::encodeTrustedNumberValue(0);
++  uint8_t *address = typedArray->data(runtime) +
++      *indexRes * typedArray->getByteWidth();
++
++  WaiterList &list = waiterList();
++  std::lock_guard<std::mutex> lock(list.mutex);
++  double notified = 0;
++  for (auto it = list.waiters.begin();
++       it != list.waiters.end() && notified < count;) {
++    Waiter *waiter = *it;
++    if (waiter->address != address) {
++      ++it;
++      continue;
++    }
++    it = list.waiters.erase(it);
++    ++notified;
++    if (waiter->wakeup) {
++      waiter->notified = true;
++      waiter->wakeup->notify_one();
++    } else {
++      settleAsyncWaiter(waiter, true);
++    }
++  }
++  return HermesValue::encodeTrustedNumberValue(notified);
++}
++
++/// ES2025 25.4.10 Atomics.pause ( [ N ] )
++CallResult<HermesValue> atomicsPause(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  HermesValue n = args.getArg(0);
++  if (!n.isUndefined() &&
++      (!n.isNumber() || std::trunc(n.getNumber()) != n.getNumber())) {
++    return runtime.raiseTypeError(
++        "Atomics.pause argument must be undefined or an integer");
++  }
++#if defined(__x86_64__) || defined(__i386__)
++  _mm_pause();
++#elif defined(__aarch64__) || defined(__arm__)
++  __asm__ __volatile__("yield");
++#endif
++  return HermesValue::encodeUndefinedValue();
++}
++
++const std::shared_ptr<AtomicsAgent> &Runtime::getAtomicsAgent() {
++  if (!atomicsAgent_)
++    atomicsAgent_ = std::make_shared<AtomicsAgent>();
++  return atomicsAgent_;
++}
++
++void Runtime::setAtomicsWake(std::function<void()> wake) {
++  const std::shared_ptr<AtomicsAgent> &agent = getAtomicsAgent();
++  std::lock_guard<std::mutex> lock(waiterList().mutex);
++  agent->wake = std::move(wake);
++  if (agent->wake && !agent->ready.empty())
++    agent->wake();
++}
++
++bool Runtime::hasAtomicsWake() {
++  if (!atomicsAgent_)
++    return false;
++  std::lock_guard<std::mutex> lock(waiterList().mutex);
++  return static_cast<bool>(atomicsAgent_->wake);
++}
++
++bool Runtime::resolveAtomicsWaiters() {
++  if (!atomicsAgent_)
++    return false;
++  std::vector<std::pair<uint32_t, bool>> ready;
++  {
++    std::lock_guard<std::mutex> lock(waiterList().mutex);
++    ready.swap(atomicsAgent_->ready);
++    atomicsAgent_->pending -= ready.size();
++  }
++  if (ready.empty())
++    return false;
++  GCScope gcScope(*this);
++  auto resolvers = Handle<JSObject>::vmcast(&atomicsWaitAsyncResolvers_);
++  struct : public Locals {
++    PinnedValue<> key;
++    PinnedValue<> resolve;
++    PinnedValue<> result;
++  } lv;
++  LocalsRAII lraii(*this, &lv);
++  for (const auto &[id, ok] : ready) {
++    GCScopeMarkerRAII marker{*this};
++    lv.key = HermesValue::encodeTrustedNumberValue(id);
++    auto resolveRes = JSObject::getComputed_RJS(resolvers, *this, lv.key);
++    if (resolveRes == ExecutionStatus::EXCEPTION) {
++      clearThrownValue();
++      continue;
++    }
++    lv.resolve = resolveRes->get();
++    (void)JSObject::deleteComputed(resolvers, *this, lv.key);
++    if (!vmisa<Callable>(*lv.resolve))
++      continue;
++    lv.result = HermesValue::encodeStringValue(getPredefinedString(
++        ok ? Predefined::ok : Predefined::timedOut));
++    if (Callable::executeCall1(
++            Handle<Callable>::vmcast(&lv.resolve),
++            *this,
++            getUndefinedValue(),
++            *lv.result) == ExecutionStatus::EXCEPTION)
++      clearThrownValue();
++  }
++  return true;
++}
++
++bool Runtime::waitForAtomicsWaiters() {
++  if (!atomicsAgent_)
++    return false;
++  std::unique_lock<std::mutex> lock(waiterList().mutex);
++  if (atomicsAgent_->pending == 0)
++    return false;
++  atomicsAgent_->readyChanged.wait(
++      lock, [&] { return !atomicsAgent_->ready.empty(); });
++  return true;
++}
++
++void Runtime::releaseAtomicsAgent() {
++  if (!atomicsAgent_)
++    return;
++  WaiterList &list = waiterList();
++  std::lock_guard<std::mutex> lock(list.mutex);
++  for (auto it = list.waiters.begin(); it != list.waiters.end();) {
++    Waiter *waiter = *it;
++    if (waiter->agent == atomicsAgent_) {
++      it = list.waiters.erase(it);
++      delete waiter;
++    } else {
++      ++it;
++    }
++  }
++  atomicsAgent_->wake = nullptr;
++  atomicsAgent_->ready.clear();
++  atomicsAgent_->pending = 0;
++}
++
++} // namespace vm
++} // namespace hermes
+diff --git a/lib/VM/JSLib/GlobalObject.cpp b/lib/VM/JSLib/GlobalObject.cpp
+index bb4e41de..87435dfb 100644
+--- a/lib/VM/JSLib/GlobalObject.cpp
++++ b/lib/VM/JSLib/GlobalObject.cpp
+@@ -476,6 +476,8 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
+   // populated later.
+   runtime.arrayBufferPrototype =
+       JSObject::create(runtime, runtime.objectPrototype);
++  runtime.sharedArrayBufferPrototype =
++      JSObject::create(runtime, runtime.objectPrototype);
+ 
+   // "Forward declaration" of DataView.prototype. Its properties will be
+   // populated later.
+@@ -611,6 +613,10 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
+   runtime.arrayBufferConstructor.castAndSetHermesValue<NativeConstructor>(
+       createArrayBufferConstructor(runtime));
+ 
++  // SharedArrayBuffer constructor.
++  runtime.sharedArrayBufferConstructor.castAndSetHermesValue<NativeConstructor>(
++      createSharedArrayBufferConstructor(runtime));
++
+   // DataView constructor.
+   runtime.dataViewConstructor.castAndSetHermesValue<NativeConstructor>(
+       createDataViewConstructor(runtime));
+@@ -700,6 +706,16 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
+           normalDPF,
+           lv.tempHandle));
+ 
++  // Define the global Atomics object
++  lv.tempHandle.castAndSetHermesValue<JSObject>(createAtomicsObject(runtime));
++  runtime.ignoreAllocationFailure(
++      JSObject::defineOwnProperty(
++          runtime.getGlobal(),
++          runtime,
++          Predefined::getSymbolID(Predefined::Atomics),
++          normalDPF,
++          lv.tempHandle));
++
+   // Define the global JSON object
+   createJSONObject(runtime, lv.tempHandle);
+   runtime.ignoreAllocationFailure(
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 3e56d61a..128fec9a 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -40,7 +40,7 @@ CallResult<HermesValue> hermesInternalDetachArrayBuffer(
+     Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto buffer = args.dyncastArg<JSArrayBuffer>(0);
+-  if (!buffer) {
++  if (!buffer || buffer->shared()) {
+     return runtime.raiseTypeError(
+         "Cannot use detachArrayBuffer on something which "
+         "is not an ArrayBuffer foo");
+diff --git a/lib/VM/JSLib/JSLibInternal.h b/lib/VM/JSLib/JSLibInternal.h
+index 3efd2f47..6c8b2d21 100644
+--- a/lib/VM/JSLib/JSLibInternal.h
++++ b/lib/VM/JSLib/JSLibInternal.h
+@@ -324,6 +324,11 @@ HermesValue createArrayConstructor(Runtime &runtime);
+ 
+ HermesValue createArrayBufferConstructor(Runtime &runtime);
+ 
++HermesValue createSharedArrayBufferConstructor(Runtime &runtime);
++
++/// Create the global Atomics object.
++HermesValue createAtomicsObject(Runtime &runtime);
++
+ HermesValue createDataViewConstructor(Runtime &runtime);
+ 
+ HermesValue createTypedArrayBaseConstructor(Runtime &runtime);
+diff --git a/lib/VM/JSLib/SharedArrayBuffer.cpp b/lib/VM/JSLib/SharedArrayBuffer.cpp
+new file mode 100644
+index 00000000..1ca33408
+--- /dev/null
++++ b/lib/VM/JSLib/SharedArrayBuffer.cpp
+@@ -0,0 +1,258 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++//===----------------------------------------------------------------------===//
++/// \file
++/// ES2025 25.2 SharedArrayBuffer
++//===----------------------------------------------------------------------===//
++#include "JSLibInternal.h"
++
++#include "hermes/VM/JSArrayBuffer.h"
++#include "hermes/VM/Operations.h"
++
++#include <cstring>
++
++namespace hermes {
++namespace vm {
++
++HermesValue createSharedArrayBufferConstructor(Runtime &runtime) {
++  auto prototype =
++      Handle<JSObject>::vmcast(&runtime.sharedArrayBufferPrototype);
++
++  struct : public Locals {
++    PinnedValue<NativeConstructor> cons;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++
++  defineSystemConstructor(
++      runtime,
++      Predefined::getSymbolID(Predefined::SharedArrayBuffer),
++      sharedArrayBufferConstructor,
++      prototype,
++      1,
++      lv.cons);
++
++  defineAccessor(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::byteLength),
++      nullptr,
++      sharedArrayBufferPrototypeByteLength,
++      nullptr,
++      false,
++      true);
++  defineAccessor(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::growable),
++      nullptr,
++      sharedArrayBufferPrototypeGrowable,
++      nullptr,
++      false,
++      true);
++  defineAccessor(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::maxByteLength),
++      nullptr,
++      sharedArrayBufferPrototypeMaxByteLength,
++      nullptr,
++      false,
++      true);
++  defineMethod(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::grow),
++      nullptr,
++      sharedArrayBufferPrototypeGrow,
++      1);
++  defineMethod(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::slice),
++      nullptr,
++      sharedArrayBufferPrototypeSlice,
++      2);
++
++  auto dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
++  dpf.writable = 0;
++  dpf.enumerable = 0;
++  defineProperty(
++      runtime,
++      prototype,
++      Predefined::getSymbolID(Predefined::SymbolToStringTag),
++      runtime.getPredefinedStringHandle(Predefined::SharedArrayBuffer),
++      dpf);
++
++  return lv.cons.getHermesValue();
++}
++
++CallResult<HermesValue> sharedArrayBufferConstructor(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  // 1. If NewTarget is undefined, throw a TypeError exception.
++  if (!args.isConstructorCall()) {
++    return runtime.raiseTypeError("Constructor SharedArrayBuffer requires 'new'");
++  }
++  struct : public Locals {
++    PinnedValue<JSObject> selfParent;
++    PinnedValue<JSArrayBuffer> self;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  if (LLVM_LIKELY(
++          args.getNewTarget().getRaw() ==
++          runtime.sharedArrayBufferConstructor.getHermesValue().getRaw())) {
++    lv.selfParent = runtime.sharedArrayBufferPrototype;
++  } else {
++    CallResult<PseudoHandle<JSObject>> parentRes =
++        NativeConstructor::parentForNewThis_RJS(
++            runtime,
++            Handle<Callable>::vmcast(&args.getNewTarget()),
++            runtime.sharedArrayBufferPrototype);
++    if (LLVM_UNLIKELY(parentRes == ExecutionStatus::EXCEPTION)) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    lv.selfParent = std::move(*parentRes);
++  }
++  lv.self = JSArrayBuffer::create(runtime, lv.selfParent);
++
++  // 2. Let byteLength be ? ToIndex(length).
++  auto res = toIntegerOrInfinity(runtime, args.getArgHandle(0));
++  if (res == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double length = res->getNumber();
++  if (length < 0 ||
++      length > std::numeric_limits<JSArrayBuffer::size_type>::max()) {
++    return runtime.raiseRangeError("Invalid array buffer length");
++  }
++  uint64_t byteLength = length;
++  // 5. Return ? AllocateSharedArrayBuffer(NewTarget, byteLength).
++  if (JSArrayBuffer::createSharedDataBlock(runtime, lv.self, byteLength) ==
++      ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return lv.self.getHermesValue();
++}
++
++/// The suffix V8 gives an incompatible receiver error for a buffer \p value.
++static const char *bufferReceiver(HermesValue value) {
++  auto *buffer = dyn_vmcast<JSArrayBuffer>(value);
++  if (!buffer)
++    return "";
++  return buffer->shared() ? " #<SharedArrayBuffer>" : " #<ArrayBuffer>";
++}
++
++CallResult<HermesValue> sharedArrayBufferPrototypeByteLength(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto self = args.dyncastThis<JSArrayBuffer>();
++  if (!self || !self->shared()) {
++    return runtime.raiseTypeError(
++        TwineChar16(
++            "Method get SharedArrayBuffer.prototype.byteLength called on incompatible receiver") +
++        bufferReceiver(args.getThisArg()));
++  }
++  return HermesValue::encodeTrustedNumberValue(self->size());
++}
++
++CallResult<HermesValue> sharedArrayBufferPrototypeGrowable(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto self = args.dyncastThis<JSArrayBuffer>();
++  if (!self || !self->shared()) {
++    return runtime.raiseTypeError(
++        TwineChar16(
++            "Method get SharedArrayBuffer.prototype.growable called on incompatible receiver") +
++        bufferReceiver(args.getThisArg()));
++  }
++  return HermesValue::encodeBoolValue(false);
++}
++
++CallResult<HermesValue> sharedArrayBufferPrototypeMaxByteLength(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto self = args.dyncastThis<JSArrayBuffer>();
++  if (!self || !self->shared()) {
++    return runtime.raiseTypeError(
++        TwineChar16(
++            "Method get SharedArrayBuffer.prototype.maxByteLength called on incompatible receiver") +
++        bufferReceiver(args.getThisArg()));
++  }
++  return HermesValue::encodeTrustedNumberValue(self->size());
++}
++
++CallResult<HermesValue> sharedArrayBufferPrototypeGrow(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  return runtime.raiseTypeError(
++      TwineChar16(
++          "Method SharedArrayBuffer.prototype.grow called on incompatible receiver") +
++      bufferReceiver(args.getThisArg()));
++}
++
++CallResult<HermesValue> sharedArrayBufferPrototypeSlice(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  // 1-3. Perform ? RequireInternalSlot(O, [[ArrayBufferData]]), and throw if
++  // IsSharedArrayBuffer(O) is false.
++  auto self = args.dyncastThis<JSArrayBuffer>();
++  if (!self || !self->shared()) {
++    return runtime.raiseTypeError(
++        TwineChar16(
++            "Method SharedArrayBuffer.prototype.slice called on incompatible receiver") +
++        bufferReceiver(args.getThisArg()));
++  }
++  // 4. Let len be ArrayBufferByteLength(O, seq-cst).
++  double len = self->size();
++  // 5-8. Let first be the clamped relative start.
++  auto intRes = toIntegerOrInfinity(runtime, args.getArgHandle(0));
++  if (intRes == ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  double relativeStart = intRes->getNumber();
++  double first = relativeStart < 0 ? std::max(len + relativeStart, 0.0)
++                                   : std::min(relativeStart, len);
++  // 9-12. Let final be the clamped relative end.
++  double relativeEnd = len;
++  if (!args.getArg(1).isUndefined()) {
++    intRes = toIntegerOrInfinity(runtime, args.getArgHandle(1));
++    if (intRes == ExecutionStatus::EXCEPTION) {
++      return ExecutionStatus::EXCEPTION;
++    }
++    relativeEnd = intRes->getNumber();
++  }
++  double end = relativeEnd < 0 ? std::max(len + relativeEnd, 0.0)
++                                 : std::min(relativeEnd, len);
++  // 13. Let newLen be max(final - first, 0).
++  JSArrayBuffer::size_type newLen = std::max(end - first, 0.0);
++  JSArrayBuffer::size_type start = first;
++
++  // 14-15. Construct the new SharedArrayBuffer. Hermes does not implement
++  // @@species, so this always uses %SharedArrayBuffer%.
++  struct : public Locals {
++    PinnedValue<JSArrayBuffer> result;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.result = JSArrayBuffer::create(
++      runtime, Handle<JSObject>::vmcast(&runtime.sharedArrayBufferPrototype));
++  if (JSArrayBuffer::createSharedDataBlock(runtime, lv.result, newLen) ==
++      ExecutionStatus::EXCEPTION) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  // 21-24. Copy the bytes.
++  if (newLen != 0) {
++    std::memcpy(
++        lv.result->getDataBlock(), self->getDataBlock() + start, newLen);
++  }
++  return lv.result.getHermesValue();
++}
++
++} // namespace vm
++} // namespace hermes
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 5169c75d..3ec135fb 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -515,6 +515,7 @@ Runtime::Runtime(
+ }
+ 
+ Runtime::~Runtime() {
++  releaseAtomicsAgent();
+ #if HERMESVM_SAMPLING_PROFILER_AVAILABLE
+   samplingProfiler.reset();
+ #endif // HERMESVM_SAMPLING_PROFILER_AVAILABLE
+@@ -2279,6 +2280,15 @@ void Runtime::initJSBuiltins(Handle<JSObject> jsBuiltinsObj) {
+     registerBuiltin((BuiltinMethod::Enum)builtinIndex, jsFunc);
+   }
+   populateAsyncGeneratorPrototypeMethods(*this);
++
++  // Keep %Promise% of this realm for Atomics.waitAsync.
++  auto promiseRes = JSObject::getNamed_RJS(
++      getGlobal(), *this, Predefined::getSymbolID(Predefined::Promise));
++  if (promiseRes == ExecutionStatus::RETURNED &&
++      vmisa<Callable>(promiseRes->getHermesValue())) {
++    promiseConstructor.castAndSetHermesValue<JSObject>(
++        promiseRes->getHermesValue());
++  }
+ }
+ 
+ ExecutionStatus Runtime::assertBuiltinsUnmodified() {
+@@ -2427,8 +2437,13 @@ ExecutionStatus Runtime::drainJobs() {
+   MutableHandle<> realmGlobal{*this};
+   MutableHandle<> context{*this};
+   MutableHandle<> thrown{*this};
+-  // Note that new jobs can be enqueued during the draining.
+-  while (!jobQueue_.empty()) {
++  // Note that new jobs can be enqueued during the draining. Without a host
++  // wake function, Atomics.waitAsync waiters resolve once the queue is empty.
++  while (true) {
++    if (jobQueue_.empty() &&
++        !(atomicsAgent_ && !hasAtomicsWake() && resolveAtomicsWaiters() &&
++          !jobQueue_.empty()))
++      break;
+     GCScopeMarkerRAII marker{gcScope};
+ 
+     QueuedJob &front = jobQueue_.front();
+diff --git a/lib/VM/SerializedValue.cpp b/lib/VM/SerializedValue.cpp
+index 2d545a0e..0d8c3483 100644
+--- a/lib/VM/SerializedValue.cpp
++++ b/lib/VM/SerializedValue.cpp
+@@ -1554,6 +1554,9 @@ ExecutionStatus serializeImpl(
+   } else if (auto *arrayBuffer = dyn_vmcast<JSArrayBuffer>(*value)) {
+     // 13. Otherwise, if value has an [[ArrayBufferData]] internal slot, then:
+     //    1. SharedArrayBuffer case is unsupported
++    if (arrayBuffer->shared()) {
++      return runtime.raiseError("SharedArrayBuffers are not serializable");
++    }
+     //    2. Otherwise:
+     // Note for 13.2, we do not support Resizeable ArrayBuffers so we can
+     // serialize it as ArrayBuffer directly
+@@ -2007,7 +2010,7 @@ CallResult<PseudoHandle<ArrayStorage>> prepareTransferListForSerialization(
+     // 1.If transferable has neither an [[ArrayBufferData]] internal slot nor a
+     //   [[Detached]] internal slot, then throw a "DataCloneError" DOMException.
+     // 2. SharedArrayBuffer case: Unsupported
+-    if (!transferableArrayBuffer) {
++    if (!transferableArrayBuffer || transferableArrayBuffer->shared()) {
+       // Release the NoAllocScope to create the exception.
+       noAlloc.release();
+       return runtime.raiseError(
+diff --git a/test/hermes/atomics.js b/test/hermes/atomics.js
+new file mode 100644
+index 00000000..73598390
+--- /dev/null
++++ b/test/hermes/atomics.js
+@@ -0,0 +1,127 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// SharedArrayBuffer and Atomics in one agent. The expected output is V8's,
++// from a dedicated worker, where Atomics.wait may block.
++
++function attempt(run) {
++  try {
++    return String(run());
++  } catch (error) {
++    return error.name + ': ' + error.message;
++  }
++}
++
++print(typeof SharedArrayBuffer, typeof Atomics, Object.prototype.toString.call(Atomics));
++print(Object.getOwnPropertyNames(Atomics).sort().join(','));
++print(Object.getOwnPropertyNames(SharedArrayBuffer.prototype).sort().join(','));
++print(
++  Atomics.add.length, Atomics.compareExchange.length, Atomics.isLockFree.length,
++  Atomics.load.length, Atomics.notify.length, Atomics.pause.length,
++  Atomics.store.length, Atomics.wait.length, Atomics.waitAsync.length);
++
++var sab = new SharedArrayBuffer(16);
++print(Object.prototype.toString.call(sab), sab.byteLength, sab.growable, sab.maxByteLength);
++print(sab instanceof ArrayBuffer, ArrayBuffer.isView(new Int32Array(sab)), new Int32Array(sab).buffer === sab);
++print(attempt(() => SharedArrayBuffer(1)), attempt(() => new SharedArrayBuffer(-1)));
++print(attempt(() => ArrayBuffer.prototype.slice.call(sab)));
++print(attempt(() => Reflect.get(ArrayBuffer.prototype, 'byteLength', sab)));
++print(attempt(() => Reflect.get(SharedArrayBuffer.prototype, 'byteLength', new ArrayBuffer(1))));
++print(attempt(() => sab.grow(32)));
++var copy = sab.slice(4, 12);
++print(Object.prototype.toString.call(copy), copy.byteLength, copy === sab);
++
++var view = new Int32Array(sab);
++print(Atomics.store(view, 0, 5), Atomics.add(view, 0, 2), Atomics.sub(view, 0, 1), Atomics.load(view, 0));
++print(Atomics.and(view, 0, 3), Atomics.or(view, 0, 8), Atomics.xor(view, 0, 1), Atomics.exchange(view, 0, 42), view[0]);
++print(Atomics.compareExchange(view, 0, 42, 7), Atomics.compareExchange(view, 0, 1, 9), view[0]);
++print(Atomics.store(new Uint32Array(1), 0, -1), Atomics.store(new Int8Array(1), 0, 3.7), Atomics.store(view, 0, -0), Atomics.store(view, 0, Infinity));
++print(Atomics.add(new Uint8Array([255]), 0, 1), Atomics.sub(new Int16Array([-32768]), 0, 1), Atomics.load(new Int16Array([-32768]), 0));
++print(Atomics.xor(new Uint8Array([255]), 0, 15), Atomics.and(new Int16Array([-1]), 0, 0x7fff));
++var big = new BigInt64Array(sab);
++print(Atomics.add(big, 1, 5n), Atomics.or(big, 1, 2n), Atomics.load(big, 1), Atomics.store(new BigUint64Array(1), 0, -1n));
++print(Atomics.load(new BigUint64Array([2n ** 64n - 1n]), 0), Atomics.sub(new BigInt64Array(1), 0, 1n));
++print(attempt(() => Atomics.add(big, 0, 1)).split(':')[0], attempt(() => Atomics.add(view, 0, 1n)).split(':')[0]);
++print(Atomics.isLockFree(1), Atomics.isLockFree(2), Atomics.isLockFree(3), Atomics.isLockFree(4), Atomics.isLockFree(8), Atomics.isLockFree(16));
++
++print(attempt(() => Atomics.add(new Float64Array(1), 0, 1)));
++print(attempt(() => Atomics.add(new Uint8ClampedArray(1), 0, 1)));
++print(attempt(() => Atomics.add([1], 0, 1)));
++print(attempt(() => Atomics.add(view, 4, 1)));
++print(attempt(() => Atomics.add(view, -1, 1)));
++print(attempt(() => Atomics.load(view, 2 ** 53)));
++print(Atomics.add(view, '1', 0), Atomics.load(view, 'x'));
++print(attempt(() => Atomics.wait(new Int16Array(sab), 0, 0, 0)));
++print(attempt(() => Atomics.wait(new Int32Array(4), 0, 0, 0)));
++print(attempt(() => Atomics.notify(new Float64Array(2), 0)));
++print(Atomics.notify(new Int32Array(4), 0), Atomics.notify(view, 0), Atomics.notify(view, 0, -5));
++print(attempt(() => Atomics.pause(1.5)), attempt(() => Atomics.pause('1')), Atomics.pause(-3), Atomics.pause());
++
++view[3] = 0;
++print(Atomics.wait(view, 3, 1, 0), Atomics.wait(view, 3, 0, 0), Atomics.wait(view, 3, 0, NaN === NaN ? 0 : 0));
++var sync = Atomics.waitAsync(view, 3, 1);
++print(Object.getOwnPropertyNames(sync).join(','), sync.async, sync.value);
++sync = Atomics.waitAsync(view, 3, 0, 0);
++print(sync.async, sync.value);
++var timed = Atomics.waitAsync(view, 3, 0, 5);
++var notified = Atomics.waitAsync(view, 1, 0);
++var also = Atomics.waitAsync(view, 1, 0);
++var shared = Atomics.waitAsync(view, 2, 7);
++print(timed.async, Object.prototype.toString.call(timed.value), notified.async, also.async, shared.async);
++print(Atomics.notify(view, 1, 1), Atomics.notify(view, 1, 1), Atomics.notify(view, 1), Atomics.notify(big, 1));
++var log = [];
++notified.value.then((value) => log.push('notified ' + value));
++also.value.then((value) => log.push('also ' + value));
++shared.value.then((value) => log.push('shared ' + value));
++timed.value.then((value) => {
++  log.push('timed ' + value);
++  print(log.join(', '));
++});
++
++// CHECK: function object [object Atomics]
++// CHECK-NEXT: add,and,compareExchange,exchange,isLockFree,load,notify,or,pause,store,sub,wait,waitAsync,xor
++// CHECK-NEXT: byteLength,constructor,grow,growable,maxByteLength,slice
++// CHECK-NEXT: 3 4 1 2 3 0 3 4 4
++// CHECK-NEXT: [object SharedArrayBuffer] 16 false 16
++// CHECK-NEXT: false true true
++// CHECK-NEXT: TypeError: Constructor SharedArrayBuffer requires 'new' RangeError: Invalid array buffer length
++// CHECK-NEXT: TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver #<SharedArrayBuffer>
++// CHECK-NEXT: TypeError: Method get ArrayBuffer.prototype.byteLength called on incompatible receiver #<SharedArrayBuffer>
++// CHECK-NEXT: TypeError: Method get SharedArrayBuffer.prototype.byteLength called on incompatible receiver #<ArrayBuffer>
++// CHECK-NEXT: TypeError: Method SharedArrayBuffer.prototype.grow called on incompatible receiver #<SharedArrayBuffer>
++// CHECK-NEXT: [object SharedArrayBuffer] 8 false
++// CHECK-NEXT: 5 5 7 6
++// CHECK-NEXT: 6 2 10 11 42
++// CHECK-NEXT: 42 7 7
++// CHECK-NEXT: -1 3 0 Infinity
++// CHECK-NEXT: 255 -32768 -32768
++// CHECK-NEXT: 255 -1
++// CHECK-NEXT: 0 5 7 -1
++// CHECK-NEXT: 18446744073709551615 0
++// CHECK-NEXT: TypeError TypeError
++// CHECK-NEXT: true true false true true false
++// CHECK-NEXT: TypeError: [object Float64Array] is not an integer typed array.
++// CHECK-NEXT: TypeError: [object Uint8ClampedArray] is not an integer typed array.
++// CHECK-NEXT: TypeError: [object Array] is not an integer typed array.
++// CHECK-NEXT: RangeError: Invalid atomic access index: 4
++// CHECK-NEXT: RangeError: Invalid atomic access index: -1
++// CHECK-NEXT: RangeError: Invalid atomic access index: 9007199254740992
++// CHECK-NEXT: 0 0
++// CHECK-NEXT: TypeError: [object Int16Array] is not an int32 or BigInt64 typed array.
++// CHECK-NEXT: TypeError: [object Int32Array] is not a shared typed array.
++// CHECK-NEXT: TypeError: [object Float64Array] is not an int32 or BigInt64 typed array.
++// CHECK-NEXT: 0 0 0
++// CHECK-NEXT: TypeError: Atomics.pause argument must be undefined or an integer TypeError: Atomics.pause argument must be undefined or an integer undefined undefined
++// CHECK-NEXT: not-equal timed-out timed-out
++// CHECK-NEXT: async,value false not-equal
++// CHECK-NEXT: false timed-out
++// CHECK-NEXT: true [object Promise] true true true
++// CHECK-NEXT: 1 1 0 1
++// CHECK-NEXT: notified ok, also ok, shared ok, timed timed-out
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index 0c4f096a..3fccfa84 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -1304,6 +1304,73 @@ TEST_F(HermesRuntimeTestWithPromiseJobs, PromiseJobCallbacks) {
+   EXPECT_TRUE(log.empty());
+ }
+ 
++TEST_F(HermesRuntimeTestWithPromiseJobs, SharedMemory) {
++  auto other = makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
++                                     .withMicrotaskQueue(true)
++                                     .build());
++  auto *memory = castInterface<IHermesSharedMemory>(rt.get());
++  auto *otherMemory = castInterface<IHermesSharedMemory>(other.get());
++  ASSERT_NE(memory, nullptr);
++  ASSERT_NE(otherMemory, nullptr);
++
++  Object buffer =
++      eval("var view = new Int32Array(new SharedArrayBuffer(8)); view.buffer")
++          .getObject(*rt);
++  auto block = memory->getSharedArrayBufferBlock(buffer);
++  ASSERT_NE(block, nullptr);
++  EXPECT_EQ(
++      memory->getSharedArrayBufferBlock(
++          eval("new ArrayBuffer(8)").getObject(*rt)),
++      nullptr);
++  other->global().setProperty(
++      *other, "buffer", otherMemory->createSharedArrayBuffer(block));
++  other->evaluateJavaScript(
++      std::make_unique<StringBuffer>(
++          "var view = new Int32Array(buffer); view[1] = 7;"),
++      "");
++  EXPECT_EQ(eval("view[1]").getNumber(), 7);
++  EXPECT_EQ(
++      other
++          ->evaluateJavaScript(
++              std::make_unique<StringBuffer>(
++                  "Object.prototype.toString.call(buffer)"),
++              "")
++          .getString(*other)
++          .utf8(*other),
++      "[object SharedArrayBuffer]");
++
++  memory->setAgentCanBlock(false);
++  EXPECT_EQ(
++      eval("try { Atomics.wait(view, 0, 0, 0) } catch (e) { e.message }")
++          .getString(*rt)
++          .utf8(*rt),
++      "Atomics.wait cannot be called in this context");
++  memory->setAgentCanBlock(true);
++  EXPECT_EQ(eval("Atomics.wait(view, 0, 0, 0)").getString(*rt).utf8(*rt), "timed-out");
++
++  int wakes = 0;
++  memory->setAtomicsWake([&] { ++wakes; });
++  eval(
++      "var result = 'pending';"
++      "Atomics.waitAsync(view, 0, 0).value.then(function (value) {"
++      "  result = value;"
++      "});");
++  EXPECT_EQ(
++      other
++          ->evaluateJavaScript(
++              std::make_unique<StringBuffer>("Atomics.notify(view, 0)"), "")
++          .getNumber(),
++      1);
++  EXPECT_EQ(wakes, 1);
++  rt->drainMicrotasks();
++  EXPECT_EQ(eval("result").getString(*rt).utf8(*rt), "pending");
++  EXPECT_TRUE(memory->resolveAtomicsWaiters());
++  rt->drainMicrotasks();
++  EXPECT_EQ(eval("result").getString(*rt).utf8(*rt), "ok");
++  EXPECT_FALSE(memory->resolveAtomicsWaiters());
++  memory->setAtomicsWake(nullptr);
++}
++
+ class HermesRuntimeTestWithTDZ : public HermesRuntimeCustomConfigTest {
+  public:
+   HermesRuntimeTestWithTDZ()
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 460eaf7e..61b51e05 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -644,6 +644,7 @@
+     "test262/test/built-ins/TypedArrays/typedarray-arg-other-ctor-buffer-ctor-not-object-throws.js",
+     "test262/test/built-ins/TypedArrays/typedarray-arg-same-ctor-buffer-ctor-value-not-obj-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors/buffer-arg/defined-negative-length.js",
++    "test262/test/built-ins/TypedArrayConstructors/ctors/buffer-arg/defined-negative-length-sab.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors/typedarray-arg/other-ctor-buffer-ctor-not-object-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors/typedarray-arg/same-ctor-buffer-ctor-value-not-obj-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors/typedarray-arg/same-ctor-buffer-ctor-access-throws.js",
+@@ -654,6 +655,7 @@
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/abrupt-from-ordinary-has-parent-hasproperty.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/Set/tonumber-value-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/defined-negative-length.js",
++    "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/buffer-arg/defined-negative-length-sab.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/detached-buffer-throws.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/DefineOwnProperty/BigInt/key-is-lower-than-zero.js",
+@@ -755,12 +757,11 @@
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-not-integer.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-lower-than-zero.js",
+     "test262/test/built-ins/TypedArrayConstructors/internals/HasProperty/key-is-minus-zero.js",
+-    "test262/test/built-ins/ArrayBuffer/prototype/byteLength/this-is-sharedarraybuffer.js",
+-    "test262/test/built-ins/ArrayBuffer/prototype/slice/this-is-sharedarraybuffer.js",
+     "test262/test/language/expressions/assignment/fn-name-lhs-cover.js",
+     "test262/test/harness/assert-throws-early-referenceerror.js",
+     "test262/test/harness/assert-throws-same-realm.js",
+     "test262/test/built-ins/ArrayBuffer/prototype/slice/species-constructor-is-not-object.js",
++    "test262/test/built-ins/SharedArrayBuffer/prototype/slice/species-constructor-is-not-object.js",
+     "test262/test/built-ins/TypedArray/prototype/map/BigInt/speciesctor-get-ctor-abrupt.js",
+     "test262/test/built-ins/TypedArray/prototype/map/speciesctor-get-ctor-abrupt.js",
+     "test262/test/built-ins/TypedArrayConstructors/ctors-bigint/typedarray-arg/other-ctor-buffer-ctor-access-throws.js",
+@@ -2277,8 +2278,6 @@
+     "test262/test/staging/sm/Reflect/ownKeys.js",
+     "test262/test/staging/sm/Reflect/apply.js",
+     "test262/test/staging/sm/Reflect/construct.js",
+-    "test262/test/staging/sm/Atomics/cross-compartment.js",
+-    "test262/test/staging/sm/Atomics/detached-buffers.js",
+     "test262/test/staging/sm/async-functions/create-function-parse-before-getprototype.js",
+     "test262/test/staging/sm/async-functions/async-property-name-error.js",
+     "test262/test/staging/sm/async-functions/toString.js",
+@@ -3574,8 +3573,6 @@
+     "test262/test/annexB/built-ins/RegExp/legacy-accessors/index/this-not-regexp-constructor.js",
+     "test262/test/annexB/language/comments/single-line-html-close-unicode-separators.js",
+     "esprima/test_fixtures/es2017/async/regular-identifier/label-async.js",
+-    "test262/test/built-ins/Atomics/",
+-    "test262/test/built-ins/SharedArrayBuffer/",
+     "test262/test/intl402/DisplayNames/",
+     "test262/test/intl402/Intl/supportedValuesOf/",
+     "test262/test/intl402/Intl/getCanonicalLocales/grandfathered.js",
+@@ -4180,8 +4177,6 @@
+     "iterator-sequencing"
+   ],
+   "permanent_unsupported_features": [
+-    "Atomics",
+-    "SharedArrayBuffer",
+     "error-stack-accessor"
+   ],
+   "intl_tests": [
+diff --git a/utils/testsuite/test_run_defs.py b/utils/testsuite/test_run_defs.py
+index b72ab7e3..41de003a 100644
+--- a/utils/testsuite/test_run_defs.py
++++ b/utils/testsuite/test_run_defs.py
+@@ -173,6 +173,12 @@ class Test262Suite(Suite):
+                 TestResultCode.TEST_SKIPPED,
+                 "SKIP: Test has `module` flag",
+             )
++        if "CanBlockIsFalse" in flags:
++            return TestCaseResult(
++                full_test_name,
++                TestResultCode.TEST_SKIPPED,
++                "SKIP: The hermes CLI's main agent can block",
++            )
+         # Check if we need to skip this test due to unsupported features.
+         for f in test_case.features:
+             # If it's not running shermes test and this feature is specifically

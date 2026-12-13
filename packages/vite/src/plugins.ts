@@ -34,6 +34,7 @@ import { capabilitiesPlugin } from "./capabilities.ts";
 import { documentSource } from "./document-markup.ts";
 import { Hub } from "./hub.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
+import { documentHeaders, isCrossOriginIsolated } from "./isolation.ts";
 import { mirrorLoopback } from "./loopback.ts";
 import { lazyParts } from "./parts.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
@@ -67,6 +68,8 @@ const DRIVER = modulePath("dev/driver");
 const DEV_CLIENT = modulePath("dev/client");
 const REMOTE = modulePath("dev/remote");
 const GLOBALS = modulePath("web/globals");
+const ISOLATION = modulePath("web/isolation");
+const UNDECLARED_ISOLATION = "const IS_DECLARED = false;";
 const DOM = modulePath("dom/index");
 const ELEMENT_BASE = modulePath("dom/html-element");
 const VITE_CLIENT = modulePath("dev/vite-client");
@@ -270,10 +273,12 @@ function nativeSource(source: Source): Plugin {
   let isBuild = false;
   let isTest = false;
   let hasDriver = false;
+  let isIsolated = false;
   return {
     name: "nativium:native-source",
     enforce: "pre",
     configResolved(config) {
+      isIsolated = isCrossOriginIsolated(documentHeaders(config));
       entryFile = normalizePath(path.join(config.root, source.entry));
       page = path.join(config.root, "index.html");
       isBuild = config.command === "build";
@@ -291,6 +296,11 @@ function nativeSource(source: Source): Plugin {
       const file = id.split("?", 1)[0] ?? id;
       const shimmed = shimRuntime(file, code);
       if (shimmed !== code) return { code: shimmed, map: null };
+      if (isIsolated && file === ISOLATION)
+        return {
+          code: code.replace(UNDECLARED_ISOLATION, "const IS_DECLARED = true;"),
+          map: null,
+        };
       if (isTest) return null;
       if (file === entryFile || id === `\0${source.entry}`) {
         const modules = [
