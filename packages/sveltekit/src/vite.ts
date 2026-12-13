@@ -12,7 +12,7 @@ import { templateOf } from "./template.ts";
 
 export type KitOptions = Record<string, unknown> & {
   appDir?: string;
-  files?: { src?: string; appTemplate?: string };
+  files?: { src?: string; appTemplate?: string; routes?: string };
   paths?: { base?: string; assets?: string };
   version?: { name?: string; pollInterval?: number };
   outDir?: string;
@@ -130,7 +130,7 @@ function flatten(options: Array<PluginOption>): Array<Plugin> {
   return plugins;
 }
 
-function settings(define: Record<string, string>): Plugin {
+function settings(define: Record<string, string>, routes: string): Plugin {
   return {
     name: "nativium:kit",
     enforce: "pre",
@@ -142,7 +142,13 @@ function settings(define: Record<string, string>): Plugin {
             environments: {
               native: {
                 consumer: "client",
-                optimizeDeps: { exclude: ["@sveltejs/kit"] },
+                optimizeDeps: {
+                  entries: [
+                    `${routes}/**/+*.{svelte,js,ts}`,
+                    `!${routes}/**/+*server.*`,
+                  ],
+                  exclude: ["@sveltejs/kit"],
+                },
                 define,
                 build: { rolldownOptions: { input: ENTRY } },
               },
@@ -168,17 +174,20 @@ export async function sveltekit({
   const plugins = flatten(await kit({ ...config, version }));
   const isGuard = (plugin: Plugin): boolean => GUARDS.has(plugin.name);
   return [
-    settings({
-      __SVELTEKIT_PAYLOAD__: "globalThis.__nativium_kit",
-      __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "true",
-      __SVELTEKIT_APP_VERSION_FILE__: JSON.stringify(
-        `${config.appDir ?? "_app"}/version.json`,
-      ),
-      __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: String(version.pollInterval),
-      __SVELTEKIT_HAS_SERVER_LOAD__: "true",
-      __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
-      __SVELTEKIT_HAS_REROUTE__: "true",
-    }),
+    settings(
+      {
+        __SVELTEKIT_PAYLOAD__: "globalThis.__nativium_kit",
+        __SVELTEKIT_APP_VERSION_CHECKS_ENABLED__: "true",
+        __SVELTEKIT_APP_VERSION_FILE__: JSON.stringify(
+          `${config.appDir ?? "_app"}/version.json`,
+        ),
+        __SVELTEKIT_APP_VERSION_POLL_INTERVAL__: String(version.pollInterval),
+        __SVELTEKIT_HAS_SERVER_LOAD__: "true",
+        __SVELTEKIT_HAS_UNIVERSAL_LOAD__: "true",
+        __SVELTEKIT_HAS_REROUTE__: "true",
+      },
+      normalizePath(config.files?.routes ?? "src/routes"),
+    ),
     ...scoped(
       plugins.filter((plugin) => !isGuard(plugin)),
       "web",
