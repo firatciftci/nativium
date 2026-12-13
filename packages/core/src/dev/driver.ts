@@ -4,7 +4,7 @@ import { tree as axTree, decode } from "#a11y";
 import { setTimelineClock, stepAnimations } from "#dom/animation";
 import { isContentEditable } from "#dom/document-members";
 import { loadedFrame } from "#dom/frame";
-import { hasHistoryEntry } from "#dom/window";
+import { hasHistoryEntry } from "#dom/navigation";
 import { flushFrameworks } from "#hooks";
 import { host } from "#host";
 import { nativeViews } from "#native-bridge";
