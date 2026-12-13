@@ -1,5 +1,6 @@
 import type { EventTarget } from "./events.ts";
 import type { MessagePort } from "./messaging.ts";
+import type { NotificationRecord } from "./notification-objects.ts";
 import type {
   RegistrationInfo,
   VersionInfo,
@@ -16,6 +17,11 @@ import {
 } from "./events.ts";
 import { Request, Response } from "./fetch.ts";
 import { idl, slotted } from "./idl.ts";
+import {
+  Notification,
+  notificationOf,
+  setNotificationBackend,
+} from "./notification-objects.ts";
 import { ServiceRealm } from "./service-worker-objects.ts";
 
 export type ClientInfo = {
@@ -339,6 +345,69 @@ async function respond(
 
 function ignore(): void {}
 
+type NotificationEventInit = EventInit & {
+  notification?: unknown;
+  action?: string;
+  reply?: string | null;
+};
+
+const notificationSlots = slotted<{
+  notification: Notification;
+  action: string;
+  reply: string | null;
+}>();
+
+export class NotificationEvent extends ExtendableEvent {
+  constructor(type: string, init?: NotificationEventInit) {
+    if (arguments.length < 2)
+      throw missingArguments("NotificationEvent", 2, arguments.length);
+    if (init?.notification === undefined)
+      throw new TypeError(
+        "Failed to construct 'NotificationEvent': Failed to read the 'notification' property from 'NotificationEventInit': Required member is undefined.",
+      );
+    if (!(init.notification instanceof Notification))
+      throw new TypeError(
+        "Failed to construct 'NotificationEvent': Failed to read the 'notification' property from 'NotificationEventInit': Failed to convert value to 'Notification'.",
+      );
+    super(type, init);
+    notificationSlots.slots.set(this, {
+      notification: init.notification,
+      action: init.action ?? "",
+      reply: init.reply ?? null,
+    });
+  }
+
+  get notification(): Notification {
+    return notificationSlots.slot(this).notification;
+  }
+
+  get action(): string {
+    return notificationSlots.slot(this).action;
+  }
+
+  get reply(): string | null {
+    return notificationSlots.slot(this).reply;
+  }
+}
+idl(NotificationEvent);
+
+function notificationEvents(): Record<
+  string,
+  (init: Record<string, unknown>) => NotificationEvent
+> {
+  const make =
+    (type: string) =>
+    (init: Record<string, unknown>): NotificationEvent =>
+      new NotificationEvent(type, {
+        notification: notificationOf(init.record as NotificationRecord),
+        action: String(init.action ?? ""),
+      });
+  return {
+    notificationclick: make("notificationclick"),
+    notificationclose: make("notificationclose"),
+  };
+}
+
 const clientSlots = slotted<ClientInfo>();
 
 export class Client {
@@ -458,6 +527,7 @@ export type ServiceSetup = {
   scope: EventTarget;
   info: RegistrationInfo;
   worker: VersionInfo;
+  permission: NotificationPermission;
   send: Send;
   reportError: (error: unknown) => void;
   events: Record<string, (init: Record<string, unknown>) => Event>;
@@ -500,11 +570,22 @@ export function serviceScope({
   scope,
   info,
   worker,
+  permission,
   send,
   reportError,
   events,
 }: ServiceSetup): ServiceScope {
   channel.send = send;
+  const notifications = { permission };
+  setNotificationBackend({
+    permission: () =>
+      notifications.permission === "default"
+        ? "denied"
+        : notifications.permission,
+    close: (id) => {
+      void call("closeNotification", id);
+    },
+  });
   const realm = new ServiceRealm({
     postMessage: (worker, message, transfer, prefix) => {
       send(["postWorker", worker, message], prefix, transfer);
@@ -519,6 +600,13 @@ export function serviceScope({
         enabled: boolean;
         headerValue: string;
       }>,
+    showNotification: async (target, record) => {
+      await call("showNotification", target, record);
+    },
+    getNotifications: async (target, tag) =>
+      call("getNotifications", target, tag) as Promise<
+        Array<NotificationRecord>
+      >,
   });
   const registration = realm.registration(info);
   const serviceWorker = realm.worker(worker);
@@ -538,6 +626,10 @@ export function serviceScope({
         pending.delete(Number(callId));
         if (isOk === true) waiting?.resolve(value);
         else waiting?.reject(failure(value as CallFailure));
+        break;
+      }
+      case "permission": {
+        notifications.permission = rest[0] as NotificationPermission;
         break;
       }
       case "registration": {
@@ -613,6 +705,7 @@ export function serviceEvents(): Record<
   return {
     install: () => new InstallEvent("install"),
     activate: () => new ExtendableEvent("activate"),
+    ...notificationEvents(),
   };
 }
 
@@ -623,5 +716,6 @@ export const serviceScopeInterfaces = {
   ExtendableMessageEvent,
   FetchEvent,
   InstallEvent,
+  NotificationEvent,
   WindowClient,
 };

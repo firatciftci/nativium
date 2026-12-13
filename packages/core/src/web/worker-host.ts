@@ -17,7 +17,13 @@ export type WorkerSettings = {
   crossOriginIsolated: boolean;
   policies?: Array<DeclaredPolicy>;
   responsePolicies?: Array<DeclaredPolicy>;
-  service?: { scope: string; id: number; client: unknown; worker: unknown };
+  service?: {
+    scope: string;
+    id: number;
+    client: unknown;
+    worker: unknown;
+    permission: NotificationPermission;
+  };
 };
 
 export const native = (globalThis as typeof globalThis & { __nativium: Host })

@@ -2,6 +2,7 @@ import type { HostStorage } from "#host";
 import { nativeHost } from "#connection";
 import type { Request } from "./fetch.ts";
 import type { MessagePort } from "./messaging.ts";
+import type { NotificationRecord } from "./notification-objects.ts";
 import type {
   RegistrationInfo,
   ServiceWorker,
@@ -30,6 +31,17 @@ import {
   serviceChannel,
   Worker,
 } from "./messaging.ts";
+import { Notification } from "./notification-objects.ts";
+import {
+  closeNotification,
+  forgetNotifications,
+  listenToNotifications,
+  listNotifications,
+  notificationPermission,
+  requestNotificationPermission,
+  showNotification,
+  watchNotificationPermission,
+} from "./notifications.ts";
 import { serviceObjects, ServiceRealm } from "./service-worker-objects.ts";
 
 type ScriptType = "classic" | "module";
@@ -285,6 +297,7 @@ async function isStarted(version: Version): Promise<boolean> {
       id: version.id,
       client: info(version.registration),
       worker: versionInfo(version),
+      permission: notificationPermission(),
     },
   });
   version.worker = worker;
@@ -307,12 +320,16 @@ function stop(version: Version): void {
   version.fetches.clear();
 }
 
-async function isFired(version: Version, type: string): Promise<boolean> {
+async function isFired(
+  version: Version,
+  type: string,
+  init: Record<string, unknown>,
+): Promise<boolean> {
   if (!(await isStarted(version)) || version.worker == null) return false;
   const id = ++clientState.nextEvent;
   return new Promise<boolean>((resolve) => {
     version.events.set(id, resolve);
-    postService(version.worker!, ["event", id, type, {}]);
+    postService(version.worker!, ["event", id, type, init]);
   });
 }
 
@@ -328,7 +345,7 @@ function makeRedundant(version: Version): void {
 
 async function install(version: Version): Promise<void> {
   const { registration } = version;
-  if (!(await isFired(version, "install"))) {
+  if (!(await isFired(version, "install", {}))) {
     makeRedundant(version);
     if (newest(registration) == null) forget(registration);
     return;
@@ -355,7 +372,7 @@ async function tryActivate(registration: Registration): Promise<void> {
   }
   setState(version, "activating");
   persist();
-  await isFired(version, "activate");
+  await isFired(version, "activate", {});
   if (version.state === "activating") setState(version, "activated");
 }
 
@@ -365,6 +382,7 @@ function isControlling(version: Version): boolean {
 
 function forget(registration: Registration): void {
   registry.delete(registration.scope);
+  forgetNotifications(registration.scope);
   realm().forget(registration.scope);
   persist();
 }
@@ -438,6 +456,13 @@ const CALLS: Record<
     clientsOf(version, true, "all").find((client) => client.id === id) ?? null,
   matchAll: (version, isUncontrolledIncluded, type) =>
     clientsOf(version, isUncontrolledIncluded === true, String(type)),
+  showNotification: async (_version, scope, record) =>
+    showNotification(String(scope), record as NotificationRecord),
+  getNotifications: async (_version, scope, tag) =>
+    listNotifications(String(scope), String(tag)),
+  closeNotification: (_version, id) => {
+    closeNotification(String(id));
+  },
   claim: (version) => {
     if (version.registration.active !== version)
       throw new DOMException(
@@ -742,6 +767,8 @@ function realm(): ServiceRealm {
         );
       return preload(registration, change);
     },
+    showNotification: async (scope, record) => showNotification(scope, record),
+    getNotifications: async (scope, tag) => listNotifications(scope, tag),
   });
   return realms.current;
 }
@@ -1006,6 +1033,27 @@ export function installServiceWorkers(): Record<string, unknown> {
     container();
     return handleFetch(request);
   };
+  listenToNotifications((record, response) => {
+    container();
+    const version = registry.get(record.scope)?.active;
+    if (version == null) return;
+    void isFired(
+      version,
+      response.isClosed ? "notificationclose" : "notificationclick",
+      { record, action: response.action },
+    );
+  });
+  watchNotificationPermission((permission) => {
+    for (const version of versions.values())
+      if (version.worker != null)
+        postService(version.worker, ["permission", permission]);
+  });
+  Object.defineProperty(Notification, "requestPermission", {
+    value: requestNotificationPermission,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
   return {
     get serviceWorker() {
       return container();

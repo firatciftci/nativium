@@ -13,6 +13,7 @@ import { HeadlessDevice } from "./headless-device.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
+import { HeadlessNotifications } from "./headless-notifications.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
@@ -116,6 +117,10 @@ export class HeadlessWeb {
   readonly mediaSession = new HeadlessMediaSession((command) =>
     this.emit("sn.mediasession", "action", command),
   );
+
+  readonly notifications = new HeadlessNotifications((event, detail) => {
+    this.emit("sn.notifications", event, detail);
+  });
 
   readonly geolocation = new HeadlessGeolocation((event, detail) =>
     this.emit("sn.geolocation", event, detail),
@@ -429,6 +434,7 @@ export class HeadlessWeb {
       "sn.device": this.device.stubs(),
       "sn.sensors": this.sensors.stubs(),
       "sn.geolocation": this.geolocation.stubs(),
+      "sn.notifications": this.notifications.stubs(),
       "sn.mediasession": this.mediaSession.stubs(),
       "sn.contacts": this.contacts.stubs(),
       "sn.gamepad": this.gamepads.stubs(),

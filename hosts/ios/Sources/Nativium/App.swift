@@ -5,6 +5,13 @@ private let log = Logger(subsystem: "dev.nativium", category: "app")
 
 open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
   open func application(
+    _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    NotificationResponses.shared.install()
+    return true
+  }
+
+  open func application(
     _ application: UIApplication,
     configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions

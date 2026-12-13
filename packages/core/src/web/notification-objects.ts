@@ -1,0 +1,290 @@
+import { deserialize, serializeMessage } from "./clone.ts";
+import { EventTarget, missingArguments, withEventHandlers } from "./events.ts";
+import { idl, slotted } from "./idl.ts";
+
+export type NotificationAction = {
+  action: string;
+  title: string;
+  icon: string;
+};
+
+export type NotificationRecord = {
+  id: string;
+  scope: string;
+  title: string;
+  dir: string;
+  lang: string;
+  body: string;
+  tag: string;
+  icon: string;
+  badge: string;
+  vibrate: Array<number>;
+  timestamp: number;
+  requireInteraction: boolean;
+  silent: boolean | null;
+  renotify: boolean;
+  data: Uint8Array<ArrayBuffer>;
+  actions: Array<NotificationAction>;
+};
+
+export type NotificationBackend = {
+  permission: () => NotificationPermission;
+  close: (id: string) => void;
+};
+
+export const MAX_ACTIONS = 2;
+
+const INTERNAL = Symbol("notification");
+const DIRECTIONS = new Set(["auto", "ltr", "rtl"]);
+const SHOW =
+  "Failed to execute 'showNotification' on 'ServiceWorkerRegistration': ";
+
+const backends: { current: NotificationBackend } = {
+  current: { permission: () => "denied", close: () => {} },
+};
+
+export function setNotificationBackend(backend: NotificationBackend): void {
+  backends.current = backend;
+}
+
+const notifications = slotted<{
+  record: NotificationRecord;
+  data: { value: unknown } | null;
+  vibrate: ReadonlyArray<number>;
+  actions: ReadonlyArray<Readonly<NotificationAction>>;
+}>();
+
+export class Notification extends EventTarget {
+  static get permission(): NotificationPermission {
+    return backends.current.permission();
+  }
+
+  static get maxActions(): number {
+    return MAX_ACTIONS;
+  }
+
+  constructor(...args: Array<unknown>) {
+    super();
+    const [token, record] = args;
+    if (token !== INTERNAL || record == null)
+      throw new TypeError(
+        "Failed to construct 'Notification': Illegal constructor. Use ServiceWorkerRegistration.showNotification() instead.",
+      );
+    const value = record as NotificationRecord;
+    notifications.slots.set(this, {
+      record: value,
+      data: null,
+      vibrate: Object.freeze([...value.vibrate]),
+      actions: Object.freeze(
+        value.actions.map((action) => Object.freeze({ ...action })),
+      ),
+    });
+  }
+
+  get title(): string {
+    return notifications.slot(this).record.title;
+  }
+
+  get dir(): string {
+    return notifications.slot(this).record.dir;
+  }
+
+  get lang(): string {
+    return notifications.slot(this).record.lang;
+  }
+
+  get body(): string {
+    return notifications.slot(this).record.body;
+  }
+
+  get tag(): string {
+    return notifications.slot(this).record.tag;
+  }
+
+  get icon(): string {
+    return notifications.slot(this).record.icon;
+  }
+
+  get badge(): string {
+    return notifications.slot(this).record.badge;
+  }
+
+  get vibrate(): ReadonlyArray<number> {
+    return notifications.slot(this).vibrate;
+  }
+
+  get timestamp(): number {
+    return notifications.slot(this).record.timestamp;
+  }
+
+  get requireInteraction(): boolean {
+    return notifications.slot(this).record.requireInteraction;
+  }
+
+  get silent(): boolean | null {
+    return notifications.slot(this).record.silent;
+  }
+
+  get renotify(): boolean {
+    return notifications.slot(this).record.renotify;
+  }
+
+  get data(): unknown {
+    const slot = notifications.slot(this);
+    slot.data ??= { value: deserialize(slot.record.data) };
+    return slot.data.value;
+  }
+
+  get actions(): ReadonlyArray<Readonly<NotificationAction>> {
+    return notifications.slot(this).actions;
+  }
+
+  close(): void {
+    backends.current.close(notifications.slot(this).record.id);
+  }
+}
+withEventHandlers(Notification, ["click", "show", "error", "close"]);
+idl(Notification);
+
+export function notificationOf(record: NotificationRecord): Notification {
+  return new Notification(INTERNAL, record);
+}
+
+function field(name: string, detail: string): TypeError {
+  return new TypeError(
+    `${SHOW}Failed to read the '${name}' property from 'NotificationOptions': ${detail}`,
+  );
+}
+
+function isIterable(value: unknown): value is Iterable<unknown> {
+  return (
+    typeof value === "object" &&
+    value != null &&
+    typeof Reflect.get(value, Symbol.iterator) === "function"
+  );
+}
+
+function missingMember(name: string): TypeError {
+  return field(
+    "actions",
+    `Failed to read the '${name}' property from 'NotificationAction': Required member is undefined.`,
+  );
+}
+
+function urlOf(value: unknown, base: string): string {
+  if (value === undefined) return "";
+  const text = String(value);
+  return URL.canParse(text, base) ? new URL(text, base).href : "";
+}
+
+function vibrationOf(value: unknown): Array<number> {
+  if (value === undefined) return [];
+  const list = isIterable(value) ? [...value] : [value];
+  return list.map((item) => Math.trunc(Number(item)) >>> 0);
+}
+
+function actionsOf(value: unknown, base: string): Array<NotificationAction> {
+  if (value === undefined) return [];
+  if (!isIterable(value))
+    throw field(
+      "actions",
+      "The provided value cannot be converted to a sequence.",
+    );
+  const actions: Array<NotificationAction> = [];
+  for (const item of value) {
+    const entry = (item ?? {}) as Record<string, unknown>;
+    if (entry.action === undefined) throw missingMember("action");
+    const icon = urlOf(entry.icon, base);
+    if (entry.title === undefined) throw missingMember("title");
+    actions.push({
+      action: String(entry.action),
+      title: String(entry.title),
+      icon,
+    });
+  }
+  return actions;
+}
+
+export type NotificationDraft = Omit<
+  NotificationRecord,
+  "data" | "id" | "scope"
+> & { data: unknown };
+
+export function draftOf(args: Array<unknown>, base: string): NotificationDraft {
+  if (args.length === 0)
+    throw missingArguments(
+      "ServiceWorkerRegistration",
+      1,
+      0,
+      "showNotification",
+    );
+  const title = String(args[0]);
+  const raw = args[1];
+  if (raw != null && typeof raw !== "object" && typeof raw !== "function")
+    throw new TypeError(
+      `${SHOW}The provided value is not of type 'NotificationOptions'.`,
+    );
+  const options = (raw ?? {}) as Record<string, unknown>;
+  const actions = actionsOf(options.actions, base);
+  const badge = urlOf(options.badge, base);
+  const body = options.body === undefined ? "" : String(options.body);
+  const { data } = options;
+  const dir = options.dir === undefined ? "auto" : String(options.dir);
+  if (!DIRECTIONS.has(dir))
+    throw field(
+      "dir",
+      `The provided value '${dir}' is not a valid enum value of type NotificationDirection.`,
+    );
+  const icon = urlOf(options.icon, base);
+  const lang = options.lang === undefined ? "" : String(options.lang);
+  const isRenotify = options.renotify === true;
+  const isRequireInteraction = options.requireInteraction === true;
+  const silent = options.silent == null ? null : Boolean(options.silent);
+  const tag = options.tag === undefined ? "" : String(options.tag);
+  const timestamp =
+    options.timestamp === undefined
+      ? Date.now()
+      : Math.trunc(Number(options.timestamp));
+  const vibrate = vibrationOf(options.vibrate);
+  return {
+    title,
+    dir,
+    lang,
+    body,
+    tag,
+    icon,
+    badge,
+    vibrate,
+    timestamp,
+    requireInteraction: isRequireInteraction,
+    silent,
+    renotify: isRenotify,
+    data,
+    actions: actions.slice(0, MAX_ACTIONS),
+  };
+}
+
+export function checkDraft(
+  draft: NotificationDraft,
+  permission: NotificationPermission,
+): Uint8Array<ArrayBuffer> {
+  if (permission !== "granted")
+    throw new TypeError(
+      `${SHOW}No notification permission has been granted for this origin.`,
+    );
+  if (draft.renotify && draft.tag === "")
+    throw new TypeError(
+      `${SHOW}Notifications which set the renotify flag must specify a non-empty tag.`,
+    );
+  if (draft.silent === true && draft.vibrate.length > 0)
+    throw new TypeError(
+      `${SHOW}Silent notifications must not specify vibration patterns.`,
+    );
+  return serializeMessage(draft.data, [], SHOW, null, "storage").bytes;
+}
+
+export function noActiveWorker(): TypeError {
+  return new TypeError(
+    `${SHOW}No active registration available on the ServiceWorkerRegistration.`,
+  );
+}

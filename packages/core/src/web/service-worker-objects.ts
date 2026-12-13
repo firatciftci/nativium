@@ -1,3 +1,4 @@
+import type { NotificationRecord } from "./notification-objects.ts";
 import { transferList } from "./clone.ts";
 import {
   dispatch,
@@ -9,6 +10,13 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import {
+  checkDraft,
+  draftOf,
+  noActiveWorker,
+  Notification,
+  notificationOf,
+} from "./notification-objects.ts";
 
 export type WorkerState =
   | "parsed"
@@ -41,7 +49,14 @@ export type ServiceBackend = {
     scope: string,
     change: { isEnabled?: boolean; header?: string },
   ) => Promise<{ enabled: boolean; headerValue: string }>;
-  registrationMembers?: (registration: ServiceWorkerRegistration) => void;
+  showNotification: (
+    scope: string,
+    record: NotificationRecord,
+  ) => Promise<void>;
+  getNotifications: (
+    scope: string,
+    tag: string,
+  ) => Promise<Array<NotificationRecord>>;
 };
 
 const INTERNAL = Symbol("service-worker");
@@ -191,6 +206,37 @@ export class ServiceWorkerRegistration extends EventTarget {
     const { realm, info } = registrations.slot(this);
     return realm.backend.unregister(info.scope);
   }
+
+  async showNotification(
+    title: unknown,
+    ...rest: Array<unknown>
+  ): Promise<void> {
+    const { realm, info } = registrations.slot(this);
+    const location: unknown = Reflect.get(globalThis, "location");
+    const draft = draftOf(
+      arguments.length === 0 ? [] : [title, ...rest],
+      location == null ? info.scope : String(location),
+    );
+    if (info.active == null) throw noActiveWorker();
+    const data = checkDraft(draft, Notification.permission);
+    await realm.backend.showNotification(info.scope, {
+      ...draft,
+      data,
+      id: "",
+      scope: info.scope,
+    });
+  }
+
+  async getNotifications(filter: unknown = {}): Promise<Array<Notification>> {
+    const { realm, info } = registrations.slot(this);
+    const tag: unknown =
+      filter == null ? undefined : Reflect.get(new Object(filter), "tag");
+    const records = await realm.backend.getNotifications(
+      info.scope,
+      tag === undefined ? "" : String(tag),
+    );
+    return records.map((record) => notificationOf(record));
+  }
 }
 withEventHandlers(ServiceWorkerRegistration, ["updatefound"]);
 idl(ServiceWorkerRegistration);
@@ -228,7 +274,6 @@ export class ServiceRealm {
     let registration = this.#registrations.get(info.scope);
     if (registration == null) {
       registration = new ServiceWorkerRegistration(INTERNAL, this, { ...info });
-      this.backend.registrationMembers?.(registration);
       this.#registrations.set(info.scope, registration);
     } else this.apply(info);
     return registration;
@@ -269,5 +314,10 @@ export class ServiceRealm {
 }
 
 export function serviceObjects(): Record<string, unknown> {
-  return { ServiceWorker, ServiceWorkerRegistration, NavigationPreloadManager };
+  return {
+    ServiceWorker,
+    ServiceWorkerRegistration,
+    NavigationPreloadManager,
+    Notification,
+  };
 }

@@ -45,6 +45,7 @@ type WorkerOptions = {
     id: number;
     client: unknown;
     worker: unknown;
+    permission: NotificationPermission;
   };
 };
 type RelayHandler = {

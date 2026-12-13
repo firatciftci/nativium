@@ -217,6 +217,7 @@ if (service != null) {
     scope,
     info: service.client as RegistrationInfo,
     worker: service.worker as VersionInfo,
+    permission: service.permission,
     send: (value, prefix = "", transfer = []) => {
       post(settings.port, SERVICE, value, prefix, transfer);
     },
@@ -232,6 +233,8 @@ if (service != null) {
     oninstall: null,
     onactivate: null,
     onfetch: null,
+    onnotificationclick: null,
+    onnotificationclose: null,
   });
   const interfaces = { ...serviceObjects(), ...serviceScopeInterfaces };
   for (const [name, value] of Object.entries(interfaces)) define(name, value);
