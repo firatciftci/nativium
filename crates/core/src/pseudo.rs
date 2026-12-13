@@ -59,11 +59,17 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
     } else {
         Display::InlineBlock
     };
-    style.width = Some(Len::px(generated::symbol_size(
+    let mode = crate::layout::writing::Mode::of(style);
+    let size = Some(Len::px(generated::symbol_size(
         symbol,
         style.font_size,
         ascent,
     )));
+    if mode.vertical() {
+        style.height = size;
+    } else {
+        style.width = size;
+    }
     if is_inside {
         let scale = crate::device::scale();
         let (start, end) = if generated::is_disclosure(symbol) {
@@ -72,8 +78,8 @@ fn size_symbol(style: &mut ComputedStyle, symbol: &str, ascent: f32) {
             (-1.0 / scale, style.font_size)
         };
         let (start_side, end_side) = if style.rtl { (1, 3) } else { (3, 1) };
-        style.margin[start_side] = Some(Len::px(start));
-        style.margin[end_side] = Some(Len::px(end));
+        style.margin[mode.side(start_side)] = Some(Len::px(start));
+        style.margin[mode.side(end_side)] = Some(Len::px(end));
     }
 }
 

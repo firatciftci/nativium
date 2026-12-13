@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: vertical-lr lines and vertical symbol markers
+
+- Because the line-over side is the right in `vertical-lr`, lines are flipped as Blink's `IsFlippedLinesWritingMode` says. The inline layout still places every line with its over side at the logical top (as in `vertical-rl`), and then mirrors each fragment and atomic inline inside its line box. Relative offsets keep their direction. Half-leading still rounds down on the over side, so a line with odd leading now puts the extra pixel on the left, as Chromium does.
+- A block's first and last baselines in `vertical-lr` count from the left edge of the line. An inline-block whose baseline comes from its content measures that baseline from its over side when it sits in a flipped line. An empty inline-block sits to the right of the baseline, because a synthesized baseline stays at the under edge.
+- Symbol markers (disc, circle, and square) take their size along the inline axis, and inside markers put their margins on the logical sides. The painted symbol follows Blink's `RelativeSymbolMarkerRect`. Because the rect converts through the line writing mode, which is `vertical-rl` for both vertical modes, the symbol sits at the text's right edge, 1px down from its top.
+- Hit testing converts line boxes to physical coordinates before it compares them with the point.
+- Prior art checked: Blink's `list_marker.cc` and `text_fragment_painter.cc`, plus Chromium's layout of the `VerticalLrLines` and `MarkerPaint` oracle fixtures.
+
 ### 2026-12-13: scroll markers, scroll buttons, and marker groups
 
 - `::scroll-marker`, `::scroll-button()`, `::scroll-marker-group`, and `scroll-target-group` follow Chromium 159. The core lays out each group and its buttons next to the scroll container and picks the current marker with Blink's algorithm. It handles pointer, Tab, Enter, Space, and arrow keys in both the links and the tabs modes.
