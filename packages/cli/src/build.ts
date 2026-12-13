@@ -6,9 +6,10 @@ import type {
 } from "@nativium/vite/integration";
 import type { PluginOption } from "vite";
 import remapping from "@jridgewell/remapping";
+import { ROUTES } from "@nativium/core/internal/build";
 import { RELEASE_DRIVER } from "@nativium/core/internal/dev";
 import { CAPABILITIES_FILE, nativeApi } from "@nativium/vite/integration";
-import { findRunner } from "@nativium/vite/internal/integrations";
+import { findIntegrations } from "@nativium/vite/internal/integrations";
 import {
   existsSync,
   readdirSync,
@@ -27,6 +28,7 @@ import { buildAndroid } from "./android.ts";
 import { DEV_APP, host, installHermes, run } from "./hosts.ts";
 import { buildIos } from "./ios.ts";
 import { hasNativeCode, link } from "./link.ts";
+import { prerender } from "./prerender.ts";
 import { devStamp } from "./stamp.ts";
 
 export type Shell = {
@@ -127,12 +129,9 @@ function compileFile(source: string, flags: Array<string>): void {
   writeFileSync(`${output}.map`, composed.toString());
 }
 
-function linkFamilies(bundle: string, families: Array<string>): void {
+function prepend(bundle: string, code: string): void {
   const main = path.join(bundle, "main.js");
-  writeFileSync(
-    main,
-    `"use strict";globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(families)};\n${readFileSync(main, "utf8")}`,
-  );
+  writeFileSync(main, `"use strict";${code}\n${readFileSync(main, "utf8")}`);
   const map = `${main}.map`;
   if (!existsSync(map)) return;
   const json = JSON.parse(readFileSync(map, "utf8")) as { mappings: string };
@@ -268,7 +267,9 @@ export async function bundleApp(
   }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
-  const runner = await findRunner(root);
+  const integrations = await findIntegrations(path.resolve(root));
+  const runner = integrations.find((item) => item.runner != null)?.runner;
+  const start = integrations.find((item) => item.prerender != null)?.prerender;
   const built =
     runner == null
       ? await buildVite(root, outDir)
@@ -279,7 +280,15 @@ export async function bundleApp(
     readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
   const linked = link(root, { config: api.config, capabilities });
-  linkFamilies(bundle, linked.families);
+  prepend(
+    bundle,
+    `globalThis[Symbol.for("nativium.families")] = ${JSON.stringify(linked.families)};`,
+  );
+  if (start != null)
+    prepend(
+      bundle,
+      `globalThis.${ROUTES} = ${JSON.stringify(await prerender(built, start))};`,
+    );
   if (hasBytecode) compile(bundle);
   const manifest = JSON.parse(
     readFileSync(path.join(root, "package.json"), "utf8"),

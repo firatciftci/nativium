@@ -42,9 +42,13 @@ The phone takes the place of the browser, but your server stays a server:
 | `loader` and `beforeLoad`       | server routes                       |
 |                                 | request middleware                  |
 
-Loaders in TanStack Start run wherever the page renders. For a phone, the server renders nothing, so the app runs the loaders for every page itself, including the first one.
+Loaders in TanStack Start run wherever the page renders. On a phone, the server renders nothing, so the app runs the loaders for every page itself, including the first one.
 
-In development, the server is `nativium dev`. In a release app, it's the TanStack Start app you deployed at `app.origin`. The app calls your server functions on that server with the same requests a browser sends.
+In development, the server is `nativium dev`; in a release app, it's the TanStack Start app you deployed at `app.origin`. The app calls your server functions on that server with the same requests a browser sends.
+
+## The first page
+
+When you run `nativium build`, Nativium opens your app's first page against your production build and puts the server function responses that the page loads into the app. A release app shows its first page from those responses right away, even without a connection. It then asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
 
 ## What's different on the phone
 

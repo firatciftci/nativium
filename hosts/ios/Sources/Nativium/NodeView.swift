@@ -200,7 +200,7 @@ struct Node {
   }
 }
 
-struct Decoration {
+struct Decoration: Equatable {
   var origin: CGPoint = .zero
   var size: CGSize
   var background: CGColor?
@@ -1154,6 +1154,7 @@ final class NodeView: UIView {
 final class NodeLayer: CALayer {
   var decoration: Decoration? {
     didSet {
+      guard decoration != oldValue else { return }
       if decoration == nil {
         contents = nil
       } else {
@@ -1162,10 +1163,50 @@ final class NodeLayer: CALayer {
     }
   }
 
+  override var contentsScale: CGFloat {
+    didSet {
+      if contentsScale != oldValue, decoration != nil { setNeedsDisplay() }
+    }
+  }
+
+  override func display() {
+    guard let decoration, let strip = gradientStrip(decoration, bounds: bounds.size, scale: contentsScale) else {
+      return super.display()
+    }
+    contents = strip
+  }
+
   override func draw(in context: CGContext) {
     guard let decoration else { return }
     drawDecoration(context, decoration)
   }
+}
+
+func gradientStrip(_ decoration: Decoration, bounds: CGSize, scale: CGFloat) -> CGImage? {
+  let size = decoration.size
+  guard decoration.origin == .zero, size == bounds, size.width > 0, size.height > 0, scale > 0,
+    decoration.edges.widths.allSatisfy({ $0 == 0 }), decoration.radii.allSatisfy({ $0 == .zero }),
+    decoration.inset.isEmpty, decoration.tableEdges.isEmpty, decoration.holes.isEmpty, decoration.clips.isEmpty,
+    !decoration.backgrounds.isEmpty,
+    decoration.backgrounds.allSatisfy({
+      $0.kind == 2 && $0.image == nil && $0.url.isEmpty && ($0.clip < 2 || decoration.padding.allSatisfy { $0 == 0 })
+    })
+  else { return nil }
+  let vertical = decoration.backgrounds.allSatisfy {
+    $0.start.x == $0.end.x && $0.tile.minX <= 0 && $0.tile.maxX >= size.width
+  }
+  guard
+    vertical
+      || decoration.backgrounds.allSatisfy({
+        $0.start.y == $0.end.y && $0.tile.minY <= 0 && $0.tile.maxY >= size.height
+      })
+  else { return nil }
+  let format = UIGraphicsImageRendererFormat.preferred()
+  format.scale = scale
+  format.opaque = false
+  let pixel = 1 / scale
+  let strip = vertical ? CGSize(width: pixel, height: size.height) : CGSize(width: size.width, height: pixel)
+  return UIGraphicsImageRenderer(size: strip, format: format).image { drawDecoration($0.cgContext, decoration) }.cgImage
 }
 
 func drawDecoration(_ context: CGContext, _ decoration: Decoration) {
@@ -1690,7 +1731,11 @@ func roundedPath(_ rect: CGRect, radii: Array<CGSize>) -> CGPath {
   return path
 }
 
-extension SnColor {
+extension SnColor: @retroactive Equatable {
+  public static func == (lhs: SnColor, rhs: SnColor) -> Bool {
+    lhs.r == rhs.r && lhs.g == rhs.g && lhs.b == rhs.b && lhs.a == rhs.a
+  }
+
   var rgba: Array<Float> { [r, g, b, a] }
 
   var isNarrow: Bool { [r, g, b].allSatisfy { (0...1).contains($0) } }

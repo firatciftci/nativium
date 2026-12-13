@@ -76,6 +76,7 @@ export class HeadlessHost {
     null;
   private readonly realms = new WeakSet<object>();
   private ticker: ReturnType<typeof setInterval> | null = null;
+  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
   private generation = 0;
   web: HeadlessWeb | null = null;
 
@@ -141,6 +142,8 @@ export class HeadlessHost {
     this.generation++;
     if (this.ticker != null) clearInterval(this.ticker);
     this.ticker = null;
+    for (const timer of this.timers) clearTimeout(timer);
+    this.timers.clear();
     this.socket?.close();
     this.socket = null;
     this.workers?.close();
@@ -415,7 +418,10 @@ export class HeadlessHost {
       (globals.console as Console).error("Uncaught", error);
     };
     const context = vm.createContext(
-      Object.assign(globals, hermesGlobals(report)),
+      Object.assign(
+        globals,
+        hermesGlobals(report, () => false, this.timers),
+      ),
     );
     const ContextPromise = vm.runInContext(
       "Promise",

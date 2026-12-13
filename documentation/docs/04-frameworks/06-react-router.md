@@ -42,11 +42,15 @@ The phone takes the place of the browser; your server stays a server:
 
 In development, the server is `nativium dev`. In a release app, it's the React Router app you deployed at `app.origin`. The app loads each page's data from that server with the same `.data` requests a browser sends.
 
-The app renders every page itself and shows the first page once its loaders answer. The server renders nothing for a phone.
+Since the server renders nothing for a phone, the app renders every page itself.
+
+## The first page
+
+When you run `nativium build`, Nativium opens your app's first page against your production build and puts the `.data` responses that the page loads into the app. A release app shows its first page from them right away, even without a connection. It then asks your server again and shows the new data if it has changed. Because the build sends no cookies, a first page that depends on who is signed in shows the signed-out version until your server answers.
 
 ## What's different on the phone
 
 - `app/entry.client.tsx` doesn't run on the phone, because the app starts from React Router's own client.
 - `<Scripts />` and `<ScrollRestoration />` render nothing on the phone, because the app has no HTML page to hydrate.
 - The app knows every route from the start, so it never asks the server for the route manifest.
-- Route modules aren't split into chunks on the phone, and prerendered `.data` files aren't bundled into the app yet.
+- Route modules aren't split into chunks on the phone (the app bundles only the first page's data).
