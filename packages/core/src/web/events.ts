@@ -867,7 +867,11 @@ export const timedDispatch: {
   begin: ((event: Event) => void) | null;
 } = { observe: null, begin: null };
 
-export function dispatch(target: EventTarget, event: Event): void {
+export function dispatch(
+  target: EventTarget,
+  event: Event,
+  override: EventTarget | null = null,
+): void {
   const slot = eventSlot(event);
   const observe = slot.isTrusted ? timedDispatch.observe : null;
   if (observe != null) timedDispatch.begin?.(event);
@@ -885,11 +889,11 @@ export function dispatch(target: EventTarget, event: Event): void {
   const targets: Array<EventTarget> = [];
   let final: EventTarget = target;
   for (const step of steps) {
-    final = step.target ?? final;
+    final = override ?? step.target ?? final;
     targets.push(final);
   }
   slot.path = steps.map((step) => step.item);
-  slot.target = target[EVENT_OWNER]();
+  slot.target = (override ?? target)[EVENT_OWNER]();
   slot.isDispatching = true;
   for (const [index, step] of [...steps.entries()].toReversed())
     invokeStep(step, targets[index] ?? target, event, slot, CAPTURING_PHASE);

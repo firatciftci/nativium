@@ -13,6 +13,7 @@ import {
   isTextControl,
   linked,
   nodeTree,
+  ownerOf,
   pointArguments,
   reacting,
   removeNode,
@@ -757,8 +758,11 @@ function shadowDescriptors(): PropertyDescriptorMap {
           return target?.getRootNode() === self;
         }),
     ),
-    getSelection: method("ShadowRoot", "getSelection", 0, () =>
-      document.getSelection(),
+    getSelection: method(
+      "ShadowRoot",
+      "getSelection",
+      0,
+      (self: SNShadowRoot) => ownerOf(self).getSelection(),
     ),
     pictureInPictureElement: getter(() => null),
     pointerLockElement: getter(() => null),

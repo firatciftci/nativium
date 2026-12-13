@@ -47,7 +47,7 @@ export function onRangeGeometry(
 
 export const selectionHooks: {
   text: (range: Range) => string;
-  changed: () => void;
+  changed: (selection: Selection) => void;
   nodeId: (node: object) => number | null;
   parent: (node: object) => object | null;
   children: (node: object) => Array<object>;
@@ -129,6 +129,19 @@ function rootOf(node: TreeNode): TreeNode {
   )
     current = parent;
   return current;
+}
+
+function hostOf(node: TreeNode): TreeNode | null {
+  if (typeOf(node) !== FRAGMENT) return null;
+  const host: unknown = Reflect.get(node, "host");
+  return (host as TreeNode | undefined) ?? null;
+}
+
+function shadowIncludingRoot(node: TreeNode): TreeNode {
+  let root = rootOf(node);
+  for (let host = hostOf(root); host != null; host = hostOf(root))
+    root = rootOf(host);
+  return root;
 }
 
 function isInclusiveAncestor(ancestor: TreeNode, node: TreeNode): boolean {
@@ -1070,13 +1083,24 @@ function selectedText(control: TextControl): string {
 }
 
 type SelectionSlot = {
+  selection: Selection;
   range: Range | null;
   isBackward: boolean;
   isDirectional: boolean;
-  focused: () => TextControl | null;
+  control: TextControl | null;
+  owner: () => TreeDocument | null;
 };
 
 const selections = slotted<SelectionSlot>();
+
+function stateOf(selection: Selection): SelectionSlot {
+  const slot = selections.slot(selection);
+  if (slot.range != null && slot.owner() == null) {
+    slot.range = null;
+    slot.control = null;
+  }
+  return slot;
+}
 
 function setSelection(
   slot: SelectionSlot,
@@ -1087,13 +1111,45 @@ function setSelection(
   slot.range = range;
   slot.isBackward = isBackward;
   slot.isDirectional = isDirectional;
-  if (context.document != null) queueSelectionChange(context.document);
-  selectionHooks.changed();
+  slot.control = null;
+  const owner = slot.owner();
+  if (owner != null) queueSelectionChange(owner);
+  selectionHooks.changed(slot.selection);
+}
+
+function isOwned(slot: SelectionSlot, node: TreeNode): boolean {
+  return shadowIncludingRoot(node) === slot.owner();
+}
+
+function activeControl(slot: SelectionSlot): TextControl | null {
+  const { control } = slot;
+  if (control == null) return null;
+  const parent = parentOf(control);
+  if (parent != null && isOwned(slot, parent)) return control;
+  slot.control = null;
+  return null;
+}
+
+export function clearSelection(selection: Selection): void {
+  const slot = stateOf(selection);
+  slot.range = null;
+  slot.control = null;
+}
+
+export function focusControl(selection: Selection, control: TextControl): void {
+  const slot = stateOf(selection);
+  const range = new Range();
+  range.setStart(...controlPoint(slot, control));
+  slot.range = range;
+  slot.isBackward = false;
+  slot.isDirectional = true;
+  slot.control = control;
+  selectionHooks.changed(selection);
 }
 
 export function selectedRange(selection: Selection): Range | null {
-  const { focused, range } = selections.slot(selection);
-  return focused() == null ? range : null;
+  const slot = stateOf(selection);
+  return activeControl(slot) == null ? slot.range : null;
 }
 
 export function selectByUser(
@@ -1102,20 +1158,20 @@ export function selectByUser(
   isDirectional: boolean,
   isBackward: boolean,
 ): void {
-  setSelection(selections.slot(selection), range, isBackward, isDirectional);
+  setSelection(stateOf(selection), range, isBackward, isDirectional);
 }
 
-function controlPoint(control: TextControl): Point {
+function controlPoint(slot: SelectionSlot, control: TextControl): Point {
   const parent = parentOf(control);
   if (parent != null) return [parent, childIndex(parent, control)];
-  const document = context.document;
+  const document = slot.owner();
   if (document == null) throw new Error("the document is not ready");
   return [document, 0];
 }
 
 function anchorPoint(slot: SelectionSlot): Point | null {
-  const control = slot.focused();
-  if (control != null) return controlPoint(control);
+  const control = activeControl(slot);
+  if (control != null) return controlPoint(slot, control);
   const range = slot.range;
   if (range == null) return null;
   return slot.isBackward
@@ -1124,8 +1180,8 @@ function anchorPoint(slot: SelectionSlot): Point | null {
 }
 
 function focusPoint(slot: SelectionSlot): Point | null {
-  const control = slot.focused();
-  if (control != null) return controlPoint(control);
+  const control = activeControl(slot);
+  if (control != null) return controlPoint(slot, control);
   const range = slot.range;
   if (range == null) return null;
   return slot.isBackward
@@ -1165,6 +1221,7 @@ function placeSelection(
     return;
   }
   bounded(method, node, offset);
+  if (!isOwned(slot, node)) return;
   const range = new Range();
   range.setStart(node, offset);
   setSelection(slot, range, false);
@@ -1175,6 +1232,7 @@ function extendSelection(
   node: TreeNode,
   offset: number,
 ): void {
+  if (!isOwned(slot, node)) return;
   const range = required(
     slot,
     "extend",
@@ -1196,105 +1254,114 @@ function extendSelection(
 }
 
 export class Selection {
-  constructor(focused: () => TextControl | null) {
-    if (typeof focused !== "function")
-      throw new TypeError("Illegal constructor");
+  constructor(owner: () => object | null) {
+    if (typeof owner !== "function") throw new TypeError("Illegal constructor");
     selections.slots.set(this, {
+      selection: this,
       range: null,
       isBackward: false,
       isDirectional: true,
-      focused,
+      control: null,
+      owner: owner as () => TreeDocument | null,
     });
   }
 
   get anchorNode(): TreeNode | null {
-    return anchorPoint(selections.slot(this))?.[0] ?? null;
+    return anchorPoint(stateOf(this))?.[0] ?? null;
   }
 
   get anchorOffset(): number {
-    return anchorPoint(selections.slot(this))?.[1] ?? 0;
+    return anchorPoint(stateOf(this))?.[1] ?? 0;
   }
 
   get focusNode(): TreeNode | null {
-    return focusPoint(selections.slot(this))?.[0] ?? null;
+    return focusPoint(stateOf(this))?.[0] ?? null;
   }
 
   get focusOffset(): number {
-    return focusPoint(selections.slot(this))?.[1] ?? 0;
+    return focusPoint(stateOf(this))?.[1] ?? 0;
   }
 
   get isCollapsed(): boolean {
-    const { focused, range } = selections.slot(this);
-    return (range?.collapsed ?? true) || focused() != null;
+    const slot = stateOf(this);
+    return (slot.range?.collapsed ?? true) || activeControl(slot) != null;
   }
 
   get rangeCount(): number {
-    const { focused, range } = selections.slot(this);
-    return range != null || focused() != null ? 1 : 0;
+    return stateOf(this).range == null ? 0 : 1;
   }
 
   get type(): string {
-    const { focused, range } = selections.slot(this);
-    if (focused() != null) return "Range";
+    const slot = stateOf(this);
+    const { range } = slot;
+    const control = activeControl(slot);
+    if (control != null) {
+      const { start, end } = controlSelection(control);
+      return start === end ? "Caret" : "Range";
+    }
     if (range == null) return "None";
     return range.collapsed ? "Caret" : "Range";
   }
 
   get direction(): string {
-    const { range, isDirectional, isBackward } = selections.slot(this);
+    const slot = stateOf(this);
+    const control = activeControl(slot);
+    if (control != null) return controlSelection(control).direction;
+    const { range, isDirectional, isBackward } = slot;
     if (!isDirectional || range == null || range.collapsed) return "none";
     return isBackward ? "backward" : "forward";
   }
 
   addRange(range: Range): void {
-    const slot = selections.slot(this);
-    if (slot.range != null) return;
+    const slot = stateOf(this);
+    if (slot.range != null || !isOwned(slot, range.startContainer)) return;
     setSelection(slot, range, false);
   }
 
   collapse(node: TreeNode | null, offset = 0): void {
-    placeSelection(selections.slot(this), "collapse", node, offset);
+    placeSelection(stateOf(this), "collapse", node, offset);
   }
 
   collapseToEnd(): void {
-    const slot = selections.slot(this);
+    const slot = stateOf(this);
     const range = required(slot, "collapseToEnd");
     placeSelection(slot, "collapse", range.endContainer, range.endOffset);
   }
 
   collapseToStart(): void {
-    const slot = selections.slot(this);
+    const slot = stateOf(this);
     const range = required(slot, "collapseToStart");
     placeSelection(slot, "collapse", range.startContainer, range.startOffset);
   }
 
   containsNode(node: TreeNode, isPartialAllowed = false): boolean {
-    const { range } = selections.slot(this);
-    if (range == null) return false;
+    const slot = stateOf(this);
+    const { range } = slot;
+    if (range == null || !isOwned(slot, node)) return false;
     if (isPartialAllowed) return range.intersectsNode(node);
     return doesRangeContain(range, node);
   }
 
   deleteFromDocument(): void {
-    selections.slot(this).range?.deleteContents();
+    stateOf(this).range?.deleteContents();
   }
 
   empty(): void {
-    const slot = selections.slot(this);
+    const slot = stateOf(this);
     if (slot.range != null) setSelection(slot, null, false);
   }
 
   extend(node: TreeNode, offset = 0): void {
-    extendSelection(selections.slot(this), node, offset);
+    extendSelection(stateOf(this), node, offset);
   }
 
   getRangeAt(index: number): Range {
-    const slot = selections.slot(this);
-    const control = slot.focused();
+    const slot = stateOf(this);
+    const control = activeControl(slot);
     let range = slot.range;
     if (control != null) {
       range = new Range();
-      range.setStart(...controlPoint(control));
+      range.setStart(...controlPoint(slot, control));
     }
     if (index !== 0 || range == null)
       throw new DOMException(
@@ -1305,12 +1372,12 @@ export class Selection {
   }
 
   removeAllRanges(): void {
-    const slot = selections.slot(this);
+    const slot = stateOf(this);
     if (slot.range != null) setSelection(slot, null, false);
   }
 
   removeRange(range: Range): void {
-    const slot = selections.slot(this);
+    const slot = stateOf(this);
     if (range !== slot.range)
       throw new DOMException(
         "Failed to execute 'removeRange' on 'Selection': Range not found.",
@@ -1320,9 +1387,11 @@ export class Selection {
   }
 
   selectAllChildren(node: TreeNode): void {
+    const slot = stateOf(this);
+    if (!isOwned(slot, node)) return;
     const range = new Range();
     range.selectNodeContents(node);
-    setSelection(selections.slot(this), range, false);
+    setSelection(slot, range, false);
   }
 
   setBaseAndExtent(
@@ -1331,20 +1400,22 @@ export class Selection {
     focusNode: TreeNode,
     focusOffset: number,
   ): void {
-    const slot = selections.slot(this);
+    const slot = stateOf(this);
     bounded("setBaseAndExtent", anchorNode, anchorOffset);
     bounded("setBaseAndExtent", focusNode, focusOffset);
+    if (!isOwned(slot, anchorNode) || !isOwned(slot, focusNode)) return;
     placeSelection(slot, "collapse", anchorNode, anchorOffset);
     extendSelection(slot, focusNode, focusOffset);
   }
 
   setPosition(node: TreeNode | null, offset = 0): void {
-    placeSelection(selections.slot(this), "setPosition", node, offset);
+    placeSelection(stateOf(this), "setPosition", node, offset);
   }
 
   toString(): string {
-    const { focused, range } = selections.slot(this);
-    const control = focused();
+    const slot = stateOf(this);
+    const { range } = slot;
+    const control = activeControl(slot);
     if (control != null) return selectedText(control);
     return range == null ? "" : selectionHooks.text(range);
   }

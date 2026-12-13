@@ -57,6 +57,17 @@ pub struct Frame {
 }
 
 impl Frame {
+    pub fn bounding(self, other: Self) -> Self {
+        let empty = |frame: Self| frame.width <= 0.0 || frame.height <= 0.0;
+        if empty(self) {
+            other
+        } else if empty(other) {
+            self
+        } else {
+            self.union(other)
+        }
+    }
+
     pub fn union(self, other: Self) -> Self {
         let x = self.x.min(other.x);
         let y = self.y.min(other.y);
@@ -607,6 +618,8 @@ struct BoxNode {
     columns: Option<Box<columns::Columns>>,
     item: Option<Box<Style>>,
     cross: bool,
+    cell: [f32; 2],
+    grown: Vec<[f32; 2]>,
 }
 
 impl BoxNode {
@@ -652,6 +665,8 @@ impl BoxNode {
             columns: None,
             item: None,
             cross: false,
+            cell: [0.0; 2],
+            grown: Vec::new(),
         }
     }
 }
@@ -756,6 +771,27 @@ impl LayoutState {
             return 0;
         }
         self.cuts.get(&id).copied().unwrap_or(0)
+    }
+
+    pub fn flow_frame(&self, element: NodeId) -> Option<[f32; 4]> {
+        if !self.fragmented {
+            return None;
+        }
+        let mut b = self.box_of(element)?;
+        let shown = self.boxes[b].shown?;
+        let mut frame = [
+            shown.location.x,
+            shown.location.y,
+            shown.size.width,
+            shown.size.height,
+        ];
+        while let Some(up) = self.boxes.get(self.boxes[b].up) {
+            let Some(shown) = up.shown else { break };
+            frame[0] += shown.location.x;
+            frame[1] += shown.location.y;
+            b = self.boxes[b].up;
+        }
+        Some(frame)
     }
 
     pub fn line_boxes(&self, element: NodeId) -> &[[f32; 4]] {
@@ -903,6 +939,10 @@ impl LayoutState {
 
     pub fn detailed(&self, id: NodeId) -> Option<&DetailedLayoutInfo> {
         Some(&self.boxes[self.box_of(id)?].detailed)
+    }
+
+    pub fn grown(&self, id: NodeId) -> &[[f32; 2]] {
+        self.box_of(id).map_or(&[], |b| &self.boxes[b].grown)
     }
 
     fn alloc(&mut self, element: Option<NodeId>, style_of: NodeId) -> usize {
@@ -4217,15 +4257,25 @@ impl<'a> Layout<'a> {
             let (x, y) = (px + used.location.x, py + used.location.y);
             let mut shift = (0.0, 0.0);
             let mut pin = None;
+            let lane = frag.and_then(|frag| {
+                self.state.boxes[frag.container]
+                    .columns
+                    .as_deref()
+                    .is_some_and(|columns| columns.has_lane(b))
+                    .then_some(b)
+                    .or(frag.lane)
+            });
             match frag.as_ref() {
                 Some(frag) => {
                     let columns = self.state.boxes[frag.container].columns.as_deref();
+                    let content = columns::Frag { lane, ..*frag };
                     let clone = node
                         .element
                         .and_then(|element| self.style(element))
                         .is_some_and(|style| style.multicol.clone);
                     let pieces = columns.map_or_else(Vec::new, |columns| {
-                        frag.pieces(columns, x, y, used.size.height, clone)
+                        let fill = !matches!(node.part, Part::Section(_) | Part::Row);
+                        frag.pieces(columns, x, y, used.size.height, clone, fill)
                     });
                     if let Some(element) = node.element {
                         let base = self.box_node(b, used, element, x, y, viewport_content);
@@ -4234,7 +4284,14 @@ impl<'a> Layout<'a> {
                             .as_deref()
                             .map_or(&[][..], |inline| &inline.lines[..]);
                         let flow = y - frag.origin.1;
-                        for (index, piece) in pieces.iter().enumerate() {
+                        let spans = if lane == frag.lane {
+                            pieces.clone()
+                        } else {
+                            columns.map_or_else(Vec::new, |columns| {
+                                content.pieces(columns, x, y, used.size.height, clone, true)
+                            })
+                        };
+                        for (index, (piece, span)) in pieces.iter().zip(&spans).enumerate() {
                             let mut fragment = base.clone();
                             fragment.frame.x = piece.x;
                             fragment.frame.y = piece.y;
@@ -4245,10 +4302,12 @@ impl<'a> Layout<'a> {
                                 .iter()
                                 .filter(|line| {
                                     let top = flow + line[1];
-                                    top >= piece.span[0] - 0.01
-                                        && (last || top < piece.span[1] - 0.01)
+                                    top >= span.span[0] - 0.01
+                                        && (last || top < span.span[1] - 0.01)
                                 })
-                                .map(|&[lx, ly, lw, lh]| [lx, flow + ly - piece.from, lw, lh])
+                                .map(|&[lx, ly, lw, lh]| {
+                                    [lx, flow + ly - span.from + span.y - piece.y, lw, lh]
+                                })
                                 .collect();
                             tags.push((frag.tag(piece.segment), piece.cut, own));
                         }
@@ -4263,8 +4322,16 @@ impl<'a> Layout<'a> {
                         for fragment in &inline.fragments {
                             let mut placed = fragment_node(fragment, x, y, node.hidden, own);
                             let piece = columns.and_then(|columns| {
-                                frag.with_pin(pin)
-                                    .pieces(columns, placed.frame.x, placed.frame.y, 0.0, false)
+                                content
+                                    .with_pin(pin)
+                                    .pieces(
+                                        columns,
+                                        placed.frame.x,
+                                        placed.frame.y,
+                                        0.0,
+                                        false,
+                                        true,
+                                    )
                                     .into_iter()
                                     .next()
                             });
@@ -4317,8 +4384,12 @@ impl<'a> Layout<'a> {
                     item: columns.item_of(child),
                     pin: None,
                     shift,
+                    lane: None,
                 }),
-                None => frag.map(|frag| frag.with_pin(pin)),
+                None => frag.map(|frag| columns::Frag {
+                    lane,
+                    ..frag.with_pin(pin)
+                }),
             };
             let from = stack.len();
             for &child in node.children.iter().rev() {
@@ -4329,7 +4400,12 @@ impl<'a> Layout<'a> {
             }
             let hoisted_from = stack.len();
             for &child in node.hoisted.iter().rev() {
-                stack.push((child, x, y, inner(child), own));
+                let placed = if node.columns.is_some() {
+                    frag.map(|frag| frag.with_pin(pin))
+                } else {
+                    inner(child)
+                };
+                stack.push((child, x, y, placed, own));
             }
             if is_main {
                 let node = &mut self.state.boxes[b];
@@ -4858,6 +4934,8 @@ impl LayoutGridContainer for Layout<'_> {
     }
 
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {
-        self.state.boxes[usize::from(node)].detailed = DetailedLayoutInfo::Grid(Box::new(info));
+        let node = &mut self.state.boxes[usize::from(node)];
+        node.detailed = DetailedLayoutInfo::Grid(Box::new(info));
+        node.grown.clear();
     }
 }

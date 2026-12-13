@@ -12,6 +12,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Resizing a WebGPU canvas now also recreates the copy of its last frame on every platform. Before, that copy kept its old size.
 - Proof: A probe sets a canvas and a `<div>` to the same color in each `requestAnimationFrame` callback. A script compares the two in simulator screenshots. On sn-intl (iOS 26), we took 80 shots each of WebGL and WebGPU, with and without 8 ms of work in each frame. The two matched in 319 of 320 shots, against 297 of 320 before the change. The one miss was a screenshot taken mid-repaint, which Safari's WebGL also showed once in 80 shots. Both APIs draw upright, reads after compositing still match Chromium, and the lab's WebGPU triangle renders. On sn-android-2, the restructured present gives the same results as before.
 
+### 2026-12-13: the load target and the selection in frames
+
+- The `load` event at a frame's window has the frame's document as its target, as HTML's legacy target override specifies. `dispatch()` takes the override and gives it to the event as its target, while the event's path still holds only the window.
+- Every document in a frame, including each new `srcdoc` document, has its own `Selection`. The Selection API says its methods ignore a node whose shadow-including root is another document, so a range from the app's document can't enter a frame's selection, and the reverse. When a frame's document goes away, either because a new `srcdoc` replaces it or because the iframe leaves the document, its selection loses its range.
+- A selection tracks the text control that last got focus in its document, as Chromium's does. Focusing a control moves the selection to a collapsed range at the control. Then `type`, `direction`, and `toString()` follow the control's own selection, even after the control loses focus. When a script sets a range or calls `removeAllRanges()`, the link ends. If the control leaves the document, the collapsed range stays where the control was.
+- The native selection view draws the selection that changed last, whether it belongs to the app or to a frame. Chromium paints every frame's selection at once, with inactive colors outside the focused frame. That is still an open track item.
+
 ### 2026-12-12: a ladder app without Svelte
 
 - `apps/notes` is a Preact app with the same shape as the todo app. It has no integration package: `nativium({ entry: "/src/main.tsx" })` is its whole Vite config, and it runs in dev and in release on iOS, Android, the web, and the headless host with the same CLI commands.
