@@ -2,6 +2,7 @@
 use crate::compute::common::alignment::{
     child_first_baseline, compute_alignment_offset, resolve_self_alignment_safety,
 };
+use crate::compute::ratio::{Ratio, derived_height_is_minimum};
 use crate::geometry::{Line, Point, Rect, Size};
 use crate::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, Contain,
@@ -46,6 +47,8 @@ struct FlexItem {
     max_size: Size<Option<f32>>,
     /// The aspect ratio of this item
     aspect_ratio: Option<f32>,
+    ratio: Option<Ratio>,
+    ratio_height_is_minimum: bool,
     /// The cross-alignment of this item
     align_self: AlignSelf,
 
@@ -876,6 +879,8 @@ fn generate_anonymous_flex_items(
                     .maybe_resolve(percent_resolution_size, |val, basis| tree.calc(val, basis))
                     .maybe_add(box_sizing_adjustment),
                 aspect_ratio,
+                ratio: Ratio::of(&child_style, (padding + border).sum_axes()),
+                ratio_height_is_minimum: derived_height_is_minimum(&child_style),
 
                 relative_inset: if child_style.position() == Position::Relative {
                     let inset = child_style.inset().zip_size(constants.node_inner_size, |p, s| {
@@ -1949,6 +1954,13 @@ fn determine_hypothetical_cross_size(
         };
 
         let child_inner_cross = child_cross.unwrap_or_else(|| {
+            let target_main = child.target_size.main(constants.dir);
+            let ratio_cross = child
+                .ratio
+                .map(|ratio| if constants.is_row { ratio.height(target_main) } else { ratio.width(target_main) });
+            if let Some(ratio_cross) = ratio_cross.filter(|_| !(constants.is_row && child.ratio_height_is_minimum)) {
+                return ratio_cross.maybe_clamp(transferred_min_cross, transferred_max_cross).max(padding_border_sum);
+            }
             tree.compute_child_layout(
                 child.node,
                 LayoutInput {
@@ -1970,6 +1982,7 @@ fn determine_hypothetical_cross_size(
             )
             .size
             .get_abs(constants.dir.cross_axis())
+            .maybe_max(ratio_cross)
             .maybe_clamp(transferred_min_cross, transferred_max_cross)
             .max(padding_border_sum)
         });

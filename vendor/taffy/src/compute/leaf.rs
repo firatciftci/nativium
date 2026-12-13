@@ -1,5 +1,6 @@
 //! Computes size using styles and measure functions
 
+use crate::compute::ratio::derived_height_is_minimum;
 use crate::geometry::Size;
 #[cfg(feature = "content_size")]
 use crate::geometry::{Point, Rect};
@@ -61,8 +62,9 @@ where
         min_size: node_min_size,
         max_size: node_max_size,
         padding_border: pb_sum,
-        box_sizing_adjustment,
+        box_sizing_adjustment: if style.aspect_ratio_content_box() { pb_sum } else { box_sizing_adjustment },
         aspect_ratio,
+        ratio_height_is_minimum: derived_height_is_minimum(style),
     };
     let node_size = sizing.preferred_size(known_dimensions, style_size);
 
@@ -186,6 +188,7 @@ struct LeafSizing {
     box_sizing_adjustment: Size<f32>,
     /// Preferred width-to-height ratio.
     aspect_ratio: Option<f32>,
+    ratio_height_is_minimum: bool,
 }
 
 impl LeafSizing {
@@ -196,7 +199,7 @@ impl LeafSizing {
         let Some(ratio) = self.aspect_ratio else { return size };
 
         match (size.width, size.height) {
-            (Some(width), None) if style_size.width.is_some() => {
+            (Some(width), None) if style_size.width.is_some() && !self.ratio_height_is_minimum => {
                 Size { height: Some(self.height_from_width(self.clamp_width(width), ratio)), ..size }
             }
             (None, Some(height)) if style_size.height.is_some() => {
@@ -302,7 +305,7 @@ mod tests {
             aspect_ratio: Some(2.0),
             ..Style::default()
         };
-        assert_leaf_size(style.clone(), Size::NONE, Size::ZERO, Size { width: 100.0, height: 44.0 }, false);
+        assert_leaf_size(style.clone(), Size::NONE, Size::ZERO, Size { width: 100.0, height: 44.0 }, true);
         assert_leaf_size(
             Style {
                 max_size: Size { width: LengthPercentageAuto::from_length(60.0), height: LengthPercentageAuto::AUTO },
@@ -311,14 +314,14 @@ mod tests {
             Size::NONE,
             Size::ZERO,
             Size { width: 80.0, height: 34.0 },
-            false,
+            true,
         );
         assert_leaf_size(
             style,
             Size { width: Some(140.0), height: None },
             Size::ZERO,
             Size { width: 140.0, height: 64.0 },
-            false,
+            true,
         );
     }
 
@@ -337,7 +340,7 @@ mod tests {
             Size::NONE,
             Size::ZERO,
             Size { width: 100.0, height: 25.0 },
-            false,
+            true,
         );
     }
 
