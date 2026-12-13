@@ -1,11 +1,64 @@
 import type { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { execFile, spawn } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import process from "node:process";
+import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 const root = path.resolve(import.meta.dirname, "..");
+const XCRUN = `#!/bin/sh
+case "$2" in
+  list) printf '{"devices":{"runtime":[{"udid":"SN-FAKE","name":"sn-fake","state":"%s"}]}}' "$(cat "$SN_FAKE_STATE")" ;;
+  boot) echo Booted > "$SN_FAKE_STATE"; echo boot >> "$SN_FAKE_LOG" ;;
+  bootstatus) echo bootstatus >> "$SN_FAKE_LOG"; grep -q boot "$SN_FAKE_LOG" || sleep 60 ;;
+esac
+`;
+
+async function onFakeSimulator(
+  state: string,
+): Promise<{ seen: string; calls: string }> {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const bin = path.join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "xcrun"), XCRUN);
+  chmodSync(path.join(bin, "xcrun"), 0o755);
+  const stateFile = path.join(home, "state");
+  const log = path.join(home, "log");
+  writeFileSync(stateFile, state);
+  writeFileSync(log, "");
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [
+      "scripts/heavy.ts",
+      "--device=sn-fake",
+      "sh",
+      "-c",
+      'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE")"',
+    ],
+    {
+      cwd: root,
+      timeout: 20_000,
+      env: {
+        ...process.env,
+        HOME: home,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+        SN_HEAVY_LOCK: "held",
+        SN_FAKE_STATE: stateFile,
+        SN_FAKE_LOG: log,
+      },
+    },
+  );
+  return { seen: stdout.trim(), calls: readFileSync(log, "utf8") };
+}
 
 it("names a holder that has kept its budget for over 30 minutes while it waits", async () => {
   const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
@@ -49,3 +102,25 @@ it("names a holder that has kept its budget for over 30 minutes while it waits",
     holder.kill("SIGKILL");
   }
 }, 30_000);
+
+it.runIf(process.platform === "darwin")(
+  "boots a shut-down simulator before the command runs",
+  async () => {
+    expect(await onFakeSimulator("Shutdown")).toEqual({
+      seen: "SN-FAKE Booted",
+      calls: "boot\nbootstatus\n",
+    });
+  },
+  30_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "skips bootstatus on a booted simulator, where it can hang",
+  async () => {
+    expect(await onFakeSimulator("Booted")).toEqual({
+      seen: "SN-FAKE Booted",
+      calls: "",
+    });
+  },
+  30_000,
+);

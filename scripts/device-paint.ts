@@ -408,10 +408,6 @@ async function native(): Promise<Shot> {
   }
 }
 
-if (platform === "ios") {
-  quietly(["simctl", "boot", udid ?? ""]);
-  output("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
-}
 let expected: Shot;
 let actual: Shot;
 try {

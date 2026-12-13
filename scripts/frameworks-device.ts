@@ -456,8 +456,6 @@ if (unknown.length > 0)
   throw new Error(
     `${unknown.join(", ")} isn't in frameworks/; use ${Object.keys(APPS).join(", ")}`,
   );
-if (platform === "ios")
-  run("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
 if (process.env.DEVAPP === "1")
   run(process.execPath, [
     path.join(root, "scripts", `build-dev-${platform}.ts`),

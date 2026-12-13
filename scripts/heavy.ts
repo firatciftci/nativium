@@ -38,6 +38,7 @@ const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
 const MINIMUM_LEVEL = 40;
 const STALE_MINUTES = 30;
+const BOOT_SECONDS = 300;
 const cache = path.join(os.homedir(), ".cache", "nativium");
 const holders = path.join(cache, "heavy");
 const leases = path.join(cache, "devices");
@@ -226,17 +227,49 @@ async function lease(name: string): Promise<string> {
   return file;
 }
 
-function simulators(name: string): Array<string> {
+function listSimulators(): Array<{
+  udid: string;
+  name: string;
+  state: string;
+}> {
   if (process.platform !== "darwin") return [];
   const listed = output("xcrun", ["simctl", "list", "devices", "-j"]);
   if (listed === "") return [];
   const { devices } = JSON.parse(listed) as {
-    devices: Record<string, Array<{ udid: string; name: string }>>;
+    devices: Record<
+      string,
+      Array<{ udid: string; name: string; state: string }>
+    >;
   };
-  return Object.values(devices)
-    .flat()
+  return Object.values(devices).flat();
+}
+
+function simulators(name: string): Array<string> {
+  return listSimulators()
     .filter((device) => device.name === name)
     .map(({ udid }) => udid);
+}
+
+function isSimulatorBooted(udid: string): boolean {
+  return listSimulators().some(
+    (device) => device.udid === udid && device.state === "Booted",
+  );
+}
+
+function bootSimulator(udid: string): void {
+  if (isSimulatorBooted(udid)) return;
+  output("xcrun", ["simctl", "boot", udid]);
+  try {
+    execFileSync("xcrun", ["simctl", "bootstatus", udid, "-b"], {
+      stdio: "ignore",
+      timeout: BOOT_SECONDS * 1000,
+      killSignal: "SIGKILL",
+    });
+  } catch {}
+  if (!isSimulatorBooted(udid))
+    throw new Error(
+      `heavy: simulator ${udid} did not boot in ${BOOT_SECONDS} s`,
+    );
 }
 
 function readRemote(): { host: string; ports: Record<string, number> } | null {
@@ -377,6 +410,8 @@ async function run(): Promise<void> {
     const holder = await acquire(budget);
     owned.push(holder, `${holder}.protocol`);
   }
+  const udid = device?.env.SN_SIMULATOR_UDID;
+  if (udid != null) bootSimulator(udid);
   const serial = device?.env.ANDROID_SERIAL;
   if (serial != null && deviceName != null)
     await bootRemote(deviceName, serial);
