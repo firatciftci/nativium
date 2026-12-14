@@ -46,6 +46,7 @@ import {
   syncEditor,
 } from "./editor.ts";
 import { didRedo, didUndo, recordEdit } from "./history.ts";
+import { modifySelection } from "./modify.ts";
 import {
   Range,
   selectByUser,
@@ -812,6 +813,7 @@ function act(action: unknown): void {
 }
 
 export function installTextSelection(): void {
+  selectionHooks.modify = modifySelection;
   selectionHooks.changed = (changed) => {
     state.selection = changed;
     if (!state.isApplying) {

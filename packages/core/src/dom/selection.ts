@@ -57,8 +57,15 @@ export const selectionHooks: {
   type: (node: object) => number;
   fragment: (start: TreeNode, markup: string) => object;
   profile: () => "android" | "ios";
+  modify: (
+    selection: Selection,
+    alter: string,
+    direction: string,
+    granularity: string,
+  ) => void;
 } = {
   profile: () => "android",
+  modify: () => {},
   text: (range) => range.toString(),
   changed: () => {},
   nodeId: () => null,
@@ -1014,6 +1021,7 @@ type ControlSelection = { start: number; end: number; direction: string };
 
 const controls = new WeakMap<TextControl, ControlSelection>();
 const placed = new WeakSet<TextControl>();
+const undirected = new WeakSet<object>();
 const pendingChanges = new Set<EventSink>();
 const syncs: { push: (control: TextControl, state: ControlSelection) => void } =
   { push: () => {} };
@@ -1037,8 +1045,13 @@ export function isSelectionPlaced(control: TextControl): boolean {
   return placed.has(control);
 }
 
-export function reportedDirection(direction: string): string {
-  return direction === "none" && selectionHooks.profile() === "android"
+export function reportedDirection(
+  direction: string,
+  control: object | null = null,
+): string {
+  return direction === "none" &&
+    selectionHooks.profile() === "android" &&
+    (control == null || !undirected.has(control))
     ? "forward"
     : direction;
 }
@@ -1079,6 +1092,7 @@ export function selectControl(
     isPushed = true,
     isForced = false,
     isEventFired = true,
+    isUndirected = false,
   } = {},
 ): void {
   const length = control.value.length;
@@ -1088,6 +1102,8 @@ export function selectControl(
     direction === "forward" || direction === "backward" ? direction : "none";
   const state = controlSelection(control);
   placed.add(control);
+  if (isUndirected) undirected.add(control);
+  else undirected.delete(control);
   if (
     !isForced &&
     state.start === from &&
@@ -1409,7 +1425,7 @@ export class Selection {
     if (control != null) {
       const { start, end, direction } = controlState(slot, control);
       if (isIos) return direction;
-      return start === end ? "none" : reportedDirection(direction);
+      return start === end ? "none" : reportedDirection(direction, control);
     }
     const { range, isBackward } = slot;
     if (range == null || !slot.isDirectional) return "none";
@@ -1474,6 +1490,10 @@ export class Selection {
         "IndexSizeError",
       );
     return range;
+  }
+
+  modify(alter = "", direction = "", granularity = ""): void {
+    selectionHooks.modify(this, alter, direction, granularity);
   }
 
   removeAllRanges(): void {

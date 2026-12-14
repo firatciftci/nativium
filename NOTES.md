@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Selection.modify
+
+- `Selection.modify()` walks the rendered characters in the selection's scope, which is the editing host or else the document element. The walk collapses white space the way layout does, skips hidden text, counts a `<br>` or a preserved newline as a line break, counts a replaced element as one character, and puts a break between blocks. A character move steps over one grapheme cluster, a word move uses the core's word breaks, and a sentence move uses the core's sentence breaks within one paragraph. Line and paragraph moves use the core's text rectangles and keep the caret's x position across consecutive vertical moves, as Chromium does. `tools/oracle/test/selection.ts` compares ten groups of moves with Chromium.
+- In a `textarea`, a line move follows the lines of the value, while Chromium follows the wrapped lines.
+- `getClientRects()` on a range that starts right after a preserved newline no longer includes an empty rectangle at the end of the line before, which Chromium doesn't report.
+
 ### 2026-12-13: libwebrtc from source at Chrome's pin
 
 - What the browsers run. Chrome on Android implements `RTCPeerConnection` in Blink (`third_party/blink/renderer/modules/peerconnection`) over libwebrtc's C++ API (`PeerConnectionFactoryInterface`), at the WebRTC revision that the Chrome release pins. Chrome 160 stable (160.0.8195.35) pins WebRTC `af168e84bf68c2224eb4646cb142d0552276cf8e`. Chrome supplies its own sockets (the P2P socket service in the network process), codec factories (hardware through `media/gpu`, software through libvpx, dav1d, libaom, OpenH264, and FFmpeg), and an audio device of its own. It plays a remote track only through a media element. Safari on iOS also runs libwebrtc (`Source/ThirdParty/libwebrtc` in WebKit): sockets live in the network process (`NetworkRTCProvider`), codecs run in the GPU process on VideoToolbox (`LibWebRTCCodecs`), and a remote video track renders through `AVSampleBufferDisplayLayer` (`MediaPlayerPrivateMediaStreamAVFObjC`). Neither browser uses libwebrtc's Objective-C or Java SDK.
