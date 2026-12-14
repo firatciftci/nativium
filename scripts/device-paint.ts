@@ -200,6 +200,42 @@ const MEASURE = `JSON.stringify({
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
 })`;
 
+const SAFARI_METRICS = new Map<number, string>([
+  [5, "text metrics: Safari on iOS"],
+  [10, "text metrics: Safari on iOS"],
+  [11, "text metrics: Safari on iOS"],
+  [12, "text metrics: Safari on iOS"],
+  [13, "text metrics: Safari on iOS"],
+  [26, "text metrics: Safari on iOS"],
+]);
+
+const withSafariMetrics = (dpr: number): string => String.raw`(() => {
+  const probes = [...document.querySelectorAll("#sn-paint .probe")];
+  const sizes = new Set();
+  for (const index of ${JSON.stringify([...SAFARI_METRICS.keys()])}) {
+    for (const element of [probes[index], ...probes[index].querySelectorAll("*")]) {
+      const style = getComputedStyle(element);
+      if (!style.fontFamily.includes("sans-serif")) continue;
+      const size = parseFloat(style.fontSize);
+      sizes.add(size);
+      element.style.fontFamily = "sn-safari-" + size;
+    }
+  }
+  const dpr = ${dpr};
+  const faces = [...sizes].map((size) => {
+    const ascent = Math.ceil(size * 1577 / 2048);
+    const descent = Math.ceil(size * 471 / 2048);
+    const target = (ascent + Math.ceil((ascent + descent) * 0.15)) * dpr;
+    let chromium = target;
+    while (chromium + Math.floor((chromium + descent * dpr) * 0.15 + 0.5) > target) chromium -= 1;
+    return "@font-face { font-family: sn-safari-" + size + "; src: local('Helvetica'); ascent-override: " + chromium / dpr / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
+  });
+  const sheet = document.createElement("style");
+  sheet.textContent = faces.join("\n");
+  document.head.append(sheet);
+  return document.fonts.ready.then(() => 0);
+})()`;
+
 function output(command: string, args: Array<string>): string {
   return execFileSync(command, args, {
     encoding: "utf8",
@@ -406,7 +442,11 @@ async function chrome(): Promise<Shot> {
   }
 }
 
-async function oracle(dpr: number, width: number): Promise<Shot> {
+async function oracle(
+  dpr: number,
+  width: number,
+  hasSafariMetrics = false,
+): Promise<Shot> {
   const browser = await chromium.launch({
     args: [`--force-device-scale-factor=${dpr}`],
   });
@@ -419,6 +459,7 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
       hasTouch: true,
     });
     await page.goto(`${base}/oracle`);
+    if (hasSafariMetrics) await page.evaluate(withSafariMetrics(dpr));
     await delay(1000);
     const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
       Shot,
@@ -527,6 +568,7 @@ async function native(): Promise<Shot> {
 let expected: Shot;
 let actual: Shot;
 let fallback: Shot | null = null;
+let metrics: Shot | null = null;
 const reference = platform === "android" ? "Chrome" : "Chromium";
 try {
   execFileSync(
@@ -547,6 +589,8 @@ try {
       : await oracle(actual.dpr, actual.width);
   if (expected.lacking.length > 0)
     fallback = await oracle(actual.dpr, Math.round(actual.width));
+  if (platform === "ios")
+    metrics = await oracle(actual.dpr, actual.width, true);
 } finally {
   server.close();
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
@@ -580,11 +624,24 @@ try {
       lines[index] =
         `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
   }
+  if (metrics != null) {
+    const adjusted = compare(
+      await decode(page, metrics.png),
+      b,
+      metrics.probes,
+      actual.probes,
+      actual.dpr,
+    );
+    for (const [index, reason] of SAFARI_METRICS)
+      lines[index] =
+        `${adjusted[index]} against Chromium with ${reason} (${lines[index]} without)`;
+  }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
   if (expected.visible != null)
     writeFileSync(`${saved}-visible.png`, expected.visible);
+  if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
   writeFileSync(
     `${saved}-rects.json`,
     JSON.stringify({ expected: expected.probes, actual: actual.probes }),
