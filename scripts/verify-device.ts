@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import type { ViteDevServer } from "vite";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -510,20 +511,30 @@ async function checkFeed(
   );
 }
 
-function checkCorpus(server: string, failures: Array<string>): void {
-  const result = spawnSync(
+async function checkCorpus(
+  server: string,
+  failures: Array<string>,
+): Promise<void> {
+  const child = spawn(
     process.execPath,
     [path.join(repo, "scripts/corpus.ts"), platform],
     {
       cwd: repo,
-      encoding: "utf8",
       env: { ...process.env, CORPUS_HUB: server },
       stdio: ["ignore", "pipe", "inherit"],
     },
   );
-  const lines = result.stdout.split("\n").filter((line) => line !== "");
-  for (const line of lines)
-    if (/^(?:FAIL| {5})/.test(line)) failures.push(line.trim());
+  let output = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    output += chunk;
+  });
+  const [code] = (await once(child, "close")) as [number | null];
+  const lines = output.split("\n").filter((line) => line !== "");
+  const failed = lines.filter((line) => /^(?:FAIL| {5})/.test(line));
+  failures.push(...failed.map((line) => line.trim()));
+  if (code !== 0 && failed.length === 0)
+    failures.push(`the corpus check exited with code ${code}`);
   say(`  ${lines.at(-1) ?? "the corpus printed nothing"}`);
 }
 
@@ -673,7 +684,7 @@ async function runChecks(
     }
     case "corpus": {
       session.controller.close();
-      checkCorpus(hub, failures);
+      await checkCorpus(hub, failures);
       return attach(hub, name);
     }
     // No default
