@@ -298,6 +298,17 @@ typedef struct {
 } SnEdge;
 
 typedef struct {
+  SnLayer layer;
+  float area[4];
+  float slice[4];
+  uint8_t percent[4];
+  bool fill;
+  float widths[4];
+  uint8_t repeat[2];
+  float scale;
+} SnBorderImage;
+
+typedef struct {
   const SnShadow *shadows;
   size_t shadow_count;
   const SnLayer *layers;
@@ -313,6 +324,7 @@ typedef struct {
   size_t hole_count;
   const float (*clips)[4];
   size_t clip_count;
+  SnBorderImage border_image;
 } SnPaint;
 
 typedef struct {
@@ -700,6 +712,8 @@ bool sn_core_svg_filter(SnCore *core,
 SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
+
+size_t sn_border_image_pieces(const SnBorderImage *image, float width, float height, float *out);
 
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
 

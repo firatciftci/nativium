@@ -7,7 +7,6 @@ pub fn value(name: &str) -> Option<&'static str> {
 
 const INITIAL: &[(&str, &str)] = &[
     ("-webkit-border-horizontal-spacing", "0px"),
-    ("-webkit-border-image", "none"),
     ("-webkit-border-vertical-spacing", "0px"),
     ("-webkit-box-align", "stretch"),
     ("-webkit-box-decoration-break", "slice"),
@@ -47,11 +46,6 @@ const INITIAL: &[(&str, &str)] = &[
     ("background-blend-mode", "normal"),
     ("baseline-shift", "0px"),
     ("baseline-source", "auto"),
-    ("border-image-outset", "0"),
-    ("border-image-repeat", "stretch"),
-    ("border-image-slice", "100%"),
-    ("border-image-source", "none"),
-    ("border-image-width", "1"),
     ("border-shape", "none"),
     ("box-decoration-break", "slice"),
     ("break-after", "auto"),

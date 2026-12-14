@@ -500,6 +500,9 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     host.layerTile(raw, width, height, ratio)
 
+  internal fun borderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray =
+    host.borderImagePieces(raw, width, height)
+
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
   internal fun input(id: Int, value: String, start: Int, end: Int): String? = host.input(id, value, start, end)

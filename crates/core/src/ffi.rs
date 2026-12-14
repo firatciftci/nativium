@@ -252,6 +252,7 @@ pub const SN_EFFECT_FILTERS: u8 = 4;
 pub const SN_EFFECT_BACKDROP: u8 = 8;
 pub const SN_EFFECT_TABLE: u8 = 16;
 pub const SN_EFFECT_TEXT: u8 = 32;
+pub const SN_EFFECT_BORDER_IMAGE: u8 = 64;
 
 pub const SN_FILTER_SVG: u8 = 10;
 
@@ -315,6 +316,55 @@ pub struct SnLayer {
     pub resolution: f32,
 }
 
+impl SnLayer {
+    const NONE: Self = Self {
+        kind: 0,
+        url: SnStr::EMPTY,
+        origin: [0.0; 4],
+        position: [0.0; 4],
+        size_mode: 0,
+        size: [-1.0; 2],
+        tile: [0.0; 4],
+        step: [0.0; 2],
+        repeat: [0; 2],
+        clip: 0,
+        start: [0.0; 2],
+        end: [0.0; 2],
+        center: [0.0; 2],
+        radius: [0.0; 2],
+        angle: 0.0,
+        stops: std::ptr::null(),
+        stop_count: 0,
+        resolution: 1.0,
+    };
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SnBorderImage {
+    pub layer: SnLayer,
+    pub area: [f32; 4],
+    pub slice: [f32; 4],
+    pub percent: [u8; 4],
+    pub fill: bool,
+    pub widths: [f32; 4],
+    pub repeat: [u8; 2],
+    pub scale: f32,
+}
+
+impl SnBorderImage {
+    const NONE: Self = Self {
+        layer: SnLayer::NONE,
+        area: [0.0; 4],
+        slice: [0.0; 4],
+        percent: [0; 4],
+        fill: false,
+        widths: [0.0; 4],
+        repeat: [0; 2],
+        scale: 1.0,
+    };
+}
+
 pub const MENU_LIST: u8 = 5;
 pub const MENU_LIST_BUTTON: u8 = 6;
 
@@ -335,6 +385,7 @@ pub struct SnPaint {
     pub hole_count: usize,
     pub clips: *const [f32; 4],
     pub clip_count: usize,
+    pub border_image: SnBorderImage,
 }
 
 #[repr(C)]
@@ -984,11 +1035,14 @@ fn node_of(
         effects_of(style)
     };
     if economy {
-        effects &= !SN_EFFECT_BACKGROUND_IMAGES;
+        effects &= !(SN_EFFECT_BACKGROUND_IMAGES | SN_EFFECT_BORDER_IMAGE);
     }
     if effects & SN_EFFECT_BACKGROUND_IMAGES != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
+        if effects & SN_EFFECT_BORDER_IMAGE != 0 {
+            placed.subpixel.map(f32::to_bits).hash(&mut hasher);
+        }
         effects_key = hasher.finish();
     }
     let filter_key = core.html_filter_key(node.node);
@@ -1410,7 +1464,14 @@ fn effects_of(style: &ComputedStyle) -> (u8, u64) {
     let paint = &style.paint;
     let effects = [
         (!paint.shadows.is_empty(), SN_EFFECT_SHADOWS),
-        (paint.has_background_image(), SN_EFFECT_BACKGROUND_IMAGES),
+        (
+            paint.has_background_image() || paint.border_image.source != paint::Image::None,
+            SN_EFFECT_BACKGROUND_IMAGES,
+        ),
+        (
+            paint.border_image.source != paint::Image::None,
+            SN_EFFECT_BORDER_IMAGE,
+        ),
         (!paint.filters.is_empty(), SN_EFFECT_FILTERS),
         (!paint.backdrop.is_empty(), SN_EFFECT_BACKDROP),
     ]
@@ -1433,6 +1494,7 @@ fn effects_of(style: &ComputedStyle) -> (u8, u64) {
             &paint.origins,
             &paint.filters,
             &paint.backdrop,
+            &paint.border_image,
             style.color,
         )
     )
@@ -1672,7 +1734,7 @@ pub(crate) fn placements(core: &Core, tree: &PaintTree) -> Vec<Placement> {
 }
 
 fn keeps_subpixel(node: &SnNode) -> bool {
-    node.clip != 0 || node.effects & SN_EFFECT_TABLE != 0
+    node.clip != 0 || node.effects & (SN_EFFECT_TABLE | SN_EFFECT_BORDER_IMAGE) != 0
 }
 
 pub(crate) fn host_nodes(core: &Core) -> (Vec<SnNode>, HashMap<u32, [f32; 2]>) {
@@ -2783,6 +2845,7 @@ pub(crate) fn paint_of(
         hole_count: 0,
         clips: std::ptr::null(),
         clip_count: 0,
+        border_image: SnBorderImage::NONE,
     };
     let Some(mut frame) = core.frame(id).or_else(|| {
         (id & crate::layout::SYNTHETIC != 0 || core.member(id).is_some())
@@ -2792,6 +2855,7 @@ pub(crate) fn paint_of(
     }) else {
         return empty;
     };
+    let layout = [frame.width, frame.height];
     if let Some([width, height]) = snapped {
         frame.width = width;
         frame.height = height;
@@ -2904,8 +2968,6 @@ pub(crate) fn paint_of(
         let (tile, step) = paint::tile(origin, [x, y], explicit, fit, repeat, None);
         let start = stops.len();
         let mut layer = SnLayer {
-            kind: 0,
-            url: SnStr::EMPTY,
             origin,
             position: [x.px, x.pct, y.px, y.pct],
             size_mode,
@@ -2914,14 +2976,7 @@ pub(crate) fn paint_of(
             step,
             repeat,
             clip: paint.clips[cycle(paint.clips.len(), at)],
-            start: [0.0; 2],
-            end: [0.0; 2],
-            center: [0.0; 2],
-            radius: [0.0; 2],
-            angle: 0.0,
-            stops: std::ptr::null(),
-            stop_count: 0,
-            resolution: 1.0,
+            ..SnLayer::NONE
         };
         match image {
             paint::Image::None => {
@@ -2956,10 +3011,76 @@ pub(crate) fn paint_of(
         ranges.push((start, stops.len() - start));
         layers.push(layer);
     }
+    let image = &paint.border_image;
+    let mut border_image = SnBorderImage::NONE;
+    let border_stops = stops.len();
+    if shown > 0 && image.source != paint::Image::None {
+        let outset =
+            [0, 1, 2, 3].map(|side| image.outset[side].resolve(border[side], 0.0).unwrap_or(0.0));
+        let edge = |value: f32, axis: usize| crate::device::snap(value + shift[axis]);
+        let [left, top] = [edge(-outset[3], 0), edge(-outset[0], 1)];
+        let area = [
+            left,
+            top,
+            edge(layout[0] + outset[1], 0) - left,
+            edge(layout[1] + outset[2], 1) - top,
+        ];
+        let size = [area[2], area[3]];
+        let gradient = matches!(image.source, paint::Image::Gradient(_));
+        border_image = SnBorderImage {
+            area,
+            slice: image.slice.map(|(value, _)| value),
+            percent: image.slice.map(|(_, pct)| u8::from(pct)),
+            fill: image.fill,
+            widths: [0, 1, 2, 3].map(|side| {
+                let basis = size[usize::from(side % 2 == 0)];
+                match image.width[side].resolve(border[side], basis) {
+                    Some(width) => width,
+                    None if gradient => border[side],
+                    None => -1.0,
+                }
+            }),
+            repeat: image.repeat,
+            scale: crate::device::scale(),
+            layer: SnLayer {
+                tile: [0.0, 0.0, size[0], size[1]],
+                step: size,
+                ..SnLayer::NONE
+            },
+        };
+        let layer = &mut border_image.layer;
+        match &image.source {
+            paint::Image::None => {}
+            paint::Image::Url(url) => {
+                layer.kind = 1;
+                layer.url = SnStr::of(url);
+            }
+            paint::Image::Set(set) => {
+                layer.kind = 1;
+                layer.url = SnStr::of(&set.url);
+                layer.resolution = set.resolution;
+            }
+            paint::Image::Gradient(gradient) => {
+                let placed = paint::place_gradient(gradient, size, current);
+                layer.kind = placed.kind;
+                layer.start = placed.start;
+                layer.end = placed.end;
+                layer.center = placed.center;
+                layer.radius = placed.radius;
+                layer.angle = placed.angle;
+                stops.extend(placed.stops.into_iter().map(|(color, offset)| SnStop {
+                    color: color.into(),
+                    offset,
+                }));
+            }
+        }
+    }
     for (layer, (start, count)) in layers.iter_mut().zip(ranges) {
         layer.stops = stops[start..].as_ptr();
         layer.stop_count = count;
     }
+    border_image.layer.stops = stops[border_stops..].as_ptr();
+    border_image.layer.stop_count = stops.len() - border_stops;
     SnPaint {
         shadows: shadows.as_ptr(),
         shadow_count: shadows.len(),
@@ -2976,7 +3097,65 @@ pub(crate) fn paint_of(
         hole_count,
         clips,
         clip_count,
+        border_image,
     }
+}
+
+/// # Safety
+/// `image` must point to a border image from `sn_core_paint`, and `out` to room for nine
+/// pieces of 14 floats: the source rect in the image's natural units, the destination rect,
+/// the tile size, the first tile's origin, and the step between tiles. `width` and `height`
+/// are the image's natural size. Returns the number of pieces written.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_border_image_pieces(
+    image: *const SnBorderImage,
+    width: f32,
+    height: f32,
+    out: *mut f32,
+) -> usize {
+    let image = unsafe { &*image };
+    let size = [height, width, height, width];
+    let slice: [f32; 4] = std::array::from_fn(|side| {
+        let value = if image.percent[side] != 0 {
+            image.slice[side] / 100.0 * size[side]
+        } else {
+            image.slice[side]
+        };
+        value.min(size[side])
+    });
+    let scale = if image.scale > 0.0 { image.scale } else { 1.0 };
+    let widths: [f32; 4] = std::array::from_fn(|side| {
+        let width = if image.widths[side] < 0.0 {
+            slice[side]
+        } else {
+            image.widths[side]
+        };
+        width * scale
+    });
+    let area = image.area.map(|value| (value * scale).round());
+    let pieces = paint::border_image_pieces(
+        [width, height],
+        slice,
+        image.fill,
+        paint::snap_edge_widths(widths, area),
+        area,
+        image.repeat,
+    );
+    let out = unsafe { std::slice::from_raw_parts_mut(out, 9 * 14) };
+    for (piece, chunk) in pieces.iter().zip(out.chunks_mut(14)) {
+        chunk[..4].copy_from_slice(&piece.source);
+        let device = [
+            piece.dest.as_slice(),
+            &piece.tile,
+            &piece.start,
+            &piece.step,
+        ]
+        .concat();
+        for (to, value) in chunk[4..].iter_mut().zip(device) {
+            *to = value / scale;
+        }
+    }
+    pieces.len()
 }
 
 /// # Safety

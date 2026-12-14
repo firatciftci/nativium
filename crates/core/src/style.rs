@@ -2354,10 +2354,22 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 })
                 .collect()
         }
-        "border" => SIDES
-            .iter()
-            .flat_map(|side| expand(&format!("border-{side}"), value))
-            .collect(),
+        "border" => {
+            let sides: Vec<(String, String)> = SIDES
+                .iter()
+                .flat_map(|side| expand(&format!("border-{side}"), value))
+                .collect();
+            if sides.is_empty() {
+                return sides;
+            }
+            sides
+                .into_iter()
+                .chain(paint::reset_border_image(value, keyword))
+                .collect()
+        }
+        "border-image" | "-webkit-border-image" => {
+            paint::expand_border_image(value, keyword, name.starts_with('-'))
+        }
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {
@@ -3015,7 +3027,9 @@ impl ComputedStyle {
             self.border_radius[i] = from.border_radius[i];
             return;
         }
-        if let Some(rest) = name.strip_prefix("border-") {
+        if let Some(rest) = name.strip_prefix("border-")
+            && !rest.starts_with("image")
+        {
             for (i, side) in SIDES.iter().enumerate() {
                 if rest == format!("{side}-width") {
                     self.border_width[i] = from.border_width[i];

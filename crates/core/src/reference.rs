@@ -1,4 +1,5 @@
 use rustc_hash::FxHashMap as HashMap;
+use rustc_hash::FxHashSet as HashSet;
 use tiny_skia::{
     Color, FillRule, FilterQuality, GradientStop, IntRect, IntSize, LineCap, LineJoin,
     LinearGradient, Mask, MaskType, Paint, Path, PathBuilder, Pattern, Pixmap, PixmapPaint, Point,
@@ -88,6 +89,20 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
             Some((node.id, decoration::text_paint(core, position)?))
         })
         .collect();
+    let imaged: HashSet<u32> = nodes
+        .iter()
+        .filter(|node| {
+            core.render_node(node.id)
+                .and_then(|render| core.style(render.style_of))
+                .is_some_and(|style| {
+                    matches!(
+                        style.paint.border_image.source,
+                        crate::paint::Image::Gradient(_)
+                    )
+                })
+        })
+        .map(|node| node.id)
+        .collect();
     let by_id: HashMap<u32, &SnNode> = nodes.iter().map(|node| (node.id, node)).collect();
     let mut children: HashMap<u32, Vec<&SnNode>> = HashMap::default();
     for node in &nodes {
@@ -123,6 +138,7 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         masks,
         filters,
         texts,
+        imaged,
         children,
         by_id: by_id.clone(),
         base,
@@ -159,6 +175,7 @@ fn clip(groups: &[Group]) -> Option<&Mask> {
 
 struct Painter<'a> {
     core: &'a Core,
+    imaged: HashSet<u32>,
     size: IntSize,
     scale: f32,
     root: [f32; 2],
@@ -460,6 +477,9 @@ impl Painter<'_> {
             && let Some(path) = rounded(fill, fill_radii)
         {
             self.fill(&path, &solid(node.background), FillRule::Winding, matrix);
+        }
+        if self.imaged.contains(&node.id) {
+            return;
         }
         let sides: Vec<usize> = (0..4).filter(|&side| w[side] > 0.0).collect();
         let Some(&first) = sides.first() else {

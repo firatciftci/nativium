@@ -249,6 +249,7 @@ const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
 const SCROLLBAR_GUTTER: [&str; 3] = ["auto", "stable", "stable both-edges"];
 const SCROLLBAR_WIDTH: [&str; 3] = ["auto", "thin", "none"];
 const SCROLL_BEHAVIOR: [&str; 2] = ["auto", "smooth"];
+pub const BORDER_REPEATS: [&str; 4] = ["stretch", "repeat", "round", "space"];
 const RESIZE: [&str; 6] = ["none", "both", "horizontal", "vertical", "block", "inline"];
 pub const BLEND_MODES: [&str; 18] = [
     "normal",
@@ -300,6 +301,7 @@ pub struct Paint {
     pub scrollbar_gutter: u8,
     pub scrollbar_width: u8,
     pub smooth_scroll: bool,
+    pub border_image: BorderImage,
     pub isolate: bool,
     pub animated: bool,
     pub preserve_3d: bool,
@@ -341,11 +343,298 @@ impl Default for Paint {
             scrollbar_gutter: 0,
             scrollbar_width: 0,
             smooth_scroll: false,
+            border_image: BorderImage::default(),
             isolate: false,
             animated: false,
             preserve_3d: false,
             backface_hidden: false,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BorderExtent {
+    Number(f32),
+    Length(Len),
+    Auto,
+}
+
+impl BorderExtent {
+    fn css(self) -> String {
+        match self {
+            Self::Number(number) => values::serialize_number(number),
+            Self::Length(len) => len.css(),
+            Self::Auto => "auto".to_owned(),
+        }
+    }
+
+    pub fn resolve(self, border: f32, basis: f32) -> Option<f32> {
+        match self {
+            Self::Number(number) => Some(number * border),
+            Self::Length(len) => Some(len.resolve(basis)),
+            Self::Auto => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderImage {
+    pub source: Image,
+    pub slice: [(f32, bool); 4],
+    pub fill: bool,
+    pub width: [BorderExtent; 4],
+    pub outset: [BorderExtent; 4],
+    pub repeat: [u8; 2],
+}
+
+impl Default for BorderImage {
+    fn default() -> Self {
+        Self {
+            source: Image::None,
+            slice: [(100.0, true); 4],
+            fill: false,
+            width: [BorderExtent::Number(1.0); 4],
+            outset: [BorderExtent::Number(0.0); 4],
+            repeat: [0, 0],
+        }
+    }
+}
+
+fn border_slice(value: &str, units: &Units) -> Option<([(f32, bool); 4], bool)> {
+    let mut parts = words(value);
+    let fill = if parts.first() == Some(&"fill") {
+        parts.remove(0);
+        true
+    } else if parts.last() == Some(&"fill") {
+        parts.pop();
+        true
+    } else {
+        false
+    };
+    let each = |word: &&str| match word.strip_suffix('%') {
+        Some(pct) => values::number(pct, units)
+            .filter(|pct| *pct >= 0.0)
+            .map(|pct| (pct, true)),
+        None => values::number(word, units)
+            .filter(|number| *number >= 0.0)
+            .map(|number| (number.round(), false)),
+    };
+    let parsed: Vec<(f32, bool)> = parts.iter().map(each).collect::<Option<_>>()?;
+    Some((crate::shape::four(&parsed)?, fill))
+}
+
+fn border_extents(value: &str, units: &Units, outset: bool) -> Option<[BorderExtent; 4]> {
+    let each = |word: &&str| match values::number_or_length(word, units)? {
+        Ok(number) => (number >= 0.0).then_some(BorderExtent::Number(number)),
+        Err(len) if outset && len.pct != 0.0 => None,
+        Err(len) => (len.px >= 0.0 && len.pct >= 0.0).then_some(BorderExtent::Length(len)),
+    };
+    let parsed: Vec<BorderExtent> = words(value)
+        .iter()
+        .map(|word| {
+            if !outset && *word == "auto" {
+                Some(BorderExtent::Auto)
+            } else {
+                each(word)
+            }
+        })
+        .collect::<Option<_>>()?;
+    crate::shape::four(&parsed)
+}
+
+fn sides_css<T: PartialEq>(sides: &[T; 4], each: impl Fn(&T) -> String) -> String {
+    let count = if sides[1] != sides[3] {
+        4
+    } else if sides[0] != sides[2] {
+        3
+    } else if sides[0] != sides[1] {
+        2
+    } else {
+        1
+    };
+    sides[..count]
+        .iter()
+        .map(each)
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+fn border_slice_css(image: &BorderImage) -> String {
+    let slices = sides_css(&image.slice, |(value, pct)| {
+        let number = values::serialize_number(*value);
+        if *pct { format!("{number}%") } else { number }
+    });
+    if image.fill {
+        format!("{slices} fill")
+    } else {
+        slices
+    }
+}
+
+fn border_repeat_css(repeat: [u8; 2]) -> String {
+    let name = |index: u8| BORDER_REPEATS[usize::from(index.min(3))];
+    if repeat[0] == repeat[1] {
+        name(repeat[0]).to_owned()
+    } else {
+        format!("{} {}", name(repeat[0]), name(repeat[1]))
+    }
+}
+
+pub fn border_image_css(image: &BorderImage, current: Rgba) -> String {
+    if image.source == Image::None {
+        return "none".to_owned();
+    }
+    format!(
+        "{} {} / {} / {} {}",
+        image_css(&image.source, current),
+        border_slice_css(image),
+        sides_css(&image.width, |extent| extent.css()),
+        sides_css(&image.outset, |extent| extent.css()),
+        border_repeat_css(image.repeat)
+    )
+}
+
+const BORDER_IMAGE_LONGHANDS: [(&str, &str); 5] = [
+    ("border-image-source", "none"),
+    ("border-image-slice", "100%"),
+    ("border-image-width", "1"),
+    ("border-image-outset", "0"),
+    ("border-image-repeat", "stretch"),
+];
+
+pub fn reset_border_image(value: &str, keyword: bool) -> Vec<(String, String)> {
+    BORDER_IMAGE_LONGHANDS
+        .iter()
+        .map(|(name, initial)| {
+            let value = if keyword { value } else { initial };
+            ((*name).to_owned(), value.to_owned())
+        })
+        .collect()
+}
+
+pub fn expand_border_image(value: &str, keyword: bool, webkit: bool) -> Vec<(String, String)> {
+    if keyword {
+        return reset_border_image(value, true);
+    }
+    let Some(mut parts) = border_image_parts(value) else {
+        return Vec::new();
+    };
+    if webkit && let Some(slice) = &mut parts[1] {
+        *slice = fill_slice(slice);
+    }
+    BORDER_IMAGE_LONGHANDS
+        .iter()
+        .zip(parts)
+        .map(|((name, initial), part)| {
+            (
+                (*name).to_owned(),
+                part.unwrap_or_else(|| (*initial).to_owned()),
+            )
+        })
+        .collect()
+}
+
+fn fill_slice(slice: &str) -> String {
+    let numbers: Vec<&str> = words(slice)
+        .into_iter()
+        .filter(|word| *word != "fill")
+        .collect();
+    format!("{} fill", numbers.join(" "))
+}
+
+pub fn webkit_border_image_css(value: &str) -> Option<String> {
+    let [source, slice, width, outset, repeat] = border_image_parts(value)?;
+    let mut out: Vec<String> = Vec::new();
+    out.extend(source);
+    out.extend(slice.as_deref().map(fill_slice));
+    for part in [width, outset].into_iter().flatten() {
+        out.push(format!("/ {part}"));
+    }
+    out.extend(repeat);
+    Some(out.join(" "))
+}
+
+pub fn border_image_parts(value: &str) -> Option<[Option<String>; 5]> {
+    let units = &crate::style::NO_UNITS;
+    let mut spaced = String::new();
+    let mut last = 0;
+    for (index, ch) in values::top_level(value) {
+        if ch == '/' {
+            spaced.push_str(&value[last..index]);
+            spaced.push_str(" / ");
+            last = index + 1;
+        }
+    }
+    spaced.push_str(&value[last..]);
+    let tokens = words(&spaced);
+    let is_slice = |word: &str| {
+        word == "fill" || values::number(word.strip_suffix('%').unwrap_or(word), units).is_some()
+    };
+    let mut parts: [Option<String>; 5] = Default::default();
+    let mut at = 0;
+    while at < tokens.len() {
+        let token = tokens[at];
+        if parts[0].is_none() && image(token, units, false).is_some() {
+            parts[0] = Some(token.to_owned());
+            at += 1;
+        } else if parts[4].is_none() && BORDER_REPEATS.contains(&token) {
+            let mut end = at + 1;
+            if tokens
+                .get(end)
+                .is_some_and(|next| BORDER_REPEATS.contains(next))
+            {
+                end += 1;
+            }
+            parts[4] = Some(tokens[at..end].join(" "));
+            at = end;
+        } else if parts[1].is_none() && is_slice(token) {
+            let mut end = at;
+            while end < tokens.len() && is_slice(tokens[end]) {
+                end += 1;
+            }
+            let slice = tokens[at..end].join(" ");
+            border_slice(&slice, units)?;
+            parts[1] = Some(if tokens[at..end].contains(&"fill") {
+                fill_slice(&slice)
+            } else {
+                slice
+            });
+            at = end;
+            for slot in [2, 3] {
+                if tokens.get(at) != Some(&"/") {
+                    break;
+                }
+                at += 1;
+                let mut end = at;
+                while end < tokens.len()
+                    && tokens[end] != "/"
+                    && border_extents(tokens[end], units, slot == 3).is_some()
+                {
+                    end += 1;
+                }
+                if end > at {
+                    border_extents(&tokens[at..end].join(" "), units, slot == 3)?;
+                    parts[slot] = Some(tokens[at..end].join(" "));
+                } else if slot == 3 || tokens.get(end) != Some(&"/") {
+                    return None;
+                }
+                at = end;
+            }
+        } else {
+            return None;
+        }
+    }
+    if let Some(repeat) = &parts[4] {
+        border_repeats(repeat)?;
+    }
+    parts.iter().any(Option::is_some).then_some(parts)
+}
+
+fn border_repeats(value: &str) -> Option<[u8; 2]> {
+    match words(value).as_slice() {
+        [one] => keyword(&BORDER_REPEATS, one).map(|index| [index, index]),
+        [x, y] => Some([keyword(&BORDER_REPEATS, x)?, keyword(&BORDER_REPEATS, y)?]),
+        _ => None,
     }
 }
 
@@ -1101,6 +1390,11 @@ pub fn is_longhand(name: &str) -> bool {
             | "scrollbar-gutter"
             | "scrollbar-width"
             | "scroll-behavior"
+            | "border-image-source"
+            | "border-image-slice"
+            | "border-image-width"
+            | "border-image-outset"
+            | "border-image-repeat"
             | "isolation"
             | "transform-style"
             | "backface-visibility"
@@ -1287,6 +1581,24 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "resize" => keyword(&RESIZE, if value == "auto" { "both" } else { value })
             .map(|resize| paint.resize = resize)
             .is_some(),
+        "border-image-source" => image(value, units, dark)
+            .map(|source| paint.border_image.source = source)
+            .is_some(),
+        "border-image-slice" => border_slice(value, units)
+            .map(|(slice, fill)| {
+                paint.border_image.slice = slice;
+                paint.border_image.fill = fill;
+            })
+            .is_some(),
+        "border-image-width" => border_extents(value, units, false)
+            .map(|width| paint.border_image.width = width)
+            .is_some(),
+        "border-image-outset" => border_extents(value, units, true)
+            .map(|outset| paint.border_image.outset = outset)
+            .is_some(),
+        "border-image-repeat" => border_repeats(value)
+            .map(|repeat| paint.border_image.repeat = repeat)
+            .is_some(),
         "scroll-behavior" => keyword(&SCROLL_BEHAVIOR, &value.to_ascii_lowercase())
             .map(|behavior| paint.smooth_scroll = behavior == 1)
             .is_some(),
@@ -1371,6 +1683,14 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "scrollbar-gutter" => paint.scrollbar_gutter = from.scrollbar_gutter,
         "scrollbar-width" => paint.scrollbar_width = from.scrollbar_width,
         "scroll-behavior" => paint.smooth_scroll = from.smooth_scroll,
+        "border-image-source" => paint.border_image.source = from.border_image.source.clone(),
+        "border-image-slice" => {
+            paint.border_image.slice = from.border_image.slice;
+            paint.border_image.fill = from.border_image.fill;
+        }
+        "border-image-width" => paint.border_image.width = from.border_image.width,
+        "border-image-outset" => paint.border_image.outset = from.border_image.outset,
+        "border-image-repeat" => paint.border_image.repeat = from.border_image.repeat,
         "isolation" => paint.isolate = from.isolate,
         "transform-style" => paint.preserve_3d = from.preserve_3d,
         "backface-visibility" => paint.backface_hidden = from.backface_hidden,
@@ -1849,6 +2169,12 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "scrollbar-gutter" => SCROLLBAR_GUTTER[usize::from(paint.scrollbar_gutter)].to_owned(),
         "scrollbar-width" => SCROLLBAR_WIDTH[usize::from(paint.scrollbar_width)].to_owned(),
         "scroll-behavior" => SCROLL_BEHAVIOR[usize::from(paint.smooth_scroll)].to_owned(),
+        "border-image-source" => image_css(&paint.border_image.source, current),
+        "border-image-slice" => border_slice_css(&paint.border_image),
+        "border-image-width" => sides_css(&paint.border_image.width, |extent| extent.css()),
+        "border-image-outset" => sides_css(&paint.border_image.outset, |extent| extent.css()),
+        "border-image-repeat" => border_repeat_css(paint.border_image.repeat),
+        "border-image" | "-webkit-border-image" => border_image_css(&paint.border_image, current),
         "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
         "transform-style" => if paint.preserve_3d {
             "preserve-3d"
@@ -2840,4 +3166,162 @@ pub fn rounded_dashes(
         round: dash.round,
         pieces,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NinePiece {
+    pub source: [f32; 4],
+    pub dest: [f32; 4],
+    pub tile: [f32; 2],
+    pub start: [f32; 2],
+    pub step: [f32; 2],
+}
+
+fn border_axis(rule: u8, start: f32, length: f32, tile: f32) -> Option<[f32; 3]> {
+    if tile <= 0.0 || !tile.is_finite() {
+        return None;
+    }
+    match rule {
+        1 => {
+            let centered = start + (length - tile) / 2.0;
+            let first = centered - ((centered - start) / tile).ceil() * tile;
+            Some([tile, first, tile])
+        }
+        2 => {
+            let count = (length / tile).round().max(1.0);
+            let tile = length / count;
+            Some([tile, start, tile])
+        }
+        3 => {
+            let count = (length / tile).floor();
+            if count < 1.0 {
+                return None;
+            }
+            let gap = (length - count * tile) / (count + 1.0);
+            Some([tile, start + gap, tile + gap])
+        }
+        _ => Some([length, start, length]),
+    }
+}
+
+pub fn snap_edge_widths(widths: [f32; 4], area: [f32; 4]) -> [f32; 4] {
+    let mut fit = 1.0f32;
+    for (sum, room) in [
+        (widths[0] + widths[2], area[3]),
+        (widths[1] + widths[3], area[2]),
+    ] {
+        if sum > 0.0 {
+            fit = fit.min(room / sum);
+        }
+    }
+    let mut out = widths.map(|width| width * fit);
+    for (start, end, extent) in [(0, 2, area[3]), (3, 1, area[2])] {
+        if (out[start] + out[end] - extent).abs() < 1e-3 {
+            out[start] = out[start].round();
+            out[end] = extent - out[start];
+        } else {
+            out[start] = out[start].floor();
+            out[end] = out[end].floor();
+        }
+    }
+    out
+}
+
+pub fn border_image_pieces(
+    size: [f32; 2],
+    slice: [f32; 4],
+    fill: bool,
+    widths: [f32; 4],
+    area: [f32; 4],
+    repeat: [u8; 2],
+) -> Vec<NinePiece> {
+    let [iw, ih] = size;
+    let [x, y, w, h] = area;
+    let [t, r, b, l] = [
+        slice[0].min(ih),
+        slice[1].min(iw),
+        slice[2].min(ih),
+        slice[3].min(iw),
+    ];
+    let mut fit = 1.0f32;
+    for (sum, room) in [(widths[0] + widths[2], h), (widths[1] + widths[3], w)] {
+        if sum > 0.0 {
+            fit = fit.min(room / sum);
+        }
+    }
+    let [wt, wr, wb, wl] = widths.map(|width| width * fit);
+    let (source_w, source_h) = (iw - l - r, ih - t - b);
+    let (middle_w, middle_h) = (w - wl - wr, h - wt - wb);
+    let ratio = |dest: f32, source: f32| {
+        let scale = dest / source;
+        (scale.is_finite() && scale > 0.0).then_some(scale)
+    };
+    let mut pieces = Vec::new();
+    let mut push =
+        |source: [f32; 4], dest: [f32; 4], across: Option<[f32; 3]>, down: Option<[f32; 3]>| {
+            if source[2] <= 0.0 || source[3] <= 0.0 || dest[2] <= 0.0 || dest[3] <= 0.0 {
+                return;
+            }
+            let (Some([tile_w, start_x, step_x]), Some([tile_h, start_y, step_y])) = (across, down)
+            else {
+                return;
+            };
+            pieces.push(NinePiece {
+                source,
+                dest,
+                tile: [tile_w, tile_h],
+                start: [start_x, start_y],
+                step: [step_x, step_y],
+            });
+        };
+    let stretched = |start: f32, length: f32| Some([length, start, length]);
+    for (source, dest) in [
+        ([0.0, 0.0, l, t], [x, y, wl, wt]),
+        ([iw - r, 0.0, r, t], [x + w - wr, y, wr, wt]),
+        ([iw - r, ih - b, r, b], [x + w - wr, y + h - wb, wr, wb]),
+        ([0.0, ih - b, l, b], [x, y + h - wb, wl, wb]),
+    ] {
+        push(
+            source,
+            dest,
+            stretched(dest[0], dest[2]),
+            stretched(dest[1], dest[3]),
+        );
+    }
+    for (source, dest) in [
+        ([l, 0.0, source_w, t], [x + wl, y, middle_w, wt]),
+        ([l, ih - b, source_w, b], [x + wl, y + h - wb, middle_w, wb]),
+    ] {
+        let tile = ratio(dest[3], source[3]).map_or(0.0, |scale| source[2] * scale);
+        push(
+            source,
+            dest,
+            border_axis(repeat[0], dest[0], dest[2], tile),
+            stretched(dest[1], dest[3]),
+        );
+    }
+    for (source, dest) in [
+        ([0.0, t, l, source_h], [x, y + wt, wl, middle_h]),
+        ([iw - r, t, r, source_h], [x + w - wr, y + wt, wr, middle_h]),
+    ] {
+        let tile = ratio(dest[2], source[2]).map_or(0.0, |scale| source[3] * scale);
+        push(
+            source,
+            dest,
+            stretched(dest[0], dest[2]),
+            border_axis(repeat[1], dest[1], dest[3], tile),
+        );
+    }
+    if fill {
+        let across = ratio(wt, t).or(ratio(wb, b)).unwrap_or(1.0);
+        let down = ratio(wl, l).or(ratio(wr, r)).unwrap_or(1.0);
+        let dest = [x + wl, y + wt, middle_w, middle_h];
+        push(
+            [l, t, source_w, source_h],
+            dest,
+            border_axis(repeat[0], dest[0], dest[2], source_w * across),
+            border_axis(repeat[1], dest[1], dest[3], source_h * down),
+        );
+    }
+    pieces
 }
