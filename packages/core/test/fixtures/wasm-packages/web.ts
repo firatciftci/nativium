@@ -11,12 +11,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { build } from "vite";
 
-const TYPES: Record<string, string> = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".wasm": "application/wasm",
-};
-
 function readTree(directory: string): Map<string, Buffer> {
   const files = new Map<string, Buffer>();
   const entries = readdirSync(directory, { recursive: true });
@@ -28,9 +22,14 @@ function readTree(directory: string): Map<string, Buffer> {
   return files;
 }
 
-export async function webPage(browser: Browser): Promise<Page> {
+export const TYPES: Record<string, string> = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".wasm": "application/wasm",
+};
+
+export async function webFiles(): Promise<Map<string, Buffer>> {
   const outDir = mkdtempSync(path.join(tmpdir(), "nativium-wasm-packages-"));
-  let files: Map<string, Buffer>;
   try {
     await build({
       root: import.meta.dirname,
@@ -38,10 +37,14 @@ export async function webPage(browser: Browser): Promise<Page> {
       logLevel: "silent",
       build: { outDir, assetsInlineLimit: 0, target: "esnext" },
     });
-    files = readTree(outDir);
+    return readTree(outDir);
   } finally {
     rmSync(outDir, { recursive: true, force: true });
   }
+}
+
+export async function webPage(browser: Browser): Promise<Page> {
+  const files = await webFiles();
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await page.route("http://localhost/**", async (route) => {
     const { pathname } = new URL(route.request().url());

@@ -52,6 +52,90 @@ const MODULES: Record<string, string> = {
     (func (export "passThrough") call $call)
     (func (export "trap") unreachable)
   )`,
+  legacy: `(module
+    (import "env" "call" (func $call))
+    (tag $e (export "e") (param i32))
+    (func $thrower (param i32) local.get 0 throw $e)
+    (func (export "caught") (param i32) (result i32)
+      try (result i32)
+        local.get 0
+        call $thrower
+        i32.const 0
+      catch $e
+        i32.const 1
+        i32.add
+      end)
+    (func (export "delegated") (result i32)
+      try (result i32)
+        block
+          try
+            i32.const 5
+            call $thrower
+          delegate 1
+        end
+        i32.const 0
+      catch $e
+      end)
+    (func (export "outward")
+      try
+        i32.const 9
+        call $thrower
+      delegate 0)
+    (func (export "rethrown") (result i32)
+      try (result i32)
+        try
+          i32.const 7
+          call $thrower
+        catch_all
+          try
+            call $call
+          catch_all
+          end
+          rethrow 0
+        end
+        i32.const 0
+      catch $e
+      end)
+    (func (export "js") (result i32)
+      try (result i32)
+        call $call
+        i32.const 0
+      catch_all
+        i32.const 1
+      end)
+    (func (export "jsRethrown")
+      try
+        call $call
+      catch_all
+        rethrow 0
+      end)
+    (func (export "params") (param i32) (result i32)
+      local.get 0
+      try (param i32) (result i32)
+        call $thrower
+        i32.const 0
+      catch $e
+        i32.const 100
+        i32.add
+      catch_all
+        i32.const -1
+      end)
+    (func (export "branch") (param i32) (result i32)
+      block $out (result i32)
+        try (result i32)
+          i32.const 3
+          local.get 0
+          br_if $out
+          drop
+          i32.const 4
+          call $thrower
+          i32.const 0
+        catch $e
+          i32.const 2
+          br $out
+        end
+      end)
+  )`,
 };
 export async function assemble(): Promise<Modules> {
   const wabt = await wabtInit();
@@ -641,6 +725,55 @@ export const SCENARIOS: Record<string, Entry> = {
           ),
         ],
       };
+    },
+  },
+  legacy: {
+    title: "runs the legacy exception-handling instructions like Chromium",
+    isolation: [false],
+    run: async ({ legacy }) => {
+      const bytes = new Uint8Array(legacy ?? []);
+      const thrown = new Error("from js");
+      let isThrowing = true;
+      const { instance } = await WebAssembly.instantiate(bytes, {
+        env: {
+          call: () => {
+            if (isThrowing) throw thrown;
+          },
+        },
+      });
+      const exports = instance.exports as Record<
+        string,
+        (...args: Array<number>) => number
+      >;
+      const call = (name: string, ...args: Array<number>): unknown => {
+        try {
+          return exports[name]?.(...args);
+        } catch (error) {
+          if (error === thrown) return "same error";
+          return error instanceof WebAssembly.Exception
+            ? [
+                "exception",
+                error.is(instance.exports.e as WebAssembly.Tag),
+                error.getArg(instance.exports.e as WebAssembly.Tag, 0),
+              ]
+            : String(error);
+        }
+      };
+      const results: Record<string, unknown> = {
+        validate: WebAssembly.validate(bytes),
+        caught: call("caught", 41),
+        delegated: call("delegated"),
+        outward: call("outward"),
+        rethrown: call("rethrown"),
+        js: call("js"),
+        jsRethrown: call("jsRethrown"),
+        params: call("params", 8),
+        branchOut: call("branch", 1),
+        branchCaught: call("branch", 0),
+      };
+      isThrowing = false;
+      results.quiet = call("js");
+      return results;
     },
   },
   streaming: {
