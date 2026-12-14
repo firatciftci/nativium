@@ -44,6 +44,11 @@
   kind: environment guard
   reason: Needs the WPT checkout that pnpm wasm:wpt makes in ~/.cache/nativium/wpt-src, or SN_WPT.
   track: wasm
+- file: packages/core/test/wasm-wpt.test.ts
+  match: gc/exported-object.tentative.any.js
+  kind: known difference
+  reason: Node V8 can't make a proxy refuse private fields, so headless WebAssembly GC objects accept them; the Hermes hosts match Chromium.
+  track: hermes
 - file: packages/core/test/wasm-wpt.ts
   match: esm-integration
   kind: dropped WPT file

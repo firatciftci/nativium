@@ -86,6 +86,7 @@ export function wptBundle(name: string): string {
     "utf8",
   );
   return `(async () => {
+if (typeof document !== "undefined") for (const title of Array.from(document.getElementsByTagName("title"))) title.remove();
 ${harness}
 setup({ explicit_done: true, output: false, explicit_timeout: true });
 const finished = new Promise((resolve) => {
