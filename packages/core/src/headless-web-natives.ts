@@ -25,7 +25,9 @@ function missing(name: string, member: string): DOMException {
   );
 }
 
-export function webNatives(): HeadlessNatives {
+export function webNatives(
+  builtIns: Record<string, HeadlessStub> = {},
+): HeadlessNatives {
   const stubs = new Map<string, HeadlessStub>();
   const emitters = new Map<
     string,
@@ -35,7 +37,7 @@ export function webNatives(): HeadlessNatives {
   return {
     bind: (name, _descriptor, emit, web) => {
       emitters.set(name, emit);
-      const stub = webStub(web);
+      const stub = builtIns[name] ?? webStub(web);
       if (stub != null) stubs.set(name, stub);
       return stub != null;
     },

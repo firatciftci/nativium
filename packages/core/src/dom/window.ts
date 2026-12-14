@@ -96,6 +96,7 @@ import {
   WheelEvent,
   withEventHandlers,
 } from "#web/events";
+import { installFileSystem } from "#web/file-system";
 import { FileList } from "#web/form-data";
 import {
   gamepadVisibility,
@@ -812,6 +813,7 @@ function installStorageManager(): { storage?: StorageManager } {
     writable: true,
     configurable: true,
   });
+  installFileSystem(false);
   return { storage: createStorageManager(store) };
 }
 
