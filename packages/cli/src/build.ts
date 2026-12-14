@@ -282,7 +282,13 @@ export async function bundleApp(
     hasDriver = false,
     hasBytecode = true,
     outDir,
-  }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
+    origin: originOverride,
+  }: {
+    hasDriver?: boolean;
+    hasBytecode?: boolean;
+    outDir?: string;
+    origin?: string;
+  } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
   const integrations = await findIntegrations(path.resolve(root));
@@ -297,7 +303,11 @@ export async function bundleApp(
   const capabilities = JSON.parse(
     readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
-  const origin = (options.origin ?? "https://localhost").replace(/\/+$/, "");
+  const origin = (
+    originOverride ??
+    options.origin ??
+    "https://localhost"
+  ).replace(/\/+$/, "");
   const manifestFile = findManifest(root);
   const web = manifestFile == null ? null : webApp(manifestFile, origin);
   const linked = link(root, {
