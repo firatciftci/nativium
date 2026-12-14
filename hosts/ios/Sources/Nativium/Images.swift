@@ -118,6 +118,7 @@ final class Images {
 
   var deliver: ((Array<NSNumber>) -> Void)?
   var backgroundLoaded: ((URL) -> Void)?
+  var displayed: (() -> Void)?
   private var loading: Set<URL> = []
   private var failed: Set<URL> = []
   private var rendering: Set<String> = []
@@ -203,6 +204,7 @@ final class Images {
       guard let image = try? await pipeline.image(for: request), !Task.isCancelled, let view, view.imageKey == key
       else { return }
       view.showImage(image.cgImage)
+      self?.displayed?()
     }
     sources[id] = source
   }
@@ -225,6 +227,7 @@ final class Images {
       self?.store(image, key: key, url: url)
       guard let view, view.imageKey == key else { return }
       view.showImage(image)
+      self?.displayed?()
     }
   }
 

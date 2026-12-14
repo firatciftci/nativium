@@ -1052,7 +1052,7 @@ impl Core {
 
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
-        device::set_scale(env.scale);
+        device::set_env(&env);
         if old.scale != env.scale {
             self.drawings.clear();
             self.drawing_generation += 1;
@@ -2614,7 +2614,7 @@ impl Core {
     }
 
     pub fn update(&mut self) {
-        device::set_scale(self.env.scale);
+        device::set_env(&self.env);
         if std::mem::take(&mut self.fonts_reported) {
             self.update_font_gates();
         }
@@ -3524,7 +3524,13 @@ impl Core {
                 continue;
             };
             let svg = &style.svg;
-            if svg.clip_path.is_none() && svg.clip_shape.is_none() {
+            let rect = style.clip.filter(|_| {
+                matches!(
+                    style.position,
+                    style::Position::Absolute | style::Position::Fixed
+                )
+            });
+            if svg.clip_path.is_none() && svg.clip_shape.is_none() && rect.is_none() {
                 continue;
             }
             if self
@@ -3550,7 +3556,27 @@ impl Core {
                         |shape| shape.element(area),
                     ))
                 }
-                (None, None) => continue,
+                (None, None) => {
+                    let Some([top, right, bottom, left]) = rect else {
+                        continue;
+                    };
+                    let origin = self
+                        .absolute(index, false)
+                        .map_or([0.0; 2], |frame| [frame.x, frame.y]);
+                    let scale = self.env.scale.max(1.0);
+                    let snap = |value: f32, axis: usize| {
+                        ((origin[axis] + value) * scale).round() / scale - origin[axis]
+                    };
+                    let left = snap(left.unwrap_or(0.0), 0);
+                    let top = snap(top.unwrap_or(0.0), 1);
+                    let right = snap(right.unwrap_or(width), 0).max(left);
+                    let bottom = snap(bottom.unwrap_or(height), 1).max(top);
+                    vector::ClipSource::Shape(format!(
+                        "<rect x=\"{left}\" y=\"{top}\" width=\"{}\" height=\"{}\"/>",
+                        right - left,
+                        bottom - top
+                    ))
+                }
             };
             let id = node.id;
             let (markup, built) = vector::clip(
@@ -4510,7 +4536,7 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
-        device::set_scale(self.env.scale);
+        device::set_env(&self.env);
         if let Some((pseudo, name)) = name.split_once(' ') {
             return self.boxless_pseudo_value(id, pseudo, name);
         }

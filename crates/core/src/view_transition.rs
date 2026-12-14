@@ -863,6 +863,41 @@ impl Core {
         }
     }
 
+    pub fn stale_captures(&self, changed: &[NodeId], removed: bool) -> Vec<NodeId> {
+        let mut stale: Vec<NodeId> = Vec::new();
+        for transition in self.transitions.list.iter().filter(|t| !t.is_held) {
+            let live: Vec<NodeId> = transition
+                .captures
+                .iter()
+                .filter_map(|capture| Some(capture.new.as_ref()?.0))
+                .collect();
+            if removed {
+                for id in live {
+                    if !stale.contains(&id) {
+                        stale.push(id);
+                    }
+                }
+                continue;
+            }
+            for &id in changed {
+                if transition.nodes.iter().any(|&(node, ..)| node == id) {
+                    continue;
+                }
+                let mut cursor = Some(id);
+                while let Some(node) = cursor {
+                    if transition.hidden.contains(&node) {
+                        if live.contains(&node) && !stale.contains(&node) {
+                            stale.push(node);
+                        }
+                        break;
+                    }
+                    cursor = self.tree.node(node).parent;
+                }
+            }
+        }
+        stale
+    }
+
     pub(crate) fn transition_pseudo(&self, scope: NodeId, tag: &str) -> Option<NodeId> {
         let (part, name) = parse_tag(tag)?;
         let transition = self.transition(scope)?;

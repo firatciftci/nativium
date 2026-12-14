@@ -323,6 +323,8 @@ impl Core {
             || paint.isolate
             || style.svg.clip_path.is_some()
             || style.svg.clip_shape.is_some()
+            || style.clip.is_some()
+                && matches!(style.position, Position::Absolute | Position::Fixed)
             || style.svg.mask.as_ref().is_some_and(|mask| mask.is_active())
             || paint.perspective.is_some()
             || preserves

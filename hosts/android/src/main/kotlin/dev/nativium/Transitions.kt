@@ -35,6 +35,7 @@ internal class Transitions(context: Context, private val root: NativiumView) {
   private val images = HashMap<String, Bitmap>()
   private val viewers = HashMap<String, WeakReference<NodeView>>()
   private val live = ArrayList<Shot>()
+  private var isChanged = false
 
   fun show(url: String, view: NodeView) {
     viewers[url] = WeakReference(view)
@@ -54,7 +55,12 @@ internal class Transitions(context: Context, private val root: NativiumView) {
             request.optBoolean("viewport"),
             request.optDouble("opacity", 1.0).toFloat(),
           )
-        if (request.optBoolean("live")) live.add(shot) else capture(shot)
+        if (request.optBoolean("live")) {
+          live.add(shot)
+          isChanged = true
+        } else {
+          capture(shot)
+        }
       }
       "release" -> {
         val prefix = request.optString("image")
@@ -65,8 +71,14 @@ internal class Transitions(context: Context, private val root: NativiumView) {
     }
   }
 
+  fun contentChanged() {
+    isChanged = live.isNotEmpty()
+  }
+
   fun refresh() {
-    for (shot in live) capture(shot)
+    val stale = root.staleCaptures()
+    for (shot in live) if (isChanged || shot.id in stale) capture(shot)
+    isChanged = false
   }
 
   private fun capture(shot: Shot) {
