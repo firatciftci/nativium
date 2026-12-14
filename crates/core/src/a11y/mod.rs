@@ -2333,30 +2333,31 @@ impl Accessibility {
             node.add_action(Action::Focus);
         }
         if !is_disabled {
-            let clickable = matches!(
-                role,
-                Role::Button
-                    | Role::DefaultButton
-                    | Role::Link
-                    | Role::CheckBox
-                    | Role::RadioButton
-                    | Role::Switch
-                    | Role::ListBoxOption
-                    | Role::MenuListOption
-                    | Role::MenuItem
-                    | Role::MenuItemCheckBox
-                    | Role::MenuItemRadio
-                    | Role::Tab
-                    | Role::TreeItem
-                    | Role::DisclosureTriangle
-                    | Role::ComboBox
-                    | Role::ColorWell
-                    | Role::DateInput
-                    | Role::DateTimeInput
-                    | Role::MonthInput
-                    | Role::WeekInput
-                    | Role::TimeInput
-            ) || focusable && !text_like;
+            let clickable =
+                matches!(
+                    role,
+                    Role::Button
+                        | Role::DefaultButton
+                        | Role::Link
+                        | Role::CheckBox
+                        | Role::RadioButton
+                        | Role::Switch
+                        | Role::ListBoxOption
+                        | Role::MenuListOption
+                        | Role::MenuItem
+                        | Role::MenuItemCheckBox
+                        | Role::MenuItemRadio
+                        | Role::Tab
+                        | Role::TreeItem
+                        | Role::DisclosureTriangle
+                        | Role::ComboBox
+                        | Role::ColorWell
+                        | Role::DateInput
+                        | Role::DateTimeInput
+                        | Role::MonthInput
+                        | Role::WeekInput
+                        | Role::TimeInput
+                ) || focusable && !text_like && !matches!(role, Role::Dialog | Role::AlertDialog);
             if clickable {
                 node.add_action(Action::Click);
             }

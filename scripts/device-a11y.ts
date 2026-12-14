@@ -24,7 +24,7 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 
-const lab = path.join(root, "apps/lab");
+const app = path.join(root, "apps/counter");
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
 const only = process.argv.slice(2);
@@ -88,7 +88,7 @@ const port = await freePort();
 function drive(script: string): string {
   return output("pnpm", [
     "--dir",
-    lab,
+    app,
     "nativium",
     "drive",
     "eval",
@@ -173,14 +173,14 @@ execFileSync(
     path.join(root, `scripts/build-dev-${platform}.ts`),
     "--device",
     platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
-    lab,
+    app,
   ],
   { stdio: "inherit" },
 );
 const dev = spawn(
   "pnpm",
   ["nativium", "dev", platform, "--on", device, "--port", String(port)],
-  { cwd: lab, stdio: ["ignore", "inherit", "inherit"], detached: true },
+  { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
 );
 const server = new SnapshotServer();
 await server.start();

@@ -411,3 +411,19 @@ it("presents a list marker as its own element and keeps its item apart when the 
   };
   expect(readerMismatches(root, reader)).toEqual([]);
 });
+
+it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
+  const app = render(Title);
+  document.body.innerHTML =
+    '<dialog><div tabindex="0">Card</div><button>Close</button></dialog>';
+  document.querySelector("dialog")?.showModal();
+  const actions = (role: string): Array<string> => {
+    for (const node of walk(app.a11y()))
+      if (node.role === role) return node.actions ?? [];
+    return [];
+  };
+  expect(actions("dialog")).toContain("focus");
+  expect(actions("dialog")).not.toContain("click");
+  expect(actions("button")).toContain("click");
+  expect(actions("generic")).toContain("click");
+});
