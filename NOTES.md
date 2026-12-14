@@ -2786,6 +2786,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On Karger, `packages/core/test/file-system-chromium.test.ts` sometimes ends with an unhandled `InvalidStateError: the file was already closed` after its worker probe passes, which fails `pnpm fast` even though every test passed. It happened in two of three runs on 2026-12-14.
 - An object whose prototype is a typed array gets its own property when a canonical numeric key such as `"-1"` is written to it, where V8 stops at the typed array's [[Set]] and stores nothing, because Hermes patch `0047` checks only the receiver. Two test262 tests stay skipped.
 - `Reflect.set` with an out-of-bounds integer key on a typed array and a different receiver doesn't follow the spec's TypedArraySetElement steps in Hermes. Seven test262 tests stay skipped.
 - Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
