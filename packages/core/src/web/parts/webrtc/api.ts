@@ -16,6 +16,7 @@ import {
   MediaStream,
   MediaStreamTrack,
 } from "#web/parts/mediastream";
+import type { RTCCertificate } from "./certificate.ts";
 import type { Dict } from "./convert.ts";
 import type {
   RTCRtpReceiver,
@@ -25,11 +26,17 @@ import type {
 import type { RTCStatsReport } from "./stats.ts";
 import type { Reader, WebRTCHost } from "./wire.ts";
 import {
+  certificateHandle,
+  keyRequest,
+  wrapCertificate,
+} from "./certificate.ts";
+import {
   dictionary,
   enforceRange,
   enumValue,
   long,
   member,
+  sequence,
   stringSequence,
 } from "./convert.ts";
 import {
@@ -237,6 +244,7 @@ type ChannelState = "connecting" | "open" | "closing" | "closed";
 
 type Configuration = {
   bundlePolicy: (typeof BUNDLE_POLICIES)[number];
+  certificates: Array<NonNullable<ReturnType<typeof certificateHandle>>>;
   encodedInsertableStreams: boolean;
   iceCandidatePoolSize: number;
   iceServers: Array<{
@@ -272,11 +280,18 @@ function parseConfiguration(value: unknown, prefix: string): Configuration {
           "RTCBundlePolicy",
           member("RTCConfiguration", "bundlePolicy", prefix),
         );
-  if (dict.certificates !== undefined)
-    stringSequence(
-      dict.certificates,
-      member("RTCConfiguration", "certificates", prefix),
-    );
+  const certificates: Configuration["certificates"] = [];
+  if (dict.certificates !== undefined) {
+    const where = member("RTCConfiguration", "certificates", prefix);
+    for (const value of sequence(dict.certificates, where)) {
+      const handle = certificateHandle(value);
+      if (handle == null)
+        throw new TypeError(
+          `${where}Failed to convert value to 'RTCCertificate'.`,
+        );
+      certificates.push(handle);
+    }
+  }
   const isEncodedInsertableStreams = Boolean(dict.encodedInsertableStreams);
   const iceCandidatePoolSize =
     dict.iceCandidatePoolSize === undefined
@@ -370,6 +385,7 @@ function parseConfiguration(value: unknown, prefix: string): Configuration {
   }
   return {
     bundlePolicy,
+    certificates,
     encodedInsertableStreams: isEncodedInsertableStreams,
     iceCandidatePoolSize,
     iceServers,
@@ -742,12 +758,54 @@ withEventHandlers(RTCSctpTransport, ["statechange"]);
 idl(RTCSctpTransport);
 
 export class RTCPeerConnection extends EventTarget {
+  static async generateCertificate(
+    ...args: Array<unknown>
+  ): Promise<RTCCertificate> {
+    if (args.length === 0)
+      throw missingArguments("RTCPeerConnection", 1, 0, "generateCertificate");
+    const { isRsa, modulus, expires } = keyRequest(args[0]);
+    return new Promise((resolve, reject) => {
+      const id = request({
+        resolve: (reader) => {
+          const handle = {
+            id: reader.number(),
+            expires: reader.number(),
+            fingerprint: { algorithm: reader.string(), value: reader.string() },
+          };
+          registry.register(handle, handle.id);
+          resolve(wrapCertificate(handle));
+        },
+        reject: (reader) => {
+          reject(
+            new DOMException(
+              `Failed to execute 'generateCertificate' on 'RTCPeerConnection': ${readError(reader).message}`,
+              "OperationError",
+            ),
+          );
+        },
+      });
+      host()
+        .number(id)
+        .flag(isRsa)
+        .number(modulus)
+        .number(expires)
+        .call(OP.generateCertificate);
+    });
+  }
+
   constructor(configuration?: unknown) {
     super();
     const prefix = "Failed to construct 'RTCPeerConnection': ";
     const config = parseConfiguration(configuration, prefix);
+    if (config.certificates.some((handle) => handle.expires <= Date.now()))
+      throw new DOMException(
+        `${prefix}Expired certificate(s).`,
+        "InvalidAccessError",
+      );
     const target = host();
-    writeConfiguration(target.number(0), config);
+    writeConfiguration(target, config);
+    target.number(config.certificates.length);
+    for (const handle of config.certificates) target.number(handle.id);
     const id = target.call(OP.createPeer);
     if (id === 0)
       throw new DOMException(
@@ -1158,7 +1216,9 @@ export class RTCPeerConnection extends EventTarget {
     const { configuration } = peerSlot(this);
     return {
       bundlePolicy: configuration.bundlePolicy,
-      certificates: [],
+      certificates: configuration.certificates.map((handle) =>
+        wrapCertificate(handle),
+      ),
       encodedInsertableStreams: configuration.encodedInsertableStreams,
       iceCandidatePoolSize: configuration.iceCandidatePoolSize,
       iceServers: configuration.iceServers.map((server) => ({
@@ -1181,9 +1241,14 @@ export class RTCPeerConnection extends EventTarget {
     const prefix =
       "Failed to execute 'setConfiguration' on 'RTCPeerConnection': ";
     const config = parseConfiguration(configuration, prefix);
+    const { certificates } = slot.configuration;
     if (
       config.encodedInsertableStreams !==
-      slot.configuration.encodedInsertableStreams
+        slot.configuration.encodedInsertableStreams ||
+      config.certificates.length !== certificates.length ||
+      config.certificates.some(
+        (handle, index) => handle !== certificates[index],
+      )
     )
       throw new DOMException(
         `${prefix}Attempted to modify the PeerConnection's configuration in an unsupported way.`,

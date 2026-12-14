@@ -11,6 +11,7 @@ export {
   RTCSctpTransport,
   RTCSessionDescription,
 } from "./webrtc/api.ts";
+export { RTCCertificate } from "./webrtc/certificate.ts";
 export { RTCDTMFSender, RTCDTMFToneChangeEvent } from "./webrtc/dtmf.ts";
 export {
   RTCRtpReceiver,
