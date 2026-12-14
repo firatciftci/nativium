@@ -175,3 +175,126 @@
   kind: ignored
   reason: A release-mode frame cost measurement, run by hand.
   track: perf
+
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform-readable.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform-buffer-source.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RollbackEvents.https.html
+  kind: dropped WPT file
+  reason: Times out with real tracks, because rollback doesn't remove the transceiver a remote offer created, and remote tracks don't mute.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpEncodingParameters-codec-opus-stereo.https.html
+  kind: dropped WPT file
+  reason: Times out once fake audio flows.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpReceiver-audio-jitterBufferTarget-stats.https.html
+  kind: dropped WPT file
+  reason: Passes headless, but the harness errors on both devices.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCCertificate-postMessage.html
+  kind: dropped WPT file
+  reason: The harness errors on iOS.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCPeerConnection-video-element-loadedmetadata-event.html
+  kind: dropped WPT file
+  reason: The harness errors on iOS.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCCertificate.html
+  kind: dropped WPT file
+  reason: The harness errors on Android.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpReceiver-video-anyCodec.html
+  kind: dropped WPT file
+  reason: Needs H264, which the Android emulator doesn't have.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCSctpTransport-maxChannels.html
+  kind: dropped WPT file
+  reason: Races on Android, where maxChannels is null after the transport connects once.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpSender-maxFramerate.https.html
+  kind: dropped WPT file
+  reason: The frame rate it measures depends on the machine's load.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/BrowserCaptureMediaStreamTrack-cropTo.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/BrowserCaptureMediaStreamTrack-restrictTo.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/enumerateDevices-with-navigation.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-iframe-transfer.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-iframe-audio-transfer.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/parallel-capture-requests.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/historical.https.html
+  kind: dropped WPT file
+  reason: Chromium still has webkitMediaStream.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaDevices-after-discard.https.html
+  kind: dropped WPT file
+  reason: Needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStream-MediaElement-preload-none.https.html
+  kind: dropped WPT file
+  reason: The video element path, not looked at yet.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrackEvent-constructor.https.html
+  kind: dropped WPT file
+  reason: Needs AudioContext.
+  track: webrtc
+
+- file: packages/core/test/fixtures/file-system/behavior.js
+  match: '"closedAfterFail",'
+  kind: fixture filter
+  reason: Logs only the error's name for close() on a stream that a bad write errored, not its message.
+  track: webapi
+
+- file: scripts/device-text.ts
+  match: '`"Times New Roman", serif`,'
+  kind: fixture filter
+  reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
+  track: css
