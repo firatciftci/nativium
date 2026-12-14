@@ -143,6 +143,8 @@ const CALLS: Record<
   }),
   pushUnsubscribe: () => false,
   pushPermission: () => "granted",
+  syncTags: () => [],
+  periodicSyncTags: () => [],
 };
 
 async function finishPush(local: LocalService): Promise<void> {
