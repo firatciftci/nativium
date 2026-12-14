@@ -1978,6 +1978,16 @@ const IMPL: Record<string, Impl> = {
     if (first != null) return first;
     return s.host.getError(s.ctx);
   },
+  clearDepth: (s, [depth]) => {
+    s.host.clearDepthf(s.ctx, Number(depth));
+  },
+  depthRange: (s, [near, far]) => {
+    if (Number(near) > Number(far)) {
+      synthesize(s, C.INVALID_OPERATION);
+      return;
+    }
+    s.host.depthRangef(s.ctx, Number(near), Number(far));
+  },
   getSupportedExtensions: (s) =>
     s.isLost ? null : [...supportedExtensions(s)],
   getExtension: (s, [name]) =>
