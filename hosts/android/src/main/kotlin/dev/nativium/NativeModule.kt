@@ -483,6 +483,7 @@ internal class NativeModules(
         "sn.permissions" to ::PermissionsHost,
         "sn.system" to ::SystemHost,
         "sn.storage" to ::StorageHost,
+        "sn.fs" to ::FileSystemHost,
         "sn.clipboard" to ::ClipboardHost,
         "sn.sockets" to ::SocketsHost,
         "sn.uploads" to ::UploadsHost,

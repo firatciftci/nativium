@@ -1,6 +1,7 @@
 import type { Plugin } from "vite";
 import { build } from "vite";
 import { modulePath } from "./modules.ts";
+import { transformSpec } from "./native/generate-js.ts";
 import { parseSpec } from "./native/spec.ts";
 
 export const TARGET = "es2026";
@@ -36,12 +37,13 @@ export async function buildScript(
           const file = id.split("?", 1)[0] ?? id;
           if (!file.endsWith(".native.ts")) return null;
           const spec = parseSpec(file, code);
-          return spec == null
-            ? null
-            : {
-                code: `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
-                map: null,
-              };
+          if (spec == null) return null;
+          return {
+            code: spec.workers
+              ? transformSpec(code, spec, "native", release == null)
+              : `import { relayModule } from ${JSON.stringify(RELAY)};\nexport default relayModule(${JSON.stringify(spec.name)});\n`,
+            map: null,
+          };
         },
       },
       ...(release ?? []),

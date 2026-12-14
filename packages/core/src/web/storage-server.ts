@@ -355,6 +355,15 @@ class Session {
     }
   }
 
+  private async estimate(id: number): Promise<void> {
+    try {
+      const estimate = await navigator.storage.estimate();
+      this.reply(["reply", id, true, estimate]);
+    } catch (error) {
+      this.reply(["reply", id, false, error]);
+    }
+  }
+
   private async databases(id: number): Promise<void> {
     try {
       const list = await this.engine.indexedDB.indexedDB.databases();
@@ -382,6 +391,10 @@ class Session {
       }
       case "databases": {
         void this.databases(handle);
+        return;
+      }
+      case "estimate": {
+        void this.estimate(handle);
         return;
       }
       case "caches": {
