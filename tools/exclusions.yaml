@@ -4,15 +4,20 @@
   track: release
 
 - file: packages/cli/test/frameworks/vm.ts
-  match: "(vm != null && existsSync(vm) ? it : it.skip)"
+  match: "(hasVm ? it : it.skip)"
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: hermes
 - file: packages/cli/test/frameworks/vm.ts
-  match: "(vm != null && existsSync(vm) ? it.concurrent : it.skip)"
+  match: "(hasVm ? it.concurrent : it.skip)"
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: hermes
+- file: packages/cli/test/css-export.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
 - file: packages/core/test/reference-error.test.ts
   match: reports an unresolvable reference in Hermes
   kind: environment guard
