@@ -1152,9 +1152,21 @@ function coreText(sheet: CSSStyleSheet): string {
   const imports = importedText(sheet, new Set());
   const source = imports === "" ? state.source : `${imports}\n${state.source}`;
   const { mediaText } = sheet.media;
-  return mediaText === "" || source.trim() === ""
-    ? source
-    : `@media ${mediaText} {\n${source}\n}`;
+  const text =
+    mediaText === "" || source.trim() === ""
+      ? source
+      : `@media ${mediaText} {\n${source}\n}`;
+  const owner = scopeOwner(sheet, text);
+  return owner == null ? text : `@-sn-owner ${owner};\n${text}`;
+}
+
+function scopeOwner(sheet: CSSStyleSheet, text: string): number | null {
+  if (!/@scope/i.test(text)) return null;
+  const node: unknown = Reflect.get(topSheet(sheet), "__ownerNode");
+  if (!(node instanceof SNElement)) return null;
+  const parent = node.parentNode;
+  if (parent instanceof SNShadowRoot) return slots(parent.host).nodeId;
+  return parent instanceof SNElement ? slots(parent).nodeId : null;
 }
 
 function wantedSheets(

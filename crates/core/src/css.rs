@@ -38,6 +38,13 @@ pub struct Rule {
     pub containers: Vec<Vec<ContainerQuery>>,
     pub starting: bool,
     pub revalidate: bool,
+    pub scopes: Vec<std::rc::Rc<Scope>>,
+}
+
+#[derive(Debug)]
+pub struct Scope {
+    pub start: Option<Vec<Selector<Impl>>>,
+    pub end: Vec<Selector<Impl>>,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +66,7 @@ pub struct Sheet {
     pub pages: Vec<PageRule>,
     pub position_tries: Vec<(String, Vec<Declaration>)>,
     pub view_transitions: Vec<ViewTransitionRule>,
+    pub owner: Option<crate::tree::NodeId>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -515,6 +523,8 @@ enum Prelude {
     Page(Vec<PageSelector>),
     StartingStyle,
     ViewTransition,
+    Scope(Option<String>, Option<String>),
+    Owner(crate::tree::NodeId),
     Skip,
 }
 
@@ -528,6 +538,7 @@ struct SheetParser<'s> {
     starting: bool,
     selectors: SelectorParser,
     parents: Vec<String>,
+    scopes: Vec<std::rc::Rc<Scope>>,
 }
 
 impl SheetParser<'_> {
@@ -575,7 +586,7 @@ impl SheetParser<'_> {
 
     fn rule(&self, selectors: Vec<Selector<Impl>>, declarations: Vec<Declaration>) -> Rule {
         let keys = selectors.iter().map(key_of).collect();
-        let revalidate = selectors.iter().any(depends_on_neighbors);
+        let revalidate = !self.scopes.is_empty() || selectors.iter().any(depends_on_neighbors);
         Rule {
             selectors,
             keys,
@@ -585,6 +596,7 @@ impl SheetParser<'_> {
             containers: self.containers.clone(),
             starting: self.starting,
             revalidate,
+            scopes: self.scopes.clone(),
         }
     }
 }
@@ -672,6 +684,53 @@ impl<'i> RuleBodyItemParser<'i, BodyItem, ()> for Body<'_, '_> {
     fn parse_qualified(&self) -> bool {
         true
     }
+}
+
+fn is_list(selectors: &str) -> String {
+    if selectors.contains(',') {
+        format!(":is({selectors})")
+    } else {
+        selectors.to_owned()
+    }
+}
+
+fn scoped_text(text: &str) -> String {
+    let mut parser = Parser::new(text);
+    let parts: Vec<String> = parser
+        .parse_comma_separated(|part| {
+            let from = part.position();
+            let explicit = refers_to_scope(part);
+            let text = part.slice_from(from).trim();
+            Ok::<String, ParseError<()>>(if explicit {
+                text.to_owned()
+            } else {
+                format!(":where(:scope) {text}")
+            })
+        })
+        .unwrap_or_default();
+    substitute_parent(&parts.join(", "), ":where(:scope)")
+}
+
+fn refers_to_scope(input: &mut Parser) -> bool {
+    let mut found = false;
+    let mut after_colon = false;
+    while let Ok(token) = input.next_including_whitespace_and_comments().cloned() {
+        found |= match &token {
+            Token::Delim('&') => true,
+            Token::Ident(name) => after_colon && name.eq_ignore_ascii_case("scope"),
+            _ => false,
+        };
+        after_colon = matches!(token, Token::Colon);
+        if matches!(
+            token,
+            Token::Function(_) | Token::ParenthesisBlock | Token::SquareBracketBlock
+        ) {
+            found |= input
+                .parse_nested_block(|inner| Ok::<bool, ParseError<()>>(refers_to_scope(inner)))
+                .unwrap_or(false);
+        }
+    }
+    found
 }
 
 fn substitute_parent(text: &str, parent: &str) -> String {
@@ -829,6 +888,34 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 Prelude::PositionTry(name)
             }
             "starting-style" => Prelude::StartingStyle,
+            "-sn-owner" => Prelude::Owner(
+                crate::tree::NodeId::try_from(input.expect_integer()?)
+                    .map_err(|_| ParseError::custom(()))?,
+            ),
+            "scope" => {
+                let start = input
+                    .try_parse(|i| {
+                        i.expect_parenthesis_block()?;
+                        i.parse_nested_block(|inner| {
+                            let from = inner.position();
+                            while inner.next().is_ok() {}
+                            Ok::<String, ParseError<()>>(inner.slice_from(from).trim().to_owned())
+                        })
+                    })
+                    .ok();
+                let end = if input.try_parse(|i| i.expect_ident_matching("to")).is_ok() {
+                    input.expect_parenthesis_block()?;
+                    Some(input.parse_nested_block(|inner| {
+                        let from = inner.position();
+                        while inner.next().is_ok() {}
+                        Ok::<String, ParseError<()>>(inner.slice_from(from).trim().to_owned())
+                    })?)
+                } else {
+                    None
+                };
+                input.expect_exhausted()?;
+                Prelude::Scope(start, end)
+            }
             "view-transition" if input.is_exhausted() => Prelude::ViewTransition,
             "page" => Prelude::Page(if input.is_exhausted() {
                 Vec::new()
@@ -880,6 +967,10 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             }
             return Ok(());
         }
+        if let Prelude::Owner(owner) = prelude {
+            self.sheet.owner = Some(owner);
+            return Ok(());
+        }
         if let Prelude::Layer(names) = prelude {
             for name in names {
                 let mut path = self.layer.clone();
@@ -908,6 +999,30 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 self.containers.pop();
             }
             Prelude::Supports(true) => self.nested(input),
+            Prelude::Scope(start, end) => {
+                let start = match (start, self.parents.last()) {
+                    (Some(text), Some(parent)) => {
+                        Some(self.parse_selectors(&substitute_parent(&text, &is_list(parent))))
+                    }
+                    (Some(text), None) => Some(self.parse_selectors(&text)),
+                    (None, Some(parent)) => Some(self.parse_selectors(parent)),
+                    (None, None) => None,
+                };
+                let end = match end {
+                    Some(text) => self.parse_selectors(&scoped_text(&text)),
+                    None => Some(Vec::new()),
+                };
+                let (Some(start), Some(end)) =
+                    (start.map_or(Some(None), |start| start.map(Some)), end)
+                else {
+                    return Err(ParseError::custom(()));
+                };
+                self.scopes.push(std::rc::Rc::new(Scope { start, end }));
+                let parents = std::mem::take(&mut self.parents);
+                self.nested(input);
+                self.parents = parents;
+                self.scopes.pop();
+            }
             Prelude::StartingStyle => {
                 let saved = self.starting;
                 self.starting = true;
@@ -1024,7 +1139,10 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                     margins,
                 });
             }
-            Prelude::Supports(false) | Prelude::Skip | Prelude::Namespace(..) => {}
+            Prelude::Supports(false)
+            | Prelude::Skip
+            | Prelude::Namespace(..)
+            | Prelude::Owner(_) => {}
         }
         Ok(())
     }
@@ -1037,6 +1155,14 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
 
     fn parse_prelude(&mut self, input: &mut Parser<'i>) -> Result<Self::Prelude, Fail<'i>> {
         let start = input.position();
+        if self.parents.is_empty() && !self.scopes.is_empty() {
+            while input.next().is_ok() {}
+            let text = scoped_text(input.slice_from(start));
+            let selectors = self
+                .parse_selectors(&text)
+                .ok_or_else(|| ParseError::custom(()))?;
+            return Ok((selectors, text));
+        }
         let Some(parent) = self.parents.last() else {
             let list = SelectorList::parse(&self.selectors, input, ParseRelative::No)
                 .map_err(|_| ParseError::custom(()))?;
@@ -1047,12 +1173,7 @@ impl<'i> QualifiedRuleParser<'i> for SheetParser<'_> {
         };
         let relative = SelectorList::parse(&self.selectors, input, ParseRelative::ForNesting)
             .map_err(|_| ParseError::custom(()))?;
-        let parent = if parent.contains(',') {
-            format!(":is({parent})")
-        } else {
-            parent.clone()
-        };
-        let text = substitute_parent(&relative.to_css_string(), &parent);
+        let text = substitute_parent(&relative.to_css_string(), &is_list(parent));
         let selectors = self
             .parse_selectors(&text)
             .ok_or_else(|| ParseError::custom(()))?;
@@ -1096,6 +1217,7 @@ pub fn parse_sheet(css: &str, supports: Supports) -> Sheet {
         starting: false,
         selectors: SelectorParser::default(),
         parents: Vec::new(),
+        scopes: Vec::new(),
     };
     sheet_parser.nested(&mut parser);
     sheet
