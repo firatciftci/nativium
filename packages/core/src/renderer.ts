@@ -686,6 +686,11 @@ class Bridge {
     this.schedule();
   }
 
+  unsettle(): void {
+    this.isUnsettled = true;
+    this.schedule();
+  }
+
   schedule(): void {
     if (this.isScheduled) return;
     this.isScheduled = true;
@@ -3533,6 +3538,21 @@ export function elementWithId(root: SNParent, id: string): SNElement | null {
   return null;
 }
 
+export function indicatedElement(
+  root: SNParent,
+  fragment: string,
+): SNElement | null {
+  const found = elementWithId(root, fragment);
+  if (found != null) return found;
+  for (const element of descendants(root))
+    if (
+      slots(element).tag === "a" &&
+      slots(element).attributes.get("name") === fragment
+    )
+      return element;
+  return null;
+}
+
 type ShadowRootInit = {
   mode: "open" | "closed";
   delegatesFocus?: boolean;
@@ -6354,12 +6374,17 @@ function resnap(isScheduled: boolean): void {
   }
 }
 
+export function setFragmentTarget(target: SNElement | null): void {
+  askCore({ op: "snapTarget", target: slots(target)?.nodeId ?? null });
+  bridge.unsettle();
+}
+
 export function scrollToFragment(
   target: SNElement | null,
   isTop: boolean,
   scroller: SNElement | null = html,
 ): void {
-  askCore({ op: "snapTarget", target: slots(target)?.nodeId ?? null });
+  setFragmentTarget(target);
   frames.lag = frames.isInside ? 0 : 1;
   if (target != null) {
     target.scrollIntoView();

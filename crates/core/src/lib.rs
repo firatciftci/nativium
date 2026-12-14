@@ -968,10 +968,11 @@ impl Core {
                 .pending(id, [number("left"), number("top")], [flag("x"), flag("y")])
                 .map_or(serde_json::Value::Null, |found| landing(id, &found)),
             "snapTarget" => {
-                self.snap_target = op
+                let target = op
                     .get("target")
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|id| u32::try_from(id).ok());
+                self.set_target(target);
                 serde_json::Value::Null
             }
             _ => {
@@ -1364,6 +1365,29 @@ impl Core {
         }
     }
 
+    fn set_target(&mut self, target: Option<NodeId>) {
+        let before = std::mem::replace(&mut self.snap_target, target);
+        if before == target {
+            return;
+        }
+        for (id, on) in [(before, false), (target, true)] {
+            let Some(id) = id else { continue };
+            let Some(element) = self.tree.element_mut(id) else {
+                continue;
+            };
+            let before = element.state.0;
+            element.state.0 = if on {
+                before | State::TARGET
+            } else {
+                before & !State::TARGET
+            };
+            if element.state.0 != before {
+                self.states_changed(id, State::TARGET);
+                self.dirty = true;
+            }
+        }
+    }
+
     fn states_changed(&mut self, id: NodeId, changed: u32) {
         let known = PSEUDO_STATES.iter().fold(0, |bits, (bit, _)| bits | bit);
         let is_option = self
@@ -1702,7 +1726,7 @@ impl Core {
                 op::SET_STATE => {
                     let mut changed = u32::MAX;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        let owned = State::ACTIVE | scroll_markers::TARGETS;
+                        let owned = State::ACTIVE | State::TARGET | scroll_markers::TARGETS;
                         let before = element.state.0;
                         element.state = State((element.state.0 & owned) | (args[1] & !owned));
                         changed = before ^ element.state.0;
@@ -1932,6 +1956,7 @@ impl Core {
                     self.layout.forget(subtree);
                     self.tree.destroy(args[0]);
                     self.focused.retain(|&id| self.tree.get(id).is_some());
+                    self.snap_target = self.snap_target.filter(|&id| self.tree.get(id).is_some());
                     self.active.retain(|&id| self.tree.get(id).is_some());
                     if !self.layout.surfaces.is_empty() {
                         let tree = &self.tree;

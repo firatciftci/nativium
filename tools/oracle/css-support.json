@@ -2468,7 +2468,7 @@
     "selector::stalled": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":":stalled"},
     "selector::start-of-page": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":":start-of-page"},
     "selector::state()": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":state(a)","examples":[":state(a)",":state(en)",":state(ltr)",":state(--a)",":state(select)",":state(left)"]},
-    "selector::target": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":":target"},
+    "selector::target": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":target"},
     "selector::target-after": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":target-after"},
     "selector::target-before": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":target-before"},
     "selector::target-current": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":":target-current"},
