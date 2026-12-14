@@ -455,9 +455,9 @@ const PASSKEY_BUTTONS = [
   "Save",
 ];
 
-function tapPasskeySheet(serial: string): void {
+function tapText(serial: string, labels: Array<string>): void {
   const screen = adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"]);
-  for (const label of PASSKEY_BUTTONS) {
+  for (const label of labels) {
     const found = new RegExp(
       String.raw`text="${label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`,
     ).exec(screen);
@@ -472,6 +472,20 @@ function tapPasskeySheet(serial: string): void {
     ]);
     break;
   }
+}
+
+function androidPasskey(serial: string): Status["passkey"] | null {
+  const screen = adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"]);
+  const found = /text=(["'])passkey (.*?)\1/.exec(screen)?.[2];
+  if (found == null) return null;
+  const text = found
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+  return JSON.parse(text) as Status["passkey"];
 }
 
 async function android(): Promise<void> {
@@ -642,47 +656,43 @@ async function android(): Promise<void> {
         ? ""
         : "the device has no screen lock, which Google Password Manager needs",
     );
-    adb(serial, [
-      "shell",
-      "am",
-      "start",
-      "-n",
-      activity,
-      "--es",
-      "nativiumServer",
-      url,
-    ]);
-    await sleep(3000);
+    adb(serial, ["shell", "am", "start", "-S", "-n", activity]);
+    await sleep(5000);
     const passkey = async (
-      call: string,
+      button: string,
       field: "created" | "signedIn",
     ): Promise<Status["passkey"] | null> => {
-      drive(
-        `${field === "created" ? "globalThis.__status.passkey = {}, " : ""}globalThis.${call}(), 1`,
-      );
       if (isPhone)
         await ask(
           field === "created"
-            ? "On the phone, create the passkey in the sheet that opened and confirm it with your fingerprint or screen lock. Press Enter here when you're done."
-            : "On the phone, choose the passkey in the sheet that opened and confirm. Press Enter here when you're done.",
+            ? 'Tap "Create a passkey" and confirm with your fingerprint or screen lock. Press Enter here when you\'re done.'
+            : 'Tap "Sign in with the passkey" and confirm. Press Enter here when you\'re done.',
         );
+      else tapText(serial, [button]);
       return until(() => {
-        if (!isPhone) tapPasskeySheet(serial);
-        const text = drive("JSON.stringify(globalThis.__status.passkey)");
-        const state = JSON.parse(
-          JSON.parse(text) as string,
-        ) as Status["passkey"];
-        return state[field] != null || state.error != null ? state : null;
+        if (!isPhone) {
+          const screen = adb(serial, [
+            "exec-out",
+            "uiautomator",
+            "dump",
+            "/dev/tty",
+          ]);
+          if (screen.includes("on another device"))
+            adb(serial, ["shell", "input", "keyevent", "KEYCODE_BACK"]);
+          else tapText(serial, PASSKEY_BUTTONS);
+        }
+        const state = androidPasskey(serial);
+        return state?.[field] != null || state?.error != null ? state : null;
       }, 60);
     };
-    const created = await passkey("__create", "created");
+    const created = await passkey("Create a passkey", "created");
     report(
       "passkey created",
       created?.created != null,
       created?.error ?? (created == null ? "no answer" : ""),
     );
     if (created?.created == null) return;
-    const signed = await passkey("__signIn", "signedIn");
+    const signed = await passkey("Sign in with the passkey", "signedIn");
     report("passkey sign-in", signed?.signedIn === true, signed?.error ?? "");
   } finally {
     server.kill();
