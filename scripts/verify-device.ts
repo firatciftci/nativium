@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import type { ViteDevServer } from "vite";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -260,10 +261,12 @@ function hostAddress(): string {
 async function build(root: string): Promise<string> {
   process.chdir(root);
   try {
-    const app = await bundleApp(root, {
-      hasDriver: true,
-      ...(options.origin != null && { origin: options.origin }),
-    });
+    const app = await catchingErrors(async () =>
+      bundleApp(root, {
+        hasDriver: true,
+        ...(options.origin != null && { origin: options.origin }),
+      }),
+    );
     if (platform === "android") return buildAndroid(app)[0] ?? "";
     const [built = ""] = await buildIos(app, {
       simulator: simulator != null,
@@ -736,13 +739,45 @@ function isWithin(version: string, range: string): boolean {
   });
 }
 
+function messageOf(error: unknown): string {
+  const messages: Array<string> = [];
+  let current = error;
+  while (current != null) {
+    messages.push(current instanceof Error ? current.message : String(current));
+    current = current instanceof Error ? current.cause : null;
+  }
+  return messages.join("\n");
+}
+
+async function catchingErrors<T>(work: () => Promise<T>): Promise<T> {
+  const errors: Array<unknown> = [];
+  const onError = (reason: unknown): void => {
+    errors.push(reason);
+  };
+  process.on("unhandledRejection", onError);
+  process.on("uncaughtException", onError);
+  try {
+    let result: { value: T } | null = null;
+    try {
+      result = { value: await work() };
+    } catch (error) {
+      errors.push(error);
+    }
+    if (result == null || errors.length > 0) throw errors[0];
+    return result.value;
+  } finally {
+    process.off("unhandledRejection", onError);
+    process.off("uncaughtException", onError);
+  }
+}
+
 function rangeProblem(version: string, range: string): string | null {
   try {
     return isWithin(version, range)
       ? null
       : `${version} is outside the supported range ${range}`;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return messageOf(error);
   }
 }
 
@@ -804,13 +839,13 @@ async function verify(app: string): Promise<Report> {
   try {
     id = install(await build(root));
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     failures.push(
-      `build or install failed: ${message
+      `build or install failed: ${messageOf(error)
         .split("\n")
         .filter((line) => line.trim() !== "")
         .slice(0, 8)
         .join("\n       ")}`,
+      ...foreignPackages(),
     );
     return report;
   }
@@ -819,9 +854,7 @@ async function verify(app: string): Promise<Report> {
     hubServer = await startHub(root, name);
   } catch (error) {
     stopApp(id);
-    failures.push(
-      `the dev server didn't start: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    failures.push(`the dev server didn't start: ${messageOf(error)}`);
     return report;
   }
   const { server, port } = hubServer;
@@ -865,7 +898,7 @@ async function verify(app: string): Promise<Report> {
       perf.core?.memoryPeakBytes ?? perf.core?.memoryBytes ?? null;
     return report;
   } catch (error) {
-    failures.push(error instanceof Error ? error.message : String(error));
+    failures.push(messageOf(error));
     return report;
   } finally {
     session?.controller.close();
@@ -907,4 +940,4 @@ say("");
 for (const report of reports) for (const line of summary(report)) say(line);
 const failed = reports.filter((report) => report.failures.length > 0).length;
 say(`${platform}: ${reports.length - failed} of ${reports.length} apps passed`);
-process.exitCode = failed > 0 ? 1 : 0;
+process.exit(failed > 0 ? 1 : 0);
