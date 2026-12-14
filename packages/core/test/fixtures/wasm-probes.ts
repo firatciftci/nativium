@@ -1385,6 +1385,33 @@ export const SCENARIOS: Record<string, Entry> = {
         ...section(10, [[7, 0, 32, 0, 251, 7, 3, 11]]),
       ]);
       const options = { builtins: ["js-string"], importedStringConstants: "'" };
+      const broken = (imports: Array<Array<number>>): Uint8Array =>
+        new Uint8Array([
+          0,
+          97,
+          115,
+          109,
+          1,
+          0,
+          0,
+          0,
+          ...section(1, [
+            [96, 1, 111, 1, 100, 111],
+            [96, 2, 111, 127, 1, 127],
+          ]),
+          ...section(2, imports),
+        ]);
+      const rejected = [
+        broken([builtin("length", 0), builtin("cast", 1)]),
+        broken([builtin("cast", 0), [...text("'"), ...text("x"), 3, 127, 1]]),
+        broken([builtin("cast", 0), [...text("'"), ...text("x"), 3, 111, 0]]),
+      ].map((module) =>
+        settle(
+          () =>
+            new WebAssembly.Module(module, options) instanceof
+            WebAssembly.Module,
+        ),
+      );
       const module = new WebAssembly.Module(bytes, options);
       const exports = new WebAssembly.Instance(module).exports as Record<
         string,
@@ -1394,6 +1421,7 @@ export const SCENARIOS: Record<string, Entry> = {
         settle(() => exports[name]?.(...args));
       const array = exports.makeArray?.(4);
       return {
+        rejected,
         imports: WebAssembly.Module.imports(module),
         plainImports: WebAssembly.Module.imports(new WebAssembly.Module(bytes))
           .length,
