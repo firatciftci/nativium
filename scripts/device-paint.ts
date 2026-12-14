@@ -110,6 +110,9 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(30 60 200); view-transition-name: sn-frame; view-transition-group: contain; }
 .vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
 .vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
+.g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
+.svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-scoped; }
+.svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -141,6 +144,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe lines clone"><span>wrap words here</span></div>
 <div class="probe anch"><i></i><b></b><s></s></div>
 <div class="probe vt"><b id="sn-vt"></b></div>
+<div class="probe svt"><b id="sn-svt"></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -161,7 +165,8 @@ const SETUP = `(() => {
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
-      transition.ready.then(() => {
+      const scoped = document.querySelector(".svt").startViewTransition(() => document.getElementById("sn-svt").classList.add("moved"));
+      Promise.all([transition.ready, scoped.ready]).then(() => {
         for (const animation of document.getAnimations()) {
           if (!animation.effect?.pseudoElement?.startsWith("::view-transition")) continue;
           animation.pause();

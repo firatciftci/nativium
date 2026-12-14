@@ -1,4 +1,11 @@
-import { document, flush, nativeHost, SNDocument, SNElement } from "#renderer";
+import {
+  document,
+  flush,
+  nativeHost,
+  slots,
+  SNDocument,
+  SNElement,
+} from "#renderer";
 import { DOMException } from "#web/events";
 import { holdFrames, unheldFrame } from "./frame-hold.ts";
 
@@ -24,6 +31,8 @@ type TransitionState = {
   waits: Array<Promise<unknown>>;
   isSkipped: boolean;
   isCaptured: boolean;
+  isHolding: boolean;
+  image: string | null;
 };
 
 type Shot = {
@@ -33,11 +42,24 @@ type Shot = {
   viewport: boolean;
 };
 
-function transitionCall(body: Record<string, unknown>): unknown {
+function transitionCall(
+  state: TransitionState,
+  body: Record<string, unknown>,
+): unknown {
   const host = nativeHost();
   if (host?.animations == null) return null;
   flush();
-  return JSON.parse(host.animations(JSON.stringify(body))) as unknown;
+  return JSON.parse(
+    host.animations(
+      JSON.stringify({ ...body, scope: slots(state.root).nodeId }),
+    ),
+  ) as unknown;
+}
+
+function hold(state: TransitionState, isHolding: boolean): void {
+  if (state.isHolding === isHolding) return;
+  state.isHolding = isHolding;
+  holdFrames(isHolding);
 }
 
 function duplicate(result: unknown): DOMException | null {
@@ -52,19 +74,24 @@ function duplicate(result: unknown): DOMException | null {
       );
 }
 
-function shoot(result: unknown, isLive: boolean): void {
+function shoot(state: TransitionState, result: unknown, isLive: boolean): void {
+  if (!Array.isArray(result)) return;
   const host = nativeHost();
-  if (host?.snapshot == null || !Array.isArray(result)) return;
-  for (const shot of result as Array<Shot>)
-    host.snapshot(JSON.stringify({ op: "capture", ...shot, live: isLive }));
+  for (const shot of result as Array<Shot>) {
+    state.image ??= shot.image.slice(0, shot.image.indexOf("/") + 1);
+    host?.snapshot?.(JSON.stringify({ op: "capture", ...shot, live: isLive }));
+  }
 }
 
 function release(state: TransitionState): void {
-  holdFrames(false);
+  hold(state, false);
   if (!state.isCaptured) return;
   state.isCaptured = false;
-  transitionCall({ op: "transitionEnd" });
-  nativeHost()?.snapshot?.(JSON.stringify({ op: "release" }));
+  transitionCall(state, { op: "transitionEnd" });
+  if (state.image != null)
+    nativeHost()?.snapshot?.(
+      JSON.stringify({ op: "release", image: state.image }),
+    );
 }
 
 const transitions = new WeakMap<object, TransitionState>();
@@ -252,21 +279,20 @@ function start(
     rejectUpdate: update.reject,
     waits: [],
     isSkipped: false,
-    isCaptured: false,
+    isCaptured: true,
+    isHolding: false,
+    image: null,
   });
   active.set(scope, transition);
   const state = stateOf(transition);
-  if (scope instanceof SNDocument) {
-    transitionCall({ op: "transitionBegin", types: [...types] });
-    state.isCaptured = true;
-  }
+  transitionCall(state, { op: "transitionBegin", types: [...types] });
   unheldFrame(() => {
     if (state.isCaptured && !state.isSkipped) {
-      const result = transitionCall({ op: "transitionCapture" });
+      const result = transitionCall(state, { op: "transitionCapture" });
       const error = duplicate(result);
       if (error == null) {
-        shoot(result, false);
-        holdFrames(true);
+        shoot(state, result, false);
+        hold(state, true);
       } else {
         skip(transition, error);
       }
@@ -311,14 +337,14 @@ function animate(transition: ViewTransition): void {
   unheldFrame(() => {
     if (state.isSkipped) return;
     if (state.isCaptured) {
-      const result = transitionCall({ op: "transitionStart" });
+      const result = transitionCall(state, { op: "transitionStart" });
       const error = duplicate(result);
       if (error != null) {
         skip(transition, error);
         return;
       }
-      holdFrames(false);
-      shoot(result, true);
+      hold(state, false);
+      shoot(state, result, true);
     }
     state.resolveReady();
     watch(transition);
@@ -329,7 +355,10 @@ function watch(transition: ViewTransition): void {
   unheldFrame(() => {
     const state = stateOf(transition);
     if (state.isSkipped || state.phase === "done") return;
-    if (state.isCaptured && transitionCall({ op: "transitionBusy" }) === true)
+    if (
+      state.isCaptured &&
+      transitionCall(state, { op: "transitionBusy" }) === true
+    )
       watch(transition);
     else void finish(transition);
   });

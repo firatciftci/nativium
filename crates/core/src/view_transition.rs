@@ -100,31 +100,51 @@ struct Capture {
     new: Option<(NodeId, Snapshot)>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Transition {
+    scope: NodeId,
     captures: Vec<Capture>,
     nodes: Vec<(NodeId, Part, usize)>,
     generation: u32,
     hidden: Vec<NodeId>,
     is_held: bool,
+    clips: bool,
 }
 
-pub(crate) fn transition_rank(tree: &crate::tree::Tree, id: NodeId) -> Option<(String, usize)> {
+#[derive(Debug, Default)]
+pub(crate) struct Transitions {
+    list: Vec<Transition>,
+    generation: u32,
+}
+
+fn scope_of(tree: &crate::tree::Tree, id: NodeId) -> Option<NodeId> {
+    let mut cursor = tree.node(id).parent;
+    while let Some(parent) = cursor {
+        if !crate::tree::is_pseudo(parent) {
+            return Some(parent);
+        }
+        cursor = tree.node(parent).parent;
+    }
+    None
+}
+
+pub(crate) fn transition_rank(
+    tree: &crate::tree::Tree,
+    id: NodeId,
+) -> Option<(String, usize, NodeId)> {
     if !crate::tree::is_pseudo(id) {
         return None;
     }
     let element = tree.element(id)?;
     let part = Part::of_tag(&element.tag)?;
+    let scope = scope_of(tree, id)?;
     if part == Part::Root {
-        return Some((part.tag().to_owned(), 0));
+        return Some((part.tag().to_owned(), 0, scope));
     }
     let name = element.attr("name")?;
-    let index = tree
-        .transition
-        .names
-        .iter()
-        .position(|(known, _)| known == name)?;
-    let count = tree.transition.names.len();
+    let names = &tree.transition_of(scope)?.names;
+    let index = names.iter().position(|(known, _)| known == name)?;
+    let count = names.len();
     let rank = match part {
         Part::Root => 0,
         Part::Group => 1 + index,
@@ -133,7 +153,7 @@ pub(crate) fn transition_rank(tree: &crate::tree::Tree, id: NodeId) -> Option<(S
         Part::New => 3 + count + 4 * index,
         Part::Old => 4 + count + 4 * index,
     };
-    Some((format!("{}({name})", part.tag()), rank))
+    Some((format!("{}({name})", part.tag()), rank, scope))
 }
 
 fn escape(name: &str) -> String {
@@ -142,8 +162,35 @@ fn escape(name: &str) -> String {
     out
 }
 
+fn keyframes_suffix(scope: NodeId) -> String {
+    if scope == HTML {
+        String::new()
+    } else {
+        format!("\\:{scope}")
+    }
+}
+
+fn parse_tag(tag: &str) -> Option<(Part, &str)> {
+    let (tag, name) = match tag.split_once('(') {
+        Some((tag, rest)) => (tag, rest.strip_suffix(')')?),
+        None => (tag, ""),
+    };
+    Some((Part::of_tag(tag)?, name))
+}
+
 impl Core {
     pub(crate) fn transition_request(&mut self, op: &str, request: &Json) -> Json {
+        let scope = match request.get("scope") {
+            None => HTML,
+            Some(scope) => match scope
+                .as_u64()
+                .and_then(|scope| NodeId::try_from(scope).ok())
+                .filter(|&scope| self.tree.element(scope).is_some())
+            {
+                Some(scope) => scope,
+                None => return Json::Null,
+            },
+        };
         match op {
             "transitionBegin" => {
                 let types = request
@@ -157,40 +204,66 @@ impl Core {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.end_transition();
-                self.tree.transition.is_active = true;
-                self.tree.transition.types = types;
+                self.end_transition(scope);
+                self.tree.transitions.push(crate::tree::Transition {
+                    scope,
+                    types,
+                    names: Vec::new(),
+                });
+                self.transitions.list.push(Transition {
+                    scope,
+                    captures: Vec::new(),
+                    nodes: Vec::new(),
+                    generation: 0,
+                    hidden: Vec::new(),
+                    is_held: false,
+                    clips: false,
+                });
                 self.full_restyle = true;
                 self.dirty = true;
                 Json::Null
             }
-            "transitionCapture" => self.capture_old(),
-            "transitionStart" => self.start_transition(),
-            "transitionBusy" => json!(self.transition_busy()),
+            "transitionCapture" => self.capture_old(scope),
+            "transitionStart" => self.start_transition(scope),
+            "transitionBusy" => json!(self.transition_busy(scope)),
             "navigationTransition" => match self.styler.view_transition_rule(&self.env) {
                 Some(rule) if rule.navigation => json!({ "types": rule.types }),
                 _ => Json::Null,
             },
             "transitionEnd" => {
-                self.end_transition();
+                self.end_transition(scope);
                 Json::Null
             }
             _ => Json::Null,
         }
     }
 
-    fn named(&mut self) -> Result<Vec<Named>, String> {
+    fn transition(&self, scope: NodeId) -> Option<&Transition> {
+        self.transitions
+            .list
+            .iter()
+            .find(|transition| transition.scope == scope)
+    }
+
+    fn transition_mut(&mut self, scope: NodeId) -> Option<&mut Transition> {
+        self.transitions
+            .list
+            .iter_mut()
+            .find(|transition| transition.scope == scope)
+    }
+
+    fn named(&mut self, scope: NodeId) -> Result<Vec<Named>, String> {
         self.update();
         let mut found: Vec<(Named, Rc<str>)> = Vec::new();
         let mut states: FxHashMap<String, (String, Option<String>)> = FxHashMap::default();
-        let mut stack: Vec<(NodeId, Option<String>, Option<String>)> = vec![(HTML, None, None)];
+        let mut stack: Vec<(NodeId, Option<String>, Option<String>)> = vec![(scope, None, None)];
         while let Some((id, nearest, contain)) = stack.pop() {
             let Some(style) = self.styles.get(id).and_then(Option::as_ref) else {
                 continue;
             };
             if style.display == crate::style::Display::None
                 || crate::tree::is_pseudo(id)
-                || style.view_transition_scope && id != HTML
+                || style.view_transition_scope && id != scope
             {
                 continue;
             }
@@ -237,7 +310,32 @@ impl Core {
             .collect())
     }
 
-    fn snapshot(&mut self, id: NodeId) -> Snapshot {
+    fn scope_origin(&mut self, scope: NodeId) -> Option<paint::Projective> {
+        if scope == HTML {
+            return None;
+        }
+        let index = *self.render_index.get(&scope)?;
+        let matrix = self.matrix(index, true)?;
+        let left = self.css_px(scope, "border-left-width");
+        let top = self.css_px(scope, "border-top-width");
+        paint::invert_projective(&paint::project(&matrix, &paint::shift(left, top)))
+    }
+
+    fn scope_clips(&self, scope: NodeId) -> bool {
+        scope != HTML
+            && self.styles[scope].as_ref().is_some_and(|style| {
+                style.overflow_x != taffy::style::Overflow::Visible
+                    || style.overflow_y != taffy::style::Overflow::Visible
+            })
+    }
+
+    fn css_px(&mut self, id: NodeId, name: &str) -> f32 {
+        self.computed_value(id, name)
+            .and_then(|value| value.trim_end_matches("px").parse::<f32>().ok())
+            .unwrap_or(0.0)
+    }
+
+    fn snapshot(&mut self, scope: NodeId, id: NodeId) -> Snapshot {
         let captured = CAPTURED
             .iter()
             .map(|&name| (name, self.computed_value(id, name).unwrap_or_default()))
@@ -246,12 +344,10 @@ impl Core {
             .iter()
             .map(|&name| (name, self.computed_value(id, name).unwrap_or_default()))
             .collect();
-        let mut width = |side: &str| {
-            self.computed_value(id, side)
-                .and_then(|value| value.trim_end_matches("px").parse::<f32>().ok())
-                .unwrap_or(0.0)
-        };
-        let border = [width("border-left-width"), width("border-top-width")];
+        let border = [
+            self.css_px(id, "border-left-width"),
+            self.css_px(id, "border-top-width"),
+        ];
         if id == HTML {
             return Snapshot {
                 size: [self.env.width, self.env.height],
@@ -281,6 +377,9 @@ impl Core {
                 matrix[6 + axis] = crate::device::snap(origin);
             }
         }
+        if let Some(origin) = self.scope_origin(scope) {
+            matrix = paint::project(&origin, &matrix);
+        }
         Snapshot {
             size,
             snapped,
@@ -291,40 +390,63 @@ impl Core {
         }
     }
 
-    fn capture_old(&mut self) -> Json {
-        let named = match self.named() {
+    fn shots(
+        &self,
+        scope: NodeId,
+        entries: &[(usize, NodeId)],
+        ids: &[NodeId],
+        side: &str,
+    ) -> Json {
+        let Some(transition) = self.transition(scope) else {
+            return Json::Null;
+        };
+        let generation = transition.generation;
+        Json::Array(
+            entries
+                .iter()
+                .map(|&(index, id)| {
+                    json!({
+                        "id": id,
+                        "image": format!("{IMAGE_SCHEME}{generation}/{index}/{side}"),
+                        "exclude": self.nested(id, ids),
+                        "viewport": id == HTML,
+                        "opacity": self.styles[id].as_ref().map_or(1.0, |style| style.opacity),
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn capture_old(&mut self, scope: NodeId) -> Json {
+        if self.transition(scope).is_none() {
+            return Json::Null;
+        }
+        let named = match self.named(scope) {
             Ok(named) => named,
             Err(name) => return json!({ "error": name }),
         };
-        self.transition.generation += 1;
-        self.transition.is_held = true;
-        let generation = self.transition.generation;
-        self.transition.captures = named
+        let captures: Vec<Capture> = named
             .iter()
             .map(|named| Capture {
                 name: named.name.clone(),
                 classes: named.classes.clone(),
                 parent: named.parent.clone(),
-                old: Some(self.snapshot(named.id)),
+                old: Some(self.snapshot(scope, named.id)),
                 new: None,
             })
             .collect();
+        self.transitions.generation += 1;
+        let generation = self.transitions.generation;
+        let clips = self.scope_clips(scope);
+        if let Some(transition) = self.transition_mut(scope) {
+            transition.clips = clips;
+            transition.generation = generation;
+            transition.is_held = true;
+            transition.captures = captures;
+        }
         let ids: Vec<NodeId> = named.iter().map(|named| named.id).collect();
-        Json::Array(
-            named
-                .iter()
-                .enumerate()
-                .map(|(index, Named { id, .. })| {
-                    json!({
-                        "id": id,
-                        "image": format!("{IMAGE_SCHEME}{generation}/{index}/old"),
-                        "exclude": self.nested(*id, &ids),
-                        "viewport": *id == HTML,
-                        "opacity": self.styles[*id].as_ref().map_or(1.0, |style| style.opacity),
-                    })
-                })
-                .collect(),
-        )
+        let entries: Vec<(usize, NodeId)> = ids.iter().copied().enumerate().collect();
+        self.shots(scope, &entries, &ids, "old")
     }
 
     fn nested(&self, id: NodeId, ids: &[NodeId]) -> Vec<NodeId> {
@@ -343,22 +465,35 @@ impl Core {
             .collect()
     }
 
-    fn start_transition(&mut self) -> Json {
-        self.transition.is_held = false;
-        let named = match self.named() {
+    fn start_transition(&mut self, scope: NodeId) -> Json {
+        let Some(transition) = self.transition_mut(scope) else {
+            return Json::Null;
+        };
+        transition.is_held = false;
+        let named = match self.named(scope) {
             Ok(named) => named,
             Err(name) => return json!({ "error": name }),
         };
-        for Named {
-            id,
-            name,
-            classes,
-            parent,
-        } in &named
+        let snapshots: Vec<Snapshot> = named
+            .iter()
+            .map(|named| self.snapshot(scope, named.id))
+            .collect();
+        let clips = self.scope_clips(scope);
+        let Some(transition) = self.transition_mut(scope) else {
+            return Json::Null;
+        };
+        transition.clips = clips;
+        for (
+            Named {
+                id,
+                name,
+                classes,
+                parent,
+            },
+            snapshot,
+        ) in named.iter().zip(snapshots)
         {
-            let snapshot = self.snapshot(*id);
-            match self
-                .transition
+            match transition
                 .captures
                 .iter_mut()
                 .find(|capture| capture.name == *name)
@@ -368,7 +503,7 @@ impl Core {
                     capture.parent.clone_from(parent);
                     capture.new = Some((*id, snapshot));
                 }
-                None => self.transition.captures.push(Capture {
+                None => transition.captures.push(Capture {
                     name: name.clone(),
                     classes: classes.clone(),
                     parent: parent.clone(),
@@ -377,124 +512,48 @@ impl Core {
                 }),
             }
         }
-        self.tree.transition.names = self
-            .transition
+        transition.hidden = named.iter().map(|named| named.id).collect();
+        let names = transition
             .captures
             .iter()
             .map(|capture| (capture.name.clone(), capture.classes.clone()))
             .collect();
-        self.build_pseudos();
-        self.styler
-            .set_agent_sheet(SHEET, Some(&self.transition_sheet()));
-        self.transition.hidden = named.iter().map(|named| named.id).collect();
+        let entries: Vec<(usize, NodeId)> = transition
+            .captures
+            .iter()
+            .enumerate()
+            .filter_map(|(index, capture)| Some((index, capture.new.as_ref()?.0)))
+            .collect();
+        if let Some(tree) = self
+            .tree
+            .transitions
+            .iter_mut()
+            .find(|transition| transition.scope == scope)
+        {
+            tree.names = names;
+        }
+        self.build_pseudos(scope);
+        self.refresh_transition_sheet();
         self.full_restyle = true;
         self.dirty = true;
-        let generation = self.transition.generation;
         let ids: Vec<NodeId> = named.iter().map(|named| named.id).collect();
-        Json::Array(
-            self.transition
-                .captures
-                .iter()
-                .enumerate()
-                .filter_map(|(index, capture)| {
-                    let (id, _) = capture.new.as_ref()?;
-                    Some(json!({
-                        "id": id,
-                        "image": format!("{IMAGE_SCHEME}{generation}/{index}/new"),
-                        "exclude": self.nested(*id, &ids),
-                        "viewport": *id == HTML,
-                        "opacity": self.styles[*id].as_ref().map_or(1.0, |style| style.opacity),
-                    }))
-                })
-                .collect(),
-        )
+        self.shots(scope, &entries, &ids, "new")
     }
 
-    fn transition_sheet(&self) -> String {
-        let mut out = String::from(STATIC);
-        let captures = &self.transition.captures;
-        for capture in captures {
-            let name = escape(&capture.name);
-            let parent = capture
-                .parent
-                .as_ref()
-                .and_then(|parent| captures.iter().find(|other| other.name == *parent));
-            let new_parent = parent
-                .and_then(|parent| parent.new.as_ref())
-                .map_or(paint::IDENTITY_PROJECTIVE, |(_, snapshot)| placed(snapshot));
-            let old_parent = parent
-                .and_then(|parent| parent.old.as_ref())
-                .map_or(paint::IDENTITY_PROJECTIVE, placed);
-            let (current, matrix) = match (&capture.new, &capture.old) {
-                (Some((_, new)), _) => (new, new.matrix),
-                (None, Some(old)) => {
-                    let remapped = parent.and_then(|parent| {
-                        let (_, parent_new) = parent.new.as_ref()?;
-                        let inverse = paint::invert_projective(&parent.old.as_ref()?.matrix)?;
-                        Some(paint::project(
-                            &parent_new.matrix,
-                            &paint::project(&inverse, &old.matrix),
-                        ))
-                    });
-                    (old, remapped.unwrap_or(old.matrix))
-                }
-                (None, None) => continue,
-            };
-            out.push_str(&format!(
-                "::view-transition-group({name}) {{ width: {:.3}px; height: {:.3}px; transform: {};",
-                current.size[0],
-                current.size[1],
-                relative_css(current.size, &matrix, &new_parent)
-            ));
-            for (property, value) in &current.captured {
-                out.push_str(&format!(" {property}: {value};"));
-            }
-            out.push_str(&format!(" }}\n::view-transition-group-children({name}) {{"));
-            for (property, value) in &current.children {
-                out.push_str(&format!(" {property}: {value};"));
-            }
-            out.push_str(" }\n");
-            if let Some(old) = &capture.old {
-                out.push_str(&format!(
-                    "@keyframes -ua-view-transition-group-children-anim-{name} {{ from {{"
-                ));
-                for (property, value) in &old.children {
-                    out.push_str(&format!(" {property}: {value};"));
-                }
-                out.push_str(&format!(
-                    " }} }}\n::view-transition-group-children({name}) {{ animation-name: -ua-view-transition-group-children-anim-{name}; animation-timing-function: ease; animation-delay: 0s; animation-iteration-count: 1; animation-direction: normal; }}\n"
-                ));
-            }
-            match (&capture.old, &capture.new) {
-                (Some(_), None) => out.push_str(&format!(
-                    "::view-transition-old({name}) {{ animation-name: -ua-view-transition-fade-out }}\n"
-                )),
-                (None, Some(_)) => out.push_str(&format!(
-                    "::view-transition-new({name}) {{ animation-name: -ua-view-transition-fade-in }}\n"
-                )),
-                (Some(old), Some(_)) => {
-                    out.push_str(&format!(
-                        "::view-transition-old({name}) {{ animation-name: -ua-view-transition-fade-out, -ua-mix-blend-mode-plus-lighter }}\n\
-                         ::view-transition-new({name}) {{ animation-name: -ua-view-transition-fade-in, -ua-mix-blend-mode-plus-lighter }}\n\
-                         ::view-transition-image-pair({name}) {{ isolation: isolate; }}\n\
-                         @keyframes -ua-view-transition-group-anim-{name} {{ from {{ transform: {}; width: {:.3}px; height: {:.3}px;",
-                        relative_css(old.size, &old.matrix, &old_parent),
-                        old.size[0],
-                        old.size[1]
-                    ));
-                    for (property, value) in &old.captured {
-                        if *property == "backdrop-filter" {
-                            out.push_str(&format!(" {property}: {value};"));
-                        }
-                    }
-                    out.push_str(&format!(
-                        " }} }}\n::view-transition-group({name}) {{ animation-name: -ua-view-transition-group-anim-{name}; animation-timing-function: ease; animation-delay: 0s; animation-iteration-count: 1; animation-direction: normal; }}\n"
-                    ));
-                }
-                (None, None) => {}
-            }
+    fn refresh_transition_sheet(&mut self) {
+        let sheets: Vec<String> = self
+            .transitions
+            .list
+            .iter()
+            .filter(|transition| !transition.captures.is_empty())
+            .map(transition_sheet)
+            .collect();
+        if sheets.is_empty() {
+            self.styler.set_agent_sheet(SHEET, None);
+        } else {
+            self.styler
+                .set_agent_sheet(SHEET, Some(&format!("{STATIC}{}", sheets.concat())));
         }
-        out
     }
 
     fn create_part(
@@ -524,13 +583,19 @@ impl Core {
         node
     }
 
-    fn build_pseudos(&mut self) {
-        self.drop_pseudos();
-        let root = self.create_part(HTML, Part::Root, "", None);
+    fn build_pseudos(&mut self, scope: NodeId) {
+        self.drop_pseudos(scope);
+        let Some(transition) = self.transition(scope) else {
+            return;
+        };
+        let captures = transition.captures.clone();
+        let generation = transition.generation;
+        let root = self.create_part(scope, Part::Root, "", None);
         let mut nodes = vec![(root, Part::Root, 0)];
-        let captures = self.transition.captures.clone();
-        self.build_groups(root, None, &captures, &mut nodes);
-        self.transition.nodes = nodes;
+        self.build_groups(root, None, &captures, generation, &mut nodes);
+        if let Some(transition) = self.transition_mut(scope) {
+            transition.nodes = nodes;
+        }
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
         self.layout.restructure();
@@ -542,9 +607,9 @@ impl Core {
         parent: NodeId,
         container: Option<&str>,
         captures: &[Capture],
+        generation: u32,
         nodes: &mut Vec<(NodeId, Part, usize)>,
     ) {
-        let generation = self.transition.generation;
         for (index, capture) in captures.iter().enumerate() {
             if capture.parent.as_deref() != container {
                 continue;
@@ -570,21 +635,19 @@ impl Core {
             {
                 let children = self.create_part(group, Part::GroupChildren, name, None);
                 nodes.push((children, Part::GroupChildren, index));
-                self.build_groups(children, Some(name), captures, nodes);
+                self.build_groups(children, Some(name), captures, generation, nodes);
             }
         }
     }
 
-    fn drop_pseudos(&mut self) {
-        let Some(&(root, ..)) = self.transition.nodes.first() else {
+    fn drop_pseudos(&mut self, scope: NodeId) {
+        let Some(transition) = self.transition_mut(scope) else {
             return;
         };
-        let doomed: Vec<NodeId> = self
-            .transition
-            .nodes
-            .iter()
-            .map(|(node, ..)| *node)
-            .collect();
+        let doomed: Vec<NodeId> = transition.nodes.drain(..).map(|(node, ..)| node).collect();
+        let Some(&root) = doomed.first() else {
+            return;
+        };
         self.animation.detach(&doomed);
         for node in &doomed {
             self.animation.forget(*node);
@@ -593,12 +656,14 @@ impl Core {
         self.layout.forget(self.subtree(root));
         self.tree.destroy(root);
         self.layout.restructure();
-        self.pseudo_changed(HTML);
-        self.transition.nodes.clear();
+        self.pseudo_changed(scope);
     }
 
     pub(crate) fn transition_hides(&self, id: NodeId) -> bool {
-        self.transition.hidden.contains(&id)
+        self.transitions
+            .list
+            .iter()
+            .any(|transition| transition.hidden.contains(&id))
     }
 
     pub(crate) fn is_transition_image(element: &Element) -> bool {
@@ -608,81 +673,127 @@ impl Core {
         )
     }
 
-    fn transition_busy(&self) -> bool {
+    fn transition_busy(&self, scope: NodeId) -> bool {
+        let Some(transition) = self.transition(scope) else {
+            return false;
+        };
         let now = self.animation.now;
         self.animation.animations().iter().any(|animation| {
-            animation.target.is_some_and(|target| {
-                self.transition
-                    .nodes
-                    .iter()
-                    .any(|(node, ..)| *node == target)
-            }) && matches!(
-                animation.play_state(now),
-                crate::animation::PlayState::Running | crate::animation::PlayState::Paused
-            )
+            animation
+                .target
+                .is_some_and(|target| transition.nodes.iter().any(|(node, ..)| *node == target))
+                && matches!(
+                    animation.play_state(now),
+                    crate::animation::PlayState::Running | crate::animation::PlayState::Paused
+                )
         }) || self.animation.has_events()
     }
 
     pub fn rendering_held(&self) -> bool {
-        self.transition.is_held
+        self.transitions
+            .list
+            .iter()
+            .any(|transition| transition.is_held)
     }
 
-    pub(crate) fn end_transition(&mut self) {
-        let was_active = self.tree.transition.is_active || !self.transition.nodes.is_empty();
-        self.drop_pseudos();
-        self.transition.captures.clear();
-        self.transition.hidden.clear();
-        self.transition.is_held = false;
-        self.tree.transition = crate::tree::Transition::default();
-        self.styler.set_agent_sheet(SHEET, None);
+    fn end_transition(&mut self, scope: NodeId) {
+        let was_active = self.tree.transition_of(scope).is_some();
+        self.drop_pseudos(scope);
+        self.transitions
+            .list
+            .retain(|transition| transition.scope != scope);
+        self.tree
+            .transitions
+            .retain(|transition| transition.scope != scope);
+        self.refresh_transition_sheet();
         if was_active {
             self.full_restyle = true;
             self.dirty = true;
         }
     }
 
-    pub(crate) fn transition_pseudo(&self, tag: &str) -> Option<NodeId> {
-        let (tag, name) = match tag.split_once('(') {
-            Some((tag, rest)) => (tag, rest.strip_suffix(')')?),
-            None => (tag, ""),
-        };
-        let part = Part::of_tag(tag)?;
-        self.transition
-            .nodes
-            .iter()
-            .find_map(|&(node, found, index)| {
-                (found == part
-                    && (part == Part::Root
-                        || self
-                            .transition
-                            .captures
-                            .get(index)
-                            .is_some_and(|capture| capture.name == name)))
-                .then_some(node)
-            })
-    }
-
-    pub(crate) fn transition_label(&self, id: NodeId) -> Option<String> {
-        let &(_, part, index) = self
-            .transition
-            .nodes
-            .iter()
-            .find(|(node, ..)| *node == id)?;
-        Some(if part == Part::Root {
-            part.tag().to_owned()
-        } else {
-            format!(
-                "{}({})",
-                part.tag(),
-                self.transition.captures.get(index)?.name
-            )
+    pub(crate) fn transition_pseudo(&self, scope: NodeId, tag: &str) -> Option<NodeId> {
+        let (part, name) = parse_tag(tag)?;
+        let transition = self.transition(scope)?;
+        transition.nodes.iter().find_map(|&(node, found, index)| {
+            (found == part
+                && (part == Part::Root
+                    || transition
+                        .captures
+                        .get(index)
+                        .is_some_and(|capture| capture.name == name)))
+            .then_some(node)
         })
     }
 
-    pub(crate) fn sync_transition(&mut self) {
-        if self.transition.nodes.is_empty() {
-            return;
+    pub(crate) fn transition_label(&self, id: NodeId) -> Option<String> {
+        self.transitions.list.iter().find_map(|transition| {
+            let &(_, part, index) = transition.nodes.iter().find(|(node, ..)| *node == id)?;
+            Some(if part == Part::Root {
+                part.tag().to_owned()
+            } else {
+                format!("{}({})", part.tag(), transition.captures.get(index)?.name)
+            })
+        })
+    }
+
+    pub(crate) fn absent_transition_style(
+        &mut self,
+        scope: NodeId,
+        tag: &str,
+    ) -> Option<ComputedStyle> {
+        let (part, name) = parse_tag(tag)?;
+        let index = {
+            let transition = self
+                .tree
+                .transitions
+                .iter_mut()
+                .find(|transition| transition.scope == scope)?;
+            transition.names.push((name.to_owned(), Vec::new()));
+            transition.names.len() - 1
+        };
+        let parent = self.styles.get(scope).and_then(Option::as_ref).cloned();
+        let style = parent.and_then(|parent| self.transition_style(scope, part, index, &parent));
+        if let Some(transition) = self
+            .tree
+            .transitions
+            .iter_mut()
+            .find(|transition| transition.scope == scope)
+        {
+            transition.names.pop();
         }
+        style
+    }
+
+    fn transition_style(
+        &self,
+        scope: NodeId,
+        part: Part,
+        index: usize,
+        parent: &ComputedStyle,
+    ) -> Option<ComputedStyle> {
+        let html = self.styles[HTML].as_ref()?;
+        let initial = ComputedStyle::initial(&self.env);
+        let env = self.env;
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem: html.font_size,
+            rlh: self.rlh,
+            viewport: [env.width, env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let virt = Virtual {
+            kind: Generated::Transition(part, u16::try_from(index).unwrap_or(u16::MAX)),
+            state: State::default(),
+        };
+        let pseudo = PseudoElement::Transition(part, crate::select::ANY_TRANSITION);
+        self.styler
+            .compute_virtual(&lookup, scope, pseudo, virt, parent, &initial, &env)
+    }
+
+    pub(crate) fn sync_transition(&mut self) {
         let Some(html) = self.styles[HTML].clone() else {
             return;
         };
@@ -690,70 +801,87 @@ impl Core {
         let rem = html.font_size;
         let env = self.env;
         let mut changed: Vec<(NodeId, bool)> = Vec::new();
-        for &(node, part, index) in &self.transition.nodes.clone() {
-            let parent = self
-                .tree
-                .node(node)
-                .parent
-                .filter(|&parent| parent != HTML)
-                .and_then(|parent| self.styles[parent].clone())
-                .unwrap_or_else(|| html.clone());
-            let virt = Virtual {
-                kind: Generated::Transition(part, u16::try_from(index).unwrap_or(u16::MAX)),
-                state: State::default(),
+        let listed: Vec<(NodeId, Vec<(NodeId, Part, usize)>)> = self
+            .transitions
+            .list
+            .iter()
+            .map(|transition| (transition.scope, transition.nodes.clone()))
+            .collect();
+        for (scope, nodes) in listed {
+            let Some(scoped) = self.styles[scope].clone() else {
+                continue;
             };
-            let pseudo = PseudoElement::Transition(part, crate::select::ANY_TRANSITION);
-            let lookup = container::Lookup {
-                tree: &self.tree,
-                styles: &self.styles,
-                sizes: &self.containers,
-                rem,
-                rlh: self.rlh,
-                viewport: [env.width, env.height],
-                measurer: self.measurer.as_ref(),
-            };
-            let styler = &self.styler;
-            let base = styler
-                .compute_virtual(&lookup, HTML, pseudo, virt, &parent, &initial, &env)
-                .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
-            let units = values::Units {
-                medium: env.medium(),
-                em: base.font_size,
-                rem,
-                vw: env.width,
-                vh: env.height,
-                cqw: env.width,
-                cqh: env.height,
-                lh: crate::style::line_unit(&base, self.measurer.as_ref()),
-                rlh: self.rlh,
-            };
-            let keyframes = |name: &str| styler.keyframes(name).cloned();
-            let recompute = |overrides: &rustc_hash::FxHashMap<String, String>| {
-                styler
-                    .compute_virtual_with(
-                        &lookup, HTML, pseudo, virt, &parent, &initial, &env, overrides,
-                    )
-                    .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial))
-            };
-            let previous = self.styles[node].as_ref();
-            let mut style = self.animation.style(
-                node,
-                base,
-                Vec::new(),
-                previous,
-                &parent,
-                units,
-                false,
-                &keyframes,
-                &recompute,
-            );
-            style.settle_flow();
-            if self.styles[node].as_ref() != Some(&style) {
-                let affects = self.styles[node]
-                    .as_ref()
-                    .is_none_or(|previous| crate::layout::affects_layout(previous, &style));
-                self.styles[node] = Some(style);
-                changed.push((node, affects));
+            let suffix = keyframes_suffix(scope).replace('\\', "");
+            for (node, part, index) in nodes {
+                let parent = self
+                    .tree
+                    .node(node)
+                    .parent
+                    .filter(|&parent| parent != scope)
+                    .and_then(|parent| self.styles[parent].clone())
+                    .unwrap_or_else(|| scoped.clone());
+                let virt = Virtual {
+                    kind: Generated::Transition(part, u16::try_from(index).unwrap_or(u16::MAX)),
+                    state: State::default(),
+                };
+                let pseudo = PseudoElement::Transition(part, crate::select::ANY_TRANSITION);
+                let lookup = container::Lookup {
+                    tree: &self.tree,
+                    styles: &self.styles,
+                    sizes: &self.containers,
+                    rem,
+                    rlh: self.rlh,
+                    viewport: [env.width, env.height],
+                    measurer: self.measurer.as_ref(),
+                };
+                let styler = &self.styler;
+                let base = styler
+                    .compute_virtual(&lookup, scope, pseudo, virt, &parent, &initial, &env)
+                    .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
+                let units = values::Units {
+                    medium: env.medium(),
+                    em: base.font_size,
+                    rem,
+                    vw: env.width,
+                    vh: env.height,
+                    cqw: env.width,
+                    cqh: env.height,
+                    lh: crate::style::line_unit(&base, self.measurer.as_ref()),
+                    rlh: self.rlh,
+                };
+                let keyframes = |name: &str| {
+                    styler
+                        .keyframes(&format!("{name}{suffix}"))
+                        .or_else(|| styler.keyframes(name))
+                        .cloned()
+                };
+                let recompute = |overrides: &rustc_hash::FxHashMap<String, String>| {
+                    styler
+                        .compute_virtual_with(
+                            &lookup, scope, pseudo, virt, &parent, &initial, &env, overrides,
+                        )
+                        .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial))
+                };
+                let previous = self.styles[node].as_ref();
+                let mut style = self.animation.style(
+                    node,
+                    base,
+                    Vec::new(),
+                    previous,
+                    &parent,
+                    units,
+                    false,
+                    &keyframes,
+                    &recompute,
+                );
+                style.settle_flow();
+                if self.styles[node].as_ref() != Some(&style) {
+                    let affects = self.styles[node]
+                        .as_ref()
+                        .is_none_or(|previous| crate::layout::affects_layout(previous, &style));
+                    self.styles[node] = Some(style);
+                    changed.push((node, affects));
+                }
             }
         }
         for (node, affects) in changed {
@@ -765,9 +893,116 @@ impl Core {
     }
 
     pub(crate) fn is_transition_root(&self, id: NodeId) -> bool {
-        self.transition
-            .nodes
-            .first()
+        self.transition(HTML)
+            .and_then(|transition| transition.nodes.first())
             .is_some_and(|&(node, part, _)| node == id && part == Part::Root)
     }
+
+    pub(crate) fn is_scoped_transition_root(&self, id: NodeId) -> bool {
+        self.transitions.list.iter().any(|transition| {
+            transition.scope != HTML
+                && transition
+                    .nodes
+                    .first()
+                    .is_some_and(|&(node, ..)| node == id)
+        })
+    }
+
+    pub(crate) fn is_transition_scope(&self, id: NodeId) -> bool {
+        id != HTML && self.tree.transition_of(id).is_some()
+    }
+}
+
+fn transition_sheet(transition: &Transition) -> String {
+    let mut out = String::new();
+    let scope = format!(":-sn-transition-scope({})", transition.scope);
+    let suffix = keyframes_suffix(transition.scope);
+    let captures = &transition.captures;
+    for capture in captures {
+        let name = escape(&capture.name);
+        let parent = capture
+            .parent
+            .as_ref()
+            .and_then(|parent| captures.iter().find(|other| other.name == *parent));
+        let new_parent = parent
+            .and_then(|parent| parent.new.as_ref())
+            .map_or(paint::IDENTITY_PROJECTIVE, |(_, snapshot)| placed(snapshot));
+        let old_parent = parent
+            .and_then(|parent| parent.old.as_ref())
+            .map_or(paint::IDENTITY_PROJECTIVE, placed);
+        let (current, matrix) = match (&capture.new, &capture.old) {
+            (Some((_, new)), _) => (new, new.matrix),
+            (None, Some(old)) => {
+                let remapped = parent.and_then(|parent| {
+                    let (_, parent_new) = parent.new.as_ref()?;
+                    let inverse = paint::invert_projective(&parent.old.as_ref()?.matrix)?;
+                    Some(paint::project(
+                        &parent_new.matrix,
+                        &paint::project(&inverse, &old.matrix),
+                    ))
+                });
+                (old, remapped.unwrap_or(old.matrix))
+            }
+            (None, None) => continue,
+        };
+        out.push_str(&format!(
+            "{scope}::view-transition-group({name}) {{ width: {:.3}px; height: {:.3}px; transform: {};",
+            current.size[0],
+            current.size[1],
+            relative_css(current.size, &matrix, &new_parent)
+        ));
+        for (property, value) in &current.captured {
+            out.push_str(&format!(" {property}: {value};"));
+        }
+        out.push_str(&format!(
+            " }}\n{scope}::view-transition-group-children({name}) {{"
+        ));
+        for (property, value) in &current.children {
+            out.push_str(&format!(" {property}: {value};"));
+        }
+        if transition.clips {
+            out.push_str(" overflow: clip;");
+        }
+        out.push_str(" }\n");
+        if let Some(old) = &capture.old {
+            out.push_str(&format!(
+                "@keyframes -ua-view-transition-group-children-anim-{name}{suffix} {{ from {{"
+            ));
+            for (property, value) in &old.children {
+                out.push_str(&format!(" {property}: {value};"));
+            }
+            out.push_str(&format!(
+                " }} }}\n{scope}::view-transition-group-children({name}) {{ animation-name: -ua-view-transition-group-children-anim-{name}; animation-timing-function: ease; animation-delay: 0s; animation-iteration-count: 1; animation-direction: normal; }}\n"
+            ));
+        }
+        match (&capture.old, &capture.new) {
+            (Some(_), None) => out.push_str(&format!(
+                "{scope}::view-transition-old({name}) {{ animation-name: -ua-view-transition-fade-out }}\n"
+            )),
+            (None, Some(_)) => out.push_str(&format!(
+                "{scope}::view-transition-new({name}) {{ animation-name: -ua-view-transition-fade-in }}\n"
+            )),
+            (Some(old), Some(_)) => {
+                out.push_str(&format!(
+                    "{scope}::view-transition-old({name}) {{ animation-name: -ua-view-transition-fade-out, -ua-mix-blend-mode-plus-lighter }}\n\
+                     {scope}::view-transition-new({name}) {{ animation-name: -ua-view-transition-fade-in, -ua-mix-blend-mode-plus-lighter }}\n\
+                     {scope}::view-transition-image-pair({name}) {{ isolation: isolate; }}\n\
+                     @keyframes -ua-view-transition-group-anim-{name}{suffix} {{ from {{ transform: {}; width: {:.3}px; height: {:.3}px;",
+                    relative_css(old.size, &old.matrix, &old_parent),
+                    old.size[0],
+                    old.size[1]
+                ));
+                for (property, value) in &old.captured {
+                    if *property == "backdrop-filter" {
+                        out.push_str(&format!(" {property}: {value};"));
+                    }
+                }
+                out.push_str(&format!(
+                    " }} }}\n{scope}::view-transition-group({name}) {{ animation-name: -ua-view-transition-group-anim-{name}; animation-timing-function: ease; animation-delay: 0s; animation-iteration-count: 1; animation-direction: normal; }}\n"
+                ));
+            }
+            (None, None) => {}
+        }
+    }
+    out
 }
