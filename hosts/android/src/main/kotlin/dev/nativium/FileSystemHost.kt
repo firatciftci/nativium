@@ -19,6 +19,10 @@ internal class FileSystemHost : SnFsSpec() {
     val table = Any()
   }
 
+  override fun release() {
+    synchronized(table) { locks.values.removeAll { it.owner === this } }
+  }
+
   override fun detach() {
     val mine =
       synchronized(table) {

@@ -125,6 +125,112 @@ struct Background: Equatable {
   }
 }
 
+struct BorderImage: Equatable {
+  var layer: Background
+  var raw: SnBorderImage
+  var area: CGRect
+  var key: Array<Float>
+  var image: CGImage?
+  var natural: CGSize?
+
+  init(_ image: SnBorderImage) {
+    layer = Background(image.layer)
+    raw = image
+    raw.layer = layer.raw
+    let (x, y, width, height) = image.area
+    area = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+    let slice = image.slice
+    let percent = image.percent
+    let widths = image.widths
+    key = [
+      slice.0, slice.1, slice.2, slice.3, Float(percent.0), Float(percent.1), Float(percent.2), Float(percent.3),
+      image.fill ? 1 : 0, widths.0, widths.1, widths.2, widths.3, Float(image.repeat.0), Float(image.repeat.1),
+    ]
+  }
+
+  static func == (lhs: BorderImage, rhs: BorderImage) -> Bool {
+    lhs.layer == rhs.layer && lhs.area == rhs.area && lhs.key == rhs.key && lhs.image === rhs.image
+      && lhs.natural == rhs.natural
+  }
+
+  var isReady: Bool { layer.kind >= 2 || image != nil }
+
+  func pieces(_ size: CGSize) -> Array<Array<CGFloat>> {
+    var out = Array(repeating: Float(0), count: 9 * 14)
+    let count = withUnsafePointer(to: raw) { sn_border_image_pieces($0, Float(size.width), Float(size.height), &out) }
+    return (0..<count).map { piece in out[piece * 14..<piece * 14 + 14].map { CGFloat($0) } }
+  }
+}
+
+func drawBorderImage(_ context: CGContext, _ border: BorderImage, scale: CGFloat) {
+  let size = border.area.size
+  guard size.width > 0, size.height > 0 else { return }
+  var source = border.image
+  var natural = border.natural ?? size
+  if border.layer.kind >= 2 {
+    let format = UIGraphicsImageRendererFormat.preferred()
+    format.scale = scale
+    format.opaque = false
+    let rect = CGRect(origin: .zero, size: size)
+    source = UIGraphicsImageRenderer(size: size, format: format).image {
+      drawBackground($0.cgContext, border.layer, clip: CGPath(rect: rect, transform: nil), area: rect)
+    }.cgImage
+    natural = size
+  }
+  guard let source, natural.width > 0, natural.height > 0 else { return }
+  let ratio = CGSize(width: CGFloat(source.width) / natural.width, height: CGFloat(source.height) / natural.height)
+  context.saveGState()
+  UIGraphicsPushContext(context)
+  defer {
+    UIGraphicsPopContext()
+    context.restoreGState()
+  }
+  context.translateBy(x: -border.area.minX, y: -border.area.minY)
+  for piece in border.pieces(natural) {
+    let crop = CGRect(
+      x: piece[0] * ratio.width, y: piece[1] * ratio.height, width: piece[2] * ratio.width,
+      height: piece[3] * ratio.height
+    ).integral
+    guard let part = source.cropping(to: crop) else { continue }
+    let image = UIImage(cgImage: part)
+    let dest = CGRect(x: piece[4], y: piece[5], width: piece[6], height: piece[7])
+    func snapped(_ rect: CGRect) -> CGRect {
+      let device = context.convertToDeviceSpace(rect)
+      let left = device.minX.rounded()
+      let top = device.minY.rounded()
+      return context.convertToUserSpace(
+        CGRect(x: left, y: top, width: device.maxX.rounded() - left, height: device.maxY.rounded() - top))
+    }
+    context.saveGState()
+    context.clip(to: snapped(dest))
+    var count = 0
+    var y = piece[11]
+    while y < dest.maxY, count < 4096 {
+      var x = piece[10]
+      while x < dest.maxX, count < 4096 {
+        image.draw(in: snapped(CGRect(x: x, y: y, width: piece[8], height: piece[9])))
+        count += 1
+        x += piece[12]
+      }
+      y += piece[13]
+    }
+    context.restoreGState()
+  }
+}
+
+final class BorderImageLayer: CALayer {
+  var border: BorderImage? {
+    didSet {
+      if border != oldValue { setNeedsDisplay() }
+    }
+  }
+
+  override func draw(in context: CGContext) {
+    guard let border else { return }
+    drawBorderImage(context, border, scale: contentsScale)
+  }
+}
+
 struct TableEdge: Equatable {
   var kind: UInt8
   var rect: CGRect
@@ -154,6 +260,7 @@ struct Effects {
   var clips: Array<CGRect>
   var shadows: Array<Shadow>
   var backgrounds: Array<Background>
+  var borderImage: BorderImage?
   var filters: Array<FilterStep>
   var backdrop: Array<FilterStep>
   var opacity: CGFloat
@@ -170,6 +277,7 @@ struct Effects {
     clips = []
     shadows = []
     backgrounds = []
+    borderImage = nil
     filters = []
     backdrop = []
     opacity = 1
@@ -189,6 +297,7 @@ struct Effects {
     }
     shadows = UnsafeBufferPointer(start: paint.shadows, count: paint.shadow_count).map(Shadow.init)
     backgrounds = UnsafeBufferPointer(start: paint.layers, count: paint.layer_count).map(Background.init)
+    borderImage = paint.border_image.layer.kind == 0 ? nil : BorderImage(paint.border_image)
     let filters = UnsafeBufferPointer(start: paint.filters, count: paint.filter_count)
     backdrop = FilterStep.steps(UnsafeBufferPointer(start: paint.backdrop, count: paint.backdrop_count))
     let drops = filters.filter { $0.kind == 9 }

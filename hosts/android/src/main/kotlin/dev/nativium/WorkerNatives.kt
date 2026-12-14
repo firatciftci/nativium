@@ -32,6 +32,9 @@ internal class WorkerNatives(view: NativiumView, private val link: Long) : Nativ
   fun nativeControl(target: Double, op: Int): Double = modules.control(target, op)
 
   @Keep
+  fun release() = modules.release()
+
+  @Keep
   fun close() {
     synchronized(this) { isClosed = true }
     modules.reset()

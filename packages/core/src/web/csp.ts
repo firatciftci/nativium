@@ -418,6 +418,23 @@ function effectiveDirective(policy: Policy, name: string): Directive | null {
   return null;
 }
 
+export function loadPolicy(list: PolicyList, names: Array<string>): string {
+  const lines = [list.self()];
+  for (const policy of list.policies)
+    for (const name of names) {
+      const directive = effectiveDirective(policy, name);
+      if (directive != null)
+        lines.push(
+          [
+            policy.disposition === "enforce" ? "E" : "R",
+            name,
+            ...directive.sources,
+          ].join(" "),
+        );
+    }
+  return lines.join("\n");
+}
+
 export function sourceLocation(): Location | null {
   const limit: unknown = Reflect.get(Error, "stackTraceLimit");
   Reflect.set(Error, "stackTraceLimit", 200);

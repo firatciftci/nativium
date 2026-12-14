@@ -41,12 +41,28 @@ With a hardware keyboard, Tab moves through the page in Chromium's order. Keep a
 }
 ```
 
+## Where Nativium differs from Safari
+
+On iOS, VoiceOver gets what Safari gives it for the same page. On Android, TalkBack gets what Chrome gives it. There are two exceptions, both places where Safari makes VoiceOver read a name twice. In both, Nativium follows Chrome:
+
+- A `<label>` around a checkbox, radio button, or switch names the control once, unlike Safari, which also exposes the label's text again after the control.
+- A `<summary>` is one button with its name said once, unlike Safari, which puts the name in the button's label twice and adds an inner button for the disclosure triangle.
+
 ## Checking it
 
 [`nativium verify`](verifying-an-app) finds controls without a name and flags places where the screen reader sees something other than what you wrote. To look for yourself, print what the screen reader gets:
 
 ```sh
 pnpm nativium drive reader --on ios
+```
+
+UI test tools such as Maestro read the platform's accessibility tree and find elements by the same labels and text that a screen reader announces:
+
+```yaml
+- tapOn: "New todo"
+- inputText: "Buy milk"
+- tapOn: "Add"
+- assertVisible: "Buy milk"
 ```
 
 Nativium's own tests can't swipe through an app with a real screen reader, so try that on a phone before you release.

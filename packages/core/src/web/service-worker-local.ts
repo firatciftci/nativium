@@ -152,6 +152,8 @@ const CALLS: Record<
   pushUnsubscribe: () => false,
   pushPermission: () => "granted",
   syncTags: () => [],
+  cookieSubscriptions: () => [],
+  cookieList: () => "[]",
   periodicSyncTags: () => [],
   backgroundFetchGet: () => null,
   backgroundFetchIds: () => [],

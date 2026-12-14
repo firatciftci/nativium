@@ -86,6 +86,7 @@ class WorkerNative {
   virtual void observe(facebook::jsi::Runtime &rt, uint32_t slot, bool active, double object) = 0;
   virtual double control(facebook::jsi::Runtime &rt, double target, int op) = 0;
   virtual void scratch(facebook::jsi::Runtime &rt, uint8_t *data, size_t size) = 0;
+  virtual void release() {}
 };
 
 class WorkerPort;
@@ -410,6 +411,8 @@ class Worker {
     }
     wakeup_.notify_all();
     sn_ports_detach(runtime_);
+    std::lock_guard<std::mutex> lock(nativeLock_);
+    if (native_ != nullptr) native_->release();
   }
 
  private:
@@ -469,7 +472,12 @@ class Worker {
         units_->close();
         children.terminateAll();
         timers_.clear();
-        native_.reset();
+        std::unique_ptr<WorkerNative> native;
+        {
+          std::lock_guard<std::mutex> lock(nativeLock_);
+          native = std::move(native_);
+        }
+        native.reset();
         if (port_ != nullptr) port_->detach();
         std::lock_guard<std::mutex> lock(mutex_);
         tasks_.clear();
@@ -658,7 +666,11 @@ class Worker {
     port_->thread_ = std::this_thread::get_id();
     port_->runtime_ = &rt;
     port_->post_ = [this](WorkerPort::Task task) { post(std::move(task)); };
-    if (platform_->native) native_ = platform_->native(port_);
+    if (platform_->native) {
+      auto native = platform_->native(port_);
+      std::lock_guard<std::mutex> lock(nativeLock_);
+      native_ = std::move(native);
+    }
     if (native_ == nullptr) return;
     host.setProperty(rt, "nativeModule", detail::hostFunction(rt, "nativeModule", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
       return native_->bind(rt, args);
@@ -760,6 +772,7 @@ class Worker {
   std::deque<WorkerPort::Task> tasks_;
   UnitQueue *units_ = nullptr;
   std::shared_ptr<WorkerPort> port_;
+  std::mutex nativeLock_;
   std::unique_ptr<WorkerNative> native_;
 };
 

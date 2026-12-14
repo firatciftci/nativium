@@ -48,6 +48,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -140,6 +141,26 @@ public class NativiumView @JvmOverloads public constructor(
   private var downY = 0f
   private var touching = false
   internal var touchAction = TOUCH_AUTO
+  private val panStart = FloatArray(2)
+  private val panDecided = arrayOfNulls<Boolean>(2)
+
+  internal fun allowsPan(event: MotionEvent, horizontal: Boolean): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      panStart[0] = event.rawX
+      panStart[1] = event.rawY
+      panDecided.fill(null)
+    }
+    val axis = if (horizontal) 0 else 1
+    panDecided[axis]?.let { return it }
+    val delta = if (horizontal) event.rawX - panStart[0] else event.rawY - panStart[1]
+    if (abs(delta) <= ViewConfiguration.get(context).scaledTouchSlop) return touchAction and (if (horizontal) 3 else 12) != 0
+    val needed =
+      when {
+        horizontal -> if (delta > 0) 1 else 2
+        else -> if (delta > 0) 4 else 8
+      }
+    return (touchAction and needed != 0).also { panDecided[axis] = it }
+  }
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -500,6 +521,9 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     host.layerTile(raw, width, height, ratio)
 
+  internal fun borderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray =
+    host.borderImagePieces(raw, width, height)
+
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
   internal fun input(id: Int, value: String, start: Int, end: Int): String? = host.input(id, value, start, end)
@@ -593,6 +617,10 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
+
+  override fun notifySubtreeAccessibilityStateChanged(child: View, source: View, changeType: Int) {
+    if (source.isPresentedNatively()) super.notifySubtreeAccessibilityStateChanged(child, source, changeType)
+  }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
@@ -1020,7 +1048,7 @@ public class NativiumView @JvmOverloads public constructor(
   private fun scrolled(box: ScrollBox) {
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
-    accessibility.scrolled()
+    accessibility.scrolled(box.nodeId)
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     if (!programmatic) userScrolls.add(box)
