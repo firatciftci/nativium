@@ -54,11 +54,6 @@
   kind: dropped WPT file
   reason: Fetches IDL files, which the WPT runner doesn't serve.
   track: wasm
-- file: scripts/wasm-device.ts
-  match: gc/exported-object.tentative.any.js
-  kind: known difference
-  reason: Needs private fields on GC objects, which wait on a hook in our Hermes; Hermes adds them to the proxy that stands for the object.
-  track: hermes
 
 - file: packages/core/test/webgl-chromium.test.ts
   match: describe.skipIf(!hasAngle)

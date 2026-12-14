@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 06:23:01 -0500
+Subject: [PATCH] Test the integrity level of a proxy through its traps
+
+Object.isFrozen and Object.isSealed read the frozen and sealed flags of a
+proxy object itself, which are never set, so they returned false for a
+proxy over a frozen object. They now follow TestIntegrityLevel for a
+proxy: they call the isExtensible trap, then the ownKeys trap, and then
+the getOwnPropertyDescriptor trap for each key until one fails the test,
+as V8 does.
+
+The ownKeys invariant checks compared the target's index keys, which
+Hermes lists as numbers, with the trap's string keys, so a proxy over a
+frozen or non-extensible array threw. They now compare the keys as
+strings. A revoked proxy throws V8's message, which names the trap.
+---
+ lib/VM/JSLib/Object.cpp              | 42 ++++++++++++++++
+ lib/VM/JSProxy.cpp                   | 26 ++++++++--
+ test/hermes/proxy-integrity-level.js | 72 ++++++++++++++++++++++++++++
+ 3 files changed, 137 insertions(+), 3 deletions(-)
+ create mode 100644 test/hermes/proxy-integrity-level.js
+
+diff --git a/lib/VM/JSLib/Object.cpp b/lib/VM/JSLib/Object.cpp
+index a21e54ee..e317fc63 100644
+--- a/lib/VM/JSLib/Object.cpp
++++ b/lib/VM/JSLib/Object.cpp
+@@ -838,6 +838,44 @@ CallResult<HermesValue> objectIs(void *, Runtime &runtime) {
+       isSameValue(args.getArg(0), args.getArg(1)));
+ }
+ 
++/// ES2025 7.3.16 TestIntegrityLevel, through the traps of a proxy.
++static CallResult<HermesValue>
++testIntegrityLevel(Runtime &runtime, Handle<JSObject> obj, bool frozen) {
++  CallResult<bool> extensible =
++      JSObject::isExtensible(createPseudoHandle(*obj), runtime);
++  if (LLVM_UNLIKELY(extensible == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  if (*extensible)
++    return HermesValue::encodeBoolValue(false);
++  CallResult<Handle<JSArray>> keys = JSObject::getOwnPropertyKeys(
++      obj,
++      runtime,
++      OwnKeysFlags()
++          .plusIncludeSymbols()
++          .plusIncludeNonSymbols()
++          .plusIncludeNonEnumerable());
++  if (LLVM_UNLIKELY(keys == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  MutableHandle<> key{runtime};
++  GCScopeMarkerRAII marker{runtime};
++  for (uint32_t i = 0, e = JSArray::getLength(**keys, runtime); i < e; ++i) {
++    marker.flush();
++    key = (*keys)->at(runtime, i).unboxToHV(runtime);
++    ComputedPropertyDescriptor desc;
++    CallResult<bool> found =
++        JSObject::getOwnComputedDescriptor(obj, runtime, key, desc);
++    if (LLVM_UNLIKELY(found == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    if (!*found)
++      continue;
++    if (desc.flags.configurable)
++      return HermesValue::encodeBoolValue(false);
++    if (frozen && !desc.flags.accessor && desc.flags.writable)
++      return HermesValue::encodeBoolValue(false);
++  }
++  return HermesValue::encodeBoolValue(true);
++}
++
+ CallResult<HermesValue> objectIsSealed(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto objHandle = args.dyncastArg<JSObject>(0);
+@@ -847,6 +885,8 @@ CallResult<HermesValue> objectIsSealed(void *, Runtime &runtime) {
+     return HermesValue::encodeBoolValue(true);
+   }
+ 
++  if (LLVM_UNLIKELY(objHandle->isProxyObject()))
++    return testIntegrityLevel(runtime, objHandle, false);
+   return HermesValue::encodeBoolValue(JSObject::isSealed(objHandle, runtime));
+ }
+ 
+@@ -859,6 +899,8 @@ CallResult<HermesValue> objectIsFrozen(void *, Runtime &runtime) {
+     return HermesValue::encodeBoolValue(true);
+   }
+ 
++  if (LLVM_UNLIKELY(objHandle->isProxyObject()))
++    return testIntegrityLevel(runtime, objHandle, true);
+   return HermesValue::encodeBoolValue(JSObject::isFrozen(objHandle, runtime));
+ }
+ 
+diff --git a/lib/VM/JSProxy.cpp b/lib/VM/JSProxy.cpp
+index ab0ec4fb..a6a1fcf0 100644
+--- a/lib/VM/JSProxy.cpp
++++ b/lib/VM/JSProxy.cpp
+@@ -38,7 +38,10 @@ findTrap(Handle<JSObject> selfHandle, Runtime &runtime, Predefined::Str name) {
+   // 3. If handler is null, throw a TypeError exception.
+   JSObject *handlerPtr = detail::slots(*selfHandle).handler.get(runtime);
+   if (!handlerPtr) {
+-    return runtime.raiseTypeError("Proxy handler is null");
++    return runtime.raiseTypeError(
++        TwineChar16("Cannot perform '") +
++        runtime.getPredefinedString(name) +
++        "' on a proxy that has been revoked");
+   }
+   // 4. Assert: Type(handler) is Object.
+   // 5. Let target be O.[[ProxyTarget]].
+@@ -1510,8 +1513,21 @@ CallResult<PseudoHandle<JSArray>> JSProxy::ownPropertyKeys(
+     }
+     return false;
+   };
++  auto targetKey = [&runtime, &targetKeys](uint32_t i) -> CallResult<Handle<>> {
++    Handle<> key = runtime.makeHandle(targetKeys->at(runtime, i).unboxToHV(runtime));
++    if (!key->isNumber())
++      return key;
++    auto str = toString_RJS(runtime, key);
++    if (LLVM_UNLIKELY(str == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    return Handle<>(runtime.makeHandle(std::move(*str)));
++  };
+   for (auto i : nonConfigurable) {
+-    if (!inTrapResult(targetKeys->at(runtime, i).unboxToHV(runtime))) {
++    marker.flush();
++    auto key = targetKey(i);
++    if (LLVM_UNLIKELY(key == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    if (!inTrapResult(**key)) {
+       return runtime.raiseTypeError(
+           "ownKeys target key is non-configurable but not present in trap result");
+     }
+@@ -1528,7 +1544,11 @@ CallResult<PseudoHandle<JSArray>> JSProxy::ownPropertyKeys(
+     if (nonConfigurable.count(i) > 0) {
+       continue;
+     }
+-    if (!inTrapResult(targetKeys->at(runtime, i).unboxToHV(runtime))) {
++    marker.flush();
++    auto key = targetKey(i);
++    if (LLVM_UNLIKELY(key == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    if (!inTrapResult(**key)) {
+       return runtime.raiseTypeError(
+           "ownKeys target is non-extensible but key is missing from trap result");
+     }
+diff --git a/test/hermes/proxy-integrity-level.js b/test/hermes/proxy-integrity-level.js
+new file mode 100644
+index 00000000..80461573
+--- /dev/null
++++ b/test/hermes/proxy-integrity-level.js
+@@ -0,0 +1,72 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// Object.isFrozen and Object.isSealed on a proxy go through its traps, as
++// TestIntegrityLevel says. The expected output is V8's.
++
++function logged(target) {
++  const log = [];
++  const p = new Proxy(target, {
++    isExtensible(t) { log.push("isExtensible"); return Reflect.isExtensible(t); },
++    ownKeys(t) { log.push("ownKeys"); return Reflect.ownKeys(t); },
++    getOwnPropertyDescriptor(t, k) { log.push("gopd " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); },
++  });
++  return [p, log];
++}
++for (const [name, make] of [
++  ["frozen", () => Object.freeze({ a: 1, [Symbol("s")]: 2 })],
++  ["sealed", () => Object.seal({ a: 1, b: 2 })],
++  ["extensible", () => ({ a: 1 })],
++  ["empty nonext", () => Object.preventExtensions({})],
++  ["accessor sealed", () => Object.seal({ get a() { return 1; } })],
++  ["frozen array", () => Object.freeze([1, 2])],
++]) {
++  for (const test of ["isFrozen", "isSealed"]) {
++    const [p, log] = logged(make());
++    print(name + " " + test + " " + Object[test](p) + " " + log.join(","));
++  }
++}
++const revocable = Proxy.revocable({}, {});
++revocable.revoke();
++try { Object.isFrozen(revocable.proxy); } catch (e) { print("revoked " + e.constructor.name + ": " + e.message); }
++const throwing = new Proxy(Object.freeze({}), { isExtensible() { throw new Error("boom"); } });
++try { Object.isSealed(throwing); } catch (e) { print("throws " + e.message); }
++
++// CHECK: frozen isFrozen true isExtensible,ownKeys,gopd a,gopd Symbol(s)
++// CHECK-NEXT: frozen isSealed true isExtensible,ownKeys,gopd a,gopd Symbol(s)
++// CHECK-NEXT: sealed isFrozen false isExtensible,ownKeys,gopd a
++// CHECK-NEXT: sealed isSealed true isExtensible,ownKeys,gopd a,gopd b
++// CHECK-NEXT: extensible isFrozen false isExtensible
++// CHECK-NEXT: extensible isSealed false isExtensible
++// CHECK-NEXT: empty nonext isFrozen true isExtensible,ownKeys
++// CHECK-NEXT: empty nonext isSealed true isExtensible,ownKeys
++// CHECK-NEXT: accessor sealed isFrozen true isExtensible,ownKeys,gopd a
++// CHECK-NEXT: accessor sealed isSealed true isExtensible,ownKeys,gopd a
++// CHECK-NEXT: frozen array isFrozen true isExtensible,ownKeys,gopd 0,gopd 1,gopd length
++// CHECK-NEXT: frozen array isSealed true isExtensible,ownKeys,gopd 0,gopd 1,gopd length
++// CHECK-NEXT: revoked TypeError: Cannot perform 'isExtensible' on a proxy that has been revoked
++// CHECK-NEXT: throws boom
++
++for (const t of [Object.freeze([1, 2]), Object.preventExtensions([1]), Object.freeze({0: 1}), Object.seal([1])]) {
++  print(JSON.stringify(Reflect.ownKeys(new Proxy(t, { ownKeys: (x) => Reflect.ownKeys(x) }))));
++}
++// CHECK-NEXT: ["0","1","length"]
++// CHECK-NEXT: ["0","length"]
++// CHECK-NEXT: ["0"]
++// CHECK-NEXT: ["0","length"]
++
++const revokedFn = Proxy.revocable(function () {}, {});
++revokedFn.revoke();
++for (const f of [() => revokedFn.proxy(), () => revokedFn.proxy.x, () => Object.keys(revokedFn.proxy)]) {
++  try { f(); } catch (e) { print(e.message); }
++}
++// CHECK-NEXT: Cannot perform 'apply' on a proxy that has been revoked
++// CHECK-NEXT: Cannot perform 'get' on a proxy that has been revoked
++// CHECK-NEXT: Cannot perform 'ownKeys' on a proxy that has been revoked
