@@ -2,6 +2,7 @@ import type { Buffer } from "node:buffer";
 import { execFile, spawn } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -181,3 +182,104 @@ it.runIf(process.platform === "darwin")(
   },
   30_000,
 );
+
+function fakeDevice(): { home: string; env: NodeJS.ProcessEnv; lease: string } {
+  const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
+  const bin = path.join(home, "bin");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "xcrun"), XCRUN);
+  chmodSync(path.join(bin, "xcrun"), 0o755);
+  const state = path.join(home, "state");
+  writeFileSync(state, "Booted");
+  writeFileSync(path.join(home, "log"), "");
+  return {
+    home,
+    lease: path.join(home, ".cache", "nativium", "devices", "sn-fake"),
+    env: {
+      ...process.env,
+      HOME: home,
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+      SN_HEAVY_LOCK: "held",
+      SN_FAKE_STATE: state,
+      SN_FAKE_LOG: path.join(home, "log"),
+    },
+  };
+}
+
+async function until(isDone: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (!isDone()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await delay(100);
+  }
+}
+
+function leaseFields(file: string): Array<string> {
+  try {
+    return readFileSync(file, "utf8").trim().split(/\s+/);
+  } catch {
+    return [];
+  }
+}
+
+it("forwards SIGTERM to the child and keeps the lease until the child exits", async () => {
+  const { home, env, lease } = fakeDevice();
+  const marks = path.join(home, "marks");
+  const holder = spawn(
+    process.execPath,
+    [
+      "scripts/heavy.ts",
+      "--device=sn-fake",
+      "sh",
+      "-c",
+      `trap 'echo term >> ${marks}; sleep 1; echo done >> ${marks}; exit 0' TERM; echo up >> ${marks}; while true; do sleep 0.1; done`,
+    ],
+    { cwd: root, env, stdio: "ignore" },
+  );
+  try {
+    await until(
+      () => leaseFields(lease).length === 4,
+      "the lease to name the child",
+    );
+    await until(
+      () => existsSync(marks) && readFileSync(marks, "utf8").includes("up"),
+      "the child to start",
+    );
+    holder.kill("SIGTERM");
+    await until(
+      () => existsSync(marks) && readFileSync(marks, "utf8").includes("term"),
+      "the child to get SIGTERM",
+    );
+    expect(leaseFields(lease)).toHaveLength(4);
+    await new Promise((resolve) => holder.once("exit", resolve));
+    expect(readFileSync(marks, "utf8")).toContain("done");
+    expect(leaseFields(lease)).toEqual([]);
+  } finally {
+    holder.kill("SIGKILL");
+  }
+}, 30_000);
+
+it("keeps a lease held while the child of a killed heavy.ts still runs", async () => {
+  const { env, lease } = fakeDevice();
+  const holder = spawn(
+    process.execPath,
+    ["scripts/heavy.ts", "--device=sn-fake", "sleep", "4"],
+    { cwd: root, env, stdio: "ignore" },
+  );
+  await until(
+    () => leaseFields(lease).length === 4,
+    "the lease to name the child",
+  );
+  const child = Number(leaseFields(lease)[3]);
+  holder.kill("SIGKILL");
+  const started = Date.now();
+  const { stdout, stderr } = await promisify(execFile)(
+    process.execPath,
+    ["scripts/heavy.ts", "--device=sn-fake", "sh", "-c", "echo got"],
+    { cwd: root, env, timeout: 25_000 },
+  );
+  expect(stderr).toContain("waiting for the lease on sn-fake");
+  expect(stdout.trim()).toBe("got");
+  expect(() => process.kill(child, 0)).toThrow();
+  expect(Date.now() - started).toBeGreaterThan(1000);
+}, 30_000);

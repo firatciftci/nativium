@@ -202,8 +202,6 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
   return failures;
 }
 
-const KNOWN_WPT = new Set(["gc/exported-object.tentative.any.js"]);
-
 async function wpt(app: string, page: Page): Promise<number> {
   if (!hasWpt()) {
     say("wpt skipped: set SN_WPT after pnpm wasm:wpt");
@@ -228,9 +226,7 @@ async function wpt(app: string, page: Page): Promise<number> {
   }
   say(`wpt ${cases.length - mismatches.length}/${cases.length} match Chromium`);
   for (const line of mismatches) say(`  ${line}`);
-  return mismatches.filter(
-    (line) => !KNOWN_WPT.has(line.split(":", 1)[0] ?? ""),
-  ).length;
+  return mismatches.length;
 }
 
 async function stop(server: ChildProcess): Promise<void> {

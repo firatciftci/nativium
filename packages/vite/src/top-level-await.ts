@@ -103,7 +103,12 @@ export function topLevelAwait(): Plugin {
     api,
     outputOptions(options) {
       return api.isAsync
-        ? { ...options, format: "esm", strictExecutionOrder: true }
+        ? {
+            ...options,
+            format: "esm",
+            strictExecutionOrder: true,
+            codeSplitting: false,
+          }
         : null;
     },
     renderChunk(source, chunk) {

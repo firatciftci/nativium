@@ -1,0 +1,1545 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 05:17:18 -0500
+Subject: [PATCH] Add Uint8Array base64 and hex methods and Map and WeakMap
+ getOrInsert
+
+Uint8Array.fromBase64 and fromHex, and Uint8Array.prototype.toBase64,
+setFromBase64, toHex, and setFromHex follow the Uint8Array to and from
+base64 and hex proposal, which Chrome ships. The base64 decoder is the
+proposal's FromBase64, adapted from static_h, and a single padding
+character followed by anything other than a second one is now an error in
+every mode, as the proposal says.
+
+Map.prototype and WeakMap.prototype getOrInsert and getOrInsertComputed
+follow the upsert proposal. getOrInsertComputed stores the callback's
+value even when the callback added the key itself.
+
+The errors use V8's messages, and an incompatible receiver is described
+the way V8 describes it. test262 runs the uint8array-base64 and upsert
+features.
+---
+ include/hermes/VM/JSLib/Base64Util.h    |  70 +++-
+ include/hermes/VM/NativeFunctions.def   |   4 +
+ include/hermes/VM/PredefinedStrings.def |  11 +
+ lib/VM/JSLib/Base64Util.cpp             | 235 ++++++++++++-
+ lib/VM/JSLib/GlobalObject.cpp           |   2 +
+ lib/VM/JSLib/JSLibInternal.h            |  12 +
+ lib/VM/JSLib/Map.cpp                    |  70 ++++
+ lib/VM/JSLib/Object.cpp                 | 125 +++++++
+ lib/VM/JSLib/TypedArray.cpp             | 418 ++++++++++++++++++++++++
+ lib/VM/JSLib/WeakMap.cpp                |  64 ++++
+ test/hermes/map-get-or-insert.js        |  75 +++++
+ test/hermes/map.js                      |   2 +-
+ test/hermes/uint8array-base64.js        | 156 +++++++++
+ utils/testsuite/skiplist.json           |   2 -
+ 14 files changed, 1226 insertions(+), 20 deletions(-)
+ create mode 100644 test/hermes/map-get-or-insert.js
+ create mode 100644 test/hermes/uint8array-base64.js
+
+diff --git a/include/hermes/VM/JSLib/Base64Util.h b/include/hermes/VM/JSLib/Base64Util.h
+index 64b72d80..0f77feab 100644
+--- a/include/hermes/VM/JSLib/Base64Util.h
++++ b/include/hermes/VM/JSLib/Base64Util.h
+@@ -10,14 +10,33 @@
+ 
+ #include "hermes/Support/OptValue.h"
+ #include "hermes/VM/Runtime.h"
++#include "hermes/VM/StringView.h"
++
++#include "llvh/ADT/SmallVector.h"
+ 
+ namespace hermes {
+ namespace vm {
+ 
++//===----------------------------------------------------------------------===//
++// Base64 Encoding (shared by btoa and Uint8Array.prototype.toBase64)
++//===----------------------------------------------------------------------===//
++
+ /// Encode \p str to base64 characters and store the output in \p builder.
++/// Used by both the WHATWG btoa() and TC39 Uint8Array.prototype.toBase64.
++/// \p useBase64url if true, use the base64url alphabet (-_ instead of +/).
++/// \p omitPadding if true, do not emit '=' padding characters.
+ /// \return true if successful, false otherwise
+ template <typename T>
+-bool base64Encode(llvh::ArrayRef<T> str, StringBuilder &builder);
++bool base64Encode(
++    llvh::ArrayRef<T> str,
++    StringBuilder &builder,
++    bool useBase64url = false,
++    bool omitPadding = false);
++
++//===----------------------------------------------------------------------===//
++// WHATWG Forgiving Base64 Decode (used by atob)
++// https://infra.spec.whatwg.org/#forgiving-base64-decode
++//===----------------------------------------------------------------------===//
+ 
+ /// If \p str has a valid base64 encoded string length, then calculate the
+ /// expected length after decoding using the forgiving base64 algorithm. Returns
+@@ -25,8 +44,7 @@ bool base64Encode(llvh::ArrayRef<T> str, StringBuilder &builder);
+ template <typename T>
+ OptValue<uint32_t> base64DecodeOutputLength(llvh::ArrayRef<T> str);
+ 
+-/// Implements the forgiving base64 decode algorithm:
+-/// https://infra.spec.whatwg.org/#forgiving-base64-decode
++/// Implements the forgiving base64 decode algorithm.
+ /// The key difference compared to other base64 decode algorithms is that the
+ /// forgiving algorithm ignores whitespaces.
+ /// \param str string to be decoded
+@@ -35,6 +53,52 @@ OptValue<uint32_t> base64DecodeOutputLength(llvh::ArrayRef<T> str);
+ template <typename T>
+ bool base64Decode(llvh::ArrayRef<T> str, StringBuilder &builder);
+ 
++//===----------------------------------------------------------------------===//
++// TC39 FromBase64 Algorithm (used by Uint8Array base64 methods)
++// https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
++//===----------------------------------------------------------------------===//
++
++/// How to handle the final incomplete chunk in base64 decoding.
++enum class LastChunkHandling { Loose, Strict, StopBeforePartial };
++
++/// Why the TC39 FromBase64 operation failed, which picks V8's message.
++enum class Base64Error { None, InvalidCharacter, PartialChunk, PaddingBits };
++
++/// Result of the TC39 FromBase64 operation.
++struct Base64DecodeResult {
++  /// Number of input characters consumed.
++  uint32_t read;
++  /// The decoded bytes.
++  llvh::SmallVector<uint8_t, 64> bytes;
++  /// Whether an error occurred during decoding.
++  bool error;
++  /// Index of the character that caused the error (valid only if error==true).
++  uint32_t errorIndex;
++  /// The kind of error (valid only if error==true).
++  Base64Error errorKind;
++
++  Base64DecodeResult()
++      : read(0), error(false), errorIndex(0), errorKind(Base64Error::None) {}
++};
++
++/// Implements the TC39 FromBase64 abstract operation (Section 10.3).
++/// Unlike the WHATWG forgiving-base64 algorithm used by atob(), this supports:
++/// - base64url alphabet (useBase64url)
++/// - Three lastChunkHandling modes (loose/strict/stop-before-partial)
++/// - maxLength to limit decoded output (for setFromBase64)
++/// - Tracking of consumed input position (read) for partial decoding
++/// - Non-zero padding bit handling (strict mode rejects, loose ignores)
++///
++/// \p input the input string view.
++/// \p useBase64url whether to use the base64url alphabet.
++/// \p lastChunkHandling how to handle the final partial chunk.
++/// \p maxLength maximum number of bytes to decode.
++Base64DecodeResult fromBase64(
++    StringView input,
++    bool useBase64url,
++    LastChunkHandling lastChunkHandling,
++    uint32_t maxLength);
++
+ } // namespace vm
+ } // namespace hermes
+ 
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index 7ee0ed93..32a43873 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -221,6 +221,8 @@ NATIVE_FUNCTION(mapPrototypeDelete)
+ NATIVE_FUNCTION(mapPrototypeEntries)
+ NATIVE_FUNCTION(mapPrototypeForEach)
+ NATIVE_FUNCTION(mapPrototypeGet)
++NATIVE_FUNCTION(mapPrototypeGetOrInsert)
++NATIVE_FUNCTION(mapPrototypeGetOrInsertComputed)
+ NATIVE_FUNCTION(mapPrototypeHas)
+ NATIVE_FUNCTION(mapPrototypeKeys)
+ NATIVE_FUNCTION(mapPrototypeSet)
+@@ -422,6 +424,8 @@ NATIVE_FUNCTION(unescape)
+ NATIVE_FUNCTION(weakMapConstructor)
+ NATIVE_FUNCTION(weakMapPrototypeDelete)
+ NATIVE_FUNCTION(weakMapPrototypeGet)
++NATIVE_FUNCTION(weakMapPrototypeGetOrInsert)
++NATIVE_FUNCTION(weakMapPrototypeGetOrInsertComputed)
+ NATIVE_FUNCTION(weakMapPrototypeHas)
+ NATIVE_FUNCTION(weakMapPrototypeSet)
+ NATIVE_FUNCTION(weakSetConstructor)
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index c92ece51..78a0356e 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -565,6 +565,17 @@ STR(toSorted, "toSorted")
+ STR(TextEncoder, "TextEncoder")
+ STR(encode, "encode")
+ STR(encodeInto, "encodeInto")
++STR(getOrInsert, "getOrInsert")
++STR(getOrInsertComputed, "getOrInsertComputed")
++STR(toBase64, "toBase64")
++STR(toHex, "toHex")
++STR(setFromBase64, "setFromBase64")
++STR(setFromHex, "setFromHex")
++STR(fromBase64, "fromBase64")
++STR(fromHex, "fromHex")
++STR(alphabet, "alphabet")
++STR(lastChunkHandling, "lastChunkHandling")
++STR(omitPadding, "omitPadding")
+ STR(read, "read")
+ STR(written, "written")
+ STR(encoding, "encoding")
+diff --git a/lib/VM/JSLib/Base64Util.cpp b/lib/VM/JSLib/Base64Util.cpp
+index 2425a6e8..e0d67e3f 100644
+--- a/lib/VM/JSLib/Base64Util.cpp
++++ b/lib/VM/JSLib/Base64Util.cpp
+@@ -8,6 +8,7 @@
+ #include "hermes/VM/JSLib/Base64Util.h"
+ 
+ #include "hermes/VM/StringBuilder.h"
++#include "hermes/VM/StringView.h"
+ 
+ namespace hermes {
+ namespace vm {
+@@ -21,6 +22,13 @@ constexpr const std::array<char, 64> Base64Chars = {
+     'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
+     '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '/'};
+ 
++constexpr const std::array<char, 64> Base64UrlChars = {
++    'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
++    'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
++    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
++    'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
++    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '-', '_'};
++
+ // A lookup table that map (Base64-encoded) ASCII back to binary.
+ constexpr const std::array<unsigned char, 128> decMap = {
+     64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64, 64,
+@@ -31,17 +39,48 @@ constexpr const std::array<unsigned char, 128> decMap = {
+     64, 64, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
+     43, 44, 45, 46, 47, 48, 49, 50, 51, 64, 64, 64, 64, 64};
+ 
++/// Returns true if c is an ASCII whitespace character per the Infra Standard.
++/// Used by both WHATWG forgiving-base64 and TC39 FromBase64.
+ template <typename T>
+ inline bool isWhitespace(T c) {
+   return (
+       c == '\x09' || c == '\x0A' || c == '\x0C' || c == '\x0D' || c == '\x20');
+ }
+ 
++/// Decode a single base64 character to its 6-bit value.
++/// Returns -1 if the character is invalid for the given alphabet.
++/// Used by the TC39 FromBase64 algorithm.
++int decodeBase64Char(char16_t c, bool useBase64url) {
++  if (c >= 'A' && c <= 'Z')
++    return c - 'A';
++  if (c >= 'a' && c <= 'z')
++    return c - 'a' + 26;
++  if (c >= '0' && c <= '9')
++    return c - '0' + 52;
++  if (useBase64url) {
++    if (c == '-')
++      return 62;
++    if (c == '_')
++      return 63;
++  } else {
++    if (c == '+')
++      return 62;
++    if (c == '/')
++      return 63;
++  }
++  return -1;
++}
++
+ } // namespace
+ 
+ template <typename T>
+-bool base64Encode(llvh::ArrayRef<T> str, StringBuilder &builder) {
++bool base64Encode(
++    llvh::ArrayRef<T> str,
++    StringBuilder &builder,
++    bool useBase64url,
++    bool omitPadding) {
+   uint64_t strLength = str.size();
++  const auto &chars = useBase64url ? Base64UrlChars : Base64Chars;
+ 
+   // An implementation of the algorithm at
+   // https://www.rfc-editor.org/rfc/rfc4648#section-4
+@@ -61,10 +100,10 @@ bool base64Encode(llvh::ArrayRef<T> str, StringBuilder &builder) {
+     uint8_t ccc = ((bbcc << 2) | (cddd >> 6)) & 0x3f;
+     uint8_t ddd = cddd & 0x3f;
+ 
+-    builder.appendCharacter(Base64Chars[aaa]);
+-    builder.appendCharacter(Base64Chars[bbb]);
+-    builder.appendCharacter(Base64Chars[ccc]);
+-    builder.appendCharacter(Base64Chars[ddd]);
++    builder.appendCharacter(chars[aaa]);
++    builder.appendCharacter(chars[bbb]);
++    builder.appendCharacter(chars[ccc]);
++    builder.appendCharacter(chars[ddd]);
+ 
+     i += 3;
+   }
+@@ -78,14 +117,16 @@ bool base64Encode(llvh::ArrayRef<T> str, StringBuilder &builder) {
+   }
+   uint8_t aaab = str[i];
+   uint8_t aaa = aaab >> 2;
+-  builder.appendCharacter(Base64Chars[aaa]);
++  builder.appendCharacter(chars[aaa]);
+ 
+   // Duplicating some tail handling to try to do less jumps.
+   if (strLength - i == 1) {
+     uint8_t b00 = aaab << 4 & 0x3f;
+-    builder.appendCharacter(Base64Chars[b00]);
+-    builder.appendCharacter('=');
+-    builder.appendCharacter('=');
++    builder.appendCharacter(chars[b00]);
++    if (!omitPadding) {
++      builder.appendCharacter('=');
++      builder.appendCharacter('=');
++    }
+     return true;
+   }
+ 
+@@ -97,16 +138,29 @@ bool base64Encode(llvh::ArrayRef<T> str, StringBuilder &builder) {
+   uint8_t bbcc = str[i + 1];
+   uint8_t bbb = ((aaab << 4) | (bbcc >> 4)) & 0x3f;
+   uint8_t cc0 = (bbcc << 2) & 0x3f;
+-  builder.appendCharacter(Base64Chars[bbb]);
+-  builder.appendCharacter(Base64Chars[cc0]);
+-  builder.appendCharacter('=');
++  builder.appendCharacter(chars[bbb]);
++  builder.appendCharacter(chars[cc0]);
++  if (!omitPadding) {
++    builder.appendCharacter('=');
++  }
+   return true;
+ }
+ 
+-template bool base64Encode(llvh::ArrayRef<char> str, StringBuilder &builder);
++template bool base64Encode(
++    llvh::ArrayRef<char> str,
++    StringBuilder &builder,
++    bool useBase64url,
++    bool omitPadding);
+ template bool base64Encode(
+     llvh::ArrayRef<char16_t> str,
+-    StringBuilder &builder);
++    StringBuilder &builder,
++    bool useBase64url,
++    bool omitPadding);
++template bool base64Encode(
++    llvh::ArrayRef<uint8_t> str,
++    StringBuilder &builder,
++    bool useBase64url,
++    bool omitPadding);
+ 
+ template <typename T>
+ OptValue<uint32_t> base64DecodeOutputLength(llvh::ArrayRef<T> str) {
+@@ -205,5 +259,158 @@ template bool base64Decode(
+     llvh::ArrayRef<char16_t> str,
+     StringBuilder &builder);
+ 
++//===----------------------------------------------------------------------===//
++// TC39 FromBase64 Algorithm
++// https://tc39.es/proposal-arraybuffer-base64/spec/#sec-frombase64
++//===----------------------------------------------------------------------===//
++
++Base64DecodeResult fromBase64(
++    StringView input,
++    bool useBase64url,
++    LastChunkHandling lastChunkHandling,
++    uint32_t maxLength) {
++  Base64DecodeResult result;
++  auto fail = [&result](uint32_t index, uint32_t read, Base64Error kind) {
++    result.error = true;
++    result.errorIndex = index;
++    result.read = read;
++    result.errorKind = kind;
++    return result;
++  };
++
++  // Step 3: If maxLength is 0, return immediately.
++  if (maxLength == 0) {
++    return result;
++  }
++
++  uint32_t inputLen = input.length();
++
++  // Accumulate characters in a chunk of 4.
++  uint32_t chunkBuf[4];
++  uint32_t chunkLen = 0;
++  uint32_t read = 0;
++  uint32_t index = 0;
++
++  // Spec uses "Repeat" (infinite loop with explicit returns).
++  for (;;) {
++    // Step 10.1: Skip ASCII whitespace.
++    while (index < inputLen && isWhitespace(input[index]))
++      ++index;
++
++    // Step 10.2: End of string — handle partial chunk.
++    if (index == inputLen) {
++      if (chunkLen == 0) {
++        result.read = read;
++        return result;
++      }
++      if (lastChunkHandling == LastChunkHandling::StopBeforePartial) {
++        result.read = read;
++        return result;
++      }
++      if (chunkLen == 1 || lastChunkHandling == LastChunkHandling::Strict)
++        return fail(index, read, Base64Error::PartialChunk);
++      // Loose mode: decode the partial chunk. Non-zero padding bits
++      // are silently ignored per spec (throwOnExtraBits is false).
++      if (chunkLen == 2) {
++        uint32_t n = (chunkBuf[0] << 6) | chunkBuf[1];
++        result.bytes.push_back(static_cast<uint8_t>(n >> 4));
++      } else {
++        // chunkLen == 3
++        uint32_t n = (chunkBuf[0] << 12) | (chunkBuf[1] << 6) | chunkBuf[2];
++        result.bytes.push_back(static_cast<uint8_t>(n >> 10));
++        result.bytes.push_back(static_cast<uint8_t>((n >> 2) & 0xFF));
++      }
++      result.read = index;
++      return result;
++    }
++
++    char16_t c = input[index];
++
++    // Step 10.5: Handle padding character '='.
++    if (c == '=') {
++      if (chunkLen < 2)
++        return fail(index, read, Base64Error::InvalidCharacter);
++      // Skip whitespace after first '='.
++      ++index;
++      while (index < inputLen && isWhitespace(input[index]))
++        ++index;
++      if (chunkLen == 2) {
++        // Need second '=' for chunkLen==2.
++        if (index >= inputLen) {
++          if (lastChunkHandling == LastChunkHandling::StopBeforePartial) {
++            result.read = read;
++            return result;
++          }
++          return fail(
++              index,
++              read,
++              lastChunkHandling == LastChunkHandling::Strict
++                  ? Base64Error::PartialChunk
++                  : Base64Error::InvalidCharacter);
++        }
++        if (input[index] == '=') {
++          ++index;
++          while (index < inputLen && isWhitespace(input[index]))
++            ++index;
++        }
++      }
++      // Must be at end of string now (trailing garbage is always an error).
++      if (index < inputLen)
++        return fail(index, read, Base64Error::InvalidCharacter);
++      // Decode the padded chunk. Only reject non-zero padding bits
++      // in strict mode (throwOnExtraBits per spec).
++      bool throwOnExtraBits = lastChunkHandling == LastChunkHandling::Strict;
++      if (chunkLen == 2) {
++        if (throwOnExtraBits && (chunkBuf[1] & 0x0F))
++          return fail(index, read, Base64Error::PaddingBits);
++        uint32_t n = (chunkBuf[0] << 6) | chunkBuf[1];
++        result.bytes.push_back(static_cast<uint8_t>(n >> 4));
++      } else {
++        // chunkLen == 3
++        if (throwOnExtraBits && (chunkBuf[2] & 0x03))
++          return fail(index, read, Base64Error::PaddingBits);
++        uint32_t n = (chunkBuf[0] << 12) | (chunkBuf[1] << 6) | chunkBuf[2];
++        result.bytes.push_back(static_cast<uint8_t>(n >> 10));
++        result.bytes.push_back(static_cast<uint8_t>((n >> 2) & 0xFF));
++      }
++      result.read = index;
++      return result;
++    }
++
++    // Step 10.6-10.7: Validate base64 character.
++    int val = decodeBase64Char(c, useBase64url);
++    if (val < 0)
++      return fail(index, read, Base64Error::InvalidCharacter);
++
++    // Step 10.8-10.9: Check remaining capacity BEFORE accumulating.
++    uint32_t remaining = maxLength - result.bytes.size();
++    if ((remaining == 1 && chunkLen == 2) ||
++        (remaining == 2 && chunkLen == 3)) {
++      result.read = read;
++      return result;
++    }
++
++    // Step 10.10-10.11: Accumulate character into chunk.
++    chunkBuf[chunkLen++] = static_cast<uint32_t>(val);
++    ++index;
++
++    // Step 10.12: Decode complete 4-character chunk.
++    if (chunkLen == 4) {
++      uint32_t n = (chunkBuf[0] << 18) | (chunkBuf[1] << 12) |
++          (chunkBuf[2] << 6) | chunkBuf[3];
++      result.bytes.push_back(static_cast<uint8_t>((n >> 16) & 0xFF));
++      result.bytes.push_back(static_cast<uint8_t>((n >> 8) & 0xFF));
++      result.bytes.push_back(static_cast<uint8_t>(n & 0xFF));
++      chunkLen = 0;
++      read = index;
++      // Step 10.12.5: Exit if we've reached maxLength.
++      if (result.bytes.size() == maxLength) {
++        result.read = read;
++        return result;
++      }
++    }
++  }
++}
++
+ } // namespace vm
+ } // namespace hermes
+diff --git a/lib/VM/JSLib/GlobalObject.cpp b/lib/VM/JSLib/GlobalObject.cpp
+index 87435dfb..e4c77475 100644
+--- a/lib/VM/JSLib/GlobalObject.cpp
++++ b/lib/VM/JSLib/GlobalObject.cpp
+@@ -631,6 +631,8 @@ void initGlobalObject(Runtime &runtime, const JSLibFlags &jsLibFlags) {
+   gcScope.clearAllHandles();
+ #include "hermes/VM/TypedArrays.def"
+ 
++  populateUint8ArrayBuiltins(runtime);
++
+   // Set constructor.
+   runtime.setConstructor.castAndSetHermesValue<NativeConstructor>(
+       createSetConstructor(runtime));
+diff --git a/lib/VM/JSLib/JSLibInternal.h b/lib/VM/JSLib/JSLibInternal.h
+index d0d4a8ae..8b823eca 100644
+--- a/lib/VM/JSLib/JSLibInternal.h
++++ b/lib/VM/JSLib/JSLibInternal.h
+@@ -370,6 +370,18 @@ HermesValue createMapConstructor(Runtime &runtime);
+ HermesValue createMapIteratorPrototype(Runtime &runtime);
+ 
+ /// Create the WeakMap constructor and populate methods.
++/// Throw V8's TypeError for \p method called on \p receiver.
++ExecutionStatus raiseIncompatibleReceiver(
++    Runtime &runtime,
++    const TwineChar16 &method,
++    Handle<> receiver);
++
++/// Throw V8's TypeError for an option \p value outside its allowed strings.
++ExecutionStatus raiseInvalidOption(Runtime &runtime, Handle<> value);
++
++/// Define the base64 and hex methods of Uint8Array and its prototype.
++void populateUint8ArrayBuiltins(Runtime &runtime);
++
+ HermesValue createWeakMapConstructor(Runtime &runtime);
+ 
+ /// Create the WeakSet constructor and populate methods.
+diff --git a/lib/VM/JSLib/Map.cpp b/lib/VM/JSLib/Map.cpp
+index 8e327520..45afc675 100644
+--- a/lib/VM/JSLib/Map.cpp
++++ b/lib/VM/JSLib/Map.cpp
+@@ -108,6 +108,22 @@ HermesValue createMapConstructor(Runtime &runtime) {
+       mapPrototypeValues,
+       0);
+ 
++  defineMethod(
++      runtime,
++      mapPrototype,
++      Predefined::getSymbolID(Predefined::getOrInsert),
++      nullptr,
++      mapPrototypeGetOrInsert,
++      2);
++
++  defineMethod(
++      runtime,
++      mapPrototype,
++      Predefined::getSymbolID(Predefined::getOrInsertComputed),
++      nullptr,
++      mapPrototypeGetOrInsertComputed,
++      2);
++
+   DefinePropertyFlags dpf = DefinePropertyFlags::getNewNonEnumerableFlags();
+   runtime.ignoreAllocationFailure(
+       JSObject::defineOwnProperty(
+@@ -357,6 +373,60 @@ CallResult<HermesValue> mapPrototypeGet(void *, Runtime &runtime) {
+   return self->get(runtime, args.getArg(0)).unboxToHV(runtime);
+ }
+ 
++CallResult<HermesValue> mapPrototypeGetOrInsert(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto self = args.dyncastThis<JSMap>();
++  if (LLVM_UNLIKELY(!self)) {
++    return raiseIncompatibleReceiver(
++        runtime, "Map.prototype.getOrInsert", args.getThisHandle());
++  }
++  auto keyHandle = args.getArgHandle(0);
++  auto key = keyHandle->isNumber() && keyHandle->getNumber() == 0
++      ? HandleRootOwner::getZeroValue()
++      : keyHandle;
++  if (self->has(runtime, *key))
++    return self->get(runtime, *key).unboxToHV(runtime);
++  if (LLVM_UNLIKELY(
++          JSMap::insert(self, runtime, key, args.getArgHandle(1)) ==
++          ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return args.getArg(1);
++}
++
++CallResult<HermesValue> mapPrototypeGetOrInsertComputed(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto self = args.dyncastThis<JSMap>();
++  if (LLVM_UNLIKELY(!self)) {
++    return raiseIncompatibleReceiver(
++        runtime, "Map.prototype.getOrInsertComputed", args.getThisHandle());
++  }
++  auto callback = args.dyncastArg<Callable>(1);
++  if (LLVM_UNLIKELY(!callback)) {
++    return runtime.raiseTypeError(
++        "Map.prototype.getOrInsertComputed is not a function");
++  }
++  auto keyHandle = args.getArgHandle(0);
++  auto key = keyHandle->isNumber() && keyHandle->getNumber() == 0
++      ? HandleRootOwner::getZeroValue()
++      : keyHandle;
++  if (self->has(runtime, *key))
++    return self->get(runtime, *key).unboxToHV(runtime);
++  auto valueRes = Callable::executeCall1(
++      callback, runtime, Runtime::getUndefinedValue(), key.getHermesValue());
++  if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  auto value = runtime.makeHandle(std::move(*valueRes));
++  if (LLVM_UNLIKELY(
++          JSMap::insert(self, runtime, key, value) ==
++          ExecutionStatus::EXCEPTION)) {
++    return ExecutionStatus::EXCEPTION;
++  }
++  return value.getHermesValue();
++}
++
+ CallResult<HermesValue> mapPrototypeHas(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto *self = dyn_vmcast<JSMap>(args.getThisArg());
+diff --git a/lib/VM/JSLib/Object.cpp b/lib/VM/JSLib/Object.cpp
+index 60b806b5..a21e54ee 100644
+--- a/lib/VM/JSLib/Object.cpp
++++ b/lib/VM/JSLib/Object.cpp
+@@ -18,6 +18,9 @@
+ #include "hermes/VM/PrimitiveBox.h"
+ #include "hermes/VM/PropertyAccessor.h"
+ #include "hermes/VM/StringBuilder.h"
++#include "hermes/Support/Conversions.h"
++#include "hermes/VM/BigIntPrimitive.h"
++#include "hermes/VM/JSTypedArray.h"
+ 
+ namespace hermes {
+ namespace vm {
+@@ -1388,6 +1391,128 @@ CallResult<HermesValue> directObjectPrototypeToString(
+   return HermesValue::encodeStringValue(str);
+ }
+ 
++namespace {
++
++/// \return the value of the data property \p name of \p obj or its
++/// prototype chain, or undefined, without running JavaScript.
++template <typename Name>
++HermesValue dataPropertyOf(Runtime &runtime, Handle<JSObject> obj, Name name) {
++  NamedPropertyDescriptor desc;
++  JSObject *owner =
++      JSObject::getNamedDescriptorPredefined(obj, runtime, name, desc);
++  if (!owner || desc.flags.accessor || desc.flags.proxyObject ||
++      desc.flags.hostObject)
++    return HermesValue::encodeUndefinedValue();
++  return JSObject::getNamedSlotValueUnsafe(owner, runtime, desc)
++      .unboxToHV(runtime);
++}
++
++void appendString(std::u16string &out, StringPrimitive *str) {
++  SmallU16String<32> buf;
++  str->appendUTF16String(buf);
++  out.append(buf.begin(), buf.end());
++}
++
++void appendASCII(std::u16string &out, llvh::StringRef str) {
++  out.append(str.begin(), str.end());
++}
++
++/// Append V8's NoSideEffectsToString of \p value to \p out.
++void appendDescription(
++    Runtime &runtime,
++    Handle<> value,
++    std::u16string &out) {
++  if (value->isUndefined())
++    return appendASCII(out, "undefined");
++  if (value->isNull())
++    return appendASCII(out, "null");
++  if (value->isBool())
++    return appendASCII(out, value->getBool() ? "true" : "false");
++  if (value->isNumber()) {
++    char buf[NUMBER_TO_STRING_BUF_SIZE];
++    return appendASCII(
++        out,
++        llvh::StringRef(
++            buf, numberToString(value->getNumber(), buf, sizeof(buf))));
++  }
++  if (value->isString())
++    return appendString(out, value->getString());
++  if (value->isSymbol()) {
++    appendASCII(out, "Symbol(");
++    appendString(
++        out, runtime.getStringPrimFromSymbolID(value->getSymbol()));
++    return appendASCII(out, ")");
++  }
++  if (value->isBigInt()) {
++    auto digits = BigIntPrimitive::toString(
++        runtime, createPseudoHandle(value->getBigInt()), 10);
++    if (digits != ExecutionStatus::EXCEPTION && digits->isString())
++      return appendString(out, digits->getString());
++    runtime.clearThrownValue();
++    return;
++  }
++  auto obj = Handle<JSObject>::vmcast(value);
++  auto *toString = dyn_vmcast<NativeFunction>(
++      dataPropertyOf(runtime, obj, Predefined::toString));
++  if (toString && toString->getFunctionPtr() == objectPrototypeToString) {
++    HermesValue ctor = dataPropertyOf(runtime, obj, Predefined::constructor);
++    if (vmisa<Callable>(ctor)) {
++      HermesValue name = dataPropertyOf(
++          runtime,
++          runtime.makeHandle(vmcast<JSObject>(ctor)),
++          Predefined::name);
++      if (name.isString() && name.getString()->getStringLength() > 0) {
++        appendASCII(out, "#<");
++        appendString(out, name.getString());
++        return appendASCII(out, ">");
++      }
++    }
++  }
++  appendASCII(out, "[object ");
++  HermesValue tag =
++      dataPropertyOf(runtime, obj, Predefined::SymbolToStringTag);
++  if (tag.isString()) {
++    appendString(out, tag.getString());
++  } else if (vmisa<JSArray>(*obj)) {
++    appendASCII(out, "Array");
++  } else if (vmisa<Callable>(*obj)) {
++    appendASCII(out, "Function");
++  } else if (vmisa<JSTypedArrayBase>(*obj)) {
++#define TYPED_ARRAY(name, type)                                       \
++  if (vmisa<JSTypedArray<type, CellKind::name##ArrayKind>>(*obj))     \
++    appendString(                                                     \
++        out,                                                          \
++        runtime.getStringPrimFromSymbolID(                            \
++            JSTypedArray<type, CellKind::name##ArrayKind>::getName(   \
++                runtime)));
++#include "hermes/VM/TypedArrays.def"
++  } else {
++    appendASCII(out, "Object");
++  }
++  appendASCII(out, "]");
++}
++
++} // namespace
++
++ExecutionStatus raiseIncompatibleReceiver(
++    Runtime &runtime,
++    const TwineChar16 &method,
++    Handle<> receiver) {
++  std::u16string description;
++  appendDescription(runtime, receiver, description);
++  return runtime.raiseTypeError(
++      TwineChar16("Method ") + method + " called on incompatible receiver " +
++      UTF16Ref(description.data(), description.size()));
++}
++
++ExecutionStatus raiseInvalidOption(Runtime &runtime, Handle<> value) {
++  std::u16string description;
++  appendDescription(runtime, value, description);
++  return runtime.raiseTypeError(
++      TwineChar16("invalid option ") +
++      UTF16Ref(description.data(), description.size()));
++}
++
+ CallResult<HermesValue> objectPrototypeToString(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   return directObjectPrototypeToString(runtime, args.getThisHandle());
+diff --git a/lib/VM/JSLib/TypedArray.cpp b/lib/VM/JSLib/TypedArray.cpp
+index b27a8f1c..ec880817 100644
+--- a/lib/VM/JSLib/TypedArray.cpp
++++ b/lib/VM/JSLib/TypedArray.cpp
+@@ -11,6 +11,8 @@
+ //===----------------------------------------------------------------------===//
+ #include "JSLibInternal.h"
+ #include "hermes/VM/JSArrayBuffer.h"
++#include "hermes/VM/JSLib/Base64Util.h"
++#include "hermes/VM/StringRefUtils.h"
+ #include "hermes/VM/JSLib/Sorting.h"
+ #include "hermes/VM/JSTypedArray.h"
+ #include "hermes/VM/Operations.h"
+@@ -2192,6 +2194,422 @@ CallResult<HermesValue> typedArrayPrototypeToLocaleString(
+   return HermesValue::encodeStringValue(*builder->getStringPrimitive());
+ }
+ 
++//===----------------------------------------------------------------------===//
++/// Uint8Array to and from base64 and hex, with V8's messages.
++//===----------------------------------------------------------------------===//
++
++namespace {
++
++struct HexDecodeResult {
++  uint32_t read = 0;
++  llvh::SmallVector<uint8_t, 64> bytes;
++  bool error = false;
++};
++
++int decodeHexDigit(char16_t c) {
++  if (c >= '0' && c <= '9')
++    return c - '0';
++  if (c >= 'a' && c <= 'f')
++    return c - 'a' + 10;
++  if (c >= 'A' && c <= 'F')
++    return c - 'A' + 10;
++  return -1;
++}
++
++/// The FromHex abstract operation, decoding at most \p maxLength bytes of an
++/// even-length \p input.
++HexDecodeResult fromHexImpl(StringView input, uint32_t maxLength) {
++  HexDecodeResult result;
++  uint32_t inputLen = input.length();
++  for (uint32_t i = 0; i + 1 < inputLen && result.bytes.size() < maxLength;
++       i += 2) {
++    int hi = decodeHexDigit(input[i]);
++    int lo = decodeHexDigit(input[i + 1]);
++    if (hi < 0 || lo < 0) {
++      result.error = true;
++      return result;
++    }
++    result.bytes.push_back(static_cast<uint8_t>((hi << 4) | lo));
++    result.read = i + 2;
++  }
++  return result;
++}
++
++ExecutionStatus raiseHexError(Runtime &runtime) {
++  return runtime.raiseSyntaxError(
++      "Input string must contain hex characters in even length");
++}
++
++ExecutionStatus raiseBase64Error(Runtime &runtime, Base64Error kind) {
++  switch (kind) {
++    case Base64Error::PartialChunk:
++      return runtime.raiseSyntaxError(
++          "The base64 input terminates with a single character, excluding padding (=).");
++    case Base64Error::PaddingBits:
++      return runtime.raiseSyntaxError(
++          "The base64 input terminates with non-zero padding bits.");
++    default:
++      return runtime.raiseSyntaxError(
++          "Found a character that cannot be part of a valid base64 string.");
++  }
++}
++
++ExecutionStatus raiseNotString(Runtime &runtime) {
++  return runtime.raiseTypeError("input argument must be a string");
++}
++
++ExecutionStatus raiseDetached(Runtime &runtime, const char *method) {
++  return runtime.raiseTypeError(
++      TwineChar16("Cannot perform Uint8Array.prototype.") + method +
++      " on a detached or out-of-bounds ArrayBuffer");
++}
++
++/// Read one string option of \p obj, which must be undefined or one of
++/// \p first and \p second, and \return 0 for undefined or \p first, 1 for
++/// \p second, and 2 for \p third if given.
++CallResult<int> stringOption(
++    Runtime &runtime,
++    Handle<JSObject> obj,
++    Predefined::Str name,
++    const char *first,
++    const char *second,
++    const char *third = nullptr) {
++  auto propRes = JSObject::getNamed_RJS(
++      obj, runtime, Predefined::getSymbolID(name));
++  if (propRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto value = runtime.makeHandle(std::move(*propRes));
++  if (value->isUndefined())
++    return 0;
++  if (value->isString()) {
++    auto view = StringPrimitive::createStringView(
++        runtime, Handle<StringPrimitive>::vmcast(value));
++    if (view.equals(createASCIIRef(first)))
++      return 0;
++    if (view.equals(createASCIIRef(second)))
++      return 1;
++    if (third && view.equals(createASCIIRef(third)))
++      return 2;
++  }
++  return raiseInvalidOption(runtime, value);
++}
++
++/// The options of the base64 methods. \p isEncoding reads alphabet and
++/// omitPadding as toBase64 does, and otherwise alphabet and lastChunkHandling.
++ExecutionStatus parseBase64Options(
++    Runtime &runtime,
++    Handle<> options,
++    bool isEncoding,
++    bool &useBase64url,
++    LastChunkHandling &lastChunkHandling,
++    bool &omitPadding) {
++  useBase64url = false;
++  lastChunkHandling = LastChunkHandling::Loose;
++  omitPadding = false;
++  if (options->isUndefined())
++    return ExecutionStatus::RETURNED;
++  if (!vmisa<JSObject>(options.get()))
++    return runtime.raiseTypeError("invalid_argument");
++  auto obj = Handle<JSObject>::vmcast(options);
++  auto alphabet = stringOption(
++      runtime, obj, Predefined::alphabet, "base64", "base64url");
++  if (alphabet == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  useBase64url = *alphabet == 1;
++  if (isEncoding) {
++    auto propRes = JSObject::getNamed_RJS(
++        obj, runtime, Predefined::getSymbolID(Predefined::omitPadding));
++    if (propRes == ExecutionStatus::EXCEPTION)
++      return ExecutionStatus::EXCEPTION;
++    omitPadding = toBoolean(propRes->get());
++    return ExecutionStatus::RETURNED;
++  }
++  auto handling = stringOption(
++      runtime,
++      obj,
++      Predefined::lastChunkHandling,
++      "loose",
++      "strict",
++      "stop-before-partial");
++  if (handling == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  lastChunkHandling = *handling == 1 ? LastChunkHandling::Strict
++      : *handling == 2               ? LastChunkHandling::StopBeforePartial
++                                     : LastChunkHandling::Loose;
++  return ExecutionStatus::RETURNED;
++}
++
++/// ValidateUint8Array, with V8's message for \p method.
++CallResult<Handle<JSTypedArrayBase>> validateUint8Array(
++    Runtime &runtime,
++    Handle<> thisVal,
++    const char *method,
++    bool isSetter) {
++  auto *ta = dyn_vmcast<JSTypedArrayBase>(thisVal.get());
++  if (ta && ta->getKind() == CellKind::Uint8ArrayKind)
++    return Handle<JSTypedArrayBase>::vmcast(thisVal);
++  if (isSetter && !ta)
++    return runtime.raiseTypeError("this is not a typed array.");
++  return raiseIncompatibleReceiver(
++      runtime, TwineChar16("Uint8Array.prototype.") + method, thisVal);
++}
++
++CallResult<HermesValue> createReadWrittenResult(
++    Runtime &runtime,
++    uint32_t readVal,
++    uint32_t writtenVal) {
++  auto resultObj = runtime.makeHandle(JSObject::create(runtime));
++  auto putRes = JSObject::defineOwnProperty(
++      resultObj,
++      runtime,
++      Predefined::getSymbolID(Predefined::read),
++      DefinePropertyFlags::getDefaultNewPropertyFlags(),
++      runtime.makeHandle(HermesValue::encodeTrustedNumberValue(readVal)));
++  if (putRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  putRes = JSObject::defineOwnProperty(
++      resultObj,
++      runtime,
++      Predefined::getSymbolID(Predefined::written),
++      DefinePropertyFlags::getDefaultNewPropertyFlags(),
++      runtime.makeHandle(HermesValue::encodeTrustedNumberValue(writtenVal)));
++  if (putRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  return resultObj.getHermesValue();
++}
++
++CallResult<HermesValue> newUint8Array(
++    Runtime &runtime,
++    llvh::ArrayRef<uint8_t> bytes) {
++  using Uint8Array = JSTypedArray<uint8_t, CellKind::Uint8ArrayKind>;
++  auto arrRes = Uint8Array::allocate(runtime, bytes.size());
++  if (arrRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto arr = std::move(*arrRes);
++  if (!bytes.empty())
++    std::memcpy(arr->data(runtime), bytes.data(), bytes.size());
++  return arr.getHermesValue();
++}
++
++CallResult<HermesValue> uint8ArrayPrototypeToBase64(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto selfRes =
++      validateUint8Array(runtime, args.getThisHandle(), "toBase64", false);
++  if (selfRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto self = *selfRes;
++  bool useBase64url = false;
++  LastChunkHandling lch = LastChunkHandling::Loose;
++  bool omitPadding = false;
++  if (parseBase64Options(
++          runtime,
++          args.getArgHandle(0),
++          true,
++          useBase64url,
++          lch,
++          omitPadding) == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  if (self->isOutOfBounds(runtime))
++    return raiseDetached(runtime, "toBase64");
++  auto len = self->getLength(runtime);
++  uint64_t fullChunks = len / 3;
++  uint32_t remainder = len % 3;
++  uint64_t outLen = omitPadding
++      ? fullChunks * 4 + (remainder == 0 ? 0 : remainder + 1)
++      : (remainder == 0 ? fullChunks : fullChunks + 1) * 4;
++  if (outLen > StringPrimitive::MAX_STRING_LENGTH)
++    return runtime.raiseRangeError("Invalid string length");
++  auto builder = StringBuilder::createStringBuilder(
++      runtime, SafeUInt32{static_cast<uint32_t>(outLen)}, true);
++  if (builder == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  base64Encode(
++      llvh::ArrayRef<uint8_t>(self->data(runtime), len),
++      *builder,
++      useBase64url,
++      omitPadding);
++  return builder->getStringPrimitive().getHermesValue();
++}
++
++CallResult<HermesValue> uint8ArrayPrototypeToHex(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto selfRes =
++      validateUint8Array(runtime, args.getThisHandle(), "toHex", false);
++  if (selfRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto self = *selfRes;
++  if (self->isOutOfBounds(runtime))
++    return raiseDetached(runtime, "toHex");
++  auto len = self->getLength(runtime);
++  uint64_t outLen = static_cast<uint64_t>(len) * 2;
++  if (outLen > StringPrimitive::MAX_STRING_LENGTH)
++    return runtime.raiseRangeError("Invalid string length");
++  static const char hexChars[] = "0123456789abcdef";
++  std::string out;
++  out.reserve(outLen);
++  auto *data = self->data(runtime);
++  for (JSTypedArrayBase::size_type i = 0; i < len; ++i) {
++    out.push_back(hexChars[(data[i] >> 4) & 0x0F]);
++    out.push_back(hexChars[data[i] & 0x0F]);
++  }
++  return StringPrimitive::createEfficient(
++      runtime, ASCIIRef(out.data(), out.size()));
++}
++
++CallResult<HermesValue> uint8ArrayFromBase64(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto strArg = args.getArgHandle(0);
++  if (!strArg->isString())
++    return raiseNotString(runtime);
++  bool useBase64url = false;
++  LastChunkHandling lch = LastChunkHandling::Loose;
++  bool omitPadding = false;
++  if (parseBase64Options(
++          runtime,
++          args.getArgHandle(1),
++          false,
++          useBase64url,
++          lch,
++          omitPadding) == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto view = StringPrimitive::createStringView(
++      runtime, Handle<StringPrimitive>::vmcast(strArg));
++  auto decoded =
++      fromBase64(view, useBase64url, lch, std::numeric_limits<uint32_t>::max());
++  if (decoded.error)
++    return raiseBase64Error(runtime, decoded.errorKind);
++  return newUint8Array(runtime, decoded.bytes);
++}
++
++CallResult<HermesValue> uint8ArrayFromHex(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto strArg = args.getArgHandle(0);
++  if (!strArg->isString())
++    return raiseNotString(runtime);
++  auto view = StringPrimitive::createStringView(
++      runtime, Handle<StringPrimitive>::vmcast(strArg));
++  if (view.length() % 2 != 0)
++    return raiseHexError(runtime);
++  auto decoded = fromHexImpl(view, std::numeric_limits<uint32_t>::max());
++  if (decoded.error)
++    return raiseHexError(runtime);
++  return newUint8Array(runtime, decoded.bytes);
++}
++
++CallResult<HermesValue> uint8ArrayPrototypeSetFromBase64(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto selfRes = validateUint8Array(
++      runtime, args.getThisHandle(), "setFromBase64", true);
++  if (selfRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto self = *selfRes;
++  if (self->isOutOfBounds(runtime))
++    return raiseDetached(runtime, "setFromBase64");
++  auto strArg = args.getArgHandle(0);
++  if (!strArg->isString())
++    return raiseNotString(runtime);
++  bool useBase64url = false;
++  LastChunkHandling lch = LastChunkHandling::Loose;
++  bool omitPadding = false;
++  if (parseBase64Options(
++          runtime,
++          args.getArgHandle(1),
++          false,
++          useBase64url,
++          lch,
++          omitPadding) == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  if (self->isOutOfBounds(runtime))
++    return raiseDetached(runtime, "setFromBase64");
++  auto view = StringPrimitive::createStringView(
++      runtime, Handle<StringPrimitive>::vmcast(strArg));
++  auto decoded = fromBase64(view, useBase64url, lch, self->getLength(runtime));
++  uint32_t written = decoded.bytes.size();
++  if (written > 0)
++    std::memcpy(self->data(runtime), decoded.bytes.data(), written);
++  if (decoded.error)
++    return raiseBase64Error(runtime, decoded.errorKind);
++  return createReadWrittenResult(runtime, decoded.read, written);
++}
++
++CallResult<HermesValue> uint8ArrayPrototypeSetFromHex(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto selfRes =
++      validateUint8Array(runtime, args.getThisHandle(), "setFromHex", true);
++  if (selfRes == ExecutionStatus::EXCEPTION)
++    return ExecutionStatus::EXCEPTION;
++  auto self = *selfRes;
++  if (self->isOutOfBounds(runtime))
++    return raiseDetached(runtime, "setFromHex");
++  auto strArg = args.getArgHandle(0);
++  if (!strArg->isString())
++    return raiseNotString(runtime);
++  auto view = StringPrimitive::createStringView(
++      runtime, Handle<StringPrimitive>::vmcast(strArg));
++  if (view.length() % 2 != 0)
++    return raiseHexError(runtime);
++  auto decoded = fromHexImpl(view, self->getLength(runtime));
++  uint32_t written = decoded.bytes.size();
++  if (written > 0)
++    std::memcpy(self->data(runtime), decoded.bytes.data(), written);
++  if (decoded.error)
++    return raiseHexError(runtime);
++  return createReadWrittenResult(runtime, decoded.read, written);
++}
++
++} // namespace
++
++void populateUint8ArrayBuiltins(Runtime &runtime) {
++  auto proto = Handle<JSObject>::vmcast(&runtime.Uint8ArrayPrototype);
++  auto cons = Handle<JSObject>::vmcast(&runtime.Uint8ArrayConstructor);
++  defineMethod(
++      runtime,
++      cons,
++      Predefined::getSymbolID(Predefined::fromBase64),
++      nullptr,
++      uint8ArrayFromBase64,
++      1);
++  defineMethod(
++      runtime,
++      cons,
++      Predefined::getSymbolID(Predefined::fromHex),
++      nullptr,
++      uint8ArrayFromHex,
++      1);
++  defineMethod(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::toBase64),
++      nullptr,
++      uint8ArrayPrototypeToBase64,
++      0);
++  defineMethod(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::setFromBase64),
++      nullptr,
++      uint8ArrayPrototypeSetFromBase64,
++      1);
++  defineMethod(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::toHex),
++      nullptr,
++      uint8ArrayPrototypeToHex,
++      0);
++  defineMethod(
++      runtime,
++      proto,
++      Predefined::getSymbolID(Predefined::setFromHex),
++      nullptr,
++      uint8ArrayPrototypeSetFromHex,
++      1);
++}
++
+ HermesValue createTypedArrayBaseConstructor(Runtime &runtime) {
+   struct : public Locals {
+     PinnedValue<NativeFunction> values;
+diff --git a/lib/VM/JSLib/WeakMap.cpp b/lib/VM/JSLib/WeakMap.cpp
+index cad39c6c..5c852435 100644
+--- a/lib/VM/JSLib/WeakMap.cpp
++++ b/lib/VM/JSLib/WeakMap.cpp
+@@ -54,6 +54,22 @@ HermesValue createWeakMapConstructor(Runtime &runtime) {
+       weakMapPrototypeSet,
+       2);
+ 
++  defineMethod(
++      runtime,
++      weakMapPrototype,
++      Predefined::getSymbolID(Predefined::getOrInsert),
++      nullptr,
++      weakMapPrototypeGetOrInsert,
++      2);
++
++  defineMethod(
++      runtime,
++      weakMapPrototype,
++      Predefined::getSymbolID(Predefined::getOrInsertComputed),
++      nullptr,
++      weakMapPrototypeGetOrInsertComputed,
++      2);
++
+   DefinePropertyFlags dpf = DefinePropertyFlags::getDefaultNewPropertyFlags();
+   dpf.writable = 0;
+   dpf.enumerable = 0;
+@@ -221,6 +237,54 @@ CallResult<HermesValue> weakMapPrototypeGet(void *, Runtime &runtime) {
+   return JSWeakMap::getValue(M, runtime, key);
+ }
+ 
++CallResult<HermesValue> weakMapPrototypeGetOrInsert(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto M = args.dyncastThis<JSWeakMap>();
++  if (LLVM_UNLIKELY(!M)) {
++    return raiseIncompatibleReceiver(
++        runtime, "WeakMap.prototype.getOrInsert", args.getThisHandle());
++  }
++  auto key = args.getArgHandle(0);
++  if (LLVM_UNLIKELY(!canBeHeldWeakly(runtime, *key))) {
++    return runtime.raiseTypeError("Invalid value used as weak map key");
++  }
++  if (JSWeakMap::hasValue(M, runtime, key))
++    return JSWeakMap::getValue(M, runtime, key);
++  JSWeakMap::setValue(M, runtime, key, args.getArgHandle(1));
++  return args.getArg(1);
++}
++
++CallResult<HermesValue> weakMapPrototypeGetOrInsertComputed(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto M = args.dyncastThis<JSWeakMap>();
++  if (LLVM_UNLIKELY(!M)) {
++    return raiseIncompatibleReceiver(
++        runtime,
++        "WeakMap.prototype.getOrInsertComputed",
++        args.getThisHandle());
++  }
++  auto callback = args.dyncastArg<Callable>(1);
++  if (LLVM_UNLIKELY(!callback)) {
++    return runtime.raiseTypeError(
++        "WeakMap.prototype.getOrInsertComputed is not a function");
++  }
++  auto key = args.getArgHandle(0);
++  if (LLVM_UNLIKELY(!canBeHeldWeakly(runtime, *key))) {
++    return runtime.raiseTypeError("Invalid value used as weak map key");
++  }
++  if (JSWeakMap::hasValue(M, runtime, key))
++    return JSWeakMap::getValue(M, runtime, key);
++  auto valueRes = Callable::executeCall1(
++      callback, runtime, Runtime::getUndefinedValue(), key.getHermesValue());
++  if (LLVM_UNLIKELY(valueRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  auto value = runtime.makeHandle(std::move(*valueRes));
++  JSWeakMap::setValue(M, runtime, key, value);
++  return value.getHermesValue();
++}
++
+ CallResult<HermesValue> weakMapPrototypeHas(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto M = args.dyncastThis<JSWeakMap>();
+diff --git a/test/hermes/map-get-or-insert.js b/test/hermes/map-get-or-insert.js
+new file mode 100644
+index 00000000..54b06fe2
+--- /dev/null
++++ b/test/hermes/map-get-or-insert.js
+@@ -0,0 +1,75 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// Map.prototype and WeakMap.prototype getOrInsert and getOrInsertComputed. The expected output is V8's.
++
++function t(name, f) {
++  try {
++    var v = f();
++    print(name + " = " + (typeof v === "string" ? v : JSON.stringify(v)));
++  } catch (e) {
++    print(name + " ! " + e.constructor.name + ": " + e.message);
++  }
++}
++const hex = (u) => Array.from(u, (b) => b.toString(16).padStart(2, "0")).join("");
++
++t("map getOrInsert", () => { const m = new Map([[1, "a"]]); return [m.getOrInsert(1, "b"), m.getOrInsert(2, "c"), [...m]]; });
++t("map -0", () => { const m = new Map(); m.getOrInsert(-0, 1); return Object.is([...m.keys()][0], 0); });
++t("map computed", () => { const m = new Map(); const calls = []; const v = m.getOrInsertComputed("k", (k) => { calls.push(k); m.set("k", "inner"); m.set("z", 1); return "outer"; }); return [v, calls, [...m]]; });
++t("map computed existing", () => { const m = new Map([["k", 1]]); return m.getOrInsertComputed("k", () => { throw 1; }); });
++t("map computed noncallable", () => new Map().getOrInsertComputed(1, 2));
++t("map receiver", () => Map.prototype.getOrInsert.call({}, 1, 2));
++t("map computed receiver", () => Map.prototype.getOrInsertComputed.call([], 1, () => 2));
++t("map lengths", () => [Map.prototype.getOrInsert.length, Map.prototype.getOrInsertComputed.length, WeakMap.prototype.getOrInsert.length, WeakMap.prototype.getOrInsertComputed.length]);
++t("weak", () => { const w = new WeakMap(); const k = {}; return [w.getOrInsert(k, 1), w.getOrInsert(k, 2), w.getOrInsertComputed({}, () => 3)]; });
++t("weak bad key", () => new WeakMap().getOrInsert(1, 2));
++t("weak computed bad key", () => new WeakMap().getOrInsertComputed(1, () => 2));
++t("weak computed noncallable", () => new WeakMap().getOrInsertComputed({}, 2));
++t("weak computed bad both", () => new WeakMap().getOrInsertComputed(1, 2));
++t("weak symbol", () => { const s = Symbol("x"); return new WeakMap().getOrInsert(s, 5); });
++t("weak receiver", () => WeakMap.prototype.getOrInsert.call({}, {}, 1));
++t("weak computed reentrant", () => { const w = new WeakMap(); const k = {}; return [w.getOrInsertComputed(k, () => { w.set(k, "in"); return "out"; }), w.get(k)]; });
++t("weak computed callback this", () => { "use strict"; let th = 1; new WeakMap().getOrInsertComputed({}, function () { th = this; }); return String(th); });
++t("weak registered symbol", () => new WeakMap().getOrInsert(Symbol.for("x"), 1));
++t("weak computed registered symbol", () => new WeakMap().getOrInsertComputed(Symbol.for("x"), () => 1));
++t("map computed receiver prim", () => Map.prototype.getOrInsertComputed.call(1, 1, () => 2));
++t("map receiver str", () => Map.prototype.getOrInsert.call("ab", 1, 2));
++t("map receiver undef", () => Map.prototype.getOrInsert.call(undefined, 1, 2));
++t("map receiver weakmap", () => Map.prototype.getOrInsert.call(new WeakMap(), 1, 2));
++t("map receiver class inst", () => { class Foo {}; return Map.prototype.getOrInsert.call(new Foo(), 1, 2); });
++t("map computed nonc obj", () => new Map().getOrInsertComputed(1, {}));
++t("map computed undefined cb", () => new Map().getOrInsertComputed(1));
++
++// CHECK: map getOrInsert = ["a","c",{{\[\[}}1,"a"],[2,"c"]]]
++// CHECK-NEXT: map -0 = true
++// CHECK-NEXT: map computed = ["outer",["k"],{{\[\[}}"k","outer"],["z",1]]]
++// CHECK-NEXT: map computed existing = 1
++// CHECK-NEXT: map computed noncallable ! TypeError: Map.prototype.getOrInsertComputed is not a function
++// CHECK-NEXT: map receiver ! TypeError: Method Map.prototype.getOrInsert called on incompatible receiver #<Object>
++// CHECK-NEXT: map computed receiver ! TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver [object Array]
++// CHECK-NEXT: map lengths = [2,2,2,2]
++// CHECK-NEXT: weak = [1,1,3]
++// CHECK-NEXT: weak bad key ! TypeError: Invalid value used as weak map key
++// CHECK-NEXT: weak computed bad key ! TypeError: Invalid value used as weak map key
++// CHECK-NEXT: weak computed noncallable ! TypeError: WeakMap.prototype.getOrInsertComputed is not a function
++// CHECK-NEXT: weak computed bad both ! TypeError: WeakMap.prototype.getOrInsertComputed is not a function
++// CHECK-NEXT: weak symbol = 5
++// CHECK-NEXT: weak receiver ! TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver #<Object>
++// CHECK-NEXT: weak computed reentrant = ["out","out"]
++// CHECK-NEXT: weak computed callback this = undefined
++// CHECK-NEXT: weak registered symbol ! TypeError: Invalid value used as weak map key
++// CHECK-NEXT: weak computed registered symbol ! TypeError: Invalid value used as weak map key
++// CHECK-NEXT: map computed receiver prim ! TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver 1
++// CHECK-NEXT: map receiver str ! TypeError: Method Map.prototype.getOrInsert called on incompatible receiver ab
++// CHECK-NEXT: map receiver undef ! TypeError: Method Map.prototype.getOrInsert called on incompatible receiver undefined
++// CHECK-NEXT: map receiver weakmap ! TypeError: Method Map.prototype.getOrInsert called on incompatible receiver #<WeakMap>
++// CHECK-NEXT: map receiver class inst ! TypeError: Method Map.prototype.getOrInsert called on incompatible receiver #<Foo>
++// CHECK-NEXT: map computed nonc obj ! TypeError: Map.prototype.getOrInsertComputed is not a function
++// CHECK-NEXT: map computed undefined cb ! TypeError: Map.prototype.getOrInsertComputed is not a function
+diff --git a/test/hermes/map.js b/test/hermes/map.js
+index 647d2f12..ee024a85 100644
+--- a/test/hermes/map.js
++++ b/test/hermes/map.js
+@@ -19,7 +19,7 @@ print(Map.length);
+ //CHECK-NEXT: 0
+ 
+ print(Object.getOwnPropertyNames(Map.prototype));
+-//CHECK-NEXT: clear,delete,entries,forEach,get,has,keys,set,size,values,constructor
++//CHECK-NEXT: clear,delete,entries,forEach,get,has,keys,set,size,values,getOrInsert,getOrInsertComputed,constructor
+ 
+ print(new Map());
+ //CHECK-NEXT: [object Map]
+diff --git a/test/hermes/uint8array-base64.js b/test/hermes/uint8array-base64.js
+new file mode 100644
+index 00000000..c6f1ee7e
+--- /dev/null
++++ b/test/hermes/uint8array-base64.js
+@@ -0,0 +1,156 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O %s | %FileCheck --match-full-lines %s
++
++// Uint8Array.fromBase64, fromHex, and the prototype methods toBase64, toHex,
++// setFromBase64, and setFromHex. The expected output is V8's.
++
++function t(name, f) {
++  try {
++    var v = f();
++    print(name + " = " + (typeof v === "string" ? v : JSON.stringify(v)));
++  } catch (e) {
++    print(name + " ! " + e.constructor.name + ": " + e.message);
++  }
++}
++const hex = (u) => Array.from(u, (b) => b.toString(16).padStart(2, "0")).join("");
++
++t("fromBase64", () => hex(Uint8Array.fromBase64("aGVsbG8=")));
++t("fromBase64 url", () => hex(Uint8Array.fromBase64("_-8", { alphabet: "base64url" })));
++t("fromBase64 strict bad", () => hex(Uint8Array.fromBase64("aGk", { lastChunkHandling: "strict" })));
++t("fromBase64 stop", () => hex(Uint8Array.fromBase64("aGVsbG", { lastChunkHandling: "stop-before-partial" })));
++t("fromBase64 bad char", () => Uint8Array.fromBase64("a*b"));
++t("fromBase64 non string", () => Uint8Array.fromBase64(1));
++t("fromBase64 bad alphabet", () => Uint8Array.fromBase64("aa", { alphabet: "x" }));
++t("fromBase64 bad lch", () => Uint8Array.fromBase64("aa", { lastChunkHandling: "x" }));
++t("fromBase64 opts nonobj", () => Uint8Array.fromBase64("aa", 1));
++t("fromBase64 whitespace", () => hex(Uint8Array.fromBase64(" aG Vs\nbG8 = ")));
++t("fromHex", () => hex(Uint8Array.fromHex("DEADbeef")));
++t("fromHex odd", () => Uint8Array.fromHex("abc"));
++t("fromHex bad", () => Uint8Array.fromHex("zz"));
++t("fromHex non string", () => Uint8Array.fromHex(1));
++t("toBase64", () => new Uint8Array([104, 105, 255]).toBase64());
++t("toBase64 url omit", () => new Uint8Array([251, 255]).toBase64({ alphabet: "base64url", omitPadding: true }));
++t("toBase64 receiver", () => Uint8Array.prototype.toBase64.call(new Int8Array(1)));
++t("toHex", () => new Uint8Array([0, 15, 255]).toHex());
++t("toHex detached", () => { const u = new Uint8Array(2); u.buffer.transfer(); return u.toHex(); });
++t("setFromBase64", () => { const u = new Uint8Array(4); const r = u.setFromBase64("aGVsbG8="); return [r, hex(u)]; });
++t("setFromBase64 bad", () => { const u = new Uint8Array(8); try { u.setFromBase64("aGVs*bG8="); } catch (e) { return [e.constructor.name, e.message, hex(u)]; } });
++t("setFromHex", () => { const u = new Uint8Array(2); const r = u.setFromHex("aabbcc"); return [r, hex(u)]; });
++t("setFromHex bad", () => { const u = new Uint8Array(4); try { u.setFromHex("aabbzz"); } catch (e) { return [e.constructor.name, e.message, hex(u)]; } });
++t("lengths", () => [Uint8Array.fromBase64.length, Uint8Array.fromHex.length, Uint8Array.prototype.toBase64.length, Uint8Array.prototype.toHex.length, Uint8Array.prototype.setFromBase64.length, Uint8Array.prototype.setFromHex.length]);
++t("on TypedArray", () => ["fromBase64" in Int8Array, "toHex" in Int8Array.prototype, Object.getOwnPropertyNames(Uint8Array).join(), Object.getOwnPropertyNames(Uint8Array.prototype).join()]);
++t("alphabet num", () => Uint8Array.fromBase64("aa", { alphabet: 1 }));
++t("lch num", () => Uint8Array.fromBase64("aa", { lastChunkHandling: 1 }));
++t("opts null", () => Uint8Array.fromBase64("aa", null));
++t("toBase64 opts num", () => new Uint8Array(1).toBase64(1));
++t("toBase64 alphabet bad", () => new Uint8Array(1).toBase64({ alphabet: "z" }));
++t("toBase64 detached", () => { const u = new Uint8Array(2); u.buffer.transfer(); return u.toBase64(); });
++t("setFromBase64 detached", () => { const u = new Uint8Array(2); u.buffer.transfer(); return u.setFromBase64("aa"); });
++t("setFromHex detached", () => { const u = new Uint8Array(2); u.buffer.transfer(); return u.setFromHex("aa"); });
++t("setFromHex receiver", () => Uint8Array.prototype.setFromHex.call({}, "aa"));
++t("setFromHex nonstring", () => new Uint8Array(1).setFromHex(1));
++t("setFromBase64 nonstring", () => new Uint8Array(1).setFromBase64(1));
++t("strict padbits", () => Uint8Array.fromBase64("aGk=", { lastChunkHandling: "strict" }));
++t("strict padbits2", () => Uint8Array.fromBase64("aGl=", { lastChunkHandling: "strict" }));
++t("loose padbits2", () => Array.from(Uint8Array.fromBase64("aGl=")));
++t("bad padding", () => Uint8Array.fromBase64("a==="));
++t("single char", () => Uint8Array.fromBase64("a"));
++t("pad then data", () => Uint8Array.fromBase64("aa==aa"));
++t("missing pad strict", () => Uint8Array.fromBase64("aa=", { lastChunkHandling: "strict" }));
++t("missing pad loose", () => Uint8Array.fromBase64("aa="));
++t("fromHex receiver class", () => { class X extends Uint8Array {}; return X.fromHex("aa").constructor.name; });
++t("getter order", () => { const log = []; const o = { get alphabet() { log.push("alphabet"); }, get lastChunkHandling() { log.push("lch"); }, get omitPadding() { log.push("omit"); } }; Uint8Array.fromBase64("", o); new Uint8Array().toBase64(o); new Uint8Array(1).setFromBase64("", o); return log; });
++t("toHex receiver", () => Uint8Array.prototype.toHex.call([1]));
++t("toHex receiver obj", () => Uint8Array.prototype.toHex.call({}));
++t("fromBase64 this", () => Uint8Array.fromBase64.call(Int8Array, "aa").constructor.name);
++t("setFromHex int8", () => Uint8Array.prototype.setFromHex.call(new Int8Array(1), "aa"));
++t("setFromBase64 int8", () => Uint8Array.prototype.setFromBase64.call(new Int8Array(1), "aa"));
++t("setFromBase64 obj", () => Uint8Array.prototype.setFromBase64.call({}, "aa"));
++t("toBase64 clamped", () => Uint8Array.prototype.toBase64.call(new Uint8ClampedArray(1)));
++t("toBase64 sym", () => Uint8Array.prototype.toBase64.call(Symbol("q")));
++t("toBase64 bigint", () => Uint8Array.prototype.toBase64.call(5n));
++t("toBase64 num", () => Uint8Array.prototype.toBase64.call(1.5));
++t("toBase64 null", () => Uint8Array.prototype.toBase64.call(null));
++t("toBase64 tagged", () => Uint8Array.prototype.toBase64.call({ [Symbol.toStringTag]: "Zed" }));
++t("toBase64 nullproto", () => Uint8Array.prototype.toBase64.call(Object.create(null)));
++t("oob", () => { const b = new ArrayBuffer(4, { maxByteLength: 8 }); const u = new Uint8Array(b, 2, 2); b.resize(1); return u.toHex(); });
++t("setFromBase64 order", () => { const u = new Uint8Array(1); u.buffer.transfer(); try { u.setFromBase64(1); } catch (e) { return e.message; } });
++t("setFromHex order", () => { const u = new Uint8Array(1); u.buffer.transfer(); try { u.setFromHex(1); } catch (e) { return e.message; } });
++t("setFromHex odd detached", () => { const u = new Uint8Array(1); u.buffer.transfer(); try { u.setFromHex("a"); } catch (e) { return e.message; } });
++t("toBase64 detached in getter", () => { const u = new Uint8Array(1); return u.toBase64({ get alphabet() { u.buffer.transfer(); return "base64"; } }); });
++t("tb opts null", () => new Uint8Array(1).toBase64(null));
++t("tb opts fn", () => new Uint8Array(1).toBase64(() => {}));
++
++// CHECK: fromBase64 = 68656c6c6f
++// CHECK-NEXT: fromBase64 url = ffef
++// CHECK-NEXT: fromBase64 strict bad ! SyntaxError: The base64 input terminates with a single character, excluding padding (=).
++// CHECK-NEXT: fromBase64 stop = 68656c
++// CHECK-NEXT: fromBase64 bad char ! SyntaxError: Found a character that cannot be part of a valid base64 string.
++// CHECK-NEXT: fromBase64 non string ! TypeError: input argument must be a string
++// CHECK-NEXT: fromBase64 bad alphabet ! TypeError: invalid option x
++// CHECK-NEXT: fromBase64 bad lch ! TypeError: invalid option x
++// CHECK-NEXT: fromBase64 opts nonobj ! TypeError: invalid_argument
++// CHECK-NEXT: fromBase64 whitespace = 68656c6c6f
++// CHECK-NEXT: fromHex = deadbeef
++// CHECK-NEXT: fromHex odd ! SyntaxError: Input string must contain hex characters in even length
++// CHECK-NEXT: fromHex bad ! SyntaxError: Input string must contain hex characters in even length
++// CHECK-NEXT: fromHex non string ! TypeError: input argument must be a string
++// CHECK-NEXT: toBase64 = aGn/
++// CHECK-NEXT: toBase64 url omit = -_8
++// CHECK-NEXT: toBase64 receiver ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver [object Int8Array]
++// CHECK-NEXT: toHex = 000fff
++// CHECK-NEXT: toHex detached ! TypeError: Cannot perform Uint8Array.prototype.toHex on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromBase64 = [{"read":4,"written":3},"68656c00"]
++// CHECK-NEXT: setFromBase64 bad = ["SyntaxError","Found a character that cannot be part of a valid base64 string.","68656c0000000000"]
++// CHECK-NEXT: setFromHex = [{"read":4,"written":2},"aabb"]
++// CHECK-NEXT: setFromHex bad = ["SyntaxError","Input string must contain hex characters in even length","aabb0000"]
++// CHECK-NEXT: lengths = [1,1,0,0,1,1]
++// CHECK-NEXT: on TypedArray = [false,false,"length,name,prototype,BYTES_PER_ELEMENT,fromBase64,fromHex","constructor,BYTES_PER_ELEMENT,toBase64,setFromBase64,toHex,setFromHex"]
++// CHECK-NEXT: alphabet num ! TypeError: invalid option 1
++// CHECK-NEXT: lch num ! TypeError: invalid option 1
++// CHECK-NEXT: opts null ! TypeError: invalid_argument
++// CHECK-NEXT: toBase64 opts num ! TypeError: invalid_argument
++// CHECK-NEXT: toBase64 alphabet bad ! TypeError: invalid option z
++// CHECK-NEXT: toBase64 detached ! TypeError: Cannot perform Uint8Array.prototype.toBase64 on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromBase64 detached ! TypeError: Cannot perform Uint8Array.prototype.setFromBase64 on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromHex detached ! TypeError: Cannot perform Uint8Array.prototype.setFromHex on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromHex receiver ! TypeError: this is not a typed array.
++// CHECK-NEXT: setFromHex nonstring ! TypeError: input argument must be a string
++// CHECK-NEXT: setFromBase64 nonstring ! TypeError: input argument must be a string
++// CHECK-NEXT: strict padbits = {"0":104,"1":105}
++// CHECK-NEXT: strict padbits2 ! SyntaxError: The base64 input terminates with non-zero padding bits.
++// CHECK-NEXT: loose padbits2 = [104,105]
++// CHECK-NEXT: bad padding ! SyntaxError: Found a character that cannot be part of a valid base64 string.
++// CHECK-NEXT: single char ! SyntaxError: The base64 input terminates with a single character, excluding padding (=).
++// CHECK-NEXT: pad then data ! SyntaxError: Found a character that cannot be part of a valid base64 string.
++// CHECK-NEXT: missing pad strict ! SyntaxError: The base64 input terminates with a single character, excluding padding (=).
++// CHECK-NEXT: missing pad loose ! SyntaxError: Found a character that cannot be part of a valid base64 string.
++// CHECK-NEXT: fromHex receiver class = Uint8Array
++// CHECK-NEXT: getter order = ["alphabet","lch","alphabet","omit","alphabet","lch"]
++// CHECK-NEXT: toHex receiver ! TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver [object Array]
++// CHECK-NEXT: toHex receiver obj ! TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver #<Object>
++// CHECK-NEXT: fromBase64 this = Uint8Array
++// CHECK-NEXT: setFromHex int8 ! TypeError: Method Uint8Array.prototype.setFromHex called on incompatible receiver [object Int8Array]
++// CHECK-NEXT: setFromBase64 int8 ! TypeError: Method Uint8Array.prototype.setFromBase64 called on incompatible receiver [object Int8Array]
++// CHECK-NEXT: setFromBase64 obj ! TypeError: this is not a typed array.
++// CHECK-NEXT: toBase64 clamped ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver [object Uint8ClampedArray]
++// CHECK-NEXT: toBase64 sym ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver Symbol(q)
++// CHECK-NEXT: toBase64 bigint ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver 5
++// CHECK-NEXT: toBase64 num ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver 1.5
++// CHECK-NEXT: toBase64 null ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver null
++// CHECK-NEXT: toBase64 tagged ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver #<Object>
++// CHECK-NEXT: toBase64 nullproto ! TypeError: Method Uint8Array.prototype.toBase64 called on incompatible receiver [object Object]
++// CHECK-NEXT: oob ! TypeError: Cannot perform Uint8Array.prototype.toHex on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromBase64 order = Cannot perform Uint8Array.prototype.setFromBase64 on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromHex order = Cannot perform Uint8Array.prototype.setFromHex on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: setFromHex odd detached = Cannot perform Uint8Array.prototype.setFromHex on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: toBase64 detached in getter ! TypeError: Cannot perform Uint8Array.prototype.toBase64 on a detached or out-of-bounds ArrayBuffer
++// CHECK-NEXT: tb opts null ! TypeError: invalid_argument
++// CHECK-NEXT: tb opts fn = AA==
+diff --git a/utils/testsuite/skiplist.json b/utils/testsuite/skiplist.json
+index 3d332845..e61a4cd1 100644
+--- a/utils/testsuite/skiplist.json
++++ b/utils/testsuite/skiplist.json
+@@ -4202,8 +4202,6 @@
+     "Intl.DurationFormat",
+     "Array.fromAsync",
+     "json-parse-with-source",
+-    "uint8array-base64",
+-    "upsert",
+     "RegExp.escape",
+     "immutable-arraybuffer",
+     "joint-iteration",
