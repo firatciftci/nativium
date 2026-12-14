@@ -173,12 +173,20 @@ async function rendersOnVm(name: string): Promise<void> {
   expect(JSON.parse(body?.slice(BODY.length) ?? '""') as string).toMatch(/<\w/);
 }
 
+export const hasVm = vm != null && existsSync(vm);
+
+export async function bundleOnVm(out: string): Promise<Array<string>> {
+  const bundle = path.join(out, "vm");
+  await prepare(out, bundle);
+  return runOnVm(path.join(bundle, "main.hbc"));
+}
+
 export function testSourceOnVm(
   title: string,
   source: string,
   check: (lines: Array<string>) => void,
 ): void {
-  (vm != null && existsSync(vm) ? it : it.skip)(
+  (hasVm ? it : it.skip)(
     title,
     async () => {
       const bundle = mkdtempSync(path.join(tmpdir(), "nativium-vm-"));
@@ -195,7 +203,7 @@ export function testSourceOnVm(
 }
 
 export function testOnVm(name: string): void {
-  (vm != null && existsSync(vm) ? it.concurrent : it.skip)(
+  (hasVm ? it.concurrent : it.skip)(
     `renders ${name}'s release bundle on the Hermes VM`,
     async () => rendersOnVm(name),
     600_000,
