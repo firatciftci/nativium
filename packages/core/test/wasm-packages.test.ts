@@ -1,14 +1,14 @@
 import { render } from "@nativium/svelte/headless";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { chromium } from "playwright-core";
 import { afterAll, expect, it } from "vitest";
+import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.svelte";
 import { PACKAGES } from "./fixtures/wasm-packages/packages.ts";
 import { webPage } from "./fixtures/wasm-packages/web.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
-const browser = await chromium.launch();
+const browser = await sharedChromium();
 const page = await webPage(browser);
 
 afterAll(async () => {
