@@ -134,6 +134,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     nativeLayerTile(raw, width, height, ratio)
 
+  fun borderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray =
+    nativeBorderImagePieces(raw, width, height)
+
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
 
   fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
@@ -203,7 +206,12 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun back(): Boolean = handle != 0L && nativeBack(handle)
 
-  fun allowsLoad(directive: String, url: String): Boolean = handle == 0L || nativeAllowsLoad(handle, directive, url)
+  fun allowsLoad(directive: String, url: String): Boolean {
+    if (handle == 0L) return true
+    val flags = nativeCheckLoad(handle, directive, url)
+    if (flags and VIOLATED != 0) view.post { if (handle != 0L) nativeReportLoad(handle, directive, url) }
+    return flags and BLOCKED == 0
+  }
 
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
 
@@ -365,6 +373,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun cookie(url: String): String = cookies.header(url)
 
+  fun cookieList(url: String): String = cookies.list(url)
+
   fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
 
   fun wantImages(urls: String) {
@@ -484,6 +494,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeTextPaint(handle: Long, id: Int): FloatArray
 
   private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray
+
+  private external fun nativeBorderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?
@@ -528,7 +540,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeHardwareKey(handle: Long, code: String, key: String, down: Boolean, modifiers: Int, repeat: Boolean): Boolean
   private external fun nativeBack(handle: Long): Boolean
 
-  private external fun nativeAllowsLoad(handle: Long, directive: String, url: String): Boolean
+  private external fun nativeCheckLoad(handle: Long, directive: String, url: String): Int
+
+  private external fun nativeReportLoad(handle: Long, directive: String, url: String)
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
 
   private external fun nativeMarkPrerendering(handle: Long)
@@ -567,6 +581,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   companion object {
     private val NO_INTRINSIC = floatArrayOf(-1f, -1f, -1f)
+    private const val BLOCKED = 1
+    private const val VIOLATED = 2
 
     init {
       if (!NativeLoader.isInitialized()) NativeLoader.init(SystemDelegate())

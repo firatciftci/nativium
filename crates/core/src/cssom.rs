@@ -991,6 +991,9 @@ pub fn longhand_value(name: &str, value: &str) -> Option<String> {
             }
         }
         "background-repeat" | "mask-repeat" => repeat(&nodes),
+        "-webkit-border-image" if !is_wide(&normalized) => {
+            crate::paint::webkit_border_image_css(&normalized)?
+        }
         "transition-property" => transition_property(&nodes),
         _ if ALPHA.contains(&name) => match clean(&nodes).as_slice() {
             [Node::Percent(value)] => number(value / 100.0),
@@ -1061,6 +1064,7 @@ enum Kind {
     WhiteSpace,
     PageBreak,
     Variant,
+    BorderImage,
 }
 
 struct Shorthand {
@@ -1266,7 +1270,7 @@ static SHORTHANDS: &[Shorthand] = &[
     ),
     sh!(
         "border-image",
-        Parts,
+        BorderImage,
         [
             "border-image-source",
             "border-image-slice",
@@ -1961,6 +1965,14 @@ fn expand(shorthand: &Shorthand, value: &str) -> Option<Vec<(String, String)>> {
                 })
                 .collect()
         }
+        Kind::BorderImage => crate::paint::border_image_parts(value)?
+            .into_iter()
+            .zip(shorthand.longhands.iter().zip(shorthand.defaults))
+            .map(|(part, (longhand, default))| match part {
+                Some(part) => longhand_value(longhand, &part),
+                None => Some((*default).to_owned()),
+            })
+            .collect::<Option<_>>()?,
         Kind::Radius => radius(&nodes)?,
         Kind::Flex => flex(&nodes)?,
         Kind::Transition => transition(shorthand, &nodes)?,
@@ -2524,10 +2536,22 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
                 .map(|(value, _)| *value)
                 .collect();
             if parts.is_empty() {
-                return (shorthand.name == "border-image").then(|| values[0].to_owned());
+                return None;
             }
             Some(parts.join(" "))
         }
+        Kind::BorderImage
+            if values
+                .iter()
+                .zip(shorthand.defaults)
+                .all(|(value, default)| *value == *default) =>
+        {
+            Some(values[0].to_owned())
+        }
+        Kind::BorderImage => Some(format!(
+            "{} {} / {} / {} {}",
+            values[0], values[1], values[2], values[3], values[4]
+        )),
         Kind::Border => {
             let pick = |suffix: &str| -> Option<&str> {
                 let mut found: Option<&str> = None;

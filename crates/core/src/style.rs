@@ -747,6 +747,7 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: u8,
     pub touch_action: u8,
+    pub field_sizing_content: bool,
     pub user_select: u8,
     pub user_modify: u8,
     pub snap: Rc<Snap>,
@@ -1241,6 +1242,7 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: 0,
             touch_action: TOUCH_AUTO,
+            field_sizing_content: false,
             user_select: 0,
             user_modify: 0,
             snap: Rc::new(Snap::default()),
@@ -1413,15 +1415,19 @@ pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer
 
 const BOX_PACK: [&str; 4] = ["start", "end", "center", "justify"];
 const BOX_ALIGN: [&str; 5] = ["stretch", "start", "end", "center", "baseline"];
-pub const TOUCH_PAN_X: u8 = 1;
-pub const TOUCH_PAN_Y: u8 = 2;
-const TOUCH_PINCH: u8 = 4;
+pub const TOUCH_PAN_X: u8 = 3;
+pub const TOUCH_PAN_Y: u8 = 12;
+const TOUCH_PINCH: u8 = 16;
 pub const TOUCH_MANIPULATION: u8 = TOUCH_PAN_X | TOUCH_PAN_Y | TOUCH_PINCH;
-pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 8;
-const TOUCH_KEYWORDS: [(&str, u8); 3] = [
-    ("pan-x", TOUCH_PAN_X),
-    ("pan-y", TOUCH_PAN_Y),
-    ("pinch-zoom", TOUCH_PINCH),
+pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 32;
+const TOUCH_KEYWORDS: [(&str, u8, u8); 7] = [
+    ("pan-x", TOUCH_PAN_X, TOUCH_PAN_X),
+    ("pan-left", 1, TOUCH_PAN_X),
+    ("pan-right", 2, TOUCH_PAN_X),
+    ("pan-y", TOUCH_PAN_Y, TOUCH_PAN_Y),
+    ("pan-up", 4, TOUCH_PAN_Y),
+    ("pan-down", 8, TOUCH_PAN_Y),
+    ("pinch-zoom", TOUCH_PINCH, TOUCH_PINCH),
 ];
 
 fn parse_touch_action(value: &str) -> Option<u8> {
@@ -1432,12 +1438,14 @@ fn parse_touch_action(value: &str) -> Option<u8> {
         _ => {}
     }
     let mut action = 0;
+    let mut groups = 0;
     for word in value.split_ascii_whitespace() {
-        let (_, bit) = TOUCH_KEYWORDS.iter().find(|(name, _)| *name == word)?;
-        if action & bit != 0 {
+        let (_, bits, group) = TOUCH_KEYWORDS.iter().find(|(name, ..)| *name == word)?;
+        if groups & group != 0 {
             return None;
         }
-        action |= bit;
+        groups |= group;
+        action |= bits;
     }
     (action != 0).then_some(action)
 }
@@ -1447,12 +1455,18 @@ fn touch_action_css(action: u8) -> String {
         TOUCH_AUTO => "auto".to_owned(),
         0 => "none".to_owned(),
         TOUCH_MANIPULATION => "manipulation".to_owned(),
-        _ => TOUCH_KEYWORDS
-            .iter()
-            .filter(|(_, bit)| action & bit != 0)
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(" "),
+        _ => {
+            let mut words = Vec::new();
+            for group in [TOUCH_PAN_X, TOUCH_PAN_Y, TOUCH_PINCH] {
+                if let Some((name, ..)) = TOUCH_KEYWORDS
+                    .iter()
+                    .find(|(_, bits, of)| *of == group && action & group & bits == *bits)
+                {
+                    words.push(*name);
+                }
+            }
+            words.join(" ")
+        }
     }
 }
 
@@ -2354,10 +2368,22 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 })
                 .collect()
         }
-        "border" => SIDES
-            .iter()
-            .flat_map(|side| expand(&format!("border-{side}"), value))
-            .collect(),
+        "border" => {
+            let sides: Vec<(String, String)> = SIDES
+                .iter()
+                .flat_map(|side| expand(&format!("border-{side}"), value))
+                .collect();
+            if sides.is_empty() {
+                return sides;
+            }
+            sides
+                .into_iter()
+                .chain(paint::reset_border_image(value, keyword))
+                .collect()
+        }
+        "border-image" | "-webkit-border-image" => {
+            paint::expand_border_image(value, keyword, name.starts_with('-'))
+        }
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {
@@ -3015,7 +3041,9 @@ impl ComputedStyle {
             self.border_radius[i] = from.border_radius[i];
             return;
         }
-        if let Some(rest) = name.strip_prefix("border-") {
+        if let Some(rest) = name.strip_prefix("border-")
+            && !rest.starts_with("image")
+        {
             for (i, side) in SIDES.iter().enumerate() {
                 if rest == format!("{side}-width") {
                     self.border_width[i] = from.border_width[i];
@@ -3088,6 +3116,7 @@ impl ComputedStyle {
             }
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
+            "field-sizing" => self.field_sizing_content = from.field_sizing_content,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
             "-webkit-line-break" => self.line_break = from.line_break,
@@ -3901,6 +3930,14 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
+            "field-sizing" => {
+                self.field_sizing_content = match value {
+                    "content" => true,
+                    "fixed" => false,
+                    _ => return false,
+                };
+                true
+            }
             "white-space-collapse" => {
                 let Some(collapse) = Collapse::parse(value) else {
                     return false;
@@ -4502,6 +4539,12 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "field-sizing" => if self.field_sizing_content {
+                "content"
+            } else {
+                "fixed"
+            }
+            .to_owned(),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "-webkit-user-modify" => USER_MODIFY[usize::from(self.user_modify)].to_owned(),
             "-webkit-line-break" => self.line_break.name().to_owned(),

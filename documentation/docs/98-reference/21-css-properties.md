@@ -72,6 +72,12 @@ These properties are not supported:
 | `border-bottom-style`        | `<line-style>`                                                                                                                                              |               |
 | `border-bottom-width`        | `<line-width>`                                                                                                                                              |               |
 | `border-color`               | Shorthand for `border-top-color`, `border-right-color`, `border-bottom-color`, `border-left-color`                                                          |               |
+| `border-image`               | Shorthand for `border-image-source`, `border-image-slice`, `border-image-width`, `border-image-outset`, `border-image-repeat`                               |               |
+| `border-image-outset`        | `<length>`, `<number>`                                                                                                                                      |               |
+| `border-image-repeat`        | `repeat`, `round`, `space`, `stretch`                                                                                                                       |               |
+| `border-image-slice`         | `<number>`, `<percentage>`, `fill`                                                                                                                          |               |
+| `border-image-source`        | `<image>`, `none`                                                                                                                                           |               |
+| `border-image-width`         | `<length-percentage>`, `<number>`, `auto`                                                                                                                   |               |
 | `border-left`                | Shorthand for `border-left-width`, `border-left-style`, `border-left-color`                                                                                 |               |
 | `border-left-color`          | `<color>`                                                                                                                                                   |               |
 | `border-left-style`          | `<line-style>`                                                                                                                                              |               |
@@ -93,7 +99,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`background-attachment`, `background-position-x`, `background-position-y`, `border-image`, `border-image-outset`, `border-image-repeat`, `border-image-slice`, `border-image-source`, `border-image-width`, `border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
+`background-attachment`, `background-position-x`, `background-position-y`, `border-shape`, `corner-block-end-shape`, `corner-block-start-shape`, `corner-bottom-left-shape`, `corner-bottom-right-shape`, `corner-bottom-shape`, `corner-end-end-shape`, `corner-end-start-shape`, `corner-inline-end-shape`, `corner-inline-start-shape`, `corner-left-shape`, `corner-right-shape`, `corner-shape`, `corner-start-end-shape`, `corner-start-start-shape`, `corner-top-left-shape`, `corner-top-right-shape`, `corner-top-shape`
 
 ## CSS Basic User Interface
 
@@ -103,6 +109,7 @@ These properties are not supported:
 | `appearance`     | `auto`, `button`, `checkbox`, `menulist`, `menulist-button`, `none`, `radio`, `searchfield`, `textarea`, `textfield`            | `base-select`, `listbox`, `meter`, `progress-bar` |
 | `caret-color`    | `<color>`, `auto`                                                                                                               |                                                   |
 | `cursor`         | Accepted, with no effect                                                                                                        |                                                   |
+| `field-sizing`   | `content`, `fixed`                                                                                                              |                                                   |
 | `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                                 |                                                   |
 | `outline-color`  | `<'border-top-color'>`                                                                                                          |                                                   |
 | `outline-offset` | `<length>`                                                                                                                      |                                                   |
@@ -114,7 +121,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`
+`caret-animation`, `caret-shape`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`
 
 ## CSS Box Alignment
 
@@ -723,6 +730,7 @@ These properties are not supported:
 
 | Property                       | Values                   | Not supported |
 | ------------------------------ | ------------------------ | ------------- |
+| `-webkit-border-image`         | `none`                   |               |
 | `-webkit-box-decoration-break` | `slice`                  |               |
 | `-webkit-box-direction`        | `normal`                 |               |
 | `-webkit-font-smoothing`       | Accepted, with no effect |               |
@@ -738,9 +746,9 @@ These properties are not supported:
 
 ## Pointer Events
 
-| Property       | Values                                                         | Not supported                                 |
-| -------------- | -------------------------------------------------------------- | --------------------------------------------- |
-| `touch-action` | `auto`, `manipulation`, `none`, `pan-x`, `pan-y`, `pinch-zoom` | `pan-down`, `pan-left`, `pan-right`, `pan-up` |
+| Property       | Values                                                                                                        | Not supported |
+| -------------- | ------------------------------------------------------------------------------------------------------------- | ------------- |
+| `touch-action` | `auto`, `manipulation`, `none`, `pan-down`, `pan-left`, `pan-right`, `pan-up`, `pan-x`, `pan-y`, `pinch-zoom` |               |
 
 ## Scalable Vector Graphics
 
