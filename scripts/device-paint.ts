@@ -18,6 +18,7 @@ type Shot = {
   width: number;
   probes: Array<Rect>;
   lacking: Array<number>;
+  tolerated: Array<Rect>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -193,11 +194,17 @@ const SETUP = `(() => {
     }, 150);
   }));
 })()`;
+const TOLERATED_SHIFT = {
+  "#sn-paint .vmarks .lr li":
+    "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
+};
+
 const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
+  tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
 const SAFARI_METRICS = new Map<number, string>([
@@ -206,6 +213,7 @@ const SAFARI_METRICS = new Map<number, string>([
   [11, "text metrics: Safari on iOS"],
   [12, "text metrics: Safari on iOS"],
   [13, "text metrics: Safari on iOS"],
+  [25, "text metrics: Safari on iOS"],
   [26, "text metrics: Safari on iOS"],
 ]);
 
@@ -288,21 +296,43 @@ function wrongPixels(
   from: [number, number],
   to: [number, number],
   size: [number, number],
-): number {
+  loose: Array<[number, number, number, number]> = [],
+): [number, number] {
+  const isDifferent = (
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+  ): boolean => {
+    const i = ((from[1] + y) * a.width + from[0] + x) * 4;
+    const j = ((to[1] + y + dy) * b.width + to[0] + x + dx) * 4;
+    let difference = 0;
+    for (const c of [0, 1, 2])
+      difference = Math.max(
+        difference,
+        Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
+      );
+    return difference > 96;
+  };
   let wrong = 0;
+  let forgiven = 0;
   for (let y = 0; y < size[1]; y++)
     for (let x = 0; x < size[0]; x++) {
-      const i = ((from[1] + y) * a.width + from[0] + x) * 4;
-      const j = ((to[1] + y) * b.width + to[0] + x) * 4;
-      let difference = 0;
-      for (const c of [0, 1, 2])
-        difference = Math.max(
-          difference,
-          Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
-        );
-      if (difference > 96) wrong++;
+      if (!isDifferent(x, y, 0, 0)) continue;
+      const isLoose = loose.some(
+        ([left, top, right, bottom]) =>
+          x >= left && x < right && y >= top && y < bottom,
+      );
+      if (
+        isLoose &&
+        [-1, 0, 1].some((dx) =>
+          [-1, 0, 1].some((dy) => !isDifferent(x, y, dx, dy)),
+        )
+      )
+        forgiven++;
+      else wrong++;
     }
-  return wrong;
+  return [wrong, forgiven];
 }
 
 function compare(
@@ -311,6 +341,7 @@ function compare(
   wanted: Array<Rect>,
   got: Array<Rect>,
   dpr: number,
+  tolerated: Array<Rect> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -326,15 +357,26 @@ function compare(
       Math.round(rect.width * dpr) + 4,
       Math.round(rect.height * dpr) + 4,
     ];
-    const wrong = wrongPixels(
+    const left = device(rect.x - marker.x);
+    const top = device(rect.y - marker.y);
+    const local = (value: number, from: number, start: number): number =>
+      Math.round((value - from) * dpr) - start;
+    const loose = tolerated.map((area): [number, number, number, number] => [
+      local(area.x, marker.x, left),
+      local(area.y, marker.y, top),
+      local(area.x + area.width, marker.x, left),
+      local(area.y + area.height, marker.y, top),
+    ]);
+    const [wrong, forgiven] = wrongPixels(
       a,
       b,
-      [ax + device(rect.x - marker.x), ay + device(rect.y - marker.y)],
+      [ax + left, ay + top],
       [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
       size,
+      loose,
     );
     out.push(
-      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels`,
+      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}`,
     );
   }
   return out;
@@ -631,6 +673,7 @@ try {
       metrics.probes,
       actual.probes,
       actual.dpr,
+      metrics.tolerated,
     );
     for (const [index, reason] of SAFARI_METRICS)
       lines[index] =
