@@ -178,7 +178,7 @@ internal class SnMediaView(
     texture.surfaceTextureListener = this
     player.setVideoTextureView(texture)
     addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-    stream.visibility = GONE
+    stream.visibility = INVISIBLE
     addView(stream, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     posterView.scaleType = ImageView.ScaleType.FIT_CENTER
     posterView.visibility = GONE

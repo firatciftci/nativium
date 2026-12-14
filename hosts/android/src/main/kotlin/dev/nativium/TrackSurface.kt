@@ -40,7 +40,7 @@ internal class TrackSurface(context: Context, private val onSize: () -> Unit) :
   private fun connect() {
     if (handle != 0L) TrackBridge.detach(handle)
     handle = 0L
-    visibility = if (track != 0) VISIBLE else GONE
+    visibility = if (track != 0) VISIBLE else INVISIBLE
     val target = surface ?: return
     if (track != 0) handle = TrackBridge.attach(track, target, this)
   }
