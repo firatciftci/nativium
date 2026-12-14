@@ -539,8 +539,9 @@ final class NodeView: UIView {
       target.decoration = nil
       target.backgroundColor = background
       target.cornerRadius = radii[0].width
-      target.borderWidth = widths[0]
-      target.borderColor = widths[0] > 0 ? colors[0] : nil
+      let border = colors[0] == nil ? 0 : widths[0]
+      target.borderWidth = border
+      target.borderColor = border > 0 ? colors[0] : nil
     } else {
       target.backgroundColor = nil
       target.cornerRadius = 0

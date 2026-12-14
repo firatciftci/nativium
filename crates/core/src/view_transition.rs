@@ -33,6 +33,7 @@ const CAPTURED: [&str; 5] = [
 #[derive(Debug, Clone)]
 struct Snapshot {
     size: [f32; 2],
+    snapped: [f32; 2],
     matrix: paint::Projective,
     border: [f32; 2],
     captured: Vec<(&'static str, String)>,
@@ -250,6 +251,7 @@ impl Core {
         if id == HTML {
             return Snapshot {
                 size: [self.env.width, self.env.height],
+                snapped: [1.0, 1.0],
                 matrix: paint::IDENTITY_PROJECTIVE,
                 border,
                 captured,
@@ -259,11 +261,25 @@ impl Core {
         let index = self.render_index[&id];
         let frame = self.render[index].frame;
         let size = [frame.width, frame.height];
-        let matrix = self
+        let mut matrix = self
             .matrix(index, true)
             .unwrap_or(paint::IDENTITY_PROJECTIVE);
+        let mut snapped = [1.0, 1.0];
+        if matrix[1] == 0.0 && matrix[3] == 0.0 && matrix[2] == 0.0 && matrix[5] == 0.0 {
+            for axis in 0..2 {
+                let origin = matrix[6 + axis];
+                let extent = size[axis] * matrix[4 * axis];
+                if extent > 0.0 {
+                    snapped[axis] = (crate::device::snap(origin + extent)
+                        - crate::device::snap(origin))
+                        / extent;
+                }
+                matrix[6 + axis] = crate::device::snap(origin);
+            }
+        }
         Snapshot {
             size,
+            snapped,
             matrix,
             border,
             captured,
@@ -482,16 +498,20 @@ impl Core {
         parent: NodeId,
         part: Part,
         name: &str,
-        image: Option<(String, [f32; 2])>,
+        image: Option<(String, &Snapshot)>,
     ) -> NodeId {
         let mut element = Element::new(part.tag());
         if part != Part::Root {
             element.set_attr("name", name);
         }
-        if let Some((src, size)) = image {
+        if let Some((src, snapshot)) = image {
             element.set_attr("src", &src);
+            element.set_attr(
+                "snapped",
+                &format!("{} {}", snapshot.snapped[0], snapshot.snapped[1]),
+            );
             element.natural = Some(Box::new(Natural {
-                size: (size[0], size[1]),
+                size: (snapshot.size[0], snapshot.size[1]),
                 intrinsic: None,
             }));
         }
@@ -532,12 +552,12 @@ impl Core {
             nodes.push((pair, Part::ImagePair, index));
             if let Some(old) = &capture.old {
                 let image = format!("{IMAGE_SCHEME}{generation}/{index}/old");
-                let node = self.create_part(pair, Part::Old, name, Some((image, old.size)));
+                let node = self.create_part(pair, Part::Old, name, Some((image, old)));
                 nodes.push((node, Part::Old, index));
             }
             if let Some((_, new)) = &capture.new {
                 let image = format!("{IMAGE_SCHEME}{generation}/{index}/new");
-                let node = self.create_part(pair, Part::New, name, Some((image, new.size)));
+                let node = self.create_part(pair, Part::New, name, Some((image, new)));
                 nodes.push((node, Part::New, index));
             }
             if captures
