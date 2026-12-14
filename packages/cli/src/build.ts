@@ -113,6 +113,7 @@ export function hermesc(): string {
 }
 
 const WORKERS = "__nativium/workers.json";
+const CHUNKS = "__nativium/chunks";
 
 function compileFile(source: string, flags: Array<string>): void {
   const output = source.replace(/\.m?js$/, ".hbc");
@@ -159,6 +160,10 @@ function prepend(bundle: string, code: string): void {
 
 export function compile(bundle: string): void {
   compileFile(path.join(bundle, "main.js"), []);
+  const chunks = path.join(bundle, CHUNKS);
+  if (existsSync(chunks))
+    for (const file of readdirSync(chunks))
+      if (file.endsWith(".js")) compileFile(path.join(chunks, file), []);
   const intl = path.join(bundle, "intl.js");
   if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);

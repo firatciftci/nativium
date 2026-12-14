@@ -55,6 +55,25 @@ Because Safari on the simulator can't take hardware keys from a script, the iOS 
 
 `PLATFORM_SHAPED` in `src/properties.ts` lists the elements that the comparison with desktop Chromium leaves out, with the reason for each.
 
+### Accessibility trees
+
+Screen readers read what each platform's browser exposes, so the accessibility tree is compared with Safari on iOS and Chrome on Android too. The pages in `src/a11y-pages.ts` cover HTML elements and ARIA roles, states, and properties. This command opens each page in the browser on a device and writes the tree that the platform presents to `platform/a11y-ios.json` or `platform/a11y-android.json`:
+
+```sh
+node scripts/heavy.ts --device=sn-intl pnpm capture-a11y
+node scripts/heavy.ts --device=sn-android pnpm capture-a11y
+```
+
+On iOS, a UI test bundle in `ax-snapshot/` reads Safari's tree through XCUITest, including the traits that VoiceOver uses. On Android, `uiautomator dump` reads Chrome's tree. Both trees go through the same normalization in `scripts/a11y-snapshot.ts`, which keeps what a screen reader announces and drops layout containers. To capture only some pages, name them (`pnpm capture-a11y table fields`).
+
+This command shows the same pages in the lab app on the device and prints each difference from the capture:
+
+```sh
+node scripts/heavy.ts --device=sn-intl pnpm device-a11y
+```
+
+Raw trees from both runs go to `ax-snapshot/build/raw/`.
+
 ## Web gaps
 
 The oracle checks how supported features behave. To find the features that Nativium doesn't support yet, `pnpm web-gaps` reads every CSS, HTML, and web API feature from the W3C's specifications and MDN's compatibility data, and asks Chromium and Nativium which of them they have.
