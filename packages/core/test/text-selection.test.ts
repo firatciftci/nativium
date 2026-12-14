@@ -497,3 +497,16 @@ it("paints every frame's selection, with Chromium's inactive colors outside the 
   await changes();
   expect(view.textSelection()).toBeNull();
 });
+
+it("paints a space for a line break the selection crosses, as Chromium does", () => {
+  const view = open();
+  const first = view.byText("alpha beta gamma").firstChild;
+  const second = view.byText("red text").firstChild;
+  if (first == null || second == null) throw new Error("no text");
+  document.getSelection()?.setBaseAndExtent(first, 6, second, 3);
+  const box = view.rect(view.byText("alpha beta gamma"));
+  const [crossed] = view.selectionPaint();
+  expect(crossed).toMatchObject({ x: 68, y: box.y, width: 110 });
+  selectText(view, "alpha beta gamma", 6, 16);
+  expect(view.selectionPaint()[0]).toMatchObject({ x: 68, width: 100 });
+});

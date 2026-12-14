@@ -8,10 +8,18 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import type { TextStructure } from "./text-structure.ts";
+import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
-type Measure = { dpr: number; width: number; marker: Rect; rects: Array<Rect> };
+type Measure = {
+  dpr: number;
+  width: number;
+  marker: Rect;
+  rects: Array<Rect>;
+  structure: Array<TextStructure>;
+};
 type Step = { name: string; page: [number, number]; box: [number, number] };
 type Capture = Measure & { png: Buffer };
 
@@ -83,6 +91,7 @@ const MEASURE = `JSON.stringify((() => {
     width: innerWidth,
     marker: box(document.getElementById("sn-marker").getBoundingClientRect()),
     rects: [...globalThis.__snRange.getClientRects()].filter((r) => r.width > 0).map(box),
+    structure: JSON.parse(${measureStructure("#sn-text, #sn-box > div", "#sn-marker")}),
   };
 })())`;
 
@@ -273,6 +282,19 @@ async function browserSteps(
   return out;
 }
 
+async function closeOthers(forward: string, url: string): Promise<void> {
+  const endpoint = `http://127.0.0.1:${forward}/json`;
+  const response = await fetch(`${endpoint}/list`);
+  const tabs = (await response.json()) as Array<{
+    id: string;
+    url: string;
+    type: string;
+  }>;
+  for (const tab of tabs)
+    if (tab.type === "page" && tab.url !== url)
+      await fetch(`${endpoint}/close/${tab.id}`);
+}
+
 async function chrome(): Promise<Array<Capture>> {
   shell(
     `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
@@ -292,6 +314,7 @@ async function chrome(): Promise<Array<Capture>> {
     const deadline = Date.now() + 90_000;
     for (;;) {
       try {
+        await closeOthers(forward, url);
         const browser = await chromium.connectOverCDP(
           `http://127.0.0.1:${forward}`,
         );
@@ -472,6 +495,8 @@ try {
     ],
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
   );
+  if (platform === "android")
+    output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
   actual = await native();
   const first = actual[0];
   if (first == null) throw new Error("no native captures");
@@ -503,15 +528,14 @@ try {
     );
     const { expected: theirGlyphs, actual: myGlyphs } = result.glyphs;
     const ratio = theirGlyphs === 0 ? 1 : myGlyphs / theirGlyphs;
+    const text = compareStructure(got.structure, want.structure);
     const isOk =
-      moved <= 1 &&
-      result.wrong <= result.total * 0.01 &&
-      ratio < 1.25 &&
-      ratio > 0.8;
+      moved <= 1 && result.wrong <= result.total * 0.01 && text.length === 0;
     if (!isOk) isFailed = true;
     process.stdout.write(
-      `${step.name}: ${isOk ? "ok" : "DIFFERS"}; ${mine.length}/${theirs.length} rects, drift ${moved.toFixed(2)}px; ${result.wrong} wrong of ${result.total} highlight pixels; selected glyph ink ${ratio.toFixed(2)}x (${saved}-*.png)\n`,
+      `${step.name}: ${isOk ? "ok" : "DIFFERS"}; ${mine.length}/${theirs.length} rects, drift ${moved.toFixed(2)}px; ${result.wrong} wrong of ${result.total} highlight pixels; selected glyph ink ${ratio.toFixed(2)}x; ${text.length} text structure differences (${saved}-*.png)\n`,
     );
+    for (const line of text.slice(0, 8)) process.stdout.write(`  ${line}\n`);
   }
   process.stdout.write(`native against ${reference} at ${actual[0]?.dpr}x\n`);
 } finally {

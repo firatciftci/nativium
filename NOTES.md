@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: real-font text checks and the selection probe
+
+- Text drawn in real fonts (anything but Ahem) is compared with Chromium by its structure, never by its glyph pixels: the line count, the offsets where lines break, the baseline, the line boxes, and the caret and selection rectangles, each within 1px. Glyph pixels can't match, because the platforms rasterize glyphs differently, but the layout must. Comparisons in Ahem stay exact.
+- `scripts/text-structure.ts` measures that structure on a page and compares two measurements. `measureStructure()` returns a script that walks every text offset of the matched elements and records, at each one, the caret rectangle, the offsets where the caret moves to a new line, the line boxes of the element's contents, and the baseline of the last line. `compareStructure()` lists every difference that is above the tolerance.
+- `scripts/device-selection.ts` is the first probe that uses it. It selects text from a paragraph into an overflow scroller, then scrolls the page and the scroller on each axis, on the device and in Chrome on sn-android or in Chromium emulating the phone for iOS. At each step it compares the selection rectangles and the text structure. It also compares the selection paint by its color. A pixel counts as selection when it is the `::selection` background or its glyph color, so that the comparison doesn't depend on glyph shapes. Last, it long-presses a word, scrolls the page, and saves both screens to show the handles and the menu following the text.
+
 ### 2026-12-13: the push check
 
 - `pnpm push:check ios` and `pnpm push:check android` run a small app (`tools/push-check`, ID `dev.nativium.pushcheck`, origin `https://nativium.dev`) against the real push services. The script reads the APNs key, `google-services.json`, and the Firebase service account from `~/.nativium/push` and sends through `@nativium/push`. The app uses push, `showNotification()` with an image, Background Sync, and passkeys for `nativium.dev`.

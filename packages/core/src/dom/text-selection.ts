@@ -457,15 +457,25 @@ function piecesOf(parts: Array<Array<number>>): Array<Piece> {
   return pieces;
 }
 
-function inactiveParts(): Array<Array<number>> {
+function inactiveRanges(): Array<Array<Array<number>>> {
   const focused = focusedDocument();
-  const parts: Array<Array<number>> = [];
+  const ranges: Array<Array<Array<number>>> = [];
   for (const owner of documents()) {
     if (owner === focused) continue;
     const range = current(documentSelection(owner));
-    if (range != null) parts.push(...highlightParts(range));
+    if (range != null) ranges.push(highlightParts(range));
   }
-  return parts;
+  return ranges;
+}
+
+function flagged(
+  parts: Array<Array<number>>,
+  isInactive: boolean,
+): Array<Array<number>> {
+  return parts.map((part, index) => [
+    ...part,
+    (isInactive ? 1 : 0) | (index < parts.length - 1 ? 2 : 0),
+  ]);
 }
 
 function selectionParts(): Array<Array<number>> {
@@ -474,19 +484,22 @@ function selectionParts(): Array<Array<number>> {
 }
 
 export function paintedParts(): Array<Array<number>> {
-  return [...selectionParts(), ...inactiveParts()];
+  return [...selectionParts(), ...inactiveRanges().flat()];
 }
 
 function snapshot(): string {
   const range = current();
   const parts = selectionParts();
-  const others = inactiveParts();
+  const others = inactiveRanges();
   paintSelection(
-    [...parts, ...others.map((part) => [...part, 1])],
+    [
+      ...flagged(parts, false),
+      ...others.flatMap((ranged) => flagged(ranged, true)),
+    ],
     SELECTION_COLORS[profile()],
     INACTIVE_COLORS,
   );
-  const inactive = piecesOf(others);
+  const inactive = piecesOf(others.flat());
   if (range == null) {
     const caret = editorCaret();
     if (caret == null && inactive.length === 0) return "null";

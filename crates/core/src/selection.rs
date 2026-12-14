@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use crate::Core;
 use crate::layout::{Frame, Paint};
 use crate::paint;
+use crate::style::Display;
 use crate::tree::{Kind, NodeId};
 use crate::values::Rgba;
 
@@ -201,7 +202,7 @@ impl Core {
     }
 
     fn set_selection(&mut self, parsed: &Value) {
-        let next: Vec<(NodeId, u32, u32, bool)> = parsed
+        let next: Vec<(NodeId, u32, u32, u8)> = parsed
             .get("parts")
             .and_then(Value::as_array)
             .into_iter()
@@ -209,7 +210,8 @@ impl Core {
             .filter_map(|part| {
                 let values = part.as_array()?;
                 let [node, start, end] = triple(values.get(..3)?)?;
-                Some((node, start, end, values.len() > 3))
+                let flags = values.get(3).and_then(Value::as_u64).unwrap_or(0);
+                Some((node, start, end, flags as u8))
             })
             .collect();
         let colors = ["active", "inactive"].map(|state| {
@@ -322,15 +324,32 @@ impl Core {
             .highlight
             .as_deref()
             .filter(|[color, background]| color.is_some() || background.is_some());
-        for &(id, start, end, inactive) in &self.selection {
-            let Some(found) = range(start, end).filter(|_| id == text) else {
+        let mut ends_line = None;
+        for &(id, start, end, flags) in &self.selection {
+            if id != text {
+                continue;
+            }
+            let continues = start <= last && (end > last || (end == last && flags & 2 != 0));
+            let found = range(start, end);
+            let breaks =
+                continues && *ends_line.get_or_insert_with(|| self.ends_line(position, run.rtl));
+            let Some(found) = found.or_else(|| breaks.then_some((count, count))) else {
                 continue;
             };
+            let inactive = usize::from(flags & 1 != 0);
             let [color, background] = declared
                 .copied()
-                .unwrap_or(self.selection_colors[usize::from(inactive)][usize::from(style.dark)]);
+                .unwrap_or(self.selection_colors[inactive][usize::from(style.dark)]);
             if let Some(background) = background {
-                out.push(span(0, found, line, background));
+                let mut painted = span(0, found, line, background);
+                if breaks {
+                    let space = self.measurer.measure(" ", style).width;
+                    if run.rtl {
+                        painted.x -= space;
+                    }
+                    painted.width += space;
+                }
+                out.push(painted);
             }
             if let Some(color) = color {
                 colors[found.0..found.1].fill(Some(color));
@@ -349,6 +368,63 @@ impl Core {
             at = end;
         }
         out
+    }
+
+    fn ends_line(&self, position: usize, rtl: bool) -> bool {
+        let node = &self.render[position];
+        let Paint::Text { line, .. } = node.paint else {
+            return false;
+        };
+        let mut root = node.node;
+        while let Some(parent) = self.tree.get(root).and_then(|node| node.parent) {
+            root = parent;
+            if self
+                .style(root)
+                .is_none_or(|style| style.display != Display::Inline)
+            {
+                break;
+            }
+        }
+        let Some(style) = self.style(root) else {
+            return false;
+        };
+        if style.rtl != rtl || (style.ellipsis && style.overflow_x != taffy::Overflow::Visible) {
+            return false;
+        }
+        let Some(corner) = self.absolute(position, false) else {
+            return false;
+        };
+        let top = corner.y + line[0];
+        let bottom = top + line[1];
+        for index in position + 1..self.main_len.max(position + 1).min(self.render.len()) {
+            let other = &self.render[index];
+            if !self.is_inclusive_ancestor(root, other.node) {
+                break;
+            }
+            if other.hidden || matches!(other.paint, Paint::Inline { .. }) {
+                continue;
+            }
+            let Some(frame) = self.absolute(index, false) else {
+                continue;
+            };
+            let at = match other.paint {
+                Paint::Text { line, .. } => frame.y + line[0],
+                _ if self
+                    .style(other.node)
+                    .is_some_and(|style| style.display.is_inline_level()) =>
+                {
+                    frame.y + frame.height / 2.0
+                }
+                _ => return true,
+            };
+            if at >= bottom - 0.5 {
+                return true;
+            }
+            if at > top - 0.5 {
+                return false;
+            }
+        }
+        style.display != Display::InlineBlock
     }
 
     fn hyphen_frame(&self, index: usize) -> Option<Frame> {
