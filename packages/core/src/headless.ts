@@ -38,7 +38,11 @@ import {
 } from "./dom/window.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
-import { loadFontFace } from "./headless-fonts.ts";
+import {
+  canHostLoad,
+  loadFontFace,
+  trackLoadPolicy,
+} from "./headless-fonts.ts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
   dom,
@@ -578,6 +582,7 @@ class Headless {
         return [json, data];
       },
     };
+    trackLoadPolicy(host);
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
@@ -697,6 +702,7 @@ class Headless {
       this.core,
       index,
       nativeHost()?.url ?? "http://localhost/",
+      nativeHost(),
     );
     nativeHost()?.fontsChanged?.();
   }
@@ -713,7 +719,7 @@ class Headless {
 
   private allowsImage(url: string): boolean {
     const href = new URL(url, nativeHost()?.url ?? "http://localhost/").href;
-    return nativeHost()?.allowsLoad?.("img-src", href) ?? true;
+    return canHostLoad(nativeHost(), "img-src", href);
   }
 
   private loadCssImages(): boolean {

@@ -703,6 +703,8 @@ SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
 
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
 
+uint32_t sn_csp_check(SnStr policy, SnStr directive, SnStr url);
+
 size_t sn_font_palette(SnStr program,
                        const uint8_t *table,
                        size_t len,

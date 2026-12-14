@@ -693,6 +693,11 @@ pub fn supports(name: String, value: String) -> bool {
     supports_declaration(&name, &value)
 }
 
+#[napi]
+pub fn csp_check(policy: String, directive: String, url: String) -> u32 {
+    nativium_core::csp::check(&policy, &directive, &url)
+}
+
 #[napi(object)]
 pub struct Delivery {
     pub port: u32,

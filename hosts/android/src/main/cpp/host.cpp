@@ -24,6 +24,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -1008,6 +1009,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
 struct Host {
   JavaVM* vm;
   jobject owner;
+  std::mutex policyLock;
+  std::string loadPolicy;
   jfloatArray measured;
   jmethodID measure;
   jmethodID carets;
@@ -2277,6 +2280,12 @@ struct Host {
       e->DeleteLocalRef(line);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "setLoadPolicy", hostFunction("setLoadPolicy", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      std::string policy = args[0].asString(rt).utf8(rt);
+      std::lock_guard<std::mutex> lock(policyLock);
+      loadPolicy = std::move(policy);
+      return jsi::Value::undefined();
+    }));
     bridge.setProperty(rt, "openURL", hostFunction("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2652,14 +2661,22 @@ struct Host {
     return result;
   }
 
-  bool allowsLoad(const std::string& directive, const std::string& url) {
-    bool result = true;
+  uint32_t checkLoad(const std::string& directive, const std::string& url) {
+    std::string policy;
+    {
+      std::lock_guard<std::mutex> lock(policyLock);
+      policy = loadPolicy;
+    }
+    return sn_csp_check(SnStr{reinterpret_cast<const uint8_t*>(policy.data()), policy.size()},
+                        SnStr{reinterpret_cast<const uint8_t*>(directive.data()), directive.size()},
+                        SnStr{reinterpret_cast<const uint8_t*>(url.data()), url.size()});
+  }
+
+  void reportLoad(const std::string& directive, const std::string& url) {
     enter([&] {
-      jsi::Value value = callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime, directive),
-                                    jsi::String::createFromUtf8(*runtime, url));
-      if (value.isBool()) result = value.getBool();
+      callBridge("allowsLoad", jsi::String::createFromUtf8(*runtime, directive),
+                 jsi::String::createFromUtf8(*runtime, url));
     });
-    return result;
   }
 
   void keyboard(float inset) {
@@ -3029,15 +3046,21 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeBack(JNIEnv*, jobj
   return from(handle)->back();
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeAllowsLoad(JNIEnv* env, jobject, jlong handle,
-                                                                             jstring directive, jstring url) {
-  const char* directiveChars = env->GetStringUTFChars(directive, nullptr);
-  std::string directiveText = directiveChars;
-  env->ReleaseStringUTFChars(directive, directiveChars);
-  const char* urlChars = env->GetStringUTFChars(url, nullptr);
-  std::string urlText = urlChars;
-  env->ReleaseStringUTFChars(url, urlChars);
-  return from(handle)->allowsLoad(directiveText, urlText);
+static std::string utf8(JNIEnv* env, jstring text) {
+  const char* chars = env->GetStringUTFChars(text, nullptr);
+  std::string result = chars;
+  env->ReleaseStringUTFChars(text, chars);
+  return result;
+}
+
+JNIEXPORT jint JNICALL Java_dev_nativium_NativeHost_nativeCheckLoad(JNIEnv* env, jobject, jlong handle,
+                                                                      jstring directive, jstring url) {
+  return static_cast<jint>(from(handle)->checkLoad(utf8(env, directive), utf8(env, url)));
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeReportLoad(JNIEnv* env, jobject, jlong handle,
+                                                                       jstring directive, jstring url) {
+  from(handle)->reportLoad(utf8(env, directive), utf8(env, url));
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobject, jlong handle, jfloat inset) {

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -344,6 +345,8 @@ static void wakePorts(void *context) {
   SNNativeControl _nativeControl;
   void *_nativeContext;
   std::shared_ptr<Scratch> _scratch;
+  std::mutex _policyLock;
+  std::string _loadPolicy;
 }
 
 static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
@@ -972,6 +975,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineSetCookie:string(rt, args[1]) url:string(rt, args[0])];
     return jsi::Value::undefined();
   });
+  method(host, "setLoadPolicy", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string policy = args[0].asString(rt).utf8(rt);
+    std::lock_guard<std::mutex> lock(engine->_policyLock);
+    engine->_loadPolicy = std::move(policy);
+    return jsi::Value::undefined();
+  });
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
@@ -1349,12 +1358,25 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url {
-  bool allowed = true;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url));
-    allowed = !result.isBool() || result.getBool();
-  });
-  return allowed;
+  std::string policy;
+  {
+    std::lock_guard<std::mutex> lock(_policyLock);
+    policy = _loadPolicy;
+  }
+  std::string name = directive.UTF8String;
+  std::string href = url.UTF8String;
+  uint32_t flags = sn_csp_check(SnStr{reinterpret_cast<const uint8_t *>(policy.data()), policy.size()},
+                                SnStr{reinterpret_cast<const uint8_t *>(name.data()), name.size()},
+                                SnStr{reinterpret_cast<const uint8_t *>(href.data()), href.size()});
+  if ((flags & 2) != 0) {
+    __weak SNEngine *weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      SNEngine *engine = weak;
+      if (engine == nil || engine->_runtime == nullptr) return;
+      enter(engine, [&](jsi::Runtime &rt) { callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url)); });
+    });
+  }
+  return (flags & 1) == 0;
 }
 
 - (void)keyboard:(double)inset {

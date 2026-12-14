@@ -3117,6 +3117,19 @@ fn svg_paint(
 }
 
 /// # Safety
+/// `policy`, `directive`, and `url` must be valid. Checks `url` against a load policy snapshot
+/// (the document URL on the first line, then one `E` or `R` line per policy with a directive name
+/// and its effective sources) and returns 1 when an enforced policy blocks the load, plus 2 when any
+/// policy is violated, so the host can report it later outside layout.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_csp_check(policy: SnStr, directive: SnStr, url: SnStr) -> u32 {
+    let policy = unsafe { policy.to_string() };
+    let directive = unsafe { directive.to_string() };
+    let url = unsafe { url.to_string() };
+    crate::csp::check(&policy, &directive, &url)
+}
+
+/// # Safety
 /// `program` must be valid, `table` must point to `len` readable bytes, and `out` to `capacity`
 /// writable colors. Resolves a font palette program from the `*` font settings entry against the
 /// font's CPAL table and writes the palette's colors as 0xRRGGBBAA. Returns the number of colors,

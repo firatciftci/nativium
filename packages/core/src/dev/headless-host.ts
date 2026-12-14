@@ -9,7 +9,7 @@ import { binding } from "#binding";
 import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
-import { loadFontFace } from "#headless-fonts";
+import { loadFontFace, trackLoadPolicy } from "#headless-fonts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
@@ -155,7 +155,7 @@ export class HeadlessHost {
     host: Host,
     index: number,
   ): void {
-    void loadFontFace(core, index, run.page ?? this.url).then(() => {
+    void loadFontFace(core, index, run.page ?? this.url, host).then(() => {
       if (run.isAlive) host.fontsChanged?.();
     });
   }
@@ -503,6 +503,7 @@ export class HeadlessHost {
         void this.restart(url ?? run.page);
       },
     };
+    trackLoadPolicy(host);
     const workers = new HeadlessWorkers({
       target: () => host,
       report: (error) => {
