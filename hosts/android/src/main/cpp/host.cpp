@@ -2123,6 +2123,9 @@ struct Host {
     bridge.setProperty(rt, "nativeCall", hostFunction("nativeCall", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return link->call(rt, env(), args, count);
     }));
+    bridge.setProperty(rt, "nativeCallDirect", hostFunction("nativeCallDirect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      return link->call(rt, env(), args, count);
+    }));
     bridge.setProperty(rt, "nativeModule", hostFunction("nativeModule", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       return link->bind(rt, env(), args);
     }));
@@ -2131,10 +2134,11 @@ struct Host {
       link->scratch(rt, env(), scratch->data(), scratch->size());
       return jsi::Value(rt, jsi::ArrayBuffer(rt, scratch));
     }));
-    bridge.setProperty(rt, "nativeObserve", hostFunction("nativeObserve", 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
-      link->observe(rt, env(), static_cast<size_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber());
-      return jsi::Value::undefined();
-    }));
+    for (const char* name : {"nativeObserve", "nativeObserveDirect"})
+      bridge.setProperty(rt, name, hostFunction(name, 3, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+        link->observe(rt, env(), static_cast<size_t>(args[0].asNumber()), args[1].getBool(), args[2].asNumber());
+        return jsi::Value::undefined();
+      }));
     bridge.setProperty(rt, "nativeControl", hostFunction("nativeControl", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       return jsi::Value(link->control(rt, env(), args[0].asNumber(), static_cast<int>(args[1].asNumber())));
     }));
