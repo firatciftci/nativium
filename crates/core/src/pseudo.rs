@@ -270,6 +270,9 @@ impl Core {
         name: &str,
     ) -> Option<String> {
         if pseudo.starts_with("::view-transition") {
+            if let Some(style) = self.absent_transition_style(id, pseudo) {
+                return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
+            }
             let parent = self.styles.get(id).and_then(Option::as_ref)?;
             let initial = ComputedStyle::initial(&self.env);
             let style = ComputedStyle::inheriting(parent, &initial);

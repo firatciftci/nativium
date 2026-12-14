@@ -529,6 +529,10 @@ impl Core {
                 layer.layered = true;
                 layer.stacking = true;
             }
+            if self.is_scoped_transition_root(node.id) {
+                layer.layered = true;
+                layer.stacking = true;
+            }
             let stacking = parent.and_then(|parent| {
                 if layers[local(parent)].stacking {
                     Some(parent)
@@ -674,6 +678,15 @@ impl Core {
                     (Some(parent), frame, Some(parent), frame);
             }
             let mut clip = clip.filter(|_| !member);
+            if let Some(scope) = parent.filter(|_| self.is_scoped_transition_root(node.id)) {
+                let base = offsets[local(scope)];
+                paint_parent = parents[local(scope)];
+                offset = [base[0] + frame[0], base[1] + frame[1]];
+                clip = clips[local(scope)];
+                chain = chains[local(scope)];
+                reference = Some(scope);
+                step = frame;
+            }
             let depth = match matrix {
                 Some(matrix) if layer.layered => {
                     depth_of(&matrix, [node.frame.width, node.frame.height])
