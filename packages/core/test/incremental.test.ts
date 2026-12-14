@@ -1,6 +1,6 @@
 import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
-import { own, stats } from "#headless-internals";
+import { internals, own, stats } from "#headless-internals";
 import { document, slots } from "#renderer";
 import Counter from "./fixtures/Counter.svelte";
 import Posts from "./fixtures/Posts.svelte";
@@ -41,6 +41,25 @@ describe("incremental updates", () => {
       expect(count).toBeLessThan(40);
     await app.destroy();
   }, 30_000);
+
+  it("queries selectors without running style or layout", async () => {
+    const app = render(Counter);
+    stats(app);
+    for (let index = 0; index < 20; index++) {
+      const item = document.createElement("p");
+      item.className = "item";
+      document.body.append(item);
+      expect(document.querySelectorAll(".item")).toHaveLength(index + 1);
+      expect(item.matches("body > .item")).toBe(true);
+    }
+    expect(internals(app).core.stats().restyled).toBe(0);
+    expect(document.querySelector<HTMLElement>(".item")?.offsetWidth).toBe(
+      document.body.clientWidth,
+    );
+    expect(internals(app).core.stats().restyled).toBeGreaterThanOrEqual(20);
+    for (const item of document.querySelectorAll(".item")) item.remove();
+    await app.destroy();
+  });
 
   it("removes list items without walking the items that stay", async () => {
     const app = render(Counter);
