@@ -144,17 +144,10 @@ fn shared_data(memory: &SharedMemory) -> *mut u8 {
     memory.data().as_ptr() as *mut u8
 }
 
-fn grow_shared(memory: &SharedMemory, delta: u64) -> wasmtime::Result<u64> {
-    let old = memory.grow(delta)?;
-    #[cfg(target_os = "ios")]
-    linear::tracked_grow(shared_data(memory), memory.data_size());
-    Ok(old)
-}
-
 pub fn shared_resize(memory: &SharedMemory, length: u64) -> bool {
     match pages(memory.data_size() as u64, length) {
         Some(0) => true,
-        Some(delta) => grow_shared(memory, delta).is_ok(),
+        Some(delta) => memory.grow(delta).is_ok(),
         None => false,
     }
 }
@@ -1135,13 +1128,12 @@ impl Context {
             .min(initial)
             .max(Some(maximum))
             .build()?;
-        let memory = SharedMemory::new(native::engine(), ty)?;
-        linear::track(
-            shared_data(&memory),
-            (maximum as usize).saturating_mul(linear::PAGE),
-            memory.data_size(),
-        );
-        Ok(memory)
+        let engine = if native::linked() {
+            native::engine()
+        } else {
+            engine::engine()
+        };
+        SharedMemory::new(engine, ty)
     }
 
     #[cfg(not(target_os = "ios"))]
@@ -1244,9 +1236,7 @@ impl Context {
             Some(Object::Memory(memory)) => memory
                 .grow(store!(self), delta)
                 .map_or(-1, |old| old as i64),
-            Some(Object::SharedMemory(memory)) => {
-                grow_shared(&memory, delta).map_or(-1, |old| old as i64)
-            }
+            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
             _ => -1,
         }
     }

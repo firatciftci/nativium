@@ -601,7 +601,9 @@ impl LocalMemory {
             if !self.memory_may_move {
                 let mut capacity = self.alloc.byte_capacity();
                 let min = self.ty.minimum_byte_size().unwrap_or(u64::MAX);
-                if min <= u64::try_from(self.memory_reservation).unwrap() {
+                if self.memory_reservation > 0
+                    && min <= u64::try_from(self.memory_reservation).unwrap()
+                {
                     capacity = capacity.min(self.memory_reservation);
                 }
                 if new_byte_size > capacity {

@@ -76,7 +76,7 @@ impl Page {
             })
             .collect();
         unsafe {
-            let core = sn_core_new(std::ptr::null_mut(), measure);
+            let core = sn_core_new(std::ptr::null_mut(), measure, None);
             sn_core_set_env(
                 core,
                 SnEnv {

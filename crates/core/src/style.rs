@@ -653,6 +653,7 @@ pub struct ComputedStyle {
     pub scroll_target_group: bool,
     pub shape_outside: Option<Rc<ShapeOutside>>,
     pub shape_margin: Len,
+    pub clip: Option<[Option<f32>; 4]>,
     pub shape_image_threshold: f32,
     pub opacity: f32,
     pub background_color: ColorValue,
@@ -1138,6 +1139,7 @@ impl ComputedStyle {
             reading_order: 0,
             shape_outside: None,
             shape_margin: Len::ZERO,
+            clip: None,
             shape_image_threshold: 0.0,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -3059,6 +3061,7 @@ impl ComputedStyle {
             "reading-order" => self.reading_order = from.reading_order,
             "shape-outside" => self.shape_outside.clone_from(&from.shape_outside),
             "shape-margin" => self.shape_margin = from.shape_margin,
+            "clip" => self.clip = from.clip,
             "shape-image-threshold" => self.shape_image_threshold = from.shape_image_threshold,
             "opacity" => self.opacity = from.opacity,
             "background-color" => self.background_color = from.background_color,
@@ -3573,6 +3576,9 @@ impl ComputedStyle {
             },
             "shape-outside" => ShapeOutside::parse(value, units, self.dark)
                 .map(|v| self.shape_outside = v)
+                .is_some(),
+            "clip" => parse_clip(value, units)
+                .map(|clip| self.clip = clip)
                 .is_some(),
             "shape-margin" => values::length(value, units)
                 .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
@@ -4554,6 +4560,21 @@ impl ComputedStyle {
                 .as_ref()
                 .map_or_else(|| "none".to_owned(), |shape| shape.css(self.color)),
             "shape-margin" => self.shape_margin.css(),
+            "clip" => self.clip.map_or_else(
+                || "auto".to_owned(),
+                |edges| {
+                    let parts: Vec<String> = edges
+                        .iter()
+                        .map(|edge| {
+                            edge.map_or_else(
+                                || "auto".to_owned(),
+                                |px| format!("{}px", values::serialize_number(px)),
+                            )
+                        })
+                        .collect();
+                    format!("rect({})", parts.join(", "))
+                },
+            ),
             "shape-image-threshold" => trim_float(self.shape_image_threshold),
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
@@ -4678,6 +4699,33 @@ fn inert_key(name: &str) -> &str {
     } else {
         name
     }
+}
+
+fn parse_clip(value: &str, units: &Units) -> Option<Option<[Option<f32>; 4]>> {
+    if value.eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    let inner = value
+        .get(..5)
+        .filter(|head| head.eq_ignore_ascii_case("rect("))
+        .and_then(|_| value[5..].strip_suffix(')'))?;
+    let parts: Vec<&str> = if inner.contains(',') {
+        inner.split(',').map(str::trim).collect()
+    } else {
+        inner.split_whitespace().collect()
+    };
+    let [top, right, bottom, left] = parts.as_slice() else {
+        return None;
+    };
+    let edge = |part: &str| -> Option<Option<f32>> {
+        if part.eq_ignore_ascii_case("auto") {
+            return Some(None);
+        }
+        values::length(part, units)
+            .filter(|len| len.pct == 0.0 && len.expr == 0)
+            .map(|len| Some(len.px))
+    };
+    Some(Some([edge(top)?, edge(right)?, edge(bottom)?, edge(left)?]))
 }
 
 fn trim_float(value: f32) -> String {

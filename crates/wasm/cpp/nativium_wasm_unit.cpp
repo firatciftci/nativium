@@ -336,3 +336,7 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *run
   });
   *static_cast<jsi::Value *>(result) = std::move(factory);
 }
+
+extern "C" __attribute__((visibility("default"))) void sn_unit_set_cache_directory(const char *directory) {
+  sn_wasm_set_cache_directory((std::string(directory) + "/wasm").c_str());
+}

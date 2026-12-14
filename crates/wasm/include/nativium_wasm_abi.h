@@ -15,6 +15,7 @@ typedef int64_t (*SnWasmNotify)(uint8_t *address, uint32_t count);
 
 SnWasmContext *sn_wasm_new(SnWasmImport callback, void *user, bool can_block);
 void sn_wasm_set_waiters(SnWasmWait wait, SnWasmNotify notify);
+void sn_wasm_set_cache_directory(const char *directory);
 void sn_wasm_free(SnWasmContext *context);
 uint64_t *sn_wasm_scratch(SnWasmContext *context, size_t *length);
 const uint8_t *sn_wasm_text(SnWasmContext *context, size_t *length);

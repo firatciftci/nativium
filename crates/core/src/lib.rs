@@ -446,6 +446,8 @@ pub struct Core {
     layout: LayoutState,
     changes: Changes,
     highlights: Vec<(u32, NodeId, u32, u32)>,
+    selection: Vec<(NodeId, u32, u32, u8)>,
+    selection_colors: [[[Option<values::Rgba>; 2]; 2]; 2],
     render: Vec<RenderNode>,
     render_index: rustc_hash::FxHashMap<NodeId, usize>,
     main_len: usize,
@@ -543,6 +545,8 @@ impl Core {
                 ..Changes::default()
             },
             highlights: Vec::new(),
+            selection: Vec::new(),
+            selection_colors: [[[None; 2]; 2]; 2],
             render: Vec::new(),
             render_index: rustc_hash::FxHashMap::default(),
             main_len: 0,
@@ -3516,7 +3520,13 @@ impl Core {
                 continue;
             };
             let svg = &style.svg;
-            if svg.clip_path.is_none() && svg.clip_shape.is_none() {
+            let rect = style.clip.filter(|_| {
+                matches!(
+                    style.position,
+                    style::Position::Absolute | style::Position::Fixed
+                )
+            });
+            if svg.clip_path.is_none() && svg.clip_shape.is_none() && rect.is_none() {
                 continue;
             }
             if self
@@ -3542,7 +3552,27 @@ impl Core {
                         |shape| shape.element(area),
                     ))
                 }
-                (None, None) => continue,
+                (None, None) => {
+                    let Some([top, right, bottom, left]) = rect else {
+                        continue;
+                    };
+                    let origin = self
+                        .absolute(index, false)
+                        .map_or([0.0; 2], |frame| [frame.x, frame.y]);
+                    let scale = self.env.scale.max(1.0);
+                    let snap = |value: f32, axis: usize| {
+                        ((origin[axis] + value) * scale).round() / scale - origin[axis]
+                    };
+                    let left = snap(left.unwrap_or(0.0), 0);
+                    let top = snap(top.unwrap_or(0.0), 1);
+                    let right = snap(right.unwrap_or(width), 0).max(left);
+                    let bottom = snap(bottom.unwrap_or(height), 1).max(top);
+                    vector::ClipSource::Shape(format!(
+                        "<rect x=\"{left}\" y=\"{top}\" width=\"{}\" height=\"{}\"/>",
+                        right - left,
+                        bottom - top
+                    ))
+                }
             };
             let id = node.id;
             let (markup, built) = vector::clip(
