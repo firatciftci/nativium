@@ -11,6 +11,7 @@ import {
   dump,
   emulator,
   findNode,
+  idleEvents,
   iosEntries,
   output,
   referenceFile,
@@ -200,6 +201,9 @@ try {
         `${name}: no snapshot (${error instanceof Error ? error.message : String(error)})\n`,
       );
       continue;
+    } finally {
+      if (platform === "android")
+        process.stdout.write(`${name}: ${idleEvents(device, 4)}\n`);
     }
     previous = actual.join("\n");
     const lines = diff(reference.pages[name] ?? [], actual).filter(
