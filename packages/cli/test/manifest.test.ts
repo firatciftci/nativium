@@ -183,3 +183,10 @@ it("writes the Firebase values for the app's package from google-services.json",
     "google-services.json has no Android app with the package name com.example.missing",
   );
 });
+
+it("lets the shell profile driver builds and only those", () => {
+  expect(appManifest({ ...app, driver: true })).toContain(
+    '<profileable android:shell="true" />',
+  );
+  expect(appManifest({ ...app, driver: false })).not.toContain("profileable");
+});

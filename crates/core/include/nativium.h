@@ -23,6 +23,12 @@ typedef struct {
 } SnFloats;
 
 typedef struct {
+  const uint32_t *ptr;
+  size_t len;
+  bool valid;
+} SnIds;
+
+typedef struct {
   const uint8_t *verbs;
   size_t verb_count;
   const float *points;
@@ -215,12 +221,6 @@ typedef struct {
   const SnTrack *tracks;
   size_t count;
 } SnTracks;
-
-typedef struct {
-  const uint32_t *ptr;
-  size_t len;
-  bool valid;
-} SnIds;
 
 typedef struct {
   SnStr url;
@@ -571,6 +571,8 @@ extern "C" {
 #endif // __cplusplus
 
 SnFloats sn_core_pieces(SnCore *core, uint32_t id);
+
+SnIds sn_core_stale_captures(SnCore *core);
 
 SnClip sn_core_clip(SnCore *core, uint32_t id);
 

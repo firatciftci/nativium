@@ -1087,6 +1087,7 @@ struct Host {
   uint32_t focusedId = NONE;
   std::unordered_set<uint32_t> pinned;
   std::unordered_set<uint32_t> reorder;
+  std::unordered_set<uint32_t> stale;
   bool syncing = false;
   bool again = false;
   bool pending = false;
@@ -1265,6 +1266,8 @@ struct Host {
     for (uint32_t id : gone) forget(id, gone);
     std::vector<uint32_t> images;
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], images);
+    SnIds captures = sn_core_stale_captures(core);
+    stale.insert(captures.ptr, captures.ptr + captures.len);
     for (uint32_t parent : reorder) {
       auto* children = childrenOf(parent);
       if (children == nullptr) continue;
@@ -3097,6 +3100,15 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* 
   SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
+  return out;
+}
+
+JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeStaleCaptures(JNIEnv* env, jobject, jlong handle) {
+  Host* host = from(handle);
+  std::vector<jint> ids(host->stale.begin(), host->stale.end());
+  host->stale.clear();
+  jintArray out = env->NewIntArray(static_cast<jsize>(ids.size()));
+  if (!ids.empty()) env->SetIntArrayRegion(out, 0, static_cast<jsize>(ids.size()), ids.data());
   return out;
 }
 

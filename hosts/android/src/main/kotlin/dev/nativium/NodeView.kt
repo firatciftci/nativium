@@ -405,6 +405,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   private var svgJobs: List<Loading> = emptyList()
 
+  private fun loaded() {
+    root.transitions.contentChanged()
+    invalidate()
+  }
+
   private fun showSvg(drawing: SvgDrawing?) {
     for (job in svgJobs) job.dispose()
     svg = drawing
@@ -415,15 +420,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
           onError = {
             root.images.broken?.let { drawing.pictures[href] = it }
             drawing.broken.add(href)
-            invalidate()
+            loaded()
           },
           onVector = { vector ->
             drawing.place(href, vector, root.density)
-            invalidate()
+            loaded()
           },
         ) { bitmap ->
           drawing.pictures[href] = bitmap
-          invalidate()
+          loaded()
         }
       } ?: emptyList()
   }
@@ -436,7 +441,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
           layer.url?.let { url ->
             root.images.layer(url, layer) { width, height ->
               root.backgroundPainted(nodeId, url, width, height)
-              invalidate()
+              loaded()
             }
           }
         }
@@ -873,7 +878,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       root.images.fetch(url, width, height) { loaded ->
         if (imageKey != key) return@fetch
         bitmap = loaded
-        invalidate()
+        loaded()
       }
   }
 
