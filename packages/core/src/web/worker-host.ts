@@ -18,6 +18,7 @@ export type WorkerSettings = {
   hardwareConcurrency?: number;
   deviceMemory?: number | null;
   notificationPermission?: NotificationPermission;
+  shared?: boolean;
   intl: boolean;
   identity: BrowserIdentity | null;
   platform: string;

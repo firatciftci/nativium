@@ -34,6 +34,7 @@ import Uploads from "./uploads.native.ts";
 import { currentIdentity, deviceMemory } from "./user-agent.ts";
 
 export const SERVICE_WORKER = Symbol("service-worker");
+export const SHARED_WORKER = Symbol("shared-worker");
 
 type Receiver = (
   kind: number,
@@ -52,6 +53,7 @@ type WorkerOptions = {
     worker: unknown;
     permission: NotificationPermission;
   };
+  [SHARED_WORKER]?: string;
 };
 type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
@@ -66,6 +68,7 @@ export const STORAGE = 4;
 const DISENTANGLED = 5;
 export const LOCKS = 6;
 export const SERVICE = 7;
+export const CONNECT = 8;
 
 type ServiceReceiver = (opened: {
   data: unknown;
@@ -318,7 +321,7 @@ setSharedHooks({
 
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();
 
-class MessageChannel {
+export class MessageChannel {
   constructor() {
     const [first = 0, second = 0] = host().portChannel?.() ?? [];
     channels.slots.set(this, {
@@ -455,6 +458,25 @@ function checkOrigin(href: string, prefix: string): void {
   );
 }
 
+export function workerScriptURL(
+  url: unknown,
+  name: string,
+  prefix: string,
+): string {
+  const href = scriptURL(
+    trustedString(
+      "TrustedScriptURL",
+      url,
+      String(url),
+      `${name} constructor`,
+      prefix,
+    ),
+    prefix,
+  );
+  checkOrigin(href, prefix);
+  return href;
+}
+
 export function setRuntimeURL(url: string): void {
   state.runtime = url;
 }
@@ -477,6 +499,7 @@ type WorkerSlot = {
 
 const workers = slotted<WorkerSlot>();
 const running = new Set<WorkerSlot>();
+const sharedClosers = new WeakMap<object, () => void>();
 watchPermissions((key) => {
   tellWorkers("permissions", [key, notificationPermission()]);
 });
@@ -569,20 +592,52 @@ function receiveFromWorker(
     state.storage?.receive(worker, opened.data as Array<unknown>);
   } else if (kind === LOCKS && Array.isArray(opened?.data)) {
     state.locks?.receive(worker, opened.data as Array<unknown>);
-  } else if (kind === FAILED) {
-    dispatch(worker, new Event("error", { cancelable: true }));
-  } else if (kind === ERROR) {
-    const detail = (opened?.data ?? {}) as Record<string, unknown>;
-    const event = new ErrorEvent("error", {
-      cancelable: true,
-      message: String(detail.message ?? ""),
-      filename: String(detail.filename ?? ""),
-      lineno: Number(detail.lineno ?? 0),
-      colno: Number(detail.colno ?? 0),
-    });
-    dispatch(worker, event);
-    if (!event.defaultPrevented) logError(event.message);
-  }
+  } else
+    switch (kind) {
+      case CONNECT: {
+        sharedClosers.get(worker)?.();
+
+        break;
+      }
+      case FAILED: {
+        dispatch(worker, new Event("error", { cancelable: true }));
+
+        break;
+      }
+      case ERROR: {
+        reportWorkerError(
+          worker,
+          (opened?.data ?? {}) as Record<string, unknown>,
+        );
+
+        break;
+      }
+      // No default
+    }
+}
+
+function reportWorkerError(
+  worker: Worker,
+  detail: Record<string, unknown>,
+): void {
+  const event = new ErrorEvent("error", {
+    cancelable: true,
+    message: String(detail.message ?? ""),
+    filename: String(detail.filename ?? ""),
+    lineno: Number(detail.lineno ?? 0),
+    colno: Number(detail.colno ?? 0),
+  });
+  dispatch(worker, event);
+  if (!event.defaultPrevented) logError(event.message);
+}
+
+export function connectShared(worker: Worker, port: MessagePort): void {
+  const { port: id } = workers.slot(worker);
+  if (id != null) post(id, CONNECT, null, "", [port]);
+}
+
+export function whenSharedCloses(worker: Worker, closed: () => void): void {
+  sharedClosers.set(worker, closed);
 }
 
 export function workerStorage(worker: Worker, message: Array<unknown>): void {
@@ -633,17 +688,8 @@ export class Worker extends EventTarget {
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
-    const href = scriptURL(
-      trustedString(
-        "TrustedScriptURL",
-        url,
-        String(url),
-        "Worker constructor",
-        prefix,
-      ),
-      prefix,
-    );
-    checkOrigin(href, prefix);
+    const shared = options[SHARED_WORKER];
+    const href = shared ?? workerScriptURL(url, "Worker", prefix);
     const policies = policyState.current();
     if (!isAllowedURL(policies, "worker-src", href)) {
       workers.slots.set(this, { port: null, id: 0, requests: new Map() });
@@ -686,6 +732,7 @@ export class Worker extends EventTarget {
         : policyState.response,
       responsePolicies: policyState.response,
       service: options[SERVICE_WORKER],
+      shared: shared != null,
       ...workerDevice((reading) => {
         tellWorkers("network", reading);
       }),

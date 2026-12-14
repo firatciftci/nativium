@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: SharedWorker
+
+- `SharedWorker` runs one worker per script URL and name (`packages/core/src/web/shared-worker.ts`). The first `new SharedWorker()` starts the worker; each later one with the same URL and name connects to it. Each connection gets its own `MessageChannel`. The `SharedWorker` keeps `port1` as its `port`, and the worker gets `port2` in a trusted `connect` event, with `source` set to that port and `data` set to `null`, as in Chromium.
+- The worker's global is a `SharedWorkerGlobalScope` with its own `name`, `close`, and `onconnect`, and without `postMessage`, `onmessage`, or animation frames. It shares the `WorkerGlobalScope` shape with dedicated workers.
+- Errors follow Chromium. An exception while the script first runs fires an `ErrorEvent` at every connected `SharedWorker`, a script that fails to load fires a plain `Event`, and later exceptions stay in the worker. If a `SharedWorker` has a `type` that differs from the running worker's, it gets an `error` event and no connection.
+- When the worker calls `close()`, it tells the page, and the next `new SharedWorker()` with that URL and name starts a new worker.
+- The registry lives in the page's JavaScript runtime. Pages in separate engines, such as a prerendered page or a second view, each get their own shared workers, where Chromium would share one.
+- `shared-worker-chromium.test.ts` compares the constructor, the global's shape, connections, errors, and `close()` with Chromium. The same probe matches Chromium on sn-shared and sn-android-2.
+
 ### 2026-12-14: Notification and the push interfaces in dedicated workers
 
 - A dedicated worker now has `Notification`, `PushManager`, `PushSubscription`, and `PushSubscriptionOptions`, as in Chromium. Calling `new Notification("title")` in a worker throws the same `TypeError` that Chrome on Android throws in a window or a service worker. Workers have no `Notification.requestPermission`.

@@ -137,6 +137,7 @@ import {
   serviceWorkerInterfaces,
 } from "#web/service-workers";
 import { installSharing } from "#web/share";
+import { SharedWorker } from "#web/shared-worker";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
 import {
@@ -968,6 +969,7 @@ export function installWindow(): void {
   getter("orientation", orientation);
   define("document", document);
   define("location", location);
+  define("SharedWorker", SharedWorker);
   define("history", history);
   Object.defineProperty(globalThis, "navigation", {
     get: () => navigation,

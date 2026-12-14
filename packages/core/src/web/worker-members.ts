@@ -232,8 +232,14 @@ function scopeDescriptors(
   return descriptors;
 }
 
-function shapeDedicated(name: string, report: (error: unknown) => void): void {
-  for (const handler of ["onmessage", "onmessageerror"]) {
+type OwnMembers = {
+  name: string;
+  handlers: Array<string>;
+  report: ((error: unknown) => void) | null;
+};
+
+function shapeOwn({ name, handlers, report }: OwnMembers): void {
+  for (const handler of handlers) {
     Reflect.deleteProperty(globalThis, handler);
     Object.defineProperty(
       globalThis,
@@ -247,7 +253,8 @@ function shapeDedicated(name: string, report: (error: unknown) => void): void {
     "name",
     replaceable(globalThis, "name", () => name),
   );
-  const own: Record<string, unknown> = { ...animationFrames(report) };
+  const own: Record<string, unknown> =
+    report == null ? {} : { ...animationFrames(report) };
   for (const key of ["postMessage", "close"]) {
     const value: unknown = Reflect.get(globalThis, key);
     if (typeof value === "function") own[key] = value;
@@ -264,7 +271,7 @@ function shapeDedicated(name: string, report: (error: unknown) => void): void {
 export function shapeWorkerScope(
   prototype: object,
   values: Record<string, unknown>,
-  dedicated: { name: string; report: (error: unknown) => void } | null,
+  own: OwnMembers | null,
 ): void {
   Object.defineProperties(prototype, scopeDescriptors(values));
   for (const name of [
@@ -273,5 +280,5 @@ export function shapeWorkerScope(
     "dispatchEvent",
   ])
     Reflect.deleteProperty(globalThis, name);
-  if (dedicated != null) shapeDedicated(dedicated.name, dedicated.report);
+  if (own != null) shapeOwn(own);
 }

@@ -26,6 +26,7 @@ import {
   EventTarget,
   handlerTarget,
   hasListeners,
+  MessageEvent,
   PromiseRejectionEvent,
   trust,
   uncaughtEvent,
@@ -40,6 +41,7 @@ import {
 } from "./isolation.ts";
 import { connectLocks, deliverLocks, lockManager } from "./locks.ts";
 import {
+  CONNECT,
   deliver,
   ERROR,
   FAILED,
@@ -117,13 +119,20 @@ class WorkerGlobalScope extends EventTarget {
 }
 class DedicatedWorkerGlobalScope extends WorkerGlobalScope {}
 class ServiceWorkerGlobalScope extends WorkerGlobalScope {}
+class SharedWorkerGlobalScope extends WorkerGlobalScope {}
 idl(WorkerGlobalScope, {}, "WorkerGlobalScope");
 idl(DedicatedWorkerGlobalScope, {}, "DedicatedWorkerGlobalScope");
 idl(ServiceWorkerGlobalScope, {}, "ServiceWorkerGlobalScope");
+idl(SharedWorkerGlobalScope, {}, "SharedWorkerGlobalScope");
 
 const { service } = settings;
+const isShared = settings.shared === true;
 const GlobalScope =
-  service == null ? DedicatedWorkerGlobalScope : ServiceWorkerGlobalScope;
+  service != null
+    ? ServiceWorkerGlobalScope
+    : isShared
+      ? SharedWorkerGlobalScope
+      : DedicatedWorkerGlobalScope;
 const scope = new GlobalScope();
 handlerTarget(globalThis, scope);
 const href = new URL(settings.url);
@@ -150,7 +159,11 @@ function reportError(error: unknown): void {
   state.isReporting = true;
   try {
     dispatch(scope, event);
-    if (service == null && !event.defaultPrevented)
+    if (
+      service == null &&
+      (!isShared || state.isEvaluating) &&
+      !event.defaultPrevented
+    )
       post(settings.port, ERROR, { message, filename, lineno, colno }, "");
   } finally {
     state.isReporting = false;
@@ -305,10 +318,10 @@ if (service != null) {
   for (const [name, value] of Object.entries(interfaces)) define(name, value);
 }
 
+if (!isShared)
+  Object.assign(globalThis, { onmessage: null, onmessageerror: null });
 Object.assign(globalThis, {
   self: globalThis,
-  onmessage: null,
-  onmessageerror: null,
   onerror: null,
   addEventListener: scope.addEventListener.bind(scope),
   removeEventListener: scope.removeEventListener.bind(scope),
@@ -316,7 +329,18 @@ Object.assign(globalThis, {
   importScripts,
   reportError,
 });
-if (service == null)
+if (isShared)
+  Object.assign(globalThis, {
+    name: settings.name,
+    onconnect: null,
+    close() {
+      state.isClosing = true;
+      shutdownStorage();
+      post(settings.port, CONNECT, null, "");
+      native.close?.();
+    },
+  });
+else if (service == null)
   Object.assign(globalThis, {
     name: settings.name,
     postMessage(message: unknown, options?: unknown) {
@@ -355,7 +379,11 @@ define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
 define("FileReaderSync", FileReaderSync);
 define("WorkerGlobalScope", WorkerGlobalScope);
 define(
-  service == null ? "DedicatedWorkerGlobalScope" : "ServiceWorkerGlobalScope",
+  service != null
+    ? "ServiceWorkerGlobalScope"
+    : isShared
+      ? "SharedWorkerGlobalScope"
+      : "DedicatedWorkerGlobalScope",
   GlobalScope,
 );
 define("location", workerLocation(href));
@@ -529,8 +557,21 @@ listen(settings.port, (kind, data, ports) => {
     else receiveStorage(opened.data as Array<unknown>);
     return;
   }
-  if (kind === SERVICE) hold(() => receiveService(data, ports));
-  else if (kind === MESSAGE) hold(() => receive(data, ports));
+  switch (kind) {
+    case CONNECT: {
+      hold(() => connect(data, ports));
+      break;
+    }
+    case SERVICE: {
+      hold(() => receiveService(data, ports));
+      break;
+    }
+    case MESSAGE: {
+      hold(() => receive(data, ports));
+      break;
+    }
+    // No default
+  }
 });
 
 function hold(run: () => void): void {
@@ -548,6 +589,19 @@ function isSecure(): boolean {
   return origin == null || href.protocol === "file:" || isTrustworthy(origin);
 }
 
+function connect(data: ArrayBuffer | null, ports: Array<number>): void {
+  const opened = open(data, ports);
+  const [port] = opened?.ports ?? [];
+  if (port == null) return;
+  const event = new MessageEvent("connect", {
+    data: null,
+    ports: [port],
+    source: port,
+  });
+  trust(event);
+  dispatch(scope, event);
+}
+
 function receive(data: ArrayBuffer | null, ports: Array<number>): void {
   deliver(scope, data, ports);
 }
@@ -559,7 +613,13 @@ define("FileList", FileList);
 shapeWorkerScope(
   WorkerGlobalScope.prototype,
   { self: globalThis, origin: href.origin, isSecureContext: isSecure() },
-  service == null ? { name: settings.name, report: reportError } : null,
+  service == null
+    ? {
+        name: settings.name,
+        handlers: isShared ? ["onconnect"] : ["onmessage", "onmessageerror"],
+        report: isShared ? null : reportError,
+      }
+    : null,
 );
 trackRejections(
   rejectionTracker((event) => {
