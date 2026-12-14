@@ -261,6 +261,7 @@ export default antfu(
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
       "scripts/webrtc/device.ts",
+      "tools/push-check/check.ts",
     ],
     rules: { "no-restricted-imports": "off" },
   },

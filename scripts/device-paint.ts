@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { adbPath, emulator } from "./adb.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
@@ -22,11 +23,11 @@ type Shot = {
 
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
-const serial = process.env.ANDROID_SERIAL;
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 if (serial == null && udid == null)
   throw new Error(

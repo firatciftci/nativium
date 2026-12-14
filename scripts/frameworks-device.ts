@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { adbPath, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Release = "dev" | "preview" | "vinext" | "nuxt" | "astro";
@@ -23,8 +24,11 @@ const CLI = path.join(root, "packages/cli/src/cli.ts");
 const VITE = path.join(root, "node_modules/vite/bin/vite.js");
 const sdk =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const adb = path.join(sdk, "platform-tools", "adb");
-const serial = process.env.ANDROID_SERIAL;
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 const device = process.env.SN_DEVICE;
 if (device == null || (serial == null && udid == null))

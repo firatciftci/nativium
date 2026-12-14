@@ -14,6 +14,7 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import { adb, adbPath, devices, emulator as guard } from "../../scripts/adb.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
 const HERE = import.meta.dirname;
@@ -22,7 +23,6 @@ const GROUP = `group.${ID}`;
 const BUDGET = 24 * 1_048_576;
 const SDK =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const ADB = path.join(SDK, "platform-tools/adb");
 
 type Status = {
   permission: string;
@@ -421,20 +421,13 @@ async function ios(): Promise<void> {
   report("sync ran with the app off screen", isRan);
 }
 
-function adb(serial: string, args: Array<string>): string {
-  return run(ADB, ["-s", serial, ...args], { isQuiet: true });
-}
-
 function emulator(): string {
-  if (process.env.ANDROID_SERIAL != null) return process.env.ANDROID_SERIAL;
-  const serials = run(ADB, ["devices"], { isQuiet: true })
-    .split("\n")
-    .slice(1)
-    .filter((line) => line.endsWith("\tdevice"))
-    .map((line) => line.split("\t", 1)[0] ?? "");
+  if (process.env.ANDROID_SERIAL != null)
+    return guard(process.env.ANDROID_SERIAL);
+  const serials = devices();
   if (serials.length !== 1)
     throw new Error(`expected one Android device, found ${serials.length}`);
-  return serials[0] ?? "";
+  return guard(serials[0]);
 }
 
 async function android(): Promise<void> {
@@ -447,7 +440,7 @@ async function android(): Promise<void> {
     file.endsWith(".apk"),
   );
   if (apk == null) throw new Error("the APK is missing");
-  spawnSync(ADB, ["-s", serial, "uninstall", ID]);
+  spawnSync(adbPath(), ["-s", serial, "uninstall", ID]);
   adb(serial, ["install", "-r", path.join(HERE, "dist/android", apk)]);
   adb(serial, [
     "shell",
@@ -546,7 +539,7 @@ async function android(): Promise<void> {
     adb(serial, ["shell", "am", "kill", ID]);
     await sleep(2000);
     const isStopped =
-      spawnSync(ADB, ["-s", serial, "shell", "pidof", ID]).status !== 0;
+      spawnSync(adbPath(), ["-s", serial, "shell", "pidof", ID]).status !== 0;
     report("app process ended", isStopped);
     report(
       "push after quit sent",
