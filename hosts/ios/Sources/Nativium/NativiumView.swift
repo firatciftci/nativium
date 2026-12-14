@@ -88,7 +88,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
-    transport.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -208,6 +208,14 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     guard isPrerendering else { return }
     isPrerendering = false
     engine?.activate()
+  }
+
+  nonisolated func route(_ url: URL, method: String) -> LocalRoute? {
+    guard files != nil, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    if method == "GET" || method == "HEAD", let file = bundled(url) { return .file(file) }
+    let isServed = !(baseURL.scheme == "https" && baseURL.host == "localhost" && baseURL.port == nil)
+    return isServed ? nil : .missing
   }
 
   nonisolated func bundled(_ url: URL) -> URL? {
@@ -878,7 +886,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   ) -> Array<Any> {
     Transport.requestSync(
       method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
-      file: URL(string: url).flatMap(bundled))
+      local: URL(string: url).flatMap { route($0, method: method) })
   }
 
   public func engineCancelRequest(_ request: UInt32) {
