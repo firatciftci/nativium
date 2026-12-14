@@ -1090,7 +1090,7 @@ fn a_view_transition_refreshes_a_live_capture_only_when_its_element_changes() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         let build = [
             op::ADD_SHEET,
             1,
