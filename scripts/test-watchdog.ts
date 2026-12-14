@@ -1,5 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { afterAll, afterEach, beforeEach, expect } from "vitest";
+import type { Running } from "./watchdog-budget.ts";
+import { nextBudget } from "./watchdog-budget.ts";
 
 const BETWEEN_TESTS = 60_000;
 const GRACE = 30_000;
@@ -62,12 +64,25 @@ Object.assign(globalThis, {
   },
 });
 
+const running: Running = new Map();
+
+function rearm(idle: { budget: number; at: string }): void {
+  const { budget, at } = nextBudget(running, Date.now(), idle);
+  arm(budget, at);
+}
+
 beforeEach(({ task }) => {
-  arm(task.timeout + GRACE, `${task.file.name} > ${task.fullTestName}`);
+  const at = `${task.file.name} > ${task.fullTestName}`;
+  running.set(task.id, { deadline: Date.now() + task.timeout + GRACE, at });
+  rearm({ budget: task.timeout + GRACE, at });
 });
 
 afterEach(({ task }) => {
-  arm(BETWEEN_TESTS, `${task.file.name} after ${task.fullTestName}`);
+  running.delete(task.id);
+  rearm({
+    budget: BETWEEN_TESTS,
+    at: `${task.file.name} after ${task.fullTestName}`,
+  });
 });
 
 afterAll(() => {
