@@ -64,7 +64,7 @@ export type WasmHost = {
 export type ImportCallback = (index: number, base: number) => number;
 
 export type WasmFactory = {
-  create: (callback: ImportCallback) => WasmHost;
+  create: (callback: ImportCallback, canBlock: boolean) => WasmHost;
   internal?: { namespace: object; isCaller: () => boolean };
 };
 

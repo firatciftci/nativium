@@ -6,6 +6,7 @@ mod legacy;
 pub mod linear;
 mod messages;
 mod native;
+mod waiters;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -853,12 +854,15 @@ impl Context {
                     Some(Object::Global(global)) => Extern::Global(global),
                     Some(Object::Tag(tag)) => Extern::Tag(tag),
                     _ if realm(value) != target && self.crosses(value) => {
-                        let is_func = matches!(
-                            self.realms[realm(value)].store.data().object(value),
-                            Some(Object::Func(_))
-                        );
+                        let (is_func, shared) =
+                            match self.realms[realm(value)].store.data().object(value) {
+                                Some(Object::SharedMemory(memory)) => (false, Some(memory.clone())),
+                                object => (matches!(object, Some(Object::Func(_))), None),
+                            };
                         let mut store = store!(self);
-                        if is_func {
+                        if let Some(memory) = shared {
+                            Extern::SharedMemory(memory)
+                        } else if is_func {
                             match bridge(&mut store, value) {
                                 Ok(func) => Extern::Func(func),
                                 Err(error) => {
@@ -1052,6 +1056,7 @@ impl Context {
         let state = self.realms[realm(value)].store.data();
         match state.object(value) {
             Some(Object::Func(_)) => true,
+            Some(Object::SharedMemory(_)) => cfg!(target_os = "ios"),
             Some(Object::Tag(tag)) => state
                 .js_tag
                 .is_some_and(|js| Tag::eq(tag, &js, &self.realms[realm(value)].store)),
@@ -1073,7 +1078,12 @@ impl Context {
                 self.text = "Maximum call stack size exceeded".into();
                 return STATUS_STACK;
             }
-            self.text = messages::trap(*trap).into();
+            self.text = if waiters::take_forbidden() {
+                "Atomics.wait cannot be called in this context"
+            } else {
+                messages::trap(*trap)
+            }
+            .into();
             return STATUS_TRAP;
         }
         self.text = messages::link_error(&error);
@@ -1125,7 +1135,7 @@ impl Context {
             .min(initial)
             .max(Some(maximum))
             .build()?;
-        let memory = SharedMemory::new(engine::engine(), ty)?;
+        let memory = SharedMemory::new(native::engine(), ty)?;
         linear::track(
             shared_data(&memory),
             (maximum as usize).saturating_mul(linear::PAGE),

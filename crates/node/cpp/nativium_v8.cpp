@@ -1,6 +1,7 @@
 #include "nativium_v8.h"
 
 #include <cstring>
+#include <pthread.h>
 #include <memory>
 #include <v8.h>
 
@@ -235,4 +236,76 @@ extern "C" bool nativium_v8_growable_shared_grow(const NativiumGrowableShared *b
 
 extern "C" void nativium_v8_growable_shared_free(NativiumGrowableShared *buffer) {
   delete buffer;
+}
+
+namespace {
+
+bool onThreadStack() {
+  char probe = 0;
+  auto here = reinterpret_cast<uintptr_t>(&probe);
+#if defined(__APPLE__)
+  pthread_t self = pthread_self();
+  auto top = reinterpret_cast<uintptr_t>(pthread_get_stackaddr_np(self));
+  return here <= top && here > top - pthread_get_stacksize_np(self);
+#else
+  pthread_attr_t attributes;
+  if (pthread_getattr_np(pthread_self(), &attributes) != 0) return false;
+  void *low = nullptr;
+  size_t size = 0;
+  pthread_attr_getstack(&attributes, &low, &size);
+  pthread_attr_destroy(&attributes);
+  auto bottom = reinterpret_cast<uintptr_t>(low);
+  return here >= bottom && here < bottom + size;
+#endif
+}
+
+v8::MaybeLocal<v8::Value> callAtomics(v8::Isolate *isolate, const char *name, uint8_t *address, bool is64,
+                                      v8::Local<v8::Value> third, v8::Local<v8::Value> fourth) {
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Value> atomics;
+  v8::Local<v8::Function> method;
+  if (!context->Global()->Get(context, v8::String::NewFromUtf8Literal(isolate, "Atomics")).ToLocal(&atomics) ||
+      !atomics->IsObject() || !functionOf(context, atomics.As<v8::Object>(), name).ToLocal(&method))
+    return {};
+  size_t width = is64 ? 8 : 4;
+  std::unique_ptr<v8::BackingStore> store =
+      v8::SharedArrayBuffer::NewBackingStore(address, width, v8::BackingStore::EmptyDeleter, nullptr);
+  v8::Local<v8::SharedArrayBuffer> buffer = v8::SharedArrayBuffer::New(isolate, std::move(store));
+  v8::Local<v8::Value> view = is64 ? v8::BigInt64Array::New(buffer, 0, 1).As<v8::Value>()
+                                   : v8::Int32Array::New(buffer, 0, 1).As<v8::Value>();
+  v8::Local<v8::Value> arguments[] = {view, v8::Integer::New(isolate, 0), third, fourth};
+  return method->Call(context, atomics, fourth.IsEmpty() ? 3 : 4, arguments);
+}
+
+} // namespace
+
+extern "C" int32_t nativium_v8_wait(uint8_t *address, uint64_t expected, bool is64, double timeout) {
+  v8::Isolate *isolate = v8::Isolate::TryGetCurrent();
+  if (isolate == nullptr || !onThreadStack()) return -1;
+  v8::HandleScope scope(isolate);
+  v8::TryCatch tryCatch(isolate);
+  v8::Local<v8::Value> value =
+      is64 ? v8::BigInt::New(isolate, static_cast<int64_t>(expected)).As<v8::Value>()
+           : v8::Integer::New(isolate, static_cast<int32_t>(static_cast<uint32_t>(expected))).As<v8::Value>();
+  v8::Local<v8::Value> result;
+  if (!callAtomics(isolate, "wait", address, is64, value, v8::Number::New(isolate, timeout)).ToLocal(&result))
+    return -1;
+  v8::String::Utf8Value text(isolate, result);
+  if (*text == nullptr) return -1;
+  if (std::strcmp(*text, "ok") == 0) return 0;
+  if (std::strcmp(*text, "not-equal") == 0) return 1;
+  if (std::strcmp(*text, "timed-out") == 0) return 2;
+  return -1;
+}
+
+extern "C" int64_t nativium_v8_notify(uint8_t *address, uint32_t count) {
+  v8::Isolate *isolate = v8::Isolate::TryGetCurrent();
+  if (isolate == nullptr || !onThreadStack()) return -1;
+  v8::HandleScope scope(isolate);
+  v8::TryCatch tryCatch(isolate);
+  v8::Local<v8::Value> result;
+  if (!callAtomics(isolate, "notify", address, false, v8::Number::New(isolate, count), {}).ToLocal(&result) ||
+      !result->IsNumber())
+    return -1;
+  return static_cast<int64_t>(result.As<v8::Number>()->Value());
 }

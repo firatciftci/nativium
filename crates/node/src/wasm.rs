@@ -153,7 +153,7 @@ impl WasmContext {
 #[napi]
 impl WasmContext {
     #[napi(constructor)]
-    pub fn new(env: Env, callback: Unknown) -> Result<Self> {
+    pub fn new(env: Env, callback: Unknown, can_block: bool) -> Result<Self> {
         let mut reference = ptr::null_mut();
         let status =
             unsafe { sys::napi_create_reference(env.raw(), callback.raw(), 1, &mut reference) };
@@ -170,9 +170,13 @@ impl WasmContext {
         unsafe {
             crate::v8::capture_resize();
             nativium_wasm::linear::set_allocator(allocate);
+            nativium_wasm::sn_wasm_set_waiters(
+                crate::v8::nativium_v8_wait,
+                crate::v8::nativium_v8_notify,
+            );
         }
         let pointer = (&mut *user as *mut User).cast::<c_void>();
-        let context = unsafe { nativium_wasm::sn_wasm_new(Some(call_import), pointer) };
+        let context = unsafe { nativium_wasm::sn_wasm_new(Some(call_import), pointer, can_block) };
         Ok(WasmContext { context, user })
     }
 

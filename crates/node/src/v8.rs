@@ -16,6 +16,8 @@ struct RawGrowable {
 }
 
 unsafe extern "C" {
+    pub fn nativium_v8_wait(address: *mut u8, expected: u64, is64: bool, timeout: f64) -> i32;
+    pub fn nativium_v8_notify(address: *mut u8, count: u32) -> i64;
     fn nativium_v8_external_shared_array_buffer(
         data: *mut u8,
         length: usize,
