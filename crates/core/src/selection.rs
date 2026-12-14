@@ -750,6 +750,16 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("offset") => match self.offset(number("id") as NodeId) {
+                Some(offset) => json!([
+                    offset.parent.map_or(-1.0, f64::from),
+                    offset.border_box.x - offset.reference[0],
+                    offset.border_box.y - offset.reference[1],
+                    offset.border_box.width,
+                    offset.border_box.height
+                ]),
+                None => Value::Null,
+            },
             Some("pieces") => {
                 let mut out = Vec::new();
                 for part in parts_of(&parsed) {

@@ -27,6 +27,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod multicol;
+mod offset;
 pub mod page;
 pub mod paint;
 pub mod palette;
