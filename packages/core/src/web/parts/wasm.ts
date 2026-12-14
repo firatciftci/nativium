@@ -29,7 +29,11 @@ type ExternType =
   | { kind: "table"; type: Limits & { element: string } }
   | { kind: "global"; type: GlobalType }
   | { kind: "tag"; type: FuncType };
-type ImportEntry = ExternType & { module: string; name: string };
+type ImportEntry = ExternType & {
+  module: string;
+  name: string;
+  offset?: number;
+};
 type ExportEntry = ExternType & { name: string; index?: number };
 type Description = {
   imports: Array<ImportEntry>;
@@ -190,6 +194,10 @@ function compileOptions(value: unknown): CompileOptions {
   };
 }
 
+function at(entry: ImportEntry): string {
+  return entry.offset == null ? "" : ` @+${entry.offset}`;
+}
+
 function provision(
   description: Description,
   options: CompileOptions,
@@ -203,13 +211,13 @@ function provision(
       return entry.kind === "function" &&
         JSON.stringify(entry.type) === JSON.stringify(builtin)
         ? true
-        : `Imported builtin function "${STRING_MODULE}" "${entry.name}" has incorrect signature`;
+        : `Imported builtin function "${STRING_MODULE}" "${entry.name}" has incorrect signature${at(entry)}`;
     if (entry.module !== options.constants) return false;
     return entry.kind === "global" &&
       !entry.type.mutable &&
       EXTERN_TYPES.has(entry.type.value)
       ? true
-      : `String constant import #${index} "${entry.name}" must be an immutable global subtyping externref`;
+      : `String constant import #${index} "${entry.name}" must be an immutable global subtyping externref${at(entry)}`;
   });
 }
 

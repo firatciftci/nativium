@@ -463,6 +463,15 @@ pub struct WasmPrecompiled {
 }
 
 #[napi]
+pub fn wasm_precompile_native(bytes: Uint8Array, triple: String) -> Option<WasmPrecompiled> {
+    let code = nativium_wasm::precompile_native(&bytes, &triple).ok()?;
+    Some(WasmPrecompiled {
+        key: nativium_wasm::key(&bytes),
+        code: code.into(),
+    })
+}
+
+#[napi]
 pub fn wasm_precompile(bytes: Uint8Array) -> Option<WasmPrecompiled> {
     let code = nativium_wasm::precompile(&bytes).ok()?;
     Some(WasmPrecompiled {
