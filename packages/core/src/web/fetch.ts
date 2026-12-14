@@ -701,7 +701,12 @@ export class Request {
         throw new TypeError(
           `${CONSTRUCT_REQUEST}Cannot construct a Request with a Request object that has already been used.`,
         );
-      stream = from.stream.pipeThrough(new (transformClass())());
+      const streams = part("streams");
+      const Transform =
+        from.stream instanceof streams.ReadableStream
+          ? streams.TransformStream
+          : transformClass();
+      stream = from.stream.pipeThrough(new Transform());
       payload = payloads.get(input as Request) ?? null;
     }
     const headers = requestHeaders(init, from);
