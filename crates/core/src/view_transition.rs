@@ -31,6 +31,8 @@ const CAPTURED: [&str; 5] = [
     "writing-mode",
 ];
 
+type PseudoNode = (NodeId, Part, usize);
+
 #[derive(Debug, Clone)]
 struct Snapshot {
     size: [f32; 2],
@@ -105,7 +107,7 @@ struct Capture {
 pub(crate) struct Transition {
     scope: NodeId,
     captures: Vec<Capture>,
-    nodes: Vec<(NodeId, Part, usize)>,
+    nodes: Vec<PseudoNode>,
     generation: u32,
     hidden: Vec<NodeId>,
     is_held: bool,
@@ -246,9 +248,14 @@ impl Core {
                 Json::Null
             }
             "transitionCapture" => self.capture_old(scope),
+            "transitionExport" => self.export_transition(scope),
+            "transitionImport" => {
+                self.import_transition(scope, request);
+                Json::Null
+            }
             "transitionStart" => self.start_transition(scope),
             "transitionBusy" => json!(self.transition_busy(scope)),
-            "navigationTransition" => match self.styler.view_transition_rule(&self.env) {
+            "transitionNavigation" => match self.styler.view_transition_rule(&self.env) {
                 Some(rule) if rule.navigation => json!({ "types": rule.types }),
                 _ => Json::Null,
             },
@@ -257,6 +264,120 @@ impl Core {
                 Json::Null
             }
             _ => Json::Null,
+        }
+    }
+
+    fn export_transition(&self, scope: NodeId) -> Json {
+        let Some(transition) = self.transition(scope) else {
+            return Json::Null;
+        };
+        json!({
+            "image": format!("{IMAGE_SCHEME}{}/", transition.generation),
+            "generation": transition.generation,
+            "captures": transition
+                .captures
+                .iter()
+                .filter_map(|capture| {
+                    let old = capture.old.as_ref()?;
+                    Some(json!({
+                        "name": capture.name,
+                        "classes": capture.classes,
+                        "parent": capture.parent,
+                        "size": old.size,
+                        "snapped": old.snapped,
+                        "matrix": old.matrix,
+                        "border": old.border,
+                        "captured": old.captured,
+                        "children": old.children,
+                    }))
+                })
+                .collect::<Vec<_>>(),
+        })
+    }
+
+    fn import_transition(&mut self, scope: NodeId, request: &Json) {
+        let floats = |value: &Json| -> Vec<f32> {
+            value
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .map(|item| item.as_f64().unwrap_or(0.0) as f32)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let strings = |value: &Json| -> Vec<(&'static str, String)> {
+            value
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|pair| {
+                            let name = pair.get(0)?.as_str()?;
+                            let known = CAPTURED
+                                .iter()
+                                .chain(CAPTURED_ON_CHILDREN.iter())
+                                .find(|&&known| known == name)?;
+                            Some((*known, pair.get(1)?.as_str()?.to_owned()))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let pair = |value: &Json| -> [f32; 2] {
+            let list = floats(value);
+            [
+                list.first().copied().unwrap_or(0.0),
+                list.get(1).copied().unwrap_or(0.0),
+            ]
+        };
+        let captures: Vec<Capture> = request
+            .get("captures")
+            .and_then(Json::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| {
+                        let mut matrix = paint::IDENTITY_PROJECTIVE;
+                        for (slot, value) in matrix.iter_mut().zip(floats(&item["matrix"])) {
+                            *slot = value;
+                        }
+                        Some(Capture {
+                            name: item.get("name")?.as_str()?.to_owned(),
+                            classes: item
+                                .get("classes")
+                                .and_then(Json::as_array)
+                                .map(|classes| {
+                                    classes
+                                        .iter()
+                                        .filter_map(Json::as_str)
+                                        .map(str::to_owned)
+                                        .collect()
+                                })
+                                .unwrap_or_default(),
+                            parent: item.get("parent").and_then(Json::as_str).map(str::to_owned),
+                            old: Some(Snapshot {
+                                size: pair(&item["size"]),
+                                snapped: pair(&item["snapped"]),
+                                matrix,
+                                border: pair(&item["border"]),
+                                captured: strings(&item["captured"]),
+                                children: strings(&item["children"]),
+                            }),
+                            new: None,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let generation = request
+            .get("generation")
+            .and_then(Json::as_u64)
+            .and_then(|generation| u32::try_from(generation).ok())
+            .unwrap_or_default();
+        self.transitions.generation = self.transitions.generation.max(generation);
+        if let Some(transition) = self.transition_mut(scope) {
+            transition.generation = generation;
+            transition.is_held = true;
+            transition.captures = captures;
         }
     }
 
@@ -834,7 +955,7 @@ impl Core {
         let rem = html.font_size;
         let env = self.env;
         let mut changed: Vec<(NodeId, bool)> = Vec::new();
-        let listed: Vec<(NodeId, Vec<(NodeId, Part, usize)>)> = self
+        let listed: Vec<(NodeId, Vec<PseudoNode>)> = self
             .transitions
             .list
             .iter()
