@@ -17,6 +17,7 @@ type Shot = {
   dpr: number;
   width: number;
   probes: Array<Rect>;
+  lacking: Array<number>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -165,8 +166,8 @@ const SETUP = `(() => {
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
-      const scoped = document.querySelector(".svt").startViewTransition(() => document.getElementById("sn-svt").classList.add("moved"));
-      Promise.all([transition.ready, scoped.ready]).then(() => {
+      const scoped = document.querySelector(".svt").startViewTransition?.(() => document.getElementById("sn-svt").classList.add("moved"));
+      Promise.all([transition.ready, scoped?.ready]).then(() => {
         for (const animation of document.getAnimations()) {
           if (!animation.effect?.pseudoElement?.startsWith("::view-transition")) continue;
           animation.pause();
@@ -180,6 +181,7 @@ const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
+  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
 })`;
 
 function output(command: string, args: Array<string>): string {
@@ -503,6 +505,8 @@ async function native(): Promise<Shot> {
 
 let expected: Shot;
 let actual: Shot;
+let fallback: Shot | null = null;
+const reference = platform === "android" ? "Chrome" : "Chromium";
 try {
   execFileSync(
     "pnpm",
@@ -520,6 +524,8 @@ try {
     platform === "android"
       ? await chrome()
       : await oracle(actual.dpr, actual.width);
+  if (expected.lacking.length > 0)
+    fallback = await oracle(actual.dpr, Math.round(actual.width));
 } finally {
   server.close();
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
@@ -537,7 +543,18 @@ try {
     );
   const b = await decode(page, actual.png);
   const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
-  const reference = platform === "android" ? "Chrome" : "Chromium";
+  if (fallback != null) {
+    const chromium = compare(
+      await decode(page, fallback.png),
+      b,
+      fallback.probes,
+      actual.probes,
+      actual.dpr,
+    );
+    for (const index of expected.lacking)
+      lines[index] =
+        `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
+  }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
