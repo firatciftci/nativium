@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Uint8Array base64 and hex, and Map and WeakMap getOrInsert, in Hermes
+
+- pdf.js calls `Uint8Array.fromBase64`, `toBase64`, `toHex`, and `Map.prototype.getOrInsertComputed`, which Chrome ships and Hermes lacked, so its corpus route failed on both devices. Because a polyfill would have shipped in every app and kept the wrong `length`, `name`, and property order, patch `0041` adds them to Hermes instead: `Uint8Array.fromBase64` and `fromHex`, `Uint8Array.prototype.toBase64`, `setFromBase64`, `toHex`, and `setFromHex`. It also adds `getOrInsert` and `getOrInsertComputed` on `Map.prototype` and `WeakMap.prototype`.
+- The base64 decoder is the proposal's FromBase64, taken from static_h's `Base64Util`. That version returned success in the `stop-before-partial` mode when a single `=` was followed by another character. The patch throws there, as the proposal says.
+- The errors use V8's messages: `Input string must contain hex characters in even length`, `invalid option <value>` for a bad `alphabet` or `lastChunkHandling`, `Invalid value used as weak map key`, and `Method Map.prototype.getOrInsert called on incompatible receiver <receiver>`. Hermes describes the receiver the way V8 does (`#<Foo>` for an instance of a class, `[object Array]` for an array, and the value itself for a primitive) and runs none of the receiver's code. The options are read in V8's order. A detached or out-of-bounds buffer is checked at the same points as in V8.
+- `getOrInsertComputed` calls the callback with `this` undefined and then stores its result, even when the callback already set the same key, as Chrome does. A `-0` key becomes `+0`.
+- The lit tests `uint8array-base64.js` (66 cases) and `map-get-or-insert.js` (26 cases) expect the output that Chromium gives for the same code. test262 now runs the `uint8array-base64` and `upsert` features: 141 more tests pass and the same 240 fail. check-hermes stays at its baseline of 18. The pdf.js corpus route passes headless, on sn-shared, and on sn-android-2.
+
 ### 2026-12-14: code splitting in native release builds
 
 - A native release build used to be one Rolldown `iife` with code splitting off, so every route and island an app loads with `import()` shipped inside `main.js` and ran its parse and compile at startup. The build now emits CommonJS with code splitting on. Rolldown turns an `import()` of a module in the bundle into `Promise.resolve().then(() => require("./chunk.js"))`, and the entry keeps a static `require` for each shared chunk it needs. An `import()` of a URL or a computed specifier stays `import()` and goes to the realm's module loader through patch `0034`.
