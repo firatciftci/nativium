@@ -853,6 +853,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                      settle(unretained);
                      return nativeCall(unretained, rt, args, count);
                    }));
+  host.setProperty(rt, "nativeCallDirect",
+                   function("nativeCallDirect", 1, [unretained](jsi::Runtime &rt, const jsi::Value &,
+                                                                 const jsi::Value *args, size_t count) {
+                     return nativeCall(unretained, rt, args, count);
+                   }));
   method(host, "nativeScratch", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     engine->_scratch = std::make_shared<Scratch>(static_cast<size_t>(args[0].asNumber()));
     return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));

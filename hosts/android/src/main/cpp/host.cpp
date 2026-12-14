@@ -2063,6 +2063,9 @@ struct Host {
     bridge.setProperty(rt, "nativeCall", hostFunction("nativeCall", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       return link->call(rt, env(), args, count);
     }));
+    bridge.setProperty(rt, "nativeCallDirect", hostFunction("nativeCallDirect", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      return link->call(rt, env(), args, count);
+    }));
     bridge.setProperty(rt, "nativeModule", hostFunction("nativeModule", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
       return link->bind(rt, env(), args);
     }));

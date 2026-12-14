@@ -124,6 +124,7 @@ import {
   writeClipboard,
 } from "./web/clipboard.ts";
 import { internalFetch } from "./web/csp.ts";
+import Device from "./web/device.native.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
@@ -174,6 +175,7 @@ import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
+import Storage from "./web/storage.native.ts";
 import System from "./web/system.native.ts";
 import { trustedString } from "./web/trusted-types.ts";
 
@@ -805,7 +807,8 @@ export function connect(backend: Host): void {
     slots(roots().head).nodeId,
     slots(roots().body).nodeId,
   );
-  for (const module of [Editor, Files, Forms, System]) void module.supported;
+  for (const module of [Device, Editor, Files, Forms, Storage, System])
+    void module.supported;
 }
 
 export function nextNodeId(): number {

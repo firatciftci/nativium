@@ -182,6 +182,7 @@ export type Host = Backend & {
   ) => string;
   nativeEvent?: (handle: number, type: string, detail: string) => string;
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
+  nativeCallDirect?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
   nativeObserve?: (id: number, isActive: boolean, object: number) => void;
