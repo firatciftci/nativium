@@ -261,7 +261,7 @@ function hostAddress(): string {
 async function build(root: string): Promise<string> {
   process.chdir(root);
   try {
-    const app = await catchingErrors(async () =>
+    const app = await catchingRejections(async () =>
       bundleApp(root, {
         hasDriver: true,
         ...(options.origin != null && { origin: options.origin }),
@@ -749,13 +749,12 @@ function messageOf(error: unknown): string {
   return messages.join("\n");
 }
 
-async function catchingErrors<T>(work: () => Promise<T>): Promise<T> {
+async function catchingRejections<T>(work: () => Promise<T>): Promise<T> {
   const errors: Array<unknown> = [];
-  const onError = (reason: unknown): void => {
+  const onRejection = (reason: unknown): void => {
     errors.push(reason);
   };
-  process.on("unhandledRejection", onError);
-  process.on("uncaughtException", onError);
+  process.on("unhandledRejection", onRejection);
   try {
     let result: { value: T } | null = null;
     try {
@@ -766,8 +765,7 @@ async function catchingErrors<T>(work: () => Promise<T>): Promise<T> {
     if (result == null || errors.length > 0) throw errors[0];
     return result.value;
   } finally {
-    process.off("unhandledRejection", onError);
-    process.off("uncaughtException", onError);
+    process.off("unhandledRejection", onRejection);
   }
 }
 
