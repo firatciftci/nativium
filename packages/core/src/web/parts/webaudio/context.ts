@@ -3,6 +3,7 @@ import {
   DOMException,
   Event,
   EventTarget,
+  isAutoplayAllowed,
   trust,
   withEventHandlers,
 } from "#web/events";
@@ -453,6 +454,30 @@ export class BaseAudioContext extends EventTarget {
 withEventHandlers(BaseAudioContext, ["statechange"]);
 idl(BaseAudioContext);
 
+type Waiting = { resolve: () => void; reject: (error: unknown) => void };
+type Autoplay = {
+  isBlocked: boolean;
+  isSuspendedByUser: boolean;
+  waiting: Array<Waiting>;
+};
+
+const BLOCKED =
+  "The AudioContext was not allowed to start. It must be resumed (or created) after a user gesture on the page. https://developer.chrome.com/blog/autoplay/#web_audio";
+const autoplays = new WeakMap<object, Autoplay>();
+
+function autoplayOf(context: unknown): Autoplay {
+  const found = autoplays.get(context as object);
+  if (found == null) throw illegal();
+  return found;
+}
+
+async function startRendering(context: AudioContext): Promise<void> {
+  await request(context, "resume");
+  if (slot(context).state === "closed") return;
+  setState(context, "running");
+  for (const { resolve } of autoplayOf(context).waiting.splice(0)) resolve();
+}
+
 function latencyHint(value: unknown, where: string): number | string {
   if (value === undefined) return "interactive";
   const at = reading(where, "latencyHint", "AudioContextOptions");
@@ -474,13 +499,31 @@ export class AudioContext extends BaseAudioContext {
           );
     if (sampleRate != null) checkRate(sampleRate, where);
     const owner: Owner = { context: null };
+    const isAllowed = isAutoplayAllowed();
     const id = audioHost().context(
-      JSON.stringify({ latencyHint: hint, sampleRate }),
+      JSON.stringify({ latencyHint: hint, sampleRate, suspended: !isAllowed }),
       events(owner),
     );
     super(TOKEN, id, false, 2);
     owner.context = this;
-    setState(this, "running");
+    const autoplay: Autoplay = {
+      isBlocked: !isAllowed,
+      isSuspendedByUser: false,
+      waiting: [],
+    };
+    autoplays.set(this, autoplay);
+    slot(this).onSourceStart = () => {
+      if (!autoplay.isBlocked) return;
+      if (!isAutoplayAllowed()) {
+        console.warn(BLOCKED);
+        return;
+      }
+      if (autoplay.isSuspendedByUser || slot(this).state !== "suspended")
+        return;
+      autoplay.isBlocked = false;
+      void startRendering(this);
+    };
+    if (isAllowed) setState(this, "running");
   }
 
   get baseLatency(): number {
@@ -504,8 +547,17 @@ export class AudioContext extends BaseAudioContext {
       throw invalidState(
         `${executing("resume", "AudioContext")}Cannot resume a closed AudioContext.`,
       );
-    await request(this, "resume");
-    if (slot(this).state !== "closed") setState(this, "running");
+    const autoplay = autoplayOf(this);
+    autoplay.isSuspendedByUser = false;
+    if (autoplay.isBlocked && !isAutoplayAllowed()) {
+      console.warn(BLOCKED);
+      await new Promise<void>((resolve, reject) => {
+        autoplay.waiting.push({ resolve, reject });
+      });
+      return undefined;
+    }
+    autoplay.isBlocked = false;
+    await startRendering(this);
     return undefined;
   }
 
@@ -515,6 +567,7 @@ export class AudioContext extends BaseAudioContext {
       throw invalidState(
         `${executing("suspend", "AudioContext")}Cannot suspend a closed AudioContext.`,
       );
+    autoplayOf(this).isSuspendedByUser = true;
     await request(this, "suspend");
     if (slot(this).state !== "closed") setState(this, "suspended");
     return undefined;
@@ -529,6 +582,8 @@ export class AudioContext extends BaseAudioContext {
     await request(this, "close");
     setState(this, "closed");
     self.keep.clear();
+    for (const { reject } of autoplayOf(this).waiting.splice(0))
+      reject(invalidState("Audio context is going away"));
     return undefined;
   }
 }

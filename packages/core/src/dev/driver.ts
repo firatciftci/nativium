@@ -29,6 +29,7 @@ import {
 } from "#renderer";
 import Contacts from "#web/contacts.native";
 import Editor from "#web/editor.native";
+import { allowAutoplay } from "#web/events";
 import Files from "#web/files.native";
 import Forms from "#web/forms.native";
 import { dismissShare, pendingShares } from "#web/share";
@@ -785,6 +786,10 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     }
     case "screenshot": {
       return screenshot(args);
+    }
+    case "autoplay": {
+      allowAutoplay(true);
+      return true;
     }
     case "tap": {
       if (native.tap == null) throw new Error("this host cannot tap");

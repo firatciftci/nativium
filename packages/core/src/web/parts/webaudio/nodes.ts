@@ -196,7 +196,9 @@ function startSource(
       `${where}The start time provided (${when}) is less than the minimum bound (0).`,
     );
   self.started = true;
-  contextSlot(contextOf(node))?.keep.add(node);
+  const context = contextSlot(contextOf(node));
+  context?.keep.add(node);
+  context?.onSourceStart?.();
   audioHost().call(nodeId(node), "start", args);
 }
 

@@ -9,6 +9,7 @@ export type ContextSlot = {
   state: ContextState;
   routes: Map<number, Route>;
   keep: Set<object>;
+  onSourceStart?: () => void;
 };
 
 export const TOKEN = Symbol("webaudio");

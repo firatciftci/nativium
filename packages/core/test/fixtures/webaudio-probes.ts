@@ -506,3 +506,49 @@ export async function decoding(): Promise<unknown> {
     calls,
   };
 }
+
+export function autoplayPolicy(): {
+  log: Array<unknown>;
+  tapped: () => Promise<void>;
+} {
+  const sleep = async (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      setTimeout(resolve, ms);
+    });
+  const log: Array<unknown> = [];
+  const blocked = new AudioContext();
+  const started = new AudioContext();
+  const suspended = new AudioContext();
+  let pending = "pending";
+  log.push(["created", blocked.state, started.state, suspended.state]);
+  void (async () => {
+    await blocked.resume();
+    pending = "resolved";
+  })();
+  const early = started.createOscillator();
+  early.connect(started.destination);
+  early.start();
+  void suspended.suspend();
+  const tapped = async (): Promise<void> => {
+    log.push(["tap", blocked.state, started.state, pending]);
+    const source = started.createConstantSource();
+    source.connect(started.destination);
+    source.start();
+    const other = suspended.createConstantSource();
+    other.connect(suspended.destination);
+    other.start();
+    await sleep(200);
+    log.push([
+      "started",
+      started.state,
+      suspended.state,
+      blocked.state,
+      pending,
+    ]);
+    await blocked.resume();
+    await sleep(0);
+    log.push(["resumed", blocked.state, pending, new AudioContext().state]);
+    for (const context of [blocked, started, suspended]) await context.close();
+  };
+  return { log, tapped };
+}
