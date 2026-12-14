@@ -689,6 +689,99 @@ function foreignPackages(): Array<string> {
   return foreign;
 }
 
+function installedVersion(root: string, name: string): string | null {
+  const manifest = path.join(root, "node_modules", name, "package.json");
+  if (existsSync(manifest))
+    return (
+      (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string })
+        .version ?? null
+    );
+  const parent = path.dirname(root);
+  return parent === root ? null : installedVersion(parent, name);
+}
+
+function versionParts(version: string): Array<number> {
+  return (version.split("-", 1)[0] ?? "")
+    .split(".")
+    .map((part) => Number(part.replace(/^[v=]/, "")));
+}
+
+function isAtLeast(version: Array<number>, floor: Array<number>): boolean {
+  for (const [index, part] of floor.entries()) {
+    const own = version[index] ?? 0;
+    if (own !== part) return own > part;
+  }
+  return true;
+}
+
+function isWithin(version: string, range: string): boolean {
+  const own = versionParts(version);
+  return range.split("||").some((alternative) => {
+    const wanted = alternative.trim();
+    const match = /^(\^|~|>=)?(\d+(?:\.\d+){0,2})$/.exec(wanted);
+    if (match == null) throw new Error(`can't check the peer range ${range}`);
+    const [, operator = "", floorText = ""] = match;
+    const floor = versionParts(floorText);
+    if (!isAtLeast(own, floor)) return false;
+    if (operator === ">=") return true;
+    const fixed =
+      operator === "~"
+        ? 2
+        : operator === "^"
+          ? Math.max(1, floor.findIndex((part) => part !== 0) + 1)
+          : floor.length;
+    return floor
+      .slice(0, Math.min(fixed, floor.length))
+      .every((part, index) => own[index] === part);
+  });
+}
+
+function rangeProblem(version: string, range: string): string | null {
+  try {
+    return isWithin(version, range)
+      ? null
+      : `${version} is outside the supported range ${range}`;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+function peerSkew(root: string): Array<string> {
+  const { dependencies = {}, devDependencies = {} } = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  ) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const declared = Object.keys({ ...dependencies, ...devDependencies }).filter(
+    (name) => existsSync(path.join(farm, "node_modules", name)),
+  );
+  const wanted = new Map<string, Array<[string, string]>>();
+  for (const name of declared) {
+    const { peerDependencies = {} } = JSON.parse(
+      readFileSync(
+        path.join(farm, "node_modules", name, "package.json"),
+        "utf8",
+      ),
+    ) as { peerDependencies?: Record<string, string> };
+    for (const [peer, range] of Object.entries(peerDependencies))
+      wanted.set(peer, [...(wanted.get(peer) ?? []), [name, range]]);
+  }
+  const skew: Array<string> = [];
+  const peers = [...wanted].toSorted(([a], [b]) => a.localeCompare(b));
+  for (const [peer, wanters] of peers) {
+    const version = installedVersion(root, peer);
+    const ranges = wanters.map(([name, range]) => `${name} wants ${range}`);
+    say(`  ${peer} ${version ?? "not installed"} (${ranges.join(", ")})`);
+    if (version == null) continue;
+    for (const [name, range] of wanters) {
+      const problem = rangeProblem(version, range);
+      if (problem != null) skew.push(`${peer} ${problem} for ${name}`);
+    }
+  }
+  return skew;
+}
+
 async function verify(app: string): Promise<Report> {
   const root = app.includes("/")
     ? path.resolve(process.env.INIT_CWD ?? process.cwd(), app)
@@ -705,13 +798,19 @@ async function verify(app: string): Promise<Report> {
   };
   say(`== ${name}`);
   pin.seen.clear();
+  failures.push(...peerSkew(root));
+  if (failures.length > 0) return report;
   let id: string;
   try {
     id = install(await build(root));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     failures.push(
-      `build or install failed: ${message.split("\n", 1)[0] ?? ""}`,
+      `build or install failed: ${message
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .slice(0, 8)
+        .join("\n       ")}`,
     );
     return report;
   }
