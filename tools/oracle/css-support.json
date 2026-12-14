@@ -2510,7 +2510,7 @@
     "at-rule:@font-palette-values": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@font-palette-values --a {}"},
     "at-rule:@function": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@function --a() {}"},
     "at-rule:@historical-forms": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@historical-forms {}"},
-    "at-rule:@import": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@import \"a\";"},
+    "at-rule:@import": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@import \"a\";"},
     "at-rule:@keyframes": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@keyframes a {}"},
     "at-rule:@layer": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@layer {}"},
     "at-rule:@left-bottom": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@left-bottom {}"},
