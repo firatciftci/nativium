@@ -4527,11 +4527,6 @@ export type HighlightPiece = [
   y: number,
   width: number,
   height: number,
-  fragment: number,
-  left: number,
-  top: number,
-  baseline: number,
-  text: string,
 ];
 
 export function highlightPieces(
@@ -4540,21 +4535,12 @@ export function highlightPieces(
   return textQuery<Array<Array<HighlightPiece>>>({ op: "pieces", parts }) ?? [];
 }
 
-export function highlightStyle(
-  element: SNElement,
-): {
-  color: string;
-  background: string;
-  isSet: boolean;
-  isDark: boolean;
-} | null {
-  const found = textQuery<[string, string, boolean, boolean]>({
-    op: "highlight",
-    node: slots(element).nodeId,
-  });
-  if (found == null) return null;
-  const [color, background, isSet, isDark] = found;
-  return { color, background, isSet, isDark };
+export function paintSelection(
+  parts: Array<Array<number>>,
+  active: Record<"light" | "dark", [string | null, string]>,
+  inactive: Record<"light" | "dark", [string, string]>,
+): void {
+  textQuery({ op: "selection", parts, active, inactive });
 }
 
 export const textHooks: {

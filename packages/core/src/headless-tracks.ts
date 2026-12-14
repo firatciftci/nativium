@@ -22,6 +22,14 @@ export const trackBinding = binding as {
   trackStoppedSources: () => Array<number>;
   trackCaptureCanvas: (frameRate: number) => [number, number];
   trackPushCanvas: (source: number, canvas: number) => boolean;
+  trackFakeCapture: (
+    kind: number,
+    width: number,
+    height: number,
+    frameRate: number,
+    sampleRate: number,
+    channels: number,
+  ) => number;
 };
 
 export const headlessTracks: TrackHost = {
@@ -36,4 +44,6 @@ export const headlessTracks: TrackHost = {
   unobserve: trackBinding.trackUnobserve,
   captureCanvas: trackBinding.trackCaptureCanvas,
   pushCanvas: trackBinding.trackPushCanvas,
+  isFakeCapture: true,
+  fakeCapture: trackBinding.trackFakeCapture,
 };

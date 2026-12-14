@@ -19,7 +19,6 @@ import dev.nativium.specs.SelectionCaret
 import dev.nativium.specs.SelectionView
 import kotlin.math.roundToInt
 
-private const val DEFAULT_HIGHLIGHT = 0x6633B5E5
 private const val BLINK = 500L
 
 private fun cssColor(css: String?): Int? {
@@ -30,12 +29,9 @@ private fun cssColor(css: String?): Int? {
   return (alpha shl 24) or (parts[0].roundToInt() shl 16) or (parts[1].roundToInt() shl 8) or parts[2].roundToInt()
 }
 
-private class Piece(val bounds: RectF, val background: Int, val color: Int, val fragment: Int, val left: Float, val top: Float)
-
 @SuppressLint("ViewConstructor")
 internal class TextSelectionOverlay(
   context: Context,
-  private val fragment: (Int) -> NodeView?,
   private val module: () -> EditorHost?,
   private val sync: () -> Unit,
 ) : View(context) {
@@ -44,7 +40,6 @@ internal class TextSelectionOverlay(
   private val drawables: List<Drawable?> =
     context.obtainStyledAttributes(intArrayOf(android.R.attr.textSelectHandleLeft, android.R.attr.textSelectHandleRight))
       .let { attributes -> listOf(attributes.getDrawable(0), attributes.getDrawable(1)).also { attributes.recycle() } }
-  private var pieces: List<Piece> = emptyList()
   private var handles: List<Rect> = emptyList()
   private var area = RectF()
   private var text = ""
@@ -77,19 +72,10 @@ internal class TextSelectionOverlay(
 
   fun update(state: SelectionView?) {
     area = RectF()
-    pieces = (state?.pieces ?: emptyList()).map { piece ->
+    for (piece in state?.pieces ?: emptyList()) {
       val x = piece.x.toFloat()
       val y = piece.y.toFloat()
-      val bounds = RectF(x * density, y * density, (x + piece.width.toFloat()) * density, (y + piece.height.toFloat()) * density)
-      area.union(bounds)
-      Piece(
-        bounds,
-        cssColor(piece.background) ?: DEFAULT_HIGHLIGHT,
-        cssColor(piece.color) ?: Color.BLACK,
-        piece.fragment.toInt(),
-        piece.left.toFloat() * density,
-        piece.top.toFloat() * density,
-      )
+      area.union(x * density, y * density, (x + piece.width.toFloat()) * density, (y + piece.height.toFloat()) * density)
     }
     handles = (state?.handles ?: emptyList()).withIndex().mapNotNull { (index, point) ->
       if (point.size < 3) return@mapNotNull null
@@ -147,16 +133,6 @@ internal class TextSelectionOverlay(
   }
 
   override fun onDraw(canvas: Canvas) {
-    for (piece in pieces) {
-      paint.color = piece.background
-      canvas.drawRect(piece.bounds, paint)
-      val node = fragment(piece.fragment) ?: continue
-      val saved = canvas.save()
-      canvas.clipRect(piece.bounds)
-      canvas.translate(piece.left, piece.top)
-      node.drawSelectedText(canvas, piece.color)
-      canvas.restoreToCount(saved)
-    }
     caret?.takeIf { isCaretShown }?.let { bounds ->
       paint.color = caretColor
       canvas.drawRect(bounds, paint)

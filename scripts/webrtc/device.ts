@@ -210,6 +210,7 @@ try {
   try {
     let matched = 0;
     const wpt = await webrtcBrowser(PHONE_ARGS);
+    drive("__nativium.tracks.isFakeCapture = true");
     for (const name of WEBRTC_SUBSET) {
       const bundle = webrtcBundle(name);
       const page = await webrtcPage(wpt, phone());
@@ -224,6 +225,7 @@ try {
       else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
     }
     await wpt.close();
+    drive("__nativium.tracks.isFakeCapture = false");
     if (platform === "android") peer = await androidChrome();
     results.push([
       `wpt ${matched}/${WEBRTC_SUBSET.length}`,

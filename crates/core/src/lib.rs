@@ -446,6 +446,8 @@ pub struct Core {
     layout: LayoutState,
     changes: Changes,
     highlights: Vec<(u32, NodeId, u32, u32)>,
+    selection: Vec<(NodeId, u32, u32, u8)>,
+    selection_colors: [[[Option<values::Rgba>; 2]; 2]; 2],
     render: Vec<RenderNode>,
     render_index: rustc_hash::FxHashMap<NodeId, usize>,
     main_len: usize,
@@ -543,6 +545,8 @@ impl Core {
                 ..Changes::default()
             },
             highlights: Vec::new(),
+            selection: Vec::new(),
+            selection_colors: [[[None; 2]; 2]; 2],
             render: Vec::new(),
             render_index: rustc_hash::FxHashMap::default(),
             main_len: 0,

@@ -1228,10 +1228,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
 
-  fun drawSelectedText(canvas: Canvas, tint: Int) {
-    text?.let { drawText(canvas, it, tint) }
-  }
-
   private fun updateInk() {
     val decor = decor
     val text = text
@@ -1314,11 +1310,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val density = root.density
     val lines = ink?.lines.orEmpty()
     val highlights = if (highlighted) decor?.highlights.orEmpty() else emptyList()
-    val extent = if (orientation in 1..4) boxWidth else boxHeight
+    val vertical = orientation in 1..4
     for (span in highlights) {
       if (span.isText) continue
       fill.color = span.color
-      canvas.drawRect(span.x * density, 0f, (span.x + span.width) * density, extent * density, fill)
+      val top = if (vertical) 0f else span.y
+      val bottom = if (vertical) boxWidth else span.y + span.height
+      canvas.drawRect(span.x * density, top * density, (span.x + span.width) * density, bottom * density, fill)
     }
     fill.maskFilter = mask
     for (line in lines) if (!line.overText) drawInkLine(canvas, line, shadowColor)
