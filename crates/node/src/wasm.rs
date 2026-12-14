@@ -248,6 +248,16 @@ impl WasmContext {
     }
 
     #[napi]
+    pub fn invoke_suspendable(&self, env: Env, func: u32, base: u32) -> u32 {
+        self.inner(&env).invoke_suspendable(func, base)
+    }
+
+    #[napi]
+    pub fn resume(&self, env: Env, call: u32, status: u32, base: u32, width: u32) -> u32 {
+        self.inner(&env).resume(call, status, base, width)
+    }
+
+    #[napi]
     pub fn release(&self, env: Env, handle: u32) {
         self.inner(&env).release(handle);
     }
