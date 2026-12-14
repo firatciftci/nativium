@@ -1600,7 +1600,7 @@
     "member:FontFace.variationSettings": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:FontFace","group":"window"},
     "member:FontFace.variations": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","parent":"interface:FontFace","group":"window"},
     "member:FontFace.weight": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:FontFace","group":"window"},
-    "member:FontFace.width": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:FontFace","group":"window"},
+    "member:FontFace.width": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:FontFace","group":"window"},
     "interface:FontFaceFeatures": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","group":"window"},
     "interface:FontFacePalette": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","group":"window"},
     "interface:FontFacePalettes": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","group":"window"},
