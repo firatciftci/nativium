@@ -26,9 +26,11 @@ function run(args: Array<string>, options: Options = {}): string {
   });
 }
 
+const OWNER_COMMANDS = new Set(["push:check", "verify:device"]);
+
 function isOwnerRun(): boolean {
   return (
-    process.env.npm_lifecycle_event === "push:check" &&
+    OWNER_COMMANDS.has(process.env.npm_lifecycle_event ?? "") &&
     process.env.SN_DEVICE == null
   );
 }
@@ -47,7 +49,7 @@ export function emulator(
   }).trim();
   if (qemu !== "1")
     throw new Error(
-      `${serial} is a physical device (ro.kernel.qemu is ${JSON.stringify(qemu)}): repo scripts drive emulators only, and only the owner's pnpm push:check may use a phone`,
+      `${serial} is a physical device (ro.kernel.qemu is ${JSON.stringify(qemu)}): repo scripts drive emulators only, and only the owner's pnpm push:check and pnpm verify:device may use a phone`,
     );
   emulators.add(serial);
   return serial;

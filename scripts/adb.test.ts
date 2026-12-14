@@ -47,9 +47,12 @@ it("refuses to guess a device without a serial", () => {
   expect(() => emulator()).toThrow("no Android serial");
 });
 
-it("lets the owner's push check use a phone, but not a leased run", () => {
-  vi.stubEnv("npm_lifecycle_event", "push:check");
-  expect(emulator("26101JEGR03178")).toBe("26101JEGR03178");
-  vi.stubEnv("SN_DEVICE", "sn-android");
-  expect(() => emulator("26101JEGR03178")).toThrow("physical device");
-});
+it.each(["push:check", "verify:device"])(
+  "lets the owner's %s use a phone, but not a leased run",
+  (command) => {
+    vi.stubEnv("npm_lifecycle_event", command);
+    expect(emulator("26101JEGR03178")).toBe("26101JEGR03178");
+    vi.stubEnv("SN_DEVICE", "sn-android");
+    expect(() => emulator("26101JEGR03178")).toThrow("physical device");
+  },
+);
