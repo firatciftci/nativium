@@ -177,6 +177,7 @@ async function inNative(
       await delay(500);
     }
     if (all.length === 0) throw new Error("the corpus app didn't load");
+    await evaluate(`globalThis.corpusServer = ${JSON.stringify(url)}`);
     const chosen = names.length > 0 ? names : all;
     const results: Array<Result> = [];
     const settle = async (name: string): Promise<Result> => {
