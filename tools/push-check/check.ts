@@ -425,23 +425,65 @@ function adb(serial: string, args: Array<string>): string {
   return run(ADB, ["-s", serial, ...args], { isQuiet: true });
 }
 
-function emulator(): string {
-  if (process.env.ANDROID_SERIAL != null) return process.env.ANDROID_SERIAL;
-  const serials = run(ADB, ["devices"], { isQuiet: true })
+function device(): { serial: string; isPhone: boolean } {
+  const chosen = process.env.ANDROID_SERIAL;
+  if (chosen != null)
+    return { serial: chosen, isPhone: !chosen.startsWith("emulator-") };
+  const phones = run(ADB, ["devices"], { isQuiet: true })
     .split("\n")
     .slice(1)
     .filter((line) => line.endsWith("\tdevice"))
-    .map((line) => line.split("\t", 1)[0] ?? "");
-  if (serials.length !== 1)
-    throw new Error(`expected one Android device, found ${serials.length}`);
-  return serials[0] ?? "";
+    .map((line) => line.split("\t", 1)[0] ?? "")
+    .filter((serial) => !serial.startsWith("emulator-"));
+  const [serial] = phones;
+  if (serial == null)
+    throw new Error(
+      "No Android phone is connected: connect one over USB with USB debugging on, or set ANDROID_SERIAL to use an emulator.",
+    );
+  if (phones.length > 1)
+    throw new Error(
+      `${phones.length} Android phones are connected (${phones.join(", ")}): leave only one connected, or set ANDROID_SERIAL to pick one.`,
+    );
+  return { serial, isPhone: true };
+}
+
+const PASSKEY_BUTTONS = [
+  "Continue",
+  "Create",
+  "Sign in",
+  "Use passkey",
+  "Save",
+];
+
+function tapPasskeySheet(serial: string): void {
+  const screen = adb(serial, ["exec-out", "uiautomator", "dump", "/dev/tty"]);
+  for (const label of PASSKEY_BUTTONS) {
+    const found = new RegExp(
+      String.raw`text="${label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`,
+    ).exec(screen);
+    if (found == null) continue;
+    const [, left = 0, top = 0, right = 0, bottom = 0] = found.map(Number);
+    adb(serial, [
+      "shell",
+      "input",
+      "tap",
+      String((left + right) / 2),
+      String((top + bottom) / 2),
+    ]);
+    break;
+  }
 }
 
 async function android(): Promise<void> {
   if (!existsSync(pushFile("google-services.json")))
     throw new Error(`no google-services.json in ${FOLDER}`);
   const fcm = { fcm: fcmAccount() };
-  const serial = emulator();
+  const { serial, isPhone } = device();
+  const model = adb(serial, ["shell", "getprop", "ro.product.model"]).trim();
+  if (isPhone)
+    process.stdout.write(
+      `Using ${model} (${serial}). With USB debugging on and the phone unlocked, tap Allow if the phone asks whether to allow USB debugging from this Mac. The app is signed with this Mac's debug key.\n`,
+    );
   build("android", ["--driver"]);
   const apk = readdirSync(path.join(HERE, "dist/android")).find((file) =>
     file.endsWith(".apk"),
@@ -585,7 +627,7 @@ async function android(): Promise<void> {
       hasAccount,
       hasAccount
         ? ""
-        : "the emulator has no Google account, so Credential Manager can't save a passkey",
+        : "the device has no Google account, so Credential Manager can't save a passkey",
     );
     if (!hasAccount) return;
     const isLocked = adb(serial, [
@@ -598,7 +640,7 @@ async function android(): Promise<void> {
       isLocked,
       isLocked
         ? ""
-        : "the emulator has no screen lock, which Google Password Manager needs",
+        : "the device has no screen lock, which Google Password Manager needs",
     );
     adb(serial, [
       "shell",
@@ -618,35 +660,14 @@ async function android(): Promise<void> {
       drive(
         `${field === "created" ? "globalThis.__status.passkey = {}, " : ""}globalThis.${call}(), 1`,
       );
+      if (isPhone)
+        await ask(
+          field === "created"
+            ? "On the phone, create the passkey in the sheet that opened and confirm it with your fingerprint or screen lock. Press Enter here when you're done."
+            : "On the phone, choose the passkey in the sheet that opened and confirm. Press Enter here when you're done.",
+        );
       return until(() => {
-        const screen = adb(serial, [
-          "exec-out",
-          "uiautomator",
-          "dump",
-          "/dev/tty",
-        ]);
-        for (const label of [
-          "Continue",
-          "Create",
-          "Sign in",
-          "Use passkey",
-          "Save",
-        ]) {
-          const found = new RegExp(
-            String.raw`text="${label}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"`,
-          ).exec(screen);
-          if (found == null) continue;
-          const [, left = 0, top = 0, right = 0, bottom = 0] =
-            found.map(Number);
-          adb(serial, [
-            "shell",
-            "input",
-            "tap",
-            String((left + right) / 2),
-            String((top + bottom) / 2),
-          ]);
-          break;
-        }
+        if (!isPhone) tapPasskeySheet(serial);
         const text = drive("JSON.stringify(globalThis.__status.passkey)");
         const state = JSON.parse(
           JSON.parse(text) as string,
