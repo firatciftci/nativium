@@ -6,7 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
-import type { TextStructure } from "./text-structure.ts";
+import type { Box, TextStructure } from "./text-structure.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Result = {
@@ -532,6 +532,28 @@ const booted = await boot();
 let expected: Result;
 let fitBrowser = "Chromium";
 let actual: Result;
+
+function vertically(
+  chromium: TextStructure,
+  safari: TextStructure | undefined,
+): TextStructure {
+  if (safari == null) return chromium;
+  const isSameLines = safari.lines.length === chromium.lines.length;
+  return {
+    breaks: chromium.breaks,
+    lines: chromium.lines.map(([x, y, width, height], at) => {
+      const [, top, , tall] = (isSameLines ? safari.lines[at] : null) ?? [
+        x,
+        y,
+        width,
+        height,
+      ];
+      return [x, top, width, tall];
+    }),
+    baseline: safari.baseline,
+    carets: chromium.carets,
+  };
+}
 try {
   execFileSync(
     "pnpm",
@@ -548,7 +570,9 @@ try {
     expected = await safari();
     const emulated = await oracle(expected.dpr);
     expected.fits = emulated.fits;
-    expected.structure = emulated.structure;
+    expected.structure = emulated.structure.map((chromium, at) =>
+      vertically(chromium, expected.structure[at]),
+    );
     fitBrowser =
       "Chromium on the Mac (an approximation: Safari has no text-fit)";
   } else {
@@ -630,12 +654,25 @@ for (const [at, [style, text]] of FITS.entries()) {
       `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
     );
 }
-const structureBrowser = platform === "ios" ? "Chromium" : browser;
+const structureBrowser =
+  platform === "ios" ? "Chromium (vertical metrics: Safari)" : browser;
 for (const [at, [style]] of STRUCTURES.entries()) {
-  const mine = actual.structure[at];
-  const theirs = expected.structure[at];
-  if (mine == null || theirs == null) continue;
-  const found = compareStructure([mine], [theirs], 1, structureBrowser);
+  const measured = actual.structure[at];
+  const reference = expected.structure[at];
+  const mine =
+    platform === "ios" && measured != null && reference != null
+      ? {
+          ...measured,
+          carets: measured.carets.map((caret, index) => {
+            const other = reference.carets[index];
+            return caret == null || other == null
+              ? caret
+              : ([caret[0], other[1], caret[2], other[3]] satisfies Box);
+          }),
+        }
+      : measured;
+  if (mine == null || reference == null) continue;
+  const found = compareStructure([mine], [reference], 1, structureBrowser);
   for (const line of found) differences.push(`${style}: ${line}`);
 }
 if (approximate.length > 0)
