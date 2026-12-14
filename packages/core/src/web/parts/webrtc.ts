@@ -17,4 +17,5 @@ export {
   RTCRtpTransceiver,
   RTCTrackEvent,
 } from "./webrtc/rtp.ts";
+export { RTCStatsReport } from "./webrtc/stats.ts";
 export type { WebRTCHost } from "./webrtc/wire.ts";

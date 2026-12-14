@@ -36,6 +36,7 @@ export const OP = {
   transceivers: 21,
   setVolume: 22,
   outputLevel: 23,
+  getStats: 24,
 } as const;
 
 export const EVENT = {

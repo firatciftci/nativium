@@ -22,6 +22,7 @@ import type {
   RTCRtpTransceiver,
   TransceiverSet,
 } from "./rtp.ts";
+import type { RTCStatsReport } from "./stats.ts";
 import type { Reader, WebRTCHost } from "./wire.ts";
 import {
   dictionary,
@@ -42,6 +43,7 @@ import {
   transceiverId,
   transceiverOf,
 } from "./rtp.ts";
+import { emptyStats, readStats } from "./stats.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
 const TOKEN = Symbol("webrtc");
@@ -126,6 +128,25 @@ function request(pending: Pending): number {
   engine.nextRequest += 1;
   requests.set(id, pending);
   return id;
+}
+
+async function requestStats(
+  peer: number,
+  selector: 0 | 1 | 2,
+  transceiver: number,
+): Promise<RTCStatsReport> {
+  return new Promise((resolve) => {
+    const id = request({
+      resolve: (reader) => resolve(readStats(reader)),
+      reject: () => resolve(emptyStats()),
+    });
+    host()
+      .number(peer)
+      .number(id)
+      .number(selector)
+      .number(transceiver)
+      .call(OP.getStats);
+  });
 }
 
 function readError(reader: Reader): NativeError {
@@ -769,6 +790,8 @@ export class RTCPeerConnection extends EventTarget {
               .number(transceiver)
               .number(volume)
               .call(OP.setVolume),
+          stats: async (transceiver, selector) =>
+            requestStats(id, selector, transceiver),
         },
       },
     });
@@ -1092,6 +1115,28 @@ export class RTCPeerConnection extends EventTarget {
     const slot = peerSlot(this);
     if (slot.isClosed) return;
     host().number(slot.id).call(OP.restartIce);
+  }
+
+  async getStats(selector: unknown = null): Promise<RTCStatsReport> {
+    const slot = peerSlot(this);
+    if (selector == null) return requestStats(slot.id, 0, 0);
+    if (!(selector instanceof MediaStreamTrack))
+      throw new TypeError(
+        "Failed to execute 'getStats' on 'RTCPeerConnection': parameter 1 is not of type 'MediaStreamTrack'.",
+      );
+    const matches: Array<[1 | 2, RTCRtpTransceiver]> = [];
+    for (const transceiver of slot.rtp.list) {
+      if (transceiver.sender.track === selector) matches.push([1, transceiver]);
+      if (transceiver.receiver.track === selector)
+        matches.push([2, transceiver]);
+    }
+    const [match] = matches;
+    if (match == null || matches.length > 1)
+      throw new DOMException(
+        "Failed to execute 'getStats' on 'RTCPeerConnection': There is no sender or receiver for the track.",
+        "InvalidAccessError",
+      );
+    return requestStats(slot.id, match[0], transceiverId(match[1]));
   }
 
   getConfiguration(): Dict {

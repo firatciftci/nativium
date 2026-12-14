@@ -200,6 +200,7 @@ if (native?.webrtc != null)
     "RTCRtpTransceiver",
     "RTCSctpTransport",
     "RTCSessionDescription",
+    "RTCStatsReport",
     "RTCTrackEvent",
   ]);
 

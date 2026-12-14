@@ -15,8 +15,10 @@ import {
   removeRemoteTrack,
   trackFromHost,
 } from "#web/parts/mediastream";
+import type { RTCStatsReport } from "./stats.ts";
 import type { Reader } from "./wire.ts";
 import { dictionary, enumValue, member } from "./convert.ts";
+import { emptyStats } from "./stats.ts";
 
 const TOKEN = Symbol("rtp");
 
@@ -29,6 +31,7 @@ export type TransceiverControl = {
   stop: (id: number) => void;
   replace: (id: number, track: MediaStreamTrack | null) => void;
   output: (id: number, volume: number) => void;
+  stats: (id: number, selector: 1 | 2) => Promise<RTCStatsReport>;
 };
 
 type TransceiverSlot = {
@@ -55,6 +58,7 @@ type SenderSlot = {
 const transceiverSlots = new WeakMap<object, TransceiverSlot>();
 const senderSlots = new WeakMap<object, SenderSlot>();
 const receiverTracks = new WeakMap<object, MediaStreamTrack>();
+const receiverOwners = new WeakMap<object, TransceiverSlot>();
 
 function slotOf<T>(map: WeakMap<object, T>, self: object): T {
   const found = map.get(self);
@@ -83,6 +87,11 @@ export class RTCRtpSender {
   get transport(): null {
     slotOf(senderSlots, this);
     return null;
+  }
+
+  async getStats(): Promise<RTCStatsReport> {
+    const owner = slotOf(senderSlots, this).transceiver;
+    return owner == null ? emptyStats() : owner.control.stats(owner.id, 1);
   }
 
   async replaceTrack(withTrack: unknown): Promise<undefined> {
@@ -161,6 +170,12 @@ export class RTCRtpReceiver {
   get transport(): null {
     slotOf(receiverTracks, this);
     return null;
+  }
+
+  async getStats(): Promise<RTCStatsReport> {
+    slotOf(receiverTracks, this);
+    const owner = receiverOwners.get(this);
+    return owner == null ? emptyStats() : owner.control.stats(owner.id, 2);
   }
 
   getContributingSources(): Array<unknown> {
@@ -402,6 +417,7 @@ function adopt(
   };
   transceiverSlots.set(transceiver, slot);
   slotOf(senderSlots, sender).transceiver = slot;
+  receiverOwners.set(receiver, slot);
   set.list.push(transceiver);
   return transceiver;
 }

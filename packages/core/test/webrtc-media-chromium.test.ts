@@ -16,6 +16,7 @@ import {
   receiveVideo,
   sendCanvas,
   sendVideo,
+  stats,
   stopCanvas,
   stopVideo,
   transceivers,
@@ -63,6 +64,11 @@ describe.runIf(headlessWebRTC() != null)(
     it("manages transceivers like Chromium", async () => {
       const expected = await page.evaluate(transceivers);
       expect(await transceivers()).toEqual(expected);
+    }, 30_000);
+
+    it("reports stats like Chromium", async () => {
+      const expected = await page.evaluate(stats);
+      expect(await stats()).toEqual(expected);
     }, 30_000);
 
     it("sends video to a Chromium peer", async () => {

@@ -7,10 +7,13 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <map>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "api/audio_codecs/builtin_audio_decoder_factory.h"
@@ -22,6 +25,8 @@
 #include "api/peer_connection_interface.h"
 #include "api/dtls_transport_interface.h"
 #include "api/sctp_transport_interface.h"
+#include "api/stats/rtc_stats_collector_callback.h"
+#include "api/stats/rtc_stats_report.h"
 #include "api/units/time_delta.h"
 #include "api/video/i420_buffer.h"
 #include "api/video/video_broadcaster.h"
@@ -65,6 +70,7 @@ enum Op : uint32_t {
   kTransceivers = 21,
   kSetVolume = 22,
   kOutputLevel = 23,
+  kGetStats = 24,
 };
 
 enum Event : uint32_t {
@@ -1042,6 +1048,84 @@ class DescriptionObserver : public webrtc::CreateSessionDescriptionObserver {
   uint32_t request_;
 };
 
+struct WriteValue {
+  Writer &writer;
+
+  void item(bool value) { writer.flag(value); }
+  void item(const std::string &value) { writer.string(value); }
+  template <typename T>
+  void item(const T &value) {
+    writer.number(static_cast<double>(value));
+  }
+
+  template <typename T>
+  int tag() {
+    if constexpr (std::is_same_v<T, bool>) return 0;
+    if constexpr (std::is_same_v<T, std::string>) return 2;
+    return 1;
+  }
+
+  template <typename T>
+  void operator()(const std::optional<std::vector<T>> *attribute) {
+    writer.number(3 + tag<T>()).number(static_cast<double>(attribute->value().size()));
+    for (const T &value : attribute->value()) item(value);
+  }
+
+  template <typename T>
+  void operator()(const std::optional<std::map<std::string, T>> *attribute) {
+    writer.number(6).number(static_cast<double>(attribute->value().size()));
+    for (const auto &[key, value] : attribute->value()) {
+      writer.string(key);
+      item(value);
+    }
+  }
+
+  template <typename T>
+  void operator()(const std::optional<T> *attribute) {
+    writer.number(tag<T>());
+    item(attribute->value());
+  }
+};
+
+class StatsObserver : public webrtc::RTCStatsCollectorCallback {
+ public:
+  explicit StatsObserver(uint32_t request) : request_(request) {}
+
+  void OnStatsDelivered(const webrtc::scoped_refptr<const webrtc::RTCStatsReport> &report) override {
+    Writer writer;
+    writer.number(kResult).number(request_).flag(true).number(static_cast<double>(report->size()));
+    for (const webrtc::RTCStats &stats : *report) {
+      std::vector<webrtc::Attribute> attributes = stats.Attributes();
+      writer.string(stats.type()).string(stats.id()).number(stats.timestamp().us() / 1000.0);
+      writer.number(static_cast<double>(std::count_if(attributes.begin(), attributes.end(),
+                                                      [](const webrtc::Attribute &attribute) { return attribute.has_value(); })));
+      for (const webrtc::Attribute &attribute : attributes) {
+        if (!attribute.has_value()) continue;
+        writer.string(attribute.name());
+        std::visit(WriteValue{writer}, attribute.as_variant());
+      }
+    }
+    queue().push(writer);
+  }
+
+ private:
+  uint32_t request_;
+};
+
+double getStats(Peer &peer, Reader &reader) {
+  uint32_t request = static_cast<uint32_t>(reader.number());
+  int selector = reader.integer();
+  std::shared_ptr<Transceiver> entry = selector == 0 ? nullptr : findTransceiver(peer, static_cast<uint32_t>(reader.number()));
+  auto observer = webrtc::make_ref_counted<StatsObserver>(request);
+  if (entry == nullptr)
+    peer.pc->GetStats(observer.get());
+  else if (selector == 1)
+    peer.pc->GetStats(entry->transceiver->sender(), observer);
+  else
+    peer.pc->GetStats(entry->transceiver->receiver(), observer);
+  return 1;
+}
+
 void completeSet(uint32_t request, const std::weak_ptr<Peer> &weak, const webrtc::RTCError &error) {
   Writer writer;
   writer.number(kResult).number(request).flag(error.ok());
@@ -1106,6 +1190,7 @@ size_t fail(Writer &writer, const webrtc::RTCError &error, void *out, size_t siz
 
 double createPeer(Reader &reader, void *out, size_t size) {
   webrtc::PeerConnectionInterface::RTCConfiguration config;
+  config.set_stats_timestamp_with_environment_clock(false);
   readConfiguration(reader, config);
   auto peer = std::make_shared<Peer>();
   peer->id = nextHandle++;
@@ -1273,6 +1358,7 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     case kCreateChannel: return createChannel(*peer, reader, out, size);
     case kSetConfiguration: return setConfiguration(*peer, reader, out, size);
     case kRestartIce: peer->pc->RestartIce(); return 1;
+    case kGetStats: return getStats(*peer, reader);
     case kAddTrack: return addTrack(*peer, reader, out, size);
     case kAddTransceiver: return addTransceiver(*peer, reader, out, size);
     case kRemoveTrack:

@@ -503,3 +503,111 @@ export async function stopCanvas(): Promise<void> {
   for (const sender of pc.getSenders()) sender.track?.stop();
   pc.close();
 }
+
+export async function stats(): Promise<unknown> {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  const channel = a.createDataChannel("probe", { protocol: "p" });
+  const transceiver = a.addTransceiver("audio");
+  const opened = new Promise<void>((resolve) => {
+    channel.onopen = () => resolve();
+  });
+  const received = new Promise<void>((resolve) => {
+    b.ondatachannel = (event) => {
+      event.channel.onmessage = () => resolve();
+    };
+  });
+  const errors: Array<string> = [];
+  const failure = async (run: () => Promise<unknown>): Promise<void> => {
+    try {
+      await run();
+      errors.push("resolved");
+    } catch (error) {
+      const found = error as Error;
+      errors.push(`${found.name}: ${found.message}`);
+    }
+  };
+  const fresh = await a.getStats();
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription as RTCSessionDescriptionInit);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription as RTCSessionDescriptionInit);
+  await opened;
+  channel.send("hello");
+  await received;
+  const report = await a.getStats();
+  const shapes: Record<string, Array<string>> = {};
+  let isKeyed = true;
+  let isRecent = true;
+  report.forEach((value: Record<string, unknown>, key: string) => {
+    const type = String(value.type);
+    shapes[type] = [
+      ...new Set([...(shapes[type] ?? []), ...Object.keys(value)]),
+    ].sort();
+    if (value.id !== key) isKeyed = false;
+    if (Math.abs(Number(value.timestamp) - Date.now()) > 10_000)
+      isRecent = false;
+  });
+  let data: Record<string, unknown> | undefined;
+  for (const value of report.values() as Iterable<Record<string, unknown>>)
+    if (value.type === "data-channel") data = value;
+  const track = transceiver.receiver.track;
+  const byTrack = await a.getStats(track);
+  const bySender = await transceiver.sender.getStats();
+  const byReceiver = await transceiver.receiver.getStats();
+  const types = (found: RTCStatsReport): Array<string> =>
+    [
+      ...new Set(
+        Array.from(
+          found.values() as Iterable<Record<string, unknown>>,
+          (value) => String(value.type),
+        ),
+      ),
+    ].sort();
+  const other = b.getReceivers()[0]?.track;
+  await failure(async () => a.getStats(other));
+  await failure(async () => a.getStats(42 as unknown as MediaStreamTrack));
+  await failure(async () => a.getStats(null));
+  const proto = Object.getPrototypeOf(report) as object;
+  const result = {
+    fresh: types(fresh),
+    types: Object.keys(shapes).sort(),
+    shapes: Object.fromEntries(
+      ["data-channel", "peer-connection", "transport", "candidate-pair"].map(
+        (type) => [type, shapes[type]],
+      ),
+    ),
+    data: [
+      data?.label,
+      data?.protocol,
+      data?.state,
+      data?.messagesSent,
+      data?.bytesSent,
+      data?.dataChannelIdentifier,
+    ],
+    isKeyed,
+    isRecent,
+    byTrack: types(byTrack),
+    bySender: types(bySender),
+    byReceiver: types(byReceiver),
+    errors,
+    api: [
+      Object.prototype.toString.call(report),
+      typeof RTCStatsReport,
+      report instanceof RTCStatsReport,
+      Object.getOwnPropertyNames(proto).sort().join(","),
+      typeof report.size,
+      report.has(String(data?.id)),
+    ],
+  };
+  a.close();
+  b.close();
+  await failure(async () => a.getStats());
+  return result;
+}
