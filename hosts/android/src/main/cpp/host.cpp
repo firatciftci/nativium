@@ -1038,6 +1038,7 @@ struct Host {
   jmethodID prerender;
   jmethodID cancelPrerender;
   jmethodID cookie;
+  jmethodID cookieList;
   jmethodID setCookie;
   jmethodID openURL;
   jmethodID wantImages;
@@ -2281,6 +2282,16 @@ struct Host {
       e->DeleteLocalRef(text);
       return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
     }));
+    bridge.setProperty(rt, "cookieList", hostFunction("cookieList", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      JNIEnv* e = env();
+      jstring target = javaString(e, args[0].asString(rt).utf16(rt));
+      auto text = static_cast<jstring>(e->CallObjectMethod(owner, cookieList, target));
+      e->DeleteLocalRef(target);
+      check(rt, e);
+      std::u16string out = nativeString(e, text);
+      e->DeleteLocalRef(text);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "setCookie", hostFunction("setCookie", 2, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2875,6 +2886,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->prerender = env->GetMethodID(type, "prerender", "(Ljava/lang/String;)V");
   host->cancelPrerender = env->GetMethodID(type, "cancelPrerender", "(Ljava/lang/String;)V");
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
+  host->cookieList = env->GetMethodID(type, "cookieList", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");

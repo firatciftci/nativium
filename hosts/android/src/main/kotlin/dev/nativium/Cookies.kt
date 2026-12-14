@@ -7,7 +7,10 @@ import androidx.webkit.WebViewFeature
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 
 internal class Cookies(context: Context) : CookieJar {
   private val known = context.getSharedPreferences("nativium-cookies", Context.MODE_PRIVATE)
@@ -30,11 +33,46 @@ internal class Cookies(context: Context) : CookieJar {
   }
 
   fun set(url: String, line: String) {
-    val cookie = url.toHttpUrlOrNull()?.let { Cookie.parse(it, line) } ?: return
-    if (cookie.httpOnly || hidden(url)(cookie.name)) return
-    manager.setCookie(url, cookie.toString())
+    val parts = line.split(';')
+    if (parts.drop(1).any { it.trim().equals("HttpOnly", ignoreCase = true) }) return
+    if (hidden(url)(parts.first().substringBefore('=', "").trim())) return
+    manager.setCookie(url, line)
     manager.flush()
   }
+
+  fun list(url: String): String {
+    val items = JSONArray()
+    if (!WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) {
+      val isHidden = hidden(url)
+      for (pair in pairs(url)) {
+        if (isHidden(pair.substringBefore('='))) continue
+        items.put(item(pair).put("path", "/").put("secure", false).put("domain", JSONObject.NULL).put("expires", JSONObject.NULL))
+      }
+      return items.toString()
+    }
+    for (info in CookieManagerCompat.getCookieInfo(manager, url)) {
+      val parts = info.split(';').map { it.trim() }
+      val attributes = parts.drop(1).associate { it.substringBefore('=').lowercase() to it.substringAfter('=', "") }
+      if ("httponly" in attributes) continue
+      val entry =
+        item(parts.first())
+          .put("path", attributes["path"] ?: "/")
+          .put("secure", "secure" in attributes)
+          .put("domain", attributes["domain"]?.removePrefix(".") ?: JSONObject.NULL)
+          .put("expires", attributes["expires"]?.let(::expiry) ?: JSONObject.NULL)
+      attributes["samesite"]?.lowercase()?.takeIf { it in SAME_SITE }?.let { entry.put("sameSite", it) }
+      items.put(entry)
+    }
+    return items.toString()
+  }
+
+  private fun item(pair: String): JSONObject =
+    if ('=' in pair) JSONObject().put("name", pair.substringBefore('=')).put("value", pair.substringAfter('='))
+    else JSONObject().put("name", "").put("value", pair)
+
+  private fun expiry(value: String): Any =
+    runCatching { ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() }
+      .getOrNull() ?: JSONObject.NULL
 
   private fun pairs(url: String): List<String> =
     manager.getCookie(url)?.split(';')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList()
@@ -59,5 +97,6 @@ internal class Cookies(context: Context) : CookieJar {
 
   private companion object {
     const val HTTP_ONLY = "httpOnly"
+    val SAME_SITE = setOf("strict", "lax", "none")
   }
 }

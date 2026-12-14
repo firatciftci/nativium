@@ -62,6 +62,7 @@ export type Host = Backend & {
   intlData?: (kind: string, locale: string, request: string) => string;
   intl?: boolean;
   cookie?: (url: string) => string;
+  cookieList?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
   wordBreaks?: (text: string) => Array<number>;

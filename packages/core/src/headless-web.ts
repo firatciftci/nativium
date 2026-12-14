@@ -106,6 +106,25 @@ export async function transfer(
   }
 }
 
+export function cookieList(jar: CookieJar, url: string): string {
+  return JSON.stringify(
+    jar.getCookiesSync(url, { http: false }).map((cookie) => {
+      const expires = cookie.expiryTime(cookie.creation ?? undefined);
+      return {
+        domain: cookie.hostOnly === true ? null : cookie.domain,
+        expires: expires != null && Number.isFinite(expires) ? expires : null,
+        name: cookie.key,
+        path: cookie.path,
+        sameSite: ["strict", "lax", "none"].includes(cookie.sameSite ?? "")
+          ? cookie.sameSite
+          : undefined,
+        secure: cookie.secure,
+        value: cookie.value,
+      };
+    }),
+  );
+}
+
 export class HeadlessWeb {
   private host: Host | null = null;
   private emitter: Emit | null = null;

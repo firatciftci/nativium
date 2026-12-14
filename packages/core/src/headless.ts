@@ -59,7 +59,12 @@ import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { headlessTracks } from "./headless-tracks.ts";
 import { headlessWasm } from "./headless-wasm.ts";
-import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
+import {
+  cookieList,
+  HeadlessWeb,
+  nodeFetch,
+  transfer,
+} from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
 import { imageSize } from "./image-size.ts";
@@ -557,6 +562,7 @@ class Headless {
         ).finally(() => this.requests.delete(id));
       },
       cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      cookieList: (url) => cookieList(web.cookies, url),
       setCookie: (url, line) => {
         web.cookies.setCookieSync(line, url, {
           http: false,

@@ -971,6 +971,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
   });
+  method(host, "cookieList", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineCookieList:string(rt, args[0])]));
+  });
   method(host, "setCookie", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineSetCookie:string(rt, args[1]) url:string(rt, args[0])];
     return jsi::Value::undefined();

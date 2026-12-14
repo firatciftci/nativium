@@ -6,6 +6,7 @@ import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
 import type { ResourceRecord } from "./performance.ts";
 import { resolveBlobURL } from "./blob-url.ts";
+import { cookiesChanged } from "./cookie-store.ts";
 import {
   isAllowedURL,
   isConnectExempt,
@@ -1655,6 +1656,8 @@ export function createFetch(
     const entry = pending.get(id);
     if (entry == null) return;
     respondResource(entry.resource, status, url, headers);
+    if (headers.some(([name]) => name.toLowerCase() === "set-cookie"))
+      cookiesChanged();
     const body = NULL_BODY_STATUS.has(status)
       ? null
       : new (part("streams").ReadableStream)<Uint8Array>({

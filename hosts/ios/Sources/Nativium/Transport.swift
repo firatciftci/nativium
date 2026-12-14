@@ -123,6 +123,21 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return cookies.filter { !$0.isHTTPOnly }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
   }
 
+  static func cookieList(for url: String) -> String {
+    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return "[]" }
+    let items: Array<Dictionary<String, Any>> = cookies.filter { !$0.isHTTPOnly }.map { cookie in
+      var item: Dictionary<String, Any> = [
+        "name": cookie.name, "value": cookie.value, "path": cookie.path, "secure": cookie.isSecure,
+        "domain": cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : NSNull(),
+        "expires": cookie.expiresDate.map { $0.timeIntervalSince1970 * 1000 } ?? NSNull(),
+      ]
+      if let policy = cookie.properties?[.sameSitePolicy] as? String { item["sameSite"] = policy.lowercased() }
+      return item
+    }
+    let data = try? JSONSerialization.data(withJSONObject: items)
+    return data.flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+  }
+
   static func setCookie(_ line: String, for url: String) {
     guard let target = URL(string: url),
       let cookie = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": line], for: target).first,

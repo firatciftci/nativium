@@ -17,7 +17,7 @@ import { HeadlessPermissions } from "#headless-permissions";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { headlessTracks } from "#headless-tracks";
-import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
+import { cookieList, HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
 import { workerRuntime } from "#script-build";
@@ -385,6 +385,7 @@ export class HeadlessHost {
         ).finally(() => requests.delete(id));
       },
       cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      cookieList: (url) => cookieList(web.cookies, url),
       setCookie: (url, line) => {
         web.cookies.setCookieSync(line, url, {
           http: false,

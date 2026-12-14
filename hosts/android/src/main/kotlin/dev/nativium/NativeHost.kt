@@ -370,6 +370,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun cookie(url: String): String = cookies.header(url)
 
+  fun cookieList(url: String): String = cookies.list(url)
+
   fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
 
   fun wantImages(urls: String) {

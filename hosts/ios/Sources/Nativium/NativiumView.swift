@@ -1319,6 +1319,10 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     Transport.cookie(for: url)
   }
 
+  public func engineCookieList(_ url: String) -> String {
+    Transport.cookieList(for: url)
+  }
+
   public func engineSetCookie(_ cookie: String, url: String) {
     Transport.setCookie(cookie, for: url)
   }
