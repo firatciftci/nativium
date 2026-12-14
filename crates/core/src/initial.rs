@@ -97,7 +97,6 @@ const INITIAL: &[(&str, &str)] = &[
     ("dominant-baseline", "auto"),
     ("dynamic-range-limit", "no-limit"),
     ("empty-cells", "show"),
-    ("field-sizing", "fixed"),
     ("flex-line-count", "1"),
     ("float", "none"),
     ("flood-color", "rgb(0, 0, 0)"),

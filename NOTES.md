@@ -113,6 +113,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: field-sizing
+
+- Nativium sizes a text input or textarea to its text when `field-sizing: content` is set, instead of `size`, `cols`, and `rows`. The text is the live value, which the DOM already mirrors into the core as the `value` attribute (a textarea without one falls back to its child text), or the placeholder when the value is empty. The width is the widest line, rounded up to a layout unit, and never less than 1px, as Chromium measures it. A textarea gets one row per line. When the core knows the width, it wraps the text greedily at spaces and breaks a word that doesn't fit onto a line of its own. `pre-wrap` with `overflow-wrap: break-word` does the same for simple text.
+- A menu-list `<select>` sizes to the selected option, not the widest one.
+- The hosts need no change, because typing updates the value attribute in the same event. The native field takes its frame from the core. `scripts/device-paint.ts` types into an empty field and checks that it grows by the width of the typed text.
+
 ### 2026-12-14: directional touch-action
 
 - The core parses `pan-left`, `pan-right`, `pan-up`, and `pan-down` with the grammar Chromium uses: one value from each of the x and y groups, plus `pinch-zoom`. It computes them as one bit per direction, so `pan-x` is the left and right bits together. The computed value names `pan-x` or `pan-y` when both bits of a group are set, the way Chromium does.

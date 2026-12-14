@@ -747,6 +747,7 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: u8,
     pub touch_action: u8,
+    pub field_sizing_content: bool,
     pub user_select: u8,
     pub user_modify: u8,
     pub snap: Rc<Snap>,
@@ -1241,6 +1242,7 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: 0,
             touch_action: TOUCH_AUTO,
+            field_sizing_content: false,
             user_select: 0,
             user_modify: 0,
             snap: Rc::new(Snap::default()),
@@ -3114,6 +3116,7 @@ impl ComputedStyle {
             }
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
+            "field-sizing" => self.field_sizing_content = from.field_sizing_content,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
             "-webkit-line-break" => self.line_break = from.line_break,
@@ -3927,6 +3930,14 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
+            "field-sizing" => {
+                self.field_sizing_content = match value {
+                    "content" => true,
+                    "fixed" => false,
+                    _ => return false,
+                };
+                true
+            }
             "white-space-collapse" => {
                 let Some(collapse) = Collapse::parse(value) else {
                     return false;
@@ -4528,6 +4539,12 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "field-sizing" => if self.field_sizing_content {
+                "content"
+            } else {
+                "fixed"
+            }
+            .to_owned(),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "-webkit-user-modify" => USER_MODIFY[usize::from(self.user_modify)].to_owned(),
             "-webkit-line-break" => self.line_break.name().to_owned(),

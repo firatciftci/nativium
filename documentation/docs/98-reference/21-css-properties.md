@@ -109,6 +109,7 @@ These properties are not supported:
 | `appearance`     | `auto`, `button`, `checkbox`, `menulist`, `menulist-button`, `none`, `radio`, `searchfield`, `textarea`, `textfield`            | `base-select`, `listbox`, `meter`, `progress-bar` |
 | `caret-color`    | `<color>`, `auto`                                                                                                               |                                                   |
 | `cursor`         | Accepted, with no effect                                                                                                        |                                                   |
+| `field-sizing`   | `content`, `fixed`                                                                                                              |                                                   |
 | `outline`        | Shorthand for `outline-width`, `outline-style`, `outline-color`                                                                 |                                                   |
 | `outline-color`  | `<'border-top-color'>`                                                                                                          |                                                   |
 | `outline-offset` | `<length>`                                                                                                                      |                                                   |
@@ -120,7 +121,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`caret-animation`, `caret-shape`, `field-sizing`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`
+`caret-animation`, `caret-shape`, `interactivity`, `interest-delay`, `interest-delay-end`, `interest-delay-start`
 
 ## CSS Box Alignment
 

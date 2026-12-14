@@ -22,6 +22,7 @@ type Shot = {
   tolerated: Array<Rect>;
   hit?: string;
   panned?: [number, number];
+  typed?: [number, number, number];
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -191,7 +192,9 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
 <div class="probe imaged"><i></i><u></u><s></s></div>
 </div>
-<div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>`;
+<div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
+<input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
+<span id="sn-field-text" style="position: fixed; left: 0; top: 0; opacity: 0; font: 16px sans-serif">hello</span>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
@@ -671,15 +674,33 @@ async function native(): Promise<Shot> {
         ),
       );
     const panned: [number, number] = [0, 0];
-    for (const [index, [from, to]] of [
+    const drags: Array<[number, number]> = [
       [100, 20],
       [20, 100],
-    ].entries()) {
+    ];
+    for (const [index, [from, to]] of drags.entries()) {
       drive(devPort, [x, y + from, x, y + to, 300].map(String), "drag");
       await delay(1500);
       panned[index] = scrolled();
     }
-    return { ...measured, png, hit, panned };
+    const width = (id: string): number =>
+      Number(
+        JSON.parse(
+          drive(
+            devPort,
+            `String(document.getElementById("${id}").getBoundingClientRect().width)`,
+          ),
+        ),
+      );
+    const empty = width("sn-field");
+    drive(devPort, ["#sn-field", "hello"], "type");
+    await delay(500);
+    const typed: [number, number, number] = [
+      empty,
+      width("sn-field"),
+      width("sn-field-text"),
+    ];
+    return { ...measured, png, hit, panned, typed };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -783,8 +804,14 @@ try {
     `touch-action: pan-down scrolled to ${up} on an upward drag and to ${down} on the downward drag after it\n`,
   );
   const isGated = up > 0 && down === up;
+  const [empty, grown, text] = actual.typed ?? [0, 0, 0];
+  process.stdout.write(
+    `field-sizing: content grew from ${empty} to ${grown} for typed text ${text} wide\n`,
+  );
+  const isSized = Math.abs(grown - (empty - 1 + text)) <= 1;
   if (
     !isGated ||
+    !isSized ||
     actual.hit !== "the second child" ||
     lines.some((line) => !line.includes(": 0 wrong"))
   )
