@@ -467,7 +467,7 @@ async function chrome(): Promise<Shot> {
           const tab = browser
             .contexts()
             .flatMap((context) => context.pages())
-            .find((each) => each.url() === url);
+            .find((each) => each.url().split("#", 1)[0] === url);
           if (tab != null) {
             await tab.waitForLoadState("load");
             await delay(2000);
