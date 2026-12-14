@@ -60,7 +60,6 @@
     "@types/sortablejs": "1.15.9",
     "@types/three": "0.187.0",
     "nativium": "workspace:*",
-    "playwright-core": "^1.65.2",
     "socket.io": "4.8.4"
   }
 }

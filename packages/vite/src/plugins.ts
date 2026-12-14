@@ -48,6 +48,7 @@ import {
 import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
+import { pinnedPackages } from "./pinned.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -933,6 +934,7 @@ export async function nativium({
     serve: (file) => file,
   };
   return own([
+    pinnedPackages(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
