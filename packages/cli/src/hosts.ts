@@ -12,7 +12,13 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 
-export const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
+const SKIPPED = /^(?:main|intl)\.js$|\.map$|^\.vite(?:\/|$)/;
+
+export function isShipped(bundle: string, relative: string): boolean {
+  if (SKIPPED.test(relative)) return false;
+  const compiled = relative.replace(/\.m?js$/, ".hbc");
+  return compiled === relative || !existsSync(path.join(bundle, compiled));
+}
 
 export const DEV_APP = "dev.nativium.devapp";
 
@@ -122,7 +128,7 @@ export function stage(
     recursive: true,
     filter: (file) => {
       const relative = path.relative(bundle, file).replaceAll("\\", "/");
-      return !SKIPPED.test(relative) && relative !== other;
+      return isShipped(bundle, relative) && relative !== other;
     },
   });
 }

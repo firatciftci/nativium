@@ -19,7 +19,7 @@ import {
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { Linked } from "./link.ts";
-import { SKIPPED } from "./hosts.ts";
+import { isShipped } from "./hosts.ts";
 
 export type BundleManifest = {
   id: string;
@@ -71,16 +71,15 @@ export function runtimeVersion(linked: Linked): string {
   return sha256([version, ...set].join("\n"));
 }
 
-function filesOf(directory: string, prefix = ""): Array<string> {
+function filesOf(bundle: string, prefix = ""): Array<string> {
   const found: Array<string> = [];
-  const entries = readdirSync(directory, { withFileTypes: true }).toSorted(
-    (a, b) => a.name.localeCompare(b.name),
-  );
+  const entries = readdirSync(path.join(bundle, prefix), {
+    withFileTypes: true,
+  }).toSorted((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     const relative = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-    if (entry.isDirectory())
-      found.push(...filesOf(path.join(directory, entry.name), relative));
-    else if (relative !== BUNDLE_MANIFEST && !SKIPPED.test(relative))
+    if (entry.isDirectory()) found.push(...filesOf(bundle, relative));
+    else if (relative !== BUNDLE_MANIFEST && isShipped(bundle, relative))
       found.push(relative);
   }
   return found;
