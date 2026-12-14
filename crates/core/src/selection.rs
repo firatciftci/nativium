@@ -73,7 +73,12 @@ impl Core {
             .filter(|ch| matches!(ch, ' ' | '\u{a0}'))
             .count();
         let graphemes = unicode_segmentation::UnicodeSegmentation::graphemes(prefix, true).count();
-        self.measurer.measure(prefix, style).width
+        let width = self
+            .measurer
+            .carets(run.text, style, run.rtl)
+            .and_then(|carets| carets.get(prefix.encode_utf16().count()).copied())
+            .unwrap_or_else(|| self.measurer.measure(prefix, style).width);
+        width
             + run.word_spacing * spaces as f32
             + run.letter_spacing * graphemes as f32
             + run

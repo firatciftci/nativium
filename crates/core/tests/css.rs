@@ -227,7 +227,7 @@ fn font_faces_reach_the_host() {
     let strings = [str_of(css)];
     let words = [op::ADD_SHEET, 1, 0];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -356,7 +356,7 @@ fn paint_reaches_the_host() {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -495,7 +495,7 @@ fn every_size_dependent_paint_follows_a_resize() {
         ];
         let resize = [op::SET_ATTR, 2, 2, 4];
         unsafe {
-            let core = sn_core_new(std::ptr::null_mut(), measure);
+            let core = sn_core_new(std::ptr::null_mut(), measure, None);
             let sent = |words: &[u32]| {
                 assert!(sn_core_apply(
                     core,
@@ -546,7 +546,7 @@ fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -682,7 +682,7 @@ fn loaded_fonts_relayout_text() {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), generational);
+        let core = sn_core_new(std::ptr::null_mut(), generational, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -770,7 +770,7 @@ fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
         words.extend([op::INSERT, id, id + 1, op::NONE]);
     }
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), reporting);
+        let core = sn_core_new(std::ptr::null_mut(), reporting, None);
         REPORTING.store(core, std::sync::atomic::Ordering::Relaxed);
         assert!(sn_core_apply(
             core,
@@ -1620,7 +1620,7 @@ fn with_card(
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -1859,7 +1859,7 @@ fn pressed_controls_reach_the_host() {
             .map(|node| node.pressed)
     };
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -2455,7 +2455,7 @@ fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
