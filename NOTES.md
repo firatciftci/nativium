@@ -1477,6 +1477,13 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 - On sn-intl, the same load now transforms 2,387 modules. The load went from 7.4 s to 3.5 s with a warm server, and from 22 s to 14 s right after the server starts. In the old warm load, the device spent about 3 s compiling module sources in Hermes.
 - Prior art checked: vite-plugin-svelte's `prebundleSvelteLibraries` and its optimizer plugins.
 
+### 2026-12-13: iOS draws wide shadow blurs at a coarse scale, as Skia does
+
+- iOS drew each outer box shadow with a Core Graphics blur at the full device scale, and the blur ran on the main thread when a view first showed. On the proof app's first screen, its 10-layer shadows took about 70% of the 81 ms that the first render spent applying changes.
+- A shadow now draws at a scale of min(device scale, 8 / blur), where blur is the CSS blur radius in points. At that scale, the blur's sigma is 4 device pixels or less, which is the limit Skia uses before it downsamples. Core Animation scales the coarse image back up on the GPU. Shadows that share a scale share one layer, drawn in paint order. A rasterized even-odd mask cuts out the box, so that the edge under the box stays sharp. When every shadow needs the full scale, the layer draws one clipped patch as before.
+- The first render's apply went from 81 ms to 40 ms, and the render after start from 40 ms to 17 ms. The median first frame over 9 launches on sn-shared went from 661 ms to 637 ms. device-paint has a small-blur and a large-blur shadow probe, and both are at 0 wrong on sn-shared and sn-android, along with the other probes.
+- Prior art checked: Skia's Ganesh `GaussianBlur` in `GrBlurUtils.cpp` downsamples any sigma above `kMaxLinearBlurSigma` (4, from `SkBlurEngine.h`), while its raster engines allow sigmas up to 135 before they downsample. It scales by 4 / sigma, floors the size, recomputes the scale from the whole-pixel size, blurs, and re-expands with linear filtering, which is what `FilterResult::Builder::blur()` does with the engine's `maxSigma()`.
+
 ### 2026-12-10: contenteditable with the platform keyboard
 
 - When an editing host gets focus, the renderer opens an editor session with the host (`editor.focus`, then `editor.state` after each change and `editor.blur`). The host's invisible `ContentEditor` takes the keyboard: a `UITextInput` view on iOS, and on Android a view whose `InputConnection` works on a plain-text mirror of the host. The state is the host's text as the keyboard sees it (blocks and `<br>` become newlines), the selection, and the marked range, all in UTF-16 offsets. `dom/editor.ts` builds that text and maps offsets back to DOM points.
