@@ -1,0 +1,13 @@
+{
+  "name": "@nativium/push-check",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@nativium/core": "workspace:*",
+    "@nativium/push": "workspace:*"
+  },
+  "devDependencies": {
+    "@nativium/vite": "workspace:*",
+    "nativium": "workspace:*"
+  }
+}

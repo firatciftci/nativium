@@ -284,6 +284,7 @@ export type AppConfig = {
       proguard?: Array<string>;
       resources?: Array<string>;
       blockedPermissions?: Array<string>;
+      googleServices?: string;
     };
   };
   permissions?: Record<string, string | Record<string, string>>;

@@ -9,6 +9,7 @@ private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 private let pushKey = "nativium:push"
 private let workersKey = "nativium:service-workers"
+private let footprintKey = "nativium:extension-peak-footprint"
 private let runtimePath = "/__nativium/worker-runtime.js"
 
 struct SharedCache {
@@ -224,7 +225,9 @@ open class NativiumNotificationService: UNNotificationServiceExtension, @uncheck
     guard let job = PushJob(userInfo) else { return contentHandler(UNNotificationContent()) }
     let bridge = ServiceBridge(cache: job.cache, baseURL: job.baseURL, files: job.files, isPush: true) { [weak self] content in
       DispatchQueue.main.async { self?.stop() }
-      log.notice("push handled, footprint \(SNServiceWorker.footprint() / 1_048_576, privacy: .public) MB")
+      let peak = SNServiceWorker.peakFootprint()
+      log.notice("push handled, footprint \(SNServiceWorker.footprint() / 1_048_576, privacy: .public) MB, peak \(peak / 1_048_576, privacy: .public) MB")
+      job.cache.set(footprintKey, value: String(Int(peak)))
       contentHandler(content ?? UNNotificationContent())
     }
     lock.lock()
