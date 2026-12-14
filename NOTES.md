@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: Background Sync and Periodic Background Sync
+
+- `registration.sync` (`SyncManager`) and `registration.periodicSync` (`PeriodicSyncManager`) work in pages and in service workers, along with `SyncEvent` and `PeriodicSyncEvent`. Because the page keeps the registrations in the host cache under `nativium:sync` (`web/sync.ts`), they survive a restart.
+- A one-shot sync fires as soon as the app is online. If it is offline, the sync fires when the `online` event comes. When the event's promises reject or the event runs over 3 minutes, the sync tries again after 5 minutes and then after 15 more. After the third attempt, which has `lastChance` set, the registration is dropped. These are Chromium's `BackgroundSyncParameters`. Registering a tag again while its event runs fires it once more afterward.
+- Chromium only grants `periodic-background-sync` to an installed app. A native app is installed, so `periodicSync.register()` succeeds where the Chromium in the tests answers "Permission denied.". A periodic sync fires no more often than every `max(minInterval, 12 hours)`, which is Chromium's minimum interval, and only while the app is online.
+- Not done yet: the events fire only while the app's process runs, in the front or in the background. On Android, waking a stopped app for them needs a service worker runtime without a page. On iOS it needs `BGTaskScheduler`. Android also needs that runtime to run the worker for a push that reaches a stopped app, which today waits until the app opens. In the iOS notification service extension, `sync.register()` resolves and keeps nothing, and Background Fetch isn't started yet.
+- Proof: a differential test compares the interfaces, the event constructors, every argument and state error, the `sync` events with their tags, and the tags of a failing sync, against Chromium's. Headless tests take the app offline and back online, and check the retry delays, the 3-minute event limit, `lastChance` with fake timers, and the 12-hour periodic floor. On sn-shared and sn-android, a sync registered in the app fires its `sync` event at once, with `lastChance` false and no tags left behind.
+
 ### 2026-12-13: notification icon, image, badge, and vibrate
 
 - `showNotification()` now takes `image`, and `Notification`, which has the `image` attribute. Because Chrome ships `image` everywhere except macOS (`NotificationContentImage` is stable by default and `test` on Mac), the differential runs Chromium with `--enable-blink-features=NotificationContentImage`. As in Blink, an empty `icon`, `image`, `badge`, or action `icon` stays empty instead of resolving to the page URL. `vibrate` goes through the same sanitizing as `navigator.vibrate()` (at most 99 entries, each at most 10000 ms, and a trailing pause dropped). Both APIs share that sanitizing, which now lives in `web/vibration.ts`.
