@@ -840,6 +840,13 @@ bool sn_canvas_capture_push(uint32_t source, uint32_t canvas, int64_t timestamp_
 
 const SnMediaTracks *sn_media_tracks(void);
 
+uint32_t sn_fake_capture(uint32_t kind,
+                         uint32_t width,
+                         uint32_t height,
+                         double frame_rate,
+                         uint32_t sample_rate,
+                         uint32_t channels);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

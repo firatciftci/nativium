@@ -260,3 +260,108 @@ export async function capture(): Promise<unknown> {
   track.stop();
   return { first, facts, events, resized, cloned, error, unlimited };
 }
+
+export async function devices(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const id = (value: unknown): unknown =>
+    typeof value === "string" && value.length === 64 ? "hashed" : value;
+  const plain = (value: unknown): unknown =>
+    JSON.parse(JSON.stringify(value), (key, item: unknown) =>
+      key === "deviceId" || key === "groupId" ? id(item) : item,
+    );
+  const media = navigator.mediaDevices;
+  const failure = (error: unknown): unknown => {
+    const { name, message } = error as Error;
+    return [name, message, Reflect.get(error as object, "constraint") ?? null];
+  };
+  const tag = (value: unknown): string => Object.prototype.toString.call(value);
+  log.push(tag(media), Object.keys(media.getSupportedConstraints()).length);
+  const list = await media.enumerateDevices();
+  log.push(list.map((device) => [tag(device), plain(device)]));
+  log.push(
+    list.map((device) =>
+      "getCapabilities" in device
+        ? plain((device as InputDeviceInfo).getCapabilities())
+        : null,
+    ),
+  );
+  const call = async (constraints?: MediaStreamConstraints): Promise<void> => {
+    try {
+      const stream = await media.getUserMedia(constraints);
+      const tracks = stream.getTracks();
+      log.push(
+        tracks.map((track) => [
+          track.kind,
+          track.label,
+          plain(track.getSettings()),
+          plain(track.getConstraints()),
+        ]),
+      );
+      for (const track of tracks) track.stop();
+    } catch (error) {
+      log.push(failure(error));
+    }
+  };
+  await call();
+  await call({});
+  await call({ audio: false, video: false });
+  await call({ audio: true, video: true });
+  for (const video of [
+    { width: 320, height: 240 },
+    { width: 1280 },
+    { width: { exact: 1280 }, height: { exact: 720 } },
+    { frameRate: 10 },
+    { frameRate: { exact: 30 } },
+    { frameRate: { max: 10 } },
+    { aspectRatio: 1 },
+    { aspectRatio: { exact: 1.5 } },
+    { width: { max: 100 } },
+    { resizeMode: "none", width: 320 },
+    { facingMode: "user" },
+    { facingMode: { exact: "environment" } },
+    { width: { min: 4000 } },
+    { height: { ideal: 3000 } },
+    { advanced: [{ width: 800 }] },
+    { width: { min: 641 } },
+    { width: { min: 10, max: 5 } },
+    { deviceId: { exact: "nope" } },
+  ])
+    await call({ video });
+  for (const audio of [
+    { sampleRate: 44_100 },
+    { channelCount: 2 },
+    { echoCancellation: false },
+    { autoGainControl: false, noiseSuppression: false },
+    { sampleRate: { exact: 8000 } },
+    { deviceId: "default" },
+    { latency: 0.5 },
+  ])
+    await call({ audio });
+  const stream = await media.getUserMedia({ audio: true, video: true });
+  const [audio, video] = stream.getTracks();
+  if (audio == null || video == null) return log;
+  log.push(plain(audio.getCapabilities()), plain(video.getCapabilities()));
+  for (const constraints of [
+    { width: 320, height: 240 },
+    { frameRate: 5 },
+    { width: { exact: 5000 } },
+    {},
+  ])
+    try {
+      await video.applyConstraints(constraints);
+      log.push([plain(video.getSettings()), plain(video.getConstraints())]);
+    } catch (error) {
+      log.push(failure(error));
+    }
+  const clone = video.clone();
+  log.push([clone.label, plain(clone.getSettings())]);
+  for (const track of [audio, video, clone]) track.stop();
+  const made = new OverconstrainedError("width", "why");
+  log.push([
+    made.name,
+    made.message,
+    made.constraint,
+    made instanceof DOMException,
+  ]);
+  return log;
+}
