@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Canonical numeric keys on typed arrays
+
+- V8 treats a key of a typed array that is a canonical numeric string but not an array index (`"-0"`, `"1.5"`, `"-1"`, `"Infinity"`, `"NaN"`, or the number `1.5`) as an integer index that is never valid. Reading it gives `undefined` without looking at the prototype, `in` gives `false`, and `delete` gives `true`. A write converts the value and stores nothing, and defining it throws `TypeError: Invalid typed array index`. Hermes stored such keys as ordinary properties (upstream T125334872).
+- Hermes patch `0047` checks the key in the slow paths of property access when the receiver is a typed array. The property cache never finds such a key, because a typed array never gets one as an own property. A test on the key's first character keeps names like `length` fast.
+- 42 test262 tests come off Hermes's skiplist and pass.
+
 ### 2026-12-14: An async function's frame is its body
 
 - Hermes runs an async function as an outer function that hands an inner generator to `spawnAsync`, which resumes it with `Generator.prototype.next`. Its stack traces showed every piece of that: `at Generator.next (<anonymous>)`, `at spawn (<anonymous>)`, the outer function at the function's first line, and the promise job at the bottom. V8 shows only the body.
@@ -2764,6 +2770,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- An object whose prototype is a typed array gets its own property when a canonical numeric key such as `"-1"` is written to it, where V8 stops at the typed array's [[Set]] and stores nothing, because Hermes patch `0047` checks only the receiver. Two test262 tests stay skipped.
+- `Reflect.set` with an out-of-bounds integer key on a typed array and a different receiver doesn't follow the spec's TypedArraySetElement steps in Hermes. Seven test262 tests stay skipped.
 - Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
 - On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
