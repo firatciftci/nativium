@@ -456,6 +456,7 @@ function buildWasm(units: ReadonlyArray<string>): void {
       path.join(root, "target", slice.rust, "release", "libnativium_wasm.a"),
       "-Wl,-dead_strip",
       "-Wl,-exported_symbol,_sn_unit_install",
+      "-Wl,-exported_symbol,_sn_unit_set_cache_directory",
       "-install_name",
       "@rpath/NativiumWasm.framework/NativiumWasm",
       "-o",

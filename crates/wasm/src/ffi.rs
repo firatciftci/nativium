@@ -37,6 +37,18 @@ pub unsafe extern "C" fn sn_wasm_new(
     Box::into_raw(Context::new(callback, user))
 }
 
+/// # Safety
+/// `directory` is a NUL-terminated UTF-8 path.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_set_cache_directory(directory: *const std::ffi::c_char) {
+    if directory.is_null() {
+        return;
+    }
+    if let Ok(path) = unsafe { std::ffi::CStr::from_ptr(directory) }.to_str() {
+        crate::engine::set_cache_directory(path.into());
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn sn_wasm_set_waiters(wait: crate::waiters::Wait, notify: crate::waiters::Notify) {
     crate::waiters::set_waiters(wait, notify);
