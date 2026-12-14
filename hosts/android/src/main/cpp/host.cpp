@@ -973,7 +973,10 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
   platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
-  platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
+    std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
+    return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
+  };
   platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](nativium::LogLevel level, const std::string& message) {
     static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,

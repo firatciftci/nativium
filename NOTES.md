@@ -4,6 +4,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: memory in the notification service extension
+
+- On the owner's iPhone, the notification service extension peaked at 28.8 MB while it handled the push check's image push, above the 24 MB limit iOS sets for these extensions. On sn-shared we measured the same code inside the app (through the driver's `-nativiumServicePush` probe, sampling `phys_footprint` every millisecond): a push without an image added 9.0 MB, and the push with the check's 2400 by 1000 PNG added 19.2 MB. The extra 10 MB came from ImageIO, which decoded the whole picture to scale it down to Blink's 1800 by 900 limit and then encoded the result again as PNG.
+- iOS now attaches a JPEG, PNG, or GIF file as it is, without decoding it, when it has one frame and is at most 10 MB (the attachment limit). The system scales the picture to fit the notification, which makes the result look the same as a scaled copy would. Other formats, such as WebP, and animated images still become a PNG of their first frame, which is also what Chrome on Android shows. Pictures over 1,000,000 pixels are left out of that conversion, as if they had failed to load. The extension now downloads a picture into a file instead of into memory.
+- Workers now map bundled bytecode instead of copying it. The worker platform's `fetch` returns a `jsi::Buffer`, which iOS hands to Hermes as the mapped file. Before, the 845 KB worker runtime was held twice while it loaded.
+- The Hermes runtime of a page-less service worker on iOS (`WorkerPlatform.isMemoryLimited`) starts with a 4 MB heap and allocates in the old generation from the start, which saves about 1 MB.
+- Result on sn-shared: every push now adds 5.7 to 6.5 MB, with or without an image. The image push went from 19.2 MB to 6.0 MB, so on the iPhone we expect about 15.5 MB in place of 28.8 MB. Most of what remains (about 5 MB) is the setup of the worker's global scope; Hermes reports 2.7 to 4.2 MB of JavaScript heap right after the worker runtime loads. `pnpm push:check ios` now fails above 20 MB, with the iPhone number still to be confirmed.
+- Swift's runtime check stopped the app because the driver's in-app probe called its content handler, which was isolated to the main actor, from the worker thread. The handler is now `@Sendable`.
+
 ### 2026-12-14: SharedWorker
 
 - `SharedWorker` runs one worker per script URL and name (`packages/core/src/web/shared-worker.ts`). The first `new SharedWorker()` starts the worker; each later one with the same URL and name connects to it. Each connection gets its own `MessageChannel`. The `SharedWorker` keeps `port1` as its `port`, and the worker gets `port2` in a trusted `connect` event, with `source` set to that port and `data` set to `null`, as in Chromium.

@@ -19,7 +19,7 @@ import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 const HERE = import.meta.dirname;
 const CLI = path.join(HERE, "../../packages/cli/src/cli.ts");
 const GROUP = `group.${ID}`;
-const BUDGET = 24 * 1_048_576;
+const BUDGET = 20 * 1_048_576;
 const SDK =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
 const ADB = path.join(SDK, "platform-tools/adb");
@@ -343,10 +343,10 @@ async function ios(): Promise<void> {
   );
   report(
     "extension peak footprint",
-    peak > 0 && peak < BUDGET,
+    peak > 0 && peak <= BUDGET,
     peak === 0
       ? "the extension recorded nothing"
-      : `${(peak / 1_048_576).toFixed(1)} MB of 24 MB`,
+      : `${(peak / 1_048_576).toFixed(1)} MB, at most 20 MB allowed`,
   );
   await ask(
     "Three notifications should be on the iPhone, the last one with an image. Open Push Check from its icon (leave the notifications there). Press Enter here when it's open.",

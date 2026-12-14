@@ -148,13 +148,18 @@ std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
   return std::vector<uint8_t>(start, start + data.length);
 }
 
-std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+std::shared_ptr<const facebook::jsi::Buffer> bufferOf(NSData *_Nullable data) {
+  return data == nil ? nullptr : std::make_shared<DataBuffer>(data);
+}
+
+std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
   @autoreleasepool {
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
-    if (url == nil) return std::nullopt;
-    if (NSString *file = bundledFile(url, base, files)) return bytesOf([NSData dataWithContentsOfFile:file]);
-    if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
-    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
+    if (url == nil) return nullptr;
+    if (NSString *file = bundledFile(url, base, files))
+      return bufferOf([NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil]);
+    if (url.isFileURL) return bufferOf([NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil]);
+    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return nullptr;
     __block NSData *body = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSURLSessionDataTask *task = [NSURLSession.sharedSession
@@ -166,7 +171,7 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
         }];
     [task resume];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    return bytesOf(body);
+    return bufferOf(body);
   }
 }
 
