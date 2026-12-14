@@ -10,10 +10,6 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
-## CSS
-
-- a box with `clip: rect()` becomes a stacking context, which Chromium doesn't do. The difference shows only when a positioned descendant of the clipped box has a `z-index` meant to place it among the clipped box's siblings (give the clipped box its own `z-index` instead)
-
 ## DOM and web APIs
 
 These are the ones you're most likely to see:
