@@ -401,6 +401,7 @@ These properties are not supported:
 
 | Property         | Values                                                                                                                             | Not supported |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `clip`           | `<length-percentage>`, `auto`, `rect()`                                                                                            |               |
 | `clip-path`      | `<basic-shape>`, `<string>`, `<visual-box>`, `fill-box`, `margin-box`, `none`, `stroke-box`, `url()`, `view-box`                   |               |
 | `clip-rule`      | `evenodd`, `nonzero`                                                                                                               |               |
 | `mask`           | Shorthand for `mask-image`, `mask-position`, `mask-size`, `mask-repeat`, `mask-origin`, `mask-clip`, `mask-composite`, `mask-mode` |               |
@@ -415,7 +416,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`clip`, `mask-type`
+`mask-type`
 
 ## CSS Mobile Text Size Adjustment
 
