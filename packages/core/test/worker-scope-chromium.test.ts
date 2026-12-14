@@ -61,3 +61,11 @@ it("shapes a dedicated worker's global scope as Chromium does", async () => {
 it("runs worker animation frames, rejection events, error handlers, and WorkerLocation as Chromium does", async () => {
   await compare("behavior.js");
 }, 20_000);
+
+it("exposes navigator.connection and navigator.deviceMemory in a worker as Chromium does", async () => {
+  await compare("navigator.js");
+}, 20_000);
+
+it("queries permissions from a worker as Chromium does", async () => {
+  await compare("permissions.js");
+}, 20_000);

@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import { watchPermissions } from "#native/permissions";
 import type { Sharing } from "./clone.ts";
 import {
   deserialize,
@@ -8,6 +9,7 @@ import {
   transferList,
 } from "./clone.ts";
 import { isAllowedURL, policyState, serializedPolicies } from "./csp.ts";
+import { workerDevice } from "./device.ts";
 import {
   dispatch,
   DOMException,
@@ -22,12 +24,13 @@ import {
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
+import { permissionAnswer } from "./permissions.ts";
 import { whenActivated } from "./prerender.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
 import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
-import { currentIdentity } from "./user-agent.ts";
+import { currentIdentity, deviceMemory } from "./user-agent.ts";
 
 export const SERVICE_WORKER = Symbol("service-worker");
 
@@ -473,9 +476,12 @@ type WorkerSlot = {
 
 const workers = slotted<WorkerSlot>();
 const running = new Set<WorkerSlot>();
+watchPermissions((key) => {
+  tellWorkers("permissions", key);
+});
 
 export function tellWorkers(
-  kind: "languages" | "online",
+  kind: "languages" | "network" | "online" | "permissions",
   value: unknown,
 ): void {
   for (const slot of running)
@@ -490,6 +496,15 @@ function proxy(worker: Worker, slot: WorkerSlot, local: number): number {
   slot.requests.set(local, state.nextProxy);
   proxied.set(state.nextProxy, { worker, local });
   return state.nextProxy;
+}
+
+async function answerPermission(
+  worker: Worker,
+  local: unknown,
+  descriptor: unknown,
+): Promise<void> {
+  const answer = await permissionAnswer(descriptor);
+  workerNetwork(worker, ["permission", local, ...answer]);
 }
 
 function forward(worker: Worker, request: Array<unknown>): void {
@@ -507,6 +522,10 @@ function forward(worker: Worker, request: Array<unknown>): void {
         (body as ArrayBuffer | null) ?? null,
         hasCredentials === true,
       );
+      break;
+    }
+    case "permission": {
+      void answerPermission(worker, local, rest[0]);
       break;
     }
     case "cancel": {
@@ -666,6 +685,11 @@ export class Worker extends EventTarget {
         : policyState.response,
       responsePolicies: policyState.response,
       service: options[SERVICE_WORKER],
+      ...workerDevice((reading) => {
+        tellWorkers("network", reading);
+      }),
+      hardwareConcurrency: native.hardwareConcurrency ?? 1,
+      deviceMemory: deviceMemory(native.physicalMemory),
     });
     whenActivated(() => {
       if (slot.port != null)

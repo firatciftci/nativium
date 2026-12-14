@@ -1,5 +1,6 @@
 import type { Host } from "#host";
 import type { DeclaredPolicy } from "./csp.ts";
+import type { NetworkReading } from "./device.native.ts";
 import type { LocalService } from "./service-worker-local.ts";
 import type { BrowserIdentity } from "./user-agent.ts";
 import { NETWORK, post } from "./messaging.ts";
@@ -13,6 +14,9 @@ export type WorkerSettings = {
   port: number;
   languages: Array<string>;
   onLine?: boolean;
+  network?: NetworkReading | null;
+  hardwareConcurrency?: number;
+  deviceMemory?: number | null;
   intl: boolean;
   identity: BrowserIdentity | null;
   platform: string;

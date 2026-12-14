@@ -142,6 +142,7 @@ import System from "#web/system.native";
 import {
   browserIdentity,
   DEVICE_SYSTEMS,
+  deviceMemory,
   NavigatorUAData,
   navigatorUAData,
   setIdentitySource,
@@ -986,6 +987,7 @@ export function installWindow(): void {
       ? [...host.languages]
       : ["en-US"],
   );
+  const memory = deviceMemory(host?.physicalMemory);
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
   else Reflect.deleteProperty(globalThis, "NavigatorUAData");
@@ -996,6 +998,7 @@ export function installWindow(): void {
     cookieEnabled: true,
     maxTouchPoints: 5,
     hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+    ...(memory != null && { deviceMemory: memory }),
     locks: lockManager,
     webdriver: false,
     userActivation,

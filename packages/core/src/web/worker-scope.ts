@@ -1,6 +1,8 @@
+import { permissionsChanged } from "#native/permissions";
 import type { PolicyList } from "./csp.ts";
-import type { ModuleRecord } from "./modules.ts";
+import type { NetworkReading } from "./device.native.ts";
 import "./common.ts";
+import type { ModuleRecord } from "./modules.ts";
 import type {
   RegistrationInfo,
   VersionInfo,
@@ -58,7 +60,17 @@ import {
   inlineModule,
   linkModule,
 } from "./modules.ts";
+import {
+  NetworkInformation,
+  networkInformation,
+  updateNetwork,
+} from "./network-information.ts";
 import { part } from "./parts.ts";
+import {
+  installPermissions,
+  permissionReplied,
+  relayPermissions,
+} from "./permissions.ts";
 import { rejectionTracker, trackRejections } from "./rejections.ts";
 import { relayEvent } from "./relay.ts";
 import { localService } from "./service-worker-local.ts";
@@ -340,9 +352,25 @@ const workerNavigatorReaders: Record<string, () => unknown> = {
   language: () => reachable.languages[0],
   languages: () => reachable.languages,
   onLine: () => reachable.onLine,
-  hardwareConcurrency: () => native.hardwareConcurrency ?? 1,
+  hardwareConcurrency: () =>
+    settings.hardwareConcurrency ?? native.hardwareConcurrency ?? 1,
   locks: () => lockManager,
 };
+const { permissions } = installPermissions();
+relayPermissions((id, descriptor) => {
+  post(settings.port, NETWORK, ["permission", id, descriptor], "");
+});
+workerNavigatorReaders.permissions = () => permissions;
+if (settings.deviceMemory != null) {
+  const memory = settings.deviceMemory;
+  workerNavigatorReaders.deviceMemory = () => memory;
+}
+const connection =
+  settings.network == null ? null : networkInformation(settings.network);
+if (connection != null) {
+  workerNavigatorReaders.connection = () => connection;
+  define("NetworkInformation", NetworkInformation);
+}
 if (identity?.hints != null) {
   const data = navigatorUAData(identity.hints);
   workerNavigatorReaders.userAgentData = () => data;
@@ -385,6 +413,14 @@ define("WorkerNavigator", WorkerNavigator);
 define("navigator", new WorkerNavigator(WORKER_NAVIGATOR));
 
 function changed(kind: unknown, value: unknown): void {
+  if (kind === "network") {
+    if (connection != null) updateNetwork(connection, value as NetworkReading);
+    return;
+  }
+  if (kind === "permissions") {
+    permissionsChanged(value == null ? null : String(value));
+    return;
+  }
   let type: string;
   if (kind === "languages" && Array.isArray(value) && value.length > 0) {
     reachable.languages = Object.freeze(value.map(String));
@@ -404,6 +440,10 @@ function network(event: Array<unknown>): void {
   switch (op) {
     case "system": {
       changed(rest[0], rest[1]);
+      break;
+    }
+    case "permission": {
+      permissionReplied(target, rest[0] === true, rest[1]);
       break;
     }
     case "responded": {
