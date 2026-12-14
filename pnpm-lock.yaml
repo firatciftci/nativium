@@ -439,9 +439,6 @@ importers:
       nativium:
         specifier: workspace:*
         version: link:../../packages/cli
-      playwright-core:
-        specifier: ^1.65.2
-        version: 1.65.2
       socket.io:
         specifier: 4.8.4
         version: 4.8.4(supports-color@8.1.1)

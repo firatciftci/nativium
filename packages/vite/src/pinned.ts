@@ -2,7 +2,7 @@ import type { Plugin } from "vite";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
-export type Pinned = { farm: string; seen: Map<string, string> };
+type Pinned = { farm: string; seen: Map<string, string> };
 
 const PINNED = Symbol.for("nativium.pinned");
 const owners = new Map<string, { name: string; root: string } | null>();
