@@ -48,6 +48,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -140,6 +141,26 @@ public class NativiumView @JvmOverloads public constructor(
   private var downY = 0f
   private var touching = false
   internal var touchAction = TOUCH_AUTO
+  private val panStart = FloatArray(2)
+  private val panDecided = arrayOfNulls<Boolean>(2)
+
+  internal fun allowsPan(event: MotionEvent, horizontal: Boolean): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      panStart[0] = event.rawX
+      panStart[1] = event.rawY
+      panDecided.fill(null)
+    }
+    val axis = if (horizontal) 0 else 1
+    panDecided[axis]?.let { return it }
+    val delta = if (horizontal) event.rawX - panStart[0] else event.rawY - panStart[1]
+    if (abs(delta) <= ViewConfiguration.get(context).scaledTouchSlop) return touchAction and (if (horizontal) 3 else 12) != 0
+    val needed =
+      when {
+        horizontal -> if (delta > 0) 1 else 2
+        else -> if (delta > 0) 4 else 8
+      }
+    return (touchAction and needed != 0).also { panDecided[axis] = it }
+  }
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f

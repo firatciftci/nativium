@@ -113,6 +113,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: directional touch-action
+
+- The core parses `pan-left`, `pan-right`, `pan-up`, and `pan-down` with the grammar Chromium uses: one value from each of the x and y groups, plus `pinch-zoom`. It computes them as one bit per direction, so `pan-x` is the left and right bits together. The computed value names `pan-x` or `pan-y` when both bits of a group are set, the way Chromium does.
+- The direction is the finger's, as in Chromium's `TouchActionFilter`: a finger moving right needs `pan-left`, and a finger moving down needs `pan-up`. The hosts decide once per gesture, from its first movement past the touch slop, and then let the pan continue both ways along that axis. On iOS, the scroll views check the pan's translation in `gestureRecognizerShouldBegin`. On Android, each scroll view asks the root view, which tracks where the touch went down, before it intercepts or handles a move.
+- `scripts/device-paint.ts` drags a hidden `pan-down` scroller up and then down to check that only the first drag scrolls it.
+
 ### 2026-12-14: border-image
 
 - The core parses `border-image`, `-webkit-border-image`, and the five longhands into one value on the paint style. Computed values follow Chromium: slice numbers round to integers, but percentages don't, and `fill` comes last. When the source is `none`, the computed shorthand is just `none`. The prefixed shorthand adds `fill` to any slice it sets, while the `border` shorthand resets all five longhands.
@@ -2789,7 +2795,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.
-- `touch-action` doesn't support `pan-left`, `pan-right`, `pan-up`, and `pan-down`; since the core doesn't zoom, `pinch-zoom` changes nothing.
+- Since the core doesn't zoom, `touch-action: pinch-zoom` changes nothing.
 - On devices, `scripts/webrtc/device.ts` runs each WPT file in the app's own realm, so an `<iframe src=".">` (as in the `sframe-transform` files) loads the dev app and makes the next file end in a harness error; those files stay out of the WebRTC subset until each one runs in a fresh frame.
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.

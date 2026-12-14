@@ -1413,15 +1413,19 @@ pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer
 
 const BOX_PACK: [&str; 4] = ["start", "end", "center", "justify"];
 const BOX_ALIGN: [&str; 5] = ["stretch", "start", "end", "center", "baseline"];
-pub const TOUCH_PAN_X: u8 = 1;
-pub const TOUCH_PAN_Y: u8 = 2;
-const TOUCH_PINCH: u8 = 4;
+pub const TOUCH_PAN_X: u8 = 3;
+pub const TOUCH_PAN_Y: u8 = 12;
+const TOUCH_PINCH: u8 = 16;
 pub const TOUCH_MANIPULATION: u8 = TOUCH_PAN_X | TOUCH_PAN_Y | TOUCH_PINCH;
-pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 8;
-const TOUCH_KEYWORDS: [(&str, u8); 3] = [
-    ("pan-x", TOUCH_PAN_X),
-    ("pan-y", TOUCH_PAN_Y),
-    ("pinch-zoom", TOUCH_PINCH),
+pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 32;
+const TOUCH_KEYWORDS: [(&str, u8, u8); 7] = [
+    ("pan-x", TOUCH_PAN_X, TOUCH_PAN_X),
+    ("pan-left", 1, TOUCH_PAN_X),
+    ("pan-right", 2, TOUCH_PAN_X),
+    ("pan-y", TOUCH_PAN_Y, TOUCH_PAN_Y),
+    ("pan-up", 4, TOUCH_PAN_Y),
+    ("pan-down", 8, TOUCH_PAN_Y),
+    ("pinch-zoom", TOUCH_PINCH, TOUCH_PINCH),
 ];
 
 fn parse_touch_action(value: &str) -> Option<u8> {
@@ -1432,12 +1436,14 @@ fn parse_touch_action(value: &str) -> Option<u8> {
         _ => {}
     }
     let mut action = 0;
+    let mut groups = 0;
     for word in value.split_ascii_whitespace() {
-        let (_, bit) = TOUCH_KEYWORDS.iter().find(|(name, _)| *name == word)?;
-        if action & bit != 0 {
+        let (_, bits, group) = TOUCH_KEYWORDS.iter().find(|(name, ..)| *name == word)?;
+        if groups & group != 0 {
             return None;
         }
-        action |= bit;
+        groups |= group;
+        action |= bits;
     }
     (action != 0).then_some(action)
 }
@@ -1447,12 +1453,18 @@ fn touch_action_css(action: u8) -> String {
         TOUCH_AUTO => "auto".to_owned(),
         0 => "none".to_owned(),
         TOUCH_MANIPULATION => "manipulation".to_owned(),
-        _ => TOUCH_KEYWORDS
-            .iter()
-            .filter(|(_, bit)| action & bit != 0)
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(" "),
+        _ => {
+            let mut words = Vec::new();
+            for group in [TOUCH_PAN_X, TOUCH_PAN_Y, TOUCH_PINCH] {
+                if let Some((name, ..)) = TOUCH_KEYWORDS
+                    .iter()
+                    .find(|(_, bits, of)| *of == group && action & group & bits == *bits)
+                {
+                    words.push(*name);
+                }
+            }
+            words.join(" ")
+        }
     }
 }
 

@@ -745,9 +745,9 @@ These properties are not supported:
 
 ## Pointer Events
 
-| Property       | Values                                                         | Not supported                                 |
-| -------------- | -------------------------------------------------------------- | --------------------------------------------- |
-| `touch-action` | `auto`, `manipulation`, `none`, `pan-x`, `pan-y`, `pinch-zoom` | `pan-down`, `pan-left`, `pan-right`, `pan-up` |
+| Property       | Values                                                                                                        | Not supported |
+| -------------- | ------------------------------------------------------------------------------------------------------------- | ------------- |
+| `touch-action` | `auto`, `manipulation`, `none`, `pan-down`, `pan-left`, `pan-right`, `pan-up`, `pan-x`, `pan-y`, `pinch-zoom` |               |
 
 ## Scalable Vector Graphics
 

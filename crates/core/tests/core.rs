@@ -1839,7 +1839,9 @@ fn touch_action_computes_and_intersects_up_to_the_scroller() {
     let mut b = Builder::new();
     b.sheet(
         ".pad { touch-action: none } .x { touch-action: pan-x } .y { touch-action: pan-y pinch-zoom } \
-         .m { touch-action: manipulation } .bad { touch-action: pan-x pan-x } .scroller { overflow: auto; touch-action: pan-x }",
+         .m { touch-action: manipulation } .bad { touch-action: pan-x pan-x } .scroller { overflow: auto; touch-action: pan-x } \
+         .left { touch-action: pan-left } .corner { touch-action: pinch-zoom pan-down pan-right } \
+         .twice { touch-action: pan-left pan-right }",
     );
     let pad = b.element(BODY, "div", &[("class", "pad")]);
     let inner = b.element(pad, "span", &[]);
@@ -1849,6 +1851,9 @@ fn touch_action_computes_and_intersects_up_to_the_scroller() {
     let bad = b.element(BODY, "div", &[("class", "bad")]);
     let scroller = b.element(pad, "div", &[("class", "scroller")]);
     let inside = b.element(scroller, "div", &[]);
+    let left = b.element(BODY, "div", &[("class", "left")]);
+    let corner = b.element(BODY, "div", &[("class", "corner")]);
+    let twice = b.element(BODY, "div", &[("class", "twice")]);
     let mut core = b.core();
     let value = |core: &mut Core, id: u32| core.css_value(id, "touch-action");
     assert_eq!(value(&mut core, pad).as_deref(), Some("none"));
@@ -1862,10 +1867,18 @@ fn touch_action_computes_and_intersects_up_to_the_scroller() {
     assert_eq!(value(&mut core, bad).as_deref(), Some("auto"));
     assert_eq!(core.touch_action(inner), 0);
     assert_eq!(core.touch_action(both), 0);
-    assert_eq!(core.touch_action(x), 1);
-    assert_eq!(core.touch_action(manipulation), 7);
-    assert_eq!(core.touch_action(BODY), 15);
-    assert_eq!(core.touch_action(inside), 1);
+    assert_eq!(core.touch_action(x), 3);
+    assert_eq!(core.touch_action(manipulation), 31);
+    assert_eq!(core.touch_action(BODY), 63);
+    assert_eq!(core.touch_action(inside), 3);
+    assert_eq!(value(&mut core, left).as_deref(), Some("pan-left"));
+    assert_eq!(
+        value(&mut core, corner).as_deref(),
+        Some("pan-right pan-down pinch-zoom")
+    );
+    assert_eq!(value(&mut core, twice).as_deref(), Some("auto"));
+    assert_eq!(core.touch_action(left), 1);
+    assert_eq!(core.touch_action(corner), 26);
 }
 
 #[test]

@@ -21,6 +21,7 @@ type Shot = {
   lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
   hit?: string;
+  panned?: [number, number];
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -189,7 +190,8 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe shut" id="sn-hidden"><b></b><b></b></div>
 <div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
 <div class="probe imaged"><i></i><u></u><s></s></div>
-</div>`;
+</div>
+<div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
@@ -559,7 +561,11 @@ async function oracle(
   }
 }
 
-function drive(devPort: number, script: string, op = "eval"): string {
+function drive(
+  devPort: number,
+  script: string | Array<string>,
+  op = "eval",
+): string {
   return output("pnpm", [
     "--dir",
     lab,
@@ -571,7 +577,7 @@ function drive(devPort: number, script: string, op = "eval"): string {
     "--port",
     String(devPort),
     "--",
-    script,
+    ...(typeof script === "string" ? [script] : script),
   ]);
 }
 
@@ -650,7 +656,30 @@ async function native(): Promise<Shot> {
     const hit = JSON.parse(
       drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
     ) as string;
-    return { ...measured, png, hit };
+    const [x, y] = JSON.parse(
+      JSON.parse(
+        drive(
+          devPort,
+          'JSON.stringify((({ left, top, width }) => [Math.round(left + width / 2), Math.round(top)])(document.getElementById("sn-pan").getBoundingClientRect()))',
+        ),
+      ) as string,
+    ) as [number, number];
+    const scrolled = (): number =>
+      Number(
+        JSON.parse(
+          drive(devPort, 'String(document.getElementById("sn-pan").scrollTop)'),
+        ),
+      );
+    const panned: [number, number] = [0, 0];
+    for (const [index, [from, to]] of [
+      [100, 20],
+      [20, 100],
+    ].entries()) {
+      drive(devPort, [x, y + from, x, y + to, 300].map(String), "drag");
+      await delay(1500);
+      panned[index] = scrolled();
+    }
+    return { ...measured, png, hit, panned };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -749,9 +778,15 @@ try {
   process.stdout.write(
     `a tap on the scrolled overflow: hidden box hit ${actual.hit}\n`,
   );
+  const [up, down] = actual.panned ?? [0, 0];
+  process.stdout.write(
+    `touch-action: pan-down scrolled to ${up} on an upward drag and to ${down} on the downward drag after it\n`,
+  );
+  const isGated = up > 0 && down === up;
   if (
-    lines.some((line) => !line.includes(": 0 wrong")) ||
-    actual.hit !== "the second child"
+    !isGated ||
+    actual.hit !== "the second child" ||
+    lines.some((line) => !line.includes(": 0 wrong"))
   )
     process.exitCode = 1;
 } finally {
