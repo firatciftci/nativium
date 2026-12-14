@@ -195,6 +195,7 @@ if (native?.webrtc != null)
     "RTCError",
     "RTCErrorEvent",
     "RTCIceCandidate",
+    "RTCIceTransport",
     "RTCPeerConnection",
     "RTCPeerConnectionIceErrorEvent",
     "RTCPeerConnectionIceEvent",
