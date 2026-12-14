@@ -14,6 +14,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The proof is a test that runs one probe in Chromium with a virtual authenticator and in the headless host, and compares the interfaces, the static methods, creation and assertion (the test checks the signature against the public key), a discoverable sign-in, 17 error cases, and the JSON parsers. On sn-shared, `create()` reached `ASAuthorizationController` and came back with `SecurityError` because the dev server has no associated domain. On sn-android, `create()` opened Credential Manager's passkey sheet, and the request ended with `NotAllowedError` at its timeout.
 - Not done yet: creating and using a passkey end to end needs a real domain with both association files, and a Google account on the emulator or a passcode on an iPhone. Those checks wait for the owner. On Android, a conditional `get()` stays pending until the page aborts it, because the autofill suggestions aren't wired up yet.
 
+### 2026-12-13: frames in release builds, and srcdoc navigation
+
+- A release build runs frames the same way a development build does. In a release `--driver` build of `apps/counter`, the frame document, frame index, srcdoc navigation, and scoped registry probes match Chromium on sn-shared and sn-android-2.
+- A srcdoc or `about:blank` frame resolves URLs against its container's base URL, also after a fragment navigation (before this change, only the exact URLs `about:srcdoc` and `about:blank` got the container's base). Because a srcdoc frame resolves URLs this way, `location.href = "#h"` and `navigation.navigate("#n")` in a srcdoc frame load the container's URL with that fragment. `history.pushState()` with a fragment throws Chromium's SecurityError.
+- Until a frame's load event and the microtasks after it have run, a location change or `navigation.navigate()` replaces the frame's current entry, as in Chromium, while a link click still adds an entry. The frame counts as loaded in a task after its `load` and `pageshow` events.
+- `frame-srcdoc.js` in `frame-navigation-chromium.test.ts` checks these cases against Chromium.
+
 ### 2026-12-13: scoped custom element registries
 
 - `new CustomElementRegistry()` creates a scoped registry, as in Chromium. `createElement`, `createElementNS`, `attachShadow`, and `importNode` take a `customElementRegistry` option, and a declarative shadow root with `shadowrootcustomelementregistry` starts with a null registry. Each element and shadow root keeps its registry in its renderer slots, where `undefined` stands for the document's global registry. Markup parsed into a shadow root uses the root's registry, and markup parsed into an element uses the element's registry. A template's content always uses the default registry.
@@ -2550,6 +2557,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - In `packages/cli/test/web.test.ts`, the web device's verify fixture page has an empty body.
 - The web device fails to start when the dev server restarts during its first `goto`.
 - `apps/kit/src/routes.test.ts` flakes now and then in its Navigation API case under load.
+- In an initial `about:blank` frame, a fragment navigation loads a new document and adds a navigation entry, while Chromium keeps the initial document and its empty list of entries.
 - The core sizes `font-family: monospace` from the 16px default, while Chromium and Safari use 13px for the generic `monospace` family when the size comes from `medium`.
 - `getClientRects()` on a collapsed range in text with preserved newlines returns the end of the first line for every offset after the first newline, while Chromium returns the caret's own line and x.
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
