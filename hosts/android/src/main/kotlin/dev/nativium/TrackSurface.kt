@@ -6,9 +6,14 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Surface
 import android.view.TextureView
+import dev.nativium.specs.MediaFrame
 
 internal object TrackBridge {
-  @JvmStatic external fun attach(track: Int, surface: Surface, listener: TrackSurface): Long
+  @JvmStatic external fun attach(track: Int, listener: TrackSurface): Long
+
+  @JvmStatic external fun setWindow(handle: Long, surface: Surface?)
+
+  @JvmStatic external fun frame(handle: Long, id: Int, size: IntArray): Int
 
   @JvmStatic external fun detach(handle: Long)
 }
@@ -24,7 +29,10 @@ internal class TrackSurface(context: Context, private val onSize: () -> Unit) :
       field = value
       videoWidth = 0
       videoHeight = 0
-      connect()
+      if (handle != 0L) TrackBridge.detach(handle)
+      handle = if (value != 0) TrackBridge.attach(value, this) else 0L
+      if (handle != 0L) TrackBridge.setWindow(handle, surface)
+      visibility = if (value != 0) VISIBLE else INVISIBLE
     }
   var videoWidth = 0
     private set
@@ -37,12 +45,11 @@ internal class TrackSurface(context: Context, private val onSize: () -> Unit) :
     isOpaque = false
   }
 
-  private fun connect() {
-    if (handle != 0L) TrackBridge.detach(handle)
-    handle = 0L
-    visibility = if (track != 0) VISIBLE else INVISIBLE
-    val target = surface ?: return
-    if (track != 0) handle = TrackBridge.attach(track, target, this)
+  fun frame(id: Int): MediaFrame? {
+    if (handle == 0L) return null
+    val size = IntArray(2)
+    val stored = TrackBridge.frame(handle, id, size)
+    return if (stored == 0) null else MediaFrame(stored, size[0], size[1])
   }
 
   @Suppress("unused")
@@ -61,16 +68,16 @@ internal class TrackSurface(context: Context, private val onSize: () -> Unit) :
   }
 
   override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-    surface = Surface(texture)
-    connect()
+    val created = Surface(texture)
+    surface = created
+    if (handle != 0L) TrackBridge.setWindow(handle, created)
     onSize()
   }
 
   override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = onSize()
 
   override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
-    if (handle != 0L) TrackBridge.detach(handle)
-    handle = 0L
+    if (handle != 0L) TrackBridge.setWindow(handle, null)
     surface?.release()
     surface = null
     return true

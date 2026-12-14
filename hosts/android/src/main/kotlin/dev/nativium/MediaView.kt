@@ -359,11 +359,11 @@ internal class SnMediaView(
 
   override fun frame(previous: Int): MediaFrame? {
     val id = previous
-    val view = if (stream.isAttached) stream else texture
-    val frameWidth = if (stream.isAttached) stream.videoWidth else player.videoSize.width
-    val frameHeight = if (stream.isAttached) stream.videoHeight else player.videoSize.height
-    if (frameWidth <= 0 || frameHeight <= 0 || !view.isAvailable) return null
-    val bitmap = view.getBitmap(frameWidth, frameHeight) ?: return null
+    if (stream.isAttached) return stream.frame(id)
+    val frameWidth = player.videoSize.width
+    val frameHeight = player.videoSize.height
+    if (frameWidth <= 0 || frameHeight <= 0 || !texture.isAvailable) return null
+    val bitmap = texture.getBitmap(frameWidth, frameHeight) ?: return null
     val buffer = ByteBuffer.allocateDirect(bitmap.byteCount)
     bitmap.copyPixelsToBuffer(buffer)
     bitmap.recycle()

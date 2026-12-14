@@ -5,7 +5,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <vector>
 
 #include <nativium.h>
 
@@ -17,9 +19,17 @@ struct Surface {
   jmethodID resized = nullptr;
   ANativeWindow* window = nullptr;
   std::mutex lock;
+  std::vector<uint8_t> pixels;
   uint32_t width = 0;
   uint32_t height = 0;
   uint32_t rotation = 0;
+  bool isShaped = false;
+};
+
+struct Handle {
+  uint32_t track = 0;
+  uint32_t sink = 0;
+  Surface* surface = nullptr;
 };
 
 JNIEnv* attached(JavaVM* vm) {
@@ -41,11 +51,10 @@ void pixel(uint8_t* out, int y, int u, int v) {
   out[3] = 255;
 }
 
-void draw(const SnVideoFrame& frame, uint8_t* bits, int32_t stride) {
+void convert(const SnVideoFrame& frame, uint8_t* bits) {
   uint32_t width = frame.width;
-  uint32_t height = frame.height;
-  for (uint32_t row = 0; row < height; row += 1) {
-    uint8_t* out = bits + static_cast<size_t>(row) * stride * 4;
+  for (uint32_t row = 0; row < frame.height; row += 1) {
+    uint8_t* out = bits + static_cast<size_t>(row) * width * 4;
     if (frame.format == 2 && frame.planes[0] != nullptr) {
       const uint8_t* in = frame.planes[0] + static_cast<size_t>(row) * frame.strides[0];
       for (uint32_t column = 0; column < width; column += 1) {
@@ -88,27 +97,42 @@ int32_t transformOf(uint32_t rotation) {
   }
 }
 
+void present(Surface& surface) {
+  if (surface.window == nullptr || surface.width == 0 || surface.height == 0) return;
+  if (!surface.isShaped) {
+    ANativeWindow_setBuffersGeometry(surface.window, static_cast<int32_t>(surface.width),
+                                     static_cast<int32_t>(surface.height), WINDOW_FORMAT_RGBA_8888);
+    ANativeWindow_setBuffersTransform(surface.window, transformOf(surface.rotation));
+    surface.isShaped = true;
+  }
+  ANativeWindow_Buffer buffer;
+  if (ANativeWindow_lock(surface.window, &buffer, nullptr) != 0) return;
+  if (buffer.width == static_cast<int32_t>(surface.width) && buffer.height == static_cast<int32_t>(surface.height)) {
+    auto* target = static_cast<uint8_t*>(buffer.bits);
+    for (uint32_t row = 0; row < surface.height; row += 1)
+      std::memcpy(target + static_cast<size_t>(row) * buffer.stride * 4,
+                  surface.pixels.data() + static_cast<size_t>(row) * surface.width * 4,
+                  static_cast<size_t>(surface.width) * 4);
+  }
+  ANativeWindow_unlockAndPost(surface.window);
+}
+
 void render(void* context, const SnVideoFrame* frame) {
   auto* surface = static_cast<Surface*>(context);
   if (frame == nullptr || frame->width == 0 || frame->height == 0 || frame->format == 3) return;
   bool isResized = false;
   {
     std::lock_guard<std::mutex> guard(surface->lock);
-    if (surface->window == nullptr) return;
     if (frame->width != surface->width || frame->height != surface->height || frame->rotation != surface->rotation) {
       surface->width = frame->width;
       surface->height = frame->height;
       surface->rotation = frame->rotation;
-      ANativeWindow_setBuffersGeometry(surface->window, static_cast<int32_t>(frame->width),
-                                       static_cast<int32_t>(frame->height), WINDOW_FORMAT_RGBA_8888);
-      ANativeWindow_setBuffersTransform(surface->window, transformOf(frame->rotation));
+      surface->isShaped = false;
       isResized = true;
     }
-    ANativeWindow_Buffer buffer;
-    if (ANativeWindow_lock(surface->window, &buffer, nullptr) != 0) return;
-    if (buffer.width == static_cast<int32_t>(frame->width) && buffer.height == static_cast<int32_t>(frame->height))
-      draw(*frame, static_cast<uint8_t*>(buffer.bits), buffer.stride);
-    ANativeWindow_unlockAndPost(surface->window);
+    surface->pixels.resize(static_cast<size_t>(frame->width) * frame->height * 4);
+    convert(*frame, surface->pixels.data());
+    present(*surface);
   }
   if (!isResized) return;
   JNIEnv* env = attached(surface->vm);
@@ -126,26 +150,57 @@ void release(void* context) {
   delete surface;
 }
 
+Handle* handleOf(jlong value) { return reinterpret_cast<Handle*>(static_cast<intptr_t>(value)); }
+
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL Java_dev_nativium_TrackBridge_attach(JNIEnv* env, jclass, jint track,
-                                                                       jobject window, jobject listener) {
+                                                                       jobject listener) {
   const SnMediaTracks* table = sn_media_tracks();
-  if (table == nullptr || track <= 0 || window == nullptr) return 0;
+  if (table == nullptr || track <= 0) return 0;
   auto* surface = new Surface();
   env->GetJavaVM(&surface->vm);
   surface->listener = env->NewGlobalRef(listener);
   surface->resized = env->GetMethodID(env->GetObjectClass(listener), "resized", "(II)V");
-  surface->window = ANativeWindow_fromSurface(env, window);
   uint32_t sink = table->track_add_sink(static_cast<uint32_t>(track),
                                         SnTrackSink{surface, render, nullptr, nullptr, release});
-  if (sink == 0) return 0;
-  return static_cast<jlong>((static_cast<uint64_t>(static_cast<uint32_t>(track)) << 32) | sink);
+  if (sink == 0) {
+    release(surface);
+    return 0;
+  }
+  auto* handle = new Handle{static_cast<uint32_t>(track), sink, surface};
+  return static_cast<jlong>(reinterpret_cast<intptr_t>(handle));
 }
 
-extern "C" JNIEXPORT void JNICALL Java_dev_nativium_TrackBridge_detach(JNIEnv*, jclass, jlong handle) {
+extern "C" JNIEXPORT void JNICALL Java_dev_nativium_TrackBridge_setWindow(JNIEnv* env, jclass, jlong value,
+                                                                         jobject window) {
+  Handle* handle = handleOf(value);
+  if (handle == nullptr) return;
+  Surface& surface = *handle->surface;
+  std::lock_guard<std::mutex> guard(surface.lock);
+  if (surface.window != nullptr) ANativeWindow_release(surface.window);
+  surface.window = window != nullptr ? ANativeWindow_fromSurface(env, window) : nullptr;
+  surface.isShaped = false;
+  if (!surface.pixels.empty()) present(surface);
+}
+
+extern "C" JNIEXPORT jint JNICALL Java_dev_nativium_TrackBridge_frame(JNIEnv* env, jclass, jlong value, jint id,
+                                                                     jintArray size) {
+  Handle* handle = handleOf(value);
+  if (handle == nullptr) return 0;
+  Surface& surface = *handle->surface;
+  std::lock_guard<std::mutex> guard(surface.lock);
+  if (surface.pixels.empty()) return 0;
+  jint dimensions[2] = {static_cast<jint>(surface.width), static_cast<jint>(surface.height)};
+  env->SetIntArrayRegion(size, 0, 2, dimensions);
+  return static_cast<jint>(sn_canvas_put_image(static_cast<uint32_t>(id), surface.width, surface.height,
+                                               surface.pixels.data(), static_cast<size_t>(surface.width) * 4));
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nativium_TrackBridge_detach(JNIEnv*, jclass, jlong value) {
+  Handle* handle = handleOf(value);
   const SnMediaTracks* table = sn_media_tracks();
-  if (table == nullptr || handle == 0) return;
-  auto key = static_cast<uint64_t>(handle);
-  table->track_remove_sink(static_cast<uint32_t>(key >> 32), static_cast<uint32_t>(key & 0xffffffffu));
+  if (handle == nullptr) return;
+  if (table != nullptr) table->track_remove_sink(handle->track, handle->sink);
+  delete handle;
 }
