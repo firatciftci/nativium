@@ -30,7 +30,7 @@ import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { setDeclaredPolicies } from "./dom/csp.ts";
 import { installFonts } from "./dom/fonts.ts";
-import { flushTextSelection } from "./dom/text-selection.ts";
+import { flushTextSelection, paintedParts } from "./dom/text-selection.ts";
 import {
   installWindow,
   keyboardChanged,
@@ -89,6 +89,7 @@ import {
   shouldInsertKey,
   slots,
   SNElement,
+  textQuery,
 } from "./renderer.ts";
 import { installObjectURLs } from "./web/blob-url.ts";
 import { createCacheStorage } from "./web/caches.ts";
@@ -96,7 +97,12 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
-import { ProgressEvent, report } from "./web/events.ts";
+import {
+  ConstructedDOMException,
+  ProgressEvent,
+  QuotaExceededError,
+  report,
+} from "./web/events.ts";
 import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
@@ -126,19 +132,7 @@ import {
 export type HeadlessAction = AXAction | "escape";
 
 type TextSelectionState = {
-  pieces: Array<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    background: string | null;
-    color: string;
-    fragment: number;
-    left: number;
-    top: number;
-    baseline: number;
-    text: string;
-  }>;
+  pieces: Array<{ x: number; y: number; width: number; height: number }>;
   handles: [[number, number, number], [number, number, number]] | null;
   menu: Array<string> | null;
   text: string;
@@ -157,23 +151,14 @@ type HeadlessEditor = {
   spellcheck?: string | null;
 };
 
-type SelectionPaint =
-  | {
-      kind: "background";
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      color: string | null;
-    }
-  | {
-      kind: "text";
-      text: string;
-      x: number;
-      baseline: number;
-      clip: [number, number, number, number];
-      color: string;
-    };
+type SelectionPaint = {
+  kind: "background" | "text";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+};
 
 export type HeadlessViewport = {
   width: number;
@@ -642,6 +627,8 @@ class Headless {
       XMLHttpRequest,
       WebSocket,
       structuredClone,
+      DOMException: ConstructedDOMException,
+      QuotaExceededError,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
       SubtleCrypto: part("subtle").SubtleCrypto,
@@ -1156,21 +1143,23 @@ class Headless {
   }
 
   selectionPaint(): Array<SelectionPaint> {
+    this.textSelection();
     const drawn: Array<SelectionPaint> = [];
-    const pieces = this.textSelection()?.pieces ?? [];
-    for (const piece of pieces) {
-      const { x, y, width, height } = piece;
-      drawn.push(
-        { kind: "background", x, y, width, height, color: piece.background },
-        {
-          kind: "text",
-          text: piece.text,
-          x: piece.left,
-          baseline: piece.top + piece.baseline,
-          clip: [x, y, width, height],
-          color: piece.color,
-        },
-      );
+    for (const [node] of paintedParts()) {
+      const spans =
+        textQuery<Array<[number, number, number, number, number, string]>>({
+          op: "highlightSpans",
+          node,
+        }) ?? [];
+      for (const [kind, x, y, width, height, color] of spans)
+        drawn.push({
+          kind: kind === 1 ? "text" : "background",
+          x,
+          y,
+          width,
+          height,
+          color,
+        });
     }
     return drawn;
   }

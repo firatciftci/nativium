@@ -12,6 +12,7 @@ import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
 import {
+  QuotaExceededError,
   TaskController,
   TaskPriorityChangeEvent,
   TaskSignal,
@@ -89,6 +90,7 @@ defineFrom("streams", [
 ]);
 define("scheduler", installScheduler(native != null));
 define("Lock", Lock);
+define("QuotaExceededError", QuotaExceededError);
 define("LockManager", LockManager);
 define("TrustedHTML", TrustedHTML);
 define("TrustedScript", TrustedScript);
@@ -176,13 +178,20 @@ defineFrom("webgpu", [
   "WGSLLanguageFeatures",
 ]);
 
-if (native?.tracks != null)
+if (native?.tracks != null) {
   defineFrom("mediastream", [
     "CanvasCaptureMediaStreamTrack",
     "MediaStream",
     "MediaStreamTrack",
     "MediaStreamTrackEvent",
   ]);
+  defineFrom("capture", [
+    "InputDeviceInfo",
+    "MediaDeviceInfo",
+    "MediaDevices",
+    "OverconstrainedError",
+  ]);
+}
 
 if (native?.webrtc != null)
   defineFrom("webrtc", [

@@ -204,6 +204,47 @@ it("rounds the network estimates and fires change then typechange", async () => 
   await app.destroy();
 });
 
+it("mirrors the network estimates and device memory into a worker", async () => {
+  const app = render(Counter);
+  const evaluate = Reflect.get(globalThis, "eval") as (
+    source: string,
+  ) => unknown;
+  const body = `
+    const read = () => [navigator.connection.type, navigator.connection.effectiveType, navigator.connection.rtt, navigator.deviceMemory];
+    navigator.connection.onchange = () => postMessage(["change", ...read()]);
+    navigator.connection.ontypechange = () => postMessage(["typechange", navigator.connection.type]);
+    postMessage(["start", ...read()]);
+  `;
+  const messages: Array<unknown> = [];
+  const worker = evaluate(
+    `new Worker(URL.createObjectURL(new Blob([${JSON.stringify(body)}], { type: "text/javascript" })))`,
+  ) as Worker;
+  const waiting: { count: number; resolve: () => void } = {
+    count: 0,
+    resolve: () => {},
+  };
+  worker.addEventListener("message", (event) => {
+    messages.push(event.data);
+    if (messages.length === waiting.count) waiting.resolve();
+  });
+  const received = async (count: number): Promise<void> =>
+    new Promise((resolve) => {
+      Object.assign(waiting, { count, resolve });
+    });
+  await received(1);
+  app.device.setNetwork({ type: "cellular", rtt: 1500 });
+  app.settle();
+  await received(3);
+  worker.terminate();
+  const memory: unknown = Reflect.get(navigator, "deviceMemory");
+  expect(messages).toEqual([
+    ["start", "wifi", "4g", 125, memory],
+    ["change", "cellular", "2g", 1500, memory],
+    ["typechange", "cellular"],
+  ]);
+  await app.destroy();
+});
+
 it("sets and clears the app badge with Chromium's conversions", async () => {
   const app = render(Counter);
   await navigator.setAppBadge(3);

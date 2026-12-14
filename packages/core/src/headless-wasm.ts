@@ -5,7 +5,9 @@ import type {
 } from "./web/parts/wasm/host.ts";
 import { binding } from "./binding.ts";
 
-type Binding = { WasmContext?: new (callback: ImportCallback) => WasmHost };
+type Binding = {
+  WasmContext?: new (callback: ImportCallback, canBlock: boolean) => WasmHost;
+};
 
 const node: unknown = Reflect.get(globalThis, "WebAssembly");
 
@@ -40,7 +42,7 @@ export function headlessWasm(): WasmFactory | null {
   const { WasmContext } = binding as Binding;
   if (WasmContext == null) return null;
   return {
-    create: (callback) => new WasmContext(callback),
+    create: (callback, canBlock) => new WasmContext(callback, canBlock),
     ...(typeof node === "object" &&
       node !== null && {
         internal: { namespace: node, isCaller: isNodeCaller },

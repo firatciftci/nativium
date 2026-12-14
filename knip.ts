@@ -67,6 +67,7 @@ export default {
         "src/intl.ts",
         "test/fixtures/workers/*",
       ],
+      ignore: ["src/vendor/**"],
     },
     "packages/svelte": {
       entry: [

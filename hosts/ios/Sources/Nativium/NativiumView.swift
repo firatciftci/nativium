@@ -111,8 +111,6 @@ private let measure: SnMeasure = { context, text, font in
     selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
     contentEditor.module = selectionOverlay.module
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
-    selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
-    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self

@@ -355,7 +355,7 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   out.push_back(static_cast<float>(paint.highlight_count));
   for (size_t i = 0; i < paint.highlight_count; ++i) {
     const SnTextSpan& span = paint.highlights[i];
-    out.insert(out.end(), {static_cast<float>(span.kind), span.x, span.width});
+    out.insert(out.end(), {static_cast<float>(span.kind), span.x, span.y, span.width, span.height});
     encodeColor(out, span.color);
   }
   return out;
@@ -1900,6 +1900,8 @@ struct Host {
     jsi::Array languageList(rt, tags.size());
     for (size_t i = 0; i < tags.size(); ++i) languageList.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, tags[i]));
     bridge.setProperty(rt, "languages", languageList);
+    bridge.setProperty(rt, "hardwareConcurrency", static_cast<double>(sysconf(_SC_NPROCESSORS_ONLN)));
+    bridge.setProperty(rt, "physicalMemory", static_cast<double>(sysconf(_SC_PHYS_PAGES)) * static_cast<double>(sysconf(_SC_PAGE_SIZE)) / (1024.0 * 1024.0));
     bridge.setProperty(rt, "request", hostFunction("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       startRequest(rt, args, count);
       return jsi::Value::undefined();
@@ -2824,6 +2826,12 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobjec
   from(handle)->setEnv(SnEnv{width, height, fontScale, static_cast<bool>(dark), false, true,
                              static_cast<bool>(reducedMotion), static_cast<bool>(highContrast),
                              static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetCacheDirectory(JNIEnv* env, jobject, jstring path) {
+  const char* chars = env->GetStringUTFChars(path, nullptr);
+  nativium::unitCacheDirectory() = chars;
+  env->ReleaseStringUTFChars(path, chars);
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,

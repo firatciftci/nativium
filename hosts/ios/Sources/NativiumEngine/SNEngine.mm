@@ -707,6 +707,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   jsi::Array languages(rt, preferred.count);
   for (NSUInteger i = 0; i < preferred.count; i++) languages.setValueAtIndex(rt, i, jsString(rt, preferred[i]));
   host.setProperty(rt, "languages", languages);
+  host.setProperty(rt, "hardwareConcurrency", static_cast<double>(NSProcessInfo.processInfo.activeProcessorCount));
+  host.setProperty(rt, "physicalMemory", static_cast<double>(NSProcessInfo.processInfo.physicalMemory / (1024 * 1024)));
   host.setProperty(rt, "dateFormats", function("dateFormats", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, SNDateFormats.json));
   }));
@@ -1015,6 +1017,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
   nativium::installTracks(rt, host, _units);
   nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  if (nativium::unitCacheDirectory().empty()) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
+  }
   nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
   global.setProperty(rt, "__nativium", host);
 

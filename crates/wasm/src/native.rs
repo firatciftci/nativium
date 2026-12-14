@@ -46,7 +46,7 @@ mod signed {
         config.with_custom_code_memory(Some(std::sync::Arc::new(Signed)));
     }
 
-    pub fn load(engine: &Engine, key: &str) -> Option<Module> {
+    fn table() -> Option<(*mut u8, usize)> {
         let mut size = 0;
         let table = unsafe {
             getsectiondata(
@@ -60,6 +60,15 @@ mod signed {
             return None;
         }
         let count = unsafe { *table.cast::<u64>() } as usize;
+        (count > 0).then_some((table, count))
+    }
+
+    pub fn linked() -> bool {
+        table().is_some()
+    }
+
+    pub fn load(engine: &Engine, key: &str) -> Option<Module> {
+        let (table, count) = table()?;
         let entries = unsafe {
             std::slice::from_raw_parts(table.cast::<u64>().add(1).cast::<Entry>(), count)
         };
@@ -109,6 +118,12 @@ fn load(bytes: &[u8], key: &str) -> Option<Module> {
             })
             .ok()
     }
+}
+
+#[cfg(target_os = "ios")]
+pub fn linked() -> bool {
+    static LINKED: OnceLock<bool> = OnceLock::new();
+    *LINKED.get_or_init(signed::linked)
 }
 
 pub fn module(bytes: &[u8]) -> Option<Module> {

@@ -12,6 +12,7 @@
     ".oracle",
     "tools/oracle/*-support.json",
     "packages/vite/schema.json",
+    "packages/core/src/vendor",
     "packages/core/test/fixtures/specs/golden",
     "packages/svelte/test/fixtures/golden"
   ]

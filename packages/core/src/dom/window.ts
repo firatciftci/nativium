@@ -115,7 +115,9 @@ import {
   installMediaSession,
   mediaSessionInterfaces,
 } from "#web/media-session";
+import { tellWorkers } from "#web/messaging";
 import { part } from "#web/parts";
+import { installMediaDevices } from "#web/parts/capture";
 import {
   installWindowPerformance,
   rawTime,
@@ -137,11 +139,13 @@ import {
   serviceWorkerInterfaces,
 } from "#web/service-workers";
 import { installSharing } from "#web/share";
+import { SharedWorker } from "#web/shared-worker";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
 import {
   browserIdentity,
   DEVICE_SYSTEMS,
+  deviceMemory,
   NavigatorUAData,
   navigatorUAData,
   setIdentitySource,
@@ -163,6 +167,7 @@ import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
 import { frameHold } from "./frame-hold.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
+import { installIdleCallbacks } from "./idle.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import {
@@ -324,6 +329,7 @@ function updateNavigator(changes: Record<string, unknown>, type: string): void {
 
 System.on("online", (isOnline) => {
   updateNavigator({ onLine: isOnline }, isOnline ? "online" : "offline");
+  tellWorkers("online", isOnline);
 });
 
 System.on("languages", (list) => {
@@ -332,6 +338,7 @@ System.on("languages", (list) => {
     { language: list[0], languages: Object.freeze([...list]) },
     "languagechange",
   );
+  tellWorkers("languages", [...list]);
 });
 
 System.on("scaled", (scale) => {
@@ -827,6 +834,8 @@ function define(name: string, value: unknown): void {
   });
 }
 
+const pendingFrames = new Set<number>();
+
 function beginFrame(
   frame: (callback: FrameRequestCallback) => number,
   callback: FrameRequestCallback,
@@ -837,6 +846,7 @@ function beginFrame(
       return;
     }
     frameHold.moved.delete(handle);
+    pendingFrames.delete(handle);
     const run = (): void => {
       runScript("FrameRequestCallback", "user-callback", callback, [
         relativeTime(time),
@@ -845,6 +855,7 @@ function beginFrame(
     if (didBeginFrame()) queueMicrotask(run);
     else run();
   });
+  pendingFrames.add(handle);
   return handle;
 }
 
@@ -886,9 +897,25 @@ function installFrameRequests(): void {
     waiting.delete(handle);
     const native = started.get(handle) ?? handle;
     started.delete(handle);
+    pendingFrames.delete(native);
     cancel(frameHold.moved.get(native) ?? native);
     frameHold.moved.delete(native);
   });
+}
+
+function hardwareFields(host: ReturnType<typeof nativeHost>): object {
+  const languages = Object.freeze(
+    host?.languages != null && host.languages.length > 0
+      ? [...host.languages]
+      : ["en-US"],
+  );
+  const memory = deviceMemory(host?.physicalMemory);
+  return {
+    language: languages[0],
+    languages,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+    ...(memory != null && { deviceMemory: memory }),
+  };
 }
 
 export function installWindow(): void {
@@ -964,6 +991,7 @@ export function installWindow(): void {
   getter("orientation", orientation);
   define("document", document);
   define("location", location);
+  define("SharedWorker", SharedWorker);
   define("history", history);
   Object.defineProperty(globalThis, "navigation", {
     get: () => navigation,
@@ -978,21 +1006,14 @@ export function installWindow(): void {
     enumerable: true,
     configurable: true,
   });
-  const languages = Object.freeze(
-    host?.languages != null && host.languages.length > 0
-      ? [...host.languages]
-      : ["en-US"],
-  );
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
   else Reflect.deleteProperty(globalThis, "NavigatorUAData");
   const fields = Object.assign(navigatorFields(kind), {
-    language: languages[0],
-    languages,
+    ...hardwareFields(host),
     onLine: !System.supported || System.isOnline(),
     cookieEnabled: true,
     maxTouchPoints: 5,
-    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
     locks: lockManager,
     webdriver: false,
     userActivation,
@@ -1012,6 +1033,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installMediaDevices()),
     ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
@@ -1032,6 +1054,14 @@ export function installWindow(): void {
   });
   installFrameRequests();
   const request = requestAnimationFrame;
+  installIdleCallbacks(define, {
+    has: () => pendingFrames.size > 0,
+    after: (run) => {
+      request(() => {
+        setTimeout(run, 0);
+      });
+    },
+  });
   installWindowPerformance({
     request: (callback) => request(callback),
     state: paintLevel,
