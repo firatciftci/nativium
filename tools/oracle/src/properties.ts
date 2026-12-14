@@ -67,6 +67,7 @@ export const PROPERTIES = [
   "y",
   "d",
   "clip",
+  "scrollbar-width",
   "clip-path",
   "clip-rule",
   "text-anchor",

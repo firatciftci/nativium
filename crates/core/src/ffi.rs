@@ -245,6 +245,7 @@ pub const SN_TICK_ACTIVE: u32 = 1;
 pub const SN_TICK_EVENTS: u32 = 2;
 pub const SN_TICK_CHANGED: u32 = 4;
 
+pub const SN_SCROLL_NO_SCROLLBARS: u8 = 4;
 pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
@@ -914,6 +915,11 @@ fn node_of(
     let indeterminate = element.is_some_and(|element| element.state.has(State::INDETERMINATE));
     let readonly = has("readonly");
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
+    let scroll = if scroll != 0 && style.paint.scrollbar_width == 2 {
+        scroll | SN_SCROLL_NO_SCROLLBARS
+    } else {
+        scroll
+    };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
     let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity, text_scale) =

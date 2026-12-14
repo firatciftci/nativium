@@ -698,6 +698,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
+    box.scrollbars(scrollAxes)
     box.isTouchable = pointerEvents
     val left = px(absoluteX)
     val top = px(absoluteY)

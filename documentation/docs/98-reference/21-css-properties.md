@@ -555,9 +555,9 @@ These properties are not supported:
 
 ## CSS Scrollbars Styling
 
-These properties are not supported:
-
-`scrollbar-width`
+| Property          | Values                 | Not supported |
+| ----------------- | ---------------------- | ------------- |
+| `scrollbar-width` | `auto`, `none`, `thin` |               |
 
 ## CSS Shapes
 

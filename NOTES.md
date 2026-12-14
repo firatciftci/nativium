@@ -47,6 +47,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: scrollbar-width
+
+- `scrollbar-width`, which is not inherited, takes `auto`, `thin`, and `none` in any case. Mobile Chromium and Safari draw overlay scrollbars, which take no layout space, so the property never changes the layout. For a scroller with `none`, the core sets a flag in the node's scroll axes, and the hosts hide the native scroll indicators (`showsVerticalScrollIndicator` on iOS and `isVerticalScrollBarEnabled` on Android). The value on the root element applies to the viewport. `thin` keeps the platform's indicators, which are already thin. Tests cover the computed values in the oracle's ScrollbarWidth fixture and the flag in a core test.
+
 ### 2026-12-14: clip
 
 - `clip: rect()` only works on boxes with `position: absolute` or `fixed`, as in Chromium; on other boxes it has no effect. Each `auto` edge is the border box's edge. Because the clip rectangle snaps to device pixels the way Chromium snaps its CSS clip, its edges are hard, not antialiased. The core turns the rectangle into the same clip that `clip-path` uses, which clips the box and the descendants it paints itself.

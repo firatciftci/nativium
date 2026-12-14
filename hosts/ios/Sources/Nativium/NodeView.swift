@@ -288,8 +288,9 @@ final class Scroller: UIScrollView {
     bouncesHorizontally = overscroll.x != 2
     bouncesVertically = overscroll.y != 2
     alwaysBounceVertical = vertical && overscroll.y != 2
-    showsHorizontalScrollIndicator = horizontal
-    showsVerticalScrollIndicator = vertical
+    let shown = axes & 4 == 0
+    showsHorizontalScrollIndicator = horizontal && shown
+    showsVerticalScrollIndicator = vertical && shown
     if !isTracking, !isDecelerating {
       let clamped = clamp(contentOffset)
       if clamped != contentOffset { contentOffset = clamped }
