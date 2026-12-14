@@ -13,10 +13,9 @@ import {
   networkInformation,
   updateNetwork,
 } from "./network-information.ts";
+import { sanitizedVibration } from "./vibration.ts";
 
 const INTERNAL = Symbol("device");
-const PATTERN_LENGTH_MAX = 99;
-const DURATION_MAX = 10_000;
 const LOCK_TYPES = new Set([
   "any",
   "natural",
@@ -60,10 +59,7 @@ function isHidden(): boolean {
 
 function didStartVibration(requested: Array<number>): boolean {
   if (isHidden()) return false;
-  const durations = requested
-    .slice(0, PATTERN_LENGTH_MAX)
-    .map((duration) => Math.min(duration, DURATION_MAX));
-  if (durations.length % 2 === 0) durations.pop();
+  const durations = sanitizedVibration(requested);
   Device.vibrate(durations.some((duration) => duration > 0) ? durations : []);
   return true;
 }

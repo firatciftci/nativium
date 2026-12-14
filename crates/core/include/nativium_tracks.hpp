@@ -2,6 +2,7 @@
 
 #include <jsi/jsi.h>
 
+#include <chrono>
 #include <memory>
 #include <utility>
 
@@ -33,6 +34,18 @@ inline void installTracks(facebook::jsi::Runtime &rt, facebook::jsi::Object &hos
   };
   method("clone", 1, [table, id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     return jsi::Value(static_cast<double>(table->track_clone(id(args, count, 0))));
+  });
+  method("captureCanvas", 1, [table](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    double rate = count > 0 && args[0].isNumber() ? args[0].asNumber() : 0;
+    uint32_t source = sn_canvas_capture(rate);
+    jsi::Array result(rt, 2);
+    result.setValueAtIndex(rt, 0, static_cast<double>(source));
+    result.setValueAtIndex(rt, 1, static_cast<double>(table->track_create(source)));
+    return result;
+  });
+  method("pushCanvas", 2, [id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    return jsi::Value(sn_canvas_capture_push(id(args, count, 0), id(args, count, 1), now.count()));
   });
   method("stop", 1, [table, id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     table->track_stop(id(args, count, 0));

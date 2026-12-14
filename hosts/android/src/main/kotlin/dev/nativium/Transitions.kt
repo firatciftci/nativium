@@ -57,9 +57,10 @@ internal class Transitions(context: Context, private val root: NativiumView) {
         if (request.optBoolean("live")) live.add(shot) else capture(shot)
       }
       "release" -> {
-        images.clear()
-        viewers.clear()
-        live.clear()
+        val prefix = request.optString("image")
+        images.keys.removeAll { it.startsWith(prefix) }
+        viewers.keys.removeAll { it.startsWith(prefix) }
+        live.removeAll { it.image.startsWith(prefix) }
       }
     }
   }

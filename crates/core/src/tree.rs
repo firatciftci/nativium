@@ -417,6 +417,7 @@ pub struct Node {
     pub slot: Option<NodeId>,
     pub host: Option<NodeId>,
     pub anchors: std::cell::Cell<u8>,
+    pub positional: std::cell::Cell<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -431,6 +432,10 @@ pub struct Links {
 pub const ANCHORS_HAS: u8 = 1;
 pub const ANCHORS_HAS_NON_SUBJECT: u8 = 2;
 
+pub const POSITIONAL_ALL: u8 = 1;
+pub const POSITIONAL_LATER: u8 = 2;
+pub const POSITIONAL_EDGE: u8 = 4;
+
 impl Node {
     fn new(kind: Kind) -> Self {
         Self {
@@ -444,6 +449,7 @@ impl Node {
             slot: None,
             host: None,
             anchors: std::cell::Cell::new(0),
+            positional: std::cell::Cell::new(0),
         }
     }
 
@@ -465,12 +471,12 @@ pub struct Tree {
     shadows: u32,
     frames: Vec<NodeId>,
     namespaces: Vec<String>,
-    pub transition: Transition,
+    pub transitions: Vec<Transition>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Transition {
-    pub is_active: bool,
+    pub scope: NodeId,
     pub types: Vec<String>,
     pub names: Vec<(String, Vec<String>)>,
 }
@@ -492,7 +498,7 @@ impl Tree {
             shadows: 0,
             frames: Vec::new(),
             namespaces: Vec::new(),
-            transition: Transition::default(),
+            transitions: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -1189,6 +1195,12 @@ impl Tree {
             }
         }
         out
+    }
+
+    pub fn transition_of(&self, scope: NodeId) -> Option<&Transition> {
+        self.transitions
+            .iter()
+            .find(|transition| transition.scope == scope)
     }
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {

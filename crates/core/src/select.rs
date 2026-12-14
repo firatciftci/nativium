@@ -89,6 +89,7 @@ pub enum PseudoClass {
     TargetAfter,
     ActiveViewTransition,
     ActiveViewTransitionType(Box<[Box<str>]>),
+    TransitionScope(crate::tree::NodeId),
     Dir(bool),
     Lang(Box<str>),
     State(Name),
@@ -234,6 +235,7 @@ impl ToCss for PseudoClass {
             }
             Self::State(name) => return write!(dest, ":state({})", name.0),
             Self::ActiveViewTransition => ":active-view-transition",
+            Self::TransitionScope(scope) => return write!(dest, ":-sn-transition-scope({scope})"),
             Self::ActiveViewTransitionType(types) => {
                 dest.write_str(":active-view-transition-type(")?;
                 for (index, name) in types.iter().enumerate() {
@@ -292,15 +294,17 @@ pub enum Part {
     Root,
     Group,
     ImagePair,
+    GroupChildren,
     Old,
     New,
 }
 
 impl Part {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Root,
         Self::Group,
         Self::ImagePair,
+        Self::GroupChildren,
         Self::Old,
         Self::New,
     ];
@@ -310,6 +314,7 @@ impl Part {
             Self::Root => "::view-transition",
             Self::Group => "::view-transition-group",
             Self::ImagePair => "::view-transition-image-pair",
+            Self::GroupChildren => "::view-transition-group-children",
             Self::Old => "::view-transition-old",
             Self::New => "::view-transition-new",
         }
@@ -687,6 +692,13 @@ impl<'i> selectors::parser::Parser<'i> for SelectorParser {
             })?;
             return Ok(PseudoClass::ActiveViewTransitionType(types.into()));
         }
+        if name.eq_ignore_ascii_case("-sn-transition-scope") {
+            let scope = parser.expect_integer()?;
+            let scope = crate::tree::NodeId::try_from(scope).map_err(|_| {
+                ParseError::custom(SelectorParseErrorKind::UnsupportedPseudoClassOrElement)
+            })?;
+            return Ok(PseudoClass::TransitionScope(scope));
+        }
         if name.eq_ignore_ascii_case("-sn-host-context") {
             let list = SelectorList::parse(self, parser, ParseRelative::No)?;
             return Ok(PseudoClass::HostContext(Box::new(list)));
@@ -842,7 +854,9 @@ impl<'a> El<'a> {
             PseudoClass::TargetCurrent => state.has(State::TARGET_CURRENT),
             PseudoClass::TargetBefore => state.has(State::TARGET_BEFORE),
             PseudoClass::TargetAfter => state.has(State::TARGET_AFTER),
-            PseudoClass::ActiveViewTransition | PseudoClass::ActiveViewTransitionType(_) => false,
+            PseudoClass::ActiveViewTransition
+            | PseudoClass::ActiveViewTransitionType(_)
+            | PseudoClass::TransitionScope(_) => false,
             PseudoClass::Disabled => is_button && state.has(State::DISABLED),
             PseudoClass::Enabled => is_button && !state.has(State::DISABLED),
             _ => false,
@@ -1175,20 +1189,15 @@ impl selectors::Element for El<'_> {
             PseudoClass::TargetCurrent => data.state.has(State::TARGET_CURRENT),
             PseudoClass::TargetBefore => data.state.has(State::TARGET_BEFORE),
             PseudoClass::TargetAfter => data.state.has(State::TARGET_AFTER),
-            PseudoClass::ActiveViewTransition => {
-                self.id == crate::tree::HTML && self.tree.transition.is_active
-            }
+            PseudoClass::ActiveViewTransition => self.tree.transition_of(self.id).is_some(),
             PseudoClass::ActiveViewTransitionType(types) => {
-                self.id == crate::tree::HTML
-                    && self.tree.transition.is_active
-                    && types.iter().any(|wanted| {
-                        self.tree
-                            .transition
-                            .types
-                            .iter()
-                            .any(|known| **known == **wanted)
-                    })
+                self.tree.transition_of(self.id).is_some_and(|transition| {
+                    types
+                        .iter()
+                        .any(|wanted| transition.types.iter().any(|known| **known == **wanted))
+                })
             }
+            PseudoClass::TransitionScope(scope) => self.id == *scope,
             PseudoClass::Dir(rtl) => self.directionality() == *rtl,
             PseudoClass::Lang(range) => self.language().is_some_and(|language| {
                 language.len() >= range.len()
@@ -1215,9 +1224,8 @@ impl selectors::Element for El<'_> {
                     && (part == Part::Root
                         || self
                             .tree
-                            .transition
-                            .names
-                            .get(usize::from(index))
+                            .transition_of(self.id)
+                            .and_then(|transition| transition.names.get(usize::from(index)))
                             .is_some_and(|(name, classes)| transition_matches(*arg, name, classes)))
             }
             (Some(Generated::Button(mask)), PseudoElement::ScrollButton(arg)) => {
@@ -1238,6 +1246,26 @@ impl selectors::Element for El<'_> {
         if anchors != 0 {
             let cell = &self.tree.node(self.id).anchors;
             cell.set(cell.get() | anchors);
+        }
+        let mut positional = 0;
+        if flags.intersects(
+            ElementSelectorFlags::HAS_SLOW_SELECTOR
+                | ElementSelectorFlags::MAY_HAVE_TREE_COUNTING_FUNCTION,
+        ) {
+            positional |= crate::tree::POSITIONAL_ALL;
+        }
+        if flags.contains(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS) {
+            positional |= crate::tree::POSITIONAL_LATER;
+        }
+        if flags.contains(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR) {
+            positional |= crate::tree::POSITIONAL_EDGE;
+        }
+        if positional != 0
+            && self.virt.is_none()
+            && let Some(parent) = self.tree.node(self.id).dom.parent
+        {
+            let cell = &self.tree.node(parent).positional;
+            cell.set(cell.get() | positional);
         }
     }
 

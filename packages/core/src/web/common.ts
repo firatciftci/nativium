@@ -180,6 +180,7 @@ defineFrom("webgpu", [
 
 if (native?.tracks != null)
   defineFrom("mediastream", [
+    "CanvasCaptureMediaStreamTrack",
     "MediaStream",
     "MediaStreamTrack",
     "MediaStreamTrackEvent",
@@ -187,12 +188,16 @@ if (native?.tracks != null)
 
 if (native?.webrtc != null)
   defineFrom("webrtc", [
+    "RTCCertificate",
+    "RTCDTMFSender",
+    "RTCDTMFToneChangeEvent",
     "RTCDataChannel",
     "RTCDataChannelEvent",
     "RTCDtlsTransport",
     "RTCError",
     "RTCErrorEvent",
     "RTCIceCandidate",
+    "RTCIceTransport",
     "RTCPeerConnection",
     "RTCPeerConnectionIceErrorEvent",
     "RTCPeerConnectionIceEvent",
@@ -201,6 +206,7 @@ if (native?.webrtc != null)
     "RTCRtpTransceiver",
     "RTCSctpTransport",
     "RTCSessionDescription",
+    "RTCStatsReport",
     "RTCTrackEvent",
   ]);
 

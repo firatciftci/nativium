@@ -1,5 +1,6 @@
 import type { HostStorage } from "#host";
 import { nativeHost } from "#connection";
+import type { RequestWire, UIOptions } from "./background-fetch-objects.ts";
 import type { Request } from "./fetch.ts";
 import type { MessagePort } from "./messaging.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
@@ -11,6 +12,16 @@ import type {
   WorkerState,
 } from "./service-worker-objects.ts";
 import type { CallFailure, ClientInfo } from "./service-worker-scope.ts";
+import {
+  backgroundFetchIds,
+  backgroundFetchOf,
+  backgroundFetchResponse,
+  forgetBackgroundFetch,
+  isBackgroundFetchAborted,
+  listenToBackgroundFetch,
+  startBackgroundFetch,
+  updateBackgroundFetchUI,
+} from "./background-fetch.ts";
 import {
   dispatch,
   DOMException,
@@ -51,6 +62,15 @@ import {
   subscribePush,
 } from "./push.ts";
 import { serviceObjects, ServiceRealm } from "./service-worker-objects.ts";
+import {
+  forgetSync,
+  listenToSync,
+  periodicSyncTags,
+  registerPeriodicSync,
+  registerSync,
+  syncTags,
+  unregisterPeriodicSync,
+} from "./sync.ts";
 
 type ScriptType = "classic" | "module";
 
@@ -392,6 +412,8 @@ function forget(registration: Registration): void {
   registry.delete(registration.scope);
   forgetNotifications(registration.scope);
   forgetPush(registration.scope);
+  forgetSync(registration.scope);
+  forgetBackgroundFetch(registration.scope);
   realm().forget(registration.scope);
   persist();
 }
@@ -481,6 +503,24 @@ const CALLS: Record<
   pushSubscription: async (_version, scope) => pushSubscription(String(scope)),
   pushUnsubscribe: async (_version, scope) => isUnsubscribed(String(scope)),
   pushPermission: async () => pushPermission(),
+  syncRegister: async (_version, scope, tag) =>
+    registerSync(String(scope), String(tag)),
+  syncTags: async (_version, scope) => syncTags(String(scope)),
+  periodicSyncRegister: async (_version, scope, tag, minInterval) =>
+    registerPeriodicSync(String(scope), String(tag), Number(minInterval)),
+  periodicSyncTags: async (_version, scope) => periodicSyncTags(String(scope)),
+  periodicSyncUnregister: async (_version, scope, tag) =>
+    unregisterPeriodicSync(String(scope), String(tag)),
+  backgroundFetchGet: async (_version, scope, id) =>
+    backgroundFetchOf(String(scope), String(id)),
+  backgroundFetchIds: async (_version, scope) =>
+    backgroundFetchIds(String(scope)),
+  backgroundFetchAbort: async (_version, key) =>
+    isBackgroundFetchAborted(String(key)),
+  backgroundFetchResponse: async (_version, key, index) =>
+    backgroundFetchResponse(String(key), Number(index)),
+  backgroundFetchUpdateUI: async (_version, key, options) =>
+    updateBackgroundFetchUI(String(key), options as UIOptions),
   claim: (version) => {
     if (version.registration.active !== version)
       throw new DOMException(
@@ -794,6 +834,22 @@ function realm(): ServiceRealm {
       unsubscribe: isUnsubscribed,
       permissionState: async () => pushPermission(),
     },
+    sync: {
+      register: registerSync,
+      tags: syncTags,
+      registerPeriodic: registerPeriodicSync,
+      periodicTags: periodicSyncTags,
+      unregisterPeriodic: unregisterPeriodicSync,
+    },
+    backgroundFetch: {
+      fetch: async (scope, id, requests: Array<RequestWire>, options) =>
+        startBackgroundFetch(scope, id, requests, options),
+      get: backgroundFetchOf,
+      ids: backgroundFetchIds,
+      abort: isBackgroundFetchAborted,
+      response: backgroundFetchResponse,
+      updateUI: updateBackgroundFetchUI,
+    },
   });
   return realms.current;
 }
@@ -1068,6 +1124,21 @@ export function installServiceWorkers(): Record<string, unknown> {
       { record, action: response.action },
     );
   });
+  listenToSync(async (scope, type, init) => {
+    container();
+    const version = registry.get(scope)?.active;
+    return version == null ? null : isFired(version, type, init);
+  });
+  listenToBackgroundFetch(
+    async (scope, type, init) => {
+      container();
+      const version = registry.get(scope)?.active;
+      return version == null ? null : isFired(version, type, init);
+    },
+    (info) => {
+      broadcast(["backgroundFetch", info]);
+    },
+  );
   listenToPush(async (scope, data) => {
     container();
     const version = registry.get(scope)?.active;

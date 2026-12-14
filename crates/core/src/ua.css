@@ -1023,3 +1023,7 @@ form:-sn-quirks {
 :active-view-transition {
   view-transition-name: root;
 }
+
+:active-view-transition:not(:root) {
+  view-transition-group: contain;
+}

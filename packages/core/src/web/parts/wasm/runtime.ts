@@ -8,15 +8,21 @@ export type FuncType = { params: Array<string>; results: Array<string> };
 
 type ErrorType = new (message: string) => Error;
 
+type Suspension = { promise: Promise<unknown>; results: Array<string> };
+
+type Outcome = { value: unknown } | { id: number; suspension: Suspension };
+
 function heapOf(type: string): string {
   return type.replace(/^ref (?:null )?/, "");
 }
 
 const KIND_I31 = 1;
+const CODES_PER_CALL = 1024;
 const KIND_GC = 2;
 const I31_LIMIT = 2 ** 30;
 const ANY_HEAPS = new Set([
   "any",
+  "i16-array",
   "eq",
   "i31",
   "struct",
@@ -65,10 +71,16 @@ export class Runtime {
   #nextExtern = 1;
   #nextImport = 1;
   #pending: unknown;
+  #suspension: Suspension | undefined;
+  readonly #suspendable: Array<boolean> = [];
   readonly #uncatchable = new WeakSet<object>();
   readonly #runtimeError: ErrorType;
+  readonly #suspendError: ErrorType;
   readonly #externs = new Map<number, unknown>();
-  readonly #imports = new Map<number, { target: Callable; type: FuncType }>();
+  readonly #imports = new Map<
+    number,
+    { target: Callable; type: FuncType; isSuspending: boolean }
+  >();
   readonly #functions = new Map<number, Callable>();
   readonly #handles = new WeakMap<object, number>();
   readonly #gcObjects = new Map<number, GcEntry>();
@@ -82,20 +94,27 @@ export class Runtime {
   readonly #f32: Float32Array;
   readonly #i32: Int32Array;
   readonly #u32: Uint32Array;
+  readonly #u16: Uint16Array;
   readonly #i64: BigInt64Array;
   readonly host: WasmHost;
   onGrow: () => void = () => {};
   exceptionHandle: (value: unknown) => number | undefined = () => {};
   exceptionOf: (handle: number) => unknown = () => {};
 
-  constructor(factory: WasmFactory, runtimeError: ErrorType) {
+  constructor(
+    factory: WasmFactory,
+    runtimeError: ErrorType,
+    suspendError: ErrorType,
+  ) {
     this.#runtimeError = runtimeError;
+    this.#suspendError = suspendError;
     this.host = factory.create((index, base) => this.#dispatch(index, base));
     const scratch = this.host.scratch();
     this.#f64 = new Float64Array(scratch);
     this.#f32 = new Float32Array(scratch);
     this.#i32 = new Int32Array(scratch);
     this.#u32 = new Uint32Array(scratch);
+    this.#u16 = new Uint16Array(scratch);
     this.#i64 = new BigInt64Array(scratch);
   }
 
@@ -172,19 +191,109 @@ export class Runtime {
     if (entry == null) return STATUS.thrown;
     const { params, results } = entry.type;
     const saved = this.#top;
+    const canSuspend = this.#suspendable.at(-1) === true;
     this.#top = base + Math.max(params.length, results.length);
+    this.#suspendable.push(false);
     try {
       this.drain();
+      if (!canSuspend && entry.isSuspending)
+        throw new this.#suspendError("trying to suspend JS frames");
       const args = params.map((param, offset) =>
         this.read(base + offset, param),
       );
       const result = Reflect.apply(entry.target, undefined, args);
+      if (entry.isSuspending) {
+        this.#suspension = { promise: Promise.resolve(result), results };
+        return STATUS.suspended;
+      }
       this.#writeResults(base, results, result);
       return STATUS.ok;
     } catch (error) {
       return this.#throwInto(base, error);
     } finally {
+      this.#suspendable.pop();
       this.#top = saved;
+    }
+  }
+
+  #results(base: number, results: Array<string>): unknown {
+    if (results.length === 1) return this.read(base, results[0] ?? "");
+    if (results.length === 0) return undefined;
+    return results.map((result, index) => this.read(base + index, result));
+  }
+
+  #outcome(status: number, base: number, results: Array<string>): Outcome {
+    const suspension = this.#suspension;
+    this.#suspension = undefined;
+    if (suspension != null && status === STATUS.suspended)
+      return { id: this.#u32[base * 2] ?? 0, suspension };
+    const error = status === STATUS.ok ? undefined : this.error(status, base);
+    this.drain();
+    if (status !== STATUS.ok) throw error;
+    return { value: this.#results(base, results) };
+  }
+
+  async #finish(outcome: Outcome, results: Array<string>): Promise<unknown> {
+    if (!("id" in outcome)) return outcome.value;
+    let isFulfilled = true;
+    let value: unknown;
+    try {
+      value = await outcome.suspension.promise;
+    } catch (error) {
+      isFulfilled = false;
+      value = error;
+    }
+    const { id, suspension } = outcome;
+    return this.#finish(
+      this.#resume(id, suspension.results, results, isFulfilled, value),
+      results,
+    );
+  }
+
+  #resume(
+    id: number,
+    written: Array<string>,
+    results: Array<string>,
+    isFulfilled: boolean,
+    value: unknown,
+  ): Outcome {
+    const width = Math.max(written.length, results.length, 1);
+    const base = this.reserve(width);
+    this.#suspendable.push(true);
+    try {
+      let status: number = STATUS.ok;
+      try {
+        if (!isFulfilled) throw value;
+        this.#writeResults(base, written, value);
+      } catch (error) {
+        status = this.#throwInto(base, error);
+      }
+      return this.#outcome(
+        this.host.resume(id, status, base, width),
+        base,
+        results,
+      );
+    } finally {
+      this.#suspendable.pop();
+      this.restore(base);
+    }
+  }
+
+  #enter(handle: number, type: FuncType, args: Array<unknown>): Outcome {
+    const { params, results } = type;
+    const base = this.reserve(Math.max(params.length, results.length, 1));
+    this.#suspendable.push(true);
+    try {
+      for (const [index, param] of params.entries())
+        this.write(base + index, param, args[index]);
+      return this.#outcome(
+        this.host.invokeSuspendable(handle, base),
+        base,
+        results,
+      );
+    } finally {
+      this.#suspendable.pop();
+      this.restore(base);
     }
   }
 
@@ -201,6 +310,28 @@ export class Runtime {
     }
     this.#u32[base * 2] = this.#externId(error);
     return STATUS.js;
+  }
+
+  #copyCodes(
+    handle: number,
+    start: number,
+    count: number,
+    isWrite: boolean,
+    each: (codes: Uint16Array, done: number) => void,
+  ): void {
+    for (let done = 0; done < count; done += CODES_PER_CALL) {
+      const size = Math.min(CODES_PER_CALL, count - done);
+      const base = this.reserve(Math.ceil(size / 4));
+      try {
+        const codes = this.#u16.subarray(base * 4, base * 4 + size);
+        if (isWrite) each(codes, done);
+        if (!this.host.arrayCopy(handle, start + done, size, base, isWrite))
+          this.trap("array element access out of bounds");
+        if (!isWrite) each(codes, done);
+      } finally {
+        this.restore(base);
+      }
+    }
   }
 
   #writeResults(base: number, results: Array<string>, value: unknown): void {
@@ -345,12 +476,44 @@ export class Runtime {
       const error = status === STATUS.ok ? undefined : this.error(status, base);
       this.drain();
       if (status !== STATUS.ok) throw error;
-      if (results.length === 1) return this.read(base, results[0] ?? "");
-      if (results.length === 0) return undefined;
-      return results.map((result, index) => this.read(base + index, result));
+      return this.#results(base, results);
     } finally {
       this.restore(base);
     }
+  }
+
+  async promising(handle: number, args: Array<unknown>): Promise<unknown> {
+    const type = this.json<FuncType>(this.host.funcType(handle));
+    return this.#finish(this.#enter(handle, type, args), type.results);
+  }
+
+  trap(message: string): never {
+    const error = new this.#runtimeError(message);
+    this.#uncatchable.add(error);
+    throw error;
+  }
+
+  gcHandle(value: unknown): number | undefined {
+    return isObject(value) ? this.#gcHandles.get(value) : undefined;
+  }
+
+  arrayLength(handle: number): number {
+    return this.host.arrayLength(handle);
+  }
+
+  arrayText(handle: number, start: number, count: number): string {
+    const parts: Array<string> = [];
+    this.#copyCodes(handle, start, count, false, (codes) => {
+      parts.push(String.fromCharCode(...codes));
+    });
+    return parts.join("");
+  }
+
+  setArrayText(handle: number, start: number, text: string): void {
+    this.#copyCodes(handle, start, text.length, true, (codes, done) => {
+      for (const index of codes.keys())
+        codes[index] = text.charCodeAt(done + index);
+    });
   }
 
   functionHandle(value: unknown): number | undefined {
@@ -377,10 +540,14 @@ export class Runtime {
     return method;
   }
 
-  importFunction(target: Callable, type: FuncType): number {
+  importFunction(
+    target: Callable,
+    type: FuncType,
+    isSuspending = false,
+  ): number {
     const id = this.#nextImport;
     this.#nextImport += 1;
-    this.#imports.set(id, { target, type });
+    this.#imports.set(id, { target, type, isSuspending });
     return id;
   }
 }

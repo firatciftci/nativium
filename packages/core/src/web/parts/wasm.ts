@@ -15,7 +15,9 @@ import {
 } from "./wasm/convert.ts";
 import { createExceptions } from "./wasm/exceptions.ts";
 import { CREATE, detach, IMPORT_JS, STATUS } from "./wasm/host.ts";
+import { createJspi } from "./wasm/jspi.ts";
 import { Runtime } from "./wasm/runtime.ts";
+import { STRING_BUILTINS, stringBuiltins } from "./wasm/strings.ts";
 
 export type { WasmFactory, WasmHost } from "./wasm/host.ts";
 
@@ -27,14 +29,24 @@ type ExternType =
   | { kind: "table"; type: Limits & { element: string } }
   | { kind: "global"; type: GlobalType }
   | { kind: "tag"; type: FuncType };
-type ImportEntry = ExternType & { module: string; name: string };
+type ImportEntry = ExternType & {
+  module: string;
+  name: string;
+  offset?: number;
+};
 type ExportEntry = ExternType & { name: string; index?: number };
 type Description = {
   imports: Array<ImportEntry>;
   exports: Array<ExportEntry>;
   size: number;
 };
-type Compiled = { handle: number; description: Description };
+type Compiled = {
+  handle: number;
+  description: Description;
+  provided: Array<boolean>;
+  options: CompileOptions;
+};
+type CompileOptions = { strings: boolean; constants: string | null };
 type ErrorType = new (message: string) => Error;
 type Raw = new (...args: Array<unknown>) => object;
 type Exports = Record<string, unknown>;
@@ -163,6 +175,52 @@ async function later<T>(run: () => T): Promise<T> {
   return run();
 }
 
+const NO_OPTIONS: CompileOptions = { strings: false, constants: null };
+const STRING_MODULE = "wasm:js-string";
+const EXTERN_TYPES = new Set(["ref null extern", "ref extern"]);
+
+function compileOptions(value: unknown): CompileOptions {
+  if (!isObject(value)) return NO_OPTIONS;
+  const builtins: unknown = Reflect.get(value, "builtins");
+  const constants: unknown = Reflect.get(value, "importedStringConstants");
+  const names =
+    isObject(builtins) &&
+    typeof Reflect.get(builtins, Symbol.iterator) === "function"
+      ? [...(builtins as Iterable<unknown>)]
+      : [];
+  return {
+    strings: names.includes("js-string"),
+    constants: typeof constants === "string" ? constants : null,
+  };
+}
+
+function at(entry: ImportEntry): string {
+  return entry.offset == null ? "" : ` @+${entry.offset}`;
+}
+
+function provision(
+  description: Description,
+  options: CompileOptions,
+): Array<boolean | string> {
+  return description.imports.map((entry, index) => {
+    const builtin =
+      options.strings && entry.module === STRING_MODULE
+        ? STRING_BUILTINS.get(entry.name)
+        : undefined;
+    if (builtin != null)
+      return entry.kind === "function" &&
+        JSON.stringify(entry.type) === JSON.stringify(builtin)
+        ? true
+        : `Imported builtin function "${STRING_MODULE}" "${entry.name}" has incorrect signature${at(entry)}`;
+    if (entry.module !== options.constants) return false;
+    return entry.kind === "global" &&
+      !entry.type.mutable &&
+      EXTERN_TYPES.has(entry.type.value)
+      ? true
+      : `String constant import #${index} "${entry.name}" must be an immutable global subtyping externref${at(entry)}`;
+  });
+}
+
 function limits(
   descriptor: object,
   context: string,
@@ -229,7 +287,8 @@ export function createWebAssembly(
   const CompileError = defineError("CompileError");
   const LinkError = defineError("LinkError");
   const RuntimeError = defineError("RuntimeError");
-  const runtime = new Runtime(factory, RuntimeError);
+  const SuspendError = defineError("SuspendError");
+  const runtime = new Runtime(factory, RuntimeError, SuspendError);
   const { host } = runtime;
   const { internal } = factory;
   const forward = (name: string): Callable | null =>
@@ -237,21 +296,40 @@ export function createWebAssembly(
       ? (Reflect.get(internal.namespace, name) as Callable)
       : null;
 
-  const compile = (bytes: Uint8Array, context: string): Compiled => {
+  const finish = (
+    handle: number,
+    context: string,
+    options: CompileOptions,
+  ): Compiled => {
+    const description = runtime.json<Description>(host.describe(handle));
+    const provided = provision(description, options);
+    const error = provided.find((value) => typeof value === "string");
+    if (error != null) {
+      host.release(handle);
+      throw new CompileError(`${context}: ${error}`);
+    }
+    return { handle, description, provided: provided.map(Boolean), options };
+  };
+
+  const compile = (
+    bytes: Uint8Array,
+    context: string,
+    options = NO_OPTIONS,
+  ): Compiled => {
     const header = headerError(bytes);
     if (header != null) throw new CompileError(`${context}: ${header}`);
     const handle = host.compile(bytes);
     if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
-    const description = runtime.json<Description>(host.describe(handle));
-    return { handle, description };
+    return finish(handle, context, options);
   };
 
   const compileLater = async (
     bytes: Uint8Array,
     context: string,
+    options = NO_OPTIONS,
   ): Promise<Compiled> => {
     if (bytes.length < OFF_THREAD || headerError(bytes) != null)
-      return later(() => compile(bytes, context));
+      return later(() => compile(bytes, context, options));
     const job = host.compileStart(bytes);
     for (;;) {
       await new Promise((resolve) => {
@@ -259,11 +337,7 @@ export function createWebAssembly(
       });
       const handle = host.compilePoll(job);
       if (handle === 0) throw new CompileError(`${context}: ${host.text()}`);
-      if (handle > 0)
-        return {
-          handle,
-          description: runtime.json<Description>(host.describe(handle)),
-        };
+      if (handle > 0) return finish(handle, context, options);
     }
   };
 
@@ -293,9 +367,8 @@ export function createWebAssembly(
       return isObject(value) && #compiled in value;
     }
 
-    static adopt(handle: number): RawModule {
-      const description = runtime.json<Description>(host.describe(handle));
-      return new RawModule(CREATE, { handle, description });
+    static adopt(handle: number, options: CompileOptions): RawModule {
+      return new RawModule(CREATE, finish(handle, "", options));
     }
 
     readonly #compiled!: Compiled;
@@ -313,7 +386,7 @@ export function createWebAssembly(
         throw new RangeError(
           `WebAssembly.Compile is disallowed on the main thread, if the buffer size is larger than 8MB. Use WebAssembly.compile, compile on a worker thread, or ${UNLIMITED_FLAG}`,
         );
-      this.#compiled = compile(bytes, context);
+      this.#compiled = compile(bytes, context, compileOptions(args[1]));
     }
   }
 
@@ -674,6 +747,7 @@ export function createWebAssembly(
   }
 
   const { RawTag, RawException, jsTag } = createExceptions(runtime);
+  const { RawSuspending, suspending, promising } = createJspi(runtime);
 
   const importGlobal = (entry: ImportEntry, value: unknown): number => {
     const handle = RawGlobal.handle(value);
@@ -699,6 +773,12 @@ export function createWebAssembly(
     (entry: ImportEntry, value: unknown) => [number, number] | string
   > = {
     function: (entry, value) => {
+      const suspended = suspending(value);
+      if (suspended != null)
+        return [
+          IMPORT_JS,
+          runtime.importFunction(suspended, entry.type as FuncType, true),
+        ];
       if (typeof value !== "function")
         return "function import requires a callable";
       const handle = runtime.functionHandle(value);
@@ -752,19 +832,39 @@ export function createWebAssembly(
     tag: (handle) => RawTag.of(handle),
   };
 
+  const builtinIds = new Map<string, number>();
+  let builtins: Map<string, Callable> | undefined;
+  const provide = (entry: ImportEntry): [number, number] => {
+    if (entry.kind !== "function") {
+      const linked = importers.global(entry, entry.name);
+      if (typeof linked === "string") throw new TypeError(linked);
+      return linked;
+    }
+    const known = builtinIds.get(entry.name);
+    if (known != null) return [IMPORT_JS, known];
+    builtins ??= stringBuiltins(runtime);
+    const target = builtins.get(entry.name);
+    if (target == null) throw new TypeError(entry.name);
+    const id = runtime.importFunction(target, entry.type);
+    builtinIds.set(entry.name, id);
+    return [IMPORT_JS, id];
+  };
+
   const link = (
     compiled: Compiled,
     importObject: unknown,
     context: string,
   ): Array<[number, number]> => {
-    const { imports } = compiled.description;
+    const { description, provided } = compiled;
+    const { imports } = description;
     if (importObject !== undefined && !isObject(importObject))
       throw new TypeError(`${context}: Argument 1 must be an object`);
-    if (importObject === undefined && imports.length > 0)
+    if (importObject === undefined && provided.includes(false))
       throw new TypeError(
         `${context}: Imports argument must be present and must be an object`,
       );
     return imports.map((entry, index) => {
+      if (provided[index] === true) return provide(entry);
       const namespace: unknown = Reflect.get(importObject!, entry.module);
       if (!isObject(namespace))
         throw new TypeError(
@@ -849,15 +949,17 @@ export function createWebAssembly(
 
   defineMethods(Module, {
     imports(module: unknown): unknown {
-      const { imports } = RawModule.compiled(
+      const { description, provided } = RawModule.compiled(
         module,
         "WebAssembly.Module.imports()",
-      ).description;
-      return imports.map(({ module: name, name: field, kind }) => ({
-        module: name,
-        name: field,
-        kind,
-      }));
+      );
+      return description.imports
+        .filter((_entry, index) => provided[index] !== true)
+        .map(({ module: name, name: field, kind }) => ({
+          module: name,
+          name: field,
+          kind,
+        }));
     },
     exports(module: unknown): unknown {
       const { exports } = RawModule.compiled(
@@ -905,6 +1007,7 @@ export function createWebAssembly(
     source: unknown,
     importObject: unknown,
     context: string,
+    options: CompileOptions,
   ): Promise<object> => {
     const bytes = copyBytes(source);
     if (bytes == null)
@@ -913,7 +1016,7 @@ export function createWebAssembly(
       );
     if (importObject !== undefined && !isObject(importObject))
       throw new TypeError(`${context}: Argument 1 must be an object`);
-    const compiled = await compileLater(bytes, context);
+    const compiled = await compileLater(bytes, context, options);
     const module = new RawModule(CREATE, compiled);
     const exports = await later(() =>
       instantiate(compiled, importObject, context),
@@ -949,10 +1052,23 @@ export function createWebAssembly(
   registerHostType({
     name: "WebAssembly.Module",
     matches: (value) => RawModule.is(value),
-    clone: (value) => [
-      host.share(RawModule.compiled(value, "WebAssembly.Module").handle),
-    ],
-    create: ([token = 0]) => RawModule.adopt(host.adopt(token)),
+    clone: (value) => {
+      const { handle, options } = RawModule.compiled(
+        value,
+        "WebAssembly.Module",
+      );
+      const { strings, constants } = options;
+      return [
+        host.share(handle),
+        Number(strings) + (constants == null ? 0 : 2),
+        ...[...(constants ?? "")].map((unit) => unit.codePointAt(0) ?? 0),
+      ];
+    },
+    create: ([token = 0, flags = 0, ...codes]) =>
+      RawModule.adopt(host.adopt(token), {
+        strings: (flags & 1) !== 0,
+        constants: (flags & 2) === 0 ? null : String.fromCodePoint(...codes),
+      }),
   });
   registerHostType({
     name: "WebAssembly.Memory",
@@ -970,44 +1086,73 @@ export function createWebAssembly(
 
   const namespace = {};
   defineMethods(namespace, {
-    async compile(source: unknown): Promise<unknown> {
+    promising(func: unknown): unknown {
+      return promising(func);
+    },
+    async compile(source: unknown, ...rest: Array<unknown>): Promise<unknown> {
       const native = forward("compile");
-      if (native != null) return native(source);
+      if (native != null) return native(source, ...rest);
       const context = "WebAssembly.compile()";
       const bytes = bufferArgument(source, context);
-      const compiled = await compileLater(bytes, context);
+      const options = compileOptions(rest[0]);
+      const compiled = await compileLater(bytes, context, options);
       return new RawModule(CREATE, compiled);
     },
-    validate(source: unknown): boolean {
-      const bytes = bufferArgument(source, "WebAssembly.validate()");
-      return headerError(bytes) == null && host.validate(bytes);
+    validate(source: unknown, ...rest: Array<unknown>): boolean {
+      const context = "WebAssembly.validate()";
+      const bytes = bufferArgument(source, context);
+      if (headerError(bytes) != null || !host.validate(bytes)) return false;
+      const options = compileOptions(rest[0]);
+      if (options === NO_OPTIONS) return true;
+      try {
+        host.release(compile(bytes, context, options).handle);
+        return true;
+      } catch {
+        return false;
+      }
     },
     async instantiate(
       source: unknown,
       ...rest: Array<unknown>
     ): Promise<unknown> {
-      const [importObject] = rest;
+      const [importObject, options] = rest;
       const native = forward("instantiate");
-      if (native != null) return native(source, importObject);
+      if (native != null) return native(source, ...rest);
       const context = "WebAssembly.instantiate()";
       return RawModule.is(source)
         ? instantiateModule(source as object, importObject, context)
-        : instantiateBytes(source, importObject, context);
+        : instantiateBytes(
+            source,
+            importObject,
+            context,
+            compileOptions(options),
+          );
     },
-    async compileStreaming(source: unknown): Promise<unknown> {
+    async compileStreaming(
+      source: unknown,
+      ...rest: Array<unknown>
+    ): Promise<unknown> {
       const bytes = await responseBytes(source);
-      const compiled = compile(bytes, "WebAssembly.compileStreaming()");
+      const compiled = compile(
+        bytes,
+        "WebAssembly.compileStreaming()",
+        compileOptions(rest[0]),
+      );
       return new RawModule(CREATE, compiled);
     },
     async instantiateStreaming(
       source: unknown,
       ...rest: Array<unknown>
     ): Promise<unknown> {
-      const [importObject] = rest;
+      const [importObject, options] = rest;
       const context = "WebAssembly.instantiateStreaming()";
       if (importObject !== undefined && !isObject(importObject))
         throw new TypeError(`${context}: Argument 1 must be an object`);
-      const compiled = compile(await responseBytes(source), context);
+      const compiled = compile(
+        await responseBytes(source),
+        context,
+        compileOptions(options),
+      );
       const module = new RawModule(CREATE, compiled);
       const exports = await later(() =>
         instantiate(compiled, importObject, context),
@@ -1023,9 +1168,11 @@ export function createWebAssembly(
     Global: expose(RawGlobal, "Global"),
     Tag: expose(RawTag, "Tag"),
     Exception: expose(RawException, "Exception", 2),
+    Suspending: expose(RawSuspending, "Suspending"),
     CompileError,
     LinkError,
     RuntimeError,
+    SuspendError,
   };
   for (const [name, value] of Object.entries(members))
     Object.defineProperty(namespace, name, {

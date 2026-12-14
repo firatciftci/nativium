@@ -343,7 +343,7 @@ impl Engine {
             .map(|a| {
                 let at = a.target.map_or(usize::MAX, |target| {
                     crate::view_transition::transition_rank(tree, target)
-                        .map_or_else(|| position(target), |(_, rank)| order.len() + rank)
+                        .map_or_else(|| position(target), |(_, rank, _)| order.len() + rank)
                 });
                 match a.kind {
                     Kind::Transition(_) => (0, at, a.sequence, a),
@@ -358,12 +358,12 @@ impl Engine {
                 .into_iter()
                 .map(|(_, _, _, a)| {
                     let mut state = self.state(a);
-                    if let Some((label, _)) = a
+                    if let Some((label, _, scope)) = a
                         .target
                         .and_then(|target| crate::view_transition::transition_rank(tree, target))
                     {
                         state["pseudo"] = json!(label);
-                        state["target"] = json!(HTML);
+                        state["target"] = json!(scope);
                     }
                     state
                 })

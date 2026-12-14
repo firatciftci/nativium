@@ -34,13 +34,24 @@ export const OP = {
   setDirection: 19,
   stopTransceiver: 20,
   transceivers: 21,
+  setVolume: 22,
+  outputLevel: 23,
+  getStats: 24,
+  canInsertDtmf: 25,
+  insertDtmf: 26,
+  generateCertificate: 27,
+  capabilities: 28,
+  setCodecPreferences: 29,
+  headerExtensions: 30,
+  setHeaderExtensions: 31,
+  setJitterTarget: 32,
 } as const;
 
 export const EVENT = {
   result: 1,
   channelMaxMessage: 2,
   gatheringState: 3,
-  iceConnectionState: 4,
+  iceState: 4,
   connectionState: 5,
   negotiationNeeded: 6,
   candidate: 7,
@@ -52,6 +63,10 @@ export const EVENT = {
   channelSendFailed: 13,
   sctpState: 14,
   dtlsState: 15,
+  dtmfTone: 16,
+  iceGathering: 17,
+  iceCandidate: 18,
+  icePair: 19,
 } as const;
 
 const encoder = new TextEncoder();

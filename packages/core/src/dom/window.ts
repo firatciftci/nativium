@@ -50,6 +50,7 @@ import Clipboard from "#web/clipboard.native";
 import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
+import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   deviceInterfaces,
@@ -297,6 +298,11 @@ export function matchMediaIn(
 }
 
 const screenScale: { value: number | null } = { value: null };
+
+function readScale(): number | null {
+  screenScale.value ??= (System.supported && System.scale()) || null;
+  return screenScale.value;
+}
 const lastOrientation = { angle: 0 };
 export const WINDOW_EVENTS =
   "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
@@ -896,6 +902,21 @@ function installFrameRequests(): void {
   });
 }
 
+function hardwareFields(host: ReturnType<typeof nativeHost>): object {
+  const languages = Object.freeze(
+    host?.languages != null && host.languages.length > 0
+      ? [...host.languages]
+      : ["en-US"],
+  );
+  const memory = deviceMemory(host?.physicalMemory);
+  return {
+    language: languages[0],
+    languages,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+    ...(memory != null && { deviceMemory: memory }),
+  };
+}
+
 export function installWindow(): void {
   const host = nativeHost();
   installNavigation();
@@ -984,23 +1005,14 @@ export function installWindow(): void {
     enumerable: true,
     configurable: true,
   });
-  const languages = Object.freeze(
-    host?.languages != null && host.languages.length > 0
-      ? [...host.languages]
-      : ["en-US"],
-  );
-  const memory = deviceMemory(host?.physicalMemory);
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
   else Reflect.deleteProperty(globalThis, "NavigatorUAData");
   const fields = Object.assign(navigatorFields(kind), {
-    language: languages[0],
-    languages,
+    ...hardwareFields(host),
     onLine: !System.supported || System.isOnline(),
     cookieEnabled: true,
     maxTouchPoints: 5,
-    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
-    ...(memory != null && { deviceMemory: memory }),
     locks: lockManager,
     webdriver: false,
     userActivation,
@@ -1020,6 +1032,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
@@ -1029,11 +1042,9 @@ export function installWindow(): void {
   installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
+  readScale();
   Object.defineProperty(globalThis, "devicePixelRatio", {
-    get: () => {
-      screenScale.value ??= (System.supported && System.scale()) || null;
-      return screenScale.value ?? 1;
-    },
+    get: () => readScale() ?? 1,
     set: (value: unknown) => {
       define("devicePixelRatio", value);
     },
@@ -1161,6 +1172,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...credentialsInterfaces(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,
@@ -1185,15 +1197,14 @@ export function installWindow(): void {
   gatePrerender(globalThis);
   if (isPrerendering()) {
     slots(document).visibilityState = "hidden";
-    sensorsVisibility(true);
-    gamepadVisibility(true);
-    geolocationVisibility(true);
+    familiesVisibility(true);
   }
   host.back = () => didRequestClose() || didNavigateBack();
   host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
+  if (!isPrerendering()) startVisible();
   host.visibility = (isHidden) => {
     if (isPrerendering()) return;
     setHidden(isHidden);
@@ -1205,10 +1216,20 @@ export function installWindow(): void {
   };
 }
 
-function setHidden(isHidden: boolean): void {
+function startVisible(): void {
+  if (document.visibilityState === "visible") return;
+  familiesVisibility(false);
+  slots(document).visibilityState = "visible";
+}
+
+function familiesVisibility(isHidden: boolean): void {
   sensorsVisibility(isHidden);
   gamepadVisibility(isHidden);
   geolocationVisibility(isHidden);
+}
+
+function setHidden(isHidden: boolean): void {
+  familiesVisibility(isHidden);
   if (isHidden) {
     releaseWakeLocks();
     persistPageState();

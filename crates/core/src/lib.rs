@@ -114,6 +114,13 @@ const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
 const RESTYLE_ANIMATION: u8 = 8;
 
+const PSEUDO_STATES: [(u32, &str); 4] = [
+    (State::HOVER, "hover"),
+    (State::ACTIVE, "active"),
+    (State::FOCUS, "focus"),
+    (State::FOCUS_VISIBLE, "focus-visible"),
+];
+
 const STATE_ATTRIBUTES: &[&str] = &[
     "disabled",
     "checked",
@@ -493,7 +500,7 @@ pub struct Core {
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     scroll_markers: scroll_markers::ScrollMarkers,
-    transition: view_transition::Transition,
+    transitions: view_transition::Transitions,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
@@ -590,7 +597,7 @@ impl Core {
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             scroll_markers: scroll_markers::ScrollMarkers::default(),
-            transition: view_transition::Transition::default(),
+            transitions: view_transition::Transitions::default(),
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
@@ -698,6 +705,11 @@ impl Core {
         let parsed: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
         if let Some(answer) = cssom::request(&parsed) {
             return answer.to_string();
+        }
+        if parsed.get("op").and_then(serde_json::Value::as_str) == Some("pending")
+            && !self.may_snap()
+        {
+            return serde_json::Value::Null.to_string();
         }
         self.update();
         let ops: Vec<serde_json::Value> = match parsed {
@@ -999,7 +1011,7 @@ impl Core {
             return self.letter_of(id);
         }
         if tag.starts_with("::view-transition") {
-            return (id == HTML).then(|| self.transition_pseudo(tag)).flatten();
+            return self.transition_pseudo(id, tag);
         }
         if let Some(index) = tag
             .strip_prefix(tree::Pseudo::ColumnMarker.tag())
@@ -1059,6 +1071,15 @@ impl Core {
                 self.tree
                     .element(id)
                     .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+    }
+
+    fn may_snap(&self) -> bool {
+        self.styler.dependencies().snaps
+            || (0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::declares_snap_inline(&element.style_attr))
             })
     }
 
@@ -1308,16 +1329,70 @@ impl Core {
     }
 
     fn position_changed(&mut self, id: NodeId) {
-        let dependencies = self.styler.dependencies();
+        let Some(parent) = self.tree.node(id).dom.parent else {
+            return;
+        };
+        let positional = self.tree.node(parent).positional.get();
+        let is_edge = |forward: bool| {
+            positional & tree::POSITIONAL_EDGE != 0
+                && self
+                    .element_siblings(id, Reach::Adjacent, !forward)
+                    .is_empty()
+        };
+        let reach = |flag: u8, forward: bool| {
+            if positional & (tree::POSITIONAL_ALL | flag) != 0 {
+                Reach::All
+            } else if is_edge(forward) {
+                Reach::Adjacent
+            } else {
+                Reach::None
+            }
+        };
+        let following = reach(tree::POSITIONAL_LATER, true);
+        let preceding = reach(0, false);
         let bits = self.sibling_bits();
-        let following = dependencies.following.max(dependencies.siblings);
         for sibling in self
             .element_siblings(id, following, true)
             .into_iter()
-            .chain(self.element_siblings(id, dependencies.preceding, false))
+            .chain(self.element_siblings(id, preceding, false))
         {
             self.invalidate(sibling, bits);
         }
+    }
+
+    fn states_changed(&mut self, id: NodeId, changed: u32) {
+        let known = PSEUDO_STATES.iter().fold(0, |bits, (bit, _)| bits | bit);
+        let is_option = self
+            .tree
+            .element(id)
+            .is_some_and(|element| element.tag == "option");
+        if changed & !known != 0 || is_option {
+            self.state_changed(id);
+            return;
+        }
+        for (bit, name) in PSEUDO_STATES {
+            if changed & bit != 0 {
+                self.pseudo_restyle(id, name);
+            }
+        }
+        if changed & State::FOCUS != 0 && self.styler.dependencies().focus_within {
+            let ancestors: Vec<NodeId> =
+                std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
+                    .collect();
+            for ancestor in ancestors {
+                self.pseudo_restyle(ancestor, "focus-within");
+            }
+        }
+    }
+
+    fn pseudo_restyle(&mut self, id: NodeId, name: &str) {
+        let found = self
+            .styler
+            .invalidation()
+            .pseudo(name)
+            .map(|(scope, targets)| (scope, targets.clone()));
+        let (scope, targets) = found.unwrap_or_default();
+        self.scope_restyle(id, scope, &targets);
     }
 
     fn attribute_restyle(&mut self, id: NodeId, name: &str, before: &[String]) {
@@ -1343,12 +1418,21 @@ impl Core {
         for key in after.iter().filter(|key| !before.contains(key)) {
             add(lookup(key));
         }
+        self.scope_restyle(id, scope, &targets);
+    }
+
+    fn scope_restyle(
+        &mut self,
+        id: NodeId,
+        scope: invalidation::Scope,
+        targets: &invalidation::Targets,
+    ) {
         if scope.descendants && (targets.whole || self.tree.mode_of(id) == style::Mode::Quirks) {
             self.invalidate(id, RESTYLE_SUBTREE);
         } else {
             self.invalidate(id, RESTYLE_SELF);
             if scope.descendants {
-                self.invalidate_targets(id, &targets);
+                self.invalidate_targets(id, targets);
             }
         }
         if scope.children && !scope.descendants {
@@ -1612,15 +1696,18 @@ impl Core {
                     self.attribute_changed(args[0], name, &before);
                 }
                 op::SET_STATE => {
+                    let mut changed = u32::MAX;
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         let owned = State::ACTIVE | scroll_markers::TARGETS;
+                        let before = element.state.0;
                         element.state = State((element.state.0 & owned) | (args[1] & !owned));
+                        changed = before ^ element.state.0;
                         self.focused.retain(|&id| id != args[0]);
                         if element.state.has(State::FOCUS) {
                             self.focused.push(args[0]);
                         }
                     }
-                    self.state_changed(args[0]);
+                    self.states_changed(args[0], changed);
                     self.theme_changed(args[0]);
                 }
                 op::SET_NATURAL_SIZE => {
@@ -2281,6 +2368,8 @@ impl Core {
                         capability::adjust(&mut style, &initial);
                     }
                 }
+                style.transition_scope = self.is_transition_scope(id);
+                style.view_transition_scope |= style.transition_scope;
                 style.skipped = match style.content_visibility {
                     container::HIDDEN => true,
                     container::AUTO => {

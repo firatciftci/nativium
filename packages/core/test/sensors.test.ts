@@ -26,6 +26,12 @@ async function wait(ms = 20): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function next(target: EventTarget, type: string): Promise<void> {
+  await new Promise((resolve) => {
+    target.addEventListener(type, resolve, { once: true });
+  });
+}
+
 it("activates a sensor, rounds its readings, and fires reading only on change", async () => {
   const app = render(Counter);
   app.sensors.available.add("accelerometer");
@@ -39,18 +45,26 @@ it("activates a sensor, rounds its readings, and fires reading only on change", 
       `reading ${accelerometer.x} ${accelerometer.y} ${accelerometer.z}`,
     );
   });
+  const activated = next(accelerometer, "activate");
   accelerometer.start();
-  await wait();
+  await activated;
   expect(app.sensors.running.get("accelerometer")).toBe(60);
   expect([accelerometer.activated, accelerometer.hasReading]).toEqual([
     true,
     false,
   ]);
+  let reading = next(accelerometer, "reading");
   app.sensors.sample("accelerometer", [0.04, -9.8066, 0.25]);
-  await wait();
+  await reading;
+  reading = next(accelerometer, "reading");
   app.sensors.sample("accelerometer", [0.01, -9.83, 0.27]);
-  await wait();
-  expect(events).toEqual(["activate", "reading 0 -9.8 0.30000000000000004"]);
+  app.sensors.sample("accelerometer", [0.5, -9.83, 0.27]);
+  await reading;
+  expect(events).toEqual([
+    "activate",
+    "reading 0 -9.8 0.30000000000000004",
+    "reading 0.5 -9.8 0.30000000000000004",
+  ]);
   expect(typeof accelerometer.timestamp).toBe("number");
   accelerometer.stop();
   expect(app.sensors.running.has("accelerometer")).toBe(false);

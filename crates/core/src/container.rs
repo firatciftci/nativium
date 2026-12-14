@@ -128,6 +128,9 @@ pub fn used_contain(style: &ComputedStyle, replaced: bool) -> u8 {
     if style.skipped {
         bits |= CONTAIN_SIZE;
     }
+    if style.transition_scope {
+        bits |= CONTAIN_LAYOUT;
+    }
     match style.container_type {
         SIZE => bits |= CONTAIN_SIZE | CONTAIN_STYLE,
         INLINE_SIZE => bits |= CONTAIN_INLINE_SIZE | CONTAIN_STYLE,

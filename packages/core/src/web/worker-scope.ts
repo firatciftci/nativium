@@ -313,6 +313,8 @@ if (service != null) {
     onnotificationclose: null,
     onpush: null,
     onpushsubscriptionchange: null,
+    onsync: null,
+    onperiodicsync: null,
   });
   const interfaces = { ...serviceObjects(), ...serviceScopeInterfaces };
   for (const [name, value] of Object.entries(interfaces)) define(name, value);

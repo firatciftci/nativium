@@ -15,6 +15,7 @@ import java.util.concurrent.Executors
 import org.json.JSONObject
 
 internal class Storage private constructor(context: Context, scope: String) {
+  private val context = context.applicationContext
   private class Write(val key: String?, val value: String?)
 
   private val helper =
@@ -49,7 +50,10 @@ internal class Storage private constructor(context: Context, scope: String) {
       }
       .get()
 
-  fun set(key: String, value: String?) = enqueue(Write(key, value))
+  fun set(key: String, value: String?) {
+    enqueue(Write(key, value))
+    if (key == SyncWakeups.KEY) SyncWakeups.changed(context, value)
+  }
 
   fun clear() = enqueue(Write(null, null))
 

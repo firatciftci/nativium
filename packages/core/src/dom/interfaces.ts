@@ -110,7 +110,7 @@ const MEMBERS: Record<string, string> = {
   HTMLBaseElement: "href target",
   HTMLButtonElement: `${LISTED} ${SUBMITTER}`,
   HTMLCanvasElement:
-    "getContext height toBlob toDataURL transferControlToOffscreen width",
+    "captureStream getContext height toBlob toDataURL transferControlToOffscreen width",
   HTMLDataElement: "value",
   HTMLDataListElement: "options",
   HTMLDetailsElement: "name open",

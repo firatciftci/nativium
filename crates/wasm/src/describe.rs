@@ -1,6 +1,6 @@
 use wasmtime::{
-    ExternType, FuncType, GlobalType, HeapType, MemoryType, Module, Mutability, RefType, TableType,
-    ValType,
+    ArrayType, ExternType, FieldType, FuncType, GlobalType, HeapType, MemoryType, Module,
+    Mutability, RefType, StorageType, TableType, ValType,
 };
 
 fn quote(text: &str, out: &mut String) {
@@ -21,6 +21,14 @@ fn quote(text: &str, out: &mut String) {
     out.push('"');
 }
 
+fn is_char_array(array: &ArrayType) -> bool {
+    let codes = ArrayType::new(
+        array.engine(),
+        FieldType::new(Mutability::Var, StorageType::I16),
+    );
+    ArrayType::eq(array, &codes)
+}
+
 fn heap_name(heap: &HeapType) -> &'static str {
     match heap {
         HeapType::Extern => "extern",
@@ -32,6 +40,7 @@ fn heap_name(heap: &HeapType) -> &'static str {
         HeapType::Eq => "eq",
         HeapType::I31 => "i31",
         HeapType::Array => "array",
+        HeapType::ConcreteArray(array) if is_char_array(array) => "i16-array",
         HeapType::ConcreteArray(_) => "concrete-array",
         HeapType::Struct => "struct",
         HeapType::ConcreteStruct(_) => "concrete-struct",
@@ -202,6 +211,19 @@ fn leb(bytes: &[u8], position: &mut usize) -> Option<u64> {
     }
 }
 
+fn import_offsets(bytes: &[u8]) -> Vec<u64> {
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        if let Ok(wasmparser::Payload::ImportSection(reader)) = payload {
+            return reader
+                .into_imports_with_offsets()
+                .map_while(Result::ok)
+                .map(|(offset, _)| offset)
+                .collect();
+        }
+    }
+    Vec::new()
+}
+
 fn export_indices(bytes: &[u8]) -> Vec<u64> {
     let mut position = 8;
     while position < bytes.len() {
@@ -263,6 +285,7 @@ pub fn custom_sections(bytes: &[u8], name: &str) -> String {
 
 pub fn module(module: &Module, bytes: &[u8]) -> String {
     let mut out = String::from("{\"imports\":[");
+    let offsets = import_offsets(bytes);
     for (index, import) in module.imports().enumerate() {
         if index > 0 {
             out.push(',');
@@ -272,7 +295,11 @@ pub fn module(module: &Module, bytes: &[u8]) -> String {
         quote(import.module(), &mut out);
         out.push_str(",\"name\":");
         quote(import.name(), &mut out);
-        out.push_str(&format!(",\"kind\":\"{kind}\",\"type\":{ty}}}"));
+        out.push_str(&format!(",\"kind\":\"{kind}\",\"type\":{ty}"));
+        if let Some(offset) = offsets.get(index) {
+            out.push_str(&format!(",\"offset\":{offset}"));
+        }
+        out.push('}');
     }
     out.push_str("],\"exports\":[");
     let indices = export_indices(bytes);

@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +19,12 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import coil3.request.ImageRequest
+import coil3.request.SuccessResult
+import coil3.request.allowHardware
+import coil3.size.Precision
+import coil3.toBitmap
 import dev.nativium.specs.NotificationButton
 import dev.nativium.specs.NotificationRequest
 import dev.nativium.specs.NotificationResponse
@@ -25,11 +33,17 @@ import dev.nativium.specs.NotificationsHostPermissionState
 import dev.nativium.specs.ShownNotification
 import dev.nativium.specs.SnNotificationsObservable
 import dev.nativium.specs.SnNotificationsSpec
+import java.io.File
 import java.util.UUID
 import kotlin.coroutines.resume
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -87,6 +101,65 @@ public class NotificationDismissReceiver : BroadcastReceiver() {
   }
 }
 
+internal class NotificationPictures(
+  val icon: Bitmap?,
+  val image: Bitmap?,
+  val badge: Bitmap?,
+  val actions: List<Bitmap?>,
+)
+
+internal object NotificationResources {
+  private const val TIMEOUT = 90_000L
+  private const val FOLDER = "nativium-notifications"
+  private val none = NotificationPictures(null, null, null, emptyList())
+
+  suspend fun load(context: Context, request: NotificationRequest, local: (String) -> String): NotificationPictures =
+    coroutineScope {
+      fun fetch(url: String, width: Int, height: Int) = async { picture(context, local, url, width, height) }
+      val icon = fetch(request.icon, 320, 320)
+      val image = fetch(request.image, 1800, 900)
+      val badge = fetch(request.badge, 96, 96)
+      val actions = request.buttons.map { fetch(it.icon, 128, 128) }
+      NotificationPictures(icon.await(), image.await(), badge.await(), actions.awaitAll())
+    }
+
+  private suspend fun picture(context: Context, local: (String) -> String, url: String, width: Int, height: Int): Bitmap? {
+    if (url.isEmpty()) return null
+    val request =
+      ImageRequest.Builder(context).data(local(url)).size(width, height).precision(Precision.INEXACT).allowHardware(false).build()
+    val result = withTimeoutOrNull(TIMEOUT) { Clients.images(context).execute(request) } as? SuccessResult ?: return null
+    val bitmap = result.image.toBitmap()
+    val scale = minOf(1f, width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+    if (scale >= 1f) return bitmap
+    return Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).roundToInt()), maxOf(1, (bitmap.height * scale).roundToInt()), true)
+  }
+
+  private fun folder(context: Context, key: String): File =
+    File(context.filesDir, "$FOLDER/${UUID.nameUUIDFromBytes(key.toByteArray())}")
+
+  fun save(context: Context, key: String, pictures: NotificationPictures) {
+    val folder = folder(context, key)
+    folder.deleteRecursively()
+    folder.mkdirs()
+    val named = listOf("icon" to pictures.icon, "image" to pictures.image, "badge" to pictures.badge) +
+      pictures.actions.mapIndexed { index, bitmap -> "action$index" to bitmap }
+    for ((name, bitmap) in named) bitmap?.let { File(folder, "$name.png").outputStream().use { out -> it.compress(Bitmap.CompressFormat.PNG, 100, out) } }
+  }
+
+  fun restore(context: Context, key: String, actions: Int): NotificationPictures {
+    val folder = folder(context, key)
+    if (!folder.exists()) return none
+    fun read(name: String): Bitmap? = File(folder, "$name.png").takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+    val pictures = NotificationPictures(read("icon"), read("image"), read("badge"), (0 until actions).map { read("action$it") })
+    folder.deleteRecursively()
+    return pictures
+  }
+
+  fun forget(context: Context, key: String) {
+    folder(context, key).deleteRecursively()
+  }
+}
+
 internal object NotificationTriggers {
   private const val STORE = "nativium.notifications.triggers"
   private const val KEY = "dev.nativium.notification.trigger"
@@ -109,9 +182,11 @@ internal object NotificationTriggers {
     }
   }
 
-  fun schedule(context: Context, request: NotificationRequest) {
+  fun schedule(context: Context, request: NotificationRequest, pictures: NotificationPictures) {
     val buttons = JSONArray()
-    for (button in request.buttons) buttons.put(JSONObject().put("action", button.action).put("title", button.title))
+    for (button in request.buttons) buttons.put(JSONObject().put("action", button.action).put("title", button.title).put("icon", button.icon))
+    val vibrate = JSONArray()
+    for (duration in request.vibrate) vibrate.put(duration)
     val stored =
       JSONObject()
         .put("id", request.id)
@@ -119,11 +194,15 @@ internal object NotificationTriggers {
         .put("body", request.body)
         .put("isSilent", request.isSilent)
         .put("isRenotify", request.isRenotify)
-        .put("requiresInteraction", request.requiresInteraction)
+        .put("icon", request.icon)
+        .put("image", request.image)
+        .put("badge", request.badge)
+        .put("vibrate", vibrate)
         .put("buttons", buttons)
         .put("timestamp", request.timestamp)
         .put("showAt", request.showAt)
         .put("record", request.record)
+    NotificationResources.save(context, request.key, pictures)
     context.getSharedPreferences(STORE, 0).edit().putString(request.key, stored.toString()).apply()
     arm(context, request.key, request.showAt.toLong())
   }
@@ -134,6 +213,7 @@ internal object NotificationTriggers {
     }
 
   fun cancel(context: Context, key: String) {
+    if (context.getSharedPreferences(STORE, 0).contains(key)) NotificationResources.forget(context, key)
     context.getSharedPreferences(STORE, 0).edit().remove(key).apply()
     val intent = pending(context, key, PendingIntent.FLAG_NO_CREATE) ?: return
     context.getSystemService(AlarmManager::class.java).cancel(intent)
@@ -148,7 +228,12 @@ internal object NotificationTriggers {
     val stored = preferences.getString(key, null)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return
     preferences.edit().remove(key).apply()
     val list = stored.optJSONArray("buttons") ?: JSONArray()
-    val buttons = (0 until list.length()).map { NotificationButton(list.getJSONObject(it).getString("action"), list.getJSONObject(it).getString("title")) }
+    val buttons =
+      (0 until list.length()).map {
+        val button = list.getJSONObject(it)
+        NotificationButton(button.getString("action"), button.getString("title"), button.optString("icon"))
+      }
+    val vibrate = stored.optJSONArray("vibrate") ?: JSONArray()
     val request =
       NotificationRequest(
         id = stored.getString("id"),
@@ -157,14 +242,18 @@ internal object NotificationTriggers {
         body = stored.getString("body"),
         isSilent = stored.getBoolean("isSilent"),
         isRenotify = stored.getBoolean("isRenotify"),
-        requiresInteraction = stored.getBoolean("requiresInteraction"),
+        icon = stored.optString("icon"),
+        image = stored.optString("image"),
+        badge = stored.optString("badge"),
+        vibrate = (0 until vibrate.length()).map { vibrate.getDouble(it) },
         buttons = buttons,
         timestamp = stored.getDouble("timestamp"),
         showAt = stored.getDouble("showAt"),
         record = stored.optString("record"),
       )
+    val pictures = NotificationResources.restore(context, key, buttons.size)
     try {
-      NotificationPoster.post(context, request)
+      NotificationPoster.post(context, request, pictures)
     } catch (_: SecurityException) {
     }
   }
@@ -202,13 +291,80 @@ internal object NotificationPoster {
     val intent =
       (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
         .setPackage(context.packageName)
+        .setAction(NotificationResponses.ID)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra(NotificationResponses.ID, request.id)
         .putExtra(NotificationResponses.ACTION, action)
     return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
   }
 
-  fun post(context: Context, request: NotificationRequest) {
+  fun defaults(vibrationLength: Int, isSilent: Boolean): Int {
+    if (isSilent) return 0
+    var defaults = android.app.Notification.DEFAULT_ALL
+    if (vibrationLength > 0) defaults = defaults and android.app.Notification.DEFAULT_VIBRATE.inv()
+    return defaults
+  }
+
+  fun vibration(pattern: List<Double>): LongArray = LongArray(pattern.size + 1) { if (it == 0) 0L else pattern[it - 1].toLong() }
+
+  fun isGranted(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+      (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+  suspend fun show(context: Context, request: NotificationRequest, local: (String) -> String) {
+    if (!isGranted(context)) throw DOMException.notAllowed("No notification permission has been granted for this origin.")
+    val pictures = NotificationResources.load(context.applicationContext, request, local)
+    if (request.showAt > System.currentTimeMillis()) return NotificationTriggers.schedule(context, request, pictures)
+    NotificationTriggers.cancel(context, request.key)
+    withContext(Dispatchers.Main) {
+      try {
+        post(context, request, pictures)
+      } catch (_: SecurityException) {
+        throw DOMException.notAllowed("No notification permission has been granted for this origin.")
+      }
+    }
+  }
+
+  fun displayed(context: Context): List<ShownNotification> =
+    context.getSystemService(NotificationManager::class.java).activeNotifications.mapNotNull {
+      val extras = it.notification.extras
+      extras.getString(NotificationResponses.ID)?.let { id -> ShownNotification(id, extras.getString(NotificationResponses.RECORD) ?: "") }
+    }
+
+  fun close(context: Context, keys: List<String>) {
+    for (key in keys) {
+      NotificationManagerCompat.from(context).cancel(key, 0)
+      NotificationTriggers.cancel(context, key)
+    }
+  }
+
+  fun requestOf(json: JSONObject): NotificationRequest {
+    val vibrate = json.optJSONArray("vibrate") ?: JSONArray()
+    val buttons = json.optJSONArray("buttons") ?: JSONArray()
+    return NotificationRequest(
+      id = json.optString("id"),
+      key = json.optString("key"),
+      title = json.optString("title"),
+      body = json.optString("body"),
+      isSilent = json.optBoolean("isSilent"),
+      isRenotify = json.optBoolean("isRenotify"),
+      icon = json.optString("icon"),
+      image = json.optString("image"),
+      badge = json.optString("badge"),
+      vibrate = List(vibrate.length()) { vibrate.optDouble(it) },
+      buttons =
+        List(buttons.length()) {
+          val button = buttons.getJSONObject(it)
+          NotificationButton(button.optString("action"), button.optString("title"), button.optString("icon"))
+        },
+      timestamp = json.optDouble("timestamp"),
+      showAt = json.optDouble("showAt"),
+      record = json.optString("record"),
+    )
+  }
+
+  fun post(context: Context, request: NotificationRequest, pictures: NotificationPictures) {
     val code = request.id.hashCode()
     val dismissed =
       Intent(context, NotificationDismissReceiver::class.java)
@@ -219,9 +375,15 @@ internal object NotificationPoster {
         .setSmallIcon(context.applicationInfo.icon)
         .setContentTitle(request.title)
         .setContentText(request.body)
-        .setStyle(NotificationCompat.BigTextStyle().bigText(request.body))
+        .setStyle(
+          pictures.image?.let { NotificationCompat.BigPictureStyle().bigPicture(it).setSummaryText(request.body) }
+            ?: NotificationCompat.BigTextStyle().bigText(request.body),
+        )
+        .setLargeIcon(pictures.icon)
         .setWhen(request.timestamp.toLong())
         .setShowWhen(true)
+        .setDefaults(defaults(request.vibrate.size, request.isSilent))
+        .setVibrate(vibration(request.vibrate))
         .setSilent(request.isSilent)
         .setOnlyAlertOnce(!request.isRenotify)
         .setContentIntent(opening(context, request, "", code))
@@ -234,20 +396,17 @@ internal object NotificationPoster {
             putString(NotificationResponses.RECORD, request.record)
           },
         )
-    for ((index, button) in request.buttons.withIndex())
-      builder.addAction(0, button.title, opening(context, request, button.action, code + index + 1))
+    pictures.badge?.let { builder.setSmallIcon(IconCompat.createWithBitmap(it)) }
+    for ((index, button) in request.buttons.withIndex()) {
+      val icon = pictures.actions.getOrNull(index)?.takeIf { pictures.image == null }?.let(IconCompat::createWithBitmap)
+      builder.addAction(NotificationCompat.Action.Builder(icon, button.title, opening(context, request, button.action, code + index + 1)).build())
+    }
     NotificationManagerCompat.from(context).notify(request.key, 0, builder.build())
   }
 }
 
 internal class NotificationsHost : SnNotificationsSpec() {
-  private val manager: NotificationManagerCompat
-    get() = NotificationManagerCompat.from(context)
-
-  private fun isGranted(): Boolean =
-    manager.areNotificationsEnabled() &&
-      (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+  private fun isGranted(): Boolean = NotificationPoster.isGranted(context)
 
   private fun state(): NotificationsHostPermissionState {
     if (isGranted()) return NotificationsHostPermissionState.Granted
@@ -287,32 +446,15 @@ internal class NotificationsHost : SnNotificationsSpec() {
   }
 
   override suspend fun show(request: NotificationRequest) {
-    if (!isGranted()) throw DOMException.notAllowed("No notification permission has been granted for this origin.")
-    if (request.showAt > System.currentTimeMillis()) return NotificationTriggers.schedule(context, request)
-    NotificationTriggers.cancel(context, request.key)
-    withContext(Dispatchers.Main) {
-      try {
-        NotificationPoster.post(context, request)
-      } catch (_: SecurityException) {
-        throw DOMException.notAllowed("No notification permission has been granted for this origin.")
-      }
-    }
+    val view = nativeView
+    NotificationPoster.show(context, request) { url -> view?.let { it.appFiles.uri(it.images.resolve(url)) } ?: url }
   }
 
-  override suspend fun displayed(): List<ShownNotification> =
-    context.getSystemService(NotificationManager::class.java).activeNotifications.mapNotNull {
-      val extras = it.notification.extras
-      extras.getString(NotificationResponses.ID)?.let { id -> ShownNotification(id, extras.getString(NotificationResponses.RECORD) ?: "") }
-    }
+  override suspend fun displayed(): List<ShownNotification> = NotificationPoster.displayed(context)
 
   override suspend fun scheduled(): List<String> = NotificationTriggers.ids(context)
 
-  override fun close(keys: List<String>) {
-    for (key in keys) {
-      manager.cancel(key, 0)
-      NotificationTriggers.cancel(context, key)
-    }
-  }
+  override fun close(keys: List<String>) = NotificationPoster.close(context, keys)
 
   override fun observe(member: SnNotificationsObservable, active: Boolean) {
     when (member) {

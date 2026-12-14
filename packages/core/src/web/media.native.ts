@@ -72,6 +72,7 @@ export interface Media {
   props: {
     kind: string;
     src: string;
+    track: Int;
     controls: boolean;
     poster: string;
     showPoster: boolean;

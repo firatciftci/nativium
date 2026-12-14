@@ -8,7 +8,9 @@ import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { HeadlessAudioSession } from "./headless-audio-session.ts";
+import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
+import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
@@ -131,10 +133,15 @@ export class HeadlessWeb {
     this.emit("sn.notifications", event, detail);
   });
 
+  readonly backgroundFetch = new HeadlessBackgroundFetch((event, detail) => {
+    this.emit("sn.backgroundFetch", event, detail);
+  });
+
   readonly geolocation = new HeadlessGeolocation((event, detail) =>
     this.emit("sn.geolocation", event, detail),
   );
   readonly contacts = new HeadlessContacts();
+  readonly credentials = new HeadlessCredentials();
   readonly gamepads = new HeadlessGamepads((event, detail) =>
     this.emit("sn.gamepad", event, detail),
   );
@@ -447,9 +454,11 @@ export class HeadlessWeb {
       "sn.geolocation": this.geolocation.stubs(),
       "sn.notifications": this.notifications.stubs(),
       "sn.push": this.push.stubs(),
+      "sn.backgroundFetch": this.backgroundFetch.stubs(),
       "sn.mediasession": this.mediaSession.stubs(),
       "sn.audiosession": this.audioSession.stubs(),
       "sn.contacts": this.contacts.stubs(),
+      "sn.credentials": this.credentials.stubs(),
       "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {
         share: async (

@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -60,6 +66,37 @@ function abiSizes(apk: string): Record<string, number> {
   );
 }
 
+const UNITS = [
+  ["WebAssembly", "wasmtime"],
+  ["WebRTC", "nativium-webrtc-network"],
+] as const;
+
+function unitFiles(directory: string): Map<string, Array<[string, number]>> {
+  const found = new Map<string, Array<[string, number]>>(
+    UNITS.map(([unit]) => [unit, []]),
+  );
+  const entries = readdirSync(directory, { recursive: true });
+  for (const entry of entries) {
+    const file = path.join(directory, String(entry));
+    if (statSync(file).isDirectory()) continue;
+    const bytes = readFileSync(file);
+    for (const [unit, marker] of UNITS)
+      if (bytes.includes(marker))
+        found.get(unit)?.push([path.relative(directory, file), bytes.length]);
+  }
+  return found;
+}
+
+function apkUnitFiles(apk: string): Map<string, Array<[string, number]>> {
+  const directory = mkdtempSync(path.join(tmpdir(), "nativium-apk-"));
+  try {
+    execFileSync("unzip", ["-q", apk, "lib/*", "-d", directory]);
+    return unitFiles(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 for (const platform of ["ios", "android"])
   execFileSync("node", [cli, "build", platform], {
     cwd: app,
@@ -89,3 +126,14 @@ const width = Math.max(...rows.map(([label]) => label.length));
 process.stdout.write(`\n${path.relative(root, app)}\n`);
 for (const [label, bytes] of rows)
   process.stdout.write(`${label.padEnd(width)}  ${megabytes(bytes)}\n`);
+const carriers = [
+  ["iOS app", unitFiles(ios)],
+  ["Android APK", apkUnitFiles(apk)],
+] as const;
+for (const [label, units] of carriers)
+  for (const [unit, files] of units) {
+    const list = files.map(([file, bytes]) => `${file} (${megabytes(bytes)})`);
+    process.stdout.write(
+      `${unit} in the ${label}: ${list.length === 0 ? "none" : list.join(", ")}\n`,
+    );
+  }

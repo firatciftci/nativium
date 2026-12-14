@@ -5,10 +5,20 @@ export type WasmHost = {
   compile: (bytes: Uint8Array) => number;
   compileStart: (bytes: Uint8Array) => number;
   compilePoll: (job: number) => number;
+  arrayLength: (handle: number) => number;
+  arrayCopy: (
+    handle: number,
+    start: number,
+    count: number,
+    base: number,
+    isWrite: boolean,
+  ) => boolean;
   describe: (module: number) => boolean;
   instantiate: (module: number, base: number) => boolean;
   funcType: (func: number) => boolean;
   invoke: (func: number, base: number) => number;
+  invokeSuspendable: (func: number, base: number) => number;
+  resume: (call: number, status: number, base: number, width: number) => number;
   release: (handle: number) => void;
   released: () => Iterable<number>;
   memoryNew: (
@@ -67,6 +77,7 @@ export const STATUS = {
   type: 5,
   exception: 6,
   js: 7,
+  suspended: 8,
 } as const;
 
 export const EPOCH_SLOT = 0;

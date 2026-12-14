@@ -2,34 +2,53 @@ import { nativeHost } from "#connection";
 import { registerLazyHostType } from "./host-types.ts";
 import { part } from "./parts.ts";
 
+const TRAPS = [
+  "defineProperty",
+  "deleteProperty",
+  "get",
+  "getOwnPropertyDescriptor",
+  "getPrototypeOf",
+  "has",
+  "isExtensible",
+  "ownKeys",
+  "preventExtensions",
+  "set",
+  "setPrototypeOf",
+] as const;
+
 export function installWebAssembly(): void {
-  for (const name of ["WebAssembly.Module", "WebAssembly.Memory"])
-    registerLazyHostType(name, () => Reflect.get(globalThis, "WebAssembly"));
+  if (nativeHost()?.wasm == null) return;
   const original: unknown = Reflect.get(globalThis, "WebAssembly");
-  const settle = (value: unknown): void => {
-    if (value === undefined) {
-      Reflect.deleteProperty(globalThis, "WebAssembly");
+  const target = {};
+  let isLoaded = false;
+  let namespace: object | undefined;
+  const load = (): void => {
+    if (isLoaded) return;
+    isLoaded = true;
+    const factory = nativeHost()?.wasm?.() ?? null;
+    if (factory == null) {
+      if (Reflect.get(globalThis, "WebAssembly") !== namespace) return;
+      if (original === undefined)
+        Reflect.deleteProperty(globalThis, "WebAssembly");
+      else Reflect.set(globalThis, "WebAssembly", original);
       return;
     }
-    Object.defineProperty(globalThis, "WebAssembly", {
-      value,
-      writable: true,
-      configurable: true,
-    });
+    const isWindow = typeof Reflect.get(globalThis, "document") === "object";
+    const loaded = part("wasm").createWebAssembly(factory, isWindow);
+    Object.defineProperties(target, Object.getOwnPropertyDescriptors(loaded));
   };
+  const handler: ProxyHandler<object> = {};
+  for (const trap of TRAPS)
+    Reflect.set(handler, trap, (...args: Array<unknown>) => {
+      load();
+      return Reflect.apply(Reflect[trap], undefined, args) as unknown;
+    });
+  namespace = new Proxy(target, handler);
+  for (const name of ["WebAssembly.Module", "WebAssembly.Memory"])
+    registerLazyHostType(name, load);
   Object.defineProperty(globalThis, "WebAssembly", {
-    get: () => {
-      const factory = nativeHost()?.wasm?.() ?? null;
-      if (factory == null) {
-        settle(original);
-        return original;
-      }
-      const isWindow = typeof Reflect.get(globalThis, "document") === "object";
-      const namespace = part("wasm").createWebAssembly(factory, isWindow);
-      settle(namespace);
-      return namespace;
-    },
-    set: settle,
+    value: namespace,
+    writable: true,
     configurable: true,
   });
 }

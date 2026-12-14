@@ -47,7 +47,7 @@ export function member(type: string, key: string, prefix: string): string {
   return `${prefix}Failed to read the '${key}' property from '${type}': `;
 }
 
-export function stringSequence(value: unknown, prefix: string): Array<string> {
+export function sequence(value: unknown, prefix: string): Array<unknown> {
   if (
     value == null ||
     typeof value !== "object" ||
@@ -56,8 +56,11 @@ export function stringSequence(value: unknown, prefix: string): Array<string> {
     throw new TypeError(
       `${prefix}The object must have a callable @@iterator property.`,
     );
-  const result: Array<string> = Array.from(value as Iterable<unknown>, String);
-  return result;
+  return [...(value as Iterable<unknown>)];
+}
+
+export function stringSequence(value: unknown, prefix: string): Array<string> {
+  return sequence(value, prefix).map(String);
 }
 
 export function long(value: unknown): number {

@@ -7,8 +7,8 @@ NS_SWIFT_SENDABLE
 - (void)serviceShow:(NSString *)request reply:(void (^NS_SWIFT_SENDABLE)(NSString *_Nullable error))reply;
 - (void)serviceShown:(void (^NS_SWIFT_SENDABLE)(NSString *list))reply;
 - (void)serviceClose:(NSString *)keys;
-- (nullable NSString *)serviceBudget;
-- (void)serviceSaveBudget:(NSString *)budget;
+- (nullable NSString *)serviceLoad:(NSString *)key;
+- (void)serviceSave:(NSString *)key value:(nullable NSString *)value;
 - (void)serviceFinished;
 @end
 
@@ -21,6 +21,7 @@ NS_SWIFT_SENDABLE
                            host:(id<SNServiceWorkerHost>)host;
 - (void)terminate;
 + (double)footprint;
++ (double)peakFootprint;
 @end
 
 NS_ASSUME_NONNULL_END

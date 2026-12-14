@@ -56,9 +56,10 @@ final class Transitions {
         capture(shot, renderer: renderer)
       }
     case "release":
-      images = [:]
-      viewers = [:]
-      live = []
+      let prefix = request.image ?? ""
+      images = images.filter { !$0.key.hasPrefix(prefix) }
+      viewers = viewers.filter { !$0.key.hasPrefix(prefix) }
+      live.removeAll { $0.image.hasPrefix(prefix) }
     default:
       break
     }

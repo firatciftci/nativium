@@ -450,27 +450,28 @@ These properties are not supported:
 | --------------------- | --------------------------------------------- | ------------- |
 | `-webkit-line-clamp`  | `none`                                        |               |
 | `overflow`            | Shorthand for `overflow-x`, `overflow-y`      |               |
+| `overflow-block`      | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `overflow-inline`     | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-x`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `scroll-marker-group` | `after`, `before`, `none`                     |               |
 | `scroll-target-group` | `auto`, `none`                                |               |
+| `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
 | `text-overflow`       | `clip`, `ellipsis`                            | `<string>`    |
 
 These properties are not supported:
 
-`overflow-block`, `overflow-clip-margin`, `overflow-inline`, `scroll-axis-lock`, `scroll-behavior`, `scrollbar-gutter`
+`overflow-clip-margin`, `scroll-axis-lock`, `scroll-behavior`
 
 ## CSS Overscroll Behavior
 
-| Property                | Values                                                         | Not supported |
-| ----------------------- | -------------------------------------------------------------- | ------------- |
-| `overscroll-behavior`   | Shorthand for `overscroll-behavior-x`, `overscroll-behavior-y` |               |
-| `overscroll-behavior-x` | `auto`, `contain`, `none`                                      | `chain`       |
-| `overscroll-behavior-y` | `auto`, `contain`, `none`                                      | `chain`       |
-
-These properties are not supported:
-
-`overscroll-behavior-block`, `overscroll-behavior-inline`
+| Property                     | Values                                                         | Not supported |
+| ---------------------------- | -------------------------------------------------------------- | ------------- |
+| `overscroll-behavior`        | Shorthand for `overscroll-behavior-x`, `overscroll-behavior-y` |               |
+| `overscroll-behavior-block`  | `auto`, `contain`, `none`                                      | `chain`       |
+| `overscroll-behavior-inline` | `auto`, `contain`, `none`                                      | `chain`       |
+| `overscroll-behavior-x`      | `auto`, `contain`, `none`                                      | `chain`       |
+| `overscroll-behavior-y`      | `auto`, `contain`, `none`                                      | `chain`       |
 
 ## CSS Paged Media
 
@@ -661,14 +662,12 @@ These properties are not supported:
 
 ## CSS View Transitions
 
-| Property                | Values                   | Not supported |
-| ----------------------- | ------------------------ | ------------- |
-| `view-transition-class` | `<custom-ident>`, `none` |               |
-| `view-transition-name`  | `<custom-ident>`, `none` |               |
-
-These properties are not supported:
-
-`view-transition-group`, `view-transition-scope`
+| Property                | Values                                           | Not supported |
+| ----------------------- | ------------------------------------------------ | ------------- |
+| `view-transition-class` | `<custom-ident>`, `none`                         |               |
+| `view-transition-group` | `<custom-ident>`, `contain`, `nearest`, `normal` |               |
+| `view-transition-name`  | `<custom-ident>`, `none`                         |               |
+| `view-transition-scope` | `all`, `none`                                    |               |
 
 ## CSS Viewport
 

@@ -52,6 +52,166 @@ const MODULES: Record<string, string> = {
     (func (export "passThrough") call $call)
     (func (export "trap") unreachable)
   )`,
+  legacy: `(module
+    (import "env" "call" (func $call))
+    (tag $e (export "e") (param i32))
+    (func $thrower (param i32) local.get 0 throw $e)
+    (func (export "caught") (param i32) (result i32)
+      try (result i32)
+        local.get 0
+        call $thrower
+        i32.const 0
+      catch $e
+        i32.const 1
+        i32.add
+      end)
+    (func (export "delegated") (result i32)
+      try (result i32)
+        block
+          try
+            i32.const 5
+            call $thrower
+          delegate 1
+        end
+        i32.const 0
+      catch $e
+      end)
+    (func (export "outward")
+      try
+        i32.const 9
+        call $thrower
+      delegate 0)
+    (func (export "rethrown") (result i32)
+      try (result i32)
+        try
+          i32.const 7
+          call $thrower
+        catch_all
+          try
+            call $call
+          catch_all
+          end
+          rethrow 0
+        end
+        i32.const 0
+      catch $e
+      end)
+    (func (export "js") (result i32)
+      try (result i32)
+        call $call
+        i32.const 0
+      catch_all
+        i32.const 1
+      end)
+    (func (export "jsRethrown")
+      try
+        call $call
+      catch_all
+        rethrow 0
+      end)
+    (func (export "params") (param i32) (result i32)
+      local.get 0
+      try (param i32) (result i32)
+        call $thrower
+        i32.const 0
+      catch $e
+        i32.const 100
+        i32.add
+      catch_all
+        i32.const -1
+      end)
+    (func (export "branch") (param i32) (result i32)
+      block $out (result i32)
+        try (result i32)
+          i32.const 3
+          local.get 0
+          br_if $out
+          drop
+          i32.const 4
+          call $thrower
+          i32.const 0
+        catch $e
+          i32.const 2
+          br $out
+        end
+      end)
+  )`,
+  jspi: `(module
+    (import "env" "next" (func $next (param i32) (result i32)))
+    (import "env" "plain" (func $plain (result i32)))
+    (import "env" "outer" (func $outer (param i32) (result i32)))
+    (global $g (export "g") (mut i32) (i32.const 0))
+    (func (export "loop") (param i32) (result i32)
+      (local $i i32)
+      block $done
+        loop $again
+          local.get $i
+          local.get 0
+          i32.ge_s
+          br_if $done
+          global.get $g
+          local.get $i
+          call $next
+          i32.add
+          global.set $g
+          local.get $i
+          i32.const 1
+          i32.add
+          local.set $i
+          br $again
+        end
+      end
+      global.get $g)
+    (func (export "inner") (param i32) (result i32)
+      local.get 0
+      call $next
+      i32.const 1000
+      i32.add)
+    (func (export "top") (param i32) (result i32)
+      local.get 0
+      call $outer
+      i32.const 1
+      i32.add)
+    (func (export "reenter") (result i32) call $plain)
+  )`,
+  owner: `(module
+    (import "env" "fail" (func $fail))
+    (table $t (export "t") 2 funcref)
+    (func $f (export "f") (param i32) (result i32) local.get 0 i32.const 10 i32.mul)
+    (func (export "boom") call $fail)
+    (tag $e (export "e") (param i32))
+    (func (export "raise") i32.const 7 throw $e)
+    (func (export "callAt") (param i32 i32) (result i32)
+      local.get 1
+      local.get 0
+      call_indirect $t (param i32) (result i32))
+    (elem (table $t) (i32.const 1) func $f)
+  )`,
+  borrower: `(module
+    (import "env" "table" (table $t 2 funcref))
+    (import "env" "boom" (func $boom))
+    (import "env" "raise" (func $raise))
+    (func (export "callAt") (param i32 i32) (result i32)
+      local.get 1
+      local.get 0
+      call_indirect $t (param i32) (result i32))
+    (func (export "isNull") (param i32) (result i32)
+      local.get 0
+      table.get $t
+      ref.is_null)
+    (func (export "boom") call $boom)
+    (func (export "raise") call $raise)
+    (func (export "caught") (result i32)
+      (block $h
+        (try_table (catch_all $h) call $raise)
+        (return (i32.const 0)))
+      i32.const 1)
+    (func (export "rethrown")
+      (block $h (result exnref)
+        (try_table (catch_all_ref $h) call $raise)
+        return)
+      throw_ref)
+  )`,
 };
 export async function assemble(): Promise<Modules> {
   const wabt = await wabtInit();
@@ -368,11 +528,23 @@ export const SCENARIOS: Record<string, Entry> = {
         "LinkError",
         "RuntimeError",
       ];
+      const descriptor = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "WebAssembly",
+      );
       const W = WebAssembly as unknown as Record<
         string,
         { prototype: object; length: number; name: string }
       >;
       return {
+        global: [
+          descriptor?.value === WebAssembly,
+          descriptor?.writable,
+          descriptor?.enumerable,
+          descriptor?.configurable,
+          Object.prototype.toString.call(WebAssembly),
+          Object.getPrototypeOf(WebAssembly) === Object.prototype,
+        ],
         namespace: describe(WebAssembly),
         interfaces: names.map((name) => {
           const type = W[name];
@@ -628,6 +800,207 @@ export const SCENARIOS: Record<string, Entry> = {
               ),
           ),
         ],
+      };
+    },
+  },
+  legacy: {
+    title: "runs the legacy exception-handling instructions like Chromium",
+    isolation: [false],
+    run: async ({ legacy }) => {
+      const bytes = new Uint8Array(legacy ?? []);
+      const thrown = new Error("from js");
+      let isThrowing = true;
+      const { instance } = await WebAssembly.instantiate(bytes, {
+        env: {
+          call: () => {
+            if (isThrowing) throw thrown;
+          },
+        },
+      });
+      const exports = instance.exports as Record<
+        string,
+        (...args: Array<number>) => number
+      >;
+      const call = (name: string, ...args: Array<number>): unknown => {
+        try {
+          return exports[name]?.(...args);
+        } catch (error) {
+          if (error === thrown) return "same error";
+          return error instanceof WebAssembly.Exception
+            ? [
+                "exception",
+                error.is(instance.exports.e as WebAssembly.Tag),
+                error.getArg(instance.exports.e as WebAssembly.Tag, 0),
+              ]
+            : String(error);
+        }
+      };
+      const results: Record<string, unknown> = {
+        validate: WebAssembly.validate(bytes),
+        caught: call("caught", 41),
+        delegated: call("delegated"),
+        outward: call("outward"),
+        rethrown: call("rethrown"),
+        js: call("js"),
+        jsRethrown: call("jsRethrown"),
+        params: call("params", 8),
+        branchOut: call("branch", 1),
+        branchCaught: call("branch", 0),
+      };
+      isThrowing = false;
+      results.quiet = call("js");
+      return results;
+    },
+  },
+  jspi: {
+    title: "suspends and resumes WebAssembly with JSPI like Chromium",
+    isolation: [false],
+    run: async ({ jspi }) => {
+      type Wrap = (
+        value: unknown,
+      ) => (...args: Array<number>) => Promise<number>;
+      type SuspendingType = new (value: unknown) => WebAssembly.ImportValue;
+      const promising = Reflect.get(WebAssembly, "promising") as Wrap;
+      const Suspending = Reflect.get(
+        WebAssembly,
+        "Suspending",
+      ) as SuspendingType;
+      const rejected = new Error("rejected");
+      const order: Array<string> = [];
+      const exports: Record<string, unknown> = {};
+      const settle = async (run: () => Promise<unknown>): Promise<unknown> => {
+        try {
+          return await run();
+        } catch (error) {
+          return error === rejected
+            ? "same error"
+            : [(error as Error).name, (error as Error).message !== ""];
+        }
+      };
+      const next = new Suspending(async (value: number) => {
+        order.push(`next ${value}`);
+        if (value < 0) throw rejected;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return value * 2;
+      });
+      const outer = new Suspending(async (value: number) =>
+        promising(exports.inner)(value + 1),
+      );
+      const plain = (): unknown =>
+        (exports.inner as (value: number) => number)(1);
+      const { instance } = await WebAssembly.instantiate(
+        new Uint8Array(jspi ?? []),
+        { env: { next, plain, outer } },
+      );
+      Object.assign(exports, instance.exports);
+      const g = instance.exports.g as WebAssembly.Global;
+      const loop = promising(instance.exports.loop);
+      const first = loop(3);
+      const during = g.value as number;
+      order.push("after call");
+      const results: Record<string, unknown> = {
+        promise: Object.prototype.toString.call(first),
+        loop: await first,
+        during,
+        concurrent: await Promise.all([loop(2), loop(2)]),
+        sandwich: await settle(async () => promising(instance.exports.top)(4)),
+        rejected: await settle(async () =>
+          promising(instance.exports.inner)(-1),
+        ),
+        unwrapped: await settle(async () =>
+          (instance.exports.inner as (value: number) => number)(1),
+        ),
+        reentered: await settle(async () =>
+          promising(instance.exports.reenter)(),
+        ),
+        notExported: await settle(async () => promising(() => 1)()),
+        notFunction: await settle(async () => promising({})()),
+        notNew: await settle(async () =>
+          (Suspending as unknown as () => object)(),
+        ),
+        tag: Object.prototype.toString.call(new Suspending(() => 1)),
+        lengths: [Suspending.length, promising.length, loop.length],
+        errorType: typeof Reflect.get(WebAssembly, "SuspendError"),
+        order,
+        final: g.value,
+      };
+      return results;
+    },
+  },
+  realms: {
+    title: "shares functions between instances and JS tables like Chromium",
+    isolation: [false],
+    run: async ({ owner, borrower }) => {
+      const failure = new Error("fail");
+      const { instance: first } = await WebAssembly.instantiate(
+        new Uint8Array(owner ?? []),
+        {
+          env: {
+            fail: () => {
+              throw failure;
+            },
+          },
+        },
+      );
+      const { instance: second } = await WebAssembly.instantiate(
+        new Uint8Array(owner ?? []),
+        { env: { fail: () => {} } },
+      );
+      type Exports = Record<string, (...args: Array<number>) => number>;
+      const a = first.exports as unknown as Exports;
+      const b = second.exports as unknown as Exports;
+      const ownTable = first.exports.t as WebAssembly.Table;
+      const table = new WebAssembly.Table({ element: "anyfunc", initial: 2 });
+      table.set(0, a.f);
+      ownTable.set(0, b.f);
+      const { instance: third } = await WebAssembly.instantiate(
+        new Uint8Array(borrower ?? []),
+        {
+          env: {
+            table,
+            boom: first.exports.boom as WebAssembly.ImportValue,
+            raise: first.exports.raise as WebAssembly.ImportValue,
+          },
+        },
+      );
+      const c = third.exports as unknown as Exports;
+      const attempt = (run: () => unknown): unknown => {
+        try {
+          return run();
+        } catch (error) {
+          return error === failure ? "same error" : String(error);
+        }
+      };
+      return {
+        same: table.get(0) === a.f,
+        empty: table.get(1) as unknown,
+        ownSame: ownTable.get(0) === b.f,
+        ownElement: ownTable.get(1) === a.f,
+        throughOwn: a.callAt?.(0, 4),
+        throughBorrowed: c.callAt?.(0, 5),
+        isNull: [c.isNull?.(0), c.isNull?.(1)],
+        nullCall: attempt(() => c.callAt?.(1, 1)),
+        thrown: attempt(() => c.boom?.()),
+        raised: ["raise", "rethrown"].map((name) => {
+          const tag = first.exports.e as WebAssembly.Tag;
+          try {
+            c[name]?.();
+            return "returned";
+          } catch (error) {
+            return error instanceof WebAssembly.Exception
+              ? [error.is(tag), error.getArg(tag, 0) as unknown]
+              : String(error);
+          }
+        }),
+        caught: c.caught?.(),
+        moved: (() => {
+          table.set(1, ownTable.get(1));
+          return [table.get(1) === a.f, c.callAt?.(1, 6)];
+        })(),
+        mismatch: (() => {
+          table.set(1, a.boom);
+          return attempt(() => c.callAt?.(1, 1));
+        })(),
       };
     },
   },
@@ -932,6 +1305,165 @@ export const SCENARIOS: Record<string, Entry> = {
         freeze: settle(() => Object.freeze(struct)),
         json: JSON.stringify([struct]),
         tag: Object.prototype.toString.call(struct),
+      };
+    },
+  },
+  strings: {
+    title: "runs the JS string builtins and string constants like Chromium",
+    isolation: [false],
+    run: async () => {
+      const settle = (run: () => unknown): unknown => {
+        try {
+          return ["ok", run()];
+        } catch (error) {
+          return error instanceof Error
+            ? [error.constructor.name, error.message]
+            : ["thrown"];
+        }
+      };
+      const text = (value: string): Array<number> => [
+        value.length,
+        ...[...value].map((character) => character.codePointAt(0) ?? 0),
+      ];
+      const vector = (items: Array<Array<number>>): Array<number> => [
+        items.length,
+        ...items.flat(),
+      ];
+      const section = (
+        id: number,
+        items: Array<Array<number>>,
+      ): Array<number> => {
+        const body = vector(items);
+        const size: Array<number> = [];
+        for (let rest = body.length; ; rest >>>= 7) {
+          size.push(rest < 128 ? rest : (rest & 127) | 128);
+          if (rest < 128) break;
+        }
+        return [id, ...size, ...body];
+      };
+      const builtin = (name: string, type: number): Array<number> => [
+        ...text("wasm:js-string"),
+        ...text(name),
+        0,
+        type,
+      ];
+      const exported = (
+        name: string,
+        kind: number,
+        index: number,
+      ): Array<number> => [...text(name), kind, index];
+      const bytes = new Uint8Array([
+        0,
+        97,
+        115,
+        109,
+        1,
+        0,
+        0,
+        0,
+        ...section(1, [
+          [96, 1, 111, 1, 100, 111],
+          [96, 2, 111, 127, 1, 127],
+          [96, 1, 111, 1, 127],
+          [94, 119, 1],
+          [96, 3, 99, 3, 127, 127, 1, 100, 111],
+          [96, 3, 111, 99, 3, 127, 1, 127],
+          [96, 1, 127, 1, 100, 3],
+        ]),
+        ...section(2, [
+          builtin("cast", 0),
+          builtin("charCodeAt", 1),
+          builtin("length", 2),
+          builtin("fromCharCodeArray", 4),
+          builtin("intoCharCodeArray", 5),
+          [...text("'"), ...text("hello"), 3, 100, 111, 0],
+        ]),
+        ...section(3, [[6]]),
+        ...section(7, [
+          exported("cast", 0, 0),
+          exported("charCodeAt", 0, 1),
+          exported("length", 0, 2),
+          exported("fromArray", 0, 3),
+          exported("intoArray", 0, 4),
+          exported("makeArray", 0, 5),
+          exported("hello", 3, 0),
+        ]),
+        ...section(10, [[7, 0, 32, 0, 251, 7, 3, 11]]),
+      ]);
+      const options = { builtins: ["js-string"], importedStringConstants: "'" };
+      const broken = (imports: Array<Array<number>>): Uint8Array<ArrayBuffer> =>
+        new Uint8Array([
+          0,
+          97,
+          115,
+          109,
+          1,
+          0,
+          0,
+          0,
+          ...section(1, [
+            [96, 1, 111, 1, 100, 111],
+            [96, 2, 111, 127, 1, 127],
+          ]),
+          ...section(2, imports),
+        ]);
+      const rejected = [
+        broken([builtin("length", 0), builtin("cast", 1)]),
+        broken([builtin("cast", 0), [...text("'"), ...text("x"), 3, 127, 1]]),
+        broken([builtin("cast", 0), [...text("'"), ...text("x"), 3, 111, 0]]),
+      ].map((module) =>
+        settle(
+          () =>
+            new WebAssembly.Module(module, options) instanceof
+            WebAssembly.Module,
+        ),
+      );
+      const module = new WebAssembly.Module(bytes, options);
+      const exports = new WebAssembly.Instance(module).exports as Record<
+        string,
+        (...args: Array<unknown>) => unknown
+      >;
+      const call = (name: string, ...args: Array<unknown>): unknown =>
+        settle(() => exports[name]?.(...args));
+      const array = exports.makeArray?.(4);
+      return {
+        rejected,
+        imports: WebAssembly.Module.imports(module),
+        plainImports: WebAssembly.Module.imports(new WebAssembly.Module(bytes))
+          .length,
+        validate: [
+          WebAssembly.validate(bytes, options),
+          WebAssembly.validate(bytes, { builtins: ["js-string"] }),
+        ],
+        hello: (exports.hello as unknown as WebAssembly.Global)
+          .value as unknown,
+        cast: [call("cast", "x"), call("cast", 5), call("cast", null)],
+        charCodeAt: [call("charCodeAt", "ab", 1), call("charCodeAt", "ab", 2)],
+        length: call("length", "héllo"),
+        into: call("intoArray", "wasm", array, 0),
+        from: [
+          call("fromArray", array, 0, 4),
+          call("fromArray", array, 2, 4),
+          call("fromArray", array, 3, 2),
+          call("fromArray", array, 2, 5),
+          call("fromArray", null, 0, 0),
+        ],
+        intoTooLong: call("intoArray", "wasm!", array, 0),
+        cloned: settle(() => {
+          const copy = structuredClone(module);
+          const cast = new WebAssembly.Instance(copy).exports.cast as (
+            value: unknown,
+          ) => unknown;
+          return [WebAssembly.Module.imports(copy).length, cast("y")];
+        }),
+        catchable: settle(() => {
+          try {
+            exports.cast?.(1);
+          } catch (error) {
+            return error instanceof WebAssembly.RuntimeError;
+          }
+          return false;
+        }),
       };
     },
   },

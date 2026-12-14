@@ -41,3 +41,17 @@ A request body can also be a stream. Abort a request with an `AbortController`, 
 `WebSocket` and `EventSource` are complete. `EventSource` reconnects on its own after the connection drops.
 
 `XMLHttpRequest` is there for libraries that need it. Avoid synchronous requests, which freeze the app; the app gives up on them after five seconds.
+
+## WebRTC
+
+`RTCPeerConnection` connects to browsers and to other apps. It runs on libwebrtc at the revision Chrome ships, so offers, answers, and ICE behave the way they do in Chrome. The app includes libwebrtc only if your code uses `RTCPeerConnection`.
+
+```ts
+const peer = new RTCPeerConnection({
+  iceServers: [{ urls: "stun:stun.example.com" }],
+});
+const channel = peer.createDataChannel("chat");
+channel.onmessage = (event) => console.log(event.data);
+```
+
+Data channels, transceivers, `getStats()`, DTMF, and `RTCPeerConnection.generateCertificate()` all work. `getCapabilities()`, `setCodecPreferences()`, the header extension methods on transceivers, and `jitterBufferTarget` work as well. Senders, receivers, and `peer.sctp` have a `transport` (an `RTCDtlsTransport` whose `iceTransport` reports its state, gathering state, and selected candidate pair, as it does in Chrome). A remote track plays in a `<video>` or `<audio>` element through `srcObject`. Remote audio stays silent until an element plays it, as in a browser. To send video, you capture a canvas with `canvas.captureStream()`.

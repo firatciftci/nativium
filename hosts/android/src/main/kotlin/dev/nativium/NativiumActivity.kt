@@ -21,7 +21,7 @@ public open class NativiumActivity : ComponentActivity() {
   private val metaData by lazy {
     packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
   }
-  private val origin by lazy { metaData?.getString(ORIGIN)?.trimEnd('/') ?: DEFAULT_ORIGIN }
+  private val origin by lazy { appOrigin(this) }
   private val server by lazy {
     if (metaData?.getBoolean(DRIVER) == true) intent.getStringExtra("nativiumServer")?.toHttpUrlOrNull() else null
   }
@@ -40,6 +40,7 @@ public open class NativiumActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     NotificationResponses.take(this, intent)
+    BackgroundFetches.take(intent)
     if (isFullscreenApp) hideSystemBars()
     Restoration.begin(this, savedInstanceState)
     load(target(intent))
@@ -53,6 +54,7 @@ public open class NativiumActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     NotificationResponses.take(this, intent)
+    BackgroundFetches.take(intent)
     target(intent)?.let(::load)
   }
 
@@ -127,13 +129,11 @@ public open class NativiumActivity : ComponentActivity() {
 
   private companion object {
     const val TAG = "Nativium"
-    const val ORIGIN = "dev.nativium.origin"
     const val DRIVER = "dev.nativium.driver"
     const val START_URL = "dev.nativium.startURL"
     const val DISPLAY = "dev.nativium.display"
     const val PROTOCOL_HANDLERS = "dev.nativium.protocolHandlers"
     const val RETRY = 1000L
-    const val DEFAULT_ORIGIN = "https://localhost"
     const val FILES = "app"
   }
 }

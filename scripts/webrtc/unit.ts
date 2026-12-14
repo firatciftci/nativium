@@ -94,9 +94,18 @@ const MAC_FRAMEWORKS = [
   "QuartzCore",
 ];
 
+export const HEADLESS_LIBRARY = path.join(
+  root,
+  "crates",
+  "node",
+  "npm",
+  "darwin-arm64",
+  "libnativium_webrtc.dylib",
+);
+
 export function buildHeadless(): string {
   const slice = "darwin-arm64";
-  const output = path.join(webrtcCache(slice), "libnativium_webrtc.dylib");
+  const output = HEADLESS_LIBRARY;
   execFileSync(
     "xcrun",
     [
@@ -131,10 +140,7 @@ export function refreshHeadless(): void {
     !hasWebRTC("darwin-arm64")
   )
     return;
-  const output = path.join(
-    webrtcCache("darwin-arm64"),
-    "libnativium_webrtc.dylib",
-  );
+  const output = HEADLESS_LIBRARY;
   const inputs = [
     ...ENGINE_SOURCES,
     path.join(crate, "cpp", "engine.h"),

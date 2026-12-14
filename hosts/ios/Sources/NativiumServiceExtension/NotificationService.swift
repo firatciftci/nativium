@@ -9,7 +9,7 @@ private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 private let pushKey = "nativium:push"
 private let workersKey = "nativium:service-workers"
-private let budgetKey = "nativium:push-budget"
+private let footprintKey = "nativium:extension-peak-footprint"
 private let runtimePath = "/__nativium/worker-runtime.js"
 
 struct SharedCache {
@@ -42,16 +42,50 @@ struct SharedCache {
     return String(cString: text)
   }
 
-  func set(_ key: String, value: String) {
+  func set(_ key: String, value: String?) {
     guard let database = open() else { return }
     defer { sqlite3_close(database) }
     var statement: OpaquePointer?
-    guard sqlite3_prepare_v2(database, "INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)", -1, &statement, nil) == SQLITE_OK
-    else { return }
+    let query = value == nil ? "DELETE FROM items WHERE key = ?" : "INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)"
+    guard sqlite3_prepare_v2(database, query, -1, &statement, nil) == SQLITE_OK else { return }
     defer { sqlite3_finalize(statement) }
     sqlite3_bind_text(statement, 1, key, -1, transient)
-    sqlite3_bind_text(statement, 2, value, -1, transient)
+    if let value { sqlite3_bind_text(statement, 2, value, -1, transient) }
     sqlite3_step(statement)
+  }
+}
+
+public enum ServiceOptions {
+  public static func make(_ registration: [String: Any], local: [String: Any]) -> String? {
+    guard let scope = registration["scope"] as? String, let scriptURL = registration["scriptURL"] as? String,
+      let script = URL(string: scriptURL), let runtime = URL(string: runtimePath, relativeTo: script)?.absoluteString
+    else { return nil }
+    let origin = script.scheme.map { "\($0)://\(script.host(percentEncoded: false) ?? "")\(script.port.map { ":\($0)" } ?? "")" } ?? ""
+    let version: [String: Any] = ["id": 1, "scriptURL": scriptURL, "state": "activated"]
+    let settings: [String: Any] = [
+      "url": scriptURL, "name": "", "type": registration["type"] as? String ?? "classic", "runtime": runtime, "port": 0,
+      "languages": Locale.preferredLanguages, "intl": false, "identity": NSNull(), "platform": "ios",
+      "crossOriginIsolated": false,
+      "service": [
+        "scope": scope, "id": 1, "permission": "granted", "worker": version,
+        "client": [
+          "scope": scope, "updateViaCache": registration["updateViaCache"] as? String ?? "imports", "installing": NSNull(),
+          "waiting": NSNull(), "active": version,
+        ],
+        "local": local.merging(["origin": origin]) { first, _ in first },
+      ],
+    ]
+    return (try? JSONSerialization.data(withJSONObject: settings)).map { String(decoding: $0, as: UTF8.self) }
+  }
+
+  public static func registrations(_ text: String?) -> [[String: Any]] {
+    text.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] } ?? []
+  }
+
+  static var app: (baseURL: String, files: String) {
+    let own = Bundle.main.bundleURL
+    let app = own.pathExtension == "appex" ? own.deletingLastPathComponent().deletingLastPathComponent() : own
+    return (Bundle(url: app)?.object(forInfoDictionaryKey: "nativiumOrigin") as? String ?? "", app.appending(path: "app").path)
   }
 }
 
@@ -69,33 +103,13 @@ struct PushJob {
       else { continue }
       guard let subscription = list.first(where: { $0["id"] as? String == id }) ?? (list.count == 1 ? list.first : nil),
         let scope = subscription["scope"] as? String,
-        let workers = cache.value(workersKey).flatMap({ try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [[String: Any]] }),
-        let registration = workers.first(where: { $0["scope"] as? String == scope }),
-        let scriptURL = registration["scriptURL"] as? String, let script = URL(string: scriptURL),
-        let runtime = URL(string: runtimePath, relativeTo: script)?.absoluteString
+        let registration = ServiceOptions.registrations(cache.value(workersKey)).first(where: { $0["scope"] as? String == scope }),
+        let options = ServiceOptions.make(
+          registration, local: ["kind": "push", "subscription": subscription, "payload": body["payload"] as? String ?? ""])
       else { continue }
-      let origin = script.scheme.map { "\($0)://\(script.host(percentEncoded: false) ?? "")\(script.port.map { ":\($0)" } ?? "")" } ?? ""
-      let version: [String: Any] = ["id": 1, "scriptURL": scriptURL, "state": "activated"]
-      let settings: [String: Any] = [
-        "url": scriptURL, "name": "", "type": registration["type"] as? String ?? "classic", "runtime": runtime, "port": 0,
-        "languages": Locale.preferredLanguages, "intl": false, "identity": NSNull(), "platform": "ios",
-        "crossOriginIsolated": false,
-        "service": [
-          "scope": scope, "id": 1, "permission": "granted", "worker": version,
-          "client": [
-            "scope": scope, "updateViaCache": registration["updateViaCache"] as? String ?? "imports", "installing": NSNull(),
-            "waiting": NSNull(), "active": version,
-          ],
-          "local": ["origin": origin, "subscription": subscription, "payload": body["payload"] as? String ?? ""],
-        ],
-      ]
-      guard let data = try? JSONSerialization.data(withJSONObject: settings) else { continue }
       self.cache = cache
-      options = String(decoding: data, as: UTF8.self)
-      let own = Bundle.main.bundleURL
-      let app = own.pathExtension == "appex" ? own.deletingLastPathComponent().deletingLastPathComponent() : own
-      baseURL = Bundle(url: app)?.object(forInfoDictionaryKey: "nativiumOrigin") as? String ?? ""
-      files = app.appending(path: "app").path
+      self.options = options
+      (baseURL, files) = ServiceOptions.app
       return
     }
     return nil
@@ -105,11 +119,17 @@ struct PushJob {
 final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
   private let lock = NSLock()
   private let cache: SharedCache
+  private let origin: URL?
+  private let files: URL
+  private let isPush: Bool
   private var first: UNNotificationContent?
   private var finished: ((UNNotificationContent?) -> Void)?
 
-  init(cache: SharedCache, finished: @escaping (UNNotificationContent?) -> Void) {
+  init(cache: SharedCache, baseURL: String, files: String, isPush: Bool, finished: @escaping (UNNotificationContent?) -> Void) {
     self.cache = cache
+    origin = URL(string: baseURL)
+    self.files = URL(filePath: files)
+    self.isPush = isPush
     self.finished = finished
   }
 
@@ -119,11 +139,13 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
     }
     Task {
       let center = UNUserNotificationCenter.current()
-      let content = await NotificationContents.content(draft)
+      let content = await NotificationContents.content(draft) { [origin, files] url in
+        await NotificationContents.download(NotificationContents.bundled(url, origin: origin, files: files) ?? url)
+      }
       let replaced = NotificationContents.identifiers(of: await center.deliveredNotifications(), keys: [draft.key])
       center.removeDeliveredNotifications(withIdentifiers: replaced)
       let isFirst = lock.withLock {
-        let isFirst = first == nil && finished != nil
+        let isFirst = isPush && first == nil && finished != nil
         if isFirst { first = content }
         return isFirst
       }
@@ -164,12 +186,12 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
     }
   }
 
-  func serviceBudget() -> String? {
-    cache.value(budgetKey)
+  func serviceLoad(_ key: String) -> String? {
+    cache.value(key)
   }
 
-  func serviceSaveBudget(_ budget: String) {
-    cache.set(budgetKey, value: budget)
+  func serviceSave(_ key: String, value: String?) {
+    cache.set(key, value: value)
   }
 
   func serviceFinished() {
@@ -201,9 +223,11 @@ open class NativiumNotificationService: UNNotificationServiceExtension, @uncheck
   public func serve(_ userInfo: [AnyHashable: Any], contentHandler: @escaping (UNNotificationContent) -> Void) {
     guard userInfo["nativium"] != nil else { return contentHandler(UNNotificationContent()) }
     guard let job = PushJob(userInfo) else { return contentHandler(UNNotificationContent()) }
-    let bridge = ServiceBridge(cache: job.cache) { [weak self] content in
+    let bridge = ServiceBridge(cache: job.cache, baseURL: job.baseURL, files: job.files, isPush: true) { [weak self] content in
       DispatchQueue.main.async { self?.stop() }
-      log.notice("push handled, footprint \(SNServiceWorker.footprint() / 1_048_576, privacy: .public) MB")
+      let peak = SNServiceWorker.peakFootprint()
+      log.notice("push handled, footprint \(SNServiceWorker.footprint() / 1_048_576, privacy: .public) MB, peak \(peak / 1_048_576, privacy: .public) MB")
+      job.cache.set(footprintKey, value: String(Int(peak)))
       contentHandler(content ?? UNNotificationContent())
     }
     lock.lock()
@@ -226,5 +250,71 @@ open class NativiumNotificationService: UNNotificationServiceExtension, @uncheck
     bridge = nil
     lock.unlock()
     current?.terminate()
+  }
+}
+
+public final class SyncWakes: @unchecked Sendable {
+  public static let identifier = "dev.nativium.sync"
+  private static let key = "nativium:sync"
+  private let lock = NSLock()
+  private var worker: SNServiceWorker?
+  private var bridge: ServiceBridge?
+  private var isStopped = false
+
+  public init() {}
+
+  public static func soonest() -> Date? {
+    let times = SharedCache.all().flatMap { entries($0.value(key)) }.map { $0["next"] as? Double ?? 0 }
+    return times.min().map { Date(timeIntervalSince1970: $0 / 1000) }
+  }
+
+  private static func entries(_ text: String?) -> [[String: Any]] {
+    guard let text, let json = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return [] }
+    return ["oneShot", "periodic"].flatMap { json[$0] as? [[String: Any]] ?? [] }
+  }
+
+  public func run(completion: @escaping @Sendable () -> Void) {
+    let now = Date().timeIntervalSince1970 * 1000
+    var jobs: [(cache: SharedCache, options: String)] = []
+    for cache in SharedCache.all() {
+      let due = Self.entries(cache.value(Self.key)).filter { $0["next"] as? Double ?? 0 <= now }
+      let registrations = ServiceOptions.registrations(cache.value(workersKey))
+      for scope in Set(due.compactMap { $0["scope"] as? String }).sorted() {
+        guard let registration = registrations.first(where: { $0["scope"] as? String == scope }),
+          let options = ServiceOptions.make(registration, local: ["kind": "wake", "scope": scope])
+        else { continue }
+        jobs.append((cache, options))
+      }
+    }
+    next(jobs[...], completion: completion)
+  }
+
+  public func stop() {
+    lock.lock()
+    isStopped = true
+    let current = bridge
+    lock.unlock()
+    current?.finish()
+  }
+
+  private func next(_ jobs: ArraySlice<(cache: SharedCache, options: String)>, completion: @escaping @Sendable () -> Void) {
+    guard let job = jobs.first, !lock.withLock({ isStopped }) else { return completion() }
+    let (baseURL, files) = ServiceOptions.app
+    let bridge = ServiceBridge(cache: job.cache, baseURL: baseURL, files: files, isPush: false) { [weak self] _ in
+      DispatchQueue.main.async {
+        guard let self else { return completion() }
+        self.lock.lock()
+        let current = self.worker
+        self.worker = nil
+        self.bridge = nil
+        self.lock.unlock()
+        current?.terminate()
+        self.next(jobs.dropFirst(), completion: completion)
+      }
+    }
+    lock.lock()
+    self.bridge = bridge
+    worker = SNServiceWorker(options: job.options, baseURL: baseURL, files: files, host: bridge)
+    lock.unlock()
   }
 }
