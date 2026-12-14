@@ -18,7 +18,8 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - A dedicated worker now has `Notification`, `PushManager`, `PushSubscription`, and `PushSubscriptionOptions`, as in Chromium. Calling `new Notification("title")` in a worker throws the same `TypeError` that Chrome on Android throws in a window or a service worker. Workers have no `Notification.requestPermission`.
 - When the page's notification permission is `default`, a dedicated worker's `Notification.permission` is `denied`, as in Chromium. The page passes its permission when it starts the worker and sends the new one on each permission change.
 - `new Notification()` with no arguments now throws the missing-argument `TypeError` before the illegal-constructor one, in windows and workers alike.
-- `SyncManager` and `PeriodicSyncManager` are still missing in workers, because windows don't have Background Sync either (`ServiceWorkerRegistration.sync` and `periodicSync` are gaps that the triage didn't place).
+- Dedicated and shared workers also have `SyncManager`, `PeriodicSyncManager`, `ServiceWorkerRegistration`, and `NavigationPreloadManager`, the same classes that windows and service workers use for Background Sync and registrations. Because a dedicated worker has no `navigator.serviceWorker` (as in Chromium), these are interface objects that scripts can feature-detect but can't get instances of. Workers don't expose the Background Fetch interfaces yet, and `ServiceWorkerRegistration.paymentManager` is missing in windows and workers alike.
+- `ServiceWorker`, `ServiceWorkerContainer`, `ServiceWorkerRegistration`, and `NavigationPreloadManager` were missing from the list of interfaces with illegal constructors, so their `length` came out as the parameter count of the internal constructor (3 or 1) instead of 0. They're now on the list in windows and workers.
 
 ### 2026-12-14: navigator.connection, navigator.deviceMemory, and navigator.permissions in workers
 

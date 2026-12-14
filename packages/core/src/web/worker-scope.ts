@@ -281,11 +281,21 @@ if (service == null) {
         : notifications.permission,
     close: () => {},
   });
+  const {
+    NavigationPreloadManager,
+    PeriodicSyncManager,
+    ServiceWorkerRegistration,
+    SyncManager,
+  } = serviceObjects();
   const exposed = {
     Notification,
     PushManager,
     PushSubscription,
     PushSubscriptionOptions,
+    NavigationPreloadManager,
+    PeriodicSyncManager,
+    ServiceWorkerRegistration,
+    SyncManager,
   };
   for (const [name, value] of Object.entries(exposed)) define(name, value);
 }
