@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: code splitting in native release builds
+
+- A native release build used to be one Rolldown `iife` with code splitting off, so every route and island an app loads with `import()` shipped inside `main.js` and ran its parse and compile at startup. The build now emits CommonJS with code splitting on. Rolldown turns an `import()` of a module in the bundle into `Promise.resolve().then(() => require("./chunk.js"))`, and the entry keeps a static `require` for each shared chunk it needs. An `import()` of a URL or a computed specifier stays `import()` and goes to the realm's module loader through patch `0034`.
+- The `nativium:chunks` plugin (`packages/vite/src/chunks.ts`) wraps each chunk as a script that registers a factory under its file name, and wraps the entry in a small loader that defines `require`. A `require` of a chunk that hasn't run yet asks the host to load `/__nativium/chunks/<name>.js` with `host.load`, which runs the chunk's bytecode from the app bundle on iOS and Android, and the file next to `main.js` on the headless host. A failed load throws Chromium's `Failed to fetch dynamically imported module` TypeError, which makes the `import()` promise reject as it does on the web. The loader doesn't use `URL`, because it runs before the app installs it. A `require` of a bare name throws `ReferenceError: require is not defined`, as it does in a browser, instead of reaching the host.
+- `nativium build` compiles every chunk to bytecode next to `main.js`. Workers still get the single `iife`, and an app with top-level `await` keeps one ESM chunk with code splitting off, because that path relies on `strictExecutionOrder`.
+- The build test's `split` fixture checks that two lazy modules land in their own chunks, stay out of `main.js`, and share a third chunk and the entry's state when they load. `frameworks/react-router` and `frameworks/astro-static` load their routes and islands from chunks on these hosts: the headless host, sn-shared, and sn-android-2.
+
 ### 2026-12-14: ProMotion runs Core Animation at the display's rate and rAF at 60 Hz
 
 - iOS apps now set `CADisableMinimumFrameDurationOnPhone`. Without it, Core Animation never runs faster than 60 Hz on an iPhone, which capped the animations the host plays and native scrolling, while Safari and a native app run them at the display's rate (120 Hz on ProMotion).
@@ -968,7 +975,7 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 
 - `0006` in `hermes/patches` adds `RuntimeConfig::GlobalLexicalScope`, which `makeRuntime` turns on for the main and worker runtimes. With it on, every script that the runtime compiles from source shares one global lexical environment, as GlobalDeclarationInstantiation requires: a top-level `let`, `const`, or `class` is visible to later scripts and isn't a property of `window`, a redeclaration throws `SyntaxError: Identifier 'x' has already been declared` before any of the script runs, assigning to a `const` throws `TypeError: Assignment to constant variable.`, and a read before initialization throws a `ReferenceError`. `eval` and the `Function` constructor see these bindings but keep their own declarations. App bytecode isn't affected.
 - Hermes keeps the bindings in a record object without a prototype. The global reference opcodes check it on their slow path and never cache a hit there. When a new binding shadows a property of the global object, the runtime clears the property caches. Upstream: https://github.com/meta/hermes/issues/2398.
-- `web/classic-script.ts` no longer analyzes scripts for their declarations or puts accessors on the global object. It still parses a script that calls `import()`, but the parser now reports only a script's lexical names (for the inserting call's prefix on a redeclaration error) and its `import()` calls.
+- `web/classic-script.ts` no longer analyzes scripts for their declarations or puts accessors on the global object. On the headless host, it still parses a script that calls `import()`, but the parser now reports only a script's lexical names (for the inserting call's prefix on a redeclaration error) and its `import()` calls. On iOS and Android, the runtime doesn't parse those scripts, because Hermes hands `import()` to the module loader through patch `0034`.
 - The Hermes change passes `check-hermes` on macOS (3088 tests) and turns on 7 test262 `global-code` tests. With the option on in the test262 runner, the full suite (53,999 tests) fails the same 266 tests as without the patch.
 - On sn-shared (iOS) and sn-android-2, a probe of inline scripts gives the same results as Chromium for sharing, visibility on `window`, redeclarations, `const` assignment, shadowing `window.name`, the temporal dead zone, implicit globals, `eval`, and the `Function` constructor. Only one message differs: a read of another script's binding before its initialization says `Cannot access 'x' before initialization`, while Chromium says `x is not defined` (it uses the first message only within the declaring script).
 
@@ -2682,6 +2689,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
 - In `packages/cli/test/web.test.ts`, the web device's verify fixture page has an empty body.
 - The web device fails to start when the dev server restarts during its first `goto`.
 - `apps/kit/src/routes.test.ts` flakes now and then in its Navigation API case under load.
