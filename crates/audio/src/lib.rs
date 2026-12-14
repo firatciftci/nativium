@@ -661,6 +661,9 @@ pub fn context(options: &str, events: Events) -> Result<u32, String> {
             ..AudioContextOptions::default()
         })
         .map_err(|error| error.to_string())?;
+        if options.get("suspended").and_then(Value::as_bool) == Some(true) {
+            context.suspend_sync();
+        }
         let mut registry = registry();
         let id = registry.next + 1;
         watch_state(&context, id, &events);
