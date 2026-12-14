@@ -170,6 +170,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - On headless, V8 also owns a shared memory's bytes. The allocator hook asks the helper for a growable `SharedArrayBuffer` (V8 reserves its maximum length up front) that Wasmtime's `MemoryCreator` uses as its backing store for linear memory. To grow it, the helper calls the original `SharedArrayBuffer.prototype.grow`. A shared memory is created by instantiating a one-memory module, because `SharedMemory::new` skips the `MemoryCreator`.
 - The binding on Windows has neither, because linking V8's C++ symbols there needs Node's import library.
 
+### 2026-12-14: WebAssembly atomics share the JavaScript engine's waiter list
+
+- `memory.atomic.wait32`, `memory.atomic.wait64`, and `memory.atomic.notify` use the JavaScript engine's waiter list, as they do in V8, so wasm code and `Atomics` wake each other across workers. A hook in the vendored Wasmtime (`AtomicsHooks`) hands each wait and notify to `crates/wasm/src/waiters.rs`. On devices, the wasm unit hands them to Hermes's `waitAtomics` and `notifyAtomics` from patch 0036. On headless, `crates/node/cpp/nativium_v8.cpp` calls the original `Atomics.wait` and `Atomics.notify` on a 4-byte or 8-byte `SharedArrayBuffer` over the same address, because V8 keys its waiters by address.
+- A window's thread can't block. A wasm wait on that thread traps with Chromium's RuntimeError "Atomics.wait cannot be called in this context", even when the value doesn't match.
+- On headless, the bridge can't call into V8 from a JSPI fiber's stack. A wait or notify that runs inside a suspendable call falls back to Wasmtime's own list, which doesn't reach JavaScript's waiters.
+- On iOS, a bundled module that imports a shared memory that JavaScript creates runs as native code, because that memory belongs to the native engine. A module compiled at run time can't import one in any case, since Pulley has no shared memory.
+
 ### 2026-12-13: module error columns on Hermes
 
 - On a device, the module loader hands Hermes the transform's source map along with each module. The host's `evaluate` and `evaluateInRealm` take the map as an extra argument and pass it to `evaluateJavaScriptWithSourceMap`. When Hermes compiles the module, it translates the positions in its debug info through the map, so that `error.stack` shows the module's own lines and columns. The map holds magic-string's boundary mappings, which give every token its own segment. Hermes looks up a position by the start of its segment. Because every position a stack reports starts a token, the lookup lands on the right column. The loader registers no mappings for these modules, because their stack positions are already the original ones.
