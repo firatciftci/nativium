@@ -594,6 +594,10 @@ public class NativiumView @JvmOverloads public constructor(
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
 
+  override fun notifySubtreeAccessibilityStateChanged(child: View, source: View, changeType: Int) {
+    if (source.isPresentedNatively()) super.notifySubtreeAccessibilityStateChanged(child, source, changeType)
+  }
+
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
 
@@ -1020,7 +1024,7 @@ public class NativiumView @JvmOverloads public constructor(
   private fun scrolled(box: ScrollBox) {
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
-    accessibility.scrolled()
+    accessibility.scrolled(box.nodeId)
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     if (!programmatic) userScrolls.add(box)

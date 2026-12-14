@@ -379,6 +379,176 @@
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: square
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: sawtooth
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: triangle
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: curve
+  kind: tolerance
+  reason: A setValueCurveAtTime curve that ends between two sample frames ends one frame early in the Web Audio engine, so the last frame inside the curve reads its final value where Chromium still interpolates (2.3e-4 in the probe). Every other offline render compares within 1e-4.
+  track: media
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + ToggleButton "" text="Pressed toggle" [checked clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - ToggleButton "" text="Pressed toggle" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + CheckBox "" text="Checked box" [checked clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - CheckBox "" text="Checked box" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + RadioButton "" text="Radio one" [checked clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - RadioButton "" text="Radio one" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + Switch "" text="Switch on" [checked clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - Switch "" text="Switch on" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + MenuItem "" text="Checked item" [checked clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - MenuItem "" text="Checked item" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android 17 (API 37) shows no checked flag in uiautomator's dump, although Chromium sets the checked state (BrowserAccessibilityAndroid::GetChecked into AccessibilityNodeInfoBuilder); Nativium sets the same state through the API 36 setChecked(int), which the dump shows. The TalkBack flows check what is announced.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + android.app.ActionBar$Tab "" text="Second tab" [clickable focusable]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - View "" text="First tab" [clickable focusable selected]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - View "" text="Second tab" [clickable focusable]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + EditText "" text="••••••" hint="Password" [clickable focusable password]'
+  kind: known difference
+  reason: Chrome hands a password field's clear text to accessibility services and also exposes the masked inner text; Nativium's field is Android's own EditText, which withholds a password's text unless the user turns on spoken passwords.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - EditText "" text="secret" hint="Password" [clickable focusable password]'
+  kind: known difference
+  reason: Chrome hands a password field's clear text to accessibility services and also exposes the masked inner text; Nativium's field is Android's own EditText, which withholds a password's text unless the user turns on spoken passwords.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - TextView "" text="••••••"'
+  kind: known difference
+  reason: Chrome hands a password field's clear text to accessibility services and also exposes the masked inner text; Nativium's field is Android's own EditText, which withholds a password's text unless the user turns on spoken passwords.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + button "First tab" [button selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + button "Second tab" [button bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - button "First tab" [selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - button "Second tab" [bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + other "x squared"'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - other "x squared" [bit42]'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + textField "Read only" value="Fixed" [bit18]'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - textField "Read only" value="Fixed" [bit18 bit51]'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
 
 - file: scripts/corpus.ts
   match: d3

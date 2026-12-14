@@ -42,6 +42,7 @@
     "capture-a11y": "node scripts/capture-a11y.ts",
     "capture-platform": "node scripts/capture-platform.ts",
     "device-a11y": "node scripts/device-a11y.ts",
+    "maestro-todo": "node scripts/maestro-todo.ts",
     "device-paint": "node scripts/device-paint.ts",
     "device-text": "node scripts/device-text.ts",
     "frameworks-device": "node scripts/frameworks-device.ts",

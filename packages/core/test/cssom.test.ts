@@ -160,16 +160,18 @@ it("fetches @import rules relative to their sheet, applies them in order, and fi
   );
   const broken = document.createElement("style");
   const events: Array<string> = [];
-  broken.addEventListener("load", () => {
-    events.push("load");
-  });
-  broken.addEventListener("error", () => {
-    events.push("error");
+  const fired = new Promise((resolve) => {
+    for (const type of ["load", "error"])
+      broken.addEventListener(type, () => {
+        events.push(type);
+        resolve(type);
+      });
   });
   broken.textContent =
     '@import "/missing.css"; .import-fetch { color: rgb(1, 1, 1); }';
   document.head.append(broken);
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await fired;
+  await new Promise((resolve) => setTimeout(resolve, 0));
   flush();
   expect(events).toEqual(["error"]);
   expect(getComputedStyle(element).color).toBe("rgb(1, 1, 1)");

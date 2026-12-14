@@ -5612,7 +5612,7 @@ struct Sibling {
     env: Env,
     rem: f32,
     rlh: f32,
-    revalidation: std::cell::OnceCell<Vec<bool>>,
+    revalidation: std::cell::OnceCell<Vec<Option<u32>>>,
     result: Computed,
 }
 
@@ -5817,6 +5817,7 @@ struct Matched<'a> {
     context: u32,
     rank: &'a [u32],
     specificity: u32,
+    proximity: u32,
     order: (usize, usize, usize),
 }
 
@@ -5836,7 +5837,85 @@ fn compare(a: &Matched, b: &Matched) -> Ordering {
         .then_with(|| flip(b.context.cmp(&a.context)))
         .then_with(|| flip(a.rank.cmp(b.rank)))
         .then(a.specificity.cmp(&b.specificity))
+        .then(b.proximity.cmp(&a.proximity))
         .then(a.order.cmp(&b.order))
+}
+
+type Context<'a> = MatchingContext<'a, crate::select::Impl>;
+
+fn scoped(
+    tree: &crate::tree::Tree,
+    id: NodeId,
+    scopes: &[Rc<css::Scope>],
+    owner: Option<NodeId>,
+    context: &mut Context,
+    matches: &mut dyn FnMut(&mut Context) -> bool,
+) -> Option<u32> {
+    if scopes.is_empty() {
+        return matches(context).then_some(u32::MAX);
+    }
+    let mut ids = vec![id];
+    let mut current = El::new(tree, id);
+    while let Some(parent) = selectors::Element::parent_element(&current) {
+        ids.push(parent.id);
+        current = parent;
+    }
+    let chain = Chain { tree, ids, owner };
+    proximity(&chain, scopes, chain.ids.len() - 1, None, context, matches)
+}
+
+struct Chain<'a> {
+    tree: &'a crate::tree::Tree,
+    ids: Vec<NodeId>,
+    owner: Option<NodeId>,
+}
+
+fn proximity(
+    chain: &Chain,
+    scopes: &[Rc<css::Scope>],
+    last: usize,
+    outer: Option<selectors::OpaqueElement>,
+    context: &mut Context,
+    matches: &mut dyn FnMut(&mut Context) -> bool,
+) -> Option<u32> {
+    let (scope, inner) = scopes.split_first()?;
+    let mut best: Option<u32> = None;
+    let tree = chain.tree;
+    for (index, &root) in chain.ids[..=last].iter().enumerate() {
+        let candidate = El::new(tree, root);
+        let is_root = match &scope.start {
+            Some(start) => context.nest_for_scope_condition(outer, |context| {
+                start
+                    .iter()
+                    .any(|selector| matches_selector(selector, 0, None, candidate, context))
+            }),
+            None => root == chain.owner.unwrap_or(chain.ids[chain.ids.len() - 1]),
+        };
+        if !is_root {
+            continue;
+        }
+        let opaque = selectors::Element::opaque(&candidate);
+        let is_limited = chain.ids[..=index].iter().any(|&below| {
+            let below = El::new(tree, below);
+            context.nest_for_scope_condition(Some(opaque), |context| {
+                scope
+                    .end
+                    .iter()
+                    .any(|selector| matches_selector(selector, 0, None, below, context))
+            })
+        });
+        if is_limited {
+            continue;
+        }
+        if inner.is_empty() {
+            if context.nest_for_scope(Some(opaque), |context| matches(context)) {
+                return Some(index as u32);
+            }
+        } else if let Some(found) = proximity(chain, inner, index, Some(opaque), context, matches) {
+            best = Some(best.map_or(found, |best| best.min(found)));
+        }
+    }
+    best
 }
 
 fn page_matched<'a>(cascaded: &[(u32, u32, usize, &'a Declaration)]) -> Vec<Matched<'a>> {
@@ -5854,6 +5933,7 @@ fn page_matched<'a>(cascaded: &[(u32, u32, usize, &'a Declaration)]) -> Vec<Matc
                 context: 0,
                 rank: &HINT_RANK,
                 specificity,
+                proximity: u32::MAX,
                 order: (sequence, index, 0),
             },
         )
@@ -6691,6 +6771,7 @@ impl Styler {
                         context: 0,
                         rank: &HINT_RANK,
                         specificity: 0,
+                        proximity: u32::MAX,
                         order: (0, 0, 0),
                     });
                 }
@@ -6950,9 +7031,18 @@ impl Styler {
         }
         if !tree.has_shadows() {
             return self.content_rules[pseudo as usize].iter().any(|&(e, r)| {
-                self.rule(e, r).selectors.iter().any(|selector| {
+                let rule = self.rule(e, r);
+                rule.selectors.iter().any(|selector| {
                     is_candidate(selector)
-                        && matches_selector(selector, 0, None, element, &mut context)
+                        && scoped(
+                            tree,
+                            id,
+                            &rule.scopes,
+                            self.entries[e].sheet.owner,
+                            &mut context,
+                            &mut |context| matches_selector(selector, 0, None, element, context),
+                        )
+                        .is_some()
                 })
             });
         }
@@ -6961,12 +7051,23 @@ impl Styler {
             let host = pass.host.map(|host| El::new(tree, host));
             self.each_candidate(pass.rules, data, true, &mut |index| {
                 let (e, r) = self.active[index];
+                let rule = self.rule(e, r);
                 self.content[index] & bit != 0
-                    && self.rule(e, r).selectors.iter().any(|selector| {
+                    && rule.selectors.iter().any(|selector| {
                         is_candidate(selector)
                             && context.with_shadow_host(host, |context| {
                                 context.with_featureless(pass.featureless, |context| {
-                                    matches_selector(selector, 0, None, element, context)
+                                    scoped(
+                                        tree,
+                                        id,
+                                        &rule.scopes,
+                                        self.entries[e].sheet.owner,
+                                        context,
+                                        &mut |context| {
+                                            matches_selector(selector, 0, None, element, context)
+                                        },
+                                    )
+                                    .is_some()
                                 })
                             })
                     })
@@ -7090,6 +7191,7 @@ impl Styler {
                 context,
                 rank: &HINT_RANK,
                 specificity: 0,
+                proximity: u32::MAX,
                 order: (0, 0, d),
             });
         }
@@ -7105,6 +7207,7 @@ impl Styler {
                 context,
                 rank: &INLINE_RANK,
                 specificity: u32::MAX,
+                proximity: u32::MAX,
                 order: (usize::MAX, 0, d),
             });
         }
@@ -7186,7 +7289,7 @@ impl Styler {
         self.siblings.borrow_mut().clear();
     }
 
-    fn revalidation(&self, lookup: &Lookup, id: NodeId) -> Vec<bool> {
+    fn revalidation(&self, lookup: &Lookup, id: NodeId) -> Vec<Option<u32>> {
         let mut results = Vec::new();
         if !self.revalidating {
             return results;
@@ -7204,13 +7307,23 @@ impl Styler {
                     return false;
                 }
                 let (e, r) = self.active[index];
-                for selector in &self.rule(e, r).selectors {
+                let rule = self.rule(e, r);
+                for selector in &rule.selectors {
                     if selector.pseudo_element().is_some() {
                         continue;
                     }
                     results.push(context.with_shadow_host(host, |context| {
                         context.with_featureless(pass.featureless, |context| {
-                            matches_selector(selector, 0, None, element, context)
+                            scoped(
+                                tree,
+                                id,
+                                &rule.scopes,
+                                self.entries[e].sheet.owner,
+                                context,
+                                &mut |context| {
+                                    matches_selector(selector, 0, None, element, context)
+                                },
+                            )
                         })
                     }));
                 }
@@ -7339,6 +7452,7 @@ impl Styler {
                 .then_with(|| b.context.cmp(&a.context))
                 .then_with(|| a.rank.cmp(b.rank))
                 .then(a.specificity.cmp(&b.specificity))
+                .then(b.proximity.cmp(&a.proximity))
                 .then(a.order.cmp(&b.order))
         });
         matched
@@ -7610,6 +7724,7 @@ impl Styler {
                     return false;
                 }
                 let mut best: Option<u32> = None;
+                let mut nearest = u32::MAX;
                 for (selector, key) in rule.selectors.iter().zip(&rule.keys) {
                     let pseudo = selector.pseudo_element().copied();
                     let is_other = match virt {
@@ -7621,11 +7736,21 @@ impl Styler {
                     }
                     let found = context.with_shadow_host(host, |context| {
                         context.with_featureless(pass.featureless, |context| {
-                            matches_selector(selector, 0, None, element, context)
+                            scoped(
+                                tree,
+                                id,
+                                &rule.scopes,
+                                self.entries[e].sheet.owner,
+                                context,
+                                &mut |context| {
+                                    matches_selector(selector, 0, None, element, context)
+                                },
+                            )
                         })
                     });
-                    if found {
+                    if let Some(proximity) = found {
                         best = best.max(Some(selector.specificity()));
+                        nearest = nearest.min(proximity);
                     }
                 }
                 if let Some(specificity) = best
@@ -7643,6 +7768,7 @@ impl Styler {
                             context: pass.depth,
                             rank: &entry.ranks[r],
                             specificity,
+                            proximity: nearest,
                             order: (e, r, d),
                         });
                     }

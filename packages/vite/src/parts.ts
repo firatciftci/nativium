@@ -20,6 +20,7 @@ const PART_NAMES = [
   "timing",
   "urlpattern",
   "wasm",
+  "webaudio",
   "webgl",
   "webgpu",
   "webrtc",
