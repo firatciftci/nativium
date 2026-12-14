@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import UIKit
 
 private let log = Logger(subsystem: "dev.nativium", category: "hub")
 
@@ -44,6 +45,15 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
         retry(current)
       }
     }
+  }
+
+  func stop() {
+    generation += 1
+    socket?.cancel(with: .goingAway, reason: nil)
+    socket = nil
+    isOpen = false
+    queue = []
+    session.invalidateAndCancel()
   }
 
   private func connect() {
@@ -132,5 +142,39 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
   public nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
     guard let webSocketTask = task as? URLSessionWebSocketTask else { return }
     MainActor.assumeIsolated { drop(webSocketTask) }
+  }
+}
+
+@MainActor
+@_spi(Dev) public final class HubSessions {
+  private var sessions: [ObjectIdentifier: HubSession] = [:]
+  private let server: URL
+  private let script: @MainActor (URLSession) async throws -> (Data, String)
+  private var prerenders: Prerenders?
+
+  public init(
+    server: URL, controller: NativiumHostController, make: @escaping (URL) -> NativiumView,
+    script: @escaping @MainActor (URLSession) async throws -> (Data, String)
+  ) {
+    self.server = server
+    self.script = script
+    let prerenders = Prerenders(
+      controller: controller,
+      make: { [unowned self] url in open(make(url)) },
+      load: { [unowned self] view in sessions[ObjectIdentifier(view)]?.start() },
+      discard: { [unowned self] view in sessions.removeValue(forKey: ObjectIdentifier(view))?.stop() })
+    self.prerenders = prerenders
+    controller.prerenders = prerenders
+  }
+
+  @discardableResult private func open(_ view: NativiumView) -> NativiumView {
+    sessions[ObjectIdentifier(view)] = HubSession(server: server, view: view, script: script)
+    return view
+  }
+
+  public func start(_ view: NativiumView) {
+    open(view)
+    prerenders?.attach(view)
+    sessions[ObjectIdentifier(view)]?.start()
   }
 }

@@ -51,6 +51,14 @@ type Slot = {
 
 const storages = slotted<Slot>();
 const builtIns = new Set<PropertyKey>();
+const backed = new Set<Slot>();
+
+export function reloadStorages(): void {
+  for (const slot of backed) {
+    slot.items = null;
+    slot.size = 0;
+  }
+}
 
 function itemsOf(slot: Slot): Map<string, string> {
   if (slot.items != null) return slot.items;
@@ -80,6 +88,7 @@ export class Storage {
     if (token !== STORAGE)
       throw new TypeError("Failed to construct 'Storage': Illegal constructor");
     const slot: Slot = { items: null, backend, size: 0 };
+    if (backend != null) backed.add(slot);
     const storage = new Proxy(this, {
       get(target, property, receiver) {
         if (!isNamed(property))
