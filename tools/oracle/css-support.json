@@ -2529,7 +2529,7 @@
     "at-rule:@right-bottom": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@right-bottom {}"},
     "at-rule:@right-middle": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@right-middle {}"},
     "at-rule:@right-top": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@right-top {}"},
-    "at-rule:@scope": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@scope {}"},
+    "at-rule:@scope": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@scope {}"},
     "at-rule:@starting-style": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@starting-style {}"},
     "at-rule:@styleset": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@styleset {}"},
     "at-rule:@stylistic": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@stylistic {}"},

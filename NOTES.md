@@ -78,6 +78,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: @scope
+
+- The core parses `@scope (<start>) to (<end>)` into a scope stack on each rule, the same way it tracks `@media` and `@layer`. A selector in a scoped rule that uses neither `:scope` nor `&` gets `:where(:scope)` and a descendant combinator in front, which means it matches descendants of the scoping root but not the root itself, as Chromium does. `&` becomes `:where(:scope)`, which has no specificity, while `:scope` counts as a pseudo-class. The end selectors get the same treatment, so `to (.stop)` never limits the root itself. An invalid start or end drops the whole rule.
+- To match a scoped rule, the core walks up from the element and treats each ancestor that matches the start selectors as a candidate root, skipping one when the element sits at or below a limit. It then matches the selector with that root as `:scope`. For nested `@scope` rules, the root comes from inside the outer scope. The number of steps from the root to the element is the rule's proximity.
+- The cascade compares proximity after specificity and before order of appearance, the same as Chromium. Fewer steps win, and a rule without a scope loses to any scoped rule of the same specificity, including among `!important` declarations.
+- A `@scope` without a start takes the parent element of its `<style>` element as the root, or the shadow host when the parent is a shadow root. The DOM layer adds `@-sn-owner <node>;` to the text it sends for a sheet that contains `@scope`, so that the core can read the root from it. The pseudo-class that matches one node by id is now `:-sn-node(<id>)`, shared with view transitions.
+- `tools/oracle/test/css-scope.test.ts` compares 30 elements with Chromium, along with the `start` and `end` of `CSSScopeRule`. `scripts/device-paint.ts` has a probe with a limit and a `@scope` without a start.
+
 ### 2026-12-14: scrolling an overflow: hidden box
 
 - Setting `scrollTop` or `scrollLeft` on an `overflow: hidden` box (as carousels and virtual lists do) moved hit testing in the core, but neither host drew the content at the new offset. Such a box has no native scroll view. Each host clips it on its own: iOS with a plain clipping view, Android in `NodeView`. Now iOS sets the scroll offset as the clipping view's bounds origin. Android translates the box's children and its own text by the offset when it draws them.

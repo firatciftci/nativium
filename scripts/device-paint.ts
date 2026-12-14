@@ -131,6 +131,10 @@ details.marks[open] { anchor-name: --opened; }
 .g > .shut { position: absolute; top: 0; left: 160px; width: 30px; height: 12px; padding: 0; border: 0; overflow: hidden; }
 .shut b { height: 12px; margin: 0; background: rgb(200 30 30); }
 .shut b + b { background: rgb(30 200 60); }
+.g > .scoped { position: absolute; top: 0; left: 200px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
+.scoped b { height: 4px; margin: 0; }
+@scope (.scoped) to (.stop) { b { background: rgb(30 200 60); } }
+.scoped .stop b { background: rgb(40 40 40); }
 .g > .imported { position: absolute; top: 0; left: 120px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
 .g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
 .smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
@@ -179,6 +183,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe smoothed" id="sn-smoothed"><b></b><b></b></div>
 <div class="probe imported"></div>
 <div class="probe shut" id="sn-hidden"><b></b><b></b></div>
+<div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
