@@ -743,6 +743,19 @@ pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats 
     }
 }
 
+/// # Safety
+/// `core` must be live. The result stays valid until the next frame. Lists the elements captured
+/// live by a running view transition whose rendering changed in the last frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_stale_captures(core: *mut SnCore) -> SnIds {
+    let core = unsafe { &*core };
+    SnIds {
+        ptr: core.frames.stale.as_ptr(),
+        len: core.frames.stale.len(),
+        valid: true,
+    }
+}
+
 #[repr(C)]
 pub struct SnClip {
     pub paths: *const SnSvgPath,
@@ -1681,6 +1694,7 @@ pub struct Frames {
     pub removed: Vec<u32>,
     pub pieces: HashMap<u32, Vec<f32>>,
     pub subpixels: HashMap<u32, [f32; 2]>,
+    pub stale: Vec<u32>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
     three_d: bool,
@@ -1701,6 +1715,7 @@ impl Frames {
         self.nodes.clear();
         self.removed.clear();
         self.pieces.clear();
+        self.stale.clear();
         if core.rendering_held() {
             return;
         }
@@ -1715,6 +1730,8 @@ impl Frames {
         }
         self.three_d = three_d;
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
+        let changed: Vec<u32> = self.nodes.iter().map(|node| node.id).collect();
+        self.stale = core.stale_captures(&changed, !self.removed.is_empty());
     }
 
     fn send(&mut self, converted: SnNode, place: u64, forced: bool) {

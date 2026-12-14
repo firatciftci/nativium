@@ -148,7 +148,20 @@ export class HeadlessHost {
     this.data = new HeadlessData(data);
   }
 
+  private loadFont(
+    run: Run,
+    core: NativeCore,
+    host: Host,
+    index: number,
+  ): void {
+    void loadFontFace(core, index, run.page ?? this.url).then(() => {
+      if (run.isAlive) host.fontsChanged?.();
+    });
+  }
+
   private wake(run: Run, core: NativeCore, host: Host): void {
+    for (const index of core.wantedFonts())
+      this.loadFont(run, core, host, index);
     if (run.ticker != null || !core.animating() || !run.isAlive) return;
     run.ticker = setInterval(() => {
       if ((core.tick(performance.now()) & EVENTS) !== 0)
@@ -356,9 +369,7 @@ export class HeadlessHost {
         return core.stats();
       },
       loadFont: (index) => {
-        void loadFontFace(core, index, run.page ?? this.url).then(() => {
-          host.fontsChanged?.();
-        });
+        this.loadFont(run, core, host, index);
       },
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();

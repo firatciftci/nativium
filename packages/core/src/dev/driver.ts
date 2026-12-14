@@ -530,12 +530,24 @@ function driveEditor(
   if (activeElement() !== element && !element.contains(activeElement()))
     element.focus();
   settle();
-  Editor.drive({
-    key: detail.key ?? null,
-    text: detail.text,
-    marked: detail.marked ?? [],
-  });
-  settle();
+  const marked = detail.marked ?? [];
+  if (detail.key != null || marked.length > 0) {
+    Editor.drive({ key: detail.key ?? null, text: detail.text, marked });
+    settle();
+    return { html: element.getHTML() };
+  }
+  return typeEach(element, [...detail.text]);
+}
+
+async function typeEach(
+  element: SNElement,
+  characters: Array<string>,
+): Promise<unknown> {
+  for (const text of characters) {
+    Editor.drive({ key: null, text, marked: [] });
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   return { html: element.getHTML() };
 }
 

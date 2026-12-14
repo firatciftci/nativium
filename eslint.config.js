@@ -232,7 +232,7 @@ export default antfu(
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
   },
   {
-    files: ["tools/push-check/public/sw.js"],
+    files: ["tools/push-check/public/sw.js", "apps/corpus/public/sw.js"],
     languageOptions: {
       globals: { clients: "readonly", registration: "readonly" },
     },
@@ -302,6 +302,17 @@ export default antfu(
       "unicorn/no-return-array-push": "off",
       "unicorn/no-unnecessary-global-this": "off",
       "unicorn/prefer-single-call": "off",
+      "unicorn/require-array-sort-compare": "off",
+    },
+  },
+  {
+    files: ["apps/corpus/src/routes/*.ts"],
+    rules: {
+      "slop/no-chained-type-assertions": "off",
+      "ts/no-deprecated": "off",
+      "unicorn/better-dom-traversing": "off",
+      "unicorn/no-return-array-push": "off",
+      "unicorn/prefer-scoped-selector": "off",
       "unicorn/require-array-sort-compare": "off",
     },
   },

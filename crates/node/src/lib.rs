@@ -364,6 +364,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn wanted_fonts(&mut self) -> Vec<u32> {
+        self.inner.take_wanted_fonts()
+    }
+
+    #[napi]
     pub fn wanted_images(&mut self) -> Vec<String> {
         self.inner
             .take_wanted_images()
@@ -1087,9 +1092,14 @@ pub mod tracks {
     #[napi]
     pub fn track_source_push(source: u32, width: u32, height: u32) {
         static PHASE: AtomicU32 = AtomicU32::new(0);
-        core::fake_push_video(source, width, height, PHASE.fetch_add(7, Ordering::Relaxed), 0);
+        core::fake_push_video(
+            source,
+            width,
+            height,
+            PHASE.fetch_add(7, Ordering::Relaxed),
+            0,
+        );
     }
-
 
     #[napi]
     pub fn track_source_muted(source: u32, muted: bool) {
