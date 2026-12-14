@@ -66,7 +66,7 @@ protocol NativeSink: AnyObject, Sendable {
 }
 
 enum NativeBindings {
-  nonisolated(unsafe) static var workerTypes: Array<any NativeWorkerModule.Type> = []
+  nonisolated(unsafe) static var workerTypes: Array<any NativeWorkerModule.Type> = [FileSystemHost.self]
   private static let table = Mutex<Dictionary<ObjectIdentifier, (sink: any NativeSink, base: Int)>>([:])
 
   static func bind(_ module: some NativeWorkerModule, to sink: any NativeSink, base: Int) {

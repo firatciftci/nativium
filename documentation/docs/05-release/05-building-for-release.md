@@ -42,6 +42,25 @@ Like a page in a browser, an app has an origin, which is `https://localhost` unl
 - Any other request to that origin goes to the network. If your code calls `fetch("/api/posts")`, set `origin` to the server that answers it.
 - A server on another origin has to allow yours with [CORS](network#the-app-has-an-origin).
 
+## The web app manifest
+
+If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or `site.webmanifest` in `static/` or `public/`), the build reads it, so the app on a phone gets the config your web app already uses.
+
+| Manifest member                  | On a phone                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `short_name` or `name`           | the name under the icon                                                                                |
+| `icons`                          | the app icon (the largest PNG or JPEG) and, on Android, the adaptive icon (the largest `maskable` one) |
+| `background_color`               | the color of the launch screen                                                                         |
+| `theme_color`                    | the primary color on Android                                                                           |
+| `start_url`                      | the page the app opens at                                                                              |
+| `scope`                          | the pages that open in the app instead of the browser                                                  |
+| `display` and `display_override` | with `fullscreen`, the app hides the system bars                                                       |
+| `orientation`                    | the orientations the app supports                                                                      |
+| `shortcuts`                      | the quick actions you get when you press and hold the app icon                                         |
+| `protocol_handlers`              | URL schemes that open the app at the handler's URL                                                     |
+
+When the scope is an `https` URL, links to it open the app once your site allows it with an `apple-app-site-association` file and an `assetlinks.json` file. The app can also use the site's passkeys, under that same condition. If the manifest and the `app` option set the same thing to different values, the build stops and names both files.
+
 ## iOS
 
 | Command                                | Makes                                                      |
@@ -89,6 +108,49 @@ adb shell am start -n com.example.todos/dev.nativium.NativiumActivity --es nativ
 ```
 
 Don't upload a build with `--driver`, because it also allows connections without encryption.
+
+## Over-the-air updates
+
+An update replaces the app's code, styles, and files without a new store release. Set the URL that serves updates and the public key that signs them:
+
+```ts
+/// file: vite.config.ts
+nativium({
+  app: {
+    updates: {
+      url: "https://updates.example.com/todos/",
+      publicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE...",
+    },
+  },
+});
+```
+
+Make the key pair with OpenSSL and keep the private key out of your repository. The second command prints the public key:
+
+```sh
+openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt -out update-key.pem
+openssl ec -in update-key.pem -pubout -outform der | openssl base64 -A
+```
+
+To publish an update, build it and upload the contents of `dist/update` to the URL. Upload the `files` folder before `manifest.json` and `manifest.sig`, so that a phone never reads a manifest whose files aren't there yet.
+
+```sh
+pnpm nativium update --key update-key.pem
+```
+
+In the app, `updates.update()` fetches the manifest, checks its signature, downloads the files that changed, and resolves with the new version, or with `null` when there is none. Like a waiting service worker, the new version takes over on the next launch.
+
+```ts
+import { updates } from "@nativium/core/native";
+
+await updates.update();
+```
+
+- `updates.active` and `updates.waiting` give the `id` and `created` time of the running version and of the one that waits for the next launch.
+- If the new version fails before it draws its first frame, the next launch goes back to the version before it.
+- The build records the native modules the app was built with. An update that needs different native code is refused, and that change needs a store release.
+- A store release replaces any update that was published before it.
+- On the web, `updates.supported` is `false` (a service worker does this job).
 
 ## Native settings
 
@@ -139,6 +201,7 @@ The keys for Android:
 | `proguard`           | rule files for R8                                                                                           |
 | `resources`          | resource folders                                                                                            |
 | `blockedPermissions` | permissions to remove, even if a library adds them                                                          |
+| `googleServices`     | the path to the `google-services.json` file of your Firebase project, which push needs on Android           |
 
 A package sets the same keys in the `nativium` field of its `package.json`.
 

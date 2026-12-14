@@ -56,6 +56,185 @@ pub struct Sheet {
     pub keyframes: Vec<Keyframes>,
     pub feature_values: Vec<FeatureValues>,
     pub palette_values: Vec<(String, Vec<String>, std::rc::Rc<crate::palette::Values>)>,
+    pub pages: Vec<PageRule>,
+    pub position_tries: Vec<(String, Vec<Declaration>)>,
+    pub view_transitions: Vec<ViewTransitionRule>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ViewTransitionRule {
+    pub media: Vec<String>,
+    pub navigation: bool,
+    pub types: Vec<String>,
+}
+
+fn view_transition_types(value: &str) -> Option<Vec<String>> {
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    if let [single] = parts.as_slice()
+        && single.eq_ignore_ascii_case("none")
+    {
+        return Some(Vec::new());
+    }
+    let valid = !parts.is_empty()
+        && parts.iter().all(|part| {
+            let lower = part.to_ascii_lowercase();
+            Parser::new(part)
+                .parse_entirely(|input| {
+                    input
+                        .expect_ident()
+                        .map(|_| ())
+                        .map_err(ParseError::<()>::from)
+                })
+                .is_ok()
+                && !lower.starts_with("-ua-")
+                && !matches!(
+                    lower.as_str(),
+                    "none"
+                        | "initial"
+                        | "inherit"
+                        | "unset"
+                        | "revert"
+                        | "revert-layer"
+                        | "default"
+                )
+        });
+    valid.then(|| parts.into_iter().map(str::to_owned).collect())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageSelector {
+    pub name: Option<String>,
+    pub first: bool,
+    pub left: bool,
+    pub right: bool,
+}
+
+impl PageSelector {
+    pub fn specificity(&self) -> u32 {
+        (u32::from(self.name.is_some()) << 16)
+            + (u32::from(self.first) << 8)
+            + u32::from(self.left)
+            + u32::from(self.right)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PageRule {
+    pub selectors: Vec<PageSelector>,
+    pub media: Vec<String>,
+    pub declarations: Vec<Declaration>,
+    pub margins: Vec<(&'static str, Vec<Declaration>)>,
+}
+
+pub const MARGIN_BOXES: [&str; 16] = [
+    "top-left-corner",
+    "top-left",
+    "top-center",
+    "top-right",
+    "top-right-corner",
+    "right-top",
+    "right-middle",
+    "right-bottom",
+    "bottom-right-corner",
+    "bottom-right",
+    "bottom-center",
+    "bottom-left",
+    "bottom-left-corner",
+    "left-bottom",
+    "left-middle",
+    "left-top",
+];
+
+enum PageItem {
+    Declaration(Declaration),
+    Margin(&'static str, Vec<Declaration>),
+}
+
+struct PageBody;
+
+impl<'i> DeclarationParser<'i> for PageBody {
+    type Declaration = PageItem;
+    type Error = ();
+
+    fn parse_value(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i>,
+        start: &ParserState,
+    ) -> Result<PageItem, Fail<'i>> {
+        Declarations
+            .parse_value(name, input, start)
+            .map(PageItem::Declaration)
+    }
+}
+
+impl<'i> AtRuleParser<'i> for PageBody {
+    type Prelude = &'static str;
+    type AtRule = PageItem;
+    type Error = ();
+
+    fn parse_prelude(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i>,
+    ) -> Result<&'static str, Fail<'i>> {
+        input
+            .expect_exhausted()
+            .map_err(|_| ParseError::custom(()))?;
+        MARGIN_BOXES
+            .iter()
+            .find(|known| name.eq_ignore_ascii_case(known))
+            .copied()
+            .ok_or_else(|| ParseError::custom(()))
+    }
+
+    fn parse_block(
+        &mut self,
+        prelude: &'static str,
+        _start: &ParserState,
+        input: &mut Parser<'i>,
+    ) -> Result<PageItem, Fail<'i>> {
+        Ok(PageItem::Margin(prelude, parse_declarations(input)))
+    }
+}
+
+impl<'i> QualifiedRuleParser<'i> for PageBody {
+    type Prelude = ();
+    type QualifiedRule = PageItem;
+    type Error = ();
+}
+
+impl<'i> RuleBodyItemParser<'i, PageItem, ()> for PageBody {
+    fn parse_declarations(&self) -> bool {
+        true
+    }
+
+    fn parse_qualified(&self) -> bool {
+        false
+    }
+}
+
+fn page_selector<'i>(input: &mut Parser<'i>) -> Result<PageSelector, Fail<'i>> {
+    let mut selector = PageSelector {
+        name: input
+            .try_parse(|i| i.expect_ident().map(|name| name.to_string()))
+            .ok(),
+        ..PageSelector::default()
+    };
+    while input.try_parse(|i| i.expect_colon().map(|_| ())).is_ok() {
+        let ident = input.expect_ident()?.to_ascii_lowercase();
+        let slot = match ident.as_str() {
+            "first" => &mut selector.first,
+            "left" => &mut selector.left,
+            "right" => &mut selector.right,
+            _ => return Err(ParseError::custom(())),
+        };
+        *slot = true;
+    }
+    if selector.name.is_none() && selector.specificity() == 0 {
+        return Err(ParseError::custom(()));
+    }
+    Ok(selector)
 }
 
 #[derive(Debug, Clone, Default)]
@@ -330,9 +509,12 @@ enum Prelude {
     FontFace,
     FontFeatureValues(Vec<String>),
     FontPaletteValues(String),
+    PositionTry(String),
     Keyframes(String),
     Namespace(Option<String>, String),
+    Page(Vec<PageSelector>),
     StartingStyle,
+    ViewTransition,
     Skip,
 }
 
@@ -639,7 +821,27 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 }
                 Prelude::FontPaletteValues(name)
             }
+            "position-try" => {
+                let name = input.expect_ident()?.to_string();
+                if !name.starts_with("--") {
+                    return Err(ParseError::custom(()));
+                }
+                Prelude::PositionTry(name)
+            }
             "starting-style" => Prelude::StartingStyle,
+            "view-transition" if input.is_exhausted() => Prelude::ViewTransition,
+            "page" => Prelude::Page(if input.is_exhausted() {
+                Vec::new()
+            } else {
+                input.parse_comma_separated(|i| {
+                    let selector = page_selector(i)?;
+                    if i.is_exhausted() {
+                        Ok(selector)
+                    } else {
+                        Err(ParseError::custom(()))
+                    }
+                })?
+            }),
             "namespace" => {
                 let prefix = input
                     .try_parse(|i| i.expect_ident().map(|p| p.to_string()))
@@ -769,6 +971,35 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 let values = std::rc::Rc::new(crate::palette::values(&declarations));
                 self.sheet.palette_values.push((name, families, values));
             }
+            Prelude::PositionTry(name) => {
+                let declarations = parse_declarations(input);
+                self.sheet.position_tries.push((name, declarations));
+            }
+            Prelude::ViewTransition => {
+                let mut rule = ViewTransitionRule {
+                    media: self.media.clone(),
+                    ..ViewTransitionRule::default()
+                };
+                for declaration in parse_declarations(input) {
+                    let value = declaration.value.trim();
+                    match declaration.name.as_str() {
+                        _ if declaration.important => {}
+                        "navigation" if value.eq_ignore_ascii_case("auto") => {
+                            rule.navigation = true
+                        }
+                        "navigation" if value.eq_ignore_ascii_case("none") => {
+                            rule.navigation = false
+                        }
+                        "types" => {
+                            if let Some(types) = view_transition_types(value) {
+                                rule.types = types;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.sheet.view_transitions.push(rule);
+            }
             Prelude::FontFeatureValues(families) => {
                 let values = feature_values(families, input);
                 self.sheet.feature_values.push(values);
@@ -776,6 +1007,22 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             Prelude::Keyframes(name) => {
                 let keyframes = motion::parse_keyframes(name, input);
                 self.sheet.keyframes.push(keyframes);
+            }
+            Prelude::Page(selectors) => {
+                let mut declarations = Vec::new();
+                let mut margins = Vec::new();
+                for item in RuleBodyParser::new(input, &mut PageBody).filter_map(Result::ok) {
+                    match item {
+                        PageItem::Declaration(declaration) => declarations.push(declaration),
+                        PageItem::Margin(name, block) => margins.push((name, block)),
+                    }
+                }
+                self.sheet.pages.push(PageRule {
+                    selectors,
+                    media: self.media.clone(),
+                    declarations,
+                    margins,
+                });
             }
             Prelude::Supports(false) | Prelude::Skip | Prelude::Namespace(..) => {}
         }

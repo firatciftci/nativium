@@ -35,12 +35,14 @@ import {
 } from "#web/events";
 import { exposeInterfaces, installToString, replaceable } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
+import { documentStorage } from "#web/storage";
 import type { FrameNavigable } from "./navigation.ts";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
 import { frameNavigable, referrerOf } from "./navigation.ts";
+import { printDocument, registerFrameWindow } from "./print.ts";
 import {
   addRealm,
   delayLoad,
@@ -67,6 +69,8 @@ const OWN = new Set([
   "length",
   "name",
   "origin",
+  "localStorage",
+  "sessionStorage",
   "innerWidth",
   "innerHeight",
   "outerWidth",
@@ -98,7 +102,6 @@ const RUNTIME_GLOBALS = new Set([
   "clearTimeout",
   "clearInterval",
   "clearImmediate",
-  "print",
 ]);
 
 const contexts = new WeakMap<SNDocument, FrameContext>();
@@ -282,6 +285,14 @@ export class FrameWindow extends EventTarget {
     return this.#context.document;
   }
 
+  get localStorage(): Storage {
+    return documentStorage(this.#context.document, localStorage);
+  }
+
+  get sessionStorage(): Storage {
+    return documentStorage(this.#context.document, sessionStorage);
+  }
+
   get location(): object {
     return this.#context.frame.view().location;
   }
@@ -402,8 +413,7 @@ export class FrameWindow extends EventTarget {
   close(): void {}
 
   print(): void {
-    const print = Reflect.get(globalThis, "print");
-    if (typeof print === "function") Reflect.apply(print, globalThis, []);
+    printDocument(this.#context.document);
   }
 }
 
@@ -479,6 +489,7 @@ export class FrameContext {
   private attach(owner: SNDocument): void {
     clearSelection(documentSelection(this.document));
     contexts.set(owner, this);
+    registerFrameWindow(owner, () => this.window);
     attachFrame(this.element, owner);
     this.frame.adopt(owner);
     if (this.window == null) return;
@@ -591,7 +602,9 @@ export class FrameContext {
         new PageTransitionEvent("pageshow", { persisted: false }),
         true,
       );
-      this.isComplete = true;
+      setTimeout(() => {
+        if (this.document === next) this.isComplete = true;
+      }, 0);
     });
   }
 
@@ -660,6 +673,11 @@ function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
   return found instanceof ElementClass && ownerOf(found) === owner
     ? found
     : null;
+}
+
+export function frameWindowOf(owner: SNDocument): FrameWindow | null {
+  const context = contexts.get(owner);
+  return context?.document === owner ? context.window : null;
 }
 
 frameMembers.defaultView = {

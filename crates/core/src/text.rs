@@ -24,6 +24,10 @@ pub struct Measured {
 pub trait TextMeasurer {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured;
 
+    fn carets(&self, _text: &str, _style: &ComputedStyle, _rtl: bool) -> Option<Vec<f32>> {
+        None
+    }
+
     fn menu_list_arrow(&self) -> f32 {
         15.0
     }
@@ -62,8 +66,16 @@ pub struct Fonts {
     entries: usize,
     halts: HashMap<(u32, char), f32>,
     contextual: HashMap<u32, bool>,
+    faces: Vec<(Rc<str>, u16, bool)>,
+    generation: u64,
     pub hits: u32,
     pub misses: u32,
+}
+
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Fonts {
@@ -91,6 +103,9 @@ impl Fonts {
             return id;
         }
         let id = self.metrics.len() as u32;
+        self.faces
+            .push((key.family.clone(), key.weight, key.italic));
+        self.generation = next_generation();
         self.metrics.push(measurer.measure("", style));
         self.orientations.push(orientation);
         self.widths.push(HashMap::default());
@@ -187,7 +202,21 @@ impl Fonts {
         };
         self.widths[id as usize].insert(text.into(), entry);
         self.entries += 1;
+        self.generation = next_generation();
         entry
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn uses(
+        &self,
+    ) -> impl Iterator<Item = (&(Rc<str>, u16, bool), impl Iterator<Item = &str>)> {
+        self.faces
+            .iter()
+            .zip(&self.widths)
+            .map(|(face, widths)| (face, widths.keys().map(AsRef::as_ref)))
     }
 }
 

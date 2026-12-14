@@ -108,6 +108,9 @@ async function boot(
       await runner.import(entry);
     } finally {
       state.drive = drive;
+      const waiting = state.waiting ?? [];
+      state.waiting = null;
+      for (const run of waiting) run();
     }
   } catch (error) {
     record("error", [error]);

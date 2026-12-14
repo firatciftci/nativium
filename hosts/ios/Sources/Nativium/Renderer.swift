@@ -2,6 +2,8 @@ import NativiumCore
 import UIKit
 
 let noNode = UInt32.max
+let transitionRoot = "::view-transition"
+let snapshotScheme = "nativium-snapshot:"
 
 final class Entry {
   var node: Node
@@ -27,9 +29,17 @@ final class Entry {
 final class Renderer {
   let root: Scroller
   let images = Images()
+  let transitions = Transitions()
   let compositor = Compositor()
   var timing = (core: 0.0, host: 0.0)
   private(set) var entries: Dictionary<UInt32, Entry> = [:]
+
+  func showImages() {
+    for entry in entries.values where !entry.node.image.isEmpty {
+      guard let view = entry.view else { continue }
+      images.show(entry.node.id, in: view, rect: entry.node.imageRect, scale: scale)
+    }
+  }
   private var pieced: Set<UInt32> = []
   private unowned let owner: NativiumView
   private let text: TextEngine
@@ -56,6 +66,7 @@ final class Renderer {
     self.root = root
     self.text = text
     images.backgroundLoaded = { [weak self] url in self?.loaded(url) }
+    images.displayed = { [weak self] in self?.transitions.contentChanged() }
   }
 
   func want(_ sources: String) {
@@ -75,6 +86,7 @@ final class Renderer {
   }
 
   private func loaded(_ url: URL) {
+    transitions.contentChanged()
     if let sources = masks.removeValue(forKey: url) {
       let waiting = sources.filter { !deliver($0, url) }
       if !waiting.isEmpty, !images.didFail(url) { masks[url] = waiting }
@@ -372,7 +384,7 @@ final class Renderer {
 
   private func source(_ entry: Entry) {
     let node = entry.node
-    guard !node.image.isEmpty else {
+    guard !node.image.isEmpty, !node.image.hasPrefix(snapshotScheme) else {
       images.remove(node.id)
       return
     }
@@ -400,7 +412,9 @@ final class Renderer {
 
   private func shows(_ entry: Entry) -> Bool {
     let node = entry.node
-    if node.parent == noNode { return node.id == top || owner.surfaceContainer(node.id) != nil }
+    if node.parent == noNode {
+      return node.id == top || node.tag == transitionRoot || owner.surfaceContainer(node.id) != nil
+    }
     if node.kind == .scroller || pinned.contains(node.id) { return true }
     let region = region(node.parent)
     let reach = max(
@@ -524,7 +538,11 @@ final class Renderer {
       }
     }
     accessibility(entry, view)
-    if !node.image.isEmpty { images.show(node.id, in: view, rect: node.imageRect, scale: scale) }
+    if node.image.hasPrefix(snapshotScheme) {
+      transitions.show(node.image, in: view)
+    } else if !node.image.isEmpty {
+      images.show(node.id, in: view, rect: node.imageRect, scale: scale)
+    }
     view.showSvg(node, scale: scale, text: text, load: { owner.svg(node.id) }, picture: { svgPicture($0, rect: $1, transform: $2, align: $3, for: node.id) })
     if node.id == top {
       root.update(content: node.contentSize, origin: node.scrollOrigin, axes: node.scroll, overscroll: node.overscroll)
@@ -600,7 +618,10 @@ final class Renderer {
   private func insert(_ entry: Entry, _ view: NodeView) {
     let node = entry.node
     let parent = entries[node.proxies > 0 ? node.layerParent : node.parent]
-    let container = parent?.view?.contentView ?? (node.id == top ? root.content : owner.surfaceContainer(node.id))
+    let container =
+      parent?.view?.contentView
+      ?? (node.id == top
+        ? root.content : node.tag == transitionRoot ? transitions.layer : owner.surfaceContainer(node.id))
     guard let container else { return }
     let outer = wrap(entry, view)
     defer { placeFilters(in: container) }

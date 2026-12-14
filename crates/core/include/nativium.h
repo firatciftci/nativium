@@ -23,6 +23,12 @@ typedef struct {
 } SnFloats;
 
 typedef struct {
+  const uint32_t *ptr;
+  size_t len;
+  bool valid;
+} SnIds;
+
+typedef struct {
   const uint8_t *verbs;
   size_t verb_count;
   const float *points;
@@ -78,6 +84,13 @@ typedef struct {
 } SnFont;
 
 typedef SnMeasured (*SnMeasure)(void *context, SnStr text, const SnFont *font);
+
+typedef void (*SnCarets)(void *context,
+                         SnStr text,
+                         const SnFont *font,
+                         bool rtl,
+                         float *out,
+                         size_t count);
 
 typedef struct {
   float width;
@@ -210,12 +223,6 @@ typedef struct {
 } SnTracks;
 
 typedef struct {
-  const uint32_t *ptr;
-  size_t len;
-  bool valid;
-} SnIds;
-
-typedef struct {
   SnStr url;
   SnStr format;
   bool local;
@@ -326,7 +333,9 @@ typedef struct {
 typedef struct {
   uint8_t kind;
   float x;
+  float y;
   float width;
+  float height;
   SnColor color;
 } SnTextSpan;
 
@@ -465,6 +474,90 @@ typedef struct {
   float ratio;
 } SnImageSize;
 
+typedef struct {
+  uint32_t node;
+  float x;
+  float y;
+} SnPrintRoot;
+
+typedef struct {
+  uint32_t page;
+  float x;
+  float y;
+  float width;
+  float height;
+  float baseline;
+  SnStr text;
+  SnFont font;
+  SnColor color;
+} SnPageMargin;
+
+typedef struct {
+  const SnPageMargin *ptr;
+  size_t len;
+} SnPageMargins;
+
+typedef struct {
+  void *context;
+  void (*stop)(void*);
+  void (*release)(void*);
+} SnTrackSource;
+
+typedef struct {
+  uint32_t format;
+  uint32_t width;
+  uint32_t height;
+  uint32_t rotation;
+  int64_t timestamp_us;
+  const uint8_t *planes[3];
+  int32_t strides[3];
+  void *handle;
+} SnVideoFrame;
+
+typedef struct {
+  const int16_t *samples;
+  uint32_t frames;
+  uint32_t channels;
+  uint32_t sample_rate;
+  int64_t timestamp_us;
+} SnAudioFrame;
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  double frame_rate;
+  uint32_t sample_rate;
+  uint32_t channel_count;
+} SnTrackSettings;
+
+typedef struct {
+  void *context;
+  void (*video)(void*, const SnVideoFrame*);
+  void (*audio)(void*, const SnAudioFrame*);
+  void (*event)(void*, uint32_t);
+  void (*release)(void*);
+} SnTrackSink;
+
+typedef struct {
+  uint32_t version;
+  uint32_t (*source_create)(uint32_t, SnTrackSource);
+  void (*source_push_video)(uint32_t, const SnVideoFrame*);
+  void (*source_push_audio)(uint32_t, const SnAudioFrame*);
+  void (*source_set_muted)(uint32_t, bool);
+  void (*source_set_settings)(uint32_t, SnTrackSettings);
+  void (*source_end)(uint32_t);
+  uint32_t (*track_create)(uint32_t);
+  uint32_t (*track_clone)(uint32_t);
+  void (*track_stop)(uint32_t);
+  void (*track_release)(uint32_t);
+  void (*track_set_enabled)(uint32_t, bool);
+  uint32_t (*track_state)(uint32_t);
+  uint32_t (*track_kind)(uint32_t);
+  SnTrackSettings (*track_settings)(uint32_t);
+  uint32_t (*track_add_sink)(uint32_t, SnTrackSink);
+  void (*track_remove_sink)(uint32_t, uint32_t);
+} SnMediaTracks;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -479,11 +572,13 @@ extern "C" {
 
 SnFloats sn_core_pieces(SnCore *core, uint32_t id);
 
+SnIds sn_core_stale_captures(SnCore *core);
+
 SnClip sn_core_clip(SnCore *core, uint32_t id);
 
 SnMask sn_core_mask(SnCore *core, uint32_t id);
 
-SnCore *sn_core_new(void *context, SnMeasure measure);
+SnCore *sn_core_new(void *context, SnMeasure measure, SnCarets carets);
 
 void sn_core_free(SnCore *core);
 
@@ -531,6 +626,10 @@ void sn_core_background(SnCore *core,
                         double time);
 
 uint32_t sn_core_frame(SnCore *core, double start, double end);
+
+double sn_core_next_due(SnCore *core);
+
+void sn_core_observe(SnCore *core, double now);
 
 bool sn_core_animating(SnCore *core);
 
@@ -729,6 +828,37 @@ const uint8_t *sn_codec_output(const SnCodec *codec);
 SnStr sn_codec_error(const SnCodec *codec);
 
 void sn_codec_free(SnCodec *codec);
+
+void sn_core_begin_print(SnCore *core,
+                         float width,
+                         float height,
+                         const float *margins,
+                         uint32_t scope);
+
+SnPrintRoot sn_core_print_root(SnCore *core);
+
+SnChanges sn_core_print_changes(SnCore *core);
+
+SnFloats sn_core_page_geometry(SnCore *core);
+
+SnIds sn_core_page_repeats(SnCore *core);
+
+SnPageMargins sn_core_page_margins(SnCore *core);
+
+void sn_core_end_print(SnCore *core);
+
+uint32_t sn_canvas_capture(double frame_rate);
+
+bool sn_canvas_capture_push(uint32_t source, uint32_t canvas, int64_t timestamp_us);
+
+const SnMediaTracks *sn_media_tracks(void);
+
+uint32_t sn_fake_capture(uint32_t kind,
+                         uint32_t width,
+                         uint32_t height,
+                         double frame_rate,
+                         uint32_t sample_rate,
+                         uint32_t channels);
 
 #ifdef __cplusplus
 }  // extern "C"

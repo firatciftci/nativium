@@ -58,19 +58,7 @@ it("selects a word on long press and shows highlights, handles, and the menu", a
   expect(document.getSelection()?.toString()).toBe("beta");
   expect(events).toEqual(["selectstart", "contextmenu", "selectionchange"]);
   expect(view.textSelection()).toMatchObject({
-    pieces: [
-      {
-        x: 68,
-        y: 8,
-        width: 40,
-        height: 10,
-        background: "rgba(51, 181, 229, 0.4)",
-        color: "rgb(0, 0, 0)",
-        left: 8,
-        top: 8,
-        text: "beta",
-      },
-    ],
+    pieces: [{ x: 68, y: 8, width: 40, height: 10 }],
     handles: [
       [68, 8, 10],
       [108, 8, 10],
@@ -350,21 +338,21 @@ it("draws a script selection without handles and with ::selection colors", () =>
   const view = open();
   selectText(view, "red text", 0, 3);
   expect(view.textSelection()).toMatchObject({
-    pieces: [
-      {
-        x: 8,
-        y: 18,
-        width: 30,
-        height: 10,
-        background: "rgb(255, 0, 0)",
-        color: "rgb(0, 0, 0)",
-        text: "red",
-      },
-    ],
+    pieces: [{ x: 8, y: 18, width: 30, height: 10 }],
     handles: null,
     menu: null,
     text: "",
   });
+  expect(view.selectionPaint()).toEqual([
+    {
+      kind: "background",
+      x: 8,
+      y: 18,
+      width: 30,
+      height: 10,
+      color: "rgb(255, 0, 0)",
+    },
+  ]);
   document.getSelection()?.removeAllRanges();
   expect(view.textSelection()).toBeNull();
 });
@@ -382,14 +370,14 @@ it("paints the selected text over its background in the ::selection color", () =
     height: 10,
     color: "rgb(0, 0, 255)",
   });
-  expect(run).toMatchObject({
+  expect(run).toEqual({
     kind: "text",
-    text: "on blue",
-    x: 8,
-    clip: [68, box.y, 70, 10],
+    x: 68,
+    y: box.y,
+    width: 70,
+    height: 10,
     color: "rgb(255, 255, 255)",
   });
-  expect(run?.kind === "text" && run.baseline > box.y).toBe(true);
 });
 
 it("uses the platform's selection colors by default", () => {
@@ -409,8 +397,7 @@ it("uses the platform's selection colors by default", () => {
   view.prefer({ dark: false });
   selectText(view, "tinted", 0, 3);
   expect(view.selectionPaint().map(({ color }) => color)).toEqual([
-    null,
-    "rgb(0, 128, 0)",
+    "rgba(0, 136, 255, 0.2)",
   ]);
 });
 
@@ -456,4 +443,70 @@ it("clips highlights to scroll containers", () => {
   expect(
     pieces.map(({ x, y, width, height }) => [x, y, width, height]),
   ).toEqual([[8, box.y + 5, 170, 5]]);
+});
+
+it("moves the handles with a scrolled container", () => {
+  const view = open();
+  const scroller = view.find((element) =>
+    element.className.includes("scroller"),
+  );
+  const box = view.rect(scroller);
+  view.longPressAt(box.x + 5, box.y + 7);
+  expect(document.getSelection()?.toString()).toBe("hidden");
+  const before = view.textSelection()?.handles ?? [];
+  view.scroll(scroller, 0, 3);
+  const after = view.textSelection()?.handles ?? [];
+  expect(after.map(([x, y]) => [x, y])).toEqual(
+    before.map(([x, y]) => [x, y - 3]),
+  );
+  expect(view.selectionPaint()[0]).toMatchObject({ y: box.y + 2 });
+});
+
+it("paints every frame's selection, with Chromium's inactive colors outside the focused document", async () => {
+  const view = open();
+  const frame = document.createElement("iframe");
+  frame.srcdoc =
+    '<body style="margin:0"><p id="t">plain</p><p id="u">styled</p><style>#u::selection { background: rgb(0, 128, 0); color: white; }</style></body>';
+  await new Promise((resolve) => {
+    frame.addEventListener("load", resolve);
+    document.body.append(frame);
+  });
+  const inner = frame.contentDocument!;
+  inner.getSelection()?.selectAllChildren(inner.body);
+  const main = document.querySelector("p") as HTMLElement;
+  document.getSelection()?.selectAllChildren(main);
+  await changes();
+  const colors = (): Array<[string, string]> =>
+    view.selectionPaint().map(({ kind, color }) => [kind, color]);
+  const inactive = [
+    ["background", "rgb(200, 200, 200)"],
+    ["text", "rgb(50, 50, 50)"],
+    ["background", "rgb(0, 128, 0)"],
+    ["text", "rgb(255, 255, 255)"],
+  ];
+  expect(colors()).toEqual(
+    expect.arrayContaining([
+      ...inactive,
+      ["background", "rgba(51, 181, 229, 0.4)"],
+    ]),
+  );
+  document.getSelection()?.removeAllRanges();
+  await changes();
+  expect(colors()).toEqual(inactive);
+  frame.remove();
+  await changes();
+  expect(view.textSelection()).toBeNull();
+});
+
+it("paints a space for a line break the selection crosses, as Chromium does", () => {
+  const view = open();
+  const first = view.byText("alpha beta gamma").firstChild;
+  const second = view.byText("red text").firstChild;
+  if (first == null || second == null) throw new Error("no text");
+  document.getSelection()?.setBaseAndExtent(first, 6, second, 3);
+  const box = view.rect(view.byText("alpha beta gamma"));
+  const [crossed] = view.selectionPaint();
+  expect(crossed).toMatchObject({ x: 68, y: box.y, width: 110 });
+  selectText(view, "alpha beta gamma", 6, 16);
+  expect(view.selectionPaint()[0]).toMatchObject({ x: 68, width: 100 });
 });

@@ -33,8 +33,11 @@
 
 namespace nativium {
 
-inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false) {
+inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false, bool isMemoryLimited = false) {
+  auto gc = ::hermes::vm::GCConfig::Builder();
+  if (isMemoryLimited) gc.withInitHeapSize(4 << 20).withAllocInYoung(false);
   auto runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
+                                                 .withGCConfig(gc.build())
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
                                                  .withEnableTDZ(true)
@@ -89,7 +92,8 @@ class WorkerPort;
 
 struct WorkerPlatform {
   std::string name;
-  std::function<std::optional<std::vector<uint8_t>>(const std::string &url)> fetch;
+  std::function<std::shared_ptr<const facebook::jsi::Buffer>(const std::string &url)> fetch;
+  bool isMemoryLimited = false;
   SyncTransport request;
   std::function<void(LogLevel level, const std::string &message)> log;
   std::function<bool(uint8_t *bytes, size_t length)> random;
@@ -98,6 +102,7 @@ struct WorkerPlatform {
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
   std::function<std::unique_ptr<WorkerNative>(std::shared_ptr<WorkerPort> port)> native;
+  std::function<void(facebook::jsi::Runtime &rt, facebook::jsi::Object &host, std::shared_ptr<WorkerPort> port)> extend;
   std::vector<std::pair<std::string, std::string>> units;
 };
 
@@ -304,6 +309,11 @@ class WorkerPort {
     });
   }
 
+  void post(Task task) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (post_) post_(std::move(task));
+  }
+
   std::optional<std::vector<uint8_t>> emit(uint32_t slot, double object, const uint8_t *bytes, size_t length) {
     if (std::this_thread::get_id() == thread_ && runtime_ != nullptr) return emitHere(*runtime_, slot, object, bytes, length);
     std::optional<std::vector<uint8_t>> data;
@@ -316,11 +326,6 @@ class WorkerPort {
 
  private:
   friend class Worker;
-
-  void post(Task task) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (post_) post_(std::move(task));
-  }
 
   std::optional<std::vector<uint8_t>> emitHere(facebook::jsi::Runtime &rt, uint32_t slot, double object,
                                                const uint8_t *bytes, size_t length) {
@@ -448,14 +453,20 @@ class Worker {
   void run() {
     if (platform_->enterThread) platform_->enterThread();
     {
-      auto runtime = makeRuntime(true);
+      auto runtime = makeRuntime(true, platform_->isMemoryLimited);
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();
       }
+      units_ = new UnitQueue([this] {
+        post([this](facebook::jsi::Runtime &rt) {
+          units_->drain([&](auto &&body) { call(rt, [&] { body(rt); }); });
+        });
+      });
       {
         Workers children(platform_, runtime_);
         if (active_ != nullptr) loop(*runtime, children);
+        units_->close();
         children.terminateAll();
         timers_.clear();
         native_.reset();
@@ -500,17 +511,19 @@ class Worker {
     }
   }
 
-  std::optional<std::vector<uint8_t>> fetchScript(const std::string &url) {
-    if (url.rfind("blob:", 0) == 0) return detail::blobBytes(url);
-    if (url.rfind("data:", 0) == 0) return detail::dataBytes(url);
-    if (platform_->fetch) return platform_->fetch(url);
-    return std::nullopt;
+  std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &url) {
+    bool isBlob = url.rfind("blob:", 0) == 0;
+    if (isBlob || url.rfind("data:", 0) == 0) {
+      std::optional<std::vector<uint8_t>> bytes = isBlob ? detail::blobBytes(url) : detail::dataBytes(url);
+      return bytes ? std::make_shared<detail::Bytes>(std::move(*bytes)) : nullptr;
+    }
+    return platform_->fetch ? platform_->fetch(url) : nullptr;
   }
 
   bool load(facebook::jsi::Runtime &rt, const std::string &url) {
-    std::optional<std::vector<uint8_t>> bytes = fetchScript(url);
-    if (!bytes) return false;
-    rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
+    std::shared_ptr<const facebook::jsi::Buffer> buffer = fetchScript(url);
+    if (buffer == nullptr) return false;
+    rt.evaluateJavaScript(buffer, url);
     return true;
   }
 
@@ -527,9 +540,9 @@ class Worker {
     }));
     host.setProperty(rt, "read", detail::hostFunction(rt, "read", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1) return jsi::Value::null();
-      std::optional<std::vector<uint8_t>> bytes = fetchScript(args[0].asString(rt).utf8(rt));
+      std::shared_ptr<const jsi::Buffer> bytes = fetchScript(args[0].asString(rt).utf8(rt));
       auto *root = jsi::castInterface<facebook::hermes::IHermesRootAPI>(facebook::hermes::makeHermesRootAPI());
-      if (!bytes || (root != nullptr && root->isHermesBytecode(bytes->data(), bytes->size()))) return jsi::Value::null();
+      if (bytes == nullptr || (root != nullptr && root->isHermesBytecode(bytes->data(), bytes->size()))) return jsi::Value::null();
       return jsi::Value(jsi::String::createFromUtf8(rt, bytes->data(), bytes->size()));
     }));
     if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
@@ -558,7 +571,8 @@ class Worker {
       return detail::arrayBuffer(rt, bytes.data(), bytes.size());
     }));
     installNative(rt, host);
-    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library);
+    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library, units_);
+    if (platform_->extend) platform_->extend(rt, host, port_);
     global.setProperty(rt, "__nativium", host);
 
     auto timer = [this](bool repeats) {
@@ -744,6 +758,7 @@ class Worker {
   std::map<uint32_t, Timer> timers_;
   uint32_t nextTimer_ = 0;
   std::deque<WorkerPort::Task> tasks_;
+  UnitQueue *units_ = nullptr;
   std::shared_ptr<WorkerPort> port_;
   std::unique_ptr<WorkerNative> native_;
 };
@@ -828,9 +843,8 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);
     std::string url = args[0].asString(rt).utf8(rt);
-    std::optional<std::vector<uint8_t>> bytes = platform_->fetch(url);
-    if (!bytes) return jsi::Value(false);
-    auto buffer = std::make_shared<detail::Bytes>(std::move(*bytes));
+    std::shared_ptr<const jsi::Buffer> buffer = platform_->fetch(url);
+    if (buffer == nullptr) return jsi::Value(false);
     auto *realms = jsi::castInterface<facebook::hermes::IHermesRealms>(&rt);
     if (realms != nullptr && count >= 2 && args[1].isObject() && !jsi::Object::strictEquals(rt, args[1].getObject(rt), rt.global()))
       realms->runInRealm(args[1].getObject(rt), [&] { rt.evaluateJavaScript(buffer, url); });

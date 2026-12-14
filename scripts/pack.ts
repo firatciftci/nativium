@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { forgetMovedBuild } from "#cli/android";
 import { run } from "#cli/hosts";
 import { prepareFrameworks } from "./ios-frameworks.ts";
 
@@ -165,9 +166,10 @@ for (const name of PREBUILT)
     throw new Error(
       `crates/node/npm/${name}/nativium.node is missing; download it from the windows workflow artifacts`,
     );
-await prepareFrameworks(["NativiumGPU"]);
+await prepareFrameworks(["NativiumGPU", "NativiumWasm"]);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
+forgetMovedBuild(android);
 run(
   path.join(android, process.platform === "win32" ? "gradlew.bat" : "gradlew"),
   [

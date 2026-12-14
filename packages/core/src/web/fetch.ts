@@ -279,9 +279,10 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
 }
 
 function isStream(value: unknown): value is ReadableStream<Uint8Array> {
-  return (
-    isPartLoaded("streams") && value instanceof part("streams").ReadableStream
-  );
+  if (!isPartLoaded("streams")) return false;
+  if (value instanceof part("streams").ReadableStream) return true;
+  const global = Reflect.get(globalThis, "ReadableStream") as unknown;
+  return typeof global === "function" && value instanceof global;
 }
 
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
@@ -662,6 +663,11 @@ export class Request {
 
   get mode(): string {
     return requests.slot(this).mode;
+  }
+
+  get destination(): string {
+    requests.slot(this);
+    return "";
   }
 
   get credentials(): string {
@@ -1335,7 +1341,10 @@ function lastPolicy(header: string | null): string {
 const REFERRER_LIMIT = 4096;
 const LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
 
-function isTrustworthy(url: URL): boolean {
+export function isTrustworthy(url: {
+  protocol: string;
+  hostname: string;
+}): boolean {
   if (url.protocol === "https:" || url.protocol === "wss:") return true;
   const host = url.hostname;
   return (
@@ -1610,6 +1619,25 @@ type Pending = {
   resource: ResourceRecord;
 };
 
+export const serviceFetch: {
+  handle: ((request: Request) => Promise<Response | null>) | null;
+  bypassed: WeakSet<object>;
+} = { handle: null, bypassed: new WeakSet() };
+
+function answeredLocally(
+  input: unknown,
+  request: Request,
+): Response | Promise<Response | null> | null {
+  if (blobs.has(request)) return blobResponse(request, true).response;
+  if (request.url.startsWith("data:"))
+    return dataResponse(request, true).response;
+  const { handle, bypassed } = serviceFetch;
+  if (handle == null || !/^https?:/u.test(request.url)) return null;
+  if (typeof input === "object" && input != null && bypassed.has(input))
+    return null;
+  return handle(request);
+}
+
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
@@ -1718,9 +1746,9 @@ export function createFetch(
       throw failed(
         `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
       );
-    if (blobs.has(request)) return blobResponse(request, true).response;
-    if (request.url.startsWith("data:"))
-      return dataResponse(request, true).response;
+    const local = answeredLocally(input, request);
+    const answered = local == null ? null : await local;
+    if (answered != null) return answered;
     const stream =
       Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =

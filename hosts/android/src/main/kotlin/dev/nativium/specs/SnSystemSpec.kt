@@ -37,12 +37,14 @@ internal enum class SnSystemObservable {
   Scaled,
 }
 
-internal abstract class SnSystemSpec : NativeModule("sn.system", "568beec0062927a2") {
+internal abstract class SnSystemSpec : NativeModule("sn.system", "03e3d19e39d31c0c") {
   abstract fun version(): SystemVersion
 
   abstract fun isOnline(): Boolean
 
   abstract fun scale(): Double
+
+  abstract fun wasDiscarded(): Boolean
 
   open fun observe(member: SnSystemObservable, active: Boolean) {}
 
@@ -54,7 +56,7 @@ internal abstract class SnSystemSpec : NativeModule("sn.system", "568beec0062927
       nativeFailed(error)
       return
     }
-    nativeEmit(3, w)
+    nativeEmit(4, w)
   }
 
   fun emitLanguages(detail: List<String>) {
@@ -65,7 +67,7 @@ internal abstract class SnSystemSpec : NativeModule("sn.system", "568beec0062927
       nativeFailed(error)
       return
     }
-    nativeEmit(4, w)
+    nativeEmit(5, w)
   }
 
   fun emitScaled(detail: Double) {
@@ -76,16 +78,16 @@ internal abstract class SnSystemSpec : NativeModule("sn.system", "568beec0062927
       nativeFailed(error)
       return
     }
-    nativeEmit(5, w)
+    nativeEmit(6, w)
   }
 
-  final override val nativeSignatures: Array<String> = arrayOf("()[B", "()Z", "()D", "", "", "")
+  final override val nativeSignatures: Array<String> = arrayOf("()[B", "()Z", "()D", "()Z", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
     when (slot) {
-      3 -> observe(SnSystemObservable.Online, active)
-      4 -> observe(SnSystemObservable.Languages, active)
-      5 -> observe(SnSystemObservable.Scaled, active)
+      4 -> observe(SnSystemObservable.Online, active)
+      5 -> observe(SnSystemObservable.Languages, active)
+      6 -> observe(SnSystemObservable.Scaled, active)
     }
   }
 
@@ -105,5 +107,10 @@ internal abstract class SnSystemSpec : NativeModule("sn.system", "568beec0062927
   @Keep
   protected fun __sn2(): Double {
     return scale()
+  }
+
+  @Keep
+  protected fun __sn3(): Boolean {
+    return wasDiscarded()
   }
 }

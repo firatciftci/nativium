@@ -94,6 +94,17 @@ pub struct SnMeasured {
 pub type SnMeasure =
     extern "C" fn(context: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured;
 
+pub type SnCarets = Option<
+    extern "C" fn(
+        context: *mut c_void,
+        text: SnStr,
+        font: *const SnFont,
+        rtl: bool,
+        out: *mut f32,
+        count: usize,
+    ),
+>;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnEnv {
@@ -224,7 +235,9 @@ pub struct SnTextPaint {
 pub struct SnTextSpan {
     pub kind: u8,
     pub x: f32,
+    pub y: f32,
     pub width: f32,
+    pub height: f32,
     pub color: SnColor,
 }
 
@@ -511,6 +524,7 @@ fn image_rect(
 struct Callback {
     context: *mut c_void,
     measure: SnMeasure,
+    carets: SnCarets,
 }
 
 fn font_of(style: &ComputedStyle) -> SnFont {
@@ -541,6 +555,21 @@ fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont 
 }
 
 impl TextMeasurer for Callback {
+    fn carets(&self, text: &str, style: &ComputedStyle, rtl: bool) -> Option<Vec<f32>> {
+        let carets = self.carets?;
+        let font = font_of(style);
+        let mut out = vec![0.0; text.encode_utf16().count() + 1];
+        carets(
+            self.context,
+            SnStr::of(text),
+            &font,
+            rtl,
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        Some(out)
+    }
+
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let font = font_of(style);
         let measured = (self.measure)(self.context, SnStr::of(text), &font);
@@ -650,9 +679,12 @@ pub struct SnCore {
     clip_paths: Vec<SnSvgPath>,
     clip_levels: Vec<usize>,
     frames: Frames,
+    screen_frames: Option<Frames>,
     value: String,
     ids: Vec<u32>,
     floats: Vec<f32>,
+    margins: Vec<crate::page::Margin>,
+    sn_margins: Vec<SnPageMargin>,
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
@@ -676,6 +708,25 @@ pub struct SnFloats {
     pub len: usize,
 }
 
+#[repr(C)]
+pub struct SnPageMargin {
+    pub page: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub baseline: f32,
+    pub text: SnStr,
+    pub font: SnFont,
+    pub color: SnColor,
+}
+
+#[repr(C)]
+pub struct SnPageMargins {
+    pub ptr: *const SnPageMargin,
+    pub len: usize,
+}
+
 /// # Safety
 /// `core` must be live. When the BSP sort splits a plane of the node's 3D rendering context,
 /// the result lists the context root's id (as float bits), then each of the node's fragments:
@@ -689,6 +740,19 @@ pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats 
     SnFloats {
         ptr: pieces.as_ptr(),
         len: pieces.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The result stays valid until the next frame. Lists the elements captured
+/// live by a running view transition whose rendering changed in the last frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_stale_captures(core: *mut SnCore) -> SnIds {
+    let core = unsafe { &*core };
+    SnIds {
+        ptr: core.frames.stale.as_ptr(),
+        len: core.frames.stale.len(),
+        valid: true,
     }
 }
 
@@ -715,7 +779,7 @@ pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
         clip_levels,
         ..
     } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     clip_paths.clear();
     clip_levels.clear();
     let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
@@ -760,7 +824,7 @@ pub struct SnMask {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
     let core = unsafe { &mut (*core).core };
-    core.update();
+    core.frame_update();
     core.svg_mask(id).map_or(
         SnMask {
             alpha: std::ptr::null(),
@@ -898,6 +962,7 @@ fn node_of(
     let image = element.and_then(|element| {
         if element.tag == "img"
             || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+            || crate::Core::is_transition_image(element)
         {
             element.attr("src")
         } else if element.svg {
@@ -906,11 +971,15 @@ fn node_of(
             style.generated.image().map(|url| &**url)
         }
     });
+    let economy = !style.print_exact && core.prints(node.node);
     let (mut effects, mut effects_key) = if is_text {
         text_effects(core, position, style)
     } else {
         effects_of(style)
     };
+    if economy {
+        effects &= !SN_EFFECT_BACKGROUND_IMAGES;
+    }
     if effects & SN_EFFECT_BACKGROUND_IMAGES != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
@@ -997,7 +1066,7 @@ fn node_of(
         clip_content: is_box
             && style.overflow_y != taffy::style::Overflow::Visible
             && core.clips_content(node.id),
-        opacity: if slot.hidden {
+        opacity: if slot.hidden || !is_text && core.transition_hides(node.node) {
             0.0
         } else if is_text {
             text_opacity
@@ -1008,6 +1077,8 @@ fn node_of(
             transparent
         } else if let Some(theme) = theme {
             theme.fill.into()
+        } else if economy {
+            economy_background(core, node.node, style).into()
         } else {
             style.background_color.resolve(style.color).into()
         },
@@ -1053,7 +1124,11 @@ fn node_of(
         baseline,
         rtl: rtl || menu && style.rtl,
         word_spacing,
-        color: style.text.fill_color.resolve(style.color).into(),
+        color: if economy {
+            economy_text(style.text.fill_color.resolve(style.color)).into()
+        } else {
+            style.text.fill_color.resolve(style.color).into()
+        },
         font: SnFont {
             size: style.font_size * text_scale,
             letter_spacing: style.letter_spacing + letter_spacing,
@@ -1112,7 +1187,13 @@ fn node_of(
         scroll_origin: node.origin,
         image: image.map_or(SnStr::EMPTY, SnStr::of),
         image_rect: if image.is_some() {
-            image_rect(intrinsic, node, style)
+            let mut rect = image_rect(intrinsic, node, style);
+            if let Some(snapped) = element.and_then(|element| element.attr("snapped")) {
+                for (slot, factor) in [2, 3].into_iter().zip(snapped.split(' ')) {
+                    rect[slot] *= factor.parse::<f32>().unwrap_or(1.0);
+                }
+            }
+            rect
         } else {
             [0.0; 4]
         },
@@ -1144,7 +1225,33 @@ fn node_of(
     if let Some(member) = core.member(node.id) {
         svg_member(&mut out, member, slot.hidden, !node.hidden);
     }
+    if is_box && core.print_root().is_some_and(|(host, _)| host == node.node) {
+        bare_print_host(&mut out);
+    }
     out
+}
+
+fn bare_print_host(out: &mut SnNode) {
+    let transparent = Rgba::TRANSPARENT.into();
+    out.opacity = 1.0;
+    out.visible = true;
+    out.background = transparent;
+    out.border_width = [0.0; 4];
+    out.border_color = [transparent; 4];
+    out.border_inner_color = [transparent; 4];
+    out.border_radius = [0.0; 8];
+    out.border_style = [0; 4];
+    out.outline_width = 0.0;
+    out.clips = false;
+    out.clip_content = false;
+    out.scroll = 0;
+    out.clip = 0;
+    out.mask = 0;
+    out.effects = 0;
+    out.effects_key = 0;
+    out.blend = 0;
+    out.transform = paint::IDENTITY_AFFINE;
+    out.perspective = [0.0, 0.0, 1.0];
 }
 
 fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: bool) {
@@ -1252,6 +1359,47 @@ fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64
     (SN_EFFECT_TEXT, hasher.finish())
 }
 
+fn economy_background(core: &Core, id: crate::tree::NodeId, style: &ComputedStyle) -> Rgba {
+    let painted =
+        style.background_color.resolve(style.color).a > 0.0 || style.paint.has_background_image();
+    let tree = core.tree();
+    let root = id == crate::tree::HTML
+        || tree.scope_of(id).is_some_and(|scope| {
+            tree.is_frame_root(scope) && tree.document_element(scope) == Some(id)
+        });
+    if root || !painted {
+        Rgba::TRANSPARENT
+    } else {
+        Rgba::rgb8(255, 255, 255)
+    }
+}
+
+fn economy_text(color: Rgba) -> Rgba {
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as i32;
+    let [r, g, b] = [byte(color.r), byte(color.g), byte(color.b)];
+    if (255 - r).pow(2) + (255 - g).pow(2) + (255 - b).pow(2) > 65025 {
+        return color;
+    }
+    if [r, g, b] == [255, 255, 255] {
+        return Rgba {
+            a: color.a,
+            ..Rgba::rgb8(171, 171, 171)
+        };
+    }
+    let channels = [r, g, b].map(|value| value as f32 / 255.0);
+    let most = channels[0].max(channels[1]).max(channels[2]);
+    let scale = if most == 0.0 {
+        0.0
+    } else {
+        ((most - 0.33) / most).max(0.0)
+    };
+    let [r, g, b] = channels.map(|value| (scale * value * 255.999_98) as u8);
+    Rgba {
+        a: color.a,
+        ..Rgba::rgb8(r, g, b)
+    }
+}
+
 fn effects_of(style: &ComputedStyle) -> (u8, u64) {
     let paint = &style.paint;
     let effects = [
@@ -1298,11 +1446,19 @@ fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
 }
 
 /// # Safety
-/// `measure` must stay callable with `context` for the lifetime of the returned core.
+/// `measure` and `carets` must stay callable with `context` for the lifetime of the returned core.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -> *mut SnCore {
+pub unsafe extern "C" fn sn_core_new(
+    context: *mut c_void,
+    measure: SnMeasure,
+    carets: SnCarets,
+) -> *mut SnCore {
     Box::into_raw(Box::new(SnCore {
-        core: Core::new(Box::new(Callback { context, measure })),
+        core: Core::new(Box::new(Callback {
+            context,
+            measure,
+            carets,
+        })),
         svg_commands: Vec::new(),
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),
@@ -1310,9 +1466,12 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         clip_paths: Vec::new(),
         clip_levels: Vec::new(),
         frames: Frames::default(),
+        screen_frames: None,
         value: String::new(),
         ids: Vec::new(),
         floats: Vec::new(),
+        margins: Vec::new(),
+        sn_margins: Vec::new(),
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
@@ -1535,6 +1694,7 @@ pub struct Frames {
     pub removed: Vec<u32>,
     pub pieces: HashMap<u32, Vec<f32>>,
     pub subpixels: HashMap<u32, [f32; 2]>,
+    pub stale: Vec<u32>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
     three_d: bool,
@@ -1552,10 +1712,14 @@ impl Frames {
     }
 
     pub fn collect(&mut self, core: &mut Core) {
-        let changes = core.take_changes();
         self.nodes.clear();
         self.removed.clear();
         self.pieces.clear();
+        self.stale.clear();
+        if core.rendering_held() {
+            return;
+        }
+        let changes = core.take_changes();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
@@ -1566,6 +1730,8 @@ impl Frames {
         }
         self.three_d = three_d;
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
+        let changed: Vec<u32> = self.nodes.iter().map(|node| node.id).collect();
+        self.stale = core.stale_captures(&changed, !self.removed.is_empty());
     }
 
     fn send(&mut self, converted: SnNode, place: u64, forced: bool) {
@@ -1960,6 +2126,24 @@ pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) 
     } else {
         0
     }
+}
+
+/// # Safety
+/// `core` must be live. Returns the host time, in milliseconds, at which an animation the host
+/// plays reaches its next event, or infinity when none will.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_next_due(core: *mut SnCore) -> f64 {
+    let core = unsafe { &*core };
+    core.core.next_due().unwrap_or(f64::INFINITY)
+}
+
+/// # Safety
+/// `core` must be live. Moves the animation clock to the host time `now`, in milliseconds,
+/// without ticking, so reads see the animations the host plays where they are.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_observe(core: *mut SnCore, now: f64) {
+    let core = unsafe { &mut *core };
+    core.core.observe(now);
 }
 
 /// # Safety
@@ -2419,7 +2603,7 @@ pub(crate) struct TextBuffers {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTextPaint {
     let SnCore { core, text, .. } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     let paint = core
         .render_position(id)
         .and_then(|position| crate::decoration::text_paint(core, position))
@@ -2441,7 +2625,9 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         .map(|span| SnTextSpan {
             kind: span.kind,
             x: span.x,
+            y: span.y,
             width: span.width,
+            height: span.height,
             color: span.color.into(),
         })
         .collect();
@@ -2690,7 +2876,12 @@ pub(crate) fn paint_of(
     ];
     let cycle = |count: usize, at: usize| at % count.max(1);
     let mut ranges = Vec::new();
-    for (at, image) in paint.images.iter().enumerate() {
+    let shown = if !style.print_exact && core.prints(id) {
+        0
+    } else {
+        paint.images.len()
+    };
+    for (at, image) in paint.images.iter().take(shown).enumerate() {
         let origin = boxes[usize::from(paint.origins[cycle(paint.origins.len(), at)].min(2))];
         let [x, y] = paint.positions[cycle(paint.positions.len(), at)];
         let size = paint.sizes[cycle(paint.sizes.len(), at)];
@@ -3089,7 +3280,7 @@ pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
         svg_stops,
         ..
     } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     let key = core.svg_key(id);
     if let Some((list, commands, origin)) = core.run_drawing(id) {
         return export_svg(
@@ -3978,4 +4169,149 @@ pub unsafe extern "C" fn sn_codec_error(codec: *const SnCodec) -> SnStr {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_codec_free(codec: *mut SnCodec) {
     drop(unsafe { Box::from_raw(codec) });
+}
+
+/// # Safety
+/// `core` must be live. Lays the document out for print on paper of `width` by `height` with
+/// `margins` (top, right, bottom, left), until `sn_core_end_print`. `scope` is a frame's root
+/// to print only that frame, or `u32::MAX` for the whole document.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_begin_print(
+    core: *mut SnCore,
+    width: f32,
+    height: f32,
+    margins: *const f32,
+    scope: u32,
+) {
+    let core = unsafe { &mut *core };
+    let margins = unsafe { std::slice::from_raw_parts(margins, 4) };
+    core.core.begin_print(
+        crate::page::Paper {
+            size: [width, height],
+            margins: [margins[0], margins[1], margins[2], margins[3]],
+        },
+        (scope != u32::MAX).then_some(scope),
+    );
+}
+
+#[repr(C)]
+pub struct SnPrintRoot {
+    pub node: u32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// # Safety
+/// `core` must be live and printing. When only a frame prints, the node of that frame's root
+/// element, which the host draws alone, and where that node's origin sits in the stacked print
+/// layout. Otherwise `node` is `u32::MAX` and the host draws the whole tree.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_print_root(core: *mut SnCore) -> SnPrintRoot {
+    let core = unsafe { &mut *core };
+    core.core.update();
+    match core.core.print_root() {
+        Some((node, [x, y])) => SnPrintRoot { node, x, y },
+        None => SnPrintRoot {
+            node: u32::MAX,
+            x: 0.0,
+            y: 0.0,
+        },
+    }
+}
+
+/// # Safety
+/// `core` must be live and printing. The whole print tree, as if to an empty renderer, for a
+/// host that draws the pages apart from its screen views. Until `sn_core_end_print`,
+/// `sn_core_pieces` answers for this tree. Valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_print_changes(core: *mut SnCore) -> SnChanges {
+    let SnCore {
+        core,
+        frames,
+        screen_frames,
+        ..
+    } = unsafe { &mut *core };
+    if screen_frames.is_none() {
+        *screen_frames = Some(std::mem::take(frames));
+    }
+    frames.collect(core);
+    SnChanges {
+        nodes: frames.nodes.as_ptr(),
+        count: frames.nodes.len(),
+        removed: frames.removed.as_ptr(),
+        removed_count: frames.removed.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. Seven floats per page: its top in the stacked print layout, its width
+/// and height, and its top, right, bottom, and left margins. Valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_page_geometry(core: *mut SnCore) -> SnFloats {
+    let core = unsafe { &mut *core };
+    core.floats = core.core.page_geometry().into_iter().flatten().collect();
+    SnFloats {
+        ptr: core.floats.as_ptr(),
+        len: core.floats.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live. The nodes that repeat on every page. Valid until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_page_repeats(core: *mut SnCore) -> SnIds {
+    let core = unsafe { &mut *core };
+    core.ids = core.core.page_repeats();
+    SnIds {
+        ptr: core.ids.as_ptr(),
+        len: core.ids.len(),
+        valid: true,
+    }
+}
+
+/// # Safety
+/// `core` must be live. The text of each page's margin boxes, placed in page coordinates. Valid
+/// until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_page_margins(core: *mut SnCore) -> SnPageMargins {
+    let core = unsafe { &mut *core };
+    core.margins = core.core.page_margins();
+    core.sn_margins = core
+        .margins
+        .iter()
+        .map(|margin| {
+            let color = margin.style.text.fill_color.resolve(margin.style.color);
+            SnPageMargin {
+                page: margin.page as u32,
+                x: margin.x,
+                y: margin.y,
+                width: margin.width,
+                height: margin.height,
+                baseline: margin.baseline,
+                text: SnStr::of(&margin.text),
+                font: font_of(&margin.style),
+                color: if margin.style.print_exact {
+                    color
+                } else {
+                    economy_text(color)
+                }
+                .into(),
+            }
+        })
+        .collect();
+    SnPageMargins {
+        ptr: core.sn_margins.as_ptr(),
+        len: core.sn_margins.len(),
+    }
+}
+
+/// # Safety
+/// `core` must be live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_end_print(core: *mut SnCore) {
+    let core = unsafe { &mut *core };
+    if let Some(frames) = core.screen_frames.take() {
+        core.frames = frames;
+    }
+    core.core.end_print();
 }

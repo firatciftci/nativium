@@ -3,6 +3,7 @@ import { copyFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
+import { refreshHeadless } from "./webrtc/unit.ts";
 
 const DARWIN = "libnativium_node.dylib";
 const LINUX = "libnativium_node.so";
@@ -103,6 +104,7 @@ if (requested.length === 0) {
     path.join(root, "target", ...(isCross ? [target.triple] : []), profile),
     target.library,
   );
+  refreshHeadless();
 }
 
 for (const name of requested) {

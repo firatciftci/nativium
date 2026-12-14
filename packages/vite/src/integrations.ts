@@ -6,6 +6,7 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { preview } from "vite";
 import type { NativeApi } from "./plugins.ts";
+import { notePackage, pinned } from "./pinned.ts";
 
 export type DevServer = {
   origin: string;
@@ -49,12 +50,16 @@ function integrationEntries(root: string): Array<string> {
   const manifest = path.join(root, "package.json");
   if (!existsSync(manifest)) return [];
   const { dependencies, devDependencies } = readManifest(manifest);
-  const require = createRequire(manifest);
+  const pin = pinned();
+  const require = createRequire(
+    pin == null ? manifest : path.join(pin.farm, "package.json"),
+  );
   const entries: Array<string> = [];
   const names = Object.keys({ ...dependencies, ...devDependencies });
   for (const name of names) {
     if (!name.startsWith("@nativium/")) continue;
     const own = require.resolve(`${name}/package.json`);
+    notePackage(own);
     if (readManifest(own).exports?.["./vite"] != null)
       entries.push(require.resolve(`${name}/vite`));
   }

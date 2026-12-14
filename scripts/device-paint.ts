@@ -11,7 +11,14 @@ import { chromium } from "playwright-core";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
-type Shot = { png: Buffer; dpr: number; width: number; probes: Array<Rect> };
+type Shot = {
+  png: Buffer;
+  visible?: Buffer;
+  dpr: number;
+  width: number;
+  probes: Array<Rect>;
+  lacking: Array<number>;
+};
 
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
@@ -96,6 +103,28 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .lines.clone { width: 80px; font: 12px/15px sans-serif; }
 .lines.clone span { box-decoration-break: clone; -webkit-box-decoration-break: clone; border-radius: 4px; padding: 1px 3px; }
 .g > .vmarks, .g > .clone { order: 4; }
+.g > .anch { order: 5; position: relative; width: 60px; height: 40px; padding: 0; border: 0; }
+.anch i { display: block; anchor-name: --probe; width: 16px; height: 10px; margin: 24px 0 0 20px; background: rgb(40 40 40); }
+.anch b { position: absolute; position-anchor: --probe; position-area: bottom; width: 12px; height: 12px; margin: 0; background: rgb(30 60 200); position-try-fallbacks: flip-block; }
+.anch s { position: absolute; position-anchor: --probe; left: anchor(right); top: anchor(top); width: 10px; height: 6px; background: rgb(30 200 60); }
+details.marks[open] { anchor-name: --opened; }
+.g > .shade { position: absolute; position-anchor: --opened; top: anchor(bottom); width: 100px; height: 52px; margin-top: 6px; padding: 0; border: 0; background: white; }
+.shade.near { right: anchor(right); }
+.shade.far { right: calc(anchor(right) + 106px); }
+.shade i { display: block; width: 40px; height: 16px; margin: 16px 0 0 30px; border-radius: 6px; background: rgb(250 220 220 / 0.5); }
+.shade.near i { box-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 6px 1px rgb(30 60 200 / 0.4); }
+.shade.far i { box-shadow: 0 3px 10px rgb(0 0 0 / 0.3), 0 6px 24px 2px rgb(0 0 0 / 0.45); }
+:root { view-transition-name: none; }
+.g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(30 60 200); view-transition-name: sn-frame; view-transition-group: contain; }
+.vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
+.vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
+.g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
+.svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
+.svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
+.g > .cliprect { position: absolute; top: 0; left: 358px; width: 30px; height: 30px; padding: 0; border: 0; }
+.cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
+.cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); }
+.cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -125,6 +154,12 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe small change" id="sn-revert"><b></b></div>
 <div class="probe vmarks">${["", " lr", " lr outside"].map((kind) => `<ul class="marks vertical${kind}"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li></ul>`).join("")}</div>
 <div class="probe lines clone"><span>wrap words here</span></div>
+<div class="probe anch"><i></i><b></b><s></s></div>
+<div class="probe shade near"><i></i></div>
+<div class="probe shade far"><i></i></div>
+<div class="probe vt"><b id="sn-vt"></b></div>
+<div class="probe svt"><b id="sn-svt"></b></div>
+<div class="probe cliprect"><b><i></i></b><s>visually hidden label</s></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -144,6 +179,17 @@ const SETUP = `(() => {
       find("sn-revert").backgroundColor = "";
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
+      const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
+      const scope = document.querySelector(".svt");
+      if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
+      const scoped = scope.startViewTransition?.(() => document.getElementById("sn-svt").classList.add("moved"));
+      Promise.all([transition.ready, scoped?.ready]).then(() => {
+        for (const animation of document.getAnimations()) {
+          if (!animation.effect?.pseudoElement?.startsWith("::view-transition")) continue;
+          animation.pause();
+          animation.currentTime = 125;
+        }
+      });
     }, 150);
   }));
 })()`;
@@ -151,7 +197,44 @@ const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
+  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
 })`;
+
+const SAFARI_METRICS = new Map<number, string>([
+  [5, "text metrics: Safari on iOS"],
+  [10, "text metrics: Safari on iOS"],
+  [11, "text metrics: Safari on iOS"],
+  [12, "text metrics: Safari on iOS"],
+  [13, "text metrics: Safari on iOS"],
+  [26, "text metrics: Safari on iOS"],
+]);
+
+const withSafariMetrics = (dpr: number): string => String.raw`(() => {
+  const probes = [...document.querySelectorAll("#sn-paint .probe")];
+  const sizes = new Set();
+  for (const index of ${JSON.stringify([...SAFARI_METRICS.keys()])}) {
+    for (const element of [probes[index], ...probes[index].querySelectorAll("*")]) {
+      const style = getComputedStyle(element);
+      if (!style.fontFamily.includes("sans-serif")) continue;
+      const size = parseFloat(style.fontSize);
+      sizes.add(size);
+      element.style.fontFamily = "sn-safari-" + size;
+    }
+  }
+  const dpr = ${dpr};
+  const faces = [...sizes].map((size) => {
+    const ascent = Math.ceil(size * 1577 / 2048);
+    const descent = Math.ceil(size * 471 / 2048);
+    const target = (ascent + Math.ceil((ascent + descent) * 0.15)) * dpr;
+    let chromium = target;
+    while (chromium + Math.floor((chromium + descent * dpr) * 0.15 + 0.5) > target) chromium -= 1;
+    return "@font-face { font-family: sn-safari-" + size + "; src: local('Helvetica'); ascent-override: " + chromium / dpr / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
+  });
+  const sheet = document.createElement("style");
+  sheet.textContent = faces.join("\n");
+  document.head.append(sheet);
+  return document.fonts.ready.then(() => 0);
+})()`;
 
 function output(command: string, args: Array<string>): string {
   return execFileSync(command, args, {
@@ -286,6 +369,23 @@ async function capture(page: Page, width: number): Promise<Buffer> {
   return Buffer.from(data, "base64");
 }
 
+function overlay(
+  full: Bitmap,
+  visible: Bitmap,
+  rows: number,
+  [fx, fy]: [number, number],
+): void {
+  const [vx, vy] = origin(visible);
+  const span = Math.min(full.width - fx, visible.width - vx);
+  for (let row = -2; row < rows; row++) {
+    if (fy + row < 0 || vy + row < 0) continue;
+    if (fy + row >= full.height || vy + row >= visible.height) return;
+    const from = ((vy + row) * visible.width + vx) * 4;
+    const to = ((fy + row) * full.width + fx) * 4;
+    full.data.set(visible.data.subarray(from, from + span * 4), to);
+  }
+}
+
 async function chrome(): Promise<Shot> {
   shell(
     `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
@@ -319,7 +419,12 @@ async function chrome(): Promise<Shot> {
             const measured = JSON.parse(
               await tab.evaluate<string>(MEASURE),
             ) as Omit<Shot, "png">;
-            return { ...measured, png: await capture(tab, measured.width) };
+            const visible = screen();
+            return {
+              ...measured,
+              visible,
+              png: await capture(tab, measured.width),
+            };
           }
         } finally {
           await browser.close();
@@ -337,7 +442,11 @@ async function chrome(): Promise<Shot> {
   }
 }
 
-async function oracle(dpr: number, width: number): Promise<Shot> {
+async function oracle(
+  dpr: number,
+  width: number,
+  hasSafariMetrics = false,
+): Promise<Shot> {
   const browser = await chromium.launch({
     args: [`--force-device-scale-factor=${dpr}`],
   });
@@ -350,12 +459,18 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
       hasTouch: true,
     });
     await page.goto(`${base}/oracle`);
+    if (hasSafariMetrics) await page.evaluate(withSafariMetrics(dpr));
     await delay(1000);
     const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
       Shot,
       "png"
     >;
-    return { ...measured, png: await capture(page, width) };
+    const session = await page.context().newCDPSession(page);
+    const { data } = await session.send("Page.captureScreenshot", {
+      format: "png",
+    });
+    const visible = Buffer.from(data, "base64");
+    return { ...measured, visible, png: await capture(page, width) };
   } finally {
     await browser.close();
   }
@@ -452,6 +567,9 @@ async function native(): Promise<Shot> {
 
 let expected: Shot;
 let actual: Shot;
+let fallback: Shot | null = null;
+let metrics: Shot | null = null;
+const reference = platform === "android" ? "Chrome" : "Chromium";
 try {
   execFileSync(
     "pnpm",
@@ -469,6 +587,10 @@ try {
     platform === "android"
       ? await chrome()
       : await oracle(actual.dpr, actual.width);
+  if (expected.lacking.length > 0)
+    fallback = await oracle(actual.dpr, Math.round(actual.width));
+  if (platform === "ios")
+    metrics = await oracle(actual.dpr, actual.width, true);
 } finally {
   server.close();
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
@@ -478,12 +600,48 @@ const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   const a = await decode(page, expected.png);
+  if (expected.visible != null)
+    overlay(
+      a,
+      await decode(page, expected.visible),
+      Math.round(16 * actual.dpr),
+      [
+        Math.round((expected.probes[0]?.x ?? 0) * actual.dpr),
+        Math.round((expected.probes[0]?.y ?? 0) * actual.dpr),
+      ],
+    );
   const b = await decode(page, actual.png);
   const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
-  const reference = platform === "android" ? "Chrome" : "Chromium";
+  if (fallback != null) {
+    const chromium = compare(
+      await decode(page, fallback.png),
+      b,
+      fallback.probes,
+      actual.probes,
+      actual.dpr,
+    );
+    for (const index of expected.lacking)
+      lines[index] =
+        `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
+  }
+  if (metrics != null) {
+    const adjusted = compare(
+      await decode(page, metrics.png),
+      b,
+      metrics.probes,
+      actual.probes,
+      actual.dpr,
+    );
+    for (const [index, reason] of SAFARI_METRICS)
+      lines[index] =
+        `${adjusted[index]} against Chromium with ${reason} (${lines[index]} without)`;
+  }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
+  if (expected.visible != null)
+    writeFileSync(`${saved}-visible.png`, expected.visible);
+  if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
   writeFileSync(
     `${saved}-rects.json`,
     JSON.stringify({ expected: expected.probes, actual: actual.probes }),

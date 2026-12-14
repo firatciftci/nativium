@@ -1,20 +1,28 @@
 import "./early-globals.ts";
+import * as capture from "./parts/capture.ts";
 import * as eventsource from "./parts/eventsource.ts";
+import * as mediastream from "./parts/mediastream.ts";
 import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
 import * as urlpattern from "./parts/urlpattern.ts";
+import * as wasm from "./parts/wasm.ts";
 import * as webgl from "./parts/webgl.ts";
 import * as webgpu from "./parts/webgpu.ts";
+import * as webrtc from "./parts/webrtc.ts";
 
 const PARTS = {
+  capture,
   eventsource,
+  mediastream,
   streams,
   subtle,
   timing,
   urlpattern,
+  wasm,
   webgl,
   webgpu,
+  webrtc,
 };
 
 export type Parts = typeof PARTS;

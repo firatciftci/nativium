@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -27,7 +28,6 @@ const SLICES = [
 ];
 
 const root = path.resolve(import.meta.dirname, "..");
-const patchDirectory = path.join(root, "hermes", "patches");
 const cache = path.join(os.homedir(), ".cache", "nativium", "hermes");
 const source = path.join(cache, "src");
 const builds = path.join(cache, "build");
@@ -87,17 +87,18 @@ function run(command: string, args: Array<string>, cwd = root): void {
   execFileSync(command, args, { cwd, stdio: "inherit" });
 }
 
-function patches(): Array<string> {
-  if (!existsSync(patchDirectory)) return [];
-  return readdirSync(patchDirectory)
+function patches(checkout: string): Array<string> {
+  const directory = path.join(checkout, "hermes", "patches");
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
     .filter((name) => name.endsWith(".patch"))
     .toSorted((a, b) => a.localeCompare(b))
-    .map((name) => path.join(patchDirectory, name));
+    .map((name) => path.join(directory, name));
 }
 
-export function hermesKey(): string {
+export function hermesKey(checkout = root): string {
   const hash = createHash("sha256");
-  for (const file of patches()) {
+  for (const file of patches(checkout)) {
     hash.update(path.basename(file));
     hash.update("\0");
     hash.update(readFileSync(file));
@@ -128,6 +129,64 @@ export function installHermes(): void {
   }
 }
 
+const KEY = /^\d+\.\d+\.\d+-[0-9a-f]{12}$/;
+export const DEVICE_SYMBOLS = "ios/hermesvm.framework.dSYM";
+const KEPT = 3;
+const UNFINISHED_AGE = 24 * 60 * 60 * 1000;
+
+function worktrees(): Array<string> {
+  const listing = execFileSync("git", ["worktree", "list", "--porcelain"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  return [...listing.matchAll(/^worktree (.+)$/gm)].map(
+    ([, checkout = ""]) => checkout,
+  );
+}
+
+function keysInUse(): Set<string> {
+  const keys = new Set<string>();
+  for (const checkout of worktrees()) {
+    if (!existsSync(checkout)) continue;
+    keys.add(hermesKey(checkout));
+    for (const { stamp } of INSTALLS) {
+      const stampPath = path.join(checkout, stamp);
+      if (existsSync(stampPath)) keys.add(readFileSync(stampPath, "utf8"));
+    }
+  }
+  return keys;
+}
+
+export function pruneHermes(
+  directory: string,
+  used: ReadonlySet<string>,
+  kept = KEPT,
+  now = Date.now(),
+): Array<string> {
+  if (!existsSync(directory)) return [];
+  const finished: Array<{ key: string; time: number }> = [];
+  const removed: Array<string> = [];
+  for (const key of readdirSync(directory)) {
+    if (!KEY.test(key) || used.has(key)) continue;
+    const done = statSync(path.join(directory, key, "DONE"), {
+      throwIfNoEntry: false,
+    });
+    if (done != null) finished.push({ key, time: done.mtimeMs });
+    else if (now - statSync(path.join(directory, key)).mtimeMs > UNFINISHED_AGE)
+      removed.push(key);
+  }
+  finished.sort((a, b) => b.time - a.time);
+  for (const { key } of finished.slice(0, kept))
+    rmSync(path.join(directory, key, DEVICE_SYMBOLS), {
+      recursive: true,
+      force: true,
+    });
+  for (const { key } of finished.slice(kept)) removed.push(key);
+  for (const key of removed)
+    rmSync(path.join(directory, key), { recursive: true, force: true });
+  return removed.toSorted((a, b) => a.localeCompare(b));
+}
+
 function prepareSource(): void {
   if (!existsSync(source)) {
     mkdirSync(cache, { recursive: true });
@@ -143,7 +202,7 @@ function prepareSource(): void {
     ]);
   }
   run("git", ["checkout", "--quiet", "--force", "--detach", TAG], source);
-  const list = patches();
+  const list = patches(root);
   if (list.length > 0)
     execFileSync("git", ["am", "--quiet", "--keep-cr", ...list], {
       cwd: source,
@@ -206,15 +265,27 @@ function buildApple(out: string): void {
 
   rmSync(path.join(out, "ios"), { recursive: true, force: true });
   rmSync(path.join(out, "macos"), { recursive: true, force: true });
+  const device = path.join(out, "ios", "device", "hermesvm.framework");
+  cpSync(path.join(builds, "iphoneos", "lib", "hermesvm.framework"), device, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  run("dsymutil", [
+    path.join(device, "hermesvm"),
+    "-o",
+    path.join(out, DEVICE_SYMBOLS),
+  ]);
+  run("strip", ["-x", path.join(device, "hermesvm")]);
   run("xcodebuild", [
     "-create-xcframework",
-    ...["iphoneos", "iphonesimulator"].flatMap((platform) => [
-      "-framework",
-      path.join(builds, platform, "lib", "hermesvm.framework"),
-    ]),
+    "-framework",
+    device,
+    "-framework",
+    path.join(builds, "iphonesimulator", "lib", "hermesvm.framework"),
     "-output",
     path.join(out, "ios", "hermesvm.xcframework"),
   ]);
+  rmSync(path.dirname(device), { recursive: true, force: true });
   const include = path.join(out, "ios", "include");
   for (const [from, to] of [
     ["public/hermes/Public", "hermes/Public"],
@@ -317,9 +388,18 @@ async function build(): Promise<void> {
 }
 
 if (import.meta.main) {
-  const isInstall = process.argv[2] === "install";
-  if (!isInstall) await build();
+  const command = process.argv[2];
+  if (command != null && command !== "install")
+    throw new Error(
+      `unknown command ${command}; run scripts/hermes.ts to build, or scripts/hermes.ts install`,
+    );
+  if (command == null) await build();
   installHermes();
-  if (!isInstall)
+  const removed = pruneHermes(cache, keysInUse());
+  if (removed.length > 0)
+    process.stdout.write(
+      `Removed stale Hermes builds: ${removed.join(", ")}\n`,
+    );
+  if (command == null)
     process.stdout.write(`Hermes ${hermesKey()}: ${artifacts()}\n`);
 }

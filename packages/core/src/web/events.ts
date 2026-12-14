@@ -89,6 +89,46 @@ export class DOMException {
 Object.setPrototypeOf(DOMException.prototype, Error.prototype);
 idl(DOMException, LEGACY_CODES);
 
+const QUOTA = "Failed to construct 'QuotaExceededError': ";
+const quotas = slotted<{ quota: number | null; requested: number | null }>();
+
+function quotaOption(options: object, key: string): number | null {
+  const value: unknown = Reflect.get(options, key);
+  if (value === undefined) return null;
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(
+      `${QUOTA}Failed to read the '${key}' property from 'QuotaExceededErrorOptions': The provided double value is non-finite.`,
+    );
+  return number;
+}
+
+export class QuotaExceededError extends DOMException {
+  constructor(message: unknown = "", options?: unknown) {
+    super(message, "QuotaExceededError");
+    if (
+      options != null &&
+      typeof options !== "object" &&
+      typeof options !== "function"
+    )
+      throw new TypeError(
+        `${QUOTA}The provided value is not of type 'QuotaExceededErrorOptions'.`,
+      );
+    quotas.slots.set(this, {
+      quota: options == null ? null : quotaOption(options, "quota"),
+      requested: options == null ? null : quotaOption(options, "requested"),
+    });
+  }
+
+  get quota(): number | null {
+    return quotas.slot(this).quota;
+  }
+
+  get requested(): number | null {
+    return quotas.slot(this).requested;
+  }
+}
+
 export function ConstructedDOMException(
   this: object | undefined,
   message: unknown = "",
@@ -113,6 +153,8 @@ Object.defineProperty(DOMException.prototype, "constructor", {
   writable: true,
   configurable: true,
 });
+Object.setPrototypeOf(QuotaExceededError, ConstructedDOMException);
+idl(QuotaExceededError);
 
 export type EventInit = {
   bubbles?: boolean;
@@ -612,19 +654,18 @@ export function isHandlerProperty(target: object, name: string): boolean {
 export function handlerAccessor(
   name: string,
   context: string,
+  owner?: object,
 ): PropertyDescriptor {
   const get = function (this: object): unknown {
-    return getHandler(this, name, context);
+    return getHandler(owner ?? this, name, context);
   };
+  const set = function (this: object, value: unknown): void {
+    setHandler(owner ?? this, name, value);
+  };
+  Object.defineProperty(get, "name", { value: `get ${name}` });
+  Object.defineProperty(set, "name", { value: `set ${name}` });
   handlerGetters.add(get);
-  return {
-    get,
-    set(this: object, value: unknown) {
-      setHandler(this, name, value);
-    },
-    enumerable: true,
-    configurable: true,
-  };
+  return { get, set, enumerable: true, configurable: true };
 }
 
 export function withEventHandlers(
@@ -751,6 +792,8 @@ export class EventTarget {
     return !slot.isCanceled;
   }
 }
+
+idl(EventTarget);
 
 type Step = {
   item: EventTarget;

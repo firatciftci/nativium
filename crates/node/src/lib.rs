@@ -1,3 +1,6 @@
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
@@ -186,6 +189,18 @@ fn css(paint: &nativium_core::vector::Paint) -> String {
 }
 
 #[napi(object)]
+pub struct PageMargin {
+    pub page: u32,
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub baseline: f64,
+    pub size: f64,
+}
+
+#[napi(object)]
 pub struct Painted {
     pub pixels: Buffer,
     pub glyph_edges: Buffer,
@@ -251,6 +266,62 @@ impl Core {
     }
 
     #[napi]
+    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>, scope: Option<u32>) {
+        self.inner.begin_print(
+            nativium_core::page::Paper {
+                size: [width as f32, height as f32],
+                margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
+            },
+            scope,
+        );
+    }
+
+    #[napi]
+    pub fn print_root(&self) -> Option<Vec<f64>> {
+        self.inner
+            .print_root()
+            .map(|(id, [x, y])| vec![f64::from(id), f64::from(x), f64::from(y)])
+    }
+
+    #[napi]
+    pub fn page_geometry(&self) -> Vec<f64> {
+        self.inner
+            .page_geometry()
+            .iter()
+            .flatten()
+            .map(|&value| f64::from(value))
+            .collect()
+    }
+
+    #[napi]
+    pub fn page_margins(&self) -> Vec<PageMargin> {
+        self.inner
+            .page_margins()
+            .into_iter()
+            .map(|margin| PageMargin {
+                page: margin.page as u32,
+                text: margin.text,
+                x: f64::from(margin.x),
+                y: f64::from(margin.y),
+                width: f64::from(margin.width),
+                height: f64::from(margin.height),
+                baseline: f64::from(margin.baseline),
+                size: f64::from(margin.style.font_size),
+            })
+            .collect()
+    }
+
+    #[napi]
+    pub fn page_repeats(&self) -> Vec<u32> {
+        self.inner.page_repeats()
+    }
+
+    #[napi]
+    pub fn end_print(&mut self) {
+        self.inner.end_print();
+    }
+
+    #[napi]
     pub fn render(&mut self) -> Vec<RenderNode> {
         self.inner
             .render_nodes()
@@ -290,6 +361,11 @@ impl Core {
     #[napi]
     pub fn computed(&mut self, id: u32, property: String) -> Option<String> {
         self.inner.css_value(id, &property)
+    }
+
+    #[napi]
+    pub fn wanted_fonts(&mut self) -> Vec<u32> {
+        self.inner.take_wanted_fonts()
     }
 
     #[napi]
@@ -915,6 +991,250 @@ impl NodeCodec {
             .push(input, finish)
             .map(|()| Buffer::from(self.0.output.clone()))
             .map_err(|error| napi::Error::from_reason(error.0))
+    }
+}
+
+pub mod tracks {
+    use napi::bindgen_prelude::{Function, Result};
+    use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+    use napi_derive::napi;
+    use nativium_core::tracks as core;
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    #[derive(Default)]
+    struct Probes {
+        stopped: Vec<u32>,
+        frames: HashMap<u32, (u32, u32)>,
+        next: u32,
+    }
+
+    fn probes() -> MutexGuard<'static, Probes> {
+        static PROBES: OnceLock<Mutex<Probes>> = OnceLock::new();
+        PROBES
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    extern "C" fn stopped(context: *mut c_void) {
+        let source = unsafe { &*context.cast::<AtomicU32>() }.load(Ordering::Acquire);
+        probes().stopped.push(source);
+    }
+
+    extern "C" fn released(context: *mut c_void) {
+        drop(unsafe { Box::from_raw(context.cast::<AtomicU32>()) });
+    }
+
+    extern "C" fn counted(context: *mut c_void, frame: *const core::SnVideoFrame) {
+        let is_black = unsafe { (*frame).format } == core::FORMAT_BLACK;
+        let mut probes = probes();
+        let entry = probes.frames.entry(context as usize as u32).or_default();
+        entry.0 += 1;
+        if is_black {
+            entry.1 += 1;
+        }
+    }
+
+    type Observer = ThreadsafeFunction<u32, (), u32, napi::Status, false, true>;
+
+    extern "C" fn observed(context: *mut c_void, event: u32) {
+        let observer = unsafe { &*context.cast::<Observer>() };
+        observer.call(event, ThreadsafeFunctionCallMode::NonBlocking);
+    }
+
+    extern "C" fn forget(context: *mut c_void) {
+        drop(unsafe { Box::from_raw(context.cast::<Observer>()) });
+    }
+
+    #[napi(object)]
+    pub struct TrackSettings {
+        pub width: u32,
+        pub height: u32,
+        pub frame_rate: f64,
+        pub sample_rate: u32,
+        pub channel_count: u32,
+    }
+
+    #[napi]
+    pub fn tracks_table() -> f64 {
+        core::sn_media_tracks() as usize as f64
+    }
+
+    #[napi]
+    pub fn track_source(kind: u32, width: Option<u32>, height: Option<u32>) -> u32 {
+        let id = Box::into_raw(Box::new(AtomicU32::new(0)));
+        let source = core::sn_source_create(
+            kind,
+            core::SnTrackSource {
+                context: id.cast::<c_void>(),
+                stop: Some(stopped),
+                release: Some(released),
+            },
+        );
+        unsafe { &*id }.store(source, Ordering::Release);
+        let is_video = kind == core::KIND_VIDEO;
+        core::sn_source_set_settings(
+            source,
+            core::SnTrackSettings {
+                width: width.unwrap_or(0),
+                height: height.unwrap_or(0),
+                frame_rate: if is_video { 30.0 } else { 0.0 },
+                sample_rate: if is_video { 0 } else { 48000 },
+                channel_count: u32::from(!is_video),
+            },
+        );
+        source
+    }
+
+    #[napi]
+    pub fn track_source_push(source: u32, width: u32, height: u32) {
+        static PHASE: AtomicU32 = AtomicU32::new(0);
+        core::fake_push_video(
+            source,
+            width,
+            height,
+            PHASE.fetch_add(7, Ordering::Relaxed),
+            0,
+        );
+    }
+
+    #[napi]
+    pub fn track_source_muted(source: u32, muted: bool) {
+        core::sn_source_set_muted(source, muted);
+    }
+
+    #[napi]
+    pub fn track_source_end(source: u32) {
+        core::sn_source_end(source);
+    }
+
+    #[napi]
+    pub fn track_fake_capture(
+        kind: u32,
+        width: u32,
+        height: u32,
+        frame_rate: f64,
+        sample_rate: u32,
+        channels: u32,
+    ) -> u32 {
+        core::sn_fake_capture(kind, width, height, frame_rate, sample_rate, channels)
+    }
+
+    #[napi]
+    pub fn track_create(source: u32) -> u32 {
+        core::sn_track_create(source)
+    }
+
+    #[napi]
+    pub fn track_capture_canvas(frame_rate: f64) -> Vec<u32> {
+        let source = core::sn_canvas_capture(frame_rate);
+        vec![source, core::sn_track_create(source)]
+    }
+
+    #[napi]
+    pub fn track_push_canvas(source: u32, canvas: u32) -> bool {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_micros() as i64);
+        core::sn_canvas_capture_push(source, canvas, now)
+    }
+
+    #[napi]
+    pub fn track_clone(track: u32) -> u32 {
+        core::sn_track_clone(track)
+    }
+
+    #[napi]
+    pub fn track_stop(track: u32) {
+        core::sn_track_stop(track);
+    }
+
+    #[napi]
+    pub fn track_release(track: u32) {
+        core::sn_track_release(track);
+    }
+
+    #[napi]
+    pub fn track_set_enabled(track: u32, enabled: bool) {
+        core::sn_track_set_enabled(track, enabled);
+    }
+
+    #[napi]
+    pub fn track_state(track: u32) -> u32 {
+        core::sn_track_state(track)
+    }
+
+    #[napi]
+    pub fn track_kind(track: u32) -> u32 {
+        core::sn_track_kind(track)
+    }
+
+    #[napi]
+    pub fn track_settings(track: u32) -> TrackSettings {
+        let settings = core::sn_track_settings(track);
+        TrackSettings {
+            width: settings.width,
+            height: settings.height,
+            frame_rate: settings.frame_rate,
+            sample_rate: settings.sample_rate,
+            channel_count: settings.channel_count,
+        }
+    }
+
+    #[napi]
+    pub fn track_observe(track: u32, callback: Function<u32, ()>) -> Result<u32> {
+        let observer: Observer = callback
+            .build_threadsafe_function::<u32>()
+            .callee_handled::<false>()
+            .weak::<true>()
+            .build()?;
+        let sink = core::SnTrackSink {
+            context: Box::into_raw(Box::new(observer)).cast::<c_void>(),
+            video: None,
+            audio: None,
+            event: Some(observed),
+            release: Some(forget),
+        };
+        Ok(core::sn_track_add_sink(track, sink))
+    }
+
+    #[napi]
+    pub fn track_unobserve(track: u32, sink: u32) {
+        core::sn_track_remove_sink(track, sink);
+    }
+
+    #[napi]
+    pub fn track_count_frames(track: u32) -> u32 {
+        let key = {
+            let mut probes = probes();
+            probes.next += 1;
+            probes.next
+        };
+        core::sn_track_add_sink(
+            track,
+            core::SnTrackSink {
+                context: key as usize as *mut c_void,
+                video: Some(counted),
+                audio: None,
+                event: None,
+                release: None,
+            },
+        );
+        key
+    }
+
+    #[napi]
+    pub fn track_frames(key: u32) -> Vec<u32> {
+        let (count, black) = probes().frames.get(&key).copied().unwrap_or_default();
+        vec![count, black]
+    }
+
+    #[napi]
+    pub fn track_stopped_sources() -> Vec<u32> {
+        probes().stopped.clone()
     }
 }
 

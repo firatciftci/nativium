@@ -1,6 +1,6 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Options } from "@sveltejs/vite-plugin-svelte";
-import type { Plugin, UserConfig } from "vite";
+import type { Plugin } from "vite";
 import {
   lowerCss,
   NATIVE,
@@ -10,12 +10,9 @@ import {
   warnUnsupported,
 } from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
-import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { normalizePath } from "vite";
-import { crawlFrameworkPkgs } from "vitefu";
 import { unsupported } from "./unsupported.ts";
 import { viewComponent } from "./view-component.ts";
 
@@ -57,10 +54,6 @@ const LISTENED = `${DELEGATED}
 const CONFIG = "vite-plugin-svelte:config";
 const COMPILE = "vite-plugin-svelte:compile";
 const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
-const UI_ALIASES = new Map([
-  ["bits-ui", "@nativium/ui/internal/bits"],
-  ["vaul-svelte", "@nativium/ui/internal/vaul"],
-]);
 
 function inlineStyles(plugin: Plugin): void {
   const hook = plugin.transform;
@@ -165,70 +158,6 @@ function views(): Plugin {
   };
 }
 
-function uiAliases(): Plugin {
-  let uiRoot: string | null = null;
-  let manifest = "";
-  return {
-    name: "nativium:ui",
-    enforce: "pre",
-    configResolved(config) {
-      manifest = path.join(config.root, "package.json");
-      try {
-        uiRoot = normalizePath(
-          path.join(
-            path.dirname(
-              createRequire(manifest).resolve("@nativium/ui/package.json"),
-            ),
-            "src",
-          ),
-        );
-      } catch {
-        uiRoot = null;
-      }
-    },
-    async resolveId(id, importer, options) {
-      const target = UI_ALIASES.get(id);
-      if (
-        target == null ||
-        uiRoot == null ||
-        importer == null ||
-        importer.includes("/node_modules/") ||
-        importer.startsWith(uiRoot)
-      )
-        return null;
-      return this.resolve(target, manifest, { ...options, skipSelf: true });
-    },
-  };
-}
-
-async function optimizeDeps(
-  config: UserConfig,
-): Promise<{ include: Array<string>; exclude: Array<string> }> {
-  const { optimizeDeps: found } = await crawlFrameworkPkgs({
-    root: config.root ?? process.cwd(),
-    isBuild: false,
-    viteUserConfig: config,
-    isFrameworkPkgByJson: (json) =>
-      json.svelte != null ||
-      JSON.stringify(json.exports ?? null).includes('"svelte"'),
-    isSemiFrameworkPkgByJson: ({ dependencies, peerDependencies }) =>
-      [dependencies, peerDependencies].some(
-        (packages) =>
-          (packages as { svelte?: string } | undefined)?.svelte != null,
-      ),
-  });
-  const excluded = new Set(found.exclude);
-  return {
-    include: found.include.filter((chain) =>
-      chain
-        .split(">")
-        .slice(0, -1)
-        .every((name) => excluded.has(name.trim())),
-    ),
-    exclude: ["svelte", "@nativium/svelte", ...excluded],
-  };
-}
-
 function settings(): Plugin {
   return {
     name: "nativium:svelte",
@@ -240,7 +169,7 @@ function settings(): Plugin {
           "nativium() must come after the Svelte plugin in the plugins of your Vite config",
         );
     },
-    async config(config, env) {
+    config(_, env) {
       if (env.mode === "test") {
         const conditions = ["svelte-custom-renderer", "svelte"];
         return { resolve: { conditions }, ssr: { resolve: { conditions } } };
@@ -250,7 +179,7 @@ function settings(): Plugin {
           [NATIVE]: {
             resolve: { conditions: ["svelte"] },
             ...(env.command === "serve" && {
-              optimizeDeps: await optimizeDeps(config),
+              optimizeDeps: { exclude: ["svelte", "@nativium/svelte"] },
             }),
           },
         },
@@ -285,7 +214,7 @@ export function svelteIntegration(): Integration {
       settings(),
       views(),
       testOutput(() => api),
-      ...scoped([uiAliases(), runtime()], NATIVE),
+      ...scoped([runtime()], NATIVE),
     ],
     pair(group) {
       for (const plugin of group) {

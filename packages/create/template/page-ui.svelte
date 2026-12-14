@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { AlertDialog } from "bits-ui";
+  import "@nativium/ui/alert-dialog";
+  import "@nativium/ui/elements.css";
+  import type {} from "@nativium/ui/svelte";
 
   let count = $state(0);
 </script>
@@ -10,26 +12,24 @@
     Edit this component and save to see the change on every connected device.
   </p>
   <button onclick={() => count++}>Count: {count}</button>
-  <AlertDialog.Root>
-    <AlertDialog.Trigger class="button secondary">Reset</AlertDialog.Trigger>
-    <AlertDialog.Portal>
-      <AlertDialog.Overlay class="overlay" />
-      <AlertDialog.Content class="dialog">
-        <AlertDialog.Title class="title">Reset the count?</AlertDialog.Title>
-        <AlertDialog.Description
-          >The count goes back to zero.</AlertDialog.Description
-        >
-        <div class="actions">
-          <AlertDialog.Cancel class="button secondary"
-            >Cancel</AlertDialog.Cancel
-          >
-          <AlertDialog.Action class="button" onclick={() => (count = 0)}
-            >Reset</AlertDialog.Action
-          >
-        </div>
-      </AlertDialog.Content>
-    </AlertDialog.Portal>
-  </AlertDialog.Root>
+  <button class="secondary" commandfor="reset" command="--show">Reset</button>
+  <nv-alert-dialog
+    id="reset"
+    class="dialog"
+    aria-labelledby="reset-title"
+    onclose={(event) => {
+      if (event.currentTarget.returnValue === "reset") count = 0;
+    }}
+  >
+    <form method="dialog">
+      <h2 id="reset-title" class="title">Reset the count?</h2>
+      <p>The count goes back to zero.</p>
+      <div class="actions">
+        <button class="secondary" value="cancel">Cancel</button>
+        <button value="reset">Reset</button>
+      </div>
+    </form>
+  </nv-alert-dialog>
 </main>
 
 <style>
@@ -48,8 +48,7 @@
     font-weight: 700;
   }
 
-  button,
-  :global(.button) {
+  button {
     padding: 12px 20px;
     border: none;
     border-radius: 12px;
@@ -58,25 +57,12 @@
     font-size: 1rem;
   }
 
-  :global(.button.secondary) {
+  .secondary {
     background: #eeeeee;
     color: #222222;
   }
 
-  :global(.overlay) {
-    position: fixed;
-    inset: 0;
-    background: #0006;
-  }
-
-  :global(.dialog) {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    translate: -50% -50%;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  .dialog {
     width: calc(100% - 48px);
     max-width: 320px;
     padding: 24px;
@@ -85,7 +71,13 @@
     font-family: system-ui;
   }
 
-  :global(.title) {
+  form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .title {
     font-size: 1.25rem;
     font-weight: 600;
   }

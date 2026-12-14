@@ -113,15 +113,33 @@ final class TextEngine {
       used: built.map { used($0, fallback: resolved) } ?? (0, 0))
   }
 
-  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica", "Courier"]
+  func carets(_ text: SnStr, _ font: SnFont, _ rtl: Bool, _ out: UnsafeMutableBufferPointer<Float>) {
+    let string = String(text)
+    let style = TextStyle(font)
+    let shaped = attributed(string, style: style)
+    let built = CTLineCreateWithAttributedString(shaped)
+    let width = CTLineGetTypographicBounds(built, nil, nil, nil)
+    let units = Array(string.utf16)
+    for index in 0..<min(out.count, units.count + 1) {
+      if shaped.length == units.count {
+        let x = CTLineGetOffsetForStringIndex(built, index, nil)
+        out[index] = Float(rtl ? width - x : x)
+      } else if index > 0 {
+        let prefix = String(decoding: units[0..<index], as: UTF16.self)
+        out[index] = Float(CTLineGetTypographicBounds(line(prefix, style: style), nil, nil, nil))
+      }
+    }
+  }
+
+  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica"]
 
   private func metrics(_ font: CTFont) -> (CGFloat, CGFloat, CGFloat) {
-    var ascent = (CTFontGetAscent(font) * scale).rounded()
-    let descent = (CTFontGetDescent(font) * scale).rounded()
+    var ascent = CTFontGetAscent(font).rounded(.up)
+    let descent = CTFontGetDescent(font).rounded(.up)
     if Self.adjustedFamilies.contains(CTFontCopyFamilyName(font) as String) {
-      ascent += ((ascent + descent) * 0.15 + 0.5).rounded(.down)
+      ascent += ((ascent + descent) * 0.15).rounded(.up)
     }
-    return (ascent, descent, (CTFontGetLeading(font) * scale).rounded())
+    return (ascent * scale, descent * scale, CTFontGetLeading(font).rounded(.up) * scale)
   }
 
   private func used(_ line: CTLine, fallback: CTFont) -> (Float, Float) {
@@ -462,10 +480,15 @@ final class TextEngine {
     guard names.contains(where: { faces[$0] != nil }) else { return }
     let primary = font(for: style)
     var installed: Dictionary<String, CTFont?> = [:]
+    var known: Dictionary<String, CTFont> = [:]
     let text = string.string as NSString
     text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byComposedCharacterSequences) {
       cluster, range, _, _ in
       guard let cluster, let scalar = cluster.unicodeScalars.first?.value else { return }
+      if let font = known[cluster] {
+        if font != primary { string.addAttribute(.font, value: font, range: range) }
+        return
+      }
       var chosen: CTFont?
       for name in names {
         if self.faces[name] != nil {
@@ -485,6 +508,7 @@ final class TextEngine {
         }
       }
       let font = chosen ?? UIFont(descriptor: Self.times(Self.weight(style.weight)), size: style.size) as CTFont
+      known[cluster] = font
       if font != primary { string.addAttribute(.font, value: font, range: range) }
     }
   }

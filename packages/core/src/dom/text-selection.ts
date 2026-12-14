@@ -10,14 +10,13 @@ import {
   editControl,
   flush,
   highlightPieces,
-  highlightStyle,
   isTextControl,
   letterPoint,
   nodesOf,
   nodeTree,
   onLayout,
   ownerOf,
-  selection,
+  paintSelection,
   slots,
   SNDocument,
   SNElement,
@@ -46,6 +45,7 @@ import {
   syncEditor,
 } from "./editor.ts";
 import { didRedo, didUndo, recordEdit } from "./history.ts";
+import { modifySelection } from "./modify.ts";
 import {
   Range,
   selectByUser,
@@ -67,19 +67,7 @@ type Block = {
   starts: Array<number>;
   text: string;
 };
-type Piece = {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  background: string | null;
-  color: string;
-  fragment: number;
-  left: number;
-  top: number;
-  baseline: number;
-  text: string;
-};
+type Piece = { x: number; y: number; width: number; height: number };
 
 const TYPING = new Set([
   "inserttext",
@@ -110,13 +98,26 @@ const MENUS: Record<Profile, Array<string>> = {
   android: ["copy", "share", "selectAll"],
 };
 
-const SELECTION_COLORS = {
-  light: { color: "rgb(0, 0, 0)", background: "rgba(51, 181, 229, 0.4)" },
-  dark: { color: "rgb(59, 59, 59)", background: "rgba(85, 163, 255, 0.6)" },
+const SELECTION_COLORS: Record<
+  Profile,
+  Record<"light" | "dark", [string | null, string]>
+> = {
+  ios: {
+    light: [null, "rgba(0, 136, 255, 0.2)"],
+    dark: [null, "rgba(0, 145, 255, 0.2)"],
+  },
+  android: {
+    light: ["rgb(0, 0, 0)", "rgba(51, 181, 229, 0.4)"],
+    dark: ["rgb(59, 59, 59)", "rgba(85, 163, 255, 0.6)"],
+  },
+};
+const INACTIVE_COLORS: Record<"light" | "dark", [string, string]> = {
+  light: ["rgb(50, 50, 50)", "rgb(200, 200, 200)"],
+  dark: ["rgb(50, 50, 50)", "rgb(105, 105, 105)"],
 };
 
 const state: {
-  selection: Selection | null;
+  focused: SNDocument | null;
   isActive: boolean;
   isMenuShown: boolean;
   isApplying: boolean;
@@ -125,7 +126,7 @@ const state: {
   drag: Drag | null;
   shown: string;
 } = {
-  selection: null,
+  focused: null,
   isActive: false,
   isMenuShown: false,
   isApplying: false,
@@ -301,8 +302,19 @@ function canSelect(node: TreeNode): boolean {
   );
 }
 
+function documents(): Array<SNDocument> {
+  const found = selectionHooks.documents() as Array<SNDocument>;
+  return found.length === 0 ? [document] : found;
+}
+
+function focusedDocument(): SNDocument {
+  const { focused } = state;
+  if (focused == null || !documents().includes(focused)) return document;
+  return focused;
+}
+
 function shownSelection(): Selection {
-  return state.selection ?? selection;
+  return documentSelection(focusedDocument());
 }
 
 function apply(
@@ -315,6 +327,7 @@ function apply(
   else {
     const node = range.startContainer;
     const owner = node instanceof SNDocument ? node : ownerOf(node);
+    state.focused = owner;
     selectByUser(
       documentSelection(owner),
       range,
@@ -403,20 +416,18 @@ function tapText(x: number, y: number): void {
   apply(range, false);
 }
 
-function current(): Range | null {
-  const range = selectedRange(shownSelection());
+function current(shown = shownSelection()): Range | null {
+  const range = selectedRange(shown);
   if (range == null) return null;
   const owner = elementOf(range.startContainer);
   if ((owner != null && isTextControl(owner)) || range.collapsed) return null;
   return range;
 }
 
-function highlightParts(
-  range: Range,
-): Array<{ part: Array<number>; element: SNElement }> {
+function highlightParts(range: Range): Array<Array<number>> {
   const root = elementOf(range.commonAncestorContainer);
   if (root == null) return [];
-  const parts: Array<{ part: Array<number>; element: SNElement }> = [];
+  const parts: Array<Array<number>> = [];
   for (const text of textsIn(root)) {
     const parent = nodeTree.element(text);
     if (
@@ -429,82 +440,92 @@ function highlightParts(
     const end = Object.is(range.endContainer, text)
       ? range.endOffset
       : text.data.length;
-    if (end > start)
-      parts.push({ part: [slots(text).nodeId, start, end], element: parent });
+    if (end > start) parts.push([slots(text).nodeId, start, end]);
   }
   return parts;
-}
-
-function selectionColors(element: SNElement): {
-  color: string;
-  background: string | null;
-} {
-  const style = highlightStyle(element);
-  if (style?.isSet === true)
-    return { color: style.color, background: style.background };
-  if (profile() === "ios")
-    return { color: style?.color ?? "rgb(0, 0, 0)", background: null };
-  const { color, background } =
-    style?.isDark === true ? SELECTION_COLORS.dark : SELECTION_COLORS.light;
-  return { color, background };
 }
 
 function platformMenu(): Array<string> {
   return MENUS[profile()];
 }
 
+function piecesOf(parts: Array<Array<number>>): Array<Piece> {
+  const pieces: Array<Piece> = [];
+  for (const list of highlightPieces(parts))
+    for (const [x, y, width, height] of list)
+      pieces.push({ x, y, width, height });
+  return pieces;
+}
+
+function inactiveRanges(): Array<Array<Array<number>>> {
+  const focused = focusedDocument();
+  const ranges: Array<Array<Array<number>>> = [];
+  for (const owner of documents()) {
+    if (owner === focused) continue;
+    const range = current(documentSelection(owner));
+    if (range != null) ranges.push(highlightParts(range));
+  }
+  return ranges;
+}
+
+function flagged(
+  parts: Array<Array<number>>,
+  isInactive: boolean,
+): Array<Array<number>> {
+  return parts.map((part, index) => [
+    ...part,
+    (isInactive ? 1 : 0) | (index < parts.length - 1 ? 2 : 0),
+  ]);
+}
+
+function selectionParts(): Array<Array<number>> {
+  const range = current();
+  return range == null ? [] : highlightParts(range);
+}
+
+export function paintedParts(): Array<Array<number>> {
+  return [...selectionParts(), ...inactiveRanges().flat()];
+}
+
 function snapshot(): string {
   const range = current();
+  const parts = selectionParts();
+  const others = inactiveRanges();
+  paintSelection(
+    [
+      ...flagged(parts, false),
+      ...others.flatMap((ranged) => flagged(ranged, true)),
+    ],
+    SELECTION_COLORS[profile()],
+    INACTIVE_COLORS,
+  );
+  const inactive = piecesOf(others.flat());
   if (range == null) {
     const caret = editorCaret();
-    return caret == null
+    if (caret == null && inactive.length === 0) return "null";
+    return JSON.stringify({
+      pieces: inactive,
+      handles: null,
+      menu: null,
+      text: "",
+      ...(caret != null && { caret: [...caret.rect, caret.color] }),
+    });
+  }
+  const pieces = piecesOf(parts);
+  const first = pieces[0];
+  const last = pieces.at(-1);
+  if (first == null || last == null)
+    return inactive.length === 0
       ? "null"
       : JSON.stringify({
-          pieces: [],
+          pieces: inactive,
           handles: null,
           menu: null,
           text: "",
-          caret: [...caret.rect, caret.color],
         });
-  }
-  const parts = highlightParts(range);
-  const found = highlightPieces(parts.map(({ part }) => part));
-  const pieces: Array<Piece> = [];
-  for (const [index, list] of found.entries()) {
-    const element = parts[index]?.element;
-    if (element == null) continue;
-    const { color, background } = selectionColors(element);
-    for (const [
-      x,
-      y,
-      width,
-      height,
-      fragment,
-      left,
-      top,
-      baseline,
-      text,
-    ] of list)
-      pieces.push({
-        x,
-        y,
-        width,
-        height,
-        background,
-        color,
-        fragment,
-        left,
-        top,
-        baseline,
-        text,
-      });
-  }
-  const first = pieces[0];
-  const last = pieces.at(-1);
-  if (first == null || last == null) return "null";
   const isShown = state.isActive;
   return JSON.stringify({
-    pieces,
+    pieces: [...inactive, ...pieces],
     handles: isShown
       ? [
           [first.x, first.y, first.height],
@@ -812,8 +833,8 @@ function act(action: unknown): void {
 }
 
 export function installTextSelection(): void {
-  selectionHooks.changed = (changed) => {
-    state.selection = changed;
+  selectionHooks.modify = modifySelection;
+  selectionHooks.changed = () => {
     if (!state.isApplying) {
       state.isActive = false;
       state.isMenuShown = false;
@@ -821,7 +842,10 @@ export function installTextSelection(): void {
     queueRender();
   };
   installEditor();
-  textHooks.focused = editorFocused;
+  textHooks.focused = (element) => {
+    if (element != null) state.focused = ownerOf(element);
+    editorFocused(element);
+  };
   textHooks.key = didEditorKey;
   textHooks.tap = tapText;
   textHooks.command = (command, value) => {
@@ -851,6 +875,10 @@ export function installTextSelection(): void {
     return true;
   };
   onLayout(queueRender);
+  document.addEventListener("scroll", queueRender, {
+    capture: true,
+    passive: true,
+  });
   Editor.on("press", ({ x, y, claimed }) => didLongPress(x, y, claimed));
   Editor.on("drag", (detail) => {
     dragHandle(detail);

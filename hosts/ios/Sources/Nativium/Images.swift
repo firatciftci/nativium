@@ -118,12 +118,15 @@ final class Images {
 
   var deliver: ((Array<NSNumber>) -> Void)?
   var backgroundLoaded: ((URL) -> Void)?
+  var displayed: (() -> Void)?
   private var loading: Set<URL> = []
   private var failed: Set<URL> = []
   private var rendering: Set<String> = []
   private var sources: Dictionary<UInt32, Source> = [:]
   private var pending: Array<NSNumber> = []
   private var isScheduled = false
+  private var displaying = 0
+  private var measuring = 0
   private let pipeline = ImagePipeline.shared
   private let vectors = NSCache<NSURL, Vector>()
   private let rasters: NSCache<NSString, CGImage> = {
@@ -134,6 +137,8 @@ final class Images {
   private let latest = NSCache<NSURL, CGImage>()
 
   var count: Int { sources.count }
+
+  var isSettled: Bool { displaying == 0 && measuring == 0 && loading.isEmpty && rendering.isEmpty }
 
   private static func request(_ url: URL) -> ImageRequest {
     ImageRequest(id: url.absoluteString) { try await Downloads.shared.data(url) }
@@ -151,6 +156,10 @@ final class Images {
     remove(id)
     sources[id] = Source(url: url)
     if eager { start(id) }
+  }
+
+  func startAll() {
+    for id in Array(sources.keys) { start(id) }
   }
 
   func remove(_ id: UInt32) {
@@ -189,10 +198,13 @@ final class Images {
       return
     }
     view.showImage(nil)
-    source.display = Task { [weak view, pipeline] in
+    displaying += 1
+    source.display = Task { [weak self, weak view, pipeline] in
+      defer { self?.displaying -= 1 }
       guard let image = try? await pipeline.image(for: request), !Task.isCancelled, let view, view.imageKey == key
       else { return }
       view.showImage(image.cgImage)
+      self?.displayed?()
     }
     sources[id] = source
   }
@@ -208,11 +220,14 @@ final class Images {
       view.showImage(cached)
       return
     }
+    displaying += 1
     sources[id]?.display = Task { [weak self, weak view] in
+      defer { self?.displaying -= 1 }
       guard let image = await Self.render(vector, size, pixels), !Task.isCancelled else { return }
       self?.store(image, key: key, url: url)
       guard let view, view.imageKey == key else { return }
       view.showImage(image)
+      self?.displayed?()
     }
   }
 
@@ -283,7 +298,9 @@ final class Images {
       finish(id, nil, vector: nil)
       return
     }
+    measuring += 1
     source.load = Task { [weak self] in
+      defer { self?.measuring -= 1 }
       let measured: (size: CGSize, vector: Vector?)?
       do {
         let data = try await Downloads.shared.data(url)

@@ -3,7 +3,10 @@ import { Buffer } from "node:buffer";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
@@ -14,6 +17,8 @@ import type {
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessNotifications } from "./headless-notifications.ts";
+import type { HeadlessPush } from "./headless-push.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
@@ -25,7 +30,7 @@ import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { setDeclaredPolicies } from "./dom/csp.ts";
 import { installFonts } from "./dom/fonts.ts";
-import { flushTextSelection } from "./dom/text-selection.ts";
+import { flushTextSelection, paintedParts } from "./dom/text-selection.ts";
 import {
   installWindow,
   keyboardChanged,
@@ -34,19 +39,22 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
-import { headlessGL, headlessWebGPU } from "./headless-gl.ts";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
   dom,
   expose,
   isElement,
   native,
   own,
+  printing,
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
+import { headlessTracks } from "./headless-tracks.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
@@ -81,6 +89,7 @@ import {
   shouldInsertKey,
   slots,
   SNElement,
+  textQuery,
 } from "./renderer.ts";
 import { installObjectURLs } from "./web/blob-url.ts";
 import { createCacheStorage } from "./web/caches.ts";
@@ -88,7 +97,12 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
-import { ProgressEvent, report } from "./web/events.ts";
+import {
+  ConstructedDOMException,
+  ProgressEvent,
+  QuotaExceededError,
+  report,
+} from "./web/events.ts";
 import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
@@ -118,19 +132,7 @@ import {
 export type HeadlessAction = AXAction | "escape";
 
 type TextSelectionState = {
-  pieces: Array<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    background: string | null;
-    color: string;
-    fragment: number;
-    left: number;
-    top: number;
-    baseline: number;
-    text: string;
-  }>;
+  pieces: Array<{ x: number; y: number; width: number; height: number }>;
   handles: [[number, number, number], [number, number, number]] | null;
   menu: Array<string> | null;
   text: string;
@@ -149,23 +151,14 @@ type HeadlessEditor = {
   spellcheck?: string | null;
 };
 
-type SelectionPaint =
-  | {
-      kind: "background";
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      color: string | null;
-    }
-  | {
-      kind: "text";
-      text: string;
-      x: number;
-      baseline: number;
-      clip: [number, number, number, number];
-      color: string;
-    };
+type SelectionPaint = {
+  kind: "background" | "text";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+};
 
 export type HeadlessViewport = {
   width: number;
@@ -317,6 +310,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 
 function forbidMainThreadWait(): void {
@@ -436,9 +430,14 @@ class Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
+  readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
 
   constructor(
@@ -456,6 +455,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      prerendering,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -492,6 +492,7 @@ class Headless {
       });
     const host: Host = {
       ...(url != null && { url }),
+      ...(prerendering === true && { prerendering }),
       profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
@@ -502,6 +503,28 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
+      beginPrint: (scope, title) => {
+        const { width, height, margins } = printing.paper;
+        printing.title = title;
+        this.core.beginPrint(
+          width,
+          height,
+          margins,
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
+      },
+      endPrint: () => {
+        try {
+          printing.inspect?.(
+            this.core.pageGeometry(),
+            this.core.pageRepeats(),
+            this.core.printRoot(),
+            this.core.pageMargins(),
+          );
+        } finally {
+          this.core.endPrint();
+        }
+      },
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),
@@ -544,6 +567,9 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
+      wasm: headlessWasm,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -564,8 +590,13 @@ class Headless {
     this.device = web.device;
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
+    this.notifications = web.notifications;
+    this.backgroundFetch = web.backgroundFetch;
+    this.push = web.push;
     this.mediaSession = web.mediaSession;
+    this.audioSession = web.audioSession;
     this.contacts = web.contacts;
+    this.credentials = web.credentials;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -596,6 +627,8 @@ class Headless {
       XMLHttpRequest,
       WebSocket,
       structuredClone,
+      DOMException: ConstructedDOMException,
+      QuotaExceededError,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
       SubtleCrypto: part("subtle").SubtleCrypto,
@@ -684,6 +717,7 @@ class Headless {
   }
 
   private loadCssImages(): boolean {
+    for (const index of this.core.wantedFonts()) void this.loadFont(index);
     let hasLoaded = false;
     for (const url of this.core.wantedImages()) this.pendingImages.add(url);
     for (const url of this.pendingImages) {
@@ -1058,6 +1092,11 @@ class Headless {
     }
   }
 
+  activate(): void {
+    this.host.activate?.();
+    this.settle();
+  }
+
   setHidden(isHidden: boolean): void {
     this.host.visibility?.(isHidden);
     this.settle();
@@ -1105,21 +1144,23 @@ class Headless {
   }
 
   selectionPaint(): Array<SelectionPaint> {
+    this.textSelection();
     const drawn: Array<SelectionPaint> = [];
-    const pieces = this.textSelection()?.pieces ?? [];
-    for (const piece of pieces) {
-      const { x, y, width, height } = piece;
-      drawn.push(
-        { kind: "background", x, y, width, height, color: piece.background },
-        {
-          kind: "text",
-          text: piece.text,
-          x: piece.left,
-          baseline: piece.top + piece.baseline,
-          clip: [x, y, width, height],
-          color: piece.color,
-        },
-      );
+    for (const [node] of paintedParts()) {
+      const spans =
+        textQuery<Array<[number, number, number, number, number, string]>>({
+          op: "highlightSpans",
+          node,
+        }) ?? [];
+      for (const [kind, x, y, width, height, color] of spans)
+        drawn.push({
+          kind: kind === 1 ? "text" : "background",
+          x,
+          y,
+          width,
+          height,
+          color,
+        });
     }
     return drawn;
   }
@@ -1264,7 +1305,16 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type {
+  HeadlessAudioSession,
+  HeadlessAudioSessionState,
+} from "./headless-audio-session.ts";
+export type {
+  HeadlessBackgroundFetch,
+  HeadlessBackgroundFetchJob,
+} from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
+export type { HeadlessCredentials } from "./headless-credentials.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessBattery,
@@ -1290,7 +1340,12 @@ export type {
   HeadlessView,
   HeadlessViewContext,
 } from "./headless-natives.ts";
+export type {
+  HeadlessNotification,
+  HeadlessNotifications,
+} from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type { HeadlessPush } from "./headless-push.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,

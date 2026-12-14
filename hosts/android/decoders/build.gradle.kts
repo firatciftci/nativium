@@ -13,7 +13,7 @@ val nativeDir: File = layout.buildDirectory.dir("nativium-native").get().asFile
 android {
   namespace = "dev.nativium.decoders"
   compileSdk = 37
-  ndkVersion = "29.0.14206865"
+  ndkVersion = "30.0.16248370"
 
   defaultConfig {
     minSdk = 28

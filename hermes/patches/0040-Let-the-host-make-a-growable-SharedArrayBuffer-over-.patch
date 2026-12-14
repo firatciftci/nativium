@@ -1,0 +1,345 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 17:03:33 -0500
+Subject: [PATCH] Let the host make a growable SharedArrayBuffer over memory it
+ grows in place
+
+A shared WebAssembly memory's growable buffer aliases linear memory that the host reserves up front and grows in place, from any thread, from JavaScript or from WebAssembly code. IHermesResizableBuffers::createGrowableSharedArrayBuffer(data, maxSize, length, grow, release) makes one. Its byteLength is the host's atomic length, so every SharedArrayBuffer over the memory, in any runtime, and their length-tracking views follow it whenever the host grows it. SharedArrayBuffer.prototype.grow calls grow on the thread of the runtime that grows it, and throws a RangeError when the host didn't grow the memory. Workers get the same memory through getSharedArrayBufferBlock, and release runs once no buffer uses it. HermesInternal has it as a test method.
+---
+ API/hermes/hermes.cpp                         | 23 ++++++++
+ API/hermes/hermes.h                           | 16 ++++++
+ include/hermes/VM/JSArrayBuffer.h             | 21 ++++++++
+ lib/VM/JSArrayBuffer.cpp                      | 38 ++++++++++++-
+ lib/VM/JSLib/HermesInternal.cpp               | 51 +++++++++++++++++-
+ lib/VM/JSLib/SharedArrayBuffer.cpp            |  6 ++-
+ .../external-growable-shared-array-buffer.js  | 54 +++++++++++++++++++
+ 7 files changed, 205 insertions(+), 4 deletions(-)
+ create mode 100644 test/hermes/external-growable-shared-array-buffer.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 627692b3..2ba39004 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -1418,6 +1418,12 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       std::shared_ptr<std::atomic<uint32_t>> length,
+       std::function<bool(size_t)> resize,
+       std::function<void()> release) override;
++  jsi::Object createGrowableSharedArrayBuffer(
++      uint8_t *data,
++      size_t maxSize,
++      std::shared_ptr<std::atomic<uint32_t>> length,
++      std::function<bool(size_t)> grow,
++      std::function<void()> release) override;
+   void setDetachable(const jsi::ArrayBuffer &buffer, bool detachable) override;
+   bool isDetachable(const jsi::ArrayBuffer &buffer) override;
+   void detach(const jsi::ArrayBuffer &buffer) override;
+@@ -1849,6 +1855,23 @@ jsi::Object HermesRuntimeImpl::createSharedArrayBuffer(
+       data, size, std::move(release)));
+ }
+ 
++jsi::Object HermesRuntimeImpl::createGrowableSharedArrayBuffer(
++    uint8_t *data,
++    size_t maxSize,
++    std::shared_ptr<std::atomic<uint32_t>> length,
++    std::function<bool(size_t)> grow,
++    std::function<void()> release) {
++  return createSharedArrayBuffer(
++      vm::JSArrayBuffer::createExternalGrowableSharedDataBlock(
++          data,
++          static_cast<vm::JSArrayBuffer::size_type>(maxSize),
++          std::move(length),
++          [grow = std::move(grow)](vm::JSArrayBuffer::size_type size) {
++            return grow(size);
++          },
++          std::move(release)));
++}
++
+ jsi::ArrayBuffer HermesRuntimeImpl::createResizableArrayBuffer(
+     uint8_t *data,
+     size_t maxSize,
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 04003833..56203d54 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -379,6 +379,22 @@ class HERMES_EXPORT IHermesResizableBuffers : public jsi::ICast {
+       std::function<bool(size_t)> resize,
+       std::function<void()> release) = 0;
+ 
++  /// Create a growable SharedArrayBuffer over memory at \p data that the host
++  /// reserved up to \p maxSize bytes. Its byteLength is \p length, which the
++  /// host may change at any time, from any thread. SharedArrayBuffer.prototype
++  /// .grow calls \p grow with the new size, on the thread of whichever runtime
++  /// grows it, and \p grow returns whether the host grew the memory and stored
++  /// the new size in \p length. When it returns false, grow throws a
++  /// RangeError. Workers get the same memory through getSharedArrayBufferBlock.
++  /// \p release runs, on any thread, once no SharedArrayBuffer in any runtime
++  /// uses the memory.
++  virtual jsi::Object createGrowableSharedArrayBuffer(
++      uint8_t *data,
++      size_t maxSize,
++      std::shared_ptr<std::atomic<uint32_t>> length,
++      std::function<bool(size_t)> grow,
++      std::function<void()> release) = 0;
++
+  protected:
+   ~IHermesResizableBuffers() = default;
+ };
+diff --git a/include/hermes/VM/JSArrayBuffer.h b/include/hermes/VM/JSArrayBuffer.h
+index 5beb0604..1aae863d 100644
+--- a/include/hermes/VM/JSArrayBuffer.h
++++ b/include/hermes/VM/JSArrayBuffer.h
+@@ -157,6 +157,13 @@ class JSArrayBuffer final : public JSObject {
+   /// \pre resizable() && shared() && newSize <= maxSize()
+   static bool grow(JSArrayBuffer *self, size_type newSize);
+ 
++  /// Grows the growable SharedArrayBuffer \p self to \p newSize bytes, asking
++  /// the host when it owns the memory, and otherwise as grow does.
++  /// \return false if the buffer can't grow to \p newSize.
++  /// \pre resizable() && shared() && newSize <= maxSize()
++  static bool
++  growShared(Runtime &runtime, Handle<JSArrayBuffer> self, size_type newSize);
++
+   /// \return a block for setSharedDataBlock over \p size bytes at \p data,
+   /// memory that the host owns. \p release runs, on any thread, once no
+   /// SharedArrayBuffer in any runtime uses the block.
+@@ -165,6 +172,20 @@ class JSArrayBuffer final : public JSObject {
+       size_type size,
+       std::function<void()> release);
+ 
++  /// \return a block for setSharedDataBlock over memory at \p data that the
++  /// host reserved up to \p maxSize bytes and grows in place. Its size is
++  /// \p length, which the host may change at any time. SharedArrayBuffer's
++  /// grow calls \p grow with the new size, on the thread of any runtime that
++  /// uses the block, and \p grow returns whether the host grew the memory and
++  /// stored the new size in \p length. \p release runs, on any thread, once
++  /// no SharedArrayBuffer in any runtime uses the block.
++  static std::shared_ptr<void> createExternalGrowableSharedDataBlock(
++      uint8_t *data,
++      size_type maxSize,
++      std::shared_ptr<std::atomic<size_type>> length,
++      std::function<bool(size_type)> grow,
++      std::function<void()> release);
++
+   /// Makes \p self a SharedArrayBuffer over \p block, a block returned by
+   /// getSharedDataBlock in this or another runtime.
+   static void setSharedDataBlock(
+diff --git a/lib/VM/JSArrayBuffer.cpp b/lib/VM/JSArrayBuffer.cpp
+index 780ccc5c..d924d889 100644
+--- a/lib/VM/JSArrayBuffer.cpp
++++ b/lib/VM/JSArrayBuffer.cpp
+@@ -326,6 +326,10 @@ struct SharedDataBlock {
+   bool growable = false;
+   JSArrayBuffer::size_type maxSize = 0;
+   std::atomic<JSArrayBuffer::size_type> length{0};
++  /// The size of memory that the host owns and grows, used instead of length.
++  std::shared_ptr<std::atomic<JSArrayBuffer::size_type>> hostLength;
++  /// Grows memory that the host owns.
++  std::function<bool(JSArrayBuffer::size_type)> grow;
+   /// Releases memory that the host owns, instead of freeing it.
+   std::function<void()> release;
+   SharedDataBlock() = default;
+@@ -386,6 +390,23 @@ std::shared_ptr<void> JSArrayBuffer::createExternalSharedDataBlock(
+   return block;
+ }
+ 
++std::shared_ptr<void> JSArrayBuffer::createExternalGrowableSharedDataBlock(
++    uint8_t *data,
++    size_type maxSize,
++    std::shared_ptr<std::atomic<size_type>> length,
++    std::function<bool(size_type)> grow,
++    std::function<void()> release) {
++  auto block = std::make_shared<SharedDataBlock>();
++  block->data = data;
++  block->size = length->load(std::memory_order_seq_cst);
++  block->growable = true;
++  block->maxSize = maxSize;
++  block->hostLength = std::move(length);
++  block->grow = std::move(grow);
++  block->release = std::move(release);
++  return block;
++}
++
+ ExecutionStatus JSArrayBuffer::createSharedDataBlock(
+     Runtime &runtime,
+     Handle<JSArrayBuffer> self,
+@@ -486,6 +507,20 @@ bool JSArrayBuffer::grow(JSArrayBuffer *self, size_type newSize) {
+   }
+ }
+ 
++bool JSArrayBuffer::growShared(
++    Runtime &runtime,
++    Handle<JSArrayBuffer> self,
++    size_type newSize) {
++  auto *shared =
++      static_cast<SharedDataBlock *>(getSharedDataBlock(runtime, self).get());
++  if (!shared->grow)
++    return grow(*self, newSize);
++  size_type current = self->sharedSize_->load(std::memory_order_seq_cst);
++  if (newSize == current)
++    return true;
++  return newSize > current && shared->grow(newSize);
++}
++
+ ExecutionStatus JSArrayBuffer::createResizableDataBlock(
+     Runtime &runtime,
+     Handle<JSArrayBuffer> self,
+@@ -553,7 +588,8 @@ void JSArrayBuffer::setSharedDataBlock(
+   if (shared->growable) {
+     self->resizable_ = true;
+     self->maxSize_ = shared->maxSize;
+-    self->sharedSize_ = &shared->length;
++    self->sharedSize_ =
++        shared->hostLength ? shared->hostLength.get() : &shared->length;
+   }
+ }
+ 
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 49d01538..445edc08 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -214,8 +214,53 @@ CallResult<HermesValue> hermesInternalCreateExternalResizableArrayBuffer(
+   return lv.buf.getHermesValue();
+ }
+ 
++/// HermesInternal.createExternalGrowableSharedArrayBuffer(size, maxSize) makes
++/// a growable SharedArrayBuffer over memory that the host reserves and grows
++/// to multiples of 8 bytes only, as IHermesResizableBuffers does, and prints
++/// when it releases the memory.
++CallResult<HermesValue> hermesInternalCreateExternalGrowableSharedArrayBuffer(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  if (!args.getArg(0).isNumber() || !args.getArg(1).isNumber())
++    return runtime.raiseTypeError(
++        "createExternalGrowableSharedArrayBuffer needs a size and a maximum size");
++  auto maxSize = static_cast<uint32_t>(args.getArg(1).getNumber());
++  auto *data = static_cast<uint8_t *>(calloc(1, maxSize ? maxSize : 1));
++  auto length = std::make_shared<std::atomic<uint32_t>>(
++      static_cast<uint32_t>(args.getArg(0).getNumber()));
++  externalLengths()[data] = length;
++  struct : public Locals {
++    PinnedValue<JSArrayBuffer> buf;
++  } lv;
++  LocalsRAII lraii(runtime, &lv);
++  lv.buf = JSArrayBuffer::create(
++      runtime, Handle<JSObject>::vmcast(&runtime.sharedArrayBufferPrototype));
++  JSArrayBuffer::setSharedDataBlock(
++      runtime,
++      lv.buf,
++      JSArrayBuffer::createExternalGrowableSharedDataBlock(
++          data,
++          maxSize,
++          length,
++          [length](uint32_t size) {
++            if (size % 8 != 0)
++              return false;
++            length->store(size);
++            return true;
++          },
++          [data, maxSize] {
++            externalLengths().erase(data);
++            free(data);
++            llvh::outs() << "released " << maxSize << "\n";
++            llvh::outs().flush();
++          }));
++  return lv.buf.getHermesValue();
++}
++
+ /// HermesInternal.growExternalArrayBuffer(buffer, size) grows a buffer that
+-/// createExternalResizableArrayBuffer made, as its host can at any time.
++/// createExternalResizableArrayBuffer or
++/// createExternalGrowableSharedArrayBuffer made, as its host can at any time.
+ CallResult<HermesValue> hermesInternalGrowExternalArrayBuffer(
+     void *,
+     Runtime &runtime) {
+@@ -1197,6 +1242,10 @@ HermesValue createHermesInternalObject(
+         "createExternalResizableArrayBuffer",
+         hermesInternalCreateExternalResizableArrayBuffer,
+         2);
++    defineInternMethodAndSymbol(
++        "createExternalGrowableSharedArrayBuffer",
++        hermesInternalCreateExternalGrowableSharedArrayBuffer,
++        2);
+     defineInternMethodAndSymbol(
+         "growExternalArrayBuffer", hermesInternalGrowExternalArrayBuffer, 2);
+     defineInternMethodAndSymbol(
+diff --git a/lib/VM/JSLib/SharedArrayBuffer.cpp b/lib/VM/JSLib/SharedArrayBuffer.cpp
+index fe169e43..2cd3387d 100644
+--- a/lib/VM/JSLib/SharedArrayBuffer.cpp
++++ b/lib/VM/JSLib/SharedArrayBuffer.cpp
+@@ -230,8 +230,10 @@ CallResult<HermesValue> sharedArrayBufferPrototypeGrow(void *, Runtime &runtime)
+   // 7. If newByteLength > O.[[ArrayBufferMaxByteLength]], throw a RangeError.
+   // 11.b.iv. If newByteLength < currentByteLength, throw a RangeError.
+   if (newByteLength > self->maxSize() ||
+-      !JSArrayBuffer::grow(
+-          *self, static_cast<JSArrayBuffer::size_type>(newByteLength))) {
++      !JSArrayBuffer::growShared(
++          runtime,
++          self,
++          static_cast<JSArrayBuffer::size_type>(newByteLength))) {
+     return runtime.raiseRangeError(
+         "SharedArrayBuffer.prototype.grow: Invalid length parameter");
+   }
+diff --git a/test/hermes/external-growable-shared-array-buffer.js b/test/hermes/external-growable-shared-array-buffer.js
+new file mode 100644
+index 00000000..2c6cc630
+--- /dev/null
++++ b/test/hermes/external-growable-shared-array-buffer.js
+@@ -0,0 +1,54 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -w -Xhermes-internal-test-methods -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -w -Xhermes-internal-test-methods -O %s | %FileCheck --match-full-lines %s
++
++// A host can make a growable SharedArrayBuffer over memory that it reserves
++// and grows in place. The buffer and its views follow the size the host sets,
++// and grow asks the host, which here only takes multiples of 8.
++
++(function () {
++  var sab = HermesInternal.createExternalGrowableSharedArrayBuffer(8, 64);
++  print(
++    Object.prototype.toString.call(sab),
++    sab.byteLength,
++    sab.growable,
++    sab.maxByteLength,
++  );
++  // CHECK: [object SharedArrayBuffer] 8 true 64
++
++  var tracking = new Uint8Array(sab);
++  var fixed = new Uint8Array(sab, 4, 4);
++  tracking.set([1, 2, 3, 4, 5, 6, 7, 8]);
++  HermesInternal.growExternalArrayBuffer(sab, 16);
++  print(sab.byteLength, tracking.length, fixed.length, tracking[7], tracking[15]);
++  // CHECK-NEXT: 16 16 4 8 0
++
++  sab.grow(32);
++  print(sab.byteLength, tracking.length, new Uint8Array(sab.slice(6, 9))[1]);
++  // CHECK-NEXT: 32 32 8
++
++  sab.grow(32);
++  print(sab.byteLength);
++  // CHECK-NEXT: 32
++
++  for (var size of [36, 8, 65]) {
++    try {
++      sab.grow(size);
++    } catch (e) {
++      print(e.name + ": " + e.message);
++    }
++  }
++  // CHECK-NEXT: RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter
++  // CHECK-NEXT: RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter
++  // CHECK-NEXT: RangeError: SharedArrayBuffer.prototype.grow: Invalid length parameter
++  print(sab.byteLength, Atomics.add(new Int32Array(sab), 7, 3), Atomics.load(new Int32Array(sab), 7));
++  // CHECK-NEXT: 32 0 3
++})();
++
++// CHECK-NEXT: released 64
+-- 
+2.56.0
+

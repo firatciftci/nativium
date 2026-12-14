@@ -97,26 +97,12 @@ struct HighlightPiece: Sendable, Equatable {
   var y: Double
   var width: Double
   var height: Double
-  var background: String?
-  var color: String?
-  var fragment: Double
-  var left: Double
-  var top: Double
-  var baseline: Double
-  var text: String
 
-  init(x: Double, y: Double, width: Double, height: Double, background: String? = nil, color: String? = nil, fragment: Double, left: Double, top: Double, baseline: Double, text: String) {
+  init(x: Double, y: Double, width: Double, height: Double) {
     self.x = x
     self.y = y
     self.width = width
     self.height = height
-    self.background = background
-    self.color = color
-    self.fragment = fragment
-    self.left = left
-    self.top = top
-    self.baseline = baseline
-    self.text = text
   }
 }
 
@@ -126,13 +112,6 @@ extension HighlightPiece: NativeRecord {
     self.y = try r.f64()
     self.width = try r.f64()
     self.height = try r.f64()
-    self.background = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    self.color = try r.optional { (r: inout NativeReader) throws in try r.string() }
-    self.fragment = try r.f64()
-    self.left = try r.f64()
-    self.top = try r.f64()
-    self.baseline = try r.f64()
-    self.text = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -140,13 +119,6 @@ extension HighlightPiece: NativeRecord {
     w.f64(self.y)
     w.f64(self.width)
     w.f64(self.height)
-    try w.optional(self.background) { (w: inout NativeWriter, x) throws in w.string(x) }
-    try w.optional(self.color) { (w: inout NativeWriter, x) throws in w.string(x) }
-    w.f64(self.fragment)
-    w.f64(self.left)
-    w.f64(self.top)
-    w.f64(self.baseline)
-    w.string(self.text)
   }
 }
 
@@ -462,7 +434,7 @@ protocol SnEditorSpec: NativeModule {
 extension SnEditorSpec {
   static var nativeName: String { "sn.editor" }
 
-  static var nativeHash: String { "a889f9afccbaa79a" }
+  static var nativeHash: String { "1facc15c8cf0ecb2" }
 
   func nativeSlots() -> [NativeSlot] {
     [

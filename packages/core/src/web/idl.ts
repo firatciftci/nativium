@@ -23,10 +23,12 @@ export function idl(
   name = type.name,
 ): void {
   const { prototype } = type;
-  for (const target of [prototype, type])
+  for (const [target, skipped] of [
+    [prototype, ["constructor"]],
+    [type, ["length", "name", "prototype"]],
+  ] satisfies Array<[object, Array<string>]>)
     for (const key of Object.getOwnPropertyNames(target)) {
-      if (["constructor", "length", "name", "prototype"].includes(key))
-        continue;
+      if (skipped.includes(key)) continue;
       const descriptor = Object.getOwnPropertyDescriptor(target, key);
       if (descriptor?.configurable === true)
         Object.defineProperty(target, key, { ...descriptor, enumerable: true });
@@ -159,7 +161,7 @@ SpeechSynthesisErrorEvent:2 SpeechSynthesisEvent:2
 SpeechSynthesisUtterance:0 StaticRange:1 StereoPannerNode:1 StorageEvent:1
 SubmitEvent:1 TaskController:0 TaskPriorityChangeEvent:2 Text:0
 TextDecoder:0 TextDecoderStream:0 TextEncoder:0 TextEncoderStream:0
-TextFormat:0 TextFormatUpdateEvent:1 TextUpdateEvent:1 TimelineTrigger:0
+TextFormat:0 TextFormatUpdateEvent:1 TextUpdateEvent:1 TimelineTrigger:0 TimestampTrigger:1
 ToggleEvent:1 Touch:1 TouchEvent:1 TrackEvent:1 TransformStream:0
 TransitionEvent:1 UIEvent:1 URL:1 URLPattern:0 URLSearchParams:0 VTTCue:3
 VideoColorSpace:0 VideoFrame:1 ViewTimeline:1
@@ -201,6 +203,8 @@ DOMImplementation DOMRectList DOMStringList DOMStringMap DOMTokenList
 DataTransferItem DataTransferItemList DelegatedInkTrailPresenter
 DocumentType Element ElementImage ElementInternals EventCounts External
 FeaturePolicy Fence FencedFrameConfig FileList FontFaceSet FragmentDirective
+FileSystemDirectoryHandle FileSystemFileHandle FileSystemHandle
+FileSystemSyncAccessHandle FileSystemWritableFileStream
 Gamepad GamepadButton GamepadHapticActuator Geolocation
 GeolocationCoordinates GeolocationPosition GeolocationPositionError
 HTMLAllCollection HTMLCameraElement HTMLCollection HTMLDocument
@@ -216,6 +220,7 @@ MathMLElement MediaCapabilities MediaError MediaList MediaQueryList
 MediaSession MediaSourceHandle MediaStreamTrack MediaStreamTrackAudioStats
 MediaStreamTrackVideoStats MessagePort MimeType MimeTypeArray MutationRecord
 NamedNodeMap Navigation NavigationActivation NavigationDestination
+NavigationPreloadManager
 NavigationHistoryEntry NavigationPrecommitController NavigationTransition
 Navigator NavigatorUAData NetworkInformation Node NodeIterator NodeList
 NodeRange NotRestoredReasonDetails NotRestoredReasons
@@ -262,6 +267,7 @@ SVGSwitchElement SVGSymbolElement SVGTSpanElement SVGTextContentElement
 SVGTextElement SVGTextPathElement SVGTextPositioningElement SVGTitleElement
 SVGTransform SVGTransformList SVGUnitTypes SVGUseElement SVGViewElement
 Scheduler Scheduling Screen ScreenOrientation ScriptProcessorNode Selection
+ServiceWorker ServiceWorkerContainer ServiceWorkerRegistration
 ShadowRoot SnapEvent SourceBuffer SourceBufferList SpeechSynthesis
 SpeechSynthesisVoice Storage StorageManager StylePropertyMap
 StylePropertyMapReadOnly StyleSheet StyleSheetList Subscriber SubtleCrypto

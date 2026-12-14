@@ -4,6 +4,7 @@ export type HostHook = {
   clone?: (value: object) => Array<number>;
   transfer?: (value: object) => Array<number>;
   isDetached?: (value: object) => boolean;
+  refuse?: (value: object) => string | null;
   create: (values: Array<number>) => object;
 };
 

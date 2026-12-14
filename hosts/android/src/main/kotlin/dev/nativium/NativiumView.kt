@@ -18,6 +18,7 @@ import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextPaint
 import android.util.Base64
 import android.util.Log
 import android.view.Choreographer
@@ -64,14 +65,15 @@ public class NativiumView @JvmOverloads public constructor(
   private val files: String? = null,
 ) : ViewGroup(context) {
   internal val density = resources.displayMetrics.density
-  internal val appFiles = AppFiles(context.assets, baseURL, files)
+  private val bundle = files?.let { BundleUpdates.launch(context, it) }
+  internal val appFiles = AppFiles(bundle, baseURL)
   internal val http = Clients.http(context).let { if (files == null) it else it.newBuilder().addInterceptor(appFiles).build() }
   internal val images = Images(context, baseURL, appFiles::uri) { host }
   internal val fonts = Fonts(context, http, images::resolve) { host }
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
-  internal val selection = TextSelectionOverlay(context, { nodeView(it) }, ::editorHost, host::sync)
+  internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
@@ -89,9 +91,12 @@ public class NativiumView @JvmOverloads public constructor(
   init {
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
+    LivePages.opened()
   }
 
   internal val overlays = Overlays(this)
+  internal val transitions = Transitions(context, this)
+  internal val tracks = Tracks(this)
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -158,6 +163,10 @@ public class NativiumView @JvmOverloads public constructor(
     private set
   public var onSend: ((String) -> Unit)? = null
   public var onReload: (() -> Unit)? = null
+  public var onPrerender: ((String) -> Unit)? = null
+  public var onCancelPrerender: ((String) -> Unit)? = null
+  public var isPrerendering: Boolean = false
+    private set
   public var preferredDark: Boolean? = null
   public var preferredFontScale: Float? = null
   public var preferredReducedMotion: Boolean? = null
@@ -204,6 +213,11 @@ public class NativiumView @JvmOverloads public constructor(
     isFocusableInTouchMode = true
     defaultFocusHighlightEnabled = false
     addView(viewport)
+    addView(transitions.layer)
+    viewTreeObserver.addOnPreDrawListener {
+      transitions.refresh()
+      true
+    }
     addView(editor)
     addView(selection)
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
@@ -214,7 +228,11 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun run() {
     prepare()
-    host.run(context.assets, if (files == null) "main.hbc" else "$files/main.hbc")
+    when (bundle) {
+      null -> host.run(context.assets, "main.hbc")
+      is BundleSource.Assets -> host.run(context.assets, "${bundle.root}/main.hbc")
+      is BundleSource.Folder -> bundle.open("main.hbc")?.let { host.evaluate(it, "$files/main.hbc") }
+    }
   }
 
   public fun evaluate(source: String, url: String) {
@@ -228,6 +246,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
+    removeCallbacks(dueWake)
+    tracks.stop()
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
@@ -235,6 +255,7 @@ public class NativiumView @JvmOverloads public constructor(
     nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
+    LivePages.closed(context)
   }
 
   private fun prepare() {
@@ -243,8 +264,9 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun workerScript(url: String): ByteArray? {
-    val bytecode = if (url.substringBefore('?').endsWith(".js")) appFiles.asset("${url.substringBefore('?').removeSuffix(".js")}.hbc") else null
-    if (bytecode != null) return runCatching { context.assets.open(bytecode).use { it.readBytes() } }.getOrNull()
+    val script = url.substringBefore('?')
+    val bytecode = if (script.endsWith(".js") || script.endsWith(".mjs")) appFiles.asset("${script.substringBeforeLast('.')}.hbc") else null
+    if (bytecode != null) return appFiles.bytes(bytecode)
     val request = runCatching { Request.Builder().url(url).build() }.getOrNull() ?: return null
     val done = CountDownLatch(1)
     var body: ByteArray? = null
@@ -260,6 +282,43 @@ public class NativiumView @JvmOverloads public constructor(
     )
     done.await()
     return body
+  }
+
+  internal fun printPages(
+    geometry: FloatArray,
+    repeats: IntArray,
+    root: FloatArray,
+    title: String,
+    margins: FloatArray,
+    texts: Array<String>,
+  ) {
+    val repeated = ArrayList<View>()
+    for (id in repeats) views[id]?.let(repeated::add)
+    val target = if (root.size == 3) views[root[0].toInt()] ?: return else viewport.content
+    fillPrintImages(target)
+    val origin = if (root.size == 3) root[1] to root[2] else 0f to 0f
+    val placed = margins.toList().chunked(12).mapIndexed { index, values ->
+      val paint = TextPaint(
+        typesetter.paint(
+          texts[index * 3 + 1],
+          values[3],
+          values[4].toInt(),
+          values[5] != 0f,
+          values[6],
+          values[7].toInt(),
+          texts[index * 3 + 2],
+        ),
+      )
+      paint.color = Color.argb(values[11], values[8], values[9], values[10])
+      PrintMargin(values[0].toInt(), texts[index * 3], values[1], values[2], paint)
+    }
+    val pdf = printPdf(target, density, geometry, repeated, origin, placed)
+    post { showPrintDialog(context, title, pdf) }
+  }
+
+  private fun fillPrintImages(view: View) {
+    (view as? NodeView)?.fillPrintImage()
+    if (view is ViewGroup) for (index in 0 until view.childCount) fillPrintImages(view.getChildAt(index))
   }
 
   internal fun screenshot(done: (String) -> Unit) {
@@ -386,12 +445,27 @@ public class NativiumView @JvmOverloads public constructor(
     updateEnv(viewportWidth, viewportHeight)
   }
 
-  internal fun navigate(next: String): Boolean {
+  internal fun sameOrigin(next: String): String? {
     val base = URI(baseURL)
-    val target = runCatching { base.resolve(next) }.getOrNull() ?: return false
-    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return false
-    url = target.toString()
+    val target = runCatching { base.resolve(next) }.getOrNull() ?: return null
+    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return null
+    return target.toString()
+  }
+
+  internal fun navigate(next: String): Boolean {
+    url = sameOrigin(next) ?: return false
     return true
+  }
+
+  public fun prerender() {
+    isPrerendering = true
+    host.markPrerendering()
+  }
+
+  public fun activate() {
+    if (!isPrerendering) return
+    isPrerendering = false
+    host.activate()
   }
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
@@ -409,6 +483,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun textPaint(id: Int): FloatArray = host.textPaint(id)
 
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
+
+  internal fun staleCaptures(): IntArray = host.staleCaptures()
 
   internal fun clip(id: Int): FloatArray = host.clip(id)
 
@@ -431,6 +507,10 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun paste(id: Int, value: String): Boolean = host.action(id, "paste", value)
 
   internal fun nodeView(id: Int): NodeView? = views[id]
+
+  internal val viewportView: View get() = viewport
+
+  internal fun snapshot(request: String) = transitions.request(request)
 
   private val nativeViews = HashMap<Int, View>()
 
@@ -462,6 +542,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun storageClear(scope: Int) = stores[scope].clear()
 
+  internal fun storageVersion(scope: Int): Double = stores[scope].version
+
   internal fun createScroll(id: Int) = ScrollBox(context, id, ::scrolled)
 
   internal fun forgetScroll(box: ScrollBox) {
@@ -491,7 +573,9 @@ public class NativiumView @JvmOverloads public constructor(
     if (!drawn && views.size > 3) {
       drawn = true
       Choreographer.getInstance().postFrameCallback {
-        post { Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms") }
+        Handler(Looper.getMainLooper()).postAtFrontOfQueue {
+          Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms")
+        }
       }
     }
     if (accessibility.isActive && !refreshPosted) {
@@ -562,6 +646,7 @@ public class NativiumView @JvmOverloads public constructor(
           parentView != null -> parentView.container
           parentId != NodeView.NONE -> null
           id == 0 -> viewport.content
+          strings[record * NodeView.SLOTS + 2] == TRANSITION_ROOT -> transitions.layer
           else -> overlays.pane(id)
         } ?: continue
       val text = strings[record * NodeView.SLOTS]
@@ -946,6 +1031,13 @@ public class NativiumView @JvmOverloads public constructor(
     postFrame()
   }
 
+  private val dueWake = Runnable { requestFrame() }
+
+  internal fun wakeAt(delay: Long) {
+    removeCallbacks(dueWake)
+    postDelayed(dueWake, delay)
+  }
+
   private fun postFrame() {
     if (framePosted) return
     framePosted = true
@@ -1061,6 +1153,7 @@ public class NativiumView @JvmOverloads public constructor(
     if (hidden == (visibility != VISIBLE)) return
     hidden = !hidden
     host.visibility(hidden)
+    if (hidden) Restoration.save(context)
   }
 
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -1080,7 +1173,7 @@ public class NativiumView @JvmOverloads public constructor(
     val width = MeasureSpec.getSize(widthMeasureSpec)
     val height = MeasureSpec.getSize(heightMeasureSpec)
     setMeasuredDimension(width, height)
-    for (child in listOf(viewport, editor, selection)) {
+    for (child in listOf(viewport, transitions.layer, editor, selection)) {
       child.measure(
         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
@@ -1090,6 +1183,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
     viewport.layout(0, 0, r - l, b - t)
+    transitions.layer.layout(0, 0, r - l, b - t)
     selection.layout(0, 0, r - l, b - t)
     editor.layout(0, 0, r - l, b - t)
   }

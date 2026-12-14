@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import { watchPermissions } from "#native/permissions";
 import type { Sharing } from "./clone.ts";
 import {
   deserialize,
@@ -8,6 +9,7 @@ import {
   transferList,
 } from "./clone.ts";
 import { isAllowedURL, policyState, serializedPolicies } from "./csp.ts";
+import { workerDevice } from "./device.ts";
 import {
   dispatch,
   DOMException,
@@ -22,11 +24,17 @@ import {
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
+import { notificationPermission } from "./notifications.ts";
+import { permissionAnswer } from "./permissions.ts";
+import { whenActivated } from "./prerender.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
 import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
-import { currentIdentity } from "./user-agent.ts";
+import { currentIdentity, deviceMemory } from "./user-agent.ts";
+
+export const SERVICE_WORKER = Symbol("service-worker");
+export const SHARED_WORKER = Symbol("shared-worker");
 
 type Receiver = (
   kind: number,
@@ -34,7 +42,19 @@ type Receiver = (
   ports: Array<number>,
 ) => void;
 type Proxied = { worker: Worker; local: number };
-type WorkerOptions = { type?: string; name?: string; credentials?: string };
+type WorkerOptions = {
+  type?: string;
+  name?: string;
+  credentials?: string;
+  [SERVICE_WORKER]?: {
+    scope: string;
+    id: number;
+    client: unknown;
+    worker: unknown;
+    permission: NotificationPermission;
+  };
+  [SHARED_WORKER]?: string;
+};
 type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
   drop: (worker: Worker) => void;
@@ -47,6 +67,14 @@ export const NETWORK = 3;
 export const STORAGE = 4;
 const DISENTANGLED = 5;
 export const LOCKS = 6;
+export const SERVICE = 7;
+export const CONNECT = 8;
+
+type ServiceReceiver = (opened: {
+  data: unknown;
+  ports: Array<MessagePort>;
+}) => void;
+const serviceReceivers = new WeakMap<object, ServiceReceiver>();
 
 const TOKEN = Symbol("MessagePort");
 const PROXY_BASE = 0x40_00_00_00;
@@ -78,6 +106,21 @@ const collected = new FinalizationRegistry<number>((id) => {
   receivers.delete(id);
   state.host?.portClose?.(id);
 });
+
+export function joinGroup(
+  name: string,
+  receive: (value: unknown) => void,
+): ((value: unknown) => void) | null {
+  const id = state.host?.portJoin?.(name) ?? 0;
+  if (id === 0) return null;
+  listen(id, (kind, data, ports) => {
+    const opened = kind === MESSAGE ? open(data, ports) : null;
+    if (opened != null) receive(opened.data);
+  });
+  return (value) => {
+    post(id, MESSAGE, value, "");
+  };
+}
 
 export function serveStorage(handler: RelayHandler): void {
   state.storage = handler;
@@ -278,7 +321,7 @@ setSharedHooks({
 
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();
 
-class MessageChannel {
+export class MessageChannel {
   constructor() {
     const [first = 0, second = 0] = host().portChannel?.() ?? [];
     channels.slots.set(this, {
@@ -310,10 +353,13 @@ export class BroadcastChannel extends EventTarget {
         "Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.",
       );
     const named = String(name);
-    const id = host().portJoin?.(named) ?? 0;
+    const id = host().portJoin?.(`channel ${named}`) ?? 0;
     broadcasts.slots.set(this, { id, name: named });
     listen(id, (kind, data, ports) => {
-      if (kind === MESSAGE) deliver(this, data, ports);
+      if (kind !== MESSAGE) return;
+      whenActivated(() => {
+        if (broadcasts.slot(this).id != null) deliver(this, data, ports);
+      });
     });
   }
 
@@ -412,6 +458,25 @@ function checkOrigin(href: string, prefix: string): void {
   );
 }
 
+export function workerScriptURL(
+  url: unknown,
+  name: string,
+  prefix: string,
+): string {
+  const href = scriptURL(
+    trustedString(
+      "TrustedScriptURL",
+      url,
+      String(url),
+      `${name} constructor`,
+      prefix,
+    ),
+    prefix,
+  );
+  checkOrigin(href, prefix);
+  return href;
+}
+
 export function setRuntimeURL(url: string): void {
   state.runtime = url;
 }
@@ -433,6 +498,20 @@ type WorkerSlot = {
 };
 
 const workers = slotted<WorkerSlot>();
+const running = new Set<WorkerSlot>();
+const sharedClosers = new WeakMap<object, () => void>();
+watchPermissions((key) => {
+  tellWorkers("permissions", [key, notificationPermission()]);
+});
+
+export function tellWorkers(
+  kind: "languages" | "network" | "online" | "permissions",
+  value: unknown,
+): void {
+  for (const slot of running)
+    if (slot.port != null)
+      post(slot.port, NETWORK, ["system", 0, kind, value], "");
+}
 
 function proxy(worker: Worker, slot: WorkerSlot, local: number): number {
   const known = slot.requests.get(local);
@@ -441,6 +520,15 @@ function proxy(worker: Worker, slot: WorkerSlot, local: number): number {
   slot.requests.set(local, state.nextProxy);
   proxied.set(state.nextProxy, { worker, local });
   return state.nextProxy;
+}
+
+async function answerPermission(
+  worker: Worker,
+  local: unknown,
+  descriptor: unknown,
+): Promise<void> {
+  const answer = await permissionAnswer(descriptor);
+  workerNetwork(worker, ["permission", local, ...answer]);
 }
 
 function forward(worker: Worker, request: Array<unknown>): void {
@@ -458,6 +546,10 @@ function forward(worker: Worker, request: Array<unknown>): void {
         (body as ArrayBuffer | null) ?? null,
         hasCredentials === true,
       );
+      break;
+    }
+    case "permission": {
+      void answerPermission(worker, local, rest[0]);
       break;
     }
     case "cancel": {
@@ -492,26 +584,60 @@ function receiveFromWorker(
     return;
   }
   const opened = open(data, ports);
-  if (kind === NETWORK && Array.isArray(opened?.data)) {
+  if (kind === SERVICE) {
+    if (opened != null) serviceReceivers.get(worker)?.(opened);
+  } else if (kind === NETWORK && Array.isArray(opened?.data)) {
     forward(worker, opened.data as Array<unknown>);
   } else if (kind === STORAGE && Array.isArray(opened?.data)) {
     state.storage?.receive(worker, opened.data as Array<unknown>);
   } else if (kind === LOCKS && Array.isArray(opened?.data)) {
     state.locks?.receive(worker, opened.data as Array<unknown>);
-  } else if (kind === FAILED) {
-    dispatch(worker, new Event("error", { cancelable: true }));
-  } else if (kind === ERROR) {
-    const detail = (opened?.data ?? {}) as Record<string, unknown>;
-    const event = new ErrorEvent("error", {
-      cancelable: true,
-      message: String(detail.message ?? ""),
-      filename: String(detail.filename ?? ""),
-      lineno: Number(detail.lineno ?? 0),
-      colno: Number(detail.colno ?? 0),
-    });
-    dispatch(worker, event);
-    if (!event.defaultPrevented) logError(event.message);
-  }
+  } else
+    switch (kind) {
+      case CONNECT: {
+        sharedClosers.get(worker)?.();
+
+        break;
+      }
+      case FAILED: {
+        dispatch(worker, new Event("error", { cancelable: true }));
+
+        break;
+      }
+      case ERROR: {
+        reportWorkerError(
+          worker,
+          (opened?.data ?? {}) as Record<string, unknown>,
+        );
+
+        break;
+      }
+      // No default
+    }
+}
+
+function reportWorkerError(
+  worker: Worker,
+  detail: Record<string, unknown>,
+): void {
+  const event = new ErrorEvent("error", {
+    cancelable: true,
+    message: String(detail.message ?? ""),
+    filename: String(detail.filename ?? ""),
+    lineno: Number(detail.lineno ?? 0),
+    colno: Number(detail.colno ?? 0),
+  });
+  dispatch(worker, event);
+  if (!event.defaultPrevented) logError(event.message);
+}
+
+export function connectShared(worker: Worker, port: MessagePort): void {
+  const { port: id } = workers.slot(worker);
+  if (id != null) post(id, CONNECT, null, "", [port]);
+}
+
+export function whenSharedCloses(worker: Worker, closed: () => void): void {
+  sharedClosers.set(worker, closed);
 }
 
 export function workerStorage(worker: Worker, message: Array<unknown>): void {
@@ -522,6 +648,23 @@ export function workerStorage(worker: Worker, message: Array<unknown>): void {
 export function workerLocks(worker: Worker, message: Array<unknown>): void {
   const { port } = workers.slot(worker);
   if (port != null) post(port, LOCKS, message, "");
+}
+
+export function serviceChannel(
+  worker: Worker,
+  receiver: ServiceReceiver,
+): void {
+  serviceReceivers.set(worker, receiver);
+}
+
+export function postService(
+  worker: Worker,
+  value: unknown,
+  prefix = "",
+  transfer: Array<unknown> = [],
+): void {
+  const { port } = workers.slot(worker);
+  if (port != null) post(port, SERVICE, value, prefix, transfer);
 }
 
 function workerNetwork(worker: Worker, event: Array<unknown>): void {
@@ -545,17 +688,8 @@ export class Worker extends EventTarget {
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
-    const href = scriptURL(
-      trustedString(
-        "TrustedScriptURL",
-        url,
-        String(url),
-        "Worker constructor",
-        prefix,
-      ),
-      prefix,
-    );
-    checkOrigin(href, prefix);
+    const shared = options[SHARED_WORKER];
+    const href = shared ?? workerScriptURL(url, "Worker", prefix);
     const policies = policyState.current();
     if (!isAllowedURL(policies, "worker-src", href)) {
       workers.slots.set(this, { port: null, id: 0, requests: new Map() });
@@ -576,29 +710,40 @@ export class Worker extends EventTarget {
     const [mine = 0, theirs = 0] = native.portChannel?.() ?? [];
     const slot: WorkerSlot = { port: mine, id: 0, requests: new Map() };
     workers.slots.set(this, slot);
+    running.add(slot);
     listen(mine, (kind, data, ports) => {
       receiveFromWorker(this, kind, data, ports);
     });
     const navigator = globalThis.navigator as Navigator | undefined;
-    slot.id = native.workerStart(
-      theirs,
-      JSON.stringify({
-        url: href,
-        name: options.name ?? "",
-        type,
-        port: theirs,
-        runtime: runtimeURL(),
-        languages: navigator?.languages ?? [],
-        intl: native.intl === true,
-        identity: currentIdentity(),
-        platform: native.platform ?? "",
-        crossOriginIsolated: isCrossOriginIsolated(),
-        policies: /^(?:blob|data):/u.test(href)
-          ? serializedPolicies(policies)
-          : policyState.response,
-        responsePolicies: policyState.response,
+    const config = JSON.stringify({
+      url: href,
+      name: options.name ?? "",
+      type,
+      port: theirs,
+      runtime: runtimeURL(),
+      languages: navigator?.languages ?? [],
+      onLine: navigator?.onLine ?? true,
+      intl: native.intl === true,
+      identity: currentIdentity(),
+      platform: native.platform ?? "",
+      crossOriginIsolated: isCrossOriginIsolated(),
+      policies: /^(?:blob|data):/u.test(href)
+        ? serializedPolicies(policies)
+        : policyState.response,
+      responsePolicies: policyState.response,
+      service: options[SERVICE_WORKER],
+      shared: shared != null,
+      ...workerDevice((reading) => {
+        tellWorkers("network", reading);
       }),
-    );
+      hardwareConcurrency: native.hardwareConcurrency ?? 1,
+      notificationPermission: notificationPermission(),
+      deviceMemory: deviceMemory(native.physicalMemory),
+    });
+    whenActivated(() => {
+      if (slot.port != null)
+        slot.id = native.workerStart?.(theirs, config) ?? 0;
+    });
   }
 
   postMessage(message: unknown, options?: unknown): void {
@@ -620,6 +765,7 @@ export class Worker extends EventTarget {
     receivers.delete(slot.port);
     native.portClose?.(slot.port);
     slot.port = null;
+    running.delete(slot);
     for (const id of slot.requests.values()) {
       if (!proxied.delete(id)) continue;
       native.cancelRequest?.(id);

@@ -253,7 +253,7 @@ struct TextPaint {
   var gaps: Array<(Int, CGFloat)>
   var strokeWidth: CGFloat
   var strokeColor: SnColor
-  var highlights: Array<(isText: Bool, x: CGFloat, width: CGFloat, color: SnColor)>
+  var highlights: Array<(isText: Bool, rect: CGRect, color: SnColor)>
 
   init(_ paint: SnTextPaint) {
     lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
@@ -269,7 +269,7 @@ struct TextPaint {
     strokeWidth = CGFloat(paint.stroke_width)
     strokeColor = paint.stroke_color
     highlights = UnsafeBufferPointer(start: paint.highlights, count: paint.highlight_count).map {
-      ($0.kind == 1, CGFloat($0.x), CGFloat($0.width), $0.color)
+      ($0.kind == 1, CGRect(x: CGFloat($0.x), y: CGFloat($0.y), width: CGFloat($0.width), height: CGFloat($0.height)), $0.color)
     }
   }
 
@@ -282,6 +282,9 @@ struct TextPaint {
     var ink = box.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
     for line in lines {
       ink = ink.union(line.bounds)
+    }
+    for span in highlights where !span.isText {
+      ink = ink.union(span.rect)
     }
     if !mark.isEmpty {
       ink = ink.union(
@@ -413,43 +416,104 @@ final class ShadowLayer: CALayer {
   func show(_ shadows: Array<Shadow>, area: CGRect, radii: Array<CGSize>) {
     let reach = shadows.map(\.reach).max() ?? 0
     frame = area.insetBy(dx: -reach, dy: -reach)
+    let runs = Self.runs(shadows, full: contentsScale)
+    if runs.allSatisfy({ $0.scale >= contentsScale }) {
+      sublayers = nil
+      mask = nil
+      shouldRasterize = false
+      Self.place(self, shadows, size: area.size, radii: radii, reach: reach, isClipped: true)
+      return
+    }
+    contents = nil
+    var layers = sublayers ?? []
+    while layers.count < runs.count {
+      let layer = CALayer()
+      addSublayer(layer)
+      layers.append(layer)
+    }
+    while layers.count > runs.count { layers.removeLast().removeFromSuperlayer() }
+    for (layer, run) in zip(layers, runs) {
+      layer.contentsScale = run.scale
+      Self.place(layer, run.shadows, size: area.size, radii: radii, reach: reach, isClipped: false)
+    }
+    let cutout = mask as? CAShapeLayer ?? CAShapeLayer()
+    let outline = CGMutablePath()
+    outline.addRect(bounds.insetBy(dx: -bounds.width, dy: -bounds.height))
+    outline.addPath(roundedPath(CGRect(origin: CGPoint(x: reach, y: reach), size: area.size), radii: radii))
+    cutout.frame = bounds
+    cutout.fillRule = .evenOdd
+    cutout.path = outline
+    mask = cutout
+    rasterizationScale = contentsScale
+    shouldRasterize = true
+  }
+
+  private static func runs(_ shadows: Array<Shadow>, full: CGFloat) -> Array<(scale: CGFloat, shadows: Array<Shadow>)> {
+    var out: Array<(scale: CGFloat, shadows: Array<Shadow>)> = []
+    for shadow in shadows.reversed() {
+      let scale = shadow.blur <= 0 ? full : min(full, 8 / shadow.blur)
+      if let last = out.last, last.scale == scale {
+        out[out.count - 1].shadows.append(shadow)
+      } else {
+        out.append((scale, [shadow]))
+      }
+    }
+    return out.map { ($0.scale, $0.shadows.reversed()) }
+  }
+
+  private static func place(
+    _ layer: CALayer, _ shadows: Array<Shadow>, size area: CGSize, radii: Array<CGSize>, reach: CGFloat,
+    isClipped: Bool
+  ) {
+    let scale = layer.contentsScale
     let corner = radii.map { max($0.width, $0.height) }.max() ?? 0
     let blur = shadows.map(\.blur).max() ?? 0
     let edge = ceil(corner + reach + blur / 2) + 1
-    let stretchesX = area.width > edge * 2 + 4
-    let stretchesY = area.height > edge * 2 + 4
-    let size = CGSize(width: stretchesX ? edge * 2 + 2 : area.width, height: stretchesY ? edge * 2 + 2 : area.height)
+    let middle = max(2, ceil(4 / scale))
+    let stretchesX = area.width > edge * 2 + middle + 2
+    let stretchesY = area.height > edge * 2 + middle + 2
+    let size = CGSize(
+      width: stretchesX ? edge * 2 + middle : area.width, height: stretchesY ? edge * 2 + middle : area.height)
     let box = CGRect(origin: CGPoint(x: reach, y: reach), size: size)
-    let bounds = CGRect(x: 0, y: 0, width: size.width + reach * 2, height: size.height + reach * 2)
-    contents = Self.patch(shadows, radii: radii, box: box, bounds: bounds, scale: contentsScale)
-    contentsCenter = CGRect(
+    let natural = CGSize(width: size.width + reach * 2, height: size.height + reach * 2)
+    let bounds = CGRect(
+      x: 0, y: 0, width: ceil(natural.width * scale) / scale, height: ceil(natural.height * scale) / scale)
+    if let parent = layer.superlayer as? ShadowLayer {
+      layer.frame = CGRect(
+        x: 0, y: 0, width: parent.bounds.width + bounds.width - natural.width,
+        height: parent.bounds.height + bounds.height - natural.height)
+    }
+    layer.contents = patch(shadows, radii: radii, box: box, bounds: bounds, scale: scale, isClipped: isClipped)
+    layer.contentsCenter = CGRect(
       x: stretchesX ? (reach + edge) / bounds.width : 0, y: stretchesY ? (reach + edge) / bounds.height : 0,
-      width: stretchesX ? 2 / bounds.width : 1, height: stretchesY ? 2 / bounds.height : 1)
+      width: stretchesX ? middle / bounds.width : 1, height: stretchesY ? middle / bounds.height : 1)
   }
 
   private static func patch(
-    _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect, scale: CGFloat
+    _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect, scale: CGFloat, isClipped: Bool
   ) -> CGImage? {
-    let key = "\(shadows) \(radii) \(box) \(bounds.size) \(scale)" as NSString
+    let key = "\(shadows) \(radii) \(box) \(bounds.size) \(scale) \(isClipped)" as NSString
     if let image = patches.object(forKey: key) { return image }
     let format = UIGraphicsImageRendererFormat()
     format.scale = scale
     format.opaque = false
     format.preferredRange = .standard
     let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { renderer in
-      paint(renderer.cgContext, shadows, radii: radii, box: box, bounds: bounds)
+      paint(renderer.cgContext, shadows, radii: radii, box: box, bounds: bounds, isClipped: isClipped)
     }.cgImage
     if let image { patches.setObject(image, forKey: key) }
     return image
   }
 
   private static func paint(
-    _ context: CGContext, _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect
+    _ context: CGContext, _ shadows: Array<Shadow>, radii: Array<CGSize>, box: CGRect, bounds: CGRect,
+    isClipped: Bool
   ) {
-    let outline = roundedPath(box, radii: radii)
-    context.addRect(bounds)
-    context.addPath(outline)
-    context.clip(using: .evenOdd)
+    if isClipped {
+      context.addRect(bounds)
+      context.addPath(roundedPath(box, radii: radii))
+      context.clip(using: .evenOdd)
+    }
     for shadow in shadows.reversed() {
       let shape = roundedPath(
         box.insetBy(dx: -shadow.spread, dy: -shadow.spread).offsetBy(dx: shadow.offset.width, dy: shadow.offset.height),

@@ -1,5 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
-import { availableParallelism } from "node:os";
+import { availableParallelism, totalmem } from "node:os";
 import {
   MessageChannel,
   receiveMessageOnPort,
@@ -8,6 +8,7 @@ import {
 import { binding } from "#binding";
 import type { SyncCall } from "./headless-sync.ts";
 import type { Host } from "./host.ts";
+import { fileSystemRoot } from "./headless-file-system.ts";
 import { answerRelays } from "./headless-sync.ts";
 
 type Delivery = {
@@ -61,6 +62,7 @@ export type WorkerHost = Required<
     | "blobRevoke"
     | "blobRead"
     | "hardwareConcurrency"
+    | "physicalMemory"
   >
 >;
 
@@ -264,6 +266,7 @@ export class HeadlessWorkers {
         source,
         relay: port2,
         shares: shares.port2,
+        fileSystem: fileSystemRoot(),
       },
       transferList: [port2, shares.port2],
     });
@@ -335,6 +338,7 @@ export class HeadlessWorkers {
           : [found.kind, arrayBuffer(found.data) ?? new ArrayBuffer(0)];
       },
       hardwareConcurrency: availableParallelism(),
+      physicalMemory: totalmem() / (1024 * 1024),
     };
   }
 

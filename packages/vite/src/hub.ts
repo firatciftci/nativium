@@ -164,24 +164,36 @@ export class Hub {
     });
   }
 
+  private greet(
+    socket: WebSocket,
+    message: Extract<Message, { channel: "hello" }>,
+  ): void {
+    if (message.role === "controller") {
+      this.controllers.add(socket);
+      return;
+    }
+    const device = { ...message.device, id: String(++this.nextClient) };
+    const connection = new Connection(device, (payload) => {
+      this.post(socket, { channel: "vite", payload });
+    });
+    this.connections.set(socket, connection);
+    this.logger().info(`${message.device.name} connected`);
+    this.emit("vite:client:connect", undefined, connection.client);
+    this.post(socket, this.start());
+  }
+
   private receive(socket: WebSocket, message: Message): void {
     switch (message.channel) {
       case "start": {
         return;
       }
+      case "activated": {
+        const connection = this.connections.get(socket);
+        if (connection != null) delete connection.device.isPrerendering;
+        return;
+      }
       case "hello": {
-        if (message.role === "controller") {
-          this.controllers.add(socket);
-          return;
-        }
-        const device = { ...message.device, id: String(++this.nextClient) };
-        const connection = new Connection(device, (payload) => {
-          this.post(socket, { channel: "vite", payload });
-        });
-        this.connections.set(socket, connection);
-        this.logger().info(`${message.device.name} connected`);
-        this.emit("vite:client:connect", undefined, connection.client);
-        this.post(socket, this.start());
+        this.greet(socket, message);
         return;
       }
       case "vite": {
@@ -258,16 +270,23 @@ export class Hub {
       socket,
       device,
     }));
-    const exact = devices.filter(({ device }) => device.id === name);
+    const exact = devices.filter(
+      ({ device }) => device.id === name && device.isPrerendering !== true,
+    );
     const named =
       exact.length > 0
         ? exact
-        : devices.filter(({ device }) => device.name === name);
+        : devices.filter(
+            ({ device }) =>
+              device.name === name && device.isPrerendering !== true,
+          );
     const matching =
       named.length > 0
         ? named
         : devices.filter(
-            ({ device }) => name == null || device.platform === name,
+            ({ device }) =>
+              (name == null || device.platform === name) &&
+              device.isPrerendering !== true,
           );
     const [first] = matching;
     if (first != null && matching.length === 1) return first.socket;

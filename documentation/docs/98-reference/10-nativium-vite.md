@@ -184,6 +184,8 @@ export type AppConfig = {
         info?: Record<string, PlistValue>;
         entitlements?: Record<string, PlistValue>;
       }>;
+      appGroup?: string;
+      pushService?: boolean;
     };
     android?: {
       sources?: string;
@@ -282,6 +284,7 @@ export type AppConfig = {
       proguard?: Array<string>;
       resources?: Array<string>;
       blockedPermissions?: Array<string>;
+      googleServices?: string;
     };
   };
   permissions?: Record<string, string | Record<string, string>>;
@@ -308,6 +311,7 @@ export type AppOptions = {
   origin?: string;
   icon?: string;
   splash?: { image?: string; background?: string };
+  updates?: { url: string; publicKey: string };
 };
 ```
 

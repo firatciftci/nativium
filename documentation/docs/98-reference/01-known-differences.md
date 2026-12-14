@@ -10,6 +10,10 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
+## CSS
+
+- a box with `clip: rect()` becomes a stacking context, which Chromium doesn't do. The difference shows only when a positioned descendant of the clipped box has a `z-index` meant to place it among the clipped box's siblings (give the clipped box its own `z-index` instead)
+
 ## DOM and web APIs
 
 These are the ones you're most likely to see:
@@ -25,6 +29,7 @@ These are the ones you're most likely to see:
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
 - on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
 - on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
+- on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin, because Credential Manager reports native apps that way. Your server has to accept that origin too
 
 ## Intl
 
@@ -34,3 +39,7 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 - spacing in date ranges and in how Android's ICU joins dates and times: Android's ICU puts spaces around the dash in some ranges (`10 – 14 Dec` where Chrome writes `10–14 Dec` in `en-GB`) and joins some dates and times differently (`a las` in `es-MX`). Compare dates with `formatToParts`, not with formatted strings
 - locales: Chrome on Android leaves out the collation data for 41 languages (such as `cy`, `eo`, and `mt`) and sorts them as `en-US`, while the app uses the data Android has for those locales. Chrome also resolves some locales to `en-US` for `NumberFormat`. If you need to sort in Chrome's order, pass `"en-US"` to `Intl.Collator` or `localeCompare`
 - CLDR versions: Because `PluralRules` comes from newer CLDR data than either browser has, Spanish ordinals have a `"one"` category on iOS and Android that neither Chrome nor Safari reports. Check for `"other"` as well as `"one"` when you pick an ordinal suffix
+
+## WebAssembly
+
+- on iOS, in an app that bundles a WebAssembly module, a module compiled at run time (one the app downloads or generates) can't import a shared `WebAssembly.Memory` that JavaScript created, and instantiating it throws a `LinkError`. Bundle that module too, so that the build compiles it ahead of time, or create the shared memory in the module group that's compiled at run time.

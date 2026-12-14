@@ -174,6 +174,7 @@ struct Base {
 #[derive(Default)]
 pub struct Tick {
     pub changed: Vec<NodeId>,
+    pub moved: Vec<NodeId>,
     pub active: bool,
     pub events: bool,
 }
@@ -190,6 +191,7 @@ pub struct Engine {
     bases: HashMap<NodeId, Base>,
     touched: Vec<NodeId>,
     pub reduced: bool,
+    pub quiet: bool,
     registry: HashMap<String, String>,
 }
 
@@ -212,6 +214,7 @@ fn column<'a>(motion: &'a motion::Motion, name: &str, index: usize) -> &'a str {
 
 fn transition_properties(list: &[String]) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
+    let mut slots: rustc_hash::FxHashMap<String, usize> = rustc_hash::FxHashMap::default();
     for (index, name) in list.iter().enumerate() {
         let names: Vec<String> = match name.as_str() {
             "none" => continue,
@@ -226,9 +229,12 @@ fn transition_properties(list: &[String]) -> Vec<(String, usize)> {
             }
         };
         for name in names {
-            match out.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = index,
-                None => out.push((name, index)),
+            match slots.get(&name) {
+                Some(&slot) => out[slot].1 = index,
+                None => {
+                    slots.insert(name.clone(), out.len());
+                    out.push((name, index));
+                }
             }
         }
     }
@@ -611,11 +617,15 @@ impl Engine {
     }
 
     pub fn animating(&self) -> bool {
+        self.animating_except(&rustc_hash::FxHashSet::default())
+    }
+
+    pub fn animating_except(&self, played: &rustc_hash::FxHashSet<NodeId>) -> bool {
         let now = self.time();
         self.animations.iter().any(|a| {
             a.pending != Pending::None
                 || (a.play_state(now) == PlayState::Running
-                    && a.target.is_some()
+                    && a.target.is_some_and(|target| !played.contains(&target))
                     && a.scroll.is_none())
         })
     }
@@ -1329,6 +1339,14 @@ impl Engine {
         after: &ComputedStyle,
         hidden: bool,
     ) {
+        if before == Some(after)
+            && !self
+                .animations
+                .iter()
+                .any(|a| a.target == Some(id) && a.transition().is_some())
+        {
+            return;
+        }
         let now = self.time();
         let motion = after.motion.clone();
         let list = &motion.0[motion::index("transition-property").expect("transition-property")];
@@ -1375,8 +1393,6 @@ impl Engine {
             let duration = seconds(column(&motion, "transition-duration", index)).max(0.0);
             let delay = seconds(column(&motion, "transition-delay", index));
             let discrete = column(&motion, "transition-behavior", index) == "allow-discrete";
-            let easing_text = column(&motion, "transition-timing-function", index);
-            let easing = Easing::parse(easing_text).unwrap_or_else(Easing::ease);
             let combined = duration + delay;
             let interpolable = |a: &Value, b: &Value| {
                 discrete || value::interpolate(&property, a, b, 0.5).is_some()
@@ -1414,6 +1430,8 @@ impl Engine {
             if combined <= 0.0 || from == to || !interpolable(&from, &to) {
                 continue;
             }
+            let easing = Easing::parse(column(&motion, "transition-timing-function", index))
+                .unwrap_or_else(Easing::ease);
             let timing = Timing {
                 delay,
                 duration,
@@ -1486,7 +1504,9 @@ impl Engine {
         };
         let mut after = stored.style.clone();
         self.apply(id, &mut after, &stored, parent, false, now);
-        self.update_transitions(id, before.as_ref(), &after, parent_hidden);
+        if !self.quiet {
+            self.update_transitions(id, before.as_ref(), &after, parent_hidden);
+        }
         let mut out = after;
         self.apply(id, &mut out, &stored, parent, true, now);
         if parent_hidden || out.display == Display::None {
@@ -1745,6 +1765,7 @@ impl Engine {
         self.observe(now);
         let now = self.time();
         let mut changed: Vec<NodeId> = Vec::new();
+        let mut moved: Vec<NodeId> = Vec::new();
         for i in 0..self.animations.len() {
             let before = self.animations[i].play_state(now);
             match self.animations[i].pending {
@@ -1791,11 +1812,17 @@ impl Engine {
                 self.touch(i);
             }
             let a = &self.animations[i];
-            if let Some(target) = a.target
-                && ((before == PlayState::Running && a.scroll.is_none()) || after != before)
-                && !changed.contains(&target)
-            {
-                changed.push(target);
+            if let Some(target) = a.target {
+                if after != before {
+                    if !changed.contains(&target) {
+                        changed.push(target);
+                    }
+                } else if before == PlayState::Running
+                    && a.scroll.is_none()
+                    && !moved.contains(&target)
+                {
+                    moved.push(target);
+                }
             }
         }
         self.remove_replaced();
@@ -1816,8 +1843,10 @@ impl Engine {
                 changed.push(id);
             }
         }
+        moved.retain(|id| !changed.contains(id));
         Tick {
             changed,
+            moved,
             active: self.animating(),
             events: self.has_events(),
         }

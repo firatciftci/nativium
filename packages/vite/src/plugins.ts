@@ -30,7 +30,12 @@ import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
-import { documentSource, headScripts } from "./document-markup.ts";
+import {
+  documentSource,
+  headScripts,
+  headStyles,
+  withEnv,
+} from "./document-markup.ts";
 import { Hub } from "./hub.ts";
 import { integrate, own } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
@@ -43,6 +48,7 @@ import {
 import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
+import { pinnedPackages } from "./pinned.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -50,6 +56,7 @@ import {
   unsupportedStylesheet,
 } from "./web-support.ts";
 import {
+  computedURLs,
   emitWorkers,
   originalMetaURL,
   serveWorkers,
@@ -64,6 +71,7 @@ export type AppOptions = {
   origin?: string;
   icon?: string;
   splash?: { image?: string; background?: string };
+  updates?: { url: string; publicKey: string };
 };
 export type NativeApi = { app: AppOptions; config: AppConfig };
 type Source = { entry: string };
@@ -82,6 +90,9 @@ const UNDECLARED_POLICIES =
 const UNDECLARED_RESPONSE_POLICIES =
   "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
 const DOM = modulePath("dom/index");
+const STYLESHEET = modulePath("dom/stylesheet");
+const HEAD_STYLE = /[?&]nativium-head-style=(\d+)&inline&lang\.css$/;
+const EXTERNAL_URL = /^(?:[a-z][\w+.-]*:|\/\/|#)/i;
 const ELEMENT_BASE = modulePath("dom/html-element");
 const VITE_CLIENT = modulePath("dev/vite-client");
 const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
@@ -398,6 +409,9 @@ export function shimRuntime(file: string, code: string): string {
 function nativeSource(source: Source): Array<Plugin> {
   let entryFile = "";
   let page = "";
+  let root = "";
+  let publicDir = "";
+  let env: Record<string, unknown> = {};
   let isBuild = false;
   let isTest = false;
   let hasDriver = false;
@@ -423,6 +437,9 @@ function nativeSource(source: Source): Array<Plugin> {
         };
         entryFile = normalizePath(path.join(config.root, source.entry));
         page = path.join(config.root, "index.html");
+        root = config.root;
+        publicDir = config.publicDir;
+        env = config.env;
         isBuild = config.command === "build";
         isTest = config.mode === "test";
         hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
@@ -448,10 +465,31 @@ function nativeSource(source: Source): Array<Plugin> {
             preamble.map((_, index) => `${PREAMBLE_PART}${index}`),
           );
         }
+        const style = HEAD_STYLE.exec(id);
+        if (style?.[1] != null)
+          return headStyles(withEnv(readFileSync(page, "utf8"), env))[
+            Number(style[1])
+          ];
         if (id !== `\0${DOCUMENT_MODULE}`) return null;
         if (!existsSync(page)) return "";
         this.addWatchFile(page);
-        return documentSource(readFileSync(page, "utf8"), RENDERER);
+        return documentSource(withEnv(readFileSync(page, "utf8"), env), {
+          renderer: RENDERER,
+          stylesheet: STYLESHEET,
+          linked: (href) => {
+            if (EXTERNAL_URL.test(href.trim())) return null;
+            const { pathname } = new URL(href.trim(), "file:///");
+            const file = path.join(root, decodeURI(pathname));
+            if (
+              !existsSync(file) ||
+              (publicDir !== "" && existsSync(path.join(publicDir, pathname)))
+            )
+              return null;
+            return `${normalizePath(file)}?inline`;
+          },
+          styled: (index) =>
+            `${normalizePath(page)}?nativium-head-style=${index}&inline&lang.css`,
+        });
       },
       transform(code, id) {
         const file = id.split("?", 1)[0] ?? id;
@@ -896,9 +934,11 @@ export async function nativium({
     serve: (file) => file,
   };
   return own([
+    pinnedPackages(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
+    computedURLs(workers),
     ...scoped(
       [
         intlPolyfills(intl, TARGET),

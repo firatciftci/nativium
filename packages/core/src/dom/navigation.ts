@@ -1,6 +1,7 @@
 import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
 import type { FormData } from "#web/form-data";
+import { afterEntry } from "#dev/state";
 import {
   autofocusDelegate,
   blurFocus,
@@ -36,13 +37,25 @@ import {
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { navigationTiming } from "#web/performance";
+import { beforeActivation, isPrerendering } from "#web/prerender";
 import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
 import { policiesOf } from "./csp.ts";
+import { wasDiscarded } from "./discarded.ts";
 import { setDocumentURL } from "./documents.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
+import { unheldFrame } from "./frame-hold.ts";
 import { incumbentGlobal } from "./realms.ts";
+import {
+  carryTransition,
+  holdIncoming,
+  incomingTransition,
+  outgoingTransition,
+  PageRevealEvent,
+  PageSwapEvent,
+  revealTransition,
+} from "./view-transitions.ts";
 import { fireOnWindow } from "./window-target.ts";
 
 type NavigationType = "push" | "replace" | "reload" | "traverse";
@@ -259,6 +272,8 @@ class SessionHistory {
     from: null,
   };
   pending: Activation | null = null;
+  isPrivate = false;
+  hasLeft = false;
   view: View;
   readonly host: NavigableHost;
   readonly isTop: boolean;
@@ -337,14 +352,16 @@ class SessionHistory {
   }
 
   load(url: URL): void {
+    this.hasLeft = false;
     this.document = 1;
     this.entries = [];
     this.index = 0;
     joint.steps = [];
     joint.step = 0;
-    const history = Storage.supported
-      ? Storage.session(SESSION_HISTORY).history
-      : undefined;
+    const history =
+      Storage.supported && !this.isPrivate
+        ? Storage.session(SESSION_HISTORY).history
+        : undefined;
     if (history != null) {
       const saved = deserialize(
         Uint8Array.from(atob(history), (unit) => unit.codePointAt(0) ?? 0),
@@ -359,24 +376,9 @@ class SessionHistory {
       }
       joint.step = saved.step ?? this.index;
       const previous = this.entries[this.index];
-      if (previous?.url.href === url.href) {
-        const activation = saved.activation ?? {
-          type: "reload",
-          from: savedEntry(previous),
-        };
-        const from = activation.from;
-        this.activation = {
-          type: activation.type,
-          from:
-            from == null
-              ? null
-              : (this.entries.find((entry) => entry.id === from.id) ??
-                restoredEntry(from)),
-        };
-        previous.document = this.document;
-        if (activation.type === "traverse")
-          restoreFormState(previous.formState);
-        this.save();
+      const isRestored = previous?.url.origin === url.origin && wasDiscarded();
+      if (isRestored || previous?.url.href === url.href) {
+        this.resume(saved, previous, isRestored);
         return;
       }
       this.activation = { type: "push", from: previous ?? null };
@@ -384,8 +386,28 @@ class SessionHistory {
     this.put(this.fresh(url), this.entries.length === 0);
   }
 
+  resume(saved: Saved, previous: Entry, isRestored: boolean): void {
+    const activation = saved.activation ?? {
+      type: "reload",
+      from: savedEntry(previous),
+    };
+    const from = activation.from;
+    this.activation = {
+      type: activation.type,
+      from:
+        from == null
+          ? null
+          : (this.entries.find((entry) => entry.id === from.id) ??
+            restoredEntry(from)),
+    };
+    previous.document = this.document;
+    if (isRestored || activation.type === "traverse")
+      restoreFormState(previous.formState);
+    this.save();
+  }
+
   save(): void {
-    if (!this.isTop) return;
+    if (!this.isTop || this.isPrivate || this.hasLeft) return;
     const saved: Saved = {
       entries: this.entries.map((entry) => savedEntry(entry)),
       index: this.index,
@@ -1839,11 +1861,31 @@ function leave(
     return;
   }
   if (!isUnloadFired) beforeUnload(owner);
+  owner.current.scroll = scrollOf(owner);
   owner.current.formState = saveFormState();
-  owner.pending = { type, from: savedEntry(owner.current) };
+  const from = owner.current;
+  owner.pending = { type, from: savedEntry(from) };
   commit();
   owner.save();
   owner.pending = null;
+  owner.hasLeft = true;
+  const isSameOrigin = url.origin === from.url.origin;
+  const viewTransition =
+    isSameOrigin && type !== "reload" ? outgoingTransition() : null;
+  owner.host.fire(
+    new PageSwapEvent("pageswap", {
+      activation: isSameOrigin
+        ? new NavigationActivation(
+            INTERNAL,
+            type,
+            objectOf(from),
+            objectOf(owner.current),
+          )
+        : null,
+      viewTransition,
+    }),
+  );
+  carry(carryTransition(viewTransition));
   owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
   connected().reload?.(url.href);
 }
@@ -1941,7 +1983,7 @@ function navigateTo(
     !owner.isTop &&
     !owner.host.isInitial() &&
     !owner.host.isLoaded() &&
-    link?.isUser !== true;
+    link == null;
   const type =
     options.handling === "auto"
       ? isLoading || url.href === current.href || owner.host.isInitial()
@@ -2169,7 +2211,7 @@ function addEntry(
       : URL.parse(String(url), owner.host.document().baseURI);
   if (next?.origin !== current.origin)
     throw new DOMException(
-      `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${current.origin}' and URL '${current.href}'.`,
+      `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${(current.protocol === "about:" ? topSession().current.url : current).origin}' and URL '${current.href}'.`,
       "SecurityError",
     );
   const classic = deserialize(bytes, []);
@@ -2481,21 +2523,40 @@ function navigableOf(source: SNElement): SessionHistory {
   return frameSessions.get(ownerOf(source)) ?? session;
 }
 
+const RESTORE_ATTEMPTS = 60;
+
+function restoreScroll(
+  target: [number, number],
+  attempts: number,
+  last: [number, number] | null = null,
+): void {
+  setTimeout(() => {
+    const root = rootOf(session);
+    const now: [number, number] | null =
+      root == null ? null : [root.scrollLeft, root.scrollTop];
+    const isMovedElsewhere =
+      last != null && (now?.[0] !== last[0] || now[1] !== last[1]);
+    if (isMovedElsewhere || attempts <= 0) return;
+    root?.scrollTo(target[0], target[1]);
+    const reached: [number, number] | null =
+      root == null ? null : [root.scrollLeft, root.scrollTop];
+    if (reached?.[0] !== target[0] || reached[1] !== target[1])
+      restoreScroll(target, attempts - 1, reached);
+  }, 1000 / 60);
+}
+
+export function persistPageState(): void {
+  session.current.scroll = scrollOf(session);
+  session.current.formState = saveFormState();
+  session.save();
+}
+
 export function installNavigation(): void {
-  session.load(initialURL());
-  const { type } = session.activation;
-  navigationTiming.type =
-    type === "traverse"
-      ? "back_forward"
-      : type === "reload"
-        ? "reload"
-        : "navigate";
-  session.view.activation = new NavigationActivation(
-    INTERNAL,
-    session.activation.type,
-    session.activation.from == null ? null : objectOf(session.activation.from),
-    objectOf(session.current),
-  );
+  wasDiscarded();
+  startSession(isPrerendering());
+  beforeActivation(() => {
+    startSession(false);
+  });
   navigationHooks.navigate = (href, link) => {
     const owner = navigableOf(link.source);
     const url = new URL(href, owner.current.url);
@@ -2511,6 +2572,50 @@ export function installNavigation(): void {
     for (const owner of [session, ...openFrames])
       if (owner.view.ongoing != null) owner.view.isFocusChanged = true;
   };
+}
+
+function carry(text: string | null): void {
+  if (Storage.supported)
+    Storage.setSession(SESSION_HISTORY, "transition", text);
+}
+
+function reveal(): void {
+  const carried = Storage.supported
+    ? (Storage.session(SESSION_HISTORY).transition ?? null)
+    : null;
+  if (carried != null) {
+    carry(null);
+    holdIncoming(carried);
+  }
+  afterEntry(() => {
+    unheldFrame(() => {
+      const viewTransition = incomingTransition(carried);
+      fireOnWindow(new PageRevealEvent("pagereveal", { viewTransition }));
+      revealTransition(viewTransition);
+    });
+  });
+}
+
+function startSession(isPrivate: boolean): void {
+  session.isPrivate = isPrivate;
+  session.load(initialURL());
+  if (!isPrivate) reveal();
+  const { type } = session.activation;
+  const { scroll, scrollRestoration } = session.current;
+  if (type === "reload" && scroll != null && scrollRestoration === "auto")
+    restoreScroll(scroll, RESTORE_ATTEMPTS);
+  navigationTiming.type =
+    type === "traverse"
+      ? "back_forward"
+      : type === "reload"
+        ? "reload"
+        : "navigate";
+  session.view.activation = new NavigationActivation(
+    INTERNAL,
+    session.activation.type,
+    session.activation.from == null ? null : objectOf(session.activation.from),
+    objectOf(session.current),
+  );
 }
 
 function runJavaScriptURL(url: URL, source: SNElement): void {

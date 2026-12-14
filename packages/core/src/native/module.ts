@@ -230,13 +230,23 @@ type CallingHost = Host & {
   nativeCall: (id: number, ...args: Array<unknown>) => unknown;
 };
 
+const VIEWLESS = new Set(["sn.device", "sn.storage", "sn.system"]);
+
+function callingHost(host: CallingHost, name: string): CallingHost {
+  const direct = host.nativeCallDirect;
+  if (direct == null || !VIEWLESS.has(name)) return host;
+  return Object.assign(Object.create(host) as CallingHost, {
+    nativeCall: direct,
+  });
+}
+
 class NativeBinding implements Binding {
   private readonly state: Shared;
   private readonly module: ModuleState;
   readonly h: CallingHost;
 
   constructor(host: CallingHost, module: ModuleState) {
-    this.h = host;
+    this.h = callingHost(host, module.descriptor.name);
     this.module = module;
     this.state = sharedOf(host);
   }
@@ -599,8 +609,11 @@ export class ModuleState {
     if (host == null || host !== nativeHost()) return;
     const headless = this.headless(host);
     const name = this.descriptor.slots[slot]?.name ?? "";
+    const observe = VIEWLESS.has(this.descriptor.name)
+      ? (host.nativeObserveDirect ?? host.nativeObserve)
+      : host.nativeObserve;
     if (headless == null)
-      host.nativeObserve?.(this.base + slot, isActive, instance?.handle ?? 0);
+      observe?.call(host, this.base + slot, isActive, instance?.handle ?? 0);
     else if (instance == null)
       headless.observe(this.descriptor.name, name, isActive);
     else if (this.isWeb) this.observeWeb(instance, name, isActive);

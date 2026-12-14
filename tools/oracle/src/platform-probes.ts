@@ -1159,4 +1159,242 @@ export const platformProbes: Record<string, (tools: PlatformTools) => unknown> =
       worker.terminate();
       return { window, worker: inWorker };
     },
+    selectionModify() {
+      const host = document.createElement("div");
+      const paragraphs = [
+        "Some <span>nested <b>bold <i>italic words</i> keep</b> going</span> to the end.",
+        "aa <span>bb</span> cc dd",
+        "aa<b> bb</b> cc",
+        "one. two, three! four (five) six-seven 8.5 x",
+        "One two. Three four? Five six! Seven",
+        "Next para here. And more",
+        "Last.",
+      ];
+      const wraps = [
+        "aaa bbb ccc ddd eee fff",
+        "aaa <b>bbb</b> ccc <i>ddd</i> eee fff",
+        "aaa bbb ccc   ddd eee",
+        "Some <span>nested <b>bold</b> keep</span> going on",
+      ];
+      const layouts = [
+        ["p", "", "p", "", "p", ""],
+        ["p", "margin: 0", "p", "margin: 0", "p", "margin: 0"],
+        ["div", "", "div", "", "div", ""],
+        ["h2", "", "p", "font-size: 20px; margin: 0 0 9px", "p", ""],
+        ["p", "font-size: 20px; margin: 0 0 10px", "p", "", "p", ""],
+      ];
+      const texts = ["One two. Three", "Four five. Six.", "Seven"];
+      host.innerHTML = [
+        ...paragraphs.map((html, index) => `<p id="p${index}">${html}</p>`),
+        ...wraps.map(
+          (html, index) =>
+            `<p id="w${index}" style="font: 13px monospace; margin: 0">${html}</p>`,
+        ),
+        ...layouts.map(
+          (layout, index) =>
+            `<div>${texts
+              .map(
+                (text, at) =>
+                  `<${layout[at * 2]} id="s${index}${at}" style="${layout[at * 2 + 1]}">${text}</${layout[at * 2]}>`,
+              )
+              .join("")}</div>`,
+        ),
+        '<input id="field" value="field text">',
+      ].join("");
+      document.body.append(host);
+      const ruler = document.createElement("span");
+      ruler.style.font = "13px monospace";
+      ruler.textContent = "0".repeat(10);
+      host.append(ruler);
+      const unit = ruler.getBoundingClientRect().width / 10;
+      ruler.remove();
+      for (const index of wraps.keys()) {
+        const element = document.querySelector<HTMLElement>(`#w${index}`);
+        if (element != null) element.style.width = `${unit * 12 + 0.5}px`;
+      }
+      const selection = document.getSelection();
+      const byId = (id: string): HTMLElement => {
+        const found = document.querySelector<HTMLElement>(`#${id}`);
+        if (found == null) throw new Error(`no ${id}`);
+        return found;
+      };
+      const where = (): Array<unknown> => {
+        const node = selection?.focusNode;
+        if (selection == null || node == null) return [];
+        const element = (
+          node instanceof Element ? node : node.parentElement
+        )?.closest("[id]");
+        if (element == null) return [node.nodeName, selection.focusOffset];
+        const range = document.createRange();
+        range.setStart(element, 0);
+        range.setEnd(node, selection.focusOffset);
+        return [
+          element.id,
+          range.toString().length,
+          node.nodeType === 3
+            ? (node.textContent ?? "").slice(0, 4)
+            : node.nodeName,
+          selection.focusOffset,
+        ];
+      };
+      const walk = (
+        id: string,
+        at: number,
+        step: string,
+        count: number,
+      ): Array<unknown> => {
+        const element = byId(id);
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let left = at;
+        let point: [Node, number] = [element, element.childNodes.length];
+        for (
+          let node = walker.nextNode();
+          node != null;
+          node = walker.nextNode()
+        ) {
+          const length = node.textContent?.length ?? 0;
+          if (left <= length) {
+            point = [node, left];
+            break;
+          }
+          left -= length;
+        }
+        selection?.collapse(point[0], point[1]);
+        const [alter = "", direction = "", granularity = ""] = step.split(
+          " ",
+          3,
+        );
+        const states: Array<unknown> = [];
+        for (let index = 0; index < count; index++) {
+          selection?.modify(alter, direction, granularity);
+          states.push(where());
+        }
+        return states;
+      };
+      const results: Record<string, unknown> = {};
+      for (const index of paragraphs.keys()) {
+        const length = byId(`p${index}`).textContent.length;
+        results[`p${index} words`] = [
+          ...walk(`p${index}`, 0, "move forward word", 6),
+          ...walk(`p${index}`, length, "move backward word", 6),
+        ];
+      }
+      results.sentences = [
+        ...walk("p4", 0, "move forward sentenceboundary", 6),
+        ...walk("p4", 3, "move forward sentence", 6),
+        ...walk("p6", 2, "move backward sentenceboundary", 3),
+        ...walk("p6", 2, "move backward sentence", 6),
+        ...walk("p4", 10, "move forward sentenceboundary", 2),
+        ...walk("p4", 10, "move backward sentenceboundary", 2),
+      ];
+      for (const index of layouts.keys())
+        results[`layout ${index}`] = [
+          ...walk(`s${index}0`, 0, "move forward sentenceboundary", 7),
+          ...walk(`s${index}0`, 0, "move forward sentence", 6),
+          ...walk(`s${index}2`, 3, "move backward sentenceboundary", 3),
+          ...walk(`s${index}2`, 3, "move backward sentence", 6),
+        ];
+      for (const index of wraps.keys()) {
+        const id = `w${index}`;
+        const length = byId(id).textContent.length;
+        results[`wrap ${index}`] = [
+          ...walk(id, 5, "move forward character", 12),
+          ...walk(id, 14, "move backward character", 8),
+          ...walk(id, 0, "move forward word", 6),
+          ...walk(id, length, "move backward word", 6),
+          ...walk(id, 1, "move forward lineboundary", 1),
+          ...walk(id, 13, "move backward lineboundary", 1),
+          ...walk(id, 13, "move forward lineboundary", 1),
+          ...walk(id, 2, "move forward line", 2),
+          ...walk(id, 9, "extend forward word", 2),
+        ];
+      }
+      const field = byId("field") as HTMLInputElement;
+      field.focus();
+      field.setSelectionRange(2, 2);
+      const states: Array<unknown> = [];
+      for (const step of [
+        "move forward word",
+        "extend backward character",
+        "move backward word",
+        "extend forward lineboundary",
+      ]) {
+        const [alter = "", direction = "", granularity = ""] = step.split(
+          " ",
+          3,
+        );
+        selection?.modify(alter, direction, granularity);
+        states.push([
+          field.selectionStart,
+          field.selectionEnd,
+          field.selectionDirection,
+        ]);
+      }
+      field.blur();
+      results.field = states;
+      host.remove();
+      return results;
+    },
+    async printEvents() {
+      const log: Array<Array<unknown>> = [];
+      const query = matchMedia("print");
+      let isPrinting = false;
+      let isDone = false;
+      const finish = { resolve: (): void => {} };
+      const settled = new Promise<void>((resolve) => {
+        finish.resolve = resolve;
+      });
+      const check = (): void => {
+        if (isDone) return;
+        const after = log.findLastIndex(([type]) => type === "beforeprint");
+        const rest = log.slice(after);
+        if (!(
+          rest.some(([type]) => type === "afterprint") &&
+          rest.some(([type, value]) => type === "change" && value === false)
+        )) {
+          return;
+        }
+
+        isDone = true;
+        setTimeout(finish.resolve, 50);
+      };
+      query.addEventListener("change", () => {
+        if (query.matches) isPrinting = true;
+        log.push(["change", query.matches]);
+        if (isPrinting) check();
+      });
+      for (const type of ["beforeprint", "afterprint"])
+        addEventListener(type, (event) => {
+          log.push([type, event.isTrusted, event.cancelable, query.matches]);
+          queueMicrotask(() => {
+            log.push([`${type} microtask`]);
+          });
+          if (isPrinting) check();
+        });
+      print();
+      log.push(["returned"]);
+      await Promise.race([
+        settled,
+        new Promise((resolve) => {
+          setTimeout(resolve, 5000);
+        }),
+      ]);
+      const last = log.findLastIndex(([type]) => type === "beforeprint");
+      const pass = log.slice(last);
+      const at = (type: string, value?: unknown): number =>
+        pass.findIndex(
+          (entry) =>
+            entry[0] === type && (value === undefined || entry[1] === value),
+        );
+      return {
+        returnsFirst: log.findIndex(([type]) => type === "returned") < last,
+        beforeprint: pass[0]?.slice(1),
+        afterprint: pass[at("afterprint")]?.slice(1),
+        microtaskBeforeChange: at("beforeprint microtask") < at("change", true),
+        changes: pass
+          .filter(([type]) => type === "change")
+          .map(([, value]) => value),
+        afterprintAfterChange: at("afterprint") > at("change", true),
+      };
+    },
   };

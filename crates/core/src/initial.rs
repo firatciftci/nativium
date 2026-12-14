@@ -165,6 +165,7 @@ const INITIAL: &[(&str, &str)] = &[
     ("overlay", "none"),
     ("overscroll-behavior-block", "auto"),
     ("overscroll-behavior-inline", "auto"),
+    ("page", "auto"),
     ("paint-order", "normal"),
     ("position-anchor", "normal"),
     ("position-area", "none"),

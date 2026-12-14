@@ -10,12 +10,13 @@ import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
-import { headlessGL, headlessWebGPU } from "#headless-gl";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
+import { headlessTracks } from "#headless-tracks";
 import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
@@ -42,6 +43,7 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
     "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
   );
   const remove = database.prepare("DELETE FROM items WHERE key = ?");
+  let version = 0;
   return {
     load: () => {
       const items: Record<string, string> = {};
@@ -52,10 +54,13 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
     set: (key, value) => {
       if (value == null) remove.run(key);
       else upsert.run(key, value);
+      version++;
     },
     clear: () => {
       database.exec("DELETE FROM items");
+      version++;
     },
+    version: () => version,
     close: () => {
       if (database.isOpen) database.close();
     },
@@ -71,26 +76,49 @@ function runScript(source: string, context: vm.Context, file: string): void {
   );
 }
 
+type Run = {
+  isAlive: boolean;
+  page: string | null;
+  isPrerender: boolean;
+  workers: HeadlessWorkers | null;
+  context: vm.Context | null;
+  socket: WebSocket | null;
+  onRejection: ((reason: unknown, promise: unknown) => void) | null;
+  ticker: ReturnType<typeof setInterval> | null;
+  timers: Set<ReturnType<typeof setTimeout>>;
+  web: HeadlessWeb | null;
+  host: Host | null;
+};
+
+function newRun(page: string | null, isPrerender = false): Run {
+  return {
+    isAlive: true,
+    page,
+    isPrerender,
+    workers: null,
+    context: null,
+    socket: null,
+    onRejection: null,
+    ticker: null,
+    timers: new Set(),
+    web: null,
+    host: null,
+  };
+}
+
 export class HeadlessHost {
-  private workers: HeadlessWorkers | null = null;
   private readonly url: string;
   private readonly script: string | null;
-  private page: string | null = null;
-  private context: vm.Context | null = null;
+  private run = newRun(null);
+  private readonly prerenders = new Map<string, Run>();
   private readonly name: string;
   private env: HostEnv & { width: number; height: number };
-  private socket: WebSocket | null = null;
   private readonly storage: ReturnType<typeof sqliteStorage>;
   private readonly cache: ReturnType<typeof sqliteStorage>;
   private readonly data: HeadlessData;
   private readonly session = new Map<string, Map<string, string>>();
-  private onRejection: ((reason: unknown, promise: unknown) => void) | null =
-    null;
   private readonly realms = new WeakSet<object>();
-  private ticker: ReturnType<typeof setInterval> | null = null;
-  private readonly timers = new Set<ReturnType<typeof setTimeout>>();
-  private generation = 0;
-  web: HeadlessWeb | null = null;
+  private isDiscarded = false;
 
   latency = 0;
 
@@ -120,14 +148,27 @@ export class HeadlessHost {
     this.data = new HeadlessData(data);
   }
 
-  private wake(core: NativeCore, host: Host): void {
-    if (this.ticker != null || !core.animating()) return;
-    this.ticker = setInterval(() => {
+  private loadFont(
+    run: Run,
+    core: NativeCore,
+    host: Host,
+    index: number,
+  ): void {
+    void loadFontFace(core, index, run.page ?? this.url).then(() => {
+      if (run.isAlive) host.fontsChanged?.();
+    });
+  }
+
+  private wake(run: Run, core: NativeCore, host: Host): void {
+    for (const index of core.wantedFonts())
+      this.loadFont(run, core, host, index);
+    if (run.ticker != null || !core.animating() || !run.isAlive) return;
+    run.ticker = setInterval(() => {
       if ((core.tick(performance.now()) & EVENTS) !== 0)
         host.animationEvents?.();
-      if (core.animating() || this.ticker == null) return;
-      clearInterval(this.ticker);
-      this.ticker = null;
+      if (core.animating() || run.ticker == null) return;
+      clearInterval(run.ticker);
+      run.ticker = null;
     }, FRAME);
   }
 
@@ -150,45 +191,82 @@ export class HeadlessHost {
     return { source, socket };
   }
 
-  private stop(): void {
-    this.generation++;
-    if (this.ticker != null) clearInterval(this.ticker);
-    this.ticker = null;
-    for (const timer of this.timers) clearTimeout(timer);
-    this.timers.clear();
-    this.socket?.close();
-    this.socket = null;
-    this.workers?.close();
-    this.workers = null;
-    if (this.onRejection != null)
-      process.off("unhandledRejection", this.onRejection);
-    this.onRejection = null;
+  private stop(run: Run): void {
+    run.isAlive = false;
+    if (run.ticker != null) clearInterval(run.ticker);
+    run.ticker = null;
+    for (const timer of run.timers) clearTimeout(timer);
+    run.timers.clear();
+    run.socket?.close();
+    run.socket = null;
+    run.workers?.close();
+    run.workers = null;
+    if (run.onRejection != null)
+      process.off("unhandledRejection", run.onRejection);
+    run.onRejection = null;
   }
 
-  private async restart(): Promise<void> {
-    this.stop();
-    const generation = this.generation;
+  private async restart(page: string | null): Promise<void> {
+    this.stop(this.run);
+    for (const run of this.prerenders.values()) this.stop(run);
+    this.prerenders.clear();
+    const run = newRun(page);
+    this.run = run;
     try {
-      await this.start();
+      await this.launch(run);
     } catch (error) {
-      if (generation === this.generation) throw error;
+      if (run.isAlive) throw error;
     }
   }
 
-  async start(): Promise<void> {
-    const generation = this.generation;
+  private prerender(url: string): void {
+    if (this.prerenders.has(url)) return;
+    const run = newRun(url, true);
+    this.prerenders.set(url, run);
+    void this.launchPrerender(url, run);
+  }
+
+  private async launchPrerender(url: string, run: Run): Promise<void> {
+    try {
+      await this.launch(run);
+    } catch {
+      this.cancelPrerender(url);
+    }
+  }
+
+  private cancelPrerender(url: string): void {
+    const run = this.prerenders.get(url);
+    if (run == null) return;
+    this.prerenders.delete(url);
+    this.stop(run);
+  }
+
+  private activate(url: string): boolean {
+    const run = this.prerenders.get(url);
+    if (run?.host?.activate == null) return false;
+    this.prerenders.delete(url);
+    this.stop(this.run);
+    for (const other of this.prerenders.values()) this.stop(other);
+    this.prerenders.clear();
+    run.isPrerender = false;
+    this.run = run;
+    run.host.activate();
+    return true;
+  }
+
+  private async launch(run: Run): Promise<void> {
     const core = new native.Core();
     core.setViewport(this.env);
     const { source, socket } =
       this.script == null
         ? await this.connect()
         : { source: readFileSync(this.script, "utf8"), socket: null };
-    if (generation !== this.generation) {
+    if (!run.isAlive) {
       socket?.close();
       return;
     }
-    this.socket = socket;
-    const isCurrent = (): boolean => generation === this.generation;
+    run.socket = socket;
+    const isCurrent = (): boolean => run.isAlive;
     const requests = new Map<number, AbortController>();
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
@@ -220,7 +298,7 @@ export class HeadlessHost {
         void (async () => {
           let data: Uint8Array | null = null;
           try {
-            const response = await fetch(new URL(url, this.page ?? this.url));
+            const response = await fetch(new URL(url, run.page ?? this.url));
             if (response.ok)
               data = new Uint8Array(await response.arrayBuffer());
           } catch {}
@@ -234,7 +312,9 @@ export class HeadlessHost {
       modules: web.stubs(),
     });
     web.scale = this.env.scale ?? 3;
-    this.web = web;
+    web.wasDiscarded = this.isDiscarded;
+    this.isDiscarded = false;
+    run.web = web;
     let isStepping = false;
     const step = (): void => {
       if (isStepping) return;
@@ -249,15 +329,24 @@ export class HeadlessHost {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
       name: this.name,
       baseURL: new URL("/", this.url).href,
-      ...(this.page != null && { url: this.page }),
+      ...(run.page != null && { url: run.page }),
+      ...(run.isPrerender && { prerendering: true }),
+      prerender: (url) => {
+        if (run === this.run) this.prerender(url);
+      },
+      cancelPrerender: (url) => {
+        if (run === this.run || url === run.page) this.cancelPrerender(url);
+      },
       viewport: () => [this.env.width, this.env.height],
       apply: (words, strings) => {
         core.apply(words, strings);
         loadImages(host);
         loadCssImages();
-        this.wake(core, host);
+        this.wake(run, core, host);
         step();
       },
       native: (handle, name, method, props) => {
@@ -270,7 +359,7 @@ export class HeadlessHost {
       animations: (request) => {
         const result = core.animations(request);
         loadCssImages();
-        this.wake(core, host);
+        this.wake(run, core, host);
         return result;
       },
       text: (request) => core.text(request),
@@ -280,9 +369,7 @@ export class HeadlessHost {
         return core.stats();
       },
       loadFont: (index) => {
-        void loadFontFace(core, index, this.page ?? this.url).then(() => {
-          host.fontsChanged?.();
-        });
+        this.loadFont(run, core, host, index);
       },
       request: (id, method, url, headers, body, hasCredentials) => {
         const controller = new AbortController();
@@ -333,6 +420,18 @@ export class HeadlessHost {
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query, scope) => core.mediaMatches(query, scope),
+      beginPrint: (scope) => {
+        const margin = 96 / 2.54;
+        core.beginPrint(
+          816,
+          1056,
+          [margin, margin, margin, margin],
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
+      },
+      endPrint: () => {
+        core.endPrint();
+      },
       drag: (x, y, toX, toY, duration) => {
         const id = core.hitTest(x, y);
         if (id == null) return;
@@ -387,7 +486,7 @@ export class HeadlessHost {
       },
       send: (text) => socket?.send(text),
       load: (url) => {
-        const { context } = this;
+        const { context } = run;
         if (context == null || this.script == null) return false;
         const file = path.join(
           path.dirname(this.script),
@@ -398,9 +497,9 @@ export class HeadlessHost {
         return true;
       },
       reload: (url) => {
-        if (!isCurrent()) return;
-        this.page = url ?? this.page;
-        void this.restart();
+        if (!isCurrent() || run !== this.run) return;
+        if (url != null && this.activate(url)) return;
+        void this.restart(url ?? run.page);
       },
     };
     const workers = new HeadlessWorkers({
@@ -412,7 +511,7 @@ export class HeadlessHost {
       relay: async (call) =>
         fetchRelayed(call, call.hasCredentials ? web.cookies : null),
     });
-    this.workers = workers;
+    run.workers = workers;
     Object.assign(host, workers.host());
     natives.connect(host);
     web.connect(host, (name, event, detail) =>
@@ -430,7 +529,7 @@ export class HeadlessHost {
     const context = vm.createContext(
       Object.assign(
         globals,
-        hermesGlobals(report, () => false, this.timers),
+        hermesGlobals(report, () => false, run.timers),
       ),
     );
     const ContextPromise = vm.runInContext(
@@ -438,23 +537,40 @@ export class HeadlessHost {
       context,
     ) as PromiseConstructor;
     this.realms.add(ContextPromise);
-    this.onRejection = (reason, promise) => {
+    run.onRejection = (reason, promise) => {
       if (promise instanceof ContextPromise) report(reason);
       else if (!this.realms.has((promise as Promise<unknown>).constructor))
         throw reason;
     };
-    process.on("unhandledRejection", this.onRejection);
-    this.context = context;
+    process.on("unhandledRejection", run.onRejection);
+    run.host = host;
+    run.context = context;
     runScript(source, context, this.script ?? "nativium-client.js");
   }
 
+  get web(): HeadlessWeb | null {
+    return this.run.web;
+  }
+
+  async start(): Promise<void> {
+    await this.launch(this.run);
+  }
+
+  async discard(): Promise<void> {
+    this.isDiscarded = true;
+    await this.restart(this.run.page);
+  }
+
   evaluate(code: string): unknown {
-    if (this.context == null) throw new Error("the host has not started");
-    return vm.runInContext(code, this.context);
+    const { context } = this.run;
+    if (context == null) throw new Error("the host has not started");
+    return vm.runInContext(code, context);
   }
 
   close(): void {
-    this.stop();
+    this.stop(this.run);
+    for (const run of this.prerenders.values()) this.stop(run);
+    this.prerenders.clear();
     this.storage.close();
     this.cache.close();
     this.data.close();

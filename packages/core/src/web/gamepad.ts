@@ -10,6 +10,7 @@ import {
 } from "./events.ts";
 import Native from "./gamepad.native.ts";
 import { idl, slotted } from "./idl.ts";
+import { abandonPrerender } from "./prerender.ts";
 
 const INTERNAL = Symbol("gamepad");
 const SLOTS = 8;
@@ -545,6 +546,7 @@ function sampleAndCompare(): void {
 }
 
 function getGamepads(): Array<Gamepad | null> {
+  abandonPrerender();
   if (!state.isHidden) sampleAndCompare();
   if (state.front.length === 0) state.front = [...EMPTY];
   if (

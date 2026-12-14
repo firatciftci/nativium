@@ -16,6 +16,7 @@ import {
   elementById,
   emulateComposition,
   emulateTyping,
+  flatParentElement,
   flush,
   html,
   isTextControl,
@@ -201,11 +202,12 @@ function labelOf(element: SNElement): string | null {
 }
 
 function surfaceOf(element: SNElement): SNElement | null {
-  let current: SNParent | null = element;
-  while (current instanceof SNElement) {
+  for (
+    let current: SNElement | null = element;
+    current != null;
+    current = flatParentElement(current)
+  )
     if (slots(current).attributes.has("data-nativium-surface")) return current;
-    current = slots(current).parent;
-  }
   return null;
 }
 
@@ -226,8 +228,12 @@ function isInside(
   element: SNElement,
   { x, y }: { x: number; y: number },
 ): boolean {
-  return scrollports(element).every(
-    ([, port]) =>
+  const [width = 0, height = 0] = host().viewport?.() ?? [];
+  return [
+    ...scrollports(element).map(([, port]) => port),
+    { left: 0, top: 0, right: width, bottom: height },
+  ].every(
+    (port) =>
       x >= port.left && x < port.right && y >= port.top && y < port.bottom,
   );
 }
@@ -524,12 +530,24 @@ function driveEditor(
   if (activeElement() !== element && !element.contains(activeElement()))
     element.focus();
   settle();
-  Editor.drive({
-    key: detail.key ?? null,
-    text: detail.text,
-    marked: detail.marked ?? [],
-  });
-  settle();
+  const marked = detail.marked ?? [];
+  if (detail.key != null || marked.length > 0) {
+    Editor.drive({ key: detail.key ?? null, text: detail.text, marked });
+    settle();
+    return { html: element.getHTML() };
+  }
+  return typeEach(element, [...detail.text]);
+}
+
+async function typeEach(
+  element: SNElement,
+  characters: Array<string>,
+): Promise<unknown> {
+  for (const text of characters) {
+    Editor.drive({ key: null, text, marked: [] });
+    settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
   return { html: element.getHTML() };
 }
 

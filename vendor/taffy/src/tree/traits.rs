@@ -253,6 +253,37 @@ pub trait LayoutContainingBlock: LayoutPartialTree {
         let _ = node_id;
         &DetailedLayoutInfo::None
     }
+
+    /// Lay out one out-of-flow box for its containing block `containing_block`. The default
+    /// positions it with [`layout_oof_box`](crate::compute::layout_oof_box); an implementation can
+    /// override it to adjust the box's styles or its inset-resolution area first.
+    #[allow(clippy::too_many_arguments)]
+    fn layout_oof_child(
+        &mut self,
+        containing_block: NodeId,
+        candidate: crate::tree::OofCandidate,
+        area_size: crate::geometry::Size<f32>,
+        area_offset: crate::geometry::Point<f32>,
+        direction: crate::Direction,
+        container_overflow: crate::geometry::Point<crate::style::Overflow>,
+        grid_owner: Option<NodeId>,
+    ) -> crate::compute::OofBoxLayout
+    where
+        Self: Sized,
+    {
+        let _ = containing_block;
+        crate::compute::layout_oof_box(
+            self,
+            candidate,
+            area_size,
+            area_offset,
+            direction,
+            container_overflow,
+            #[cfg(feature = "grid")]
+            grid_owner,
+            |_, _| {},
+        )
+    }
 }
 
 /// Trait used by the `compute_cached_layout` method which allows cached layout results to be stored and retrieved.

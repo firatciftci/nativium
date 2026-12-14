@@ -1,6 +1,6 @@
 use nativium_core::style::Env;
 use nativium_core::text::Ahem;
-use nativium_core::tree::{BODY, Pseudo};
+use nativium_core::tree::{BODY, Pseudo, State};
 use nativium_core::{Core, op};
 use std::time::Instant;
 
@@ -174,12 +174,12 @@ fn invalidation_follows_the_combinators_after_a_changed_class() {
         (".on { width: 1px }", 1),
         (".on { color: red }", 3),
         (".on > p { width: 1px }", 2),
-        (".on span { width: 1px }", 3),
+        (".on span { width: 1px }", 2),
         (".on + div { width: 1px }", 2),
         (".on ~ div { width: 1px }", 3),
         (".on + div p { width: 1px }", 2),
         (".on ~ div span { width: 1px }", 3),
-        (":is(.on, .off) span { width: 1px }", 3),
+        (":is(.on, .off) span { width: 1px }", 2),
         ("div:not(.on) > p { width: 1px }", 2),
         (".other { width: 1px }", 1),
     ];
@@ -195,7 +195,7 @@ fn invalidation_follows_attribute_and_id_selectors() {
     let (mut core, [first, target, _, grandchild, ..]) =
         family("[data-open] span { margin-left: 4px } #hero ~ div { width: 3px }");
     set_attribute(&mut core, target, "data-open", "");
-    assert_eq!(restyled(&mut core), 3);
+    assert_eq!(restyled(&mut core), 2);
     assert_eq!(
         core.css_value(grandchild, "margin-left").as_deref(),
         Some("4px")
@@ -205,6 +205,275 @@ fn invalidation_follows_attribute_and_id_selectors() {
     set_attribute(&mut core, first, "id", "hero");
     assert_eq!(restyled(&mut core), 4);
     assert_eq!(core.frame(target).map(|frame| frame.width), Some(3.0));
+}
+
+fn set_state(core: &mut Core, id: u32, state: u32) {
+    core.apply(&[op::SET_STATE, id, state], &[])
+        .expect("set state");
+}
+
+#[test]
+fn a_focus_or_hover_change_restyles_only_what_its_selectors_reach() {
+    let cases = [
+        ("", State::FOCUS, 1),
+        (".other:focus { width: 1px }", State::FOCUS, 1),
+        (":focus { width: 1px }", State::FOCUS, 1),
+        (":focus span { margin-left: 4px }", State::FOCUS, 2),
+        (":hover > p { width: 1px }", State::HOVER, 2),
+        (
+            ":focus-visible + div { width: 1px }",
+            State::FOCUS_VISIBLE,
+            2,
+        ),
+        (":hover ~ div span { width: 1px }", State::HOVER, 3),
+    ];
+    for (css, state, expected) in cases {
+        let (mut core, [_, target, ..]) = family(css);
+        set_state(&mut core, target, state);
+        assert_eq!(restyled(&mut core), expected, "{css}");
+    }
+    let (mut core, [_, target, _, grandchild, ..]) = family(":focus span { margin-left: 4px }");
+    set_state(&mut core, target, State::FOCUS);
+    core.update();
+    assert_eq!(
+        core.css_value(grandchild, "margin-left").as_deref(),
+        Some("4px")
+    );
+    set_state(&mut core, target, 0);
+    core.update();
+    assert_eq!(
+        core.css_value(grandchild, "margin-left").as_deref(),
+        Some("0px")
+    );
+    let (mut core, [_, target, child, grandchild, ..]) =
+        family("div:focus-within { width: 1px } :focus-within > p { margin-left: 2px }");
+    set_state(&mut core, grandchild, State::FOCUS);
+    core.update();
+    assert_eq!(core.frame(target).map(|frame| frame.width), Some(1.0));
+    assert_eq!(core.css_value(child, "margin-left").as_deref(), Some("2px"));
+    let (mut core, _, nodes) = page();
+    set_state(&mut core, BODY, State::FOCUS);
+    let count = restyled(&mut core);
+    assert!(count < 5, "{count} of {nodes}");
+}
+
+fn list(css: &str) -> (Core, u32, Vec<u32>) {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let sheet = page.string(css);
+    page.words.extend([op::ADD_SHEET, 1, sheet]);
+    let other = page.element(BODY, "section", "");
+    for _ in 0..20 {
+        let item = page.element(other, "p", "");
+        page.element(item, "span", "");
+    }
+    let parent = page.element(BODY, "ul", "");
+    let mut items = Vec::new();
+    for _ in 0..20 {
+        let item = page.element(parent, "li", "");
+        page.element(item, "span", "");
+        items.push(item);
+    }
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    (core, parent, items)
+}
+
+fn insert_before(core: &mut Core, parent: u32, anchor: Option<u32>) -> u32 {
+    let strings = vec!["li".to_owned()];
+    core.apply(
+        &[
+            op::CREATE_ELEMENT,
+            900,
+            0,
+            op::INSERT,
+            parent,
+            900,
+            anchor.unwrap_or(op::NONE),
+        ],
+        &strings,
+    )
+    .expect("insert");
+    900
+}
+
+#[test]
+fn an_insertion_restyles_only_the_siblings_that_positional_selectors_matched() {
+    let cases = [
+        ("", Some(0), 2),
+        ("section > p:first-child { width: 1px }", Some(0), 2),
+        ("li:first-child { width: 1px }", Some(0), 3),
+        ("li:first-child { width: 1px }", Some(10), 2),
+        ("li:last-child { width: 1px }", Some(10), 2),
+        ("li:last-child { width: 1px }", None, 3),
+        ("li:nth-child(2n) { width: 1px }", Some(10), 12),
+        ("li:nth-last-child(2n) { width: 1px }", Some(10), 22),
+        ("li + li { width: 1px }", Some(10), 12),
+    ];
+    for (css, at, expected) in cases {
+        let (mut core, parent, items) = list(css);
+        insert_before(&mut core, parent, at.map(|at| items[at]));
+        assert_eq!(restyled(&mut core), expected, "{css} before {at:?}");
+    }
+    let (mut core, parent, items) = list("li:first-child { margin-left: 3px }");
+    let inserted = insert_before(&mut core, parent, Some(items[0]));
+    core.update();
+    assert_eq!(
+        core.css_value(inserted, "margin-left").as_deref(),
+        Some("3px")
+    );
+    assert_eq!(
+        core.css_value(items[0], "margin-left").as_deref(),
+        Some("0px")
+    );
+    let (mut core, parent, items) = list("li:last-child { margin-left: 3px }");
+    let inserted = insert_before(&mut core, parent, None);
+    core.update();
+    assert_eq!(
+        core.css_value(inserted, "margin-left").as_deref(),
+        Some("3px")
+    );
+    assert_eq!(
+        core.css_value(items[19], "margin-left").as_deref(),
+        Some("0px")
+    );
+    let (mut core, parent, items) = list("li:nth-child(odd) { margin-left: 3px }");
+    insert_before(&mut core, parent, Some(items[5]));
+    core.update();
+    assert_eq!(
+        core.css_value(items[5], "margin-left").as_deref(),
+        Some("3px")
+    );
+    assert_eq!(
+        core.css_value(items[6], "margin-left").as_deref(),
+        Some("0px")
+    );
+}
+
+#[test]
+fn a_scroll_asks_for_its_snap_target_without_restyling_when_nothing_can_snap() {
+    let cases = [
+        ("", None, false),
+        (".never { scroll-snap-type: y mandatory }", None, true),
+        ("@keyframes snap { to { scroll-snap-type: x } }", None, true),
+        ("", Some("scroll-snap-type: y"), true),
+    ];
+    for (css, inline, restyles) in cases {
+        let (mut core, paragraphs, _) = page_with(css);
+        if let Some(inline) = inline {
+            set_attribute(&mut core, paragraphs[1], "style", inline);
+        }
+        core.update();
+        core.take_stats();
+        set_class(&mut core, paragraphs[0], "text-lg");
+        let pending = core.animation_request(&format!(
+            r#"{{"op":"pending","id":{BODY},"left":0,"top":40,"x":false,"y":true}}"#
+        ));
+        assert_eq!(pending, "null", "{css} {inline:?}");
+        assert_eq!(core.take_stats().restyled > 0, restyles, "{css} {inline:?}");
+    }
+}
+
+#[test]
+fn an_ancestor_attribute_restyles_only_the_descendants_its_selectors_can_match() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let sheet = page.string(
+        ".hide:is(:where(.group)[data-collapsed] *) { display: none } \
+         .row:is(:where(.group)[data-collapsed] *) > :not(:last-child) { opacity: 0 } \
+         [data-collapsed] .tint { color: red }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, sheet]);
+    let group = page.element(BODY, "nav", "group");
+    let hidden = page.element(group, "p", "hide");
+    let plain = page.element(group, "div", "");
+    for _ in 0..3 {
+        page.element(plain, "span", "");
+    }
+    let row = page.element(group, "div", "row");
+    let first = page.element(row, "span", "");
+    page.element(row, "span", "");
+    let last = page.element(row, "span", "");
+    let tint = page.element(group, "div", "tint");
+    let inner = page.element(tint, "b", "");
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    set_attribute(&mut core, group, "data-collapsed", "");
+    assert_eq!(restyled(&mut core), 7);
+    assert_eq!(core.css_value(hidden, "display").as_deref(), Some("none"));
+    assert_eq!(core.css_value(first, "opacity").as_deref(), Some("0"));
+    assert_eq!(core.css_value(last, "opacity").as_deref(), Some("1"));
+    assert_eq!(
+        core.css_value(inner, "color").as_deref(),
+        Some("rgb(255, 0, 0)")
+    );
+}
+
+#[test]
+fn pointer_events_and_visibility_reach_descendants_without_a_cascade() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let sheet = page.string(
+        ".off { pointer-events: none; visibility: hidden; --tint: red } \
+         .keep { pointer-events: auto } .slow { transition: visibility 1s } \
+         .follow { pointer-events: inherit } .fade { transition: opacity 1s } \
+         .reader { color: var(--tint, blue) }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, sheet]);
+    let parent = page.element(BODY, "div", "");
+    let mut leaves = Vec::new();
+    for _ in 0..4 {
+        let row = page.element(parent, "div", "");
+        for _ in 0..3 {
+            leaves.push(page.element(row, "span", ""));
+        }
+    }
+    let keep = page.element(parent, "div", "keep");
+    let kept = page.element(keep, "span", "");
+    let slow = page.element(parent, "div", "slow");
+    let follow = page.element(parent, "span", "follow");
+    let fade = page.element(parent, "span", "fade");
+    let reader = page.element(parent, "span", "reader");
+    let mut core = Core::new(Box::new(Ahem));
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    core.take_stats();
+    let value = |core: &mut Core, id: u32, name: &str| core.css_value(id, name).unwrap_or_default();
+    set_class(&mut core, parent, "off");
+    assert_eq!(restyled(&mut core), 3);
+    for &leaf in &leaves {
+        assert_eq!(value(&mut core, leaf, "pointer-events"), "none");
+        assert_eq!(value(&mut core, leaf, "visibility"), "hidden");
+    }
+    assert_eq!(value(&mut core, keep, "pointer-events"), "auto");
+    assert_eq!(value(&mut core, kept, "pointer-events"), "auto");
+    assert_eq!(value(&mut core, kept, "visibility"), "hidden");
+    assert_eq!(value(&mut core, slow, "pointer-events"), "none");
+    assert_eq!(value(&mut core, follow, "pointer-events"), "none");
+    assert_eq!(value(&mut core, fade, "visibility"), "hidden");
+    assert_eq!(value(&mut core, reader, "pointer-events"), "none");
+    assert_eq!(value(&mut core, reader, "color"), "rgb(255, 0, 0)");
+    set_class(&mut core, parent, "");
+    assert_eq!(restyled(&mut core), 3);
+    assert_eq!(value(&mut core, leaves[11], "pointer-events"), "auto");
+    assert_eq!(value(&mut core, leaves[11], "visibility"), "visible");
+    assert_eq!(value(&mut core, kept, "visibility"), "visible");
 }
 
 #[test]
@@ -392,6 +661,37 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
 }
 
 #[test]
+fn a_custom_property_change_reports_no_style_change_for_markers_that_do_not_read_it() {
+    let (mut core, _, items) = list("li::marker { color: var(--c, blue) } ul { --unused: 0 }");
+    let markers: Vec<u32> = items
+        .iter()
+        .map(|&item| core.tree().pseudo(item, Pseudo::Marker).expect("marker"))
+        .collect();
+    core.take_changes();
+    for round in 1..4 {
+        set_attribute(
+            &mut core,
+            nativium_core::tree::HTML,
+            "style",
+            &format!("--other: {round}"),
+        );
+        let changes = core.take_changes();
+        assert!(
+            markers
+                .iter()
+                .all(|marker| !changes.styles.contains(marker))
+        );
+        assert_eq!(
+            core.css_value(markers[0], "--other").as_deref(),
+            Some(round.to_string().as_str())
+        );
+    }
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--c: red");
+    let changes = core.take_changes();
+    assert!(markers.iter().all(|marker| changes.styles.contains(marker)));
+}
+
+#[test]
 fn a_root_custom_property_reaches_generated_content() {
     let (mut core, [first, _, child, grandchild, ..]) = family(
         "div::before { content: 'a'; display: block; width: 1px } \
@@ -430,6 +730,10 @@ fn a_root_custom_property_reaches_generated_content() {
 }
 
 fn cells_page(sized: bool) -> (Core, u32) {
+    cells_page_with(sized, "")
+}
+
+fn cells_page_with(sized: bool, sheet: &str) -> (Core, u32) {
     let mut page = Page {
         words: Vec::new(),
         strings: Vec::new(),
@@ -442,7 +746,7 @@ fn cells_page(sized: bool) -> (Core, u32) {
         ""
     };
     let css = page.string(&format!(
-        ".grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }}
+        "{sheet} .grid {{ display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }}
          .cell {{ height: 60px; padding: 2px; }} {containment}
          .label {{ font-size: 12cqi; padding: 2cqi; }} .bar {{ height: 4cqb; width: 50cqi; }}"
     ));
@@ -473,11 +777,16 @@ fn container_size_benchmark() {
         .ok()
         .and_then(|runs| runs.parse().ok())
         .unwrap_or(50);
+    let sheet = if std::env::var("TAILWIND").is_ok() {
+        TAILWIND
+    } else {
+        ""
+    };
     for sized in [false, true] {
         let mut first = 0.0;
         let mut resize = 0.0;
         for run in 0..runs {
-            let (mut core, nodes) = cells_page(sized);
+            let (mut core, nodes) = cells_page_with(sized, sheet);
             let start = Instant::now();
             core.update();
             first += start.elapsed().as_secs_f64() * 1000.0;
@@ -557,4 +866,33 @@ fn hidden_size_containers_still_style_their_contents() {
         .map(|style| style.font_size)
         .expect("styled");
     assert!((size - 39.0).abs() < 0.01, "{size}");
+}
+
+#[test]
+fn same_class_children_of_different_containers_keep_their_own_query_units() {
+    let mut page = Page {
+        words: Vec::new(),
+        strings: Vec::new(),
+        next: 2,
+        nodes: 0,
+    };
+    let css = page.string(
+        ".box { container-type: inline-size; } .narrow { width: 100px; } .wide { width: 200px; } .label { font-size: 10cqi; }",
+    );
+    page.words.extend([op::ADD_SHEET, 1, css]);
+    let narrow = page.element(BODY, "div", "box narrow");
+    let wide = page.element(BODY, "div", "box wide");
+    let first = page.element(narrow, "span", "label");
+    let second = page.element(wide, "span", "label");
+    let mut core = Core::new(Box::new(Ahem));
+    core.set_env(Env {
+        width: 390.0,
+        height: 844.0,
+        ..Env::default()
+    });
+    core.apply(&page.words, &page.strings).expect("ops apply");
+    core.update();
+    let size = |id| core.style(id).map(|style| style.font_size).expect("styled");
+    assert!((size(first) - 10.0).abs() < 0.01, "{}", size(first));
+    assert!((size(second) - 20.0).abs() < 0.01, "{}", size(second));
 }

@@ -55,9 +55,6 @@ private struct TranslationSheet: View {
 final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionDelegate {
   var module: () -> EditorHost? = { nil }
   var presenter: () -> UIViewController? = { nil }
-  var fragment: (UInt32) -> (node: Node, paint: TextPaint?)? = { _ in nil }
-  var engine: TextEngine?
-  private var highlights: Array<UIView> = []
   private let start = SelectionHandle(isStart: true)
   private let end = SelectionHandle(isStart: false)
   private lazy var menu = UIEditMenuInteraction(delegate: self)
@@ -92,33 +89,9 @@ final class TextSelectionOverlay: UIView, @preconcurrency UIEditMenuInteractionD
   }
 
   func update(_ state: SelectionView?) {
-    for view in highlights { view.removeFromSuperview() }
-    highlights.removeAll()
     area = .null
     for piece in state?.pieces ?? [] {
-      let frame = CGRect(x: piece.x, y: piece.y, width: piece.width, height: piece.height)
-      let view = UIView(frame: frame)
-      view.isUserInteractionEnabled = false
-      view.clipsToBounds = true
-      view.backgroundColor =
-        if let background = color(piece.background) {
-          background.cgColor.map(UIColor.init(cgColor:)) ?? .clear
-        } else {
-          tintColor.withAlphaComponent(0.2)
-        }
-      if let engine, let found = fragment(UInt32(piece.fragment)), let tint = color(piece.color) {
-        let text = TextLayer()
-        text.contentsScale = window?.screen.scale ?? traitCollection.displayScale
-        let content = CGRect(
-          origin: CGPoint(x: piece.left - frame.minX, y: piece.top - frame.minY), size: found.node.frame.size)
-        var paint = found.paint
-        paint?.shadows = []
-        text.show(found.node, engine: engine, color: tint, paint: paint, in: content)
-        view.layer.addSublayer(text)
-      }
-      insertSubview(view, at: 0)
-      highlights.append(view)
-      area = area.union(frame)
+      area = area.union(CGRect(x: piece.x, y: piece.y, width: piece.width, height: piece.height))
     }
     let handles = state?.handles ?? []
     for (view, values) in zip([start, end], handles + Array(repeating: [], count: 2)) {

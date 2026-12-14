@@ -303,6 +303,11 @@ export class HeadlessNatives implements HeadlessNativeTools {
     this.place(created);
   }
 
+  private raise(view: Surface): void {
+    this.views.delete(view.handle);
+    this.views.set(view.handle, view);
+  }
+
   private change(view: Surface, method: string, props: Props): void {
     switch (method) {
       case "update": {
@@ -313,7 +318,10 @@ export class HeadlessNatives implements HeadlessNativeTools {
       case "present": {
         view.items =
           (props.items as Array<MenuEntry> | undefined) ?? view.items;
-        if (view.phase === "idle") view.phase = "presented";
+        if (view.phase === "idle") {
+          view.phase = "presented";
+          this.raise(view);
+        }
         break;
       }
       case "dismiss": {
@@ -379,7 +387,7 @@ export class HeadlessNatives implements HeadlessNativeTools {
     }
   }
 
-  private send(handle: number, type: string, detail: Props = {}): string {
+  send(handle: number, type: string, detail: Props = {}): string {
     return this.host?.nativeEvent?.(handle, type, JSON.stringify(detail)) ?? "";
   }
 
@@ -512,5 +520,6 @@ export class HeadlessNatives implements HeadlessNativeTools {
     const items = this.send(handle, "menu-request");
     view.items = items === "" ? null : (JSON.parse(items) as Array<MenuEntry>);
     view.phase = "presented";
+    this.raise(view);
   }
 }
