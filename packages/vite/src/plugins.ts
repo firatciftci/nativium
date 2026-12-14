@@ -30,6 +30,7 @@ import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
+import { CHUNK_FILES, nativeChunks } from "./chunks.ts";
 import {
   documentSource,
   headScripts,
@@ -882,13 +883,23 @@ function native(
                     return;
                   handler(level, log);
                 },
-                output: {
-                  format: "iife",
-                  strict: true,
-                  entryFileNames: workerEntry == null ? "main.js" : "worker.js",
-                  codeSplitting: false,
-                  keepNames: true,
-                },
+                output:
+                  workerEntry == null
+                    ? {
+                        format: "cjs",
+                        exports: "named",
+                        strict: true,
+                        entryFileNames: "main.js",
+                        chunkFileNames: CHUNK_FILES,
+                        keepNames: true,
+                      }
+                    : {
+                        format: "iife",
+                        strict: true,
+                        entryFileNames: "worker.js",
+                        codeSplitting: false,
+                        keepNames: true,
+                      },
               },
             },
           },
@@ -963,6 +974,7 @@ export async function nativium({
         lowerSyntax(),
         servedModules(),
         topLevelAwait(),
+        nativeChunks(),
         capabilities.plugin,
       ],
       NATIVE,
