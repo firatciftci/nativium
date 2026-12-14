@@ -1,6 +1,7 @@
 import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
 import type { FormData } from "#web/form-data";
+import { afterEntry } from "#dev/state";
 import {
   autofocusDelegate,
   blurFocus,
@@ -44,7 +45,17 @@ import { policiesOf } from "./csp.ts";
 import { wasDiscarded } from "./discarded.ts";
 import { setDocumentURL } from "./documents.ts";
 import { restoreFormState, saveFormState } from "./form-state.ts";
+import { unheldFrame } from "./frame-hold.ts";
 import { incumbentGlobal } from "./realms.ts";
+import {
+  carryTransition,
+  holdIncoming,
+  incomingTransition,
+  outgoingTransition,
+  PageRevealEvent,
+  PageSwapEvent,
+  revealTransition,
+} from "./view-transitions.ts";
 import { fireOnWindow } from "./window-target.ts";
 
 type NavigationType = "push" | "replace" | "reload" | "traverse";
@@ -1852,11 +1863,29 @@ function leave(
   if (!isUnloadFired) beforeUnload(owner);
   owner.current.scroll = scrollOf(owner);
   owner.current.formState = saveFormState();
-  owner.pending = { type, from: savedEntry(owner.current) };
+  const from = owner.current;
+  owner.pending = { type, from: savedEntry(from) };
   commit();
   owner.save();
   owner.pending = null;
   owner.hasLeft = true;
+  const isSameOrigin = url.origin === from.url.origin;
+  const viewTransition =
+    isSameOrigin && type !== "reload" ? outgoingTransition() : null;
+  owner.host.fire(
+    new PageSwapEvent("pageswap", {
+      activation: isSameOrigin
+        ? new NavigationActivation(
+            INTERNAL,
+            type,
+            objectOf(from),
+            objectOf(owner.current),
+          )
+        : null,
+      viewTransition,
+    }),
+  );
+  carry(carryTransition(viewTransition));
   owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
   connected().reload?.(url.href);
 }
@@ -1954,7 +1983,7 @@ function navigateTo(
     !owner.isTop &&
     !owner.host.isInitial() &&
     !owner.host.isLoaded() &&
-    link?.isUser !== true;
+    link == null;
   const type =
     options.handling === "auto"
       ? isLoading || url.href === current.href || owner.host.isInitial()
@@ -2182,7 +2211,7 @@ function addEntry(
       : URL.parse(String(url), owner.host.document().baseURI);
   if (next?.origin !== current.origin)
     throw new DOMException(
-      `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${current.origin}' and URL '${current.href}'.`,
+      `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${(current.protocol === "about:" ? topSession().current.url : current).origin}' and URL '${current.href}'.`,
       "SecurityError",
     );
   const classic = deserialize(bytes, []);
@@ -2545,9 +2574,32 @@ export function installNavigation(): void {
   };
 }
 
+function carry(text: string | null): void {
+  if (Storage.supported)
+    Storage.setSession(SESSION_HISTORY, "transition", text);
+}
+
+function reveal(): void {
+  const carried = Storage.supported
+    ? (Storage.session(SESSION_HISTORY).transition ?? null)
+    : null;
+  if (carried != null) {
+    carry(null);
+    holdIncoming(carried);
+  }
+  afterEntry(() => {
+    unheldFrame(() => {
+      const viewTransition = incomingTransition(carried);
+      fireOnWindow(new PageRevealEvent("pagereveal", { viewTransition }));
+      revealTransition(viewTransition);
+    });
+  });
+}
+
 function startSession(isPrivate: boolean): void {
   session.isPrivate = isPrivate;
   session.load(initialURL());
+  if (!isPrivate) reveal();
   const { type } = session.activation;
   const { scroll, scrollRestoration } = session.current;
   if (type === "reload" && scroll != null && scrollRestoration === "auto")

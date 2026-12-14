@@ -85,6 +85,7 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
+- (double)engineStorageVersion:(NSInteger)scope NS_SWIFT_NAME(engineStorageVersion(_:));
 - (void)engineRequest:(uint32_t)request
                method:(NSString *)method
                   url:(NSString *)url

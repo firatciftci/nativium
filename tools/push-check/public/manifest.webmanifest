@@ -1,0 +1,6 @@
+{
+  "name": "Push Check",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone"
+}

@@ -471,12 +471,12 @@ pub struct Tree {
     shadows: u32,
     frames: Vec<NodeId>,
     namespaces: Vec<String>,
-    pub transition: Transition,
+    pub transitions: Vec<Transition>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Transition {
-    pub is_active: bool,
+    pub scope: NodeId,
     pub types: Vec<String>,
     pub names: Vec<(String, Vec<String>)>,
 }
@@ -498,7 +498,7 @@ impl Tree {
             shadows: 0,
             frames: Vec::new(),
             namespaces: Vec::new(),
-            transition: Transition::default(),
+            transitions: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -1195,6 +1195,12 @@ impl Tree {
             }
         }
         out
+    }
+
+    pub fn transition_of(&self, scope: NodeId) -> Option<&Transition> {
+        self.transitions
+            .iter()
+            .find(|transition| transition.scope == scope)
     }
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {

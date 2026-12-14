@@ -1,10 +1,15 @@
 import { nativeHost } from "#connection";
 
-type Fire = (
+export type Fire = (
   scope: string,
   type: "sync" | "periodicsync",
   init: Record<string, unknown>,
 ) => Promise<boolean | null>;
+
+export type SyncStore = {
+  load: () => string | null;
+  save: (value: string | null) => void;
+};
 
 type OneShot = { scope: string; tag: string; attempts: number; next: number };
 
@@ -15,30 +20,46 @@ type Periodic = {
   next: number;
 };
 
-const STORE_KEY = "nativium:sync";
+export const SYNC_KEY = "nativium:sync";
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY = 5 * 60 * 1000;
 const RETRY_FACTOR = 3;
 const EVENT_TIMEOUT = 3 * 60 * 1000;
 const MIN_PERIODIC_INTERVAL = 12 * 60 * 60 * 1000;
 
-const state: {
-  fire: Fire | null;
-  loaded: { oneShot: Array<OneShot>; periodic: Array<Periodic> } | null;
-  firing: Map<OneShot, boolean>;
-  timer: ReturnType<typeof setTimeout> | null;
-} = { fire: null, loaded: null, firing: new Map(), timer: null };
-
-function entries(): { oneShot: Array<OneShot>; periodic: Array<Periodic> } {
-  if (state.loaded != null) return state.loaded;
-  let loaded = { oneShot: [], periodic: [] };
-  try {
+const pageStore: SyncStore = {
+  load: () => {
     const text = nativeHost()?.cache?.load();
     const all = JSON.parse(text == null || text === "" ? "{}" : text) as Record<
       string,
       string
     >;
-    const stored = all[STORE_KEY];
+    return all[SYNC_KEY] ?? null;
+  },
+  save: (value) => {
+    nativeHost()?.cache?.set(SYNC_KEY, value);
+  },
+};
+
+const state: {
+  fire: Fire | null;
+  store: SyncStore;
+  loaded: { oneShot: Array<OneShot>; periodic: Array<Periodic> } | null;
+  firing: Map<OneShot, boolean>;
+  timer: ReturnType<typeof setTimeout> | null;
+} = {
+  fire: null,
+  store: pageStore,
+  loaded: null,
+  firing: new Map(),
+  timer: null,
+};
+
+function entries(): { oneShot: Array<OneShot>; periodic: Array<Periodic> } {
+  if (state.loaded != null) return state.loaded;
+  let loaded = { oneShot: [], periodic: [] };
+  try {
+    const stored = state.store.load();
     if (stored != null) loaded = JSON.parse(stored) as typeof loaded;
   } catch {}
   state.loaded = loaded;
@@ -47,8 +68,7 @@ function entries(): { oneShot: Array<OneShot>; periodic: Array<Periodic> } {
 
 function persist(): void {
   const { oneShot, periodic } = entries();
-  nativeHost()?.cache?.set(
-    STORE_KEY,
+  state.store.save(
     oneShot.length === 0 && periodic.length === 0
       ? null
       : JSON.stringify({ oneShot, periodic }),
@@ -99,7 +119,6 @@ async function runOneShot(entry: OneShot): Promise<void> {
     entry.next =
       Date.now() + RETRY_DELAY * RETRY_FACTOR ** (entry.attempts - 1);
   persist();
-  schedule();
 }
 
 async function runPeriodic(entry: Periodic): Promise<void> {
@@ -108,10 +127,13 @@ async function runPeriodic(entry: Periodic): Promise<void> {
   entry.next = Date.now() + Math.max(entry.minInterval, MIN_PERIODIC_INTERVAL);
   persist();
   const outcome = fire(entry.scope, "periodicsync", { tag: entry.tag });
-  if ((await inTime(outcome)) === null) {
-    remove(entries().periodic, entry);
-    persist();
-  }
+  if ((await inTime(outcome)) !== null) return;
+  remove(entries().periodic, entry);
+  persist();
+}
+
+async function run(entry: OneShot | Periodic): Promise<void> {
+  await ("attempts" in entry ? runOneShot(entry) : runPeriodic(entry));
   schedule();
 }
 
@@ -124,11 +146,11 @@ function schedule(): void {
   const { oneShot, periodic } = entries();
   for (const entry of oneShot) {
     if (state.firing.has(entry)) continue;
-    if (entry.next <= now) void runOneShot(entry);
+    if (entry.next <= now) void run(entry);
     else soonest = Math.min(soonest, entry.next);
   }
   for (const entry of periodic) {
-    if (entry.next <= now) void runPeriodic(entry);
+    if (entry.next <= now) void run(entry);
     else soonest = Math.min(soonest, entry.next);
   }
   if (soonest !== Infinity)
@@ -201,4 +223,23 @@ export function listenToSync(fire: Fire): void {
   state.fire = fire;
   addEventListener("online", schedule);
   schedule();
+}
+
+export async function runDueSyncs(
+  scope: string,
+  fire: Fire,
+  store: SyncStore,
+): Promise<void> {
+  Object.assign(state, { fire, store, loaded: null });
+  state.firing.clear();
+  const now = Date.now();
+  const { oneShot, periodic } = entries();
+  const due = [...oneShot, ...periodic].filter(
+    (entry) => entry.scope === scope && entry.next <= now,
+  );
+  await Promise.all(
+    due.map(async (entry) =>
+      "attempts" in entry ? runOneShot(entry) : runPeriodic(entry),
+    ),
+  );
 }

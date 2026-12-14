@@ -2,6 +2,7 @@ import Foundation
 
 final class StorageHost: SnStorageSpec {
   static var sessions: Dictionary<String, Dictionary<String, String>> = [:]
+  static var version = 0.0
 
   func session(origin: String) -> [String: String] {
     Self.sessions[origin] ?? [:]
@@ -9,10 +10,16 @@ final class StorageHost: SnStorageSpec {
 
   func setSession(origin: String, key: String, value: String?) {
     Self.sessions[origin, default: [:]][key] = value
+    Self.version += 1
   }
 
   func clearSession(origin: String) {
     Self.sessions[origin] = nil
+    Self.version += 1
+  }
+
+  func sessionVersion(origin: String) -> Double {
+    Self.version
   }
 
   @MainActor func read(origin: String, ranges: Data, limit: Double?, isReverse: Bool) async throws -> Data {

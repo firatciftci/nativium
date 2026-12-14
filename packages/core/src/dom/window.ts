@@ -50,6 +50,7 @@ import Clipboard from "#web/clipboard.native";
 import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
+import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   deviceInterfaces,
@@ -137,7 +138,7 @@ import {
   serviceWorkerInterfaces,
 } from "#web/service-workers";
 import { installSharing } from "#web/share";
-import { hostDataStore, reloadStorages, StorageEvent } from "#web/storage";
+import { hostDataStore, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
 import {
   browserIdentity,
@@ -184,6 +185,7 @@ import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
+import { installStorageEvents } from "./storage-events.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
@@ -894,6 +896,7 @@ export function installWindow(): void {
   const host = nativeHost();
   installNavigation();
   installFrames();
+  installStorageEvents();
   installNamedProperties();
   if (Object.getPrototypeOf(globalThis) !== Window.prototype)
     Object.setPrototypeOf(globalThis, Window.prototype);
@@ -1011,6 +1014,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
     ...Object.getOwnPropertyDescriptors(installMediaDevices()),
+    ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
@@ -1142,6 +1146,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...credentialsInterfaces(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,
@@ -1151,7 +1156,6 @@ export function installWindow(): void {
   exposeInterfaces();
   if (host == null) return;
   installPrerender(host, () => relativeTime(rawTime()), {
-    reload: reloadStorages,
     visible: () => {
       setHidden(false);
     },

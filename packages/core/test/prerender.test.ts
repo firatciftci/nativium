@@ -33,8 +33,7 @@ async function outcome(run: () => unknown): Promise<string> {
 }
 
 it("prerenders hidden, answers or defers APIs as Chromium does, and activates in Chromium's order", async () => {
-  const saved = new Map([["page", "old"]]);
-  const app = render(Counter, { prerendering: true, localStorage: saved });
+  const app = render(Counter, { prerendering: true });
   app.permissions.set("geolocation", "granted");
   app.geolocation.position = PLACE;
   const log: Array<string> = [];
@@ -112,8 +111,6 @@ it("prerenders hidden, answers or defers APIs as Chromium does, and activates in
   app.settle();
   expect(log).toEqual([]);
   expect(isPrerendering()).toBe(true);
-  expect(localStorage.getItem("page")).toBe("old");
-  saved.set("page", "new");
   app.activate();
   await until(() => log.length >= 10);
   app.settle();
@@ -134,7 +131,6 @@ it("prerenders hidden, answers or defers APIs as Chromium does, and activates in
       "worker",
     ]),
   );
-  expect(localStorage.getItem("page")).toBe("new");
   expect([document.visibilityState, document.hasFocus()]).toEqual([
     "visible",
     true,

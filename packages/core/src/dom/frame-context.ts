@@ -35,6 +35,7 @@ import {
 } from "#web/events";
 import { exposeInterfaces, installToString, replaceable } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
+import { documentStorage } from "#web/storage";
 import type { FrameNavigable } from "./navigation.ts";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
@@ -68,6 +69,8 @@ const OWN = new Set([
   "length",
   "name",
   "origin",
+  "localStorage",
+  "sessionStorage",
   "innerWidth",
   "innerHeight",
   "outerWidth",
@@ -280,6 +283,14 @@ export class FrameWindow extends EventTarget {
 
   get document(): SNDocument {
     return this.#context.document;
+  }
+
+  get localStorage(): Storage {
+    return documentStorage(this.#context.document, localStorage);
+  }
+
+  get sessionStorage(): Storage {
+    return documentStorage(this.#context.document, sessionStorage);
   }
 
   get location(): object {
@@ -591,7 +602,9 @@ export class FrameContext {
         new PageTransitionEvent("pageshow", { persisted: false }),
         true,
       );
-      this.isComplete = true;
+      setTimeout(() => {
+        if (this.document === next) this.isComplete = true;
+      }, 0);
     });
   }
 
@@ -660,6 +673,11 @@ function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
   return found instanceof ElementClass && ownerOf(found) === owner
     ? found
     : null;
+}
+
+export function frameWindowOf(owner: SNDocument): FrameWindow | null {
+  const context = contexts.get(owner);
+  return context?.document === owner ? context.window : null;
 }
 
 frameMembers.defaultView = {

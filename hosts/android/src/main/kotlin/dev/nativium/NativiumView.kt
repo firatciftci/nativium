@@ -91,6 +91,7 @@ public class NativiumView @JvmOverloads public constructor(
   init {
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
+    LivePages.opened()
   }
 
   internal val overlays = Overlays(this)
@@ -251,6 +252,7 @@ public class NativiumView @JvmOverloads public constructor(
     nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
+    LivePages.closed(context)
   }
 
   private fun prepare() {
@@ -534,6 +536,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun storageSet(key: String, value: String?, scope: Int) = stores[scope].set(key, value)
 
   internal fun storageClear(scope: Int) = stores[scope].clear()
+
+  internal fun storageVersion(scope: Int): Double = stores[scope].version
 
   internal fun createScroll(id: Int) = ScrollBox(context, id, ::scrolled)
 

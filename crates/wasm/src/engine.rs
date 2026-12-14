@@ -10,8 +10,16 @@ static PULLEY: OnceLock<Engine> = OnceLock::new();
 static BUNDLED: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 pub const PRECOMPILED: &str = "pulley";
+pub const IOS_DEVICE: &str = "aarch64-apple-ios";
+pub const IOS_SIMULATOR: &str = "aarch64-apple-ios-sim";
 
-fn config(is_pulley: bool) -> Config {
+enum Target<'a> {
+    Host,
+    Pulley,
+    Ios(&'a str),
+}
+
+fn config(target: &Target<'_>) -> Config {
     let mut config = Config::new();
     config.signals_based_traps(false);
     config.wasm_gc(true);
@@ -25,27 +33,46 @@ fn config(is_pulley: bool) -> Config {
     config.wasm_extended_const(true);
     #[cfg(unix)]
     config.with_host_memory(Arc::new(crate::linear::Creator));
-    if is_pulley {
-        config.target("pulley64").expect("pulley64 is built in");
+    if let Target::Pulley | Target::Ios(_) = target {
         config.memory_reservation(0);
         config.memory_guard_size(0);
         config.memory_reservation_for_growth(16 << 20);
-    } else {
-        config.wasm_threads(true);
+    }
+    match target {
+        Target::Pulley => {
+            config.target("pulley64").expect("pulley64 is built in");
+        }
+        Target::Ios(triple) => {
+            config.target(triple).expect("the iOS targets are built in");
+            config.wasm_threads(true);
+        }
+        Target::Host => {
+            config.wasm_threads(true);
+        }
     }
     config.shared_memory(true);
     config
+}
+
+pub fn native_config(triple: &str) -> Config {
+    config(&Target::Ios(triple))
+}
+
+pub fn host_config() -> Config {
+    config(&Target::Host)
 }
 
 pub fn engine() -> &'static Engine {
     if cfg!(target_os = "ios") {
         return pulley();
     }
-    ENGINE.get_or_init(|| Engine::new(&config(false)).expect("the engine configuration is valid"))
+    ENGINE.get_or_init(|| Engine::new(&host_config()).expect("the engine configuration is valid"))
 }
 
 pub fn pulley() -> &'static Engine {
-    PULLEY.get_or_init(|| Engine::new(&config(true)).expect("the engine configuration is valid"))
+    PULLEY.get_or_init(|| {
+        Engine::new(&config(&Target::Pulley)).expect("the engine configuration is valid")
+    })
 }
 
 pub fn key(bytes: &[u8]) -> String {
@@ -55,12 +82,30 @@ pub fn key(bytes: &[u8]) -> String {
         .collect()
 }
 
-pub fn precompile(bytes: &[u8]) -> wasmtime::Result<Vec<u8>> {
-    pulley().precompile_module(bytes).or_else(|error| {
+fn precompile_with(engine: &Engine, bytes: &[u8]) -> wasmtime::Result<Vec<u8>> {
+    engine.precompile_module(bytes).or_else(|error| {
         crate::legacy::translate(bytes).map_or(Err(error), |translated| {
-            pulley().precompile_module(&translated)
+            engine.precompile_module(&translated)
         })
     })
+}
+
+pub fn precompile(bytes: &[u8]) -> wasmtime::Result<Vec<u8>> {
+    precompile_with(pulley(), bytes)
+}
+
+pub fn precompile_native(bytes: &[u8], triple: &str) -> wasmtime::Result<Vec<u8>> {
+    static DEVICE: OnceLock<Engine> = OnceLock::new();
+    static SIMULATOR: OnceLock<Engine> = OnceLock::new();
+    let cell = match triple {
+        IOS_DEVICE => &DEVICE,
+        IOS_SIMULATOR => &SIMULATOR,
+        _ => return Err(wasmtime::Error::msg(format!("no native target {triple}"))),
+    };
+    let engine = cell.get_or_init(|| {
+        Engine::new(&native_config(triple)).expect("the engine configuration is valid")
+    });
+    precompile_with(engine, bytes)
 }
 
 pub fn load(engine: &Engine, directory: &Path, bytes: &[u8]) -> Option<Module> {

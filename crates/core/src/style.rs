@@ -657,6 +657,7 @@ pub struct ComputedStyle {
     pub opacity: f32,
     pub background_color: ColorValue,
     pub color: Rgba,
+    pub font_keyword: Option<(u8, f32)>,
     pub font_size: f32,
     pub font_weight: f32,
     pub italic: bool,
@@ -725,6 +726,7 @@ pub struct ComputedStyle {
     pub contain_intrinsic: [container::Intrinsic; 2],
     pub content_visibility: u8,
     pub skipped: bool,
+    pub transition_scope: bool,
     pub unrendered: bool,
     pub locked: bool,
     pub grid: Rc<Grid>,
@@ -1141,6 +1143,7 @@ impl ComputedStyle {
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
             color: Rgba::BLACK,
             font_size: env.medium(),
+            font_keyword: Some((MEDIUM_KEYWORD, 1.0)),
             font_weight: 400.0,
             italic: false,
             oblique: None,
@@ -1211,6 +1214,7 @@ impl ComputedStyle {
             contain_intrinsic: [container::Intrinsic::default(); 2],
             content_visibility: container::VISIBLE,
             skipped: false,
+            transition_scope: false,
             unrendered: false,
             locked: false,
             grid: Rc::new(Grid::default()),
@@ -1237,6 +1241,7 @@ impl ComputedStyle {
         let mut style = Self {
             color: parent.color,
             font_size: parent.font_size,
+            font_keyword: parent.font_keyword,
             font_weight: parent.font_weight,
             italic: parent.italic,
             oblique: parent.oblique,
@@ -1565,6 +1570,8 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         match name {
             "overflow-x" => return "overflow-y".to_owned(),
             "overflow-y" => return "overflow-x".to_owned(),
+            "overscroll-behavior-x" => return "overscroll-behavior-y".to_owned(),
+            "overscroll-behavior-y" => return "overscroll-behavior-x".to_owned(),
             _ => {}
         }
         if !name.starts_with("border-") {
@@ -1603,6 +1610,48 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         .map(|part| side(part).unwrap_or(part))
         .collect::<Vec<&str>>()
         .join("-")
+}
+
+const FONT_KEYWORDS: [&str; 8] = [
+    "xx-small",
+    "x-small",
+    "small",
+    "medium",
+    "large",
+    "x-large",
+    "xx-large",
+    "xxx-large",
+];
+const MEDIUM_KEYWORD: u8 = 3;
+const KEYWORD_SIZES: [f32; 8] = [9.0, 10.0, 13.0, 16.0, 18.0, 24.0, 32.0, 48.0];
+const MONOSPACE_SIZES: [f32; 8] = [9.0, 10.0, 12.0, 13.0, 16.0, 20.0, 26.0, 39.0];
+
+fn is_monospace(family: &str) -> bool {
+    family.trim().eq_ignore_ascii_case("monospace")
+}
+
+fn keyword_font_size(index: u8, family: &str, medium: f32) -> f32 {
+    let table = if is_monospace(family) {
+        &MONOSPACE_SIZES
+    } else {
+        &KEYWORD_SIZES
+    };
+    table[usize::from(index).min(table.len() - 1)] / 16.0 * medium
+}
+
+fn parent_relative(value: &str) -> Option<f32> {
+    if let Some(percent) = value.strip_suffix('%') {
+        return percent
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .map(|percent| percent / 100.0);
+    }
+    let number = value.strip_suffix("em")?;
+    if number.ends_with('r') {
+        return None;
+    }
+    number.trim().parse::<f32>().ok()
 }
 
 pub(crate) fn logical(name: &str) -> Option<String> {
@@ -1656,6 +1705,10 @@ pub(crate) fn logical(name: &str) -> Option<String> {
             "max-block-size" => "max-height",
             "contain-intrinsic-inline-size" => "contain-intrinsic-width",
             "contain-intrinsic-block-size" => "contain-intrinsic-height",
+            "overflow-inline" => "overflow-x",
+            "overflow-block" => "overflow-y",
+            "overscroll-behavior-inline" => "overscroll-behavior-x",
+            "overscroll-behavior-block" => "overscroll-behavior-y",
             _ => return None,
         }
         .to_owned(),
@@ -3010,7 +3063,10 @@ impl ComputedStyle {
             "opacity" => self.opacity = from.opacity,
             "background-color" => self.background_color = from.background_color,
             "color" => self.color = from.color,
-            "font-size" => self.font_size = from.font_size,
+            "font-size" => {
+                self.font_size = from.font_size;
+                self.font_keyword = from.font_keyword;
+            }
             "font-weight" => self.font_weight = from.font_weight,
             "font-style" => {
                 self.italic = from.italic;
@@ -3584,35 +3640,52 @@ impl ComputedStyle {
                 .is_some(),
             "font-size" => {
                 let parent_size = parent.font_size;
-                let size = match value {
-                    "xx-small" => Some(9.0 / 16.0),
-                    "x-small" => Some(10.0 / 16.0),
-                    "small" => Some(13.0 / 16.0),
-                    "medium" => Some(1.0),
-                    "large" => Some(18.0 / 16.0),
-                    "x-large" => Some(1.5),
-                    "xx-large" => Some(2.0),
-                    "xxx-large" => Some(3.0),
-                    _ => None,
-                }
-                .map(|factor| factor * units.medium)
-                .or(match value {
-                    "smaller" => Some(parent_size / 1.2),
-                    "larger" => Some(parent_size * 1.2),
-                    "math" => Some(
-                        parent_size
-                            * typography::math_scale(parent.text.math_depth, self.text.math_depth),
-                    ),
-                    _ => None,
-                })
-                .or_else(|| {
-                    let font_units = Units {
-                        em: parent_size,
-                        ..*units
-                    };
-                    values::length(value, &font_units).map(|l| l.resolve(parent_size))
-                });
-                size.map(|v| self.font_size = v.max(0.0)).is_some()
+                let keyword = FONT_KEYWORDS.iter().position(|&keyword| keyword == value);
+                let size = keyword
+                    .map(|index| KEYWORD_SIZES[index] / 16.0 * units.medium)
+                    .or(match value {
+                        "smaller" => Some(parent_size / 1.2),
+                        "larger" => Some(parent_size * 1.2),
+                        "math" => Some(
+                            parent_size
+                                * typography::math_scale(
+                                    parent.text.math_depth,
+                                    self.text.math_depth,
+                                ),
+                        ),
+                        _ => None,
+                    })
+                    .or_else(|| {
+                        let font_units = Units {
+                            em: parent_size,
+                            ..*units
+                        };
+                        values::length(value, &font_units).map(|l| l.resolve(parent_size))
+                    });
+                let Some(size) = size else {
+                    return false;
+                };
+                self.font_size = size.max(0.0);
+                self.font_keyword = match keyword {
+                    Some(index) => u8::try_from(index).ok().map(|index| (index, 1.0)),
+                    None => {
+                        let factor = match value {
+                            "smaller" => Some(1.0 / 1.2),
+                            "larger" => Some(1.2),
+                            "math" => Some(typography::math_scale(
+                                parent.text.math_depth,
+                                self.text.math_depth,
+                            )),
+                            _ => parent_relative(value),
+                        };
+                        factor.and_then(|factor| {
+                            parent
+                                .font_keyword
+                                .map(|(index, scale)| (index, scale * factor))
+                        })
+                    }
+                };
+                true
             }
             "font-weight" => {
                 let weight = match value {
@@ -4148,8 +4221,12 @@ impl ComputedStyle {
                     self.view_transition_name = Rc::from("");
                     return true;
                 }
-                if !is_ident(value) {
+                if !is_ident(value) || value.eq_ignore_ascii_case("auto") {
                     return false;
+                }
+                if value.eq_ignore_ascii_case("match-element") {
+                    self.view_transition_name = Rc::from("match-element");
+                    return true;
                 }
                 self.view_transition_name = Rc::from(value);
                 true
@@ -5348,6 +5425,15 @@ pub struct Dependencies {
     pub focus_within: bool,
     pub containers: bool,
     pub query_units: bool,
+    pub snaps: bool,
+}
+
+fn declares_snap(declaration: &Declaration) -> bool {
+    declaration.name == "scroll-snap-type"
+}
+
+pub fn declares_snap_inline(css: &str) -> bool {
+    css.contains("scroll-snap-type")
 }
 
 fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Display {
@@ -6320,6 +6406,12 @@ impl Styler {
         let mut dependencies = Dependencies::default();
         let mut invalidation = crate::invalidation::Map::default();
         for entry in &self.entries {
+            dependencies.snaps |= entry
+                .sheet
+                .keyframes
+                .iter()
+                .flat_map(|keyframes| keyframes.frames.iter())
+                .any(|(_, declarations)| declarations.iter().any(declares_snap));
             for rule in &entry.sheet.rules {
                 for selector in &rule.selectors {
                     invalidation.add(selector);
@@ -6329,6 +6421,7 @@ impl Styler {
                     .iter()
                     .any(|declaration| uses_query_units(&declaration.value));
                 dependencies.query_units |= query_units;
+                dependencies.snaps |= rule.declarations.iter().any(declares_snap);
                 dependencies.containers |= query_units || !rule.containers.is_empty();
                 for selector in &rule.selectors {
                     let text = selector.to_css_string();
@@ -7792,8 +7885,14 @@ impl Styler {
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "math-depth") {
             apply(&mut style, "math-depth", value, &units);
         }
+        if let Some((_, value)) = declared.iter().find(|(k, _)| k == "font-family") {
+            apply(&mut style, "font-family", value, &units);
+        }
         if let Some((_, value)) = declared.iter().find(|(k, _)| k == "font-size") {
             apply(&mut style, "font-size", value, &units);
+        }
+        if let Some((index, scale)) = style.font_keyword {
+            style.font_size = keyword_font_size(index, &style.font_family, units.medium) * scale;
         }
         units.em = style.font_size;
         if is_root {
@@ -7814,7 +7913,12 @@ impl Styler {
         for (name, value) in &declared {
             if !matches!(
                 name.as_str(),
-                "font-size" | "line-height" | "color" | "color-scheme" | "math-depth"
+                "font-size"
+                    | "font-family"
+                    | "line-height"
+                    | "color"
+                    | "color-scheme"
+                    | "math-depth"
             ) {
                 apply(&mut style, name, value, &units);
             }

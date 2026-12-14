@@ -36,6 +36,7 @@ import { shell } from "./frame-shell.ts";
 import { decode, encode } from "./frame-wire.ts";
 import { treeHooks } from "./lists.ts";
 import { incumbentWindow } from "./realms.ts";
+import { selectionHooks } from "./selection.ts";
 import { SANDBOX_FLAGS } from "./token-list.ts";
 import { windowTarget } from "./window-target.ts";
 
@@ -462,6 +463,18 @@ export function childFrames(owner: SNDocument): Array<SNElement> {
   return childOrder.get(owner) ?? [];
 }
 
+export function documentTree(
+  owner: SNDocument = document,
+  found: Array<SNDocument> = [],
+): Array<SNDocument> {
+  found.push(owner);
+  for (const frame of childFrames(owner)) {
+    const inner = Reflect.get(frame, "contentDocument") as SNDocument | null;
+    if (inner != null) documentTree(inner, found);
+  }
+  return found;
+}
+
 function* framesIn(node: SNNode): Generator<SNElement> {
   if (elements.size === 0 || !(node instanceof ElementClass)) return;
   if (slots(node).tag === "iframe") yield node;
@@ -589,6 +602,7 @@ function reflectString(attribute: string): PropertyDescriptor {
 export function installFrames(): void {
   if (installed.isDone) return;
   installed.isDone = true;
+  selectionHooks.documents = () => documentTree();
   const tokens = new WeakMap<SNElement, DOMTokenList>();
   interfaces.define({
     srcdoc: {

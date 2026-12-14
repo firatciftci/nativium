@@ -457,3 +457,47 @@ it("clips highlights to scroll containers", () => {
     pieces.map(({ x, y, width, height }) => [x, y, width, height]),
   ).toEqual([[8, box.y + 5, 170, 5]]);
 });
+
+it("paints every frame's selection, with Chromium's inactive colors outside the focused document", async () => {
+  const view = open();
+  const frame = document.createElement("iframe");
+  frame.srcdoc =
+    '<body style="margin:0"><p id="t">plain</p><p id="u">styled</p><style>#u::selection { background: rgb(0, 128, 0); color: white; }</style></body>';
+  await new Promise((resolve) => {
+    frame.addEventListener("load", resolve);
+    document.body.append(frame);
+  });
+  const inner = frame.contentDocument!;
+  inner.getSelection()?.selectAllChildren(inner.body);
+  const main = document.querySelector("p") as HTMLElement;
+  document.getSelection()?.selectAllChildren(main);
+  await changes();
+  const colors = (): Array<[string, string | null, string]> =>
+    (view.textSelection()?.pieces ?? []).map((piece) => [
+      piece.text,
+      piece.background,
+      piece.color,
+    ]);
+  const mainText = main.textContent;
+  expect(colors()).toEqual(
+    expect.arrayContaining([
+      ["plain", "rgb(200, 200, 200)", "rgb(50, 50, 50)"],
+      ["styled", "rgb(0, 128, 0)", "rgb(255, 255, 255)"],
+    ]),
+  );
+  expect(
+    colors().some(
+      ([text, background]) =>
+        mainText.includes(text) && background === "rgba(51, 181, 229, 0.4)",
+    ),
+  ).toBe(true);
+  document.getSelection()?.removeAllRanges();
+  await changes();
+  expect(colors()).toEqual([
+    ["plain", "rgb(200, 200, 200)", "rgb(50, 50, 50)"],
+    ["styled", "rgb(0, 128, 0)", "rgb(255, 255, 255)"],
+  ]);
+  frame.remove();
+  await changes();
+  expect(view.textSelection()).toBeNull();
+});

@@ -2,6 +2,7 @@ import type { ValidityFlag } from "#validity";
 import {
   associate,
   createBareElement,
+  descendants,
   formOwner,
   html,
   interfaces,
@@ -10,6 +11,7 @@ import {
   isDisabledControl,
   isMainDocumentNode,
   reacting,
+  registryOf,
   revalidate,
   setAriaElements,
   setCustomHooks,
@@ -20,7 +22,9 @@ import {
   slots,
   SNDocument,
   SNElement,
+  SNFragment,
   SNNode,
+  SNShadowRoot,
 } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl, slotted } from "#web/idl";
@@ -59,12 +63,19 @@ const FORM_CALLBACKS = [
   "formStateRestoreCallback",
 ];
 
-const byName = new Map<string, Definition>();
-const byConstructor = new Map<object, Definition>();
+type Registry = {
+  byName: Map<string, Definition>;
+  byConstructor: Map<object, Definition>;
+  waiting: Map<string, Promise<unknown>>;
+  resolvers: Map<string, (value: unknown) => void>;
+};
+
+const registries = new WeakMap<object, Registry>();
+const constructing = new Map<object, Definition>();
+const primary: { registry: CustomElementRegistry | null } = { registry: null };
+const counts = { definitions: 0 };
 const states = new WeakMap<SNElement, State>();
 const definitions = new WeakMap<SNElement, Definition>();
-const waiting = new Map<string, Promise<unknown>>();
-const resolvers = new Map<string, (value: unknown) => void>();
 const stack: Array<Array<SNElement>> = [];
 const reactions = new Map<SNElement, Array<() => void>>();
 const defining = { isActive: false };
@@ -132,10 +143,11 @@ function customCall(
 }
 
 function lookup(element: SNElement): Definition | undefined {
-  if (!isMainDocumentNode(element)) return;
-  const definition = byName.get(
-    slots(element).customName ?? slots(element).tag,
-  );
+  const registry = registryOf(element);
+  if (registry == null) return;
+  const definition = registries
+    .get(registry)
+    ?.byName.get(slots(element).customName ?? slots(element).tag);
   if (definition?.localName !== slots(element).tag) return;
   if (
     slots(element).customName == null &&
@@ -170,10 +182,7 @@ function upgrade(element: SNElement, definition: Definition): void {
         );
       states.set(element, "precustomized");
       if (definition.isFormAssociated) associate(element);
-      const result: unknown = Reflect.construct(
-        definition.constructor as new () => unknown,
-        [],
-      );
+      const result = constructAs(definition);
       if (result !== element)
         throw new TypeError(
           "Failed to construct 'CustomElement': The result must be the same as the element being upgraded.",
@@ -190,6 +199,17 @@ function upgrade(element: SNElement, definition: Definition): void {
     setDefined(element, true);
     syncAssociation(element);
   });
+}
+
+function constructAs(definition: Definition): unknown {
+  const previous = constructing.get(definition.constructor);
+  constructing.set(definition.constructor, definition);
+  try {
+    return Reflect.construct(definition.constructor as new () => unknown, []);
+  } finally {
+    if (previous == null) constructing.delete(definition.constructor);
+    else constructing.set(definition.constructor, previous);
+  }
 }
 
 function tryUpgrade(element: SNElement): void {
@@ -219,7 +239,9 @@ formStateHooks.restore = (element, saved) => {
 };
 
 setCustomHooks({
-  isActive: () => byName.size > 0,
+  isActive: () => counts.definitions > 0,
+  global: () => primary.registry,
+  isRegistry: (value) => registries.has(value as object),
   isDefined: (element) => lookup(element) != null,
   enter() {
     stack.push([]);
@@ -327,7 +349,11 @@ function listedValue(name: string, element: SNElement): unknown {
 }
 
 function construct(target: unknown, name: string): SNElement {
-  const definition = byConstructor.get(target as object);
+  const definition =
+    constructing.get(target as object) ??
+    (primary.registry == null
+      ? undefined
+      : registries.get(primary.registry)?.byConstructor.get(target as object));
   if (definition == null || typeof target !== "function")
     throw new TypeError(`Failed to construct '${name}': Illegal constructor`);
   const prototype: unknown = Reflect.get(target, "prototype");
@@ -418,7 +444,22 @@ function built(
   };
 }
 
+function own(registry: CustomElementRegistry): Registry {
+  const found = registries.get(registry);
+  if (found == null) throw new TypeError("Illegal invocation");
+  return found;
+}
+
 class CustomElementRegistry {
+  constructor() {
+    registries.set(this, {
+      byName: new Map(),
+      byConstructor: new Map(),
+      waiting: new Map(),
+      resolvers: new Map(),
+    });
+  }
+
   define(
     name: string,
     constructor: unknown,
@@ -429,6 +470,7 @@ class CustomElementRegistry {
         "Failed to execute 'define' on 'CustomElementRegistry': parameter 2 is not of type 'Function'.",
       );
     if (!isCustomName(name)) throw invalidName(name);
+    const { byName, byConstructor, resolvers, waiting } = own(this);
     if (byName.has(name))
       throw new DOMException(
         `Failed to execute 'define' on 'CustomElementRegistry': the name "${name}" has already been used with this registry`,
@@ -459,6 +501,7 @@ class CustomElementRegistry {
     }
     byName.set(name, definition);
     byConstructor.set(constructor, definition);
+    counts.definitions += 1;
     reacting(() => {
       for (const element of [html, ...shadowIncluding(html)])
         if (
@@ -473,17 +516,18 @@ class CustomElementRegistry {
   }
 
   get(name: string): unknown {
-    return byName.get(name)?.constructor;
+    return own(this).byName.get(name)?.constructor;
   }
 
   getName(constructor: unknown): string | null {
-    return byConstructor.get(constructor as object)?.name ?? null;
+    return own(this).byConstructor.get(constructor as object)?.name ?? null;
   }
 
-  async whenDefined(name: string): Promise<unknown> {
-    if (!isCustomName(name)) throw invalidName(name);
+  whenDefined(name: string): PromiseLike<unknown> {
+    if (!isCustomName(name)) return Promise.reject(invalidName(name));
+    const { byName, waiting, resolvers } = own(this);
     const found = byName.get(name);
-    if (found != null) return found.constructor;
+    if (found != null) return Promise.resolve(found.constructor);
     const existing = waiting.get(name);
     if (existing != null) return existing;
     const promise = new Promise<unknown>((resolve) => {
@@ -498,15 +542,29 @@ class CustomElementRegistry {
       throw new TypeError(
         "Failed to execute 'initialize' on 'CustomElementRegistry': parameter 1 is not of type 'Node'.",
       );
+    const isGlobal = this === primary.registry;
     if (
-      root instanceof SNDocument
+      isGlobal &&
+      (root instanceof SNDocument
         ? root.documentElement !== html
-        : !isMainDocumentNode(root)
+        : !isMainDocumentNode(root))
     )
       throw new DOMException(
         "Failed to execute 'initialize' on 'CustomElementRegistry': The registry provided is a global registry from another document",
         "NotSupportedError",
       );
+    const value = isGlobal ? undefined : this;
+    if (root instanceof SNShadowRoot && slots(root).registry === null)
+      slots(root).registry = value;
+    const start = root instanceof SNDocument ? root.documentElement : root;
+    if (!(start instanceof SNElement || start instanceof SNFragment)) return;
+    reacting(() => {
+      for (const element of [start, ...descendants(start)])
+        if (element instanceof SNElement && slots(element).registry === null) {
+          slots(element).registry = value;
+          tryUpgrade(element);
+        }
+    });
   }
 
   upgrade(root: SNNode): void {
@@ -520,7 +578,10 @@ class CustomElementRegistry {
   }
 }
 
+idl(CustomElementRegistry);
+
 const customElements = new CustomElementRegistry();
+primary.registry = customElements;
 
 const associations = new WeakMap<
   SNElement,

@@ -307,6 +307,63 @@ internal object NotificationPoster {
 
   fun vibration(pattern: List<Double>): LongArray = LongArray(pattern.size + 1) { if (it == 0) 0L else pattern[it - 1].toLong() }
 
+  fun isGranted(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+      (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+  suspend fun show(context: Context, request: NotificationRequest, local: (String) -> String) {
+    if (!isGranted(context)) throw DOMException.notAllowed("No notification permission has been granted for this origin.")
+    val pictures = NotificationResources.load(context.applicationContext, request, local)
+    if (request.showAt > System.currentTimeMillis()) return NotificationTriggers.schedule(context, request, pictures)
+    NotificationTriggers.cancel(context, request.key)
+    withContext(Dispatchers.Main) {
+      try {
+        post(context, request, pictures)
+      } catch (_: SecurityException) {
+        throw DOMException.notAllowed("No notification permission has been granted for this origin.")
+      }
+    }
+  }
+
+  fun displayed(context: Context): List<ShownNotification> =
+    context.getSystemService(NotificationManager::class.java).activeNotifications.mapNotNull {
+      val extras = it.notification.extras
+      extras.getString(NotificationResponses.ID)?.let { id -> ShownNotification(id, extras.getString(NotificationResponses.RECORD) ?: "") }
+    }
+
+  fun close(context: Context, keys: List<String>) {
+    for (key in keys) {
+      NotificationManagerCompat.from(context).cancel(key, 0)
+      NotificationTriggers.cancel(context, key)
+    }
+  }
+
+  fun requestOf(json: JSONObject): NotificationRequest {
+    val vibrate = json.optJSONArray("vibrate") ?: JSONArray()
+    val buttons = json.optJSONArray("buttons") ?: JSONArray()
+    return NotificationRequest(
+      id = json.optString("id"),
+      key = json.optString("key"),
+      title = json.optString("title"),
+      body = json.optString("body"),
+      isSilent = json.optBoolean("isSilent"),
+      isRenotify = json.optBoolean("isRenotify"),
+      icon = json.optString("icon"),
+      image = json.optString("image"),
+      badge = json.optString("badge"),
+      vibrate = List(vibrate.length()) { vibrate.optDouble(it) },
+      buttons =
+        List(buttons.length()) {
+          val button = buttons.getJSONObject(it)
+          NotificationButton(button.optString("action"), button.optString("title"), button.optString("icon"))
+        },
+      timestamp = json.optDouble("timestamp"),
+      showAt = json.optDouble("showAt"),
+      record = json.optString("record"),
+    )
+  }
+
   fun post(context: Context, request: NotificationRequest, pictures: NotificationPictures) {
     val code = request.id.hashCode()
     val dismissed =
@@ -349,13 +406,7 @@ internal object NotificationPoster {
 }
 
 internal class NotificationsHost : SnNotificationsSpec() {
-  private val manager: NotificationManagerCompat
-    get() = NotificationManagerCompat.from(context)
-
-  private fun isGranted(): Boolean =
-    manager.areNotificationsEnabled() &&
-      (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+  private fun isGranted(): Boolean = NotificationPoster.isGranted(context)
 
   private fun state(): NotificationsHostPermissionState {
     if (isGranted()) return NotificationsHostPermissionState.Granted
@@ -395,37 +446,15 @@ internal class NotificationsHost : SnNotificationsSpec() {
   }
 
   override suspend fun show(request: NotificationRequest) {
-    if (!isGranted()) throw DOMException.notAllowed("No notification permission has been granted for this origin.")
     val view = nativeView
-    val pictures =
-      NotificationResources.load(context.applicationContext, request) { url ->
-        view?.let { it.appFiles.uri(it.images.resolve(url)) } ?: url
-      }
-    if (request.showAt > System.currentTimeMillis()) return NotificationTriggers.schedule(context, request, pictures)
-    NotificationTriggers.cancel(context, request.key)
-    withContext(Dispatchers.Main) {
-      try {
-        NotificationPoster.post(context, request, pictures)
-      } catch (_: SecurityException) {
-        throw DOMException.notAllowed("No notification permission has been granted for this origin.")
-      }
-    }
+    NotificationPoster.show(context, request) { url -> view?.let { it.appFiles.uri(it.images.resolve(url)) } ?: url }
   }
 
-  override suspend fun displayed(): List<ShownNotification> =
-    context.getSystemService(NotificationManager::class.java).activeNotifications.mapNotNull {
-      val extras = it.notification.extras
-      extras.getString(NotificationResponses.ID)?.let { id -> ShownNotification(id, extras.getString(NotificationResponses.RECORD) ?: "") }
-    }
+  override suspend fun displayed(): List<ShownNotification> = NotificationPoster.displayed(context)
 
   override suspend fun scheduled(): List<String> = NotificationTriggers.ids(context)
 
-  override fun close(keys: List<String>) {
-    for (key in keys) {
-      manager.cancel(key, 0)
-      NotificationTriggers.cancel(context, key)
-    }
-  }
+  override fun close(keys: List<String>) = NotificationPoster.close(context, keys)
 
   override fun observe(member: SnNotificationsObservable, active: Boolean) {
     when (member) {

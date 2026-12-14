@@ -17,6 +17,7 @@ type Shot = {
   dpr: number;
   width: number;
   probes: Array<Rect>;
+  lacking: Array<number>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -117,6 +118,9 @@ details.marks[open] { anchor-name: --opened; }
 .g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(30 60 200); view-transition-name: sn-frame; view-transition-group: contain; }
 .vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
 .vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
+.g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
+.svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
+.svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -150,6 +154,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe shade near"><i></i></div>
 <div class="probe shade far"><i></i></div>
 <div class="probe vt"><b id="sn-vt"></b></div>
+<div class="probe svt"><b id="sn-svt"></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -170,7 +175,10 @@ const SETUP = `(() => {
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
-      transition.ready.then(() => {
+      const scope = document.querySelector(".svt");
+      if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
+      const scoped = scope.startViewTransition?.(() => document.getElementById("sn-svt").classList.add("moved"));
+      Promise.all([transition.ready, scoped?.ready]).then(() => {
         for (const animation of document.getAnimations()) {
           if (!animation.effect?.pseudoElement?.startsWith("::view-transition")) continue;
           animation.pause();
@@ -184,6 +192,7 @@ const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
+  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
 })`;
 
 function output(command: string, args: Array<string>): string {
@@ -319,11 +328,16 @@ async function capture(page: Page, width: number): Promise<Buffer> {
   return Buffer.from(data, "base64");
 }
 
-function overlay(full: Bitmap, visible: Bitmap, rows: number): void {
-  const [fx, fy] = origin(full);
+function overlay(
+  full: Bitmap,
+  visible: Bitmap,
+  rows: number,
+  [fx, fy]: [number, number],
+): void {
   const [vx, vy] = origin(visible);
   const span = Math.min(full.width - fx, visible.width - vx);
-  for (let row = 0; row < rows; row++) {
+  for (let row = -2; row < rows; row++) {
+    if (fy + row < 0 || vy + row < 0) continue;
     if (fy + row >= full.height || vy + row >= visible.height) return;
     const from = ((vy + row) * visible.width + vx) * 4;
     const to = ((fy + row) * full.width + fx) * 4;
@@ -507,6 +521,8 @@ async function native(): Promise<Shot> {
 
 let expected: Shot;
 let actual: Shot;
+let fallback: Shot | null = null;
+const reference = platform === "android" ? "Chrome" : "Chromium";
 try {
   execFileSync(
     "pnpm",
@@ -524,6 +540,8 @@ try {
     platform === "android"
       ? await chrome()
       : await oracle(actual.dpr, actual.width);
+  if (expected.lacking.length > 0)
+    fallback = await oracle(actual.dpr, Math.round(actual.width));
 } finally {
   server.close();
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
@@ -537,11 +555,26 @@ try {
     overlay(
       a,
       await decode(page, expected.visible),
-      Math.round(16 * expected.dpr),
+      Math.round(16 * actual.dpr),
+      [
+        Math.round((expected.probes[0]?.x ?? 0) * actual.dpr),
+        Math.round((expected.probes[0]?.y ?? 0) * actual.dpr),
+      ],
     );
   const b = await decode(page, actual.png);
   const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
-  const reference = platform === "android" ? "Chrome" : "Chromium";
+  if (fallback != null) {
+    const chromium = compare(
+      await decode(page, fallback.png),
+      b,
+      fallback.probes,
+      actual.probes,
+      actual.dpr,
+    );
+    for (const index of expected.lacking)
+      lines[index] =
+        `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
+  }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);

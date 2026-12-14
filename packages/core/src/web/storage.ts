@@ -22,7 +22,17 @@ export type StorageBackend = {
   load: () => string;
   set: (key: string, value: string | null) => void;
   clear: () => void;
+  version?: () => number;
 };
+
+export const storageHooks: {
+  changed: (
+    storage: Storage,
+    key: string | null,
+    oldValue: string | null,
+    newValue: string | null,
+  ) => void;
+} = { changed: () => {} };
 
 const QUOTA = 5_000_000;
 
@@ -47,23 +57,23 @@ type Slot = {
   items: Map<string, string> | null;
   backend: StorageBackend | null;
   size: number;
+  version: number | null;
 };
 
 const storages = slotted<Slot>();
 const builtIns = new Set<PropertyKey>();
-const backed = new Set<Slot>();
 
-export function reloadStorages(): void {
-  for (const slot of backed) {
-    slot.items = null;
-    slot.size = 0;
-  }
+function versionOf(slot: Slot): number | null {
+  return slot.backend?.version?.() ?? null;
 }
 
 function itemsOf(slot: Slot): Map<string, string> {
-  if (slot.items != null) return slot.items;
+  const version = versionOf(slot);
+  if (slot.items != null && version === slot.version) return slot.items;
   const items = new Map<string, string>();
   slot.items = items;
+  slot.size = 0;
+  slot.version = version;
   if (slot.backend == null) return items;
   const stored = JSON.parse(slot.backend.load() || "{}") as Record<
     string,
@@ -84,11 +94,14 @@ function isNamed(property: PropertyKey): property is string {
 export class Storage {
   [name: string]: unknown;
 
-  constructor(token?: symbol, backend: StorageBackend | null = null) {
+  constructor(
+    token?: symbol,
+    backend: StorageBackend | null = null,
+    shared: Slot | null = null,
+  ) {
     if (token !== STORAGE)
       throw new TypeError("Failed to construct 'Storage': Illegal constructor");
-    const slot: Slot = { items: null, backend, size: 0 };
-    if (backend != null) backed.add(slot);
+    const slot = shared ?? { items: null, backend, size: 0, version: null };
     const storage = new Proxy(this, {
       get(target, property, receiver) {
         if (!isNamed(property))
@@ -161,6 +174,8 @@ export class Storage {
     slot.size = size;
     items.set(name, text);
     slot.backend?.set(name, text);
+    slot.version = versionOf(slot);
+    storageHooks.changed(this, name, previous ?? null, text);
   }
 
   removeItem(key: string): void {
@@ -172,6 +187,8 @@ export class Storage {
     slot.size -= name.length + previous.length;
     items.delete(name);
     slot.backend?.set(name, null);
+    slot.version = versionOf(slot);
+    storageHooks.changed(this, name, previous, null);
   }
 
   clear(): void {
@@ -181,6 +198,8 @@ export class Storage {
     items.clear();
     slot.size = 0;
     slot.backend?.clear();
+    slot.version = versionOf(slot);
+    storageHooks.changed(this, null, null, null);
   }
 }
 
@@ -284,6 +303,29 @@ export function createStorage(backend: StorageBackend | null): Storage {
   return new Storage(STORAGE, backend);
 }
 
+const documentStorages = new WeakMap<object, Map<Slot, Storage>>();
+const owners = new WeakMap<Storage, object>();
+
+export function documentStorage(owner: object, area: Storage): Storage {
+  const slot = storages.slot(area);
+  const found = documentStorages.get(owner) ?? new Map<Slot, Storage>();
+  documentStorages.set(owner, found);
+  const existing = found.get(slot);
+  if (existing != null) return existing;
+  const storage = new Storage(STORAGE, null, slot);
+  owners.set(storage, owner);
+  found.set(slot, storage);
+  return storage;
+}
+
+export function storageOwner(storage: Storage): object | null {
+  return owners.get(storage) ?? null;
+}
+
+export function isSameArea(storage: Storage, other: Storage): boolean {
+  return storages.slot(storage) === storages.slot(other);
+}
+
 export function sessionBackend(origin: string): StorageBackend | null {
   if (!Host.supported) return null;
   return {
@@ -294,6 +336,7 @@ export function sessionBackend(origin: string): StorageBackend | null {
     clear: () => {
       Host.clearSession(origin);
     },
+    version: () => Host.sessionVersion(origin),
   };
 }
 

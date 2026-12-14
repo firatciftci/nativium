@@ -304,6 +304,16 @@ const SCENARIOS: Record<
     "<div class=f><div>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</div><div>AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</div></div>",
     { width: 384, height: 100, margin: 0 },
   ],
+  flexThenText: [
+    "@page { size: 384px 100px; margin: 10px } @page :right { margin-left: 120px } .f { display: flex } .f div { flex: 1 } p { margin: 0 }",
+    "<div class=f><div>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AX AY AZ</div><div>BX BY BZ</div></div><p>CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p>",
+    { width: 384, height: 100, margin: 0 },
+  ],
+  tableRowThenText: [
+    "@page { size: 384px 100px; margin: 10px } @page :right { margin-left: 120px } table { border-spacing: 0; width: 100% } td { padding: 0; vertical-align: top } td:first-child { width: 60px } p { margin: 0 }",
+    "<table><tr><td>AA</td><td>BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AX AY AZ BX BY BZ</td></tr><tr><td>CC</td><td>CC CC</td></tr></table><p>CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p>",
+    { width: 384, height: 100, margin: 0 },
+  ],
   positionedAcross: [
     "@page { size: 384px 100px; margin: 10px } @page :left { margin-left: 120px } .abs { position: absolute; top: 150px; left: 30px } .fix { position: fixed; top: 5px; right: 10px }",
     "<div class=abs>ABS</div><div class=fix>FIX</div><p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p>",
