@@ -387,6 +387,8 @@ export type CustomHooks = {
   enter: () => void;
   leave: () => void;
   formReset: (element: SNElement) => void;
+  global: () => object | null;
+  isRegistry: (value: unknown) => boolean;
 };
 
 export type FormAssociation = {
@@ -1151,6 +1153,7 @@ class ElementSlots extends NodeSlots {
   layerState = 0;
   grantedState = 0;
   customName: string | null = null;
+  registry: object | null | undefined = undefined;
   association: FormAssociation | null = null;
   validityState = 0;
   customValidity = "";
@@ -1221,6 +1224,7 @@ class ShadowSlots extends NodeSlots {
   readonly slotAssignment: "named" | "manual";
   readonly clonable: boolean;
   readonly serializable: boolean;
+  registry: object | null | undefined = undefined;
   slots = new Set<SNElement>();
 
   constructor(nodeId: number, host: SNElement, init: ShadowRootInit) {
@@ -1354,7 +1358,11 @@ export function attachFrame(host: SNElement, owner: SNDocument | null): void {
 }
 const owners = new WeakMap<object, SNDocument>();
 const foreign = { isPresent: false };
-const creating: { owner: SNDocument | null } = { owner: null };
+const creating: {
+  owner: SNDocument | null;
+  registry: object | null | undefined;
+  fallback: object | null;
+} = { owner: null, registry: undefined, fallback: null };
 const inertDocuments = new WeakMap<SNDocument, SNDocument>();
 
 export function isDocumentChild(node: SNNode): boolean {
@@ -2328,7 +2336,15 @@ export class SNElement extends SNNode {
   }
 
   attachShadow(init: ShadowRootInit): SNShadowRoot {
-    return attachShadow(this, init);
+    return attachShadow(
+      this,
+      init,
+      registryOption(
+        init.customElementRegistry,
+        executing("attachShadow", "Element"),
+        "ShadowRootInit",
+      ),
+    );
   }
 
   assignedNodes(options?: { flatten?: boolean }): Array<SNChild> {
@@ -3515,6 +3531,7 @@ type ShadowRootInit = {
   slotAssignment?: "named" | "manual";
   clonable?: boolean;
   serializable?: boolean;
+  customElementRegistry?: unknown;
 };
 
 export class SNShadowRoot extends SNFragment {
@@ -3567,7 +3584,7 @@ export class SNShadowRoot extends SNFragment {
   }
 
   setHTMLUnsafe(value: unknown): void {
-    replaceAll(this, [parseHTML(this.host, String(value), "body", true)]);
+    replaceAll(this, [parseHTML(this.host, String(value), "body", true, this)]);
   }
 
   get activeElement(): SNElement | null {
@@ -3642,7 +3659,11 @@ function canHost(element: SNElement): boolean {
   );
 }
 
-function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
+function attachShadow(
+  host: SNElement,
+  init: ShadowRootInit,
+  registry: object | null | undefined,
+): SNShadowRoot {
   const mode: unknown = init.mode;
   if (mode !== "open" && mode !== "closed") throw shadowModeError(mode);
   if (!canHost(host))
@@ -3656,6 +3677,7 @@ function attachShadow(host: SNElement, init: ShadowRootInit): SNShadowRoot {
       "NotSupportedError",
     );
   const root = new SNShadowRoot(bridge.id(), host, init);
+  slots(root).registry = registry;
   setOwner(root, ownerOf(host));
   slots(host).shadow = root;
   shadows.count += 1;
@@ -4782,27 +4804,33 @@ export class SNDocument extends EventTarget {
     );
   }
 
-  createElement(given: unknown, options?: string | { is?: string }): SNElement {
+  createElement(given: unknown, options?: unknown): SNElement {
     const name = String(given);
-    const customName =
-      typeof options === "object" ? (options.is ?? null) : null;
+    const { customName, registry } = creationOptions(options, "createElement");
     const { contentType } = slots(this);
     const isHTML = contentType === "text/html";
     return createdIn(this, () =>
-      reacting(() =>
-        createElement(
-          isHTML ? name.toLowerCase() : name,
-          true,
-          customName,
-          isHTML || contentType === "application/xhtml+xml"
-            ? HTML_NAMESPACE
-            : null,
+      registeredIn(registry, () =>
+        reacting(() =>
+          createElement(
+            isHTML ? name.toLowerCase() : name,
+            true,
+            customName,
+            isHTML || contentType === "application/xhtml+xml"
+              ? HTML_NAMESPACE
+              : null,
+          ),
         ),
       ),
     );
   }
 
-  createElementNS(namespace: string | null, name: string): SNElement {
+  createElementNS(
+    namespace: string | null,
+    name: string,
+    options?: unknown,
+  ): SNElement {
+    const { registry } = creationOptions(options, "createElementNS");
     const {
       namespace: resolved,
       prefix,
@@ -4814,7 +4842,9 @@ export class SNDocument extends EventTarget {
       "element",
     );
     const element = createdIn(this, () =>
-      reacting(() => createElement(localName, true, null, resolved)),
+      registeredIn(registry, () =>
+        reacting(() => createElement(localName, true, null, resolved)),
+      ),
     );
     slots(element).prefix = prefix;
     return element;
@@ -4851,14 +4881,28 @@ export class SNDocument extends EventTarget {
     return node;
   }
 
-  importNode<T extends SNNode>(node: T, isDeep = false): SNChild | SNFragment {
+  importNode<T extends SNNode>(
+    node: T,
+    options: unknown = false,
+  ): SNChild | SNFragment {
     const imported: SNNode | SNDocument = node;
     if (imported instanceof SNDocument)
       throw new DOMException(
         `${executing("importNode", "Document")}The node provided is a document, which may not be imported.`,
         "NotSupportedError",
       );
-    const clone = cloneOf(node, isDeep, this);
+    const isDictionary = typeof options === "object" && options != null;
+    const fallback = isDictionary
+      ? registryOption(
+          Reflect.get(options, "customElementRegistry"),
+          executing("importNode", "Document"),
+          "ImportNodeOptions",
+        )
+      : undefined;
+    const isDeep = isDictionary
+      ? Reflect.get(options, "selfOnly") !== true
+      : Boolean(options);
+    const clone = cloneOf(node, isDeep, this, fallback ?? null);
     adoptNode(clone, this);
     return clone;
   }
@@ -5067,6 +5111,54 @@ export function createdIn<T>(owner: SNDocument | null, run: () => T): T {
   }
 }
 
+export function registeredIn<T>(
+  registry: object | null | undefined,
+  run: () => T,
+): T {
+  const previous = creating.registry;
+  creating.registry = registry;
+  try {
+    return run();
+  } finally {
+    creating.registry = previous;
+  }
+}
+
+export function registryOf(node: SNElement | SNShadowRoot): object | null {
+  const { registry } = slots(node);
+  if (registry !== undefined) return registry;
+  return isMainDocumentNode(node) ? (custom.hooks?.global() ?? null) : null;
+}
+
+export function registryOption(
+  value: unknown,
+  failure: string,
+  dictionary: string,
+): object | null | undefined {
+  if (value === null) return null;
+  if (value === undefined || value === custom.hooks?.global()) return;
+  if (typeof value === "object" && custom.hooks?.isRegistry(value) === true)
+    return value;
+  throw new TypeError(
+    `${failure}Failed to read the 'customElementRegistry' property from '${dictionary}': Failed to convert value to 'CustomElementRegistry'.`,
+  );
+}
+
+function creationOptions(
+  options: unknown,
+  method: string,
+): { customName: string | null; registry: object | null | undefined } {
+  if (typeof options !== "object" || options == null)
+    return { customName: null, registry: undefined };
+  const registry = registryOption(
+    Reflect.get(options, "customElementRegistry"),
+    executing(method, "Document"),
+    "ElementCreationOptions",
+  );
+  const is: unknown = Reflect.get(options, "is");
+  return { customName: is == null ? null : String(is), registry };
+}
+
 export function scriptable<T>(run: () => T): T {
   const previous = insertion.isScriptable;
   insertion.isScriptable = true;
@@ -5090,6 +5182,7 @@ export function createElement(
   const element = createBareElement(name, namespace);
   if (creating.owner != null) setOwner(element, creating.owner);
   slots(element).customName = customName;
+  slots(element).registry = creating.registry;
   custom.hooks?.created(element, isSynchronous);
   return element;
 }
@@ -5139,7 +5232,14 @@ function markupFragment(
   markup: string,
   failure: string,
 ): SNFragment {
-  if (!isXMLOwned(node)) return parseHTML(context, markup);
+  if (!isXMLOwned(node))
+    return parseHTML(
+      context,
+      markup,
+      "body",
+      false,
+      node instanceof SNShadowRoot ? node : context,
+    );
   const owner = ownerOf(node);
   return parseXMLFragment(
     context ??
@@ -5180,6 +5280,7 @@ export function parseHTML(
   markup: string,
   fallback = "body",
   isDeclarative = false,
+  scope: SNElement | SNShadowRoot | null = context,
 ): SNFragment {
   const parsed = parseFragment(
     defaultTreeAdapter.createElement(
@@ -5199,12 +5300,14 @@ export function parseHTML(
         ? templateDocumentOf(ownerOf(context))
         : ownerOf(context);
   return createdIn(owner, () =>
-    reacting(() => {
-      const fragment = createFragment();
-      if (owner != null) setOwner(fragment, owner);
-      buildInto(fragment, parsed.childNodes, isDeclarative);
-      return fragment;
-    }),
+    registeredIn(scope == null ? undefined : slots(scope).registry, () =>
+      reacting(() => {
+        const fragment = createFragment();
+        if (owner != null) setOwner(fragment, owner);
+        buildInto(fragment, parsed.childNodes, isDeclarative);
+        return fragment;
+      }),
+    ),
   );
 }
 
@@ -5230,6 +5333,9 @@ function declaredShadow(
     delegatesFocus: isSet("shadowrootdelegatesfocus"),
     clonable: isSet("shadowrootclonable"),
     serializable: isSet("shadowrootserializable"),
+    ...(isSet("shadowrootcustomelementregistry") && {
+      customElementRegistry: null,
+    }),
   };
 }
 
@@ -5281,14 +5387,22 @@ function fromParsed(
   for (const child of children) {
     const declared = isDeclarative ? declaredShadow(element, child) : null;
     if (declared != null && "content" in child)
-      buildInto(
-        attachShadow(element, declared),
-        child.content.childNodes,
-        true,
-      );
+      buildDeclared(element, declared, child.content.childNodes);
     else buildChild(element, child, isDeclarative);
   }
   return element;
+}
+
+function buildDeclared(
+  host: SNElement,
+  declared: ShadowRootInit,
+  nodes: Array<DefaultTreeAdapterMap["childNode"]>,
+): void {
+  const registry = declared.customElementRegistry === null ? null : undefined;
+  const root = attachShadow(host, declared, registry);
+  registeredIn(registry, () => {
+    buildInto(root, nodes, true);
+  });
 }
 
 function buildChild(
@@ -5300,7 +5414,9 @@ function buildChild(
   if (content == null) buildInto(element, [child], isDeclarative);
   else
     createdIn(ownerOf(content), () => {
-      buildInto(content, [child], isDeclarative);
+      registeredIn(undefined, () => {
+        buildInto(content, [child], isDeclarative);
+      });
     });
 }
 
@@ -5325,8 +5441,16 @@ export function cloneOf(
   node: SNNode,
   isDeep: boolean,
   owner = ownerOf(node),
+  fallback = creating.fallback,
 ): SNChild | SNFragment {
-  const clone = createdIn(owner, () => reacting(() => cloneNow(node, isDeep)));
+  const previous = creating.fallback;
+  creating.fallback = fallback;
+  let clone: SNChild | SNFragment;
+  try {
+    clone = createdIn(owner, () => reacting(() => cloneNow(node, isDeep)));
+  } finally {
+    creating.fallback = previous;
+  }
   if (foreign.isPresent) adoptNode(clone, owner);
   return clone;
 }
@@ -5342,16 +5466,23 @@ function cloneLeaf(node: SNNode): SNChild | null {
   return null;
 }
 
-function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
-  const leaf = cloneLeaf(node);
-  if (leaf != null) return leaf;
-  if (node instanceof SNElement) {
-    const copy = createElement(
+function copyElement(node: SNElement): SNElement {
+  const { registry } = slots(node);
+  return registeredIn(registry === null ? creating.fallback : registry, () =>
+    createElement(
       slots(node).tag,
       false,
       slots(node).customName,
       node.namespaceURI,
-    );
+    ),
+  );
+}
+
+function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
+  const leaf = cloneLeaf(node);
+  if (leaf != null) return leaf;
+  if (node instanceof SNElement) {
+    const copy = copyElement(node);
     slots(copy).prefix = slots(node).prefix;
     for (const [name, namespace] of slots(node).attributes.namespaces)
       slots(copy).attributes.namespaces.set(name, namespace);
@@ -5361,7 +5492,7 @@ function cloneNow(node: SNNode, isDeep: boolean): SNChild | SNFragment {
     scriptHooks.cloned(node, copy);
     const { shadow } = slots(node);
     if (shadow?.clonable === true) {
-      const root = attachShadow(copy, shadow);
+      const root = attachShadow(copy, shadow, slots(shadow).registry);
       copyChildren(shadow, root);
     }
     if (!isDeep) return copy;

@@ -16,6 +16,7 @@ import {
   ownerOf,
   pointArguments,
   reacting,
+  registryOf,
   removeNode,
   replaceAll,
   retarget,
@@ -782,7 +783,7 @@ function shadowDescriptors(): PropertyDescriptorMap {
     ),
     pictureInPictureElement: getter(() => null),
     pointerLockElement: getter(() => null),
-    customElementRegistry: getter(registry),
+    customElementRegistry: getter((self: SNShadowRoot) => registryOf(self)),
   };
 }
 

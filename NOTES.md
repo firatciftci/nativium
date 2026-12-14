@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: scoped custom element registries
+
+- `new CustomElementRegistry()` creates a scoped registry, as in Chromium. `createElement`, `createElementNS`, `attachShadow`, and `importNode` take a `customElementRegistry` option, and a declarative shadow root with `shadowrootcustomelementregistry` starts with a null registry. Each element and shadow root keeps its registry in its renderer slots, where `undefined` stands for the document's global registry. Markup parsed into a shadow root uses the root's registry, and markup parsed into an element uses the element's registry. A template's content always uses the default registry.
+- A constructor can be defined in more than one registry. While an element upgrades, its definition is the one that `new` uses, and outside an upgrade `new` uses only the global registry, as in Chromium.
+- `scoped-registry-chromium.test.ts` compares 29 cases with Chromium: creation, parsing, cloning, importing, adoption, `initialize()`, `upgrade()`, and `whenDefined()`.
+
 ### 2026-12-13: Selection.modify
 
 - `Selection.modify()` walks the rendered characters in the selection's scope, which is the editing host or else the document element. The walk collapses white space the way layout does, skips hidden text, counts a `<br>` or a preserved newline as a line break, counts a replaced element as one character, and puts a break between blocks. A character move steps over one grapheme cluster, a word move uses the core's word breaks, and a sentence move uses the core's sentence breaks within one paragraph. Line and paragraph moves use the core's text rectangles and keep the caret's x position across consecutive vertical moves, as Chromium does. `tools/oracle/test/selection.ts` compares ten groups of moves with Chromium.
