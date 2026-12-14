@@ -26,6 +26,7 @@ function load(store: HostStorage | null, version: string): Map<string, Entry> {
     stored = JSON.parse(store.load() || "{}") as Record<string, unknown>;
   } catch {}
   for (const [key, value] of Object.entries(stored)) {
+    if (key.startsWith("nativium:")) continue;
     try {
       const entry = JSON.parse(String(value)) as Entry;
       if (entry.version === version && Array.isArray(entry.headers)) {

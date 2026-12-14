@@ -67,6 +67,7 @@ export default {
         "src/intl.ts",
         "test/fixtures/workers/*",
       ],
+      ignore: ["src/vendor/**"],
     },
     "packages/svelte": {
       entry: [
@@ -86,7 +87,6 @@ export default {
         "@sveltejs/kit",
         "@tailwindcss/vite",
         "@vitejs/plugin-rsc",
-        "bits-ui",
         "nuxt",
         "preact",
         "react-server-dom-webpack",

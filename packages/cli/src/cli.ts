@@ -21,7 +21,7 @@ import type { Shell } from "./build.ts";
 import type { NativeDevice, Platform } from "./devices.ts";
 import type { NativePlatform } from "./hosts.ts";
 import { buildAndroidDevApp } from "./android.ts";
-import { build, devAppId, devShell } from "./build.ts";
+import { build, devAppId, devShell, update } from "./build.ts";
 import { OPTIONS, usage } from "./commands.ts";
 import {
   client,
@@ -61,6 +61,11 @@ async function resolveTargets(
   on: Array<string>,
 ): Promise<Array<string>> {
   return targets(on, on.length === 0 ? [] : await controller.devices(), stdout);
+}
+
+async function exit(): Promise<never> {
+  await new Promise((resolve) => process.stdout.write("", resolve));
+  process.exit(0);
 }
 
 function print(text: string): void {
@@ -385,7 +390,13 @@ async function main(): Promise<number> {
         driver: values.driver,
       });
       for (const output of outputs) print(output);
-      return 0;
+      return exit();
+    }
+    case "update": {
+      if (values.key == null)
+        throw new Error("usage: nativium update --key <file>");
+      print(await update(readFileSync(values.key, "utf8"), values.driver));
+      return exit();
     }
     case "create": {
       const [directory] = rest;

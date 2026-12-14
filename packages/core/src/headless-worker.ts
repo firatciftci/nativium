@@ -16,6 +16,7 @@ import { headlessWebGPU } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { relaySync, syncCall } from "./headless-sync.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { webNatives } from "./headless-web-natives.ts";
 import { blobSource, HeadlessWorkers, shareId } from "./headless-workers.ts";
 import { transformHandler } from "./web/handler-transform.ts";
@@ -37,9 +38,23 @@ const { runtime, options, source, relay, shares } = workerData as {
 };
 const settings = JSON.parse(options) as { runtime: string };
 const keepAlive = setInterval(() => {}, 1 << 30);
-const state = { isClosed: false };
+type Tracker = (
+  promise: Promise<unknown>,
+  operation: "reject" | "handle",
+  reason: unknown,
+) => void;
 
-process.on("unhandledRejection", () => {});
+const state: { isClosed: boolean; tracker: Tracker | null } = {
+  isClosed: false,
+  tracker: null,
+};
+
+process.on("unhandledRejection", (reason, promise) => {
+  state.tracker?.(promise, "reject", reason);
+});
+process.on("rejectionHandled", (promise: Promise<unknown>) => {
+  state.tracker?.(promise, "handle", undefined);
+});
 
 function requestSync(
   method: string,
@@ -76,6 +91,7 @@ const host: Host = {
   platform: "headless",
   canvas: canvasRun,
   webgpu: headlessWebGPU,
+  wasm: headlessWasm,
   requestSync,
   natives: webNatives(),
   scriptTools: {
@@ -99,6 +115,13 @@ const workers = new HeadlessWorkers({
 const context = vm.createContext({
   __nativium: host,
   ...hermesGlobals(report, () => state.isClosed),
+  HermesInternal: {
+    enablePromiseRejectionTracker: (options: {
+      hostPromiseRejectionTracker: Tracker;
+    }) => {
+      state.tracker = options.hostPromiseRejectionTracker;
+    },
+  },
 });
 const sharesInContext = moveMessagePortToContext(shares, context);
 

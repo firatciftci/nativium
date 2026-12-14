@@ -39,13 +39,14 @@ protocol SnSystemSpec: NativeModule {
   func version() throws -> SystemVersion
   func isOnline() throws -> Bool
   func scale() throws -> Double
+  func wasDiscarded() throws -> Bool
   func observe(_ member: SnSystemObservable, active: Bool)
 }
 
 extension SnSystemSpec {
   static var nativeName: String { "sn.system" }
 
-  static var nativeHash: String { "568beec0062927a2" }
+  static var nativeHash: String { "03e3d19e39d31c0c" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -61,6 +62,9 @@ extension SnSystemSpec {
     .sync { a in
       return .number(try self.scale())
     },
+    .sync { a in
+      return .bool(try self.wasDiscarded())
+    },
     .event { active, _ in self.observe(.online, active: active) },
     .event { active, _ in self.observe(.languages, active: active) },
     .event { active, _ in self.observe(.scaled, active: active) },
@@ -72,7 +76,7 @@ extension SnSystemSpec {
   func emitOnline(_ detail: Bool) {
     var w = nativeWriter()
     w.bool(detail)
-    nativeEmit(3, w)
+    nativeEmit(4, w)
   }
 
   func emitLanguages(_ detail: [String]) {
@@ -83,12 +87,12 @@ extension SnSystemSpec {
       nativeFailed(error)
       return
     }
-    nativeEmit(4, w)
+    nativeEmit(5, w)
   }
 
   func emitScaled(_ detail: Double) {
     var w = nativeWriter()
     w.f64(detail)
-    nativeEmit(5, w)
+    nativeEmit(6, w)
   }
 }

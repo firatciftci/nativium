@@ -210,3 +210,12 @@ idl(NavigatorUAData);
 export function navigatorUAData(hints: ClientHints): NavigatorUAData {
   return new NavigatorUAData(UA_DATA, hints);
 }
+
+export function deviceMemory(physicalMiB: number | undefined): number | null {
+  if (physicalMiB == null || physicalMiB <= 0) return null;
+  let lower = 1;
+  while (lower * 2 <= physicalMiB) lower *= 2;
+  const upper = lower * 2;
+  const nearest = physicalMiB - lower <= upper - physicalMiB ? lower : upper;
+  return Math.min(8, Math.max(1, nearest / 1024));
+}

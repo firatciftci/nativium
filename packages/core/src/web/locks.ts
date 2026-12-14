@@ -2,6 +2,7 @@ import type { Worker } from "./messaging.ts";
 import { AbortSignal, DOMException, onAbort } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { serveLocks, workerLocks } from "./messaging.ts";
+import { activated } from "./prerender.ts";
 
 type Mode = "exclusive" | "shared";
 type Message = Array<unknown>;
@@ -336,6 +337,7 @@ export class LockManager {
   ): Promise<unknown> {
     managers.slot(this);
     const count = arguments.length;
+    await activated();
     if (count < 2)
       throw new TypeError(
         `${PREFIX}2 arguments required, but only ${count} present.`,

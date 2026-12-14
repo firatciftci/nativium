@@ -21,9 +21,16 @@ These properties are not supported:
 
 ## CSS Anchor Positioning
 
-These properties are not supported:
-
-`anchor-name`, `anchor-scope`, `position-anchor`, `position-area`, `position-try`, `position-try-fallbacks`, `position-try-order`, `position-visibility`
+| Property                 | Values                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Not supported |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `anchor-name`            | `<anchor-name>`, `none`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |               |
+| `anchor-scope`           | `<anchor-name>`, `all`, `none`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |               |
+| `position-anchor`        | `<anchor-name>`, `auto`, `none`, `normal`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |               |
+| `position-area`          | `block-end`, `block-start`, `bottom`, `center`, `end`, `inline-end`, `inline-start`, `left`, `none`, `right`, `self-block-end`, `self-block-start`, `self-end`, `self-inline-end`, `self-inline-start`, `self-start`, `self-x-end`, `self-x-start`, `self-y-end`, `self-y-start`, `span-all`, `span-block-end`, `span-block-start`, `span-bottom`, `span-end`, `span-inline-end`, `span-inline-start`, `span-left`, `span-right`, `span-self-block-end`, `span-self-block-start`, `span-self-end`, `span-self-inline-end`, `span-self-inline-start`, `span-self-start`, `span-self-x-end`, `span-self-x-start`, `span-self-y-end`, `span-self-y-start`, `span-start`, `span-top`, `span-x-end`, `span-x-start`, `span-y-end`, `span-y-start`, `start`, `top`, `x-end`, `x-start`, `y-end`, `y-start`                                                                                  |               |
+| `position-try`           | Shorthand for `position-try-order`, `position-try-fallbacks`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |               |
+| `position-try-fallbacks` | `<dashed-ident>`, `block-end`, `block-start`, `bottom`, `center`, `end`, `flip-block`, `flip-inline`, `flip-start`, `flip-x`, `flip-y`, `inline-end`, `inline-start`, `left`, `none`, `right`, `self-block-end`, `self-block-start`, `self-end`, `self-inline-end`, `self-inline-start`, `self-start`, `self-x-end`, `self-x-start`, `self-y-end`, `self-y-start`, `span-all`, `span-block-end`, `span-block-start`, `span-bottom`, `span-end`, `span-inline-end`, `span-inline-start`, `span-left`, `span-right`, `span-self-block-end`, `span-self-block-start`, `span-self-end`, `span-self-inline-end`, `span-self-inline-start`, `span-self-start`, `span-self-x-end`, `span-self-x-start`, `span-self-y-end`, `span-self-y-start`, `span-start`, `span-top`, `span-x-end`, `span-x-start`, `span-y-end`, `span-y-start`, `start`, `top`, `x-end`, `x-start`, `y-end`, `y-start` |               |
+| `position-try-order`     | `most-block-size`, `most-height`, `most-inline-size`, `most-width`, `normal`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |               |
+| `position-visibility`    | `always`, `anchor-valid`, `anchor-visible`, `no-overflow`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |               |
 
 ## CSS Animations
 
@@ -111,30 +118,30 @@ These properties are not supported:
 
 ## CSS Box Alignment
 
-| Property        | Values                                                                                                                    | Not supported   |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                     |                 |
-| `justify-items` | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `center`, `left`, `legacy`, `normal`, `right`, `stretch` |                 |
-| `justify-self`  | `<baseline-position>`, `<self-position>`, `auto`, `left`, `normal`, `right`, `stretch`                                    | `anchor-center` |
-| `place-content` | Shorthand for `align-content`, `justify-content`                                                                          |                 |
-| `place-items`   | Shorthand for `align-items`, `justify-items`                                                                              |                 |
-| `place-self`    | Shorthand for `align-self`, `justify-self`                                                                                |                 |
-| `row-gap`       | `<length-percentage>`, `<line-width>`, `normal`                                                                           |                 |
+| Property        | Values                                                                                                                    | Not supported |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `gap`           | Shorthand for `row-gap`, `column-gap`                                                                                     |               |
+| `justify-items` | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `center`, `left`, `legacy`, `normal`, `right`, `stretch` |               |
+| `justify-self`  | `<baseline-position>`, `<self-position>`, `anchor-center`, `auto`, `left`, `normal`, `right`, `stretch`                   |               |
+| `place-content` | Shorthand for `align-content`, `justify-content`                                                                          |               |
+| `place-items`   | Shorthand for `align-items`, `justify-items`                                                                              |               |
+| `place-self`    | Shorthand for `align-self`, `justify-self`                                                                                |               |
+| `row-gap`       | `<length-percentage>`, `<line-width>`, `normal`                                                                           |               |
 
 ## CSS Box Model
 
-| Property         | Values                                                                         | Not supported     |
-| ---------------- | ------------------------------------------------------------------------------ | ----------------- |
-| `margin`         | Shorthand for `margin-top`, `margin-right`, `margin-bottom`, `margin-left`     |                   |
-| `margin-bottom`  | `<length-percentage>`, `auto`                                                  | `<anchor-size()>` |
-| `margin-left`    | `<length-percentage>`, `auto`                                                  | `<anchor-size()>` |
-| `margin-right`   | `<length-percentage>`, `auto`                                                  | `<anchor-size()>` |
-| `margin-top`     | `<length-percentage>`, `auto`                                                  | `<anchor-size()>` |
-| `padding`        | Shorthand for `padding-top`, `padding-right`, `padding-bottom`, `padding-left` |                   |
-| `padding-bottom` | `<length-percentage>`                                                          |                   |
-| `padding-left`   | `<length-percentage>`                                                          |                   |
-| `padding-right`  | `<length-percentage>`                                                          |                   |
-| `padding-top`    | `<length-percentage>`                                                          |                   |
+| Property         | Values                                                                         | Not supported |
+| ---------------- | ------------------------------------------------------------------------------ | ------------- |
+| `margin`         | Shorthand for `margin-top`, `margin-right`, `margin-bottom`, `margin-left`     |               |
+| `margin-bottom`  | `<anchor-size()>`, `<length-percentage>`, `auto`                               |               |
+| `margin-left`    | `<anchor-size()>`, `<length-percentage>`, `auto`                               |               |
+| `margin-right`   | `<anchor-size()>`, `<length-percentage>`, `auto`                               |               |
+| `margin-top`     | `<anchor-size()>`, `<length-percentage>`, `auto`                               |               |
+| `padding`        | Shorthand for `padding-top`, `padding-right`, `padding-bottom`, `padding-left` |               |
+| `padding-bottom` | `<length-percentage>`                                                          |               |
+| `padding-left`   | `<length-percentage>`                                                          |               |
+| `padding-right`  | `<length-percentage>`                                                          |               |
+| `padding-top`    | `<length-percentage>`                                                          |               |
 
 These properties are not supported:
 
@@ -142,22 +149,22 @@ These properties are not supported:
 
 ## CSS Box Sizing
 
-| Property                        | Values                                                              | Not supported     |
-| ------------------------------- | ------------------------------------------------------------------- | ----------------- |
-| `aspect-ratio`                  | `<number>`, `auto`                                                  |                   |
-| `box-sizing`                    | `border-box`, `content-box`                                         |                   |
-| `contain-intrinsic-block-size`  | `<length>`, `auto`, `none`                                          |                   |
-| `contain-intrinsic-height`      | `<length>`, `auto`, `none`                                          |                   |
-| `contain-intrinsic-inline-size` | `<length>`, `auto`, `none`                                          |                   |
-| `contain-intrinsic-size`        | Shorthand for `contain-intrinsic-width`, `contain-intrinsic-height` |                   |
-| `contain-intrinsic-width`       | `<length>`, `auto`, `none`                                          |                   |
-| `height`                        | `auto`                                                              | `<anchor-size()>` |
-| `max-height`                    | `none`                                                              | `<anchor-size()>` |
-| `max-width`                     | `none`                                                              | `<anchor-size()>` |
-| `min-height`                    | `auto`                                                              | `<anchor-size()>` |
-| `min-width`                     | `auto`                                                              | `<anchor-size()>` |
-| `size`                          | Shorthand for `width`, `height`                                     |                   |
-| `width`                         | `auto`                                                              | `<anchor-size()>` |
+| Property                        | Values                                                              | Not supported |
+| ------------------------------- | ------------------------------------------------------------------- | ------------- |
+| `aspect-ratio`                  | `<number>`, `auto`                                                  |               |
+| `box-sizing`                    | `border-box`, `content-box`                                         |               |
+| `contain-intrinsic-block-size`  | `<length>`, `auto`, `none`                                          |               |
+| `contain-intrinsic-height`      | `<length>`, `auto`, `none`                                          |               |
+| `contain-intrinsic-inline-size` | `<length>`, `auto`, `none`                                          |               |
+| `contain-intrinsic-size`        | Shorthand for `contain-intrinsic-width`, `contain-intrinsic-height` |               |
+| `contain-intrinsic-width`       | `<length>`, `auto`, `none`                                          |               |
+| `height`                        | `<anchor-size()>`, `auto`                                           |               |
+| `max-height`                    | `<anchor-size()>`, `none`                                           |               |
+| `max-width`                     | `<anchor-size()>`, `none`                                           |               |
+| `min-height`                    | `<anchor-size()>`, `auto`                                           |               |
+| `min-width`                     | `<anchor-size()>`, `auto`                                           |               |
+| `size`                          | Shorthand for `width`, `height`                                     |               |
+| `width`                         | `<anchor-size()>`, `auto`                                           |               |
 
 These properties are not supported:
 
@@ -177,6 +184,7 @@ These properties are not supported:
 | `color-scheme`        | `dark`, `light`, `normal`, `only`       | `<custom-ident>` |
 | `forced-color-adjust` | `auto`, `none`, `preserve-parent-color` |                  |
 | `opacity`             | `<number>`, `<percentage>`              |                  |
+| `print-color-adjust`  | `economy`, `exact`                      |                  |
 
 These properties are not supported:
 
@@ -212,7 +220,7 @@ These properties are not supported:
 | ----------------- | ------------------------------------------------------------------------------------------------ | --------------------- |
 | `align-content`   | `<content-distribution>`, `<content-position>`, `<overflow-position>`, `normal`                  | `<baseline-position>` |
 | `align-items`     | `<baseline-position>`, `<overflow-position>`, `<self-position>`, `normal`, `stretch`             |                       |
-| `align-self`      | `<baseline-position>`, `<self-position>`, `auto`, `normal`, `stretch`                            | `anchor-center`       |
+| `align-self`      | `<baseline-position>`, `<self-position>`, `anchor-center`, `auto`, `normal`, `stretch`           |                       |
 | `flex`            | Shorthand for `flex-grow`, `flex-shrink`, `flex-basis`                                           |                       |
 | `flex-basis`      | `<'width'>`, `content`                                                                           |                       |
 | `flex-direction`  | `column`, `column-reverse`, `row`, `row-reverse`                                                 |                       |
@@ -340,54 +348,54 @@ These properties are not supported:
 
 ## CSS Logical Properties and Values
 
-| Property                    | Values                                                                                              | Not supported     |
-| --------------------------- | --------------------------------------------------------------------------------------------------- | ----------------- |
-| `block-size`                | `auto`                                                                                              | `<anchor-size()>` |
-| `border-block`              | Shorthand for `border-block-start`, `border-block-end`                                              |                   |
-| `border-block-color`        | Shorthand for `border-block-start-color`, `border-block-end-color`                                  |                   |
-| `border-block-end`          | Shorthand for `border-block-end-width`, `border-block-end-style`, `border-block-end-color`          |                   |
-| `border-block-end-color`    | `<color>`                                                                                           |                   |
-| `border-block-end-style`    | `<line-style>`                                                                                      |                   |
-| `border-block-end-width`    | `<line-width>`                                                                                      |                   |
-| `border-block-start`        | Shorthand for `border-block-start-width`, `border-block-start-style`, `border-block-start-color`    |                   |
-| `border-block-start-color`  | `<color>`                                                                                           |                   |
-| `border-block-start-style`  | `<line-style>`                                                                                      |                   |
-| `border-block-start-width`  | `<line-width>`                                                                                      |                   |
-| `border-block-style`        | Shorthand for `border-block-start-style`, `border-block-end-style`                                  |                   |
-| `border-block-width`        | Shorthand for `border-block-start-width`, `border-block-end-width`                                  |                   |
-| `border-end-end-radius`     | `<border-radius>`                                                                                   |                   |
-| `border-end-start-radius`   | `<border-radius>`                                                                                   |                   |
-| `border-inline`             | Shorthand for `border-inline-start`, `border-inline-end`                                            |                   |
-| `border-inline-color`       | Shorthand for `border-inline-start-color`, `border-inline-end-color`                                |                   |
-| `border-inline-end`         | Shorthand for `border-inline-end-width`, `border-inline-end-style`, `border-inline-end-color`       |                   |
-| `border-inline-end-color`   | `<color>`                                                                                           |                   |
-| `border-inline-end-style`   | `<line-style>`                                                                                      |                   |
-| `border-inline-end-width`   | `<line-width>`                                                                                      |                   |
-| `border-inline-start`       | Shorthand for `border-inline-start-width`, `border-inline-start-style`, `border-inline-start-color` |                   |
-| `border-inline-start-color` | `<color>`                                                                                           |                   |
-| `border-inline-start-style` | `<line-style>`                                                                                      |                   |
-| `border-inline-start-width` | `<line-width>`                                                                                      |                   |
-| `border-inline-style`       | Shorthand for `border-inline-start-style`, `border-inline-end-style`                                |                   |
-| `border-inline-width`       | Shorthand for `border-inline-start-width`, `border-inline-end-width`                                |                   |
-| `border-start-end-radius`   | `<border-radius>`                                                                                   |                   |
-| `border-start-start-radius` | `<border-radius>`                                                                                   |                   |
-| `inline-size`               | `auto`                                                                                              | `<anchor-size()>` |
-| `margin-block`              | Shorthand for `margin-block-start`, `margin-block-end`                                              |                   |
-| `margin-block-end`          | `<'margin-top'>`                                                                                    |                   |
-| `margin-block-start`        | `<'margin-top'>`                                                                                    |                   |
-| `margin-inline`             | Shorthand for `margin-inline-start`, `margin-inline-end`                                            |                   |
-| `margin-inline-end`         | `<'margin-top'>`                                                                                    |                   |
-| `margin-inline-start`       | `<'margin-top'>`                                                                                    |                   |
-| `max-block-size`            | `none`                                                                                              | `<anchor-size()>` |
-| `max-inline-size`           | `none`                                                                                              | `<anchor-size()>` |
-| `min-block-size`            | `auto`                                                                                              | `<anchor-size()>` |
-| `min-inline-size`           | `auto`                                                                                              | `<anchor-size()>` |
-| `padding-block`             | Shorthand for `padding-block-start`, `padding-block-end`                                            |                   |
-| `padding-block-end`         | `<'padding-top'>`                                                                                   |                   |
-| `padding-block-start`       | `<'padding-top'>`                                                                                   |                   |
-| `padding-inline`            | Shorthand for `padding-inline-start`, `padding-inline-end`                                          |                   |
-| `padding-inline-end`        | `<'padding-top'>`                                                                                   |                   |
-| `padding-inline-start`      | `<'padding-top'>`                                                                                   |                   |
+| Property                    | Values                                                                                              | Not supported |
+| --------------------------- | --------------------------------------------------------------------------------------------------- | ------------- |
+| `block-size`                | `<anchor-size()>`, `auto`                                                                           |               |
+| `border-block`              | Shorthand for `border-block-start`, `border-block-end`                                              |               |
+| `border-block-color`        | Shorthand for `border-block-start-color`, `border-block-end-color`                                  |               |
+| `border-block-end`          | Shorthand for `border-block-end-width`, `border-block-end-style`, `border-block-end-color`          |               |
+| `border-block-end-color`    | `<color>`                                                                                           |               |
+| `border-block-end-style`    | `<line-style>`                                                                                      |               |
+| `border-block-end-width`    | `<line-width>`                                                                                      |               |
+| `border-block-start`        | Shorthand for `border-block-start-width`, `border-block-start-style`, `border-block-start-color`    |               |
+| `border-block-start-color`  | `<color>`                                                                                           |               |
+| `border-block-start-style`  | `<line-style>`                                                                                      |               |
+| `border-block-start-width`  | `<line-width>`                                                                                      |               |
+| `border-block-style`        | Shorthand for `border-block-start-style`, `border-block-end-style`                                  |               |
+| `border-block-width`        | Shorthand for `border-block-start-width`, `border-block-end-width`                                  |               |
+| `border-end-end-radius`     | `<border-radius>`                                                                                   |               |
+| `border-end-start-radius`   | `<border-radius>`                                                                                   |               |
+| `border-inline`             | Shorthand for `border-inline-start`, `border-inline-end`                                            |               |
+| `border-inline-color`       | Shorthand for `border-inline-start-color`, `border-inline-end-color`                                |               |
+| `border-inline-end`         | Shorthand for `border-inline-end-width`, `border-inline-end-style`, `border-inline-end-color`       |               |
+| `border-inline-end-color`   | `<color>`                                                                                           |               |
+| `border-inline-end-style`   | `<line-style>`                                                                                      |               |
+| `border-inline-end-width`   | `<line-width>`                                                                                      |               |
+| `border-inline-start`       | Shorthand for `border-inline-start-width`, `border-inline-start-style`, `border-inline-start-color` |               |
+| `border-inline-start-color` | `<color>`                                                                                           |               |
+| `border-inline-start-style` | `<line-style>`                                                                                      |               |
+| `border-inline-start-width` | `<line-width>`                                                                                      |               |
+| `border-inline-style`       | Shorthand for `border-inline-start-style`, `border-inline-end-style`                                |               |
+| `border-inline-width`       | Shorthand for `border-inline-start-width`, `border-inline-end-width`                                |               |
+| `border-start-end-radius`   | `<border-radius>`                                                                                   |               |
+| `border-start-start-radius` | `<border-radius>`                                                                                   |               |
+| `inline-size`               | `<anchor-size()>`, `auto`                                                                           |               |
+| `margin-block`              | Shorthand for `margin-block-start`, `margin-block-end`                                              |               |
+| `margin-block-end`          | `<'margin-top'>`                                                                                    |               |
+| `margin-block-start`        | `<'margin-top'>`                                                                                    |               |
+| `margin-inline`             | Shorthand for `margin-inline-start`, `margin-inline-end`                                            |               |
+| `margin-inline-end`         | `<'margin-top'>`                                                                                    |               |
+| `margin-inline-start`       | `<'margin-top'>`                                                                                    |               |
+| `max-block-size`            | `<anchor-size()>`, `none`                                                                           |               |
+| `max-inline-size`           | `<anchor-size()>`, `none`                                                                           |               |
+| `min-block-size`            | `<anchor-size()>`, `auto`                                                                           |               |
+| `min-inline-size`           | `<anchor-size()>`, `auto`                                                                           |               |
+| `padding-block`             | Shorthand for `padding-block-start`, `padding-block-end`                                            |               |
+| `padding-block-end`         | `<'padding-top'>`                                                                                   |               |
+| `padding-block-start`       | `<'padding-top'>`                                                                                   |               |
+| `padding-inline`            | Shorthand for `padding-inline-start`, `padding-inline-end`                                          |               |
+| `padding-inline-end`        | `<'padding-top'>`                                                                                   |               |
+| `padding-inline-start`      | `<'padding-top'>`                                                                                   |               |
 
 ## CSS Masking
 
@@ -442,47 +450,57 @@ These properties are not supported:
 | --------------------- | --------------------------------------------- | ------------- |
 | `-webkit-line-clamp`  | `none`                                        |               |
 | `overflow`            | Shorthand for `overflow-x`, `overflow-y`      |               |
+| `overflow-block`      | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `overflow-inline`     | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-x`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `scroll-marker-group` | `after`, `before`, `none`                     |               |
 | `scroll-target-group` | `auto`, `none`                                |               |
+| `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
 | `text-overflow`       | `clip`, `ellipsis`                            | `<string>`    |
 
 These properties are not supported:
 
-`overflow-block`, `overflow-clip-margin`, `overflow-inline`, `scroll-axis-lock`, `scroll-behavior`, `scrollbar-gutter`
+`overflow-clip-margin`, `scroll-axis-lock`, `scroll-behavior`
 
 ## CSS Overscroll Behavior
 
-| Property                | Values                                                         | Not supported |
-| ----------------------- | -------------------------------------------------------------- | ------------- |
-| `overscroll-behavior`   | Shorthand for `overscroll-behavior-x`, `overscroll-behavior-y` |               |
-| `overscroll-behavior-x` | `auto`, `contain`, `none`                                      | `chain`       |
-| `overscroll-behavior-y` | `auto`, `contain`, `none`                                      | `chain`       |
+| Property                     | Values                                                         | Not supported |
+| ---------------------------- | -------------------------------------------------------------- | ------------- |
+| `overscroll-behavior`        | Shorthand for `overscroll-behavior-x`, `overscroll-behavior-y` |               |
+| `overscroll-behavior-block`  | `auto`, `contain`, `none`                                      | `chain`       |
+| `overscroll-behavior-inline` | `auto`, `contain`, `none`                                      | `chain`       |
+| `overscroll-behavior-x`      | `auto`, `contain`, `none`                                      | `chain`       |
+| `overscroll-behavior-y`      | `auto`, `contain`, `none`                                      | `chain`       |
 
-These properties are not supported:
+## CSS Paged Media
 
-`overscroll-behavior-block`, `overscroll-behavior-inline`
+| Property            | Values                                     | Not supported |
+| ------------------- | ------------------------------------------ | ------------- |
+| `page`              | `<custom-ident>`, `auto`                   |               |
+| `page-break-after`  | `always`, `auto`, `avoid`, `left`, `right` |               |
+| `page-break-before` | `always`, `auto`, `avoid`, `left`, `right` |               |
+| `page-break-inside` | `auto`, `avoid`                            |               |
 
 ## CSS Positioned Layout
 
-| Property             | Values                                                        | Not supported                   |
-| -------------------- | ------------------------------------------------------------- | ------------------------------- |
-| `bottom`             | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
-| `clear`              | `both`, `inline-end`, `inline-start`, `left`, `none`, `right` |                                 |
-| `float`              | `inline-end`, `inline-start`, `left`, `none`, `right`         |                                 |
-| `inset`              | Shorthand for `top`, `right`, `bottom`, `left`                |                                 |
-| `inset-block`        | Shorthand for `inset-block-start`, `inset-block-end`          |                                 |
-| `inset-block-end`    | `<length-percentage>`, `auto`                                 |                                 |
-| `inset-block-start`  | `<length-percentage>`, `auto`                                 |                                 |
-| `inset-inline`       | Shorthand for `inset-inline-start`, `inset-inline-end`        |                                 |
-| `inset-inline-end`   | `<length-percentage>`, `auto`                                 |                                 |
-| `inset-inline-start` | `<length-percentage>`, `auto`                                 |                                 |
-| `left`               | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
-| `position`           | `absolute`, `fixed`, `relative`, `static`, `sticky`           |                                 |
-| `right`              | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
-| `top`                | `<length-percentage>`, `auto`                                 | `<anchor-size()>`, `<anchor()>` |
-| `z-index`            | `<integer>`, `auto`                                           |                                 |
+| Property             | Values                                                         | Not supported |
+| -------------------- | -------------------------------------------------------------- | ------------- |
+| `bottom`             | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
+| `clear`              | `both`, `inline-end`, `inline-start`, `left`, `none`, `right`  |               |
+| `float`              | `inline-end`, `inline-start`, `left`, `none`, `right`          |               |
+| `inset`              | Shorthand for `top`, `right`, `bottom`, `left`                 |               |
+| `inset-block`        | Shorthand for `inset-block-start`, `inset-block-end`           |               |
+| `inset-block-end`    | `<length-percentage>`, `auto`                                  |               |
+| `inset-block-start`  | `<length-percentage>`, `auto`                                  |               |
+| `inset-inline`       | Shorthand for `inset-inline-start`, `inset-inline-end`         |               |
+| `inset-inline-end`   | `<length-percentage>`, `auto`                                  |               |
+| `inset-inline-start` | `<length-percentage>`, `auto`                                  |               |
+| `left`               | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
+| `position`           | `absolute`, `fixed`, `relative`, `static`, `sticky`            |               |
+| `right`              | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
+| `top`                | `<anchor-size()>`, `<anchor()>`, `<length-percentage>`, `auto` |               |
+| `z-index`            | `<integer>`, `auto`                                            |               |
 
 These properties are not supported:
 
@@ -644,9 +662,12 @@ These properties are not supported:
 
 ## CSS View Transitions
 
-These properties are not supported:
-
-`view-transition-class`, `view-transition-group`, `view-transition-name`, `view-transition-scope`
+| Property                | Values                                           | Not supported |
+| ----------------------- | ------------------------------------------------ | ------------- |
+| `view-transition-class` | `<custom-ident>`, `none`                         |               |
+| `view-transition-group` | `<custom-ident>`, `contain`, `nearest`, `normal` |               |
+| `view-transition-name`  | `<custom-ident>`, `none`                         |               |
+| `view-transition-scope` | `all`, `none`                                    |               |
 
 ## CSS Viewport
 
@@ -842,11 +863,9 @@ These properties are not supported:
 
 These are left out on purpose, because iOS and Android have no equivalent:
 
-| Feature                                                                            | Why                                                                                                 | On iOS and Android                                                           |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `page`                                                                             | Applies only to print. It names a page type for paged media, which iOS and Android apps don't have. |                                                                              |
-| `page-break-after`, `page-break-before`, `page-break-inside`, `print-color-adjust` | Applies only to print. iOS and Android apps have no print or paged media.                           |                                                                              |
-| `window-drag`, `app-region`                                                        | Only installed desktop web apps can drag their window.                                              | The core parses it with no effect, as a Chromium tab does.                   |
-| `scrollbar-color`                                                                  | iOS scroll indicators take only a light or dark style.                                              | The color maps to the indicator style on iOS and tints the thumb on Android. |
+| Feature                     | Why                                                    | On iOS and Android                                                           |
+| --------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `window-drag`, `app-region` | Only installed desktop web apps can drag their window. | The core parses it with no effect, as a Chromium tab does.                   |
+| `scrollbar-color`           | iOS scroll indicators take only a light or dark style. | The color maps to the indicator style on iOS and tints the thumb on Android. |
 
 <!-- end generated -->

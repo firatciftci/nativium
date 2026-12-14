@@ -143,8 +143,10 @@ const LINUX_KEYS: Record<string, number> = {
 
 const META =
   '<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">';
-const methods = Object.values(platformProbes)
-  .map((probe) => probe.toString())
+const only = process.argv.slice(2);
+const methods = Object.entries(platformProbes)
+  .filter(([name]) => only.length === 0 || only.includes(name))
+  .map(([, probe]) => probe.toString())
   .join(",\n");
 const runner = `async (tools) => {
   const probes = {
@@ -246,8 +248,15 @@ function output(command: string, args: Array<string>): string {
   return execFileSync(command, args, { encoding: "utf8" }).trim();
 }
 
-function write(platform: string, result: Capture): void {
+function write(platform: string, capture: Capture): void {
   const file = path.join(root, "tools/oracle/platform", `${platform}.json`);
+  const kept: Partial<Capture> =
+    only.length > 0 ? (JSON.parse(readFileSync(file, "utf8")) as Capture) : {};
+  const result = {
+    ...kept,
+    ...capture,
+    probes: { ...kept.probes, ...capture.probes },
+  };
   const json = JSON.stringify(result, null, 2).replaceAll(
     /[^\n\u{20}-\u{7E}]/gu,
     (symbol) =>
@@ -579,7 +588,8 @@ try {
   if (sim == null)
     process.stdout.write("no simulator is booted, so Safari was skipped\n");
   else await captureIos(sim);
-  await captureWebKitKeys();
+  if (only.length === 0 || only.includes("hardwareKeys"))
+    await captureWebKitKeys();
 } finally {
   server.close();
 }

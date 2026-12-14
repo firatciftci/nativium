@@ -8,6 +8,7 @@ import {
   LISTENER_CHANGED,
   trust,
 } from "#web/events";
+import { rejectionTracker } from "#web/rejections";
 
 const watchers = new Map<string, (hasListeners: boolean) => void>();
 
@@ -35,3 +36,5 @@ export function watchWindowListeners(
 ): void {
   watchers.set(type, watcher);
 }
+
+export const trackRejection = rejectionTracker(fireOnWindow);

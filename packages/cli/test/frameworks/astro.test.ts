@@ -1,19 +1,22 @@
 import type { Controller as Connected } from "@nativium/core/internal/dev";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
 import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
-import { releaseBuild } from "../release.ts";
 import {
   devServer,
+  releaseBundle,
   rendersWithoutOrigin,
   stop,
   tap,
   walkRoutes,
   webServer,
 } from "./harness.ts";
+import { testOnVm } from "./vm.ts";
 
 const HYDRATED = 'document.querySelectorAll("astro-island[ssr]").length';
 
@@ -73,10 +76,9 @@ it("runs Astro in development, with pages on the dev server", async () => {
 }, 300_000);
 
 it("runs Astro in a release build, with its first page in the bundle and the others on the app's origin", async () => {
-  const out = await releaseBuild(root);
-  const bundle = path.join(out, "native");
+  const out = mkdtempSync(path.join(tmpdir(), "nativium-astro-"));
+  const { app, bundle } = await releaseBundle(root, out);
   await rendersWithoutOrigin(bundle, "Astro");
-  const app = path.join(out, "app");
   const port = await freePort();
   const { child, output } = webServer(app, [], {
     script: path.join(app, "dist/server/entry.mjs"),
@@ -105,5 +107,8 @@ it("runs Astro in a release build, with its first page in the bundle and the oth
   } finally {
     host?.close();
     await stop(child);
+    rmSync(out, { recursive: true, force: true });
   }
 }, 300_000);
+
+testOnVm("frameworks/astro");

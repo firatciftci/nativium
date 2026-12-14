@@ -18,6 +18,7 @@ On a phone, your code gets the `document`, `window`, and `navigator` it gets in 
 | Read the motion of the phone          | `Accelerometer`, `Gyroscope`, and `devicemotion`                 |
 | Encrypt and hash                      | `crypto.subtle`                                                  |
 | Keep the screen on                    | `navigator.wakeLock`                                             |
+| Mix your audio with other apps' audio | `navigator.audioSession`                                         |
 
 [Web API support](web-api-support) lists every interface and member that Chromium has and shows whether Nativium has each one.
 
@@ -27,6 +28,8 @@ Elements have the attributes, properties, and methods you know, and lists such a
 
 When the app moves to the background, `visibilitychange` fires, and `document.visibilityState` is `hidden`.
 
+If the system ends the app's process while it's in the background, the app comes back where the user left it, the way a discarded tab does in Chrome: the URL, the scroll position, the form fields, and `sessionStorage` stay as they were. On that launch, `document.wasDiscarded` is `true`.
+
 ## Links and windows
 
 If a link points to a page of your app, it navigates the app. A link to another origin opens in the app that handles that address, or in the browser. `window.open()` does the same.
@@ -35,9 +38,9 @@ Clicking a link with `download` opens the platform's save dialog.
 
 ## Iframes
 
-An `<iframe>` that loads a URL is a real web view, placed in the page like any other element; use it for an embedded video or a payment form. `postMessage()` works in both directions, and the frame shares its cookies with `fetch`.
+An `<iframe>` that loads a URL on another origin is a real web view, placed in the page like any other element; use it for an embedded video or a payment form. `postMessage()` works in both directions, and the frame shares its cookies with `fetch`.
 
-An `<iframe>` with a `srcdoc`, or without a `src`, is drawn by Nativium itself, which lets your code reach its `contentDocument`.
+Nativium draws an `<iframe>` itself when the frame has a `srcdoc`, has no `src`, or has a `src` on your app's own origin. Your code can then reach its `contentDocument`. Its `location`, `history`, and `navigation` load new documents as they do in Chromium.
 
 ## Permissions
 

@@ -305,6 +305,9 @@ impl Core {
         if pieces.is_empty() && start < end {
             pieces = self.text_pieces(node, end, end);
         }
+        if pieces.iter().any(|&(_, _, from, to)| from < to) {
+            pieces.retain(|&(_, index, from, to)| from < to || self.hyphen_frame(index).is_some());
+        }
         pieces.into_iter().map(|(frame, ..)| frame).collect()
     }
 
@@ -787,14 +790,20 @@ impl Core {
                     json!([node, offset, parent])
                 })
             }
-            Some("words") => {
+            Some(op @ ("words" | "graphemes" | "sentences")) => {
+                use unicode_segmentation::UnicodeSegmentation;
                 let text = parsed
                     .get("text")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                let segments: Vec<&str> = match op {
+                    "words" => text.split_word_bounds().collect(),
+                    "graphemes" => text.graphemes(true).collect(),
+                    _ => text.split_sentence_bounds().collect(),
+                };
                 let mut out = vec![0usize];
                 let mut at = 0usize;
-                for segment in unicode_segmentation::UnicodeSegmentation::split_word_bounds(text) {
+                for segment in segments {
                     at += segment.chars().map(char::len_utf16).sum::<usize>();
                     out.push(at);
                 }

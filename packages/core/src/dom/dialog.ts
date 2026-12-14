@@ -6,10 +6,12 @@ import {
   dialogFocusTarget,
   elementInScope,
   ElementSet,
+  flatParentElement,
   focusTo,
   interfaces,
   isComposedInclusiveAncestor,
   isConnectedNode,
+  isFlatInclusiveAncestor,
   setDialogHooks,
   setTopLayer,
   slots,
@@ -45,6 +47,11 @@ const requestResults = new WeakMap<SNElement, string | null>();
 const previous = new WeakMap<SNElement, SNElement | null>();
 const returnValues = new WeakMap<SNElement, string>();
 const invokers = new WeakMap<SNElement, SNElement | null>();
+const POPOVER_COMMANDS = new Set([
+  "toggle-popover",
+  "show-popover",
+  "hide-popover",
+]);
 const toggles = new Map<
   number,
   { oldState: ToggleState; newState: ToggleState }
@@ -81,6 +88,7 @@ function publish(): void {
       isModal: modals.has(element),
       isPopover: popovers.has(element),
       isFullscreen: fullscreens.has(element),
+      anchor: invokers.get(element) ?? null,
     })),
   );
 }
@@ -222,7 +230,7 @@ function blocker(): SNElement | null {
 
 function isBlocked(element: SNElement): boolean {
   const modal = blocker();
-  return modal != null && !isComposedInclusiveAncestor(modal, element);
+  return modal != null && !isFlatInclusiveAncestor(modal, element);
 }
 
 function show(dialog: SNElement): void {
@@ -352,11 +360,11 @@ function popoverAncestor(
   invoker: SNElement | null,
 ): SNElement | null {
   const candidates: Array<SNElement> = [];
-  for (const start of [composedParentElement(element), invoker]) {
+  for (const start of [flatParentElement(element), invoker]) {
     for (
       let current: SNElement | null = start;
       current != null;
-      current = composedParentElement(current)
+      current = flatParentElement(current)
     )
       if (popovers.has(current) && popoverOf(current) !== "manual") {
         candidates.push(current);
@@ -585,7 +593,7 @@ function clickedDialog(target: SNElement, point: Point): SNElement | null {
   for (
     let current: SNElement | null = target;
     current != null;
-    current = composedParentElement(current)
+    current = flatParentElement(current)
   )
     if (isDialog(current) && slots(current).attributes.has("open"))
       return current;
@@ -597,20 +605,45 @@ function topmostPopoverFor(target: SNElement | null): SNElement | null {
   for (
     let current = target;
     current != null;
-    current = composedParentElement(current)
+    current = flatParentElement(current)
   )
     if (popovers.has(current) && popoverOf(current) !== "manual") {
       found = current;
       break;
     }
-  if (target != null)
-    for (const open of autoPopovers())
-      if (
-        isComposedInclusiveAncestor(invokers.get(open) ?? null, target) &&
-        (found == null || rankOf(open) > rankOf(found))
-      )
-        found = open;
-  return found;
+  const invoked = invokedPopoverFor(target);
+  return invoked != null && (found == null || rankOf(invoked) > rankOf(found))
+    ? invoked
+    : found;
+}
+
+function invokedPopoverFor(target: SNElement | null): SNElement | null {
+  for (
+    let current = target;
+    current != null;
+    current = flatParentElement(current)
+  ) {
+    const popover = invokedPopover(current);
+    if (
+      popover != null &&
+      popovers.has(popover) &&
+      popoverOf(popover) !== "manual"
+    )
+      return popover;
+  }
+  return null;
+}
+
+function invokedPopover(element: SNElement): SNElement | null {
+  const { attributes, tag } = slots(element);
+  if (tag !== "button" && tag !== "input") return null;
+  const declared = targetOf(element);
+  if (declared != null || tag !== "button" || !attributes.has("commandfor"))
+    return declared;
+  const command = commandOf(element);
+  return command != null && POPOVER_COMMANDS.has(command)
+    ? elementInScope(element, attributes.get("commandfor") ?? "")
+    : null;
 }
 
 function lightDismissDialogs(dialog: SNElement | null): void {

@@ -1,10 +1,13 @@
 import type { ChildProcess } from "node:child_process";
+import { DEV_APP } from "nativium/internal/hosts";
+import { sourceStamp } from "nativium/internal/stamp";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { simctl } from "./simctl.ts";
 
 type Release = "dev" | "preview" | "vinext" | "nuxt" | "astro";
 type Origin = {
@@ -78,7 +81,7 @@ function run(command: string, args: Array<string>, cwd = root): string {
 
 function terminate(id: string): void {
   try {
-    run("xcrun", ["simctl", "terminate", udid ?? "", id]);
+    simctl(["terminate", udid ?? "", id]);
   } catch {}
 }
 
@@ -325,9 +328,8 @@ function launchIos(cwd: string, port: number): () => void {
     "raw",
     path.join(bundle, "Info.plist"),
   ]).trim();
-  run("xcrun", ["simctl", "install", udid ?? "", bundle]);
-  run("xcrun", [
-    "simctl",
+  simctl(["install", udid ?? "", bundle]);
+  simctl([
     "launch",
     "--terminate-running-process",
     udid ?? "",
@@ -337,7 +339,7 @@ function launchIos(cwd: string, port: number): () => void {
   ]);
   return () => {
     terminate(id);
-    run("xcrun", ["simctl", "uninstall", udid ?? "", id]);
+    simctl(["uninstall", udid ?? "", id]);
   };
 }
 
@@ -447,16 +449,8 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   } finally {
     await stop(dev);
   }
-  if (platform === "ios") terminate("dev.nativium.devapp");
-  else
-    run(adb, [
-      "-s",
-      serial ?? "",
-      "shell",
-      "am",
-      "force-stop",
-      "dev.nativium.devapp",
-    ]);
+  if (platform === "ios") terminate(DEV_APP);
+  else run(adb, ["-s", serial ?? "", "shell", "am", "force-stop", DEV_APP]);
   if (app.routes) results.push(await isWorkingOffline(name, app, cwd));
   const release = await releaseServer(name, app, cwd);
   try {
@@ -481,19 +475,37 @@ if (unknown.length > 0)
   throw new Error(
     `${unknown.join(", ")} isn't in frameworks/; use ${Object.keys(APPS).join(", ")}`,
   );
-function isBooted(): boolean {
-  const { devices } = JSON.parse(
-    run("xcrun", ["simctl", "list", "devices", "--json"]),
-  ) as { devices: Record<string, Array<{ udid: string; state: string }>> };
-  for (const list of Object.values(devices))
-    for (const entry of list)
-      if (entry.udid === udid) return entry.state === "Booted";
-  return false;
+function installedDevStamp(): string {
+  try {
+    if (platform === "ios") {
+      const container = simctl([
+        "get_app_container",
+        udid ?? "",
+        DEV_APP,
+        "app",
+      ]).trim();
+      return run("plutil", [
+        "-extract",
+        "nativiumSourceStamp",
+        "raw",
+        path.join(container, "Info.plist"),
+      ]).trim();
+    }
+    const dump = run(adb, [
+      "-s",
+      serial ?? "",
+      "shell",
+      "dumpsys",
+      "package",
+      DEV_APP,
+    ]);
+    return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
+  } catch {
+    return "";
+  }
 }
 
-if (platform === "ios" && !isBooted())
-  run("xcrun", ["simctl", "bootstatus", udid ?? "", "-b"]);
-if (process.env.DEVAPP === "1")
+if (process.env.DEVAPP === "1" || installedDevStamp() !== sourceStamp(platform))
   run(process.execPath, [
     path.join(root, "scripts", `build-dev-${platform}.ts`),
     "--device",
@@ -509,6 +521,6 @@ try {
     failures += results.filter((result) => !result).length;
   }
 } finally {
-  if (platform === "ios") run("xcrun", ["simctl", "shutdown", udid ?? ""]);
+  if (platform === "ios") simctl(["shutdown", udid ?? ""]);
 }
 process.exitCode = failures > 0 ? 1 : 0;

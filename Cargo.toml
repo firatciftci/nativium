@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node"]
-exclude = ["vendor/taffy"]
+members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node", "crates/wasm"]
+exclude = ["vendor/taffy", "vendor/wasmtime"]
 
 [workspace.package]
 edition = "2024"
@@ -12,6 +12,10 @@ version = "0.0.0"
 lto = true
 codegen-units = 1
 
+[profile.mobile]
+inherits = "release"
+panic = "abort"
+
 [profile.dev]
 debug = "line-tables-only"
 
@@ -21,3 +25,6 @@ debug = false
 
 [patch.crates-io]
 taffy = { path = "vendor/taffy" }
+wasmtime = { path = "vendor/wasmtime" }
+pulley-interpreter = { path = "vendor/pulley-interpreter" }
+cranelift-codegen = { path = "vendor/cranelift-codegen" }

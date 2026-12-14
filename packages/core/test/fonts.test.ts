@@ -36,6 +36,9 @@ it("loads @font-face rules through document.fonts with Chromium's statuses and e
     "unloaded",
   ]);
   expect(fonts.check("16px Face")).toBe(false);
+  expect(regular?.width).toBe("normal");
+  if (bold != null) bold.width = "condensed";
+  expect([bold?.width, bold?.stretch]).toEqual(["condensed", "condensed"]);
   const events: Array<string> = [];
   for (const type of ["loadingdone", "loadingerror"])
     fonts.addEventListener(type, (event) => {

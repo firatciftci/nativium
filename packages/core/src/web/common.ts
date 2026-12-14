@@ -12,6 +12,7 @@ import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
 import {
+  QuotaExceededError,
   TaskController,
   TaskPriorityChangeEvent,
   TaskSignal,
@@ -89,6 +90,7 @@ defineFrom("streams", [
 ]);
 define("scheduler", installScheduler(native != null));
 define("Lock", Lock);
+define("QuotaExceededError", QuotaExceededError);
 define("LockManager", LockManager);
 define("TrustedHTML", TrustedHTML);
 define("TrustedScript", TrustedScript);
@@ -175,6 +177,38 @@ defineFrom("webgpu", [
   "GPUValidationError",
   "WGSLLanguageFeatures",
 ]);
+
+if (native?.tracks != null)
+  defineFrom("mediastream", [
+    "CanvasCaptureMediaStreamTrack",
+    "MediaStream",
+    "MediaStreamTrack",
+    "MediaStreamTrackEvent",
+  ]);
+
+if (native?.webrtc != null)
+  defineFrom("webrtc", [
+    "RTCCertificate",
+    "RTCDTMFSender",
+    "RTCDTMFToneChangeEvent",
+    "RTCDataChannel",
+    "RTCDataChannelEvent",
+    "RTCDtlsTransport",
+    "RTCError",
+    "RTCErrorEvent",
+    "RTCIceCandidate",
+    "RTCIceTransport",
+    "RTCPeerConnection",
+    "RTCPeerConnectionIceErrorEvent",
+    "RTCPeerConnectionIceEvent",
+    "RTCRtpReceiver",
+    "RTCRtpSender",
+    "RTCRtpTransceiver",
+    "RTCSctpTransport",
+    "RTCSessionDescription",
+    "RTCStatsReport",
+    "RTCTrackEvent",
+  ]);
 
 if (native?.request != null) {
   define("fetch", createFetch(native));

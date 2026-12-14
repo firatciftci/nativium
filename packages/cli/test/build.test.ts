@@ -21,7 +21,7 @@ import {
   hermesc,
   idSegment,
 } from "nativium/internal/build";
-import { releaseBuild, releaseCopy } from "./release.ts";
+import { releaseBuild, releaseCopy } from "./frameworks/release.ts";
 
 const feed = fileURLToPath(new URL("../../../apps/feed", import.meta.url));
 const lab = fileURLToPath(new URL("../../../apps/lab", import.meta.url));

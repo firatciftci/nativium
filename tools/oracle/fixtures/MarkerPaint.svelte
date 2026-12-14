@@ -23,6 +23,30 @@
     <li class="square"><i></i></li>
   </ul>
 </div>
+<div class="box vertical" data-pixels>
+  <ul class="inside">
+    <li><i></i></li>
+    <li class="circle"><i></i></li>
+    <li class="square"><i></i></li>
+  </ul>
+  <ul>
+    <li><i></i></li>
+    <li class="circle"><i></i></li>
+    <li class="square"><i></i></li>
+  </ul>
+</div>
+<div class="box vertical lr large nudge" data-pixels>
+  <ul class="inside">
+    <li><i></i></li>
+    <li class="circle"><i></i></li>
+    <li class="square"><i></i></li>
+  </ul>
+  <ul>
+    <li><i></i></li>
+    <li class="circle"><i></i></li>
+    <li class="square"><i></i></li>
+  </ul>
+</div>
 <div class="box nudge" data-pixels>
   <details><summary><i></i></summary></details>
   <details open><summary><i></i></summary></details>
@@ -42,6 +66,16 @@
     line-height: 30px;
   }
 
+  .vertical {
+    writing-mode: vertical-rl;
+    width: auto;
+    height: 120px;
+  }
+
+  .lr {
+    writing-mode: vertical-lr;
+  }
+
   .nudge {
     margin-left: 7.4px;
   }
@@ -54,6 +88,14 @@
   .inside {
     list-style-position: inside;
     padding-left: 0.4px;
+  }
+
+  .vertical ul {
+    padding: 40.3px 0 0;
+  }
+
+  .vertical .inside {
+    padding-top: 0.4px;
   }
 
   .circle {

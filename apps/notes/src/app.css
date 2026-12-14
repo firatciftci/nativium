@@ -56,7 +56,8 @@ button {
 }
 
 .add,
-.save {
+.save,
+.confirm {
   background: oklch(0.55 0.13 60);
   color: white;
 }
@@ -94,4 +95,51 @@ ul {
 .actions {
   display: flex;
   gap: 8px;
+}
+
+.more {
+  margin-inline-start: auto;
+}
+
+nv-menu,
+nv-alert-dialog {
+  padding: 8px;
+  border: none;
+  border-radius: 16px;
+  background: white;
+  box-shadow: 0 8px 24px oklch(0 0 0 / 15%);
+}
+
+nv-menuitem {
+  display: block;
+  padding: 10px 14px;
+  border-radius: 10px;
+  outline: none;
+
+  &:focus {
+    background: oklch(0.95 0.03 90);
+  }
+
+  &[variant="destructive"] {
+    color: oklch(0.55 0.2 27);
+  }
+}
+
+nv-alert-dialog {
+  width: min(100% - 32px, 360px);
+  padding: 20px;
+
+  & form {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  & h2 {
+    font-size: 18px;
+  }
+
+  & .actions {
+    justify-content: flex-end;
+  }
 }

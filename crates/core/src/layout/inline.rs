@@ -120,6 +120,7 @@ struct Piece {
     brk: u8,
 }
 
+#[derive(Clone)]
 pub(super) struct Fragment {
     pub node: NodeId,
     pub style_of: NodeId,
@@ -153,6 +154,7 @@ pub(super) struct Inline {
     pub arranged: Option<Cached>,
     pub fragments: Vec<Fragment>,
     pub lines: Vec<[f32; 4]>,
+    pub starts: Vec<u32>,
     pub changed: bool,
     pub height: Option<f32>,
     pub lead: f32,
@@ -688,6 +690,7 @@ impl Layout<'_> {
             changed: true,
             fragments: Vec::new(),
             lines: Vec::new(),
+            starts: Vec::new(),
             height: None,
             lead: 0.0,
             trim: [false; 2],
@@ -1460,6 +1463,17 @@ struct Placed {
     left: f32,
     right: f32,
     content: bool,
+    flipped: bool,
+}
+
+impl Placed {
+    fn block_baseline(&self) -> f32 {
+        if self.flipped {
+            self.height - self.baseline
+        } else {
+            self.baseline
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2042,6 +2056,11 @@ impl Layout<'_> {
             piece: 0,
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
+        let forced = if intrinsic {
+            None
+        } else {
+            self.line_stop(inline)
+        };
         while (cut.piece as usize) < count {
             let first = lines.is_empty();
             let after_hard = lines.last().is_some_and(|line: &LineSpan| line.hard);
@@ -2060,7 +2079,7 @@ impl Layout<'_> {
                 basis,
                 &mut fit,
                 &[],
-                None,
+                forced.filter(|&piece| piece > cut.piece as usize),
             );
             cut = line.end;
             lines.push(line);
@@ -2514,6 +2533,11 @@ impl Layout<'_> {
         )
     }
 
+    fn is_flipped(&self, inline: &Inline) -> bool {
+        self.style(inline.boxes[0].element)
+            .is_some_and(|style| super::writing::Mode::of(style) == super::writing::Mode::Lr)
+    }
+
     fn atomics(
         &mut self,
         inline: &Inline,
@@ -2708,6 +2732,11 @@ impl Layout<'_> {
                     output.baselines.last
                 };
                 match baseline {
+                    Some(baseline)
+                        if super::writing::Mode::of(style) == super::writing::Mode::Lr =>
+                    {
+                        under - top - baseline
+                    }
                     Some(baseline) => top + baseline,
                     None if flex_like
                         && self
@@ -2775,7 +2804,28 @@ impl Layout<'_> {
     }
 }
 
+impl Inline {
+    pub fn line_start(&self, index: usize) -> Option<(NodeId, u32, u32)> {
+        let piece = *self.starts.get(index)?;
+        let byte = self.pieces.get(piece as usize)?.start;
+        Some((self.boxes.first()?.element, piece, byte))
+    }
+}
+
 impl Layout<'_> {
+    fn line_stop(&self, inline: &Inline) -> Option<usize> {
+        let (node, piece, byte) = self.state.line_stop?;
+        (inline
+            .boxes
+            .first()
+            .is_some_and(|root| root.element == node)
+            && inline
+                .pieces
+                .get(piece as usize)
+                .is_some_and(|found| found.start == byte))
+        .then_some(piece as usize)
+    }
+
     pub(super) fn arrange(
         &mut self,
         inline: &mut Inline,
@@ -2785,7 +2835,9 @@ impl Layout<'_> {
     ) -> Arranged {
         let root = inline.boxes[0].element;
         let style = self.style(root).expect("styled");
+        let stop = self.line_stop(inline);
         if let Some(cached) = inline.arranged
+            && stop.is_none()
             && width >= cached.need - EPSILON
             && width < cached.limit - EPSILON
             && (!emit || cached.origin.is_some())
@@ -2821,7 +2873,7 @@ impl Layout<'_> {
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
         let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
         let (mut lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
-        if !fit.retried {
+        if !fit.retried && stop.is_none() {
             self.rewrap(inline, &atomics, &mut lines, width, indent, style);
         }
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
@@ -2830,6 +2882,7 @@ impl Layout<'_> {
             .map(|lines| lines as usize);
         let clips = style.overflow_x != taffy::Overflow::Visible;
         let reusable = fit.exact
+            && stop.is_none()
             && matches!(style.text_wrap_style, WrapStyle::Auto | WrapStyle::Stable)
             && clamp.is_none()
             && !(style.ellipsis && clips)
@@ -2853,6 +2906,7 @@ impl Layout<'_> {
         if emit {
             inline.fragments.clear();
             inline.lines.clear();
+            inline.starts.clear();
             inline.changed = true;
         }
         let mut arranged = Arranged {
@@ -2962,9 +3016,9 @@ impl Layout<'_> {
             }
             if placed.content && !hidden {
                 if arranged.first.is_none() {
-                    arranged.first = Some(line_top + placed.baseline);
+                    arranged.first = Some(line_top + placed.block_baseline());
                 }
-                arranged.last = Some(line_top + placed.baseline);
+                arranged.last = Some(line_top + placed.block_baseline());
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
@@ -2975,6 +3029,7 @@ impl Layout<'_> {
                     placed.right - placed.left,
                     placed.height,
                 ]);
+                inline.starts.push(line.start.piece);
             }
             top = line_top + placed.height;
             if !hidden {
@@ -3296,9 +3351,11 @@ impl Layout<'_> {
         if emit {
             inline.fragments.clear();
             inline.lines.clear();
+            inline.starts.clear();
             inline.changed = true;
         }
         inline.arranged = None;
+        let stop = self.line_stop(inline);
         let mut arranged = Arranged {
             height: 0.0,
             first: None,
@@ -3423,8 +3480,9 @@ impl Layout<'_> {
                 if !mid {
                     shaped_start = shaped;
                 }
+                let forced = stop.filter(|&piece| piece > cut.piece as usize);
                 let (line, stop) = self.break_line(
-                    inline, &atomics, cut, room, lead, false, width, &mut fit, &pending, None,
+                    inline, &atomics, cut, room, lead, false, width, &mut fit, &pending, forced,
                 );
                 if let Some((float, before)) = stop {
                     pending[float] = false;
@@ -3500,9 +3558,9 @@ impl Layout<'_> {
             }
             if placed.content {
                 if arranged.first.is_none() {
-                    arranged.first = Some(slot[1] + placed.baseline);
+                    arranged.first = Some(slot[1] + placed.block_baseline());
                 }
-                arranged.last = Some(slot[1] + placed.baseline);
+                arranged.last = Some(slot[1] + placed.block_baseline());
             }
             arranged.left = arranged.left.min(placed.left);
             arranged.right = arranged.right.max(placed.right);
@@ -3513,6 +3571,7 @@ impl Layout<'_> {
                     placed.right - placed.left,
                     placed.height,
                 ]);
+                inline.starts.push(cut.piece);
             }
             top = slot[1] + placed.height;
             arranged.height = top;
@@ -4296,6 +4355,15 @@ impl Layout<'_> {
         };
         let base_of = |b: usize| group_base(usize::from(groups[b])) + shifts[b];
         let right_edge = offset + hang_left + visual;
+        let flipped = self.is_flipped(inline);
+        let line_top = origin.1 + top;
+        let flip = |y: f32, size: f32, rise: f32| {
+            if flipped {
+                2.0 * line_top + height - y - size + 2.0 * rise
+            } else {
+                y
+            }
+        };
         if emit {
             let (ox, oy) = (origin.0 + slot[0], origin.1);
             let mut kept: Vec<Option<(u32, f32)>> = units
@@ -4414,6 +4482,7 @@ impl Layout<'_> {
                                 ((owner_box.ascent + owner_box.descent - size) / 2.0, size)
                             });
                         let y = oy + top + base_of(owner) - owner_box.ascent + dy;
+                        let y = flip(y, owner_box.ascent + owner_box.descent, dy);
                         let length = match &self.tree.node(item.node).kind {
                             Kind::Text(raw) => raw.encode_utf16().count() as u32,
                             _ => 0,
@@ -4540,7 +4609,11 @@ impl Layout<'_> {
                             node: item.node,
                             style_of: item.node,
                             x: ox + offset + unit.x + dx,
-                            y: oy + top + base_of(owner) - owner_box.ascent + dy,
+                            y: flip(
+                                oy + top + base_of(owner) - owner_box.ascent + dy,
+                                owner_box.ascent + owner_box.descent,
+                                dy,
+                            ),
                             width: 0.0,
                             height: owner_box.ascent + owner_box.descent,
                             paint: Paint::Inline { cut: 0 },
@@ -4555,7 +4628,11 @@ impl Layout<'_> {
                             node: item.node,
                             style_of: item.style_of,
                             x: ox + offset + unit.x + dx,
-                            y: oy + top + base_of(owner) - owner_box.ascent + dy,
+                            y: flip(
+                                oy + top + base_of(owner) - owner_box.ascent + dy,
+                                owner_box.ascent + owner_box.descent,
+                                dy,
+                            ),
                             width: 0.0,
                             height: owner_box.ascent + owner_box.descent,
                             paint: Paint::Text {
@@ -4594,9 +4671,11 @@ impl Layout<'_> {
                         };
                         let relative = self.relative_offset(item.node, width, inline.height);
                         let x = ox + offset + unit.x + atomic.margin[3] + dx + relative.0;
-                        let y = oy + top + group_baseline + offset_y - atomic.baseline
-                            + atomic.margin[0]
-                            + dy
+                        let y = flip(
+                            oy + top + group_baseline + offset_y - atomic.baseline + dy,
+                            atomic.height,
+                            dy,
+                        ) + atomic.margin[0]
                             + relative.1;
                         self.place_child(child, x, y, atomic, width, position as u32);
                     }
@@ -4644,7 +4723,11 @@ impl Layout<'_> {
                     node: inline_box.element,
                     style_of: inline_box.element,
                     x: ox + offset + left_x + dx,
-                    y: oy + top + base_of(b) - inline_box.ascent - above + inline.rise(b),
+                    y: flip(
+                        oy + top + base_of(b) - inline_box.ascent + inline.rise(b),
+                        inline_box.ascent + inline_box.descent,
+                        inline.rise(b),
+                    ) - above,
                     width: (right_x - left_x).max(0.0),
                     height: inline_box.ascent + inline_box.descent + above + below,
                     paint: Paint::Inline { cut },
@@ -4663,7 +4746,11 @@ impl Layout<'_> {
                     node: root_box.element,
                     style_of: root_box.element,
                     x: ox + x,
-                    y: oy + top + baseline - root_box.ascent,
+                    y: flip(
+                        oy + top + baseline - root_box.ascent,
+                        root_box.ascent + root_box.descent,
+                        0.0,
+                    ),
                     width: marker,
                     height: root_box.ascent + root_box.descent,
                     paint: Paint::Text {
@@ -4696,6 +4783,7 @@ impl Layout<'_> {
             left: offset + hang_left + slot[0],
             right: right_edge + slot[0],
             content,
+            flipped,
         }
     }
 

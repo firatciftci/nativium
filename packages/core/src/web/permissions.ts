@@ -109,14 +109,112 @@ function target(descriptor: unknown): Target {
   };
 }
 
+type Resolved = Target & { state: PermissionState };
+type Waiting = {
+  resolve: (slot: Resolved) => void;
+  reject: (error: unknown) => void;
+};
+
 const INTERNAL = Symbol("permissions");
-const statuses = slotted<Target & { state: PermissionState }>();
+const statuses = slotted<Resolved>();
 const live = new Set<WeakRef<PermissionStatus>>();
+const waiting = new Map<number, Waiting>();
+
+async function resolveHere(descriptor: unknown): Promise<Resolved> {
+  const found = target(descriptor);
+  return { ...found, state: await sourceState(found.key, found.fallback) };
+}
+
+const resolver: {
+  resolve: (descriptor: unknown) => Promise<Resolved>;
+  state: (slot: Resolved) => Promise<PermissionState>;
+} = {
+  resolve: resolveHere,
+  state: async (slot) => sourceState(slot.key, slot.fallback),
+};
+
+function plainDescriptor(descriptor: unknown): unknown {
+  if (
+    descriptor == null ||
+    (typeof descriptor !== "object" && typeof descriptor !== "function")
+  )
+    return null;
+  const raw: unknown = Reflect.get(descriptor, "name");
+  return {
+    name: raw === undefined ? undefined : String(raw),
+    userVisibleOnly: Reflect.get(descriptor, "userVisibleOnly") === true,
+  };
+}
+
+export async function permissionAnswer(
+  descriptor: unknown,
+): Promise<[isResolved: boolean, payload: unknown]> {
+  try {
+    return [true, await resolver.resolve(descriptor)];
+  } catch (error) {
+    return [
+      false,
+      error instanceof Error
+        ? [error.name, error.message]
+        : ["Error", String(error)],
+    ];
+  }
+}
+
+async function currentState(slot: Resolved): Promise<PermissionState> {
+  try {
+    return await resolver.state(slot);
+  } catch {
+    return slot.state;
+  }
+}
+
+export function relayPermissions(
+  send: (id: number, descriptor: unknown) => void,
+): void {
+  const counter = { next: 1 };
+  resolver.resolve = async (descriptor) => {
+    const plain = plainDescriptor(descriptor);
+    const id = counter.next;
+    counter.next += 1;
+    return new Promise((resolve, reject) => {
+      waiting.set(id, { resolve, reject });
+      send(id, plain);
+    });
+  };
+  resolver.state = async (slot) => {
+    const resolved = await resolver.resolve({
+      name: slot.key,
+      userVisibleOnly: true,
+    });
+    return resolved.state;
+  };
+}
+
+export function permissionReplied(
+  id: number,
+  isResolved: boolean,
+  payload: unknown,
+): void {
+  const found = waiting.get(id);
+  waiting.delete(id);
+  if (found == null) return;
+  if (isResolved) {
+    found.resolve(payload as Resolved);
+    return;
+  }
+  const [name, message] = payload as [string, string];
+  found.reject(
+    name === "TypeError"
+      ? new TypeError(message)
+      : new DOMException(message, name),
+  );
+}
 
 export class PermissionStatus extends EventTarget {
   declare onchange: ((event: Event) => void) | null;
 
-  constructor(token?: symbol, slot?: Target & { state: PermissionState }) {
+  constructor(token?: symbol, slot?: Resolved) {
     super();
     if (token !== INTERNAL || slot == null)
       throw new TypeError(
@@ -146,9 +244,10 @@ export class Permissions {
   }
 
   async query(descriptor: unknown): Promise<PermissionStatus> {
-    const found = target(descriptor);
-    const state = await sourceState(found.key, found.fallback);
-    const status = new PermissionStatus(INTERNAL, { ...found, state });
+    const status = new PermissionStatus(
+      INTERNAL,
+      await resolver.resolve(descriptor),
+    );
     live.add(new WeakRef(status));
     return status;
   }
@@ -165,7 +264,7 @@ async function refresh(key: string | null): Promise<void> {
     }
     const slot = statuses.slot(status);
     if (key != null && slot.key !== key) continue;
-    const state = await sourceState(slot.key, slot.fallback);
+    const state = await currentState(slot);
     if (state === slot.state) continue;
     slot.state = state;
     status.dispatchEvent(new Event("change"));

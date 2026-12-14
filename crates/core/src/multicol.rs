@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::style::BorderStyle;
 use crate::values::{self, ColorValue, Rgba, Units, serialize_number};
 
@@ -30,12 +32,25 @@ const BREAKS: [(&str, Break); 10] = [
 ];
 
 impl Break {
-    pub fn forces_column(self) -> bool {
-        self == Self::Column
+    pub fn forces(self, pages: bool) -> bool {
+        if pages {
+            matches!(
+                self,
+                Self::Page | Self::Left | Self::Right | Self::Recto | Self::Verso
+            )
+        } else {
+            self == Self::Column
+        }
     }
 
-    pub fn avoids_column(self) -> bool {
-        matches!(self, Self::Avoid | Self::AvoidColumn)
+    pub fn avoids(self, pages: bool) -> bool {
+        matches!(self, Self::Avoid)
+            || self
+                == if pages {
+                    Self::AvoidPage
+                } else {
+                    Self::AvoidColumn
+                }
     }
 
     fn keyword(self) -> &'static str {
@@ -69,6 +84,7 @@ pub struct Multicol {
     pub break_after: Break,
     pub break_inside: Break,
     pub clone: bool,
+    pub page: Option<Rc<str>>,
 }
 
 impl Default for Multicol {
@@ -87,6 +103,7 @@ impl Default for Multicol {
             break_after: Break::Auto,
             break_inside: Break::Auto,
             clone: false,
+            page: None,
         }
     }
 }
@@ -113,7 +130,7 @@ impl Multicol {
     }
 }
 
-pub const LONGHANDS: [&str; 14] = [
+pub const LONGHANDS: [&str; 15] = [
     "column-count",
     "column-width",
     "column-height",
@@ -128,6 +145,7 @@ pub const LONGHANDS: [&str; 14] = [
     "break-inside",
     "box-decoration-break",
     "-webkit-box-decoration-break",
+    "page",
 ];
 
 pub fn is_longhand(name: &str) -> bool {
@@ -244,6 +262,16 @@ pub fn set(multicol: &mut Multicol, name: &str, value: &str, units: &Units, dark
             multicol.break_inside = value;
             true
         }
+        "page" => {
+            if value.eq_ignore_ascii_case("auto") {
+                multicol.page = None;
+            } else if crate::style::is_ident(value) && !value.eq_ignore_ascii_case("default") {
+                multicol.page = Some(Rc::from(value));
+            } else {
+                return false;
+            }
+            true
+        }
         "box-decoration-break" | "-webkit-box-decoration-break" => {
             match value.to_ascii_lowercase().as_str() {
                 "slice" => multicol.clone = false,
@@ -271,6 +299,7 @@ pub fn copy(multicol: &mut Multicol, name: &str, from: &Multicol) {
         "break-after" => multicol.break_after = from.break_after,
         "break-inside" => multicol.break_inside = from.break_inside,
         "box-decoration-break" | "-webkit-box-decoration-break" => multicol.clone = from.clone,
+        "page" => multicol.page.clone_from(&from.page),
         _ => {}
     }
 }
@@ -310,6 +339,7 @@ pub fn css_value(multicol: &Multicol, name: &str, color: Rgba) -> Option<String>
         "box-decoration-break" | "-webkit-box-decoration-break" => {
             if multicol.clone { "clone" } else { "slice" }.to_owned()
         }
+        "page" => multicol.page.as_deref().unwrap_or("auto").to_owned(),
         _ => return None,
     })
 }

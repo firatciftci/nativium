@@ -3,6 +3,7 @@ import type {
   MediaPoster,
   Media as MediaSpec,
 } from "#web/media.native";
+import type { MediaStreamTrack } from "#web/parts/mediastream";
 import { mountView } from "#native/view";
 import {
   childElements,
@@ -16,12 +17,14 @@ import {
   watchAttributes,
   watchElements,
 } from "#renderer";
+import { audioSessionMediaChanged } from "#web/audio-session";
 import { addImageSource } from "#web/canvas";
 import { isAllowedURL } from "#web/csp";
 import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
+import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
 import { elementPolicies } from "./csp.ts";
@@ -256,7 +259,9 @@ function fire(target: SNElement, type: string): void {
     // No default
   }
   target.dispatchEvent(new Event(type));
-  if (SESSION_EVENTS.has(type)) mediaPlaybackChanged(target, type);
+  if (!SESSION_EVENTS.has(type)) return;
+  mediaPlaybackChanged(target, type);
+  audioSessionMediaChanged(target);
 }
 
 function resolved(url: string): string {
@@ -331,7 +336,11 @@ class Media {
   private lastFrameTime = -1;
   private isFrameScheduled = false;
   private waiters: Array<Waiter> = [];
+  private streamTimer: ReturnType<typeof setInterval> | null = null;
+  private streamWatch: (() => void) | null = null;
+  private heard = new Set<MediaStreamTrack>();
   readonly element: SNElement;
+  stream: MediaStream | null = null;
   networkState = EMPTY;
   readyState = NOTHING;
   paused = true;
@@ -419,7 +428,8 @@ class Media {
     const poster = element.getAttribute("poster");
     return {
       kind: slots(element).tag,
-      src: this.isDeferred ? "" : this.currentSrc,
+      src: this.isDeferred || this.stream != null ? "" : this.currentSrc,
+      track: this.streamVideo == null ? 0 : hostTrack(this.streamVideo),
       controls: element.hasAttribute("controls"),
       poster:
         poster != null && poster !== "" && slots(element).tag === "video"
@@ -658,13 +668,88 @@ class Media {
     });
   }
 
+  private syncOutput(): void {
+    const isAudible =
+      this.stream != null &&
+      this.readyState !== NOTHING &&
+      !this.paused &&
+      !this.muted;
+    const playing = new Set(
+      isAudible ? (this.stream?.getAudioTracks() ?? []) : [],
+    );
+    for (const track of this.heard)
+      if (!playing.has(track)) setOutput(track, this, 0);
+    for (const track of playing) setOutput(track, this, this.volume);
+    this.heard = playing;
+  }
+
+  private get streamVideo(): MediaStreamTrack | null {
+    if (this.stream == null || this.readyState === NOTHING) return null;
+    return (
+      this.stream
+        .getVideoTracks()
+        .find((track) => track.readyState === "live") ?? null
+    );
+  }
+
+  private stopStream(): void {
+    this.streamWatch?.();
+    this.streamWatch = null;
+    if (this.streamTimer != null) clearInterval(this.streamTimer);
+    this.streamTimer = null;
+  }
+
+  private loadStream(stream: MediaStream, generation: number): void {
+    this.networkState = LOADING;
+    this.queueEvent("loadstart");
+    this.currentSrc = "";
+    const video = stream
+      .getVideoTracks()
+      .find((track) => track.readyState === "live");
+    const isReady = (): boolean => {
+      if (video == null) return true;
+      return !video.muted && dimensions(video).width > 0;
+    };
+    const start = (): void => {
+      if (generation !== this.generation || !isReady()) return;
+      this.stopStream();
+      this.streamReady(video ?? null);
+    };
+    if (isReady()) {
+      queueMicrotask(start);
+      return;
+    }
+    video?.addEventListener("unmute", start);
+    this.streamWatch = () => video?.removeEventListener("unmute", start);
+  }
+
+  private streamReady(video: MediaStreamTrack | null): void {
+    const { width, height } =
+      video == null ? { width: 0, height: 0 } : dimensions(video);
+    this.metadata({ duration: Infinity, live: true, width, height });
+    this.setReadyState(ENOUGH);
+    if (video != null && slots(this.element).tag === "video")
+      this.queueEvent("resize");
+    this.push();
+    let isFirst = true;
+    this.streamTimer = setInterval(() => {
+      if (this.isMarching) this.queueEvent("timeupdate");
+      if (isFirst) this.queueEvent("progress");
+      isFirst = false;
+    }, 250);
+  }
+
   private select(): void {
     this.generation += 1;
     const generation = this.generation;
     this.networkState = NO_SOURCE;
     this.showPoster = true;
-    queueMicrotask(() => {
+    this.queue(() => {
       if (generation !== this.generation) return;
+      if (this.stream != null) {
+        this.loadStream(this.stream, generation);
+        return;
+      }
       const { element } = this;
       const hasSrc = element.hasAttribute("src");
       const sources = childElements(element).filter(
@@ -783,6 +868,7 @@ class Media {
   }
 
   push(): void {
+    this.syncOutput();
     this.handlers ??= this.listeners();
     const props = { ...this.props(), ...this.handlers };
     if (this.view == null) {
@@ -814,7 +900,13 @@ class Media {
     this.push();
   }
 
+  assignStream(stream: MediaStream | null): void {
+    this.stream = stream;
+    this.load();
+  }
+
   load(isRequested = false): void {
+    this.stopStream();
     this.ignoresPreloadNone = isRequested;
     this.isDeferred = false;
     this.generation += 1;
@@ -839,10 +931,7 @@ class Media {
       this.paused = true;
       this.seeking = false;
       this.position = 0;
-      if (!Number.isNaN(this.duration)) {
-        this.duration = NaN;
-        this.queueEvent("durationchange");
-      }
+      this.duration = NaN;
       this.buffered = [];
       this.seekable = [];
       this.videoWidth = 0;
@@ -1064,7 +1153,30 @@ function defineProperties(): void {
     played: { get: (media) => new TimeRanges(MEDIA, media.played) },
     videoWidth: { get: (media) => media.videoWidth },
     videoHeight: { get: (media) => media.videoHeight },
-    srcObject: { get: () => null, set: () => {} },
+    srcObject: {
+      get: (media) => media.stream,
+      set: (media, value) => {
+        if (value !== null && !(value instanceof MediaStream))
+          throw new TypeError(
+            "Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.",
+          );
+        media.assignStream(value);
+      },
+    },
+    preload: {
+      get: (media) => {
+        if (media.stream != null) return "none";
+        const value = media.element.getAttribute("preload");
+        if (value == null) return "metadata";
+        if (value === "") return "auto";
+        const lower = value.toLowerCase();
+        return ["none", "metadata", "auto"].includes(lower)
+          ? lower
+          : "metadata";
+      },
+      set: (media, value) =>
+        media.element.setAttribute("preload", String(value)),
+    },
     autoplay: reflectBoolean("autoplay"),
     loop: reflectBoolean("loop"),
     controls: reflectBoolean("controls"),
@@ -1164,13 +1276,28 @@ export function installMedia(): void {
   onFlush(syncMedia);
 }
 
+function dimensions(track: MediaStreamTrack): {
+  width: number;
+  height: number;
+} {
+  const { width, height } = track.getSettings();
+  return {
+    width: typeof width === "number" ? width : 0,
+    height: typeof height === "number" ? height : 0,
+  };
+}
+
 function hasSources(element: SNElement): boolean {
-  return childElements(element).some((child) => slots(child).tag === "source");
+  return (
+    states.get(element)?.stream != null ||
+    childElements(element).some((child) => slots(child).tag === "source")
+  );
 }
 
 function attributeChanged(element: SNElement, name: string): void {
   if (name === "src") {
-    mediaOf(element).load();
+    const media = mediaOf(element);
+    if (media.stream == null) media.load();
     return;
   }
   const media = states.get(element);

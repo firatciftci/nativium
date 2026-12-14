@@ -462,10 +462,15 @@ final class TextEngine {
     guard names.contains(where: { faces[$0] != nil }) else { return }
     let primary = font(for: style)
     var installed: Dictionary<String, CTFont?> = [:]
+    var known: Dictionary<String, CTFont> = [:]
     let text = string.string as NSString
     text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byComposedCharacterSequences) {
       cluster, range, _, _ in
       guard let cluster, let scalar = cluster.unicodeScalars.first?.value else { return }
+      if let font = known[cluster] {
+        if font != primary { string.addAttribute(.font, value: font, range: range) }
+        return
+      }
       var chosen: CTFont?
       for name in names {
         if self.faces[name] != nil {
@@ -485,6 +490,7 @@ final class TextEngine {
         }
       }
       let font = chosen ?? UIFont(descriptor: Self.times(Self.weight(style.weight)), size: style.size) as CTFont
+      known[cluster] = font
       if font != primary { string.addAttribute(.font, value: font, range: range) }
     }
   }

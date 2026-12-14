@@ -465,6 +465,90 @@ typedef struct {
   float ratio;
 } SnImageSize;
 
+typedef struct {
+  uint32_t node;
+  float x;
+  float y;
+} SnPrintRoot;
+
+typedef struct {
+  uint32_t page;
+  float x;
+  float y;
+  float width;
+  float height;
+  float baseline;
+  SnStr text;
+  SnFont font;
+  SnColor color;
+} SnPageMargin;
+
+typedef struct {
+  const SnPageMargin *ptr;
+  size_t len;
+} SnPageMargins;
+
+typedef struct {
+  void *context;
+  void (*stop)(void*);
+  void (*release)(void*);
+} SnTrackSource;
+
+typedef struct {
+  uint32_t format;
+  uint32_t width;
+  uint32_t height;
+  uint32_t rotation;
+  int64_t timestamp_us;
+  const uint8_t *planes[3];
+  int32_t strides[3];
+  void *handle;
+} SnVideoFrame;
+
+typedef struct {
+  const int16_t *samples;
+  uint32_t frames;
+  uint32_t channels;
+  uint32_t sample_rate;
+  int64_t timestamp_us;
+} SnAudioFrame;
+
+typedef struct {
+  uint32_t width;
+  uint32_t height;
+  double frame_rate;
+  uint32_t sample_rate;
+  uint32_t channel_count;
+} SnTrackSettings;
+
+typedef struct {
+  void *context;
+  void (*video)(void*, const SnVideoFrame*);
+  void (*audio)(void*, const SnAudioFrame*);
+  void (*event)(void*, uint32_t);
+  void (*release)(void*);
+} SnTrackSink;
+
+typedef struct {
+  uint32_t version;
+  uint32_t (*source_create)(uint32_t, SnTrackSource);
+  void (*source_push_video)(uint32_t, const SnVideoFrame*);
+  void (*source_push_audio)(uint32_t, const SnAudioFrame*);
+  void (*source_set_muted)(uint32_t, bool);
+  void (*source_set_settings)(uint32_t, SnTrackSettings);
+  void (*source_end)(uint32_t);
+  uint32_t (*track_create)(uint32_t);
+  uint32_t (*track_clone)(uint32_t);
+  void (*track_stop)(uint32_t);
+  void (*track_release)(uint32_t);
+  void (*track_set_enabled)(uint32_t, bool);
+  uint32_t (*track_state)(uint32_t);
+  uint32_t (*track_kind)(uint32_t);
+  SnTrackSettings (*track_settings)(uint32_t);
+  uint32_t (*track_add_sink)(uint32_t, SnTrackSink);
+  void (*track_remove_sink)(uint32_t, uint32_t);
+} SnMediaTracks;
+
 typedef double Matrix[16];
 
 typedef float Affine[6];
@@ -729,6 +813,30 @@ const uint8_t *sn_codec_output(const SnCodec *codec);
 SnStr sn_codec_error(const SnCodec *codec);
 
 void sn_codec_free(SnCodec *codec);
+
+void sn_core_begin_print(SnCore *core,
+                         float width,
+                         float height,
+                         const float *margins,
+                         uint32_t scope);
+
+SnPrintRoot sn_core_print_root(SnCore *core);
+
+SnChanges sn_core_print_changes(SnCore *core);
+
+SnFloats sn_core_page_geometry(SnCore *core);
+
+SnIds sn_core_page_repeats(SnCore *core);
+
+SnPageMargins sn_core_page_margins(SnCore *core);
+
+void sn_core_end_print(SnCore *core);
+
+uint32_t sn_canvas_capture(double frame_rate);
+
+bool sn_canvas_capture_push(uint32_t source, uint32_t canvas, int64_t timestamp_us);
+
+const SnMediaTracks *sn_media_tracks(void);
 
 #ifdef __cplusplus
 }  // extern "C"

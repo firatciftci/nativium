@@ -121,6 +121,14 @@ impl<'a> Names<'a> {
     }
 
     pub fn refs(&self, id: NodeId, element: &Element, attr: &str) -> Vec<NodeId> {
+        let explicit = element.attr(attr).is_some();
+        if let Some(targets) = element.aria_elements(attr, !explicit) {
+            return targets
+                .iter()
+                .copied()
+                .filter(|&target| self.is_reachable(id, target, explicit))
+                .collect();
+        }
         element
             .aria(attr)
             .map(|value| {
@@ -129,6 +137,26 @@ impl<'a> Names<'a> {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    fn is_reachable(&self, from: NodeId, target: NodeId, scoped: bool) -> bool {
+        if self.tree.get(target).is_none() || !self.tree.is_attached(target) {
+            return false;
+        }
+        if !scoped {
+            return true;
+        }
+        let root = self.tree.scope_of(target);
+        let mut scope = self.tree.scope_of(from);
+        loop {
+            if scope == root {
+                return true;
+            }
+            let Some(host) = scope.and_then(|scope| self.tree.host_of(scope)) else {
+                return false;
+            };
+            scope = self.tree.scope_of(host);
+        }
     }
 
     pub fn is_hidden(&self, id: NodeId) -> bool {

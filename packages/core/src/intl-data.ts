@@ -676,6 +676,19 @@ function addedTokens(pattern: string): Array<string> {
   ];
 }
 
+const tokenValues = new WeakMap<DateFacts, Map<string, string>>();
+
+function tokenValue(facts: DateFacts, token: string, time: number): string {
+  const values = tokenValues.get(facts) ?? new Map<string, string>();
+  tokenValues.set(facts, values);
+  const key = `${time} ${token}`;
+  const known = values.get(key);
+  if (known != null) return known;
+  const value = spaced(formatPattern(facts, token, time)[0]?.[1] ?? "");
+  values.set(key, value);
+  return value;
+}
+
 function intervalCandidates(
   facts: DateFacts,
   pattern: string,
@@ -693,7 +706,7 @@ function intervalCandidates(
   const candidates: Array<[token: string, value: string]> = [];
   for (const time of [SAMPLE_START, end])
     for (const token of tokens) {
-      const value = spaced(formatPattern(facts, token, time)[0]?.[1] ?? "");
+      const value = tokenValue(facts, token, time);
       if (value !== "") candidates.push([token, value]);
     }
   return candidates.toSorted((left, right) => right[1].length - left[1].length);

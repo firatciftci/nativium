@@ -1,5 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
-import { availableParallelism } from "node:os";
+import { availableParallelism, totalmem } from "node:os";
 import {
   MessageChannel,
   receiveMessageOnPort,
@@ -52,6 +52,7 @@ export type WorkerHost = Required<
     | "portStart"
     | "portClose"
     | "portJoin"
+    | "isDetachable"
     | "shareBuffer"
     | "sharedBuffer"
     | "workerStart"
@@ -60,6 +61,7 @@ export type WorkerHost = Required<
     | "blobRevoke"
     | "blobRead"
     | "hardwareConcurrency"
+    | "physicalMemory"
   >
 >;
 
@@ -73,6 +75,7 @@ type Entry = {
 };
 
 const ports = binding as Ports;
+const buffers = binding as { isDetachable: (buffer: ArrayBuffer) => boolean };
 const nodeClone = structuredClone;
 const shared = new Map<number, SharedArrayBuffer>();
 const sharePorts = new Set<MessagePort>();
@@ -307,6 +310,7 @@ export class HeadlessWorkers {
         ports.portsClose(runtime, port);
       },
       portJoin: (name) => ports.portsJoin(runtime, name),
+      isDetachable: (buffer) => buffers.isDetachable(buffer),
       shareBuffer: (buffer) => {
         const id = shareId(runtime);
         shared.set(id, buffer as SharedArrayBuffer);
@@ -332,6 +336,7 @@ export class HeadlessWorkers {
           : [found.kind, arrayBuffer(found.data) ?? new ArrayBuffer(0)];
       },
       hardwareConcurrency: availableParallelism(),
+      physicalMemory: totalmem() / (1024 * 1024),
     };
   }
 

@@ -17,8 +17,10 @@ import {
   setDocumentMode,
   setFrameWindow,
   setReadyState,
+  slots,
 } from "#renderer";
-import { fixRealm, installRealmRuntime, realmHost } from "#web/classic-script";
+import { installRealmRuntime, realmHost } from "#web/classic-script";
+import { internalFetch } from "#web/csp";
 import {
   dispatch,
   Event,
@@ -27,23 +29,28 @@ import {
   getHandler,
   handlerTarget,
   MessageEvent,
+  PageTransitionEvent,
   setHandler,
   trust,
 } from "#web/events";
-import { exposeInterfaces, replaceable } from "#web/idl";
+import { exposeInterfaces, installToString, replaceable } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
+import { documentStorage } from "#web/storage";
+import type { FrameNavigable } from "./navigation.ts";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
 import { childFrames } from "./frame.ts";
 import { isIndex } from "./lists.ts";
-import { frameNavigation } from "./navigation.ts";
+import { frameNavigable, referrerOf } from "./navigation.ts";
+import { printDocument, registerFrameWindow } from "./print.ts";
 import {
   addRealm,
   delayLoad,
   documentLoads,
   documentRealms,
-  incumbentGlobal,
+  incumbentWindow,
   schedulers,
+  setWindowProxy,
 } from "./realms.ts";
 import { clearSelection } from "./selection.ts";
 import { matchMediaIn, WINDOW_EVENTS, windowInterface } from "./window.ts";
@@ -57,10 +64,13 @@ const OWN = new Set([
   "frameElement",
   "document",
   "location",
+  "history",
   "navigation",
   "length",
   "name",
   "origin",
+  "localStorage",
+  "sessionStorage",
   "innerWidth",
   "innerHeight",
   "outerWidth",
@@ -92,15 +102,24 @@ const RUNTIME_GLOBALS = new Set([
   "clearTimeout",
   "clearInterval",
   "clearImmediate",
-  "print",
 ]);
 
 const contexts = new WeakMap<SNDocument, FrameContext>();
+const generations = new WeakMap<object, () => number>();
+const referrers = new WeakMap<SNDocument, string>();
+
+function sourceOf(element: SNElement): URL | null {
+  const src = element.getAttribute("src")?.trim() ?? "";
+  if (src === "") return null;
+  return URL.parse(src, element.baseURI);
+}
 
 export function isLocalFrame(element: SNElement): boolean {
   if (element.hasAttribute("srcdoc")) return true;
-  const src = element.getAttribute("src")?.trim() ?? "";
-  return src === "" || src.toLowerCase() === "about:blank";
+  const url = sourceOf(element);
+  return (
+    url == null || url.href === "about:blank" || url.origin === appOrigin()
+  );
 }
 
 function appOrigin(): string {
@@ -127,11 +146,16 @@ function forwarded(frame: FrameWindow, name: string): PropertyDescriptor {
       value: (...args: Array<unknown>): unknown =>
         Reflect.apply(method, frame, args),
     };
-  return {
+  const descriptor: PropertyDescriptor = {
     configurable: true,
     enumerable: true,
     get: (): unknown => Reflect.get(frame, name),
   };
+  if (own?.set != null)
+    descriptor.set = (value: unknown) => {
+      Reflect.set(frame, name, value);
+    };
+  return descriptor;
 }
 
 function readThrough(global: object, name: string): PropertyDescriptor {
@@ -170,13 +194,16 @@ function realmWindow(frame: FrameWindow): object | null {
       (RUNTIME_GLOBALS.has(name) || !Reflect.has(global, name))
     )
       descriptors[name] = readThrough(global, name);
-  Object.assign(descriptors, schedulers(global));
+  Object.assign(
+    descriptors,
+    schedulers(global, generations.get(frame) ?? (() => 0)),
+  );
   for (const name of [...OWN, ...EVENT_TARGET])
     descriptors[name] = forwarded(frame, name);
   descriptors.origin = replaceable(global, "origin", () => frame.origin);
   Object.defineProperties(global, descriptors);
   installRealmRuntime(global);
-  fixRealm(global);
+  installToString(global);
   const type = windowInterface(() => frame.document);
   Object.defineProperty(global, "Window", {
     value: type,
@@ -196,9 +223,10 @@ export class FrameWindow extends EventTarget {
   #context: FrameContext;
   readonly global: object;
 
-  constructor(context: FrameContext) {
+  constructor(context: FrameContext, generation: () => number) {
     super();
     this.#context = context;
+    generations.set(this, generation);
     this.global = realmWindow(this) ?? this;
     if (this.global !== this) return;
     Object.defineProperty(
@@ -226,19 +254,19 @@ export class FrameWindow extends EventTarget {
   }
 
   override [EVENT_OWNER](): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get window(): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get self(): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get frames(): object {
-    return this.global;
+    return this.#context.view ?? this.global;
   }
 
   get parent(): unknown {
@@ -257,29 +285,28 @@ export class FrameWindow extends EventTarget {
     return this.#context.document;
   }
 
-  get location(): Record<string, unknown> {
-    const href = this.#context.document.URL;
-    const [protocol = "", pathname = ""] = href.split(":", 2);
-    return {
-      href,
-      origin: appOrigin(),
-      protocol: `${protocol}:`,
-      host: "",
-      hostname: "",
-      port: "",
-      pathname,
-      search: "",
-      hash: "",
-      ancestorOrigins: [appOrigin()],
-      toString: () => href,
-      assign: () => {},
-      replace: () => {},
-      reload: () => {},
-    };
+  get localStorage(): Storage {
+    return documentStorage(this.#context.document, localStorage);
+  }
+
+  get sessionStorage(): Storage {
+    return documentStorage(this.#context.document, sessionStorage);
+  }
+
+  get location(): object {
+    return this.#context.frame.view().location;
+  }
+
+  set location(value: unknown) {
+    Reflect.set(this.#context.frame.view().location, "href", value);
+  }
+
+  get history(): object {
+    return this.#context.frame.view().history;
   }
 
   get navigation(): object {
-    return this.#context.navigation.navigation;
+    return this.#context.frame.view().navigation;
   }
 
   get length(): number {
@@ -339,7 +366,10 @@ export class FrameWindow extends EventTarget {
   }
 
   get closed(): boolean {
-    return this.#context.window !== this || !this.#context.element.isConnected;
+    return (
+      this.#context.window !== this ||
+      (!this.#context.element.isConnected && !this.#context.isUnloading)
+    );
   }
 
   get opener(): null {
@@ -363,11 +393,13 @@ export class FrameWindow extends EventTarget {
     if (target != null && target !== "*" && target !== "/" && target !== origin)
       return;
     const data: unknown = structuredClone(message);
-    const source = incumbentGlobal();
+    const source = incumbentWindow();
+    const { window } = this.#context;
     setTimeout(() => {
+      if (window == null || this.#context.window !== window) return;
       const event = new MessageEvent("message", { data, origin, source });
       trust(event);
-      dispatch(this, event);
+      dispatch(window, event);
     }, 0);
   }
 
@@ -381,23 +413,70 @@ export class FrameWindow extends EventTarget {
   close(): void {}
 
   print(): void {
-    const print = Reflect.get(globalThis, "print");
-    if (typeof print === "function") Reflect.apply(print, globalThis, []);
+    printDocument(this.#context.document);
   }
 }
 
 export class FrameContext {
   private srcdoc: string | null = null;
+  private src: string | null = null;
   private loaded: () => void = () => {};
+  private token = 0;
+  private generation = 0;
+  private isInitial = true;
+  private isComplete = false;
+  private proxy: object | null = null;
+  isUnloading = false;
   readonly element: SNElement;
-  readonly navigation = frameNavigation();
+  readonly frame: FrameNavigable;
   document: SNDocument;
   window: FrameWindow | null = null;
 
-  constructor(element: SNElement) {
+  constructor(element: SNElement, open: (url: string) => void) {
     this.element = element;
-    this.window = new FrameWindow(this);
     this.document = newDocument("text/html", "about:blank");
+    this.frame = frameNavigable({
+      document: () => this.document,
+      fire: (event) => {
+        this.fire(event, event.type === "beforeunload");
+      },
+      leave: (url, commit, unload, source) => {
+        this.navigate(url, commit, unload, source);
+      },
+      open: (url) => {
+        open(url.href);
+      },
+      isInitial: () => this.isInitial,
+      isLoaded: () => this.isComplete,
+    });
+    this.window = this.openWindow();
+  }
+
+  private openWindow(): FrameWindow {
+    const window = new FrameWindow(this, () => this.generation);
+    const { global } = window;
+    const realms = realmHost();
+    if (
+      global === window ||
+      realms?.createWindowProxy == null ||
+      realms.setWindowProxyTarget == null
+    )
+      return window;
+    if (this.proxy == null) this.proxy = realms.createWindowProxy(global);
+    else realms.setWindowProxyTarget(this.proxy, global);
+    setWindowProxy(global, this.proxy);
+    Object.defineProperty(global, "globalThis", {
+      value: this.proxy,
+      writable: true,
+      configurable: true,
+    });
+    return window;
+  }
+
+  private fire(event: Event, isDocumentTarget: boolean): void {
+    if (this.window == null) return;
+    trust(event);
+    dispatch(this.window, event, isDocumentTarget ? this.document : null);
   }
 
   private blank(): SNDocument {
@@ -410,7 +489,9 @@ export class FrameContext {
   private attach(owner: SNDocument): void {
     clearSelection(documentSelection(this.document));
     contexts.set(owner, this);
+    registerFrameWindow(owner, () => this.window);
     attachFrame(this.element, owner);
+    this.frame.adopt(owner);
     if (this.window == null) return;
     setFrameWindow(owner, this.window);
     if (this.window.global !== this.window)
@@ -432,6 +513,105 @@ export class FrameContext {
     fireAt(this.element, "load", false);
   }
 
+  private unload(): void {
+    const { document: owner } = this;
+    this.isUnloading = true;
+    try {
+      this.fire(
+        new PageTransitionEvent("pagehide", { persisted: false }),
+        true,
+      );
+      if (slots(owner).visibilityState !== "visible") return;
+      slots(owner).visibilityState = "hidden";
+      fireAt(owner, "visibilitychange", true);
+    } finally {
+      this.isUnloading = false;
+    }
+  }
+
+  private renew(): void {
+    this.generation += 1;
+    this.window = this.openWindow();
+  }
+
+  private async markup(url: URL, source: string | null): Promise<string> {
+    if (url.href === "about:srcdoc")
+      return source ?? this.element.getAttribute("srcdoc") ?? "";
+    if (url.protocol === "about:") return "";
+    try {
+      const response = await internalFetch(url.href);
+      return await response.text();
+    } catch {
+      return "";
+    }
+  }
+
+  private navigate(
+    url: URL,
+    commit: () => void,
+    unload: "fired" | "now" | "later",
+    source: string | null,
+  ): void {
+    this.token += 1;
+    const { token, window } = this;
+    const isCurrent = (): boolean =>
+      token === this.token && window != null && this.window === window;
+    const beforeUnload = (): void => {
+      if (unload !== "fired" && !this.isInitial)
+        this.fire(new Event("beforeunload", { cancelable: true }), true);
+    };
+    if (unload === "now") beforeUnload();
+    void this.markup(url, source).then((markup) => {
+      setTimeout(() => {
+        if (!isCurrent()) return;
+        if (unload === "later") beforeUnload();
+        this.replace(url, markup, commit);
+      }, 0);
+    });
+  }
+
+  private replace(url: URL, markup: string, commit: () => void): void {
+    if (!this.isInitial) {
+      this.unload();
+      this.renew();
+    }
+    commit();
+    this.isInitial = false;
+    this.isComplete = false;
+    const next = newDocument("text/html", url.href);
+    referrers.set(next, this.frame.referrer());
+    slots(next).visibilityState = slots(document).visibilityState;
+    this.attach(next);
+    this.document = next;
+    setReadyState(next, "loading");
+    scriptable(() => {
+      renderDocument(next, markup);
+    });
+    if (url.href === "about:srcdoc") setDocumentMode(next, "no-quirks");
+    policyHooks.inserted();
+    frameHooks.inserted();
+    scriptHooks.inserted();
+    this.advance(next, "interactive");
+    const { window } = this;
+    void Promise.allSettled(documentLoads.get(next) ?? []).then(() => {
+      if (this.window !== window || this.document !== next) return;
+      fireAt(next, "DOMContentLoaded", true);
+      this.advance(next, "complete");
+      this.load();
+      this.fire(
+        new PageTransitionEvent("pageshow", { persisted: false }),
+        true,
+      );
+      setTimeout(() => {
+        if (this.document === next) this.isComplete = true;
+      }, 0);
+    });
+  }
+
+  get view(): object | null {
+    return this.window == null ? null : (this.proxy ?? this.window.global);
+  }
+
   start(): void {
     const owner = ownerOf(this.element);
     if (owner !== document && Reflect.get(owner, "readyState") !== "complete")
@@ -442,44 +622,36 @@ export class FrameContext {
         }),
       );
     this.document = this.blank();
-    if (this.element.hasAttribute("srcdoc")) this.sync();
-    else this.load();
+    if (this.sync()) return;
+    this.load();
+    this.isComplete = true;
   }
 
-  sync(): void {
+  sync(): boolean {
     const srcdoc = this.element.getAttribute("srcdoc");
-    if (srcdoc === this.srcdoc) return;
-    this.srcdoc = srcdoc;
-    const { window } = this;
-    setTimeout(() => {
-      if (this.window !== window || this.srcdoc !== srcdoc) return;
-      const next = newDocument(
-        "text/html",
-        srcdoc == null ? "about:blank" : "about:srcdoc",
-      );
-      this.attach(next);
-      this.document = next;
-      this.navigation.commit(next.URL);
-      setReadyState(next, "loading");
-      scriptable(() => {
-        renderDocument(next, srcdoc ?? "");
-      });
-      if (srcdoc != null) setDocumentMode(next, "no-quirks");
-      policyHooks.inserted();
-      frameHooks.inserted();
-      scriptHooks.inserted();
-      this.advance(next, "interactive");
-      void Promise.allSettled(documentLoads.get(next) ?? []).then(() => {
-        if (this.window !== window || this.document !== next) return;
-        fireAt(next, "DOMContentLoaded", true);
-        this.advance(next, "complete");
-        this.load();
-      });
-    }, 0);
+    if (srcdoc != null) {
+      if (srcdoc === this.srcdoc) return false;
+      this.srcdoc = srcdoc;
+      this.frame.srcdoc(srcdoc, referrerOf(ownerOf(this.element)));
+      return true;
+    }
+    const url = sourceOf(this.element) ?? new URL("about:blank");
+    const wasSrcdoc = this.srcdoc != null;
+    if (!wasSrcdoc && url.href === this.src) return false;
+    this.srcdoc = null;
+    this.src = url.href;
+    if (!wasSrcdoc && this.isInitial && url.href === "about:blank")
+      return false;
+    this.frame.navigate(url, referrerOf(ownerOf(this.element)));
+    return true;
   }
 
   close(): void {
+    if (!this.isInitial) this.unload();
     clearSelection(documentSelection(this.document));
+    this.generation += 1;
+    this.token += 1;
+    this.frame.close();
     this.window = null;
     attachFrame(this.element, null);
   }
@@ -503,14 +675,18 @@ function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
     : null;
 }
 
+export function frameWindowOf(owner: SNDocument): FrameWindow | null {
+  const context = contexts.get(owner);
+  return context?.document === owner ? context.window : null;
+}
+
 frameMembers.defaultView = {
   get: (owner) => {
     const context = contexts.get(owner);
-    return context?.document === owner
-      ? (context.window?.global ?? null)
-      : null;
+    return context?.document === owner ? context.view : null;
   },
 };
+frameMembers.referrer = { get: (owner) => referrers.get(owner) ?? "" };
 frameMembers.getSelection = {
   value: (owner) =>
     contexts.get(owner)?.document === owner ? documentSelection(owner) : null,

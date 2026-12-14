@@ -37,6 +37,12 @@ function setup(): {
   return { app, activate: () => app.tap(outside), events };
 }
 
+async function next(type: string): Promise<void> {
+  await new Promise((resolve) => {
+    document.addEventListener(type, resolve, { once: true });
+  });
+}
+
 async function frame(): Promise<void> {
   await new Promise((resolve) => requestAnimationFrame(resolve));
 }
@@ -45,12 +51,14 @@ describe("element fullscreen", () => {
   it("needs a user activation, consumes it, and styles the element as Chromium does", async () => {
     const { app, activate, events } = setup();
     const element = box("a");
+    const errored = next("fullscreenerror");
     await expect(element.requestFullscreen()).rejects.toThrow(
       new TypeError("Permissions check failed"),
     );
-    await frame();
+    await errored;
     expect(events).toEqual(["fullscreenerror a null"]);
     activate();
+    const entered = next("fullscreenchange");
     await element.requestFullscreen();
     expect(navigator.userActivation.isActive).toBe(false);
     expect(document.fullscreenElement).toBe(element);
@@ -63,13 +71,14 @@ describe("element fullscreen", () => {
       style.height,
       style.marginLeft,
     ]).toEqual(["fixed", "390px", "844px", "0px"]);
-    await frame();
+    await entered;
     expect(events).toEqual(["fullscreenerror a null", "fullscreenchange a a"]);
+    const exited = next("fullscreenchange");
     await document.exitFullscreen();
     expect(document.fullscreenElement).toBeNull();
     expect(element.matches(":fullscreen")).toBe(false);
     expect(app.device.fullscreen).toBe("off");
-    await frame();
+    await exited;
     expect(events.at(-1)).toBe("fullscreenchange a null");
     await expect(document.exitFullscreen()).rejects.toThrow(
       new TypeError("Document not active"),

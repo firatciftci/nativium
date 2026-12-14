@@ -17,6 +17,130 @@ pub enum Calc {
     Min(Vec<Calc>),
     Max(Vec<Calc>),
     Clamp(Box<[Calc; 3]>),
+    Anchor(Box<AnchorFn>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AnchorSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
+    Start,
+    End,
+    SelfStart,
+    SelfEnd,
+    Inside,
+    Outside,
+    Center,
+    Percent(f32),
+    Width,
+    Height,
+    Block,
+    Inline,
+    SelfBlock,
+    SelfInline,
+    Size,
+}
+
+impl AnchorSide {
+    pub fn is_size(self) -> bool {
+        matches!(
+            self,
+            Self::Width
+                | Self::Height
+                | Self::Block
+                | Self::Inline
+                | Self::SelfBlock
+                | Self::SelfInline
+                | Self::Size
+        )
+    }
+
+    fn keyword(name: &str, size: bool) -> Option<Self> {
+        Some(match (name, size) {
+            ("top", false) => Self::Top,
+            ("right", false) => Self::Right,
+            ("bottom", false) => Self::Bottom,
+            ("left", false) => Self::Left,
+            ("start", false) => Self::Start,
+            ("end", false) => Self::End,
+            ("self-start", false) => Self::SelfStart,
+            ("self-end", false) => Self::SelfEnd,
+            ("inside", false) => Self::Inside,
+            ("outside", false) => Self::Outside,
+            ("center", false) => Self::Center,
+            ("width", true) => Self::Width,
+            ("height", true) => Self::Height,
+            ("block", true) => Self::Block,
+            ("inline", true) => Self::Inline,
+            ("self-block", true) => Self::SelfBlock,
+            ("self-inline", true) => Self::SelfInline,
+            _ => return None,
+        })
+    }
+
+    fn css(self) -> String {
+        match self {
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+            Self::Left => "left",
+            Self::Start => "start",
+            Self::End => "end",
+            Self::SelfStart => "self-start",
+            Self::SelfEnd => "self-end",
+            Self::Inside => "inside",
+            Self::Outside => "outside",
+            Self::Center => "center",
+            Self::Percent(pct) => return format!("{}%", serialize_number(pct)),
+            Self::Width => "width",
+            Self::Height => "height",
+            Self::Block => "block",
+            Self::Inline => "inline",
+            Self::SelfBlock => "self-block",
+            Self::SelfInline => "self-inline",
+            Self::Size => "",
+        }
+        .to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnchorFn {
+    pub name: Option<String>,
+    pub side: AnchorSide,
+    pub fallback: Option<Calc>,
+}
+
+impl AnchorFn {
+    fn css(&self) -> String {
+        let function = if self.side.is_size() {
+            "anchor-size"
+        } else {
+            "anchor"
+        };
+        let mut parts: Vec<String> = self.name.iter().cloned().collect();
+        let side = self.side.css();
+        if !side.is_empty() {
+            parts.push(side);
+        }
+        let mut out = format!("{function}({}", parts.join(" "));
+        if let Some(fallback) = &self.fallback {
+            if !parts.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(&fallback.css(false));
+        }
+        out.push(')');
+        out
+    }
+
+    pub fn map(&self, f: &mut impl FnMut(&Self) -> Self) -> Self {
+        let mut mapped = f(self);
+        mapped.fallback = self.fallback.as_ref().map(|calc| calc.map_anchors(f));
+        mapped
+    }
 }
 
 struct Arena {
@@ -69,6 +193,145 @@ impl Calc {
                     .min(high.eval(basis, items))
                     .max(low.eval(basis, items))
             }
+            Self::Anchor(anchor) => anchor
+                .fallback
+                .as_ref()
+                .map_or(0.0, |fallback| fallback.eval(basis, items)),
+        }
+    }
+
+    fn eval_anchored(
+        &self,
+        basis: f32,
+        items: &[Calc],
+        resolve: &mut dyn FnMut(&AnchorFn) -> Option<f32>,
+    ) -> Option<f32> {
+        Some(match self {
+            Self::Leaf(len) if len.expr != 0 => {
+                items[len.expr as usize - 1].eval_anchored(basis, items, resolve)?
+            }
+            Self::Leaf(len) => len.px + len.pct / 100.0 * basis,
+            Self::Sum(terms) => {
+                let mut total = 0.0;
+                for (term, weight) in terms {
+                    total += term.eval_anchored(basis, items, resolve)? * weight;
+                }
+                total
+            }
+            Self::Min(args) | Self::Max(args) => {
+                let mut out = if matches!(self, Self::Min(_)) {
+                    f32::INFINITY
+                } else {
+                    f32::NEG_INFINITY
+                };
+                for arg in args {
+                    let value = arg.eval_anchored(basis, items, resolve)?;
+                    out = if matches!(self, Self::Min(_)) {
+                        out.min(value)
+                    } else {
+                        out.max(value)
+                    };
+                }
+                out
+            }
+            Self::Clamp(args) => {
+                let [low, value, high] = &**args;
+                let low = low.eval_anchored(basis, items, resolve)?;
+                let high = high.eval_anchored(basis, items, resolve)?;
+                value
+                    .eval_anchored(basis, items, resolve)?
+                    .min(high)
+                    .max(low)
+            }
+            Self::Anchor(anchor) => match resolve(anchor) {
+                Some(value) => value,
+                None => anchor
+                    .fallback
+                    .as_ref()?
+                    .eval_anchored(basis, items, resolve)?,
+            },
+        })
+    }
+
+    fn has_anchor(&self, items: &[Calc]) -> bool {
+        match self {
+            Self::Leaf(len) if len.expr != 0 => items[len.expr as usize - 1].has_anchor(items),
+            Self::Leaf(_) => false,
+            Self::Sum(terms) => terms.iter().any(|(term, _)| term.has_anchor(items)),
+            Self::Min(args) | Self::Max(args) => args.iter().any(|arg| arg.has_anchor(items)),
+            Self::Clamp(args) => args.iter().any(|arg| arg.has_anchor(items)),
+            Self::Anchor(_) => true,
+        }
+    }
+
+    fn anchors(&self, items: &[Calc], out: &mut Vec<AnchorFn>) {
+        match self {
+            Self::Leaf(len) if len.expr != 0 => items[len.expr as usize - 1].anchors(items, out),
+            Self::Leaf(_) => {}
+            Self::Sum(terms) => {
+                for (term, _) in terms {
+                    term.anchors(items, out);
+                }
+            }
+            Self::Min(args) | Self::Max(args) => {
+                for arg in args {
+                    arg.anchors(items, out);
+                }
+            }
+            Self::Clamp(args) => {
+                for arg in args.iter() {
+                    arg.anchors(items, out);
+                }
+            }
+            Self::Anchor(anchor) => {
+                out.push((**anchor).clone());
+                if let Some(fallback) = &anchor.fallback {
+                    fallback.anchors(items, out);
+                }
+            }
+        }
+    }
+
+    fn expand(&self, items: &[Calc]) -> Self {
+        match self {
+            Self::Leaf(len) if len.expr != 0 => items[len.expr as usize - 1].expand(items),
+            Self::Leaf(len) => Self::Leaf(*len),
+            Self::Sum(terms) => Self::Sum(
+                terms
+                    .iter()
+                    .map(|(term, weight)| (term.expand(items), *weight))
+                    .collect(),
+            ),
+            Self::Min(args) => Self::Min(args.iter().map(|arg| arg.expand(items)).collect()),
+            Self::Max(args) => Self::Max(args.iter().map(|arg| arg.expand(items)).collect()),
+            Self::Clamp(args) => {
+                Self::Clamp(Box::new([0, 1, 2].map(|index| args[index].expand(items))))
+            }
+            Self::Anchor(anchor) => Self::Anchor(Box::new(AnchorFn {
+                fallback: anchor
+                    .fallback
+                    .as_ref()
+                    .map(|fallback| fallback.expand(items)),
+                ..(**anchor).clone()
+            })),
+        }
+    }
+
+    fn map_anchors(&self, f: &mut impl FnMut(&AnchorFn) -> AnchorFn) -> Self {
+        match self {
+            Self::Leaf(len) => Self::Leaf(*len),
+            Self::Sum(terms) => Self::Sum(
+                terms
+                    .iter()
+                    .map(|(term, weight)| (term.map_anchors(f), *weight))
+                    .collect(),
+            ),
+            Self::Min(args) => Self::Min(args.iter().map(|arg| arg.map_anchors(f)).collect()),
+            Self::Max(args) => Self::Max(args.iter().map(|arg| arg.map_anchors(f)).collect()),
+            Self::Clamp(args) => {
+                Self::Clamp(Box::new([0, 1, 2].map(|index| args[index].map_anchors(f))))
+            }
+            Self::Anchor(anchor) => Self::Anchor(Box::new(anchor.map(f))),
         }
     }
 
@@ -87,6 +350,7 @@ impl Calc {
             Self::Min(args) => list("min", args),
             Self::Max(args) => list("max", args),
             Self::Clamp(args) => list("clamp", &**args),
+            Self::Anchor(anchor) => anchor.css(),
             Self::Sum(terms) => {
                 let mut out = String::new();
                 for (index, (term, weight)) in terms.iter().enumerate() {
@@ -120,6 +384,7 @@ impl Calc {
             Self::Sum(terms) => terms.iter().any(|(term, _)| term.has_percent()),
             Self::Min(args) | Self::Max(args) => args.iter().any(Self::has_percent),
             Self::Clamp(args) => args.iter().any(Self::has_percent),
+            Self::Anchor(anchor) => anchor.fallback.as_ref().is_some_and(Self::has_percent),
         }
     }
 
@@ -171,6 +436,49 @@ impl Len {
 
     pub fn is_absolute(self) -> bool {
         self.pct == 0.0 && self.expr == 0
+    }
+
+    pub fn has_anchor(self) -> bool {
+        if self.expr == 0 {
+            return false;
+        }
+        let arena = arena();
+        arena.items[self.expr as usize - 1].has_anchor(&arena.items)
+    }
+
+    pub fn anchors(self) -> Vec<AnchorFn> {
+        let mut out = Vec::new();
+        if self.expr != 0 {
+            let arena = arena();
+            arena.items[self.expr as usize - 1].anchors(&arena.items, &mut out);
+        }
+        out
+    }
+
+    pub fn resolve_anchored(
+        self,
+        basis: f32,
+        resolve: &mut dyn FnMut(&AnchorFn) -> Option<f32>,
+    ) -> Option<f32> {
+        if self.expr == 0 {
+            return Some(self.resolve(basis));
+        }
+        let calc = {
+            let arena = arena();
+            arena.items[self.expr as usize - 1].expand(&arena.items)
+        };
+        calc.eval_anchored(basis, &[], resolve)
+    }
+
+    pub fn map_anchors(self, f: &mut impl FnMut(&AnchorFn) -> AnchorFn) -> Self {
+        if !self.has_anchor() {
+            return self;
+        }
+        let calc = {
+            let arena = arena();
+            arena.items[self.expr as usize - 1].expand(&arena.items)
+        };
+        calc.map_anchors(f).intern()
     }
 
     pub fn fixed(self) -> Option<f32> {
@@ -415,8 +723,70 @@ fn term(input: &mut Parser, units: &Units) -> Result<Term, Fail> {
     }
 }
 
+fn anchor_function(size: bool, input: &mut Parser, units: &Units) -> Result<Term, Fail> {
+    let mut name = None;
+    let mut side = None;
+    loop {
+        let state = input.state();
+        match input.next() {
+            Ok(Token::Ident(ident)) if ident.starts_with("--") && name.is_none() => {
+                name = Some(ident.to_string());
+            }
+            Ok(Token::Ident(ident)) if side.is_none() => {
+                side =
+                    Some(AnchorSide::keyword(&ident.to_ascii_lowercase(), size).ok_or_else(fail)?);
+            }
+            Ok(Token::Percentage { unit_value, .. }) if !size && side.is_none() => {
+                side = Some(AnchorSide::Percent(unit_value * 100.0));
+            }
+            Ok(Token::Function(function)) if !size && side.is_none() => {
+                let function = function.to_ascii_lowercase();
+                let term =
+                    input.parse_nested_block(|inner| self::function(&function, inner, units))?;
+                match term {
+                    Term::Len(len) if len.px == 0.0 && len.expr == 0 => {
+                        side = Some(AnchorSide::Percent(len.pct));
+                    }
+                    _ => return Err(fail()),
+                }
+            }
+            _ => {
+                input.reset(&state);
+                break;
+            }
+        }
+    }
+    let side = match side {
+        Some(side) => side,
+        None if size => AnchorSide::Size,
+        None => return Err(fail()),
+    };
+    let fallback = if input.is_exhausted() {
+        None
+    } else {
+        if name.is_some() || side != AnchorSide::Size {
+            input.expect_comma().map_err(|_| fail())?;
+        }
+        match sum(input, units)? {
+            Term::Len(len) => Some(Calc::of(len)),
+            Term::Num(0.0) => Some(Calc::Leaf(Len::ZERO)),
+            _ => return Err(fail()),
+        }
+    };
+    Ok(Term::Len(
+        Calc::Anchor(Box::new(AnchorFn {
+            name,
+            side,
+            fallback,
+        }))
+        .intern(),
+    ))
+}
+
 fn function(name: &str, input: &mut Parser, units: &Units) -> Result<Term, Fail> {
     match name {
+        "anchor" => anchor_function(false, input, units),
+        "anchor-size" => anchor_function(true, input, units),
         "calc" => sum(input, units),
         "min" | "max" => extreme(name, input.parse_comma_separated(|arg| sum(arg, units))?),
         "clamp" => {
@@ -700,7 +1070,33 @@ fn finite(len: Len) -> Len {
     }
 }
 
+pub const ALLOW_ANCHOR: u8 = 1;
+pub const ALLOW_ANCHOR_SIZE: u8 = 2;
+
+pub fn length_with(value: &str, units: &Units, allowed: u8) -> Option<Len> {
+    let len = length_any(value, units)?;
+    if len.expr == 0 || !len.has_anchor() {
+        return Some(len);
+    }
+    len.anchors()
+        .iter()
+        .all(|anchor| {
+            allowed
+                & if anchor.side.is_size() {
+                    ALLOW_ANCHOR_SIZE
+                } else {
+                    ALLOW_ANCHOR
+                }
+                != 0
+        })
+        .then_some(len)
+}
+
 pub fn length(value: &str, units: &Units) -> Option<Len> {
+    length_with(value, units, 0)
+}
+
+fn length_any(value: &str, units: &Units) -> Option<Len> {
     whole(value, |input| match term(input, units)? {
         Term::Len(len) => Ok(finite(len)),
         Term::Num(0.0) => Ok(Len::ZERO),
@@ -727,6 +1123,88 @@ pub fn angle_math(value: &str) -> Option<f32> {
         Term::Num(0.0) => Ok(0.0),
         _ => Err(fail()),
     })
+}
+
+const MATH_FUNCTIONS: [&str; 21] = [
+    "calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan",
+    "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+];
+
+fn folded_term(text: &str) -> Option<String> {
+    Some(
+        match whole(text, |input| term(input, &crate::style::NO_UNITS))? {
+            Term::Num(value) if value.is_finite() => format!("{value}"),
+            Term::Angle(degrees) if degrees.is_finite() => format!("{degrees}deg"),
+            Term::Len(len) if len.expr == 0 && len.px == 0.0 && len.pct.is_finite() => {
+                format!("{}%", len.pct)
+            }
+            Term::Len(len) if len.expr == 0 && len.pct == 0.0 && len.px.is_finite() => {
+                format!("{}px", len.px)
+            }
+            _ => return None,
+        },
+    )
+}
+
+pub fn fold_math(value: &str) -> std::borrow::Cow<'_, str> {
+    if !value.contains('(') {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    let bytes = value.as_bytes();
+    let is_name = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_';
+    let mut out = String::new();
+    let mut last = 0;
+    let mut index = 0;
+    let mut quote = None;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        match quote {
+            Some(open) if byte == open => quote = None,
+            Some(_) => {}
+            None if byte == b'"' || byte == b'\'' => quote = Some(byte),
+            None if byte == b'(' => {
+                let mut start = index;
+                while start > 0 && is_name(bytes[start - 1]) {
+                    start -= 1;
+                }
+                let name = value[start..index].to_ascii_lowercase();
+                if MATH_FUNCTIONS.contains(&name.as_str()) {
+                    let mut depth = 0;
+                    let mut end = None;
+                    for (offset, &inner) in bytes[index..].iter().enumerate() {
+                        match inner {
+                            b'(' => depth += 1,
+                            b')' => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    end = Some(index + offset);
+                                    break;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    let Some(end) = end else {
+                        break;
+                    };
+                    if let Some(folded) = folded_term(&value[start..=end]) {
+                        out.push_str(&value[last..start]);
+                        out.push_str(&folded);
+                        last = end + 1;
+                    }
+                    index = end + 1;
+                    continue;
+                }
+            }
+            None => {}
+        }
+        index += 1;
+    }
+    if last == 0 {
+        return std::borrow::Cow::Borrowed(value);
+    }
+    out.push_str(&value[last..]);
+    std::borrow::Cow::Owned(out)
 }
 
 pub fn number(value: &str, units: &Units) -> Option<f32> {
@@ -1265,7 +1743,8 @@ pub(crate) fn system_color(name: &str, dark: bool) -> Option<Rgba> {
 }
 
 pub fn color(value: &str, current: Rgba, dark: bool) -> Option<ColorValue> {
-    let value = value.trim();
+    let folded = fold_math(value.trim());
+    let value = folded.as_ref();
     if let Some(rgba) = system_color(value, dark) {
         return Some(ColorValue::Rgba(rgba));
     }

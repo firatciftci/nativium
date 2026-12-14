@@ -1,0 +1,451 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 11:23:14 -0500
+Subject: [PATCH] Add a WindowProxy that keeps its identity across realms
+
+The HTML standard's WindowProxy stands for a browsing context's Window, and a navigation gives the browsing context a new realm while script keeps the same WindowProxy. IHermesWindowProxy::createWindowProxy makes a proxy with an empty handler around a realm's global object, so that every operation reaches the current global, and makes it the realm's [[GlobalThisValue]]: the value of this in global code, in eval code, and in sloppy functions called without a this. setWindowProxyTarget points the proxy at another realm's global object and makes it that realm's [[GlobalThisValue]], so functions from the old realm see the new Window through their this, as in Chromium. HermesInternal has both as test methods.
+---
+ API/hermes/hermes.cpp                  | 24 ++++++++
+ API/hermes/hermes.h                    | 30 +++++++++
+ include/hermes/VM/Runtime.h            | 26 +++++++-
+ include/hermes/VM/RuntimePHVFields.def |  3 +
+ lib/VM/Interpreter.cpp                 |  4 +-
+ lib/VM/JSLib/HermesInternal.cpp        | 34 +++++++++++
+ lib/VM/JSLib/eval.cpp                  |  4 +-
+ lib/VM/Runtime.cpp                     | 39 ++++++++++++
+ lib/VM/StaticH.cpp                     |  2 +-
+ test/hermes/window-proxy.js            | 84 ++++++++++++++++++++++++++
+ 10 files changed, 244 insertions(+), 6 deletions(-)
+ create mode 100644 test/hermes/window-proxy.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index f2cdbe1b..1bd0ced3 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -289,6 +289,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesCodeGeneration,
+                                 public IHermesHTMLDDA,
+                                 public IHermesGlobalIndices,
++                                public IHermesWindowProxy,
+                                 public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+@@ -1394,6 +1395,10 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       const jsi::Object &global,
+       uint32_t index,
+       const jsi::Value &value) override;
++  jsi::Object createWindowProxy(const jsi::Object &global) override;
++  void setWindowProxyTarget(
++      const jsi::Object &proxy,
++      const jsi::Object &global) override;
+   std::shared_ptr<void> getSharedArrayBufferBlock(
+       const jsi::Object &object) override;
+   jsi::Object createSharedArrayBuffer(
+@@ -1675,6 +1680,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesHTMLDDA *>(this);
+   } else if (interfaceUUID == IHermesGlobalIndices::uuid) {
+     return static_cast<IHermesGlobalIndices *>(this);
++  } else if (interfaceUUID == IHermesWindowProxy::uuid) {
++    return static_cast<IHermesWindowProxy *>(this);
+   } else if (interfaceUUID == IHermesSharedMemory::uuid) {
+     return static_cast<IHermesSharedMemory *>(this);
+   }
+@@ -1750,6 +1757,23 @@ void HermesRuntimeImpl::setGlobalIndex(
+       runtime_.makeHandle(hvFromValue(value))));
+ }
+ 
++jsi::Object HermesRuntimeImpl::createWindowProxy(const jsi::Object &global) {
++  vm::GCScope gcScope(runtime_);
++  auto res = runtime_.createWindowProxy(
++      vm::Handle<vm::JSObject>::vmcast(&phv(global)));
++  checkStatus(res.getStatus());
++  return add<jsi::Object>(*res);
++}
++
++void HermesRuntimeImpl::setWindowProxyTarget(
++    const jsi::Object &proxy,
++    const jsi::Object &global) {
++  vm::GCScope gcScope(runtime_);
++  checkStatus(runtime_.setWindowProxyTarget(
++      vm::Handle<vm::JSObject>::vmcast(&phv(proxy)),
++      vm::Handle<vm::JSObject>::vmcast(&phv(global))));
++}
++
+ std::shared_ptr<void> HermesRuntimeImpl::getSharedArrayBufferBlock(
+     const jsi::Object &object) {
+   vm::GCScope gcScope(runtime_);
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index f8603438..ca51dad7 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -305,6 +305,36 @@ class HERMES_EXPORT IHermesGlobalIndices : public jsi::ICast {
+   ~IHermesGlobalIndices() = default;
+ };
+ 
++/// Interface for the HTML standard's WindowProxy: one object that stands for
++/// a browsing context's Window across navigations, while each navigation
++/// gives the browsing context a new realm.
++class HERMES_EXPORT IHermesWindowProxy : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x3c9e51a7,
++      0x6b2d,
++      0x4e81,
++      0x9f04,
++      0x7a15c3d82e6b};
++
++  /// Create a WindowProxy whose target is \p global, a realm's global object.
++  /// The WindowProxy forwards every operation to its target, and it becomes
++  /// the realm's [[GlobalThisValue]]: `this` in global code, in `eval` code,
++  /// and in sloppy functions called without a `this`. The host still defines
++  /// `globalThis`, `window`, and similar properties to return it.
++  virtual jsi::Object createWindowProxy(const jsi::Object &global) = 0;
++
++  /// Make \p global, another realm's global object, the target of \p proxy,
++  /// which createWindowProxy made, and make \p proxy that realm's
++  /// [[GlobalThisValue]].
++  virtual void setWindowProxyTarget(
++      const jsi::Object &proxy,
++      const jsi::Object &global) = 0;
++
++ protected:
++  ~IHermesWindowProxy() = default;
++};
++
+ /// Interface for sharing the memory of a SharedArrayBuffer between runtimes,
+ /// such as a page and its workers, and for the host's part in Atomics.
+ class HERMES_EXPORT IHermesSharedMemory : public jsi::ICast {
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index 9c9e30ea..d3742937 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -333,7 +333,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+         runtimeModuleFlags,
+         sourceURL,
+         environment,
+-        Handle<>(toPHV(&global_)));
++        getGlobalThis());
+   }
+ 
+   ExecutionStatus loadSegment(
+@@ -762,6 +762,29 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// is a realm's global object that has one, or null.
+   Callable *getGlobalIndexHandler(JSObject *object);
+ 
++  /// \return the current realm's [[GlobalThisValue]]: the value of `this` in
++  /// global code and in sloppy functions called with an undefined or null
++  /// `this`. It is the global object unless the host gave the realm a
++  /// WindowProxy.
++  Handle<> getGlobalThis() {
++    return Handle<>(
++        globalThisValue.isObject() ? &globalThisValue : toPHV(&global_));
++  }
++
++  /// Create a WindowProxy for \p global, a realm's global object: an exotic
++  /// object that forwards every operation to its current target, and whose
++  /// identity outlives the target. The proxy becomes the realm's
++  /// [[GlobalThisValue]].
++  CallResult<HermesValue> createWindowProxy(Handle<JSObject> global);
++
++  /// Make \p global, a realm's global object, the target of \p proxy, which
++  /// createWindowProxy made, as the HTML standard does when a navigation
++  /// replaces a browsing context's Window. The proxy becomes the realm's
++  /// [[GlobalThisValue]].
++  ExecutionStatus setWindowProxyTarget(
++      Handle<JSObject> proxy,
++      Handle<JSObject> global);
++
+   /// \return the global object of \p realm.
+   HermesValue getRealmGlobal(Realm *realm);
+ 
+@@ -1489,6 +1512,7 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+     RealmSlotGlobal,
+     RealmSlotGlobalLexicalRecord,
+     RealmSlotGlobalIndexHandler,
++    RealmSlotGlobalThis,
+     RealmSlotBuiltins,
+     RealmSlotCount = RealmSlotBuiltins + BuiltinMethod::_count,
+   };
+diff --git a/include/hermes/VM/RuntimePHVFields.def b/include/hermes/VM/RuntimePHVFields.def
+index 5bb71231..779c98c6 100644
+--- a/include/hermes/VM/RuntimePHVFields.def
++++ b/include/hermes/VM/RuntimePHVFields.def
+@@ -13,5 +13,8 @@
+ RUNTIME_PHV_FIELD(hvStorageTmp)
+ // The global lexical environment's bindings, created on first use.
+ RUNTIME_PHV_FIELD(globalLexicalRecord)
++// The realm's [[GlobalThisValue]] when it isn't the global object, such as a
++// WindowProxy.
++RUNTIME_PHV_FIELD(globalThisValue)
+ 
+ #undef RUNTIME_PHV_FIELD
+diff --git a/lib/VM/Interpreter.cpp b/lib/VM/Interpreter.cpp
+index 7af9c31b..13e3e9e5 100644
+--- a/lib/VM/Interpreter.cpp
++++ b/lib/VM/Interpreter.cpp
+@@ -1137,7 +1137,7 @@ tailCall:
+           O1REG(CoerceThisNS) = O2REG(CoerceThisNS);
+         } else if (
+             O2REG(CoerceThisNS).isNull() || O2REG(CoerceThisNS).isUndefined()) {
+-          O1REG(CoerceThisNS) = runtime.getGlobal().getHermesValue();
++          O1REG(CoerceThisNS) = *runtime.getGlobalThis();
+         } else {
+           lv.tmp = O2REG(CoerceThisNS);
+           nextIP = NEXTINST(CoerceThisNS);
+@@ -1152,7 +1152,7 @@ tailCall:
+         } else if (
+             FRAME.getThisArgRef().isNull() ||
+             FRAME.getThisArgRef().isUndefined()) {
+-          O1REG(LoadThisNS) = runtime.getGlobal().getHermesValue();
++          O1REG(LoadThisNS) = *runtime.getGlobalThis();
+         } else {
+           lv.tmp = FRAME.getThisArgRef();
+           nextIP = NEXTINST(LoadThisNS);
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 98562564..1ca5d615 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -80,6 +80,36 @@ CallResult<HermesValue> hermesInternalSetGlobalIndex(void *, Runtime &runtime) {
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++/// HermesInternal.createWindowProxy(global) makes a WindowProxy for a realm's
++/// global object, as IHermesWindowProxy does.
++CallResult<HermesValue> hermesInternalCreateWindowProxy(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto global = args.dyncastArg<JSObject>(0);
++  if (!global)
++    return runtime.raiseTypeError("createWindowProxy needs a global object");
++  return runtime.createWindowProxy(global);
++}
++
++/// HermesInternal.setWindowProxyTarget(proxy, global) points a WindowProxy
++/// at another realm's global object, as IHermesWindowProxy does.
++CallResult<HermesValue> hermesInternalSetWindowProxyTarget(
++    void *,
++    Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  auto proxy = args.dyncastArg<JSObject>(0);
++  auto global = args.dyncastArg<JSObject>(1);
++  if (!proxy || !global)
++    return runtime.raiseTypeError(
++        "setWindowProxyTarget needs a WindowProxy and a global object");
++  if (LLVM_UNLIKELY(
++          runtime.setWindowProxyTarget(proxy, global) ==
++          ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return HermesValue::encodeUndefinedValue();
++}
++
+ CallResult<HermesValue> hermesInternalGetEpilogues(void *, Runtime &runtime) {
+   // Create outer array with one element per module.
+   auto eps = runtime.getEpilogues();
+@@ -969,6 +999,10 @@ HermesValue createHermesInternalObject(
+         "setGlobalIndexHandler", hermesInternalSetGlobalIndexHandler, 1);
+     defineInternMethodAndSymbol(
+         "setGlobalIndex", hermesInternalSetGlobalIndex, 2);
++    defineInternMethodAndSymbol(
++        "createWindowProxy", hermesInternalCreateWindowProxy, 1);
++    defineInternMethodAndSymbol(
++        "setWindowProxyTarget", hermesInternalSetWindowProxyTarget, 2);
+   }
+ 
+   JSObject::preventExtensions(*lv.intern);
+diff --git a/lib/VM/JSLib/eval.cpp b/lib/VM/JSLib/eval.cpp
+index 3e672b85..82e0647b 100644
+--- a/lib/VM/JSLib/eval.cpp
++++ b/lib/VM/JSLib/eval.cpp
+@@ -140,7 +140,7 @@ CallResult<HermesValue> evalScript(Runtime &runtime, llvh::StringRef utf8code) {
+       false,
+       Runtime::makeNullHandle<Environment>(),
+       nullptr,
+-      runtime.getGlobal(),
++      runtime.getGlobalThis(),
+       Runtime::getUndefinedValue(),
+       false,
+       llvh::None,
+@@ -169,7 +169,7 @@ CallResult<HermesValue> directEval(
+       strictCaller,
+       Runtime::makeNullHandle<Environment>(),
+       codeBlock,
+-      runtime.getGlobal(),
++      runtime.getGlobalThis(),
+       Runtime::getUndefinedValue(),
+       singleFunction,
+       /* lexScope */ llvh::None);
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 4e8aec5a..909c0098 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -1477,6 +1477,11 @@ void Runtime::saveRealm(Realm &realm) {
+ #include "hermes/VM/RuntimeHermesValueFields.def"
+   values->set(RealmSlotGlobal, *toPHV(&global_), gc);
+   values->set(RealmSlotGlobalLexicalRecord, globalLexicalRecord, gc);
++  values->set(
++      RealmSlotGlobalThis,
++      globalThisValue.isObject() ? globalThisValue
++                                 : HermesValue::encodeUndefinedValue(),
++      gc);
+   for (uint32_t i = 0; i < BuiltinMethod::_count; ++i) {
+     Callable *builtin = builtins_[i];
+     values->set(
+@@ -1496,6 +1501,7 @@ void Runtime::loadRealm(Realm &realm) {
+ #include "hermes/VM/RuntimeHermesValueFields.def"
+   *toPHV(&global_) = values->at(RealmSlotGlobal);
+   globalLexicalRecord = values->at(RealmSlotGlobalLexicalRecord);
++  globalThisValue = values->at(RealmSlotGlobalThis);
+   for (uint32_t i = 0; i < BuiltinMethod::_count; ++i) {
+     HermesValue builtin = values->at(RealmSlotBuiltins + i);
+     builtins_[i] =
+@@ -1543,6 +1549,7 @@ Realm *Runtime::createRealm() {
+   std::fill(builtins_.get(), builtins_.get() + BuiltinMethod::_count, nullptr);
+   builtinsFrozen_ = false;
+   globalLexicalRecord = HermesValue::encodeUndefinedValue();
++  globalThisValue = HermesValue::encodeUndefinedValue();
+ 
+   objectPrototype = JSObject::create(*this, Runtime::makeNullHandle<JSObject>());
+   objectPrototypeRawPtr = *objectPrototype;
+@@ -1622,6 +1629,38 @@ ExecutionStatus Runtime::setGlobalIndex(
+       .getStatus();
+ }
+ 
++CallResult<HermesValue> Runtime::createWindowProxy(Handle<JSObject> global) {
++  Realm *realm = realmOfGlobal(*global);
++  if (!realm)
++    return raiseTypeError("createWindowProxy needs a realm's global object");
++  Handle<JSObject> handler =
++      makeHandle(JSObject::create(*this, makeNullHandle<JSObject>()));
++  Handle<JSObject> proxy = makeHandle(JSProxy::create(*this));
++  JSProxy::setTargetAndHandler(proxy, *this, global, handler);
++  if (LLVM_UNLIKELY(
++          setWindowProxyTarget(proxy, global) == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return proxy.getHermesValue();
++}
++
++ExecutionStatus Runtime::setWindowProxyTarget(
++    Handle<JSObject> proxy,
++    Handle<JSObject> global) {
++  Realm *realm = realmOfGlobal(*global);
++  if (!realm || !vmisa<JSProxy>(*proxy))
++    return raiseTypeError(
++        "setWindowProxyTarget needs a WindowProxy and a realm's global object");
++  Handle<JSObject> handler =
++      makeHandle(JSProxy::getHandler(*proxy, *this));
++  JSProxy::setTargetAndHandler(proxy, *this, global, handler);
++  if (realm == currentRealm_)
++    globalThisValue = proxy.getHermesValue();
++  else
++    realmValues(*realm)->set(
++        RealmSlotGlobalThis, proxy.getHermesValue(), getHeap());
++  return ExecutionStatus::RETURNED;
++}
++
+ HermesValue Runtime::getRealmGlobal(Realm *realm) {
+   return realm == currentRealm_ ? *toPHV(&global_)
+                                 : realmValues(*realm)->at(RealmSlotGlobal);
+diff --git a/lib/VM/StaticH.cpp b/lib/VM/StaticH.cpp
+index b5cf5ed6..725d4c97 100644
+--- a/lib/VM/StaticH.cpp
++++ b/lib/VM/StaticH.cpp
+@@ -78,7 +78,7 @@ extern "C" SHLegacyValue _sh_ljs_coerce_this_ns(
+   if (LLVM_LIKELY(_sh_ljs_is_object(value))) {
+     return value;
+   } else if (_sh_ljs_is_null(value) || _sh_ljs_is_undefined(value)) {
+-    return getRuntime(shr).getGlobal().getHermesValue();
++    return *getRuntime(shr).getGlobalThis();
+   } else {
+     CallResult<HermesValue> res{HermesValue::encodeUndefinedValue()};
+     {
+diff --git a/test/hermes/window-proxy.js b/test/hermes/window-proxy.js
+new file mode 100644
+index 00000000..ead8665b
+--- /dev/null
++++ b/test/hermes/window-proxy.js
+@@ -0,0 +1,84 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -test262 -Xhermes-internal-test-methods -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -test262 -Xhermes-internal-test-methods -O %s | %FileCheck --match-full-lines %s
++
++// A WindowProxy stands for a frame's Window across navigations, which give
++// the frame a new realm. The expected output is Chromium's for the same
++// steps on an iframe's contentWindow, navigated with srcdoc.
++
++var first = $262.createRealm();
++var w = HermesInternal.createWindowProxy(first.global);
++first.evalScript(
++  'var x = 1; function getThis() { return this; }' +
++    ' function getGlobalThis() { return globalThis; }' +
++    ' globalThis = this;',
++);
++var oldGetThis = first.global.getThis;
++var oldGetGlobalThis = first.global.getGlobalThis;
++var oldEval = first.global.eval;
++
++print('script this is proxy: ' + (first.evalScript('this') === w));
++print('sloppy this is proxy: ' + (w.getThis() === w));
++print('globalThis is proxy: ' + (first.evalScript('globalThis') === w));
++print('not the global: ' + (w !== first.global));
++print('indirect eval this: ' + (first.evalScript("(0, eval)('this')") === w));
++print('x through proxy: ' + w.x + ' ' + ('x' in w));
++print(
++  'prototype: ' +
++    (Object.getPrototypeOf(w) === Object.getPrototypeOf(first.global)),
++);
++print('typeof: ' + typeof w);
++
++var second = $262.createRealm();
++HermesInternal.setWindowProxyTarget(w, second.global);
++second.evalScript('globalThis = this;');
++print('old x gone: ' + w.x + ' ' + ('x' in w));
++second.evalScript('var y = 2');
++print('new y: ' + w.y);
++print('new script this: ' + (second.evalScript('this') === w));
++print('old realm sloppy this: ' + (oldGetThis() === w));
++print('old realm globalThis: ' + (oldGetGlobalThis() === w));
++print('old eval this: ' + (oldEval('this') === w));
++Object.defineProperty(w, 'z', {value: 3, configurable: true});
++print(
++  'defineProperty: ' +
++    second.evalScript('z') +
++    ' ' +
++    Object.getOwnPropertyDescriptor(w, 'z').value,
++);
++print('delete: ' + delete w.z + ' ' + ('z' in w));
++print(
++  'prototype after: ' +
++    (Object.getPrototypeOf(w) === Object.getPrototypeOf(second.global)),
++);
++print(
++  'keys has y: ' +
++    Object.keys(w).includes('y') +
++    ' has x: ' +
++    Object.keys(w).includes('x'),
++);
++
++// CHECK: script this is proxy: true
++// CHECK-NEXT: sloppy this is proxy: true
++// CHECK-NEXT: globalThis is proxy: true
++// CHECK-NEXT: not the global: true
++// CHECK-NEXT: indirect eval this: true
++// CHECK-NEXT: x through proxy: 1 true
++// CHECK-NEXT: prototype: true
++// CHECK-NEXT: typeof: object
++// CHECK-NEXT: old x gone: undefined false
++// CHECK-NEXT: new y: 2
++// CHECK-NEXT: new script this: true
++// CHECK-NEXT: old realm sloppy this: true
++// CHECK-NEXT: old realm globalThis: true
++// CHECK-NEXT: old eval this: true
++// CHECK-NEXT: defineProperty: 3 3
++// CHECK-NEXT: delete: true false
++// CHECK-NEXT: prototype after: true
++// CHECK-NEXT: keys has y: true has x: false

@@ -341,7 +341,10 @@ impl Engine {
             .iter()
             .filter(|a| self.relevant(a) && a.target.is_some_and(within))
             .map(|a| {
-                let at = a.target.map_or(usize::MAX, position);
+                let at = a.target.map_or(usize::MAX, |target| {
+                    crate::view_transition::transition_rank(tree, target)
+                        .map_or_else(|| position(target), |(_, rank, _)| order.len() + rank)
+                });
                 match a.kind {
                     Kind::Transition(_) => (0, at, a.sequence, a),
                     Kind::Css { index, .. } => (1, at, index as u64, a),
@@ -353,7 +356,17 @@ impl Engine {
         Json::Array(
             found
                 .into_iter()
-                .map(|(_, _, _, a)| self.state(a))
+                .map(|(_, _, _, a)| {
+                    let mut state = self.state(a);
+                    if let Some((label, _, scope)) = a
+                        .target
+                        .and_then(|target| crate::view_transition::transition_rank(tree, target))
+                    {
+                        state["pseudo"] = json!(label);
+                        state["target"] = json!(scope);
+                    }
+                    state
+                })
                 .collect(),
         )
     }

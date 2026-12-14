@@ -1,0 +1,509 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 12:17:19 -0500
+Subject: [PATCH] Compile import() and hand module loading to the host
+
+Hermes parsed import() but refused to compile it. IRGen now compiles an ImportExpression to the dynamicImport builtin, which finds the source URL of the calling script (or its debug filename) and calls the dynamicImportStart JS builtin. That builtin follows EvaluateImportCall: it converts the specifier to a string, validates the options and import attributes with V8's messages, and calls the host's callback with the specifier, the attributes, the referrer, and the realm's global object. The returned promise resolves to the callback's result, and any error rejects it. Without a callback, import() rejects with Chromium's TypeError. IHermesDynamicImport::setDynamicImportCallback sets the callback, and HermesInternal has it as a test method. The bytecode version goes to 103 for the new builtins.
+---
+ API/hermes/hermes.cpp                         |  10 ++
+ API/hermes/hermes.h                           |  23 ++++
+ include/hermes/BCGen/HBC/BytecodeVersion.h    |   2 +-
+ include/hermes/FrontEndDefs/Builtins.def      |   2 +
+ include/hermes/VM/PredefinedStrings.def       |   2 +
+ include/hermes/VM/Runtime.h                   |  12 ++
+ .../hermes/VM/RuntimeHermesValueFields.def    |   1 +
+ lib/IRGen/ESTreeIRGen-expr.cpp                |   8 ++
+ lib/InternalJavaScript/22-DynamicImport.js    |  74 ++++++++++++
+ lib/VM/JSLib/HermesBuiltin.cpp                |  48 ++++++++
+ lib/VM/JSLib/HermesInternal.cpp               |  14 +++
+ test/hermes/dynamic-import.js                 | 105 ++++++++++++++++++
+ 12 files changed, 300 insertions(+), 1 deletion(-)
+ create mode 100644 lib/InternalJavaScript/22-DynamicImport.js
+ create mode 100644 test/hermes/dynamic-import.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 1bd0ced3..09cf6178 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -290,6 +290,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesHTMLDDA,
+                                 public IHermesGlobalIndices,
+                                 public IHermesWindowProxy,
++                                public IHermesDynamicImport,
+                                 public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+@@ -1396,6 +1397,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       uint32_t index,
+       const jsi::Value &value) override;
+   jsi::Object createWindowProxy(const jsi::Object &global) override;
++  void setDynamicImportCallback(const jsi::Value &callback) override;
+   void setWindowProxyTarget(
+       const jsi::Object &proxy,
+       const jsi::Object &global) override;
+@@ -1682,6 +1684,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesGlobalIndices *>(this);
+   } else if (interfaceUUID == IHermesWindowProxy::uuid) {
+     return static_cast<IHermesWindowProxy *>(this);
++  } else if (interfaceUUID == IHermesDynamicImport::uuid) {
++    return static_cast<IHermesDynamicImport *>(this);
+   } else if (interfaceUUID == IHermesSharedMemory::uuid) {
+     return static_cast<IHermesSharedMemory *>(this);
+   }
+@@ -1757,6 +1761,12 @@ void HermesRuntimeImpl::setGlobalIndex(
+       runtime_.makeHandle(hvFromValue(value))));
+ }
+ 
++void HermesRuntimeImpl::setDynamicImportCallback(const jsi::Value &callback) {
++  vm::GCScope gcScope(runtime_);
++  vm::PinnedHermesValue number;
++  runtime_.setDynamicImportCallback(vmHandleFromValue(callback, &number));
++}
++
+ jsi::Object HermesRuntimeImpl::createWindowProxy(const jsi::Object &global) {
+   vm::GCScope gcScope(runtime_);
+   auto res = runtime_.createWindowProxy(
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index ca51dad7..bba0f63c 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -305,6 +305,29 @@ class HERMES_EXPORT IHermesGlobalIndices : public jsi::ICast {
+   ~IHermesGlobalIndices() = default;
+ };
+ 
++/// Interface for loading the modules that import() asks for.
++class HERMES_EXPORT IHermesDynamicImport : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x5d71e0b4,
++      0x92c3,
++      0x4a6f,
++      0xb18e,
++      0x4c0f27a9d351};
++
++  /// Make \p callback load the module for each import() call: it gets the
++  /// specifier as a string, an object with the import attributes, the source
++  /// URL of the calling script (undefined when it has none), and the global
++  /// object of the current realm, and returns the module namespace or a
++  /// promise of it. import() returns a promise that resolves to that result.
++  /// Without a callback, import() rejects with a TypeError. An undefined
++  /// value removes the callback.
++  virtual void setDynamicImportCallback(const jsi::Value &callback) = 0;
++
++ protected:
++  ~IHermesDynamicImport() = default;
++};
++
+ /// Interface for the HTML standard's WindowProxy: one object that stands for
+ /// a browsing context's Window across navigations, while each navigation
+ /// gives the browsing context a new realm.
+diff --git a/include/hermes/BCGen/HBC/BytecodeVersion.h b/include/hermes/BCGen/HBC/BytecodeVersion.h
+index 7a9129ec..faa53f85 100644
+--- a/include/hermes/BCGen/HBC/BytecodeVersion.h
++++ b/include/hermes/BCGen/HBC/BytecodeVersion.h
+@@ -20,7 +20,7 @@ namespace hbc {
+ 
+ // Bytecode version generated by this version of the compiler.
+ // Updated: Feb 12, 2026
+-const static uint32_t BYTECODE_VERSION = 102;
++const static uint32_t BYTECODE_VERSION = 103;
+ 
+ } // namespace hbc
+ } // namespace hermes
+diff --git a/include/hermes/FrontEndDefs/Builtins.def b/include/hermes/FrontEndDefs/Builtins.def
+index 53247c57..9db1dbc8 100644
+--- a/include/hermes/FrontEndDefs/Builtins.def
++++ b/include/hermes/FrontEndDefs/Builtins.def
+@@ -160,6 +160,7 @@ PRIVATE_BUILTIN(declareGlobals)
+ PRIVATE_BUILTIN(initGlobalLexical)
+ PRIVATE_BUILTIN(loadGlobal)
+ PRIVATE_BUILTIN(storeGlobalLoose)
++PRIVATE_BUILTIN(dynamicImport)
+ 
+ JS_BUILTIN(spawnAsync)
+ MARK_FIRST_JS_BUILTIN(spawnAsync)
+@@ -173,6 +174,7 @@ JS_BUILTIN(promiseState)
+ JS_BUILTIN(addDisposableResource)
+ JS_BUILTIN(disposeResources)
+ JS_BUILTIN(asyncIteratorDispose)
++JS_BUILTIN(dynamicImportStart)
+ 
+ #undef NORMAL_OBJECT
+ #undef NORMAL_METHOD
+diff --git a/include/hermes/VM/PredefinedStrings.def b/include/hermes/VM/PredefinedStrings.def
+index aaafd4cb..c92ece51 100644
+--- a/include/hermes/VM/PredefinedStrings.def
++++ b/include/hermes/VM/PredefinedStrings.def
+@@ -510,6 +510,7 @@ STR(declareGlobals, "declareGlobals")
+ STR(initGlobalLexical, "initGlobalLexical")
+ STR(loadGlobal, "loadGlobal")
+ STR(storeGlobalLoose, "storeGlobalLoose")
++STR(dynamicImport, "dynamicImport")
+ STR(getFunctionLocation, "getFunctionLocation")
+ STR(isNative, "isNative")
+ STR(lineNumber, "lineNumber")
+@@ -526,6 +527,7 @@ STR(promiseState, "promiseState")
+ STR(addDisposableResource, "addDisposableResource")
+ STR(disposeResources, "disposeResources")
+ STR(asyncIteratorDispose, "asyncIteratorDispose")
++STR(dynamicImportStart, "dynamicImportStart")
+ STR(asyncGeneratorYield, "asyncGeneratorYield") /* NOLINT */
+ STR(asyncGeneratorNext, "asyncGeneratorNext") /* NOLINT */
+ STR(asyncGeneratorReturn, "asyncGeneratorReturn") /* NOLINT */
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index d3742937..0dad2543 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -496,6 +496,18 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// value removes the callback.
+   void setCodeGenerationCallback(Handle<> callback);
+ 
++  /// Set the host's dynamic import callback, which loads the module that an
++  /// import() call asks for, as HostLoadImportedModule does. It is called
++  /// with the specifier as a string, an object with the import attributes,
++  /// the source URL of the calling script (undefined when it has none), and
++  /// the global object of the current realm. The promise that import()
++  /// returns resolves to its result, so it returns the module namespace or a
++  /// promise of it. Without a callback, import() rejects with a TypeError. An
++  /// undefined value removes the callback.
++  void setDynamicImportCallback(Handle<> callback) {
++    dynamicImportCallback_ = callback.getHermesValue();
++  }
++
+   /// Run the code generation callback for \p source and \p original.
+   /// \return the string to compile, or undefined when there is nothing to
+   /// compile because \p source is undefined and the callback allowed it.
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index 9e23f85d..8babc5f5 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -139,6 +139,7 @@ RUNTIME_SHARED_HV_FIELD(promiseJobBefore_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobAfter_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobHooks_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(codeGenerationCallback_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(dynamicImportCallback_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(internalPrivateNames_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(atomicsWaitAsyncResolvers_, HermesValue)
+ 
+diff --git a/lib/IRGen/ESTreeIRGen-expr.cpp b/lib/IRGen/ESTreeIRGen-expr.cpp
+index 3ec790cc..4c9a89d2 100644
+--- a/lib/IRGen/ESTreeIRGen-expr.cpp
++++ b/lib/IRGen/ESTreeIRGen-expr.cpp
+@@ -229,6 +229,14 @@ Value *ESTreeIRGen::_genExpressionImpl(
+   }
+ #endif
+ 
++  if (auto *IE = llvh::dyn_cast<ESTree::ImportExpressionNode>(expr)) {
++    Value *source = genExpression(IE->_source);
++    Value *options = IE->_options ? genExpression(IE->_options)
++                                  : Builder.getLiteralUndefined();
++    return Builder.createCallBuiltinInst(
++        BuiltinMethod::HermesBuiltin_dynamicImport, {source, options});
++  }
++
+   Builder.getModule()->getContext().getSourceErrorManager().error(
+       expr->getSourceRange(), Twine("Invalid expression encountered"));
+   return Builder.getLiteralUndefined();
+diff --git a/lib/InternalJavaScript/22-DynamicImport.js b/lib/InternalJavaScript/22-DynamicImport.js
+new file mode 100644
+index 00000000..0aa0560d
+--- /dev/null
++++ b/lib/InternalJavaScript/22-DynamicImport.js
+@@ -0,0 +1,74 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// import(specifier, options): ES2025 13.3.10.1 EvaluateImportCall, with the
++// module loading left to the host's dynamic import callback. Error messages
++// follow V8.
++
++(function () {
++  var $apply = Reflect.apply;
++  var $TypeError = TypeError;
++  var $keys = Object.keys;
++  var $create = Object.create;
++  var createPendingPromiseCore =
++    internalBytecodeResult.createPendingPromiseCore;
++  var resolvePromiseCore = internalBytecodeResult.resolvePromiseCore;
++  var rejectPromiseCore = internalBytecodeResult.rejectPromiseCore;
++
++  function isObject(value) {
++    return (
++      (typeof value === 'object' && value !== null) ||
++      typeof value === 'function'
++    );
++  }
++
++  function importAttributes(options) {
++    var attributes = $create(null);
++    if (options === undefined) return attributes;
++    if (!isObject(options))
++      throw new $TypeError('The second argument to import() must be an object');
++    var attributesObj = options.with;
++    if (attributesObj === undefined) return attributes;
++    if (!isObject(attributesObj))
++      throw new $TypeError("The 'with' option must be an object");
++    var keys = $keys(attributesObj);
++    for (var i = 0; i < keys.length; i++) {
++      var value = attributesObj[keys[i]];
++      if (typeof value !== 'string')
++        throw new $TypeError('Import attribute value must be a string');
++      attributes[keys[i]] = value;
++    }
++    return attributes;
++  }
++
++  // Called by the dynamicImport builtin with the realm's global object as
++  // this, the source URL of the calling script as referrer, and the host's
++  // callback as hook.
++  internalBytecodeResult.dynamicImportStart = function dynamicImportStart(
++    specifier,
++    options,
++    referrer,
++    hook,
++  ) {
++    var promise = createPendingPromiseCore();
++    try {
++      var specifierString = `${specifier}`;
++      var attributes = importAttributes(options);
++      if (typeof hook !== 'function')
++        throw new $TypeError(
++          'Failed to fetch dynamically imported module: ' + specifierString,
++        );
++      resolvePromiseCore(
++        promise,
++        $apply(hook, undefined, [specifierString, attributes, referrer, this]),
++      );
++    } catch (e) {
++      rejectPromiseCore(promise, e);
++    }
++    return promise;
++  };
++})();
+diff --git a/lib/VM/JSLib/HermesBuiltin.cpp b/lib/VM/JSLib/HermesBuiltin.cpp
+index 2a0ed501..e13dfb21 100644
+--- a/lib/VM/JSLib/HermesBuiltin.cpp
++++ b/lib/VM/JSLib/HermesBuiltin.cpp
+@@ -7,6 +7,7 @@
+ 
+ #include "JSLibInternal.h"
+ 
++#include "hermes/BCGen/HBC/DebugInfo.h"
+ #include "hermes/FrontEndDefs/Builtins.h"
+ #include "hermes/Support/Base64vlq.h"
+ #include "hermes/VM/Callable.h"
+@@ -16,6 +17,7 @@
+ #include "hermes/VM/JSRegExp.h"
+ #include "hermes/VM/Operations.h"
+ #include "hermes/VM/PrimitiveBox.h"
++#include "hermes/VM/RuntimeModule-inline.h"
+ #include "hermes/VM/StackFrame-inline.h"
+ #include "hermes/VM/StringBuilder.h"
+ #include "hermes/VM/StringView.h"
+@@ -257,6 +259,47 @@ CallResult<HermesValue> hermesBuiltinInitGlobalLexical(
+ /// \endcode
+ /// Read the global reference \p name without throwing if it doesn't exist,
+ /// as typeof does.
++CallResult<HermesValue> hermesBuiltinLoadGlobal(void *, Runtime &runtime);
++
++/// \code
++///   HermesBuiltin.dynamicImport = function(specifier, options) {}
++/// \endcode
++/// Start import(specifier, options) for the calling script and return its
++/// promise.
++CallResult<HermesValue> hermesBuiltinDynamicImport(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  GCScopeMarkerRAII marker{runtime};
++  MutableHandle<> referrer{runtime};
++  if (CodeBlock *caller = runtime.getCurrentFrame().getSavedCodeBlock()) {
++    RuntimeModule *module = caller->getRuntimeModule();
++    std::string url = module->getSourceURL().str();
++    if (url.empty()) {
++      if (auto location = caller->getSourceLocation(0))
++        url = module->getBytecode()->getDebugInfo()->getUTF8FilenameByID(
++            location->filenameId);
++    }
++    if (!url.empty()) {
++      auto str = StringPrimitive::createEfficient(runtime, std::move(url));
++      if (LLVM_UNLIKELY(str == ExecutionStatus::EXCEPTION))
++        return ExecutionStatus::EXCEPTION;
++      referrer = *str;
++    }
++  }
++  auto start = runtime.makeHandle(runtime.getBuiltinCallable(
++      BuiltinMethod::HermesBuiltin_dynamicImportStart));
++  auto res = Callable::executeCall4(
++      start,
++      runtime,
++      runtime.getGlobal(),
++      args.getArg(0),
++      args.getArg(1),
++      referrer.getHermesValue(),
++      runtime.dynamicImportCallback_.getHermesValue());
++  if (LLVM_UNLIKELY(res == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  return res->get();
++}
++
+ CallResult<HermesValue> hermesBuiltinLoadGlobal(void *, Runtime &runtime) {
+   NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
+   auto nameRes = globalName(runtime, args);
+@@ -1222,6 +1265,11 @@ void createHermesBuiltins(Runtime &runtime) {
+       P::storeGlobalLoose,
+       hermesBuiltinStoreGlobalLoose,
+       2);
++  defineInternMethod(
++      B::HermesBuiltin_dynamicImport,
++      P::dynamicImport,
++      hermesBuiltinDynamicImport,
++      2);
+ 
+   // Define the 'requireFast' function, which takes a number argument.
+   defineInternMethod(
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 1ca5d615..e5ad8a97 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -80,6 +80,16 @@ CallResult<HermesValue> hermesInternalSetGlobalIndex(void *, Runtime &runtime) {
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++/// HermesInternal.setDynamicImportCallback(callback) sets the callback that
++/// loads the modules import() asks for, as IHermesDynamicImport does.
++CallResult<HermesValue> hermesInternalSetDynamicImportCallback(
++    void *,
++    Runtime &runtime) {
++  runtime.setDynamicImportCallback(
++      runtime.getCurrentFrame().getNativeArgs().getArgHandle(0));
++  return HermesValue::encodeUndefinedValue();
++}
++
+ /// HermesInternal.createWindowProxy(global) makes a WindowProxy for a realm's
+ /// global object, as IHermesWindowProxy does.
+ CallResult<HermesValue> hermesInternalCreateWindowProxy(
+@@ -1001,6 +1011,10 @@ HermesValue createHermesInternalObject(
+         "setGlobalIndex", hermesInternalSetGlobalIndex, 2);
+     defineInternMethodAndSymbol(
+         "createWindowProxy", hermesInternalCreateWindowProxy, 1);
++    defineInternMethodAndSymbol(
++        "setDynamicImportCallback",
++        hermesInternalSetDynamicImportCallback,
++        1);
+     defineInternMethodAndSymbol(
+         "setWindowProxyTarget", hermesInternalSetWindowProxyTarget, 2);
+   }
+diff --git a/test/hermes/dynamic-import.js b/test/hermes/dynamic-import.js
+new file mode 100644
+index 00000000..f71b2312
+--- /dev/null
++++ b/test/hermes/dynamic-import.js
+@@ -0,0 +1,105 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xhermes-internal-test-methods -Xmicrotask-queue -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -Xhermes-internal-test-methods -Xmicrotask-queue -O %s | %FileCheck --match-full-lines %s
++
++// import() hands module loading to the host's callback. The lines from
++// badOptions to ok and the order line are Chromium's for the same calls,
++// except the Symbol conversion message, which is Hermes's.
++
++var calls = [];
++var DATA = 'data:text/javascript,export default 1';
++
++async function t(name, f) {
++  try {
++    var m = await f();
++    print(name + ': ok ' + typeof m);
++  } catch (e) {
++    print(name + ': ' + e.constructor.name + ': ' + e.message);
++  }
++}
++
++async function main() {
++  await t('noHook', () => import(DATA));
++  HermesInternal.setDynamicImportCallback(function (
++    specifier,
++    attributes,
++    referrer,
++    global,
++  ) {
++    calls.push(
++      [
++        specifier,
++        JSON.stringify(attributes),
++        Object.getPrototypeOf(attributes),
++        typeof referrer,
++        /dynamic-import\.js$/.test(referrer),
++        global === globalThis,
++      ].join(' '),
++    );
++    if (specifier === 'missing') throw new TypeError('not found');
++    return Promise.resolve({default: specifier});
++  });
++  await t('badOptions', () => import(DATA, 1));
++  await t('nullOptions', () => import(DATA, null));
++  await t('badWith', () => import(DATA, {with: 1}));
++  await t('nullWith', () => import(DATA, {with: null}));
++  await t('badValue', () => import(DATA, {with: {type: 1}}));
++  await t('symbol', () => import(Symbol('s')));
++  await t('toStringThrows', () =>
++    import({
++      toString() {
++        throw new RangeError('ts');
++      },
++    }),
++  );
++  await t('ok', () => import(DATA));
++  var order = [];
++  var p = import(
++    {
++      toString() {
++        order.push('toString');
++        return DATA;
++      },
++    },
++    {
++      get with() {
++        order.push('with');
++        return undefined;
++      },
++    },
++  );
++  order.push('after call');
++  await p;
++  print('order: ' + order.join(','));
++  await t('hookThrows', () => import('missing'));
++  print('value: ' + (await import('./x.js', {with: {type: 'json'}})).default);
++  print('promise: ' + (import(DATA) instanceof Promise));
++  for (var c of calls) print('call: ' + c);
++}
++
++main();
++
++// CHECK: noHook: TypeError: Failed to fetch dynamically imported module: data:text/javascript,export default 1
++// CHECK-NEXT: badOptions: TypeError: The second argument to import() must be an object
++// CHECK-NEXT: nullOptions: TypeError: The second argument to import() must be an object
++// CHECK-NEXT: badWith: TypeError: The 'with' option must be an object
++// CHECK-NEXT: nullWith: TypeError: The 'with' option must be an object
++// CHECK-NEXT: badValue: TypeError: Import attribute value must be a string
++// CHECK-NEXT: symbol: TypeError: Cannot convert Symbol to string
++// CHECK-NEXT: toStringThrows: RangeError: ts
++// CHECK-NEXT: ok: ok object
++// CHECK-NEXT: order: toString,with,after call
++// CHECK-NEXT: hookThrows: TypeError: not found
++// CHECK-NEXT: value: ./x.js
++// CHECK-NEXT: promise: true
++// CHECK-NEXT: call: data:text/javascript,export default 1 {}  string true true
++// CHECK-NEXT: call: data:text/javascript,export default 1 {}  string true true
++// CHECK-NEXT: call: missing {}  string true true
++// CHECK-NEXT: call: ./x.js {"type":"json"}  string true true
++// CHECK-NEXT: call: data:text/javascript,export default 1 {}  string true true

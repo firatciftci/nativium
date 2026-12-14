@@ -1,4 +1,4 @@
-import FDBKeyRange from "fake-indexeddb/lib/FDBKeyRange";
+import FDBKeyRange from "#vendor/fake-indexeddb/FDBKeyRange.js";
 import type { IDBErrorCode } from "./idb-errors.ts";
 import type {
   DatabaseSchema,
@@ -33,7 +33,7 @@ import {
   reading,
   setting,
 } from "./idb-errors.ts";
-import { slotted } from "./idl.ts";
+import { idl, slotted } from "./idl.ts";
 import {
   logError,
   post,
@@ -75,6 +75,11 @@ const cacheNames = new WeakMap<object, string>();
 guardKeyRange(FDBKeyRange);
 
 function send(message: Array<unknown>, to = 0): void {
+  if (settings.service?.local != null)
+    throw new DOMException(
+      "Storage is not available in a notification service extension.",
+      "UnknownError",
+    );
   post(settings.port, STORAGE, [to, ...message], "");
 }
 
@@ -462,9 +467,13 @@ function makeRequest(
       succeed(
         transaction,
         request,
-        cursor == null || payload[0] !== "cursor"
-          ? payload[1]
-          : cursorFor(transaction, request, cursor, payload),
+        payload[0] === "records"
+          ? (payload[1] as Array<Array<unknown>>).map(
+              (record) => new IDBRecord(TOKEN, record),
+            )
+          : cursor == null || payload[0] !== "cursor"
+            ? payload[1]
+            : cursorFor(transaction, request, cursor, payload),
       );
     } else if (type === "done" || type === "thrown")
       failRequest(
@@ -952,6 +961,13 @@ class IDBObjectStore {
     );
   }
 
+  getAllRecords(options: unknown = {}): IDBRequest {
+    return this.#request(
+      "getAllRecords",
+      readArgs("getAllRecords", "IDBObjectStore", options ?? {}, undefined),
+    );
+  }
+
   count(query?: unknown): IDBRequest {
     const context = executing("count", "IDBObjectStore");
     return this.#request("count", [toQuery(query, context)]);
@@ -1161,6 +1177,13 @@ class IDBIndex {
     return this.#request(
       "getAllKeys",
       readArgs("getAllKeys", "IDBIndex", query, count),
+    );
+  }
+
+  getAllRecords(options: unknown = {}): IDBRequest {
+    return this.#request(
+      "getAllRecords",
+      readArgs("getAllRecords", "IDBIndex", options ?? {}, undefined),
     );
   }
 
@@ -1502,6 +1525,31 @@ function opening(request: IDBOpenDBRequest): Receiver {
   };
 }
 
+class IDBRecord {
+  readonly #key: unknown;
+  readonly #primaryKey: unknown;
+  readonly #value: unknown;
+
+  constructor(token?: symbol, record: Array<unknown> = []) {
+    if (token !== TOKEN) throw illegal("IDBRecord");
+    this.#key = record[0];
+    this.#primaryKey = record[1];
+    this.#value = record[2];
+  }
+
+  get key(): unknown {
+    return this.#key;
+  }
+
+  get primaryKey(): unknown {
+    return this.#primaryKey;
+  }
+
+  get value(): unknown {
+    return this.#value;
+  }
+}
+
 class IDBFactory {
   constructor(token?: symbol) {
     if (token !== TOKEN) throw illegal("IDBFactory");
@@ -1713,6 +1761,22 @@ serveStorage({
   },
 });
 
+const interfaces = {
+  IDBFactory,
+  IDBDatabase,
+  IDBTransaction,
+  IDBObjectStore,
+  IDBIndex,
+  IDBCursor,
+  IDBCursorWithValue,
+  IDBKeyRange: FDBKeyRange,
+  IDBRequest,
+  IDBOpenDBRequest,
+  IDBRecord,
+  IDBVersionChangeEvent,
+};
+for (const [name, type] of Object.entries(interfaces)) idl(type, {}, name);
+
 export const storageGlobals = {
   indexedDB: new IDBFactory(TOKEN),
   IDBFactory,
@@ -1725,6 +1789,7 @@ export const storageGlobals = {
   IDBKeyRange: FDBKeyRange,
   IDBRequest,
   IDBOpenDBRequest,
+  IDBRecord,
   IDBVersionChangeEvent,
   caches: new CacheStorage(TOKEN),
   CacheStorage,

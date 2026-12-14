@@ -1,0 +1,534 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 13:46:28 -0500
+Subject: [PATCH] Let the host word the syntax errors of eval and dynamic
+ functions
+
+Hermes words its compile errors its own way (1:3:';' expected), which a host that matches another engine can't change for eval code or the Function constructors, since their source never reaches the host. IHermesSyntaxErrors::setSyntaxErrorCallback sets a callback that gets the kind of code (eval, function, function*, async function, or async function*), the source text, Hermes's message, whether the eval code is strict, and, for a dynamic function, its parameters joined with commas and its body. A string it returns becomes the message of the SyntaxError, which is raised again at the same place. HermesInternal has it as a test method.
+
+Dynamic functions now use V8's source layout, with the parameters followed by "\n) {\n" before the body. A line comment at the end of the parameters no longer swallows the rest of the source, and the body starts on line 3, as in V8's stack traces.
+---
+ API/hermes/hermes.cpp                         |  10 ++
+ API/hermes/hermes.h                           |  24 ++++
+ include/hermes/VM/Runtime.h                   |  26 ++++
+ .../hermes/VM/RuntimeHermesValueFields.def    |   1 +
+ lib/VM/JSLib/HermesInternal.cpp               |  13 ++
+ lib/VM/JSLib/JSLibInternal.cpp                |  48 +++++++-
+ lib/VM/JSLib/eval.cpp                         |  36 +++++-
+ lib/VM/Runtime.cpp                            |  45 +++++++
+ test/hermes/code-generation-callback.js       |  12 +-
+ test/hermes/eval-errors.js                    |   2 +-
+ test/hermes/syntax-error-callback.js          | 115 ++++++++++++++++++
+ 11 files changed, 319 insertions(+), 13 deletions(-)
+ create mode 100644 test/hermes/syntax-error-callback.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 09cf6178..5499050f 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -291,6 +291,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesGlobalIndices,
+                                 public IHermesWindowProxy,
+                                 public IHermesDynamicImport,
++                                public IHermesSyntaxErrors,
+                                 public IHermesSharedMemory
+ #ifdef JSI_UNSTABLE
+     ,
+@@ -1398,6 +1399,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       const jsi::Value &value) override;
+   jsi::Object createWindowProxy(const jsi::Object &global) override;
+   void setDynamicImportCallback(const jsi::Value &callback) override;
++  void setSyntaxErrorCallback(const jsi::Value &callback) override;
+   void setWindowProxyTarget(
+       const jsi::Object &proxy,
+       const jsi::Object &global) override;
+@@ -1686,6 +1688,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesWindowProxy *>(this);
+   } else if (interfaceUUID == IHermesDynamicImport::uuid) {
+     return static_cast<IHermesDynamicImport *>(this);
++  } else if (interfaceUUID == IHermesSyntaxErrors::uuid) {
++    return static_cast<IHermesSyntaxErrors *>(this);
+   } else if (interfaceUUID == IHermesSharedMemory::uuid) {
+     return static_cast<IHermesSharedMemory *>(this);
+   }
+@@ -1767,6 +1771,12 @@ void HermesRuntimeImpl::setDynamicImportCallback(const jsi::Value &callback) {
+   runtime_.setDynamicImportCallback(vmHandleFromValue(callback, &number));
+ }
+ 
++void HermesRuntimeImpl::setSyntaxErrorCallback(const jsi::Value &callback) {
++  vm::GCScope gcScope(runtime_);
++  vm::PinnedHermesValue number;
++  runtime_.setSyntaxErrorCallback(vmHandleFromValue(callback, &number));
++}
++
+ jsi::Object HermesRuntimeImpl::createWindowProxy(const jsi::Object &global) {
+   vm::GCScope gcScope(runtime_);
+   auto res = runtime_.createWindowProxy(
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index bba0f63c..09f36b30 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -328,6 +328,30 @@ class HERMES_EXPORT IHermesDynamicImport : public jsi::ICast {
+   ~IHermesDynamicImport() = default;
+ };
+ 
++/// Interface for wording the SyntaxError of code that eval and the dynamic
++/// function constructors can't compile, so that a host can match another
++/// engine's messages.
++class HERMES_EXPORT IHermesSyntaxErrors : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x8a3e5c17,
++      0x6d2b,
++      0x4f90,
++      0xa4c3,
++      0x1e7b92d0f658};
++
++  /// Set the callback that words those errors. It is called with the kind of
++  /// code ("eval", "function", "function*", "async function", or "async
++  /// function*"), the source text, Hermes's message, whether the eval code is
++  /// strict, and, for a dynamic function, its parameters joined with commas
++  /// and its body. A string it returns replaces the message. An undefined
++  /// value removes the callback.
++  virtual void setSyntaxErrorCallback(const jsi::Value &callback) = 0;
++
++ protected:
++  ~IHermesSyntaxErrors() = default;
++};
++
+ /// Interface for the HTML standard's WindowProxy: one object that stands for
+ /// a browsing context's Window across navigations, while each navigation
+ /// gives the browsing context a new realm.
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index 0dad2543..d7cc5695 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -508,6 +508,32 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+     dynamicImportCallback_ = callback.getHermesValue();
+   }
+ 
++  /// Set the host's syntax error callback, which words the SyntaxError for
++  /// code that eval or a dynamic function constructor can't compile. It is
++  /// called with the kind of code ("eval", "function", "function*", "async
++  /// function", or "async function*"), the source text, Hermes's message,
++  /// whether the eval code is strict, and, for a dynamic function, its
++  /// parameters joined with commas and its body. A string it returns replaces
++  /// the message. An undefined value removes the callback.
++  void setSyntaxErrorCallback(Handle<> callback) {
++    syntaxErrorCallback_ = callback.getHermesValue();
++  }
++
++  /// Whether a syntax error callback is set.
++  bool hasSyntaxErrorCallback() const;
++
++  /// Pass the thrown SyntaxError of code that didn't compile to the syntax
++  /// error callback with \p kind, \p source, \p strict, \p parameters, and
++  /// \p body, and give it the message the callback returns.
++  /// \return ExecutionStatus::EXCEPTION, with the SyntaxError or the
++  /// callback's exception thrown.
++  ExecutionStatus rewordSyntaxError(
++      Handle<> kind,
++      Handle<> source,
++      bool strict,
++      Handle<> parameters,
++      Handle<> body);
++
+   /// Run the code generation callback for \p source and \p original.
+   /// \return the string to compile, or undefined when there is nothing to
+   /// compile because \p source is undefined and the callback allowed it.
+diff --git a/include/hermes/VM/RuntimeHermesValueFields.def b/include/hermes/VM/RuntimeHermesValueFields.def
+index 8babc5f5..a8191244 100644
+--- a/include/hermes/VM/RuntimeHermesValueFields.def
++++ b/include/hermes/VM/RuntimeHermesValueFields.def
+@@ -140,6 +140,7 @@ RUNTIME_SHARED_HV_FIELD(promiseJobAfter_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(promiseJobHooks_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(codeGenerationCallback_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(dynamicImportCallback_, HermesValue)
++RUNTIME_SHARED_HV_FIELD(syntaxErrorCallback_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(internalPrivateNames_, HermesValue)
+ RUNTIME_SHARED_HV_FIELD(atomicsWaitAsyncResolvers_, HermesValue)
+ 
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index e5ad8a97..c09b8c07 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -90,6 +90,17 @@ CallResult<HermesValue> hermesInternalSetDynamicImportCallback(
+   return HermesValue::encodeUndefinedValue();
+ }
+ 
++/// HermesInternal.setSyntaxErrorCallback(callback) sets the callback that
++/// words the SyntaxError of code that eval and the dynamic function
++/// constructors can't compile, as IHermesSyntaxErrors does.
++CallResult<HermesValue> hermesInternalSetSyntaxErrorCallback(
++    void *,
++    Runtime &runtime) {
++  runtime.setSyntaxErrorCallback(
++      runtime.getCurrentFrame().getNativeArgs().getArgHandle(0));
++  return HermesValue::encodeUndefinedValue();
++}
++
+ /// HermesInternal.createWindowProxy(global) makes a WindowProxy for a realm's
+ /// global object, as IHermesWindowProxy does.
+ CallResult<HermesValue> hermesInternalCreateWindowProxy(
+@@ -1015,6 +1026,8 @@ HermesValue createHermesInternalObject(
+         "setDynamicImportCallback",
+         hermesInternalSetDynamicImportCallback,
+         1);
++    defineInternMethodAndSymbol(
++        "setSyntaxErrorCallback", hermesInternalSetSyntaxErrorCallback, 1);
+     defineInternMethodAndSymbol(
+         "setWindowProxyTarget", hermesInternalSetWindowProxyTarget, 2);
+   }
+diff --git a/lib/VM/JSLib/JSLibInternal.cpp b/lib/VM/JSLib/JSLibInternal.cpp
+index 6c6d4fd4..e677ef5b 100644
+--- a/lib/VM/JSLib/JSLibInternal.cpp
++++ b/lib/VM/JSLib/JSLibInternal.cpp
+@@ -314,6 +314,43 @@ static bool isReturnThis(Handle<StringPrimitive> str, Runtime &runtime) {
+   return result == regex::MatchRuntimeResult::Match;
+ }
+ 
++/// Let the host's syntax error callback word the SyntaxError just thrown for
++/// a dynamic function that didn't compile. \p header is the start of its
++/// source, from which the kind of function comes.
++static ExecutionStatus rewordFunctionSyntaxError(
++    Runtime &runtime,
++    ASCIIRef header,
++    Handle<JSArray> params,
++    Handle<StringPrimitive> body,
++    Handle<StringPrimitive> source) {
++  GCScope gcScope{runtime};
++  Handle<> error = runtime.makeHandle(runtime.getThrownValue());
++  runtime.clearThrownValue();
++  ASCIIRef kind = header.slice(1, header.size() - 2);
++  if (kind.back() == ' ')
++    kind = kind.drop_back();
++  auto kindRes = StringPrimitive::createEfficient(runtime, kind);
++  if (LLVM_UNLIKELY(kindRes == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<> kindHandle = runtime.makeHandle(*kindRes);
++  uint32_t count = JSArray::getLength(*params, runtime);
++  SafeUInt32 size{count > 0 ? count - 1 : 0};
++  for (uint32_t i = 0; i < count; ++i)
++    size.add(params->at(runtime, i).getString(runtime)->getStringLength());
++  auto builder = StringBuilder::createStringBuilder(runtime, size);
++  if (LLVM_UNLIKELY(builder == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  for (uint32_t i = 0; i < count; ++i) {
++    if (i > 0)
++      builder->appendASCIIRef(createASCIIRef(","));
++    builder->appendStringPrim(
++        runtime.makeHandle(params->at(runtime, i).getString(runtime)));
++  }
++  Handle<> joined = builder->getStringPrimitive();
++  (void)runtime.setThrownValue(*error);
++  return runtime.rewordSyntaxError(kindHandle, source, false, joined, body);
++}
++
+ CallResult<HermesValue> createDynamicFunction(
+     Runtime &runtime,
+     NativeArgs args,
+@@ -466,11 +503,11 @@ CallResult<HermesValue> createDynamicFunction(
+   };
+   size.add(functionHeader.size());
+ 
+-  auto bodyHeader = createASCIIRef("){");
++  // V8's layout, which keeps a line comment at the end of the parameters or
++  // the body from swallowing the rest, and puts the body on line 3.
++  auto bodyHeader = createASCIIRef("\n) {\n");
+   size.add(bodyHeader.size());
+ 
+-  // Note: add a \n before the closing '}' in case the
+-  // function body ends with a line comment.
+   auto functionFooter = createASCIIRef("\n})");
+   size.add(functionFooter.size());
+ 
+@@ -516,7 +553,10 @@ CallResult<HermesValue> createDynamicFunction(
+   }
+   auto evalRes = directEval(runtime, lv.source, false, {}, true);
+   if (evalRes == ExecutionStatus::EXCEPTION) {
+-    return ExecutionStatus::EXCEPTION;
++    if (!runtime.hasSyntaxErrorCallback())
++      return ExecutionStatus::EXCEPTION;
++    return rewordFunctionSyntaxError(
++        runtime, functionHeader, lv.params, lv.body, lv.source);
+   }
+ 
+   lv.function = vmcast<JSFunction>(evalRes.getValue());
+diff --git a/lib/VM/JSLib/eval.cpp b/lib/VM/JSLib/eval.cpp
+index 82e0647b..62ad500f 100644
+--- a/lib/VM/JSLib/eval.cpp
++++ b/lib/VM/JSLib/eval.cpp
+@@ -21,6 +21,34 @@
+ namespace hermes {
+ namespace vm {
+ 
++/// Let the host's syntax error callback word the SyntaxError just thrown for
++/// eval code \p utf8code that didn't compile.
++static ExecutionStatus rewordEvalSyntaxError(
++    Runtime &runtime,
++    llvh::StringRef utf8code,
++    bool strict) {
++  if (!runtime.hasSyntaxErrorCallback())
++    return ExecutionStatus::EXCEPTION;
++  GCScope gcScope{runtime};
++  Handle<> error = runtime.makeHandle(runtime.getThrownValue());
++  runtime.clearThrownValue();
++  auto source = StringPrimitive::createEfficient(
++      runtime,
++      UTF8Ref(
++          reinterpret_cast<const uint8_t *>(utf8code.data()), utf8code.size()),
++      true);
++  if (LLVM_UNLIKELY(source == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<> sourceHandle = runtime.makeHandle(*source);
++  (void)runtime.setThrownValue(*error);
++  return runtime.rewordSyntaxError(
++      runtime.getPredefinedStringHandle(Predefined::eval),
++      sourceHandle,
++      strict,
++      Runtime::getUndefinedValue(),
++      Runtime::getUndefinedValue());
++}
++
+ CallResult<HermesValue> evalInEnvironment(
+     Runtime &runtime,
+     llvh::StringRef utf8code,
+@@ -92,7 +120,8 @@ CallResult<HermesValue> evalInEnvironment(
+                 *lexicalScopeIdxInParentFunction);
+           });
+       if (!newBCProvider) {
+-        return runtime.raiseSyntaxError(llvh::StringRef(error));
++        (void)runtime.raiseSyntaxError(llvh::StringRef(error));
++        return rewordEvalSyntaxError(runtime, utf8code, strictCaller);
+       }
+       bytecode = std::move(newBCProvider);
+     } else {
+@@ -114,7 +143,10 @@ CallResult<HermesValue> evalInEnvironment(
+                 runOptimizationPasses);
+           });
+       if (!bytecode_err.first) {
+-        return runtime.raiseSyntaxError(TwineChar16(bytecode_err.second));
++        (void)runtime.raiseSyntaxError(TwineChar16(bytecode_err.second));
++        if (singleFunction || isScript)
++          return ExecutionStatus::EXCEPTION;
++        return rewordEvalSyntaxError(runtime, utf8code, strictCaller);
+       }
+       bytecode = std::move(bytecode_err.first);
+     }
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 909c0098..d80c66fd 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -2553,6 +2553,51 @@ CallResult<SymbolID> Runtime::createPrivateName(
+   return *created;
+ }
+ 
++bool Runtime::hasSyntaxErrorCallback() const {
++  return vmisa<Callable>(*syntaxErrorCallback_);
++}
++
++ExecutionStatus Runtime::rewordSyntaxError(
++    Handle<> kind,
++    Handle<> source,
++    bool strict,
++    Handle<> parameters,
++    Handle<> body) {
++  auto error = Handle<JSError>::dyn_vmcast(makeHandle(getThrownValue()));
++  if (!error || !hasSyntaxErrorCallback() ||
++      error->getParent(*this) !=
++          Handle<JSObject>::vmcast(&SyntaxErrorPrototype).get())
++    return ExecutionStatus::EXCEPTION;
++  clearThrownValue();
++  GCScopeMarkerRAII marker{*this};
++  auto message = JSObject::getNamed_RJS(
++      error, *this, Predefined::getSymbolID(Predefined::message));
++  if (LLVM_UNLIKELY(message == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<> hermesMessage = makeHandle(std::move(*message));
++  auto callback = Handle<Callable>::vmcast(&syntaxErrorCallback_);
++  CallResult<PseudoHandle<>> result{ExecutionStatus::EXCEPTION};
++  {
++    ScopedNativeCallFrame frame{
++        *this, 6, *callback, false, HermesValue::encodeUndefinedValue()};
++    if (LLVM_UNLIKELY(frame.overflowed()))
++      return raiseStackOverflow(StackOverflowKind::NativeStack);
++    frame->getArgRef(0) = *kind;
++    frame->getArgRef(1) = *source;
++    frame->getArgRef(2) = *hermesMessage;
++    frame->getArgRef(3) = HermesValue::encodeBoolValue(strict);
++    frame->getArgRef(4) = *parameters;
++    frame->getArgRef(5) = *body;
++    result = Callable::call(callback, *this);
++  }
++  if (LLVM_UNLIKELY(result == ExecutionStatus::EXCEPTION))
++    return ExecutionStatus::EXCEPTION;
++  Handle<> reworded = makeHandle(result->getHermesValue());
++  if (reworded->isString())
++    return raiseSyntaxError(TwineChar16(reworded->getString()));
++  return setThrownValue(error.getHermesValue());
++}
++
+ bool Runtime::hasCodeGenerationCallback() const {
+   return vmisa<Callable>(*codeGenerationCallback_);
+ }
+diff --git a/test/hermes/code-generation-callback.js b/test/hermes/code-generation-callback.js
+index 0d419741..2f491b1f 100644
+--- a/test/hermes/code-generation-callback.js
++++ b/test/hermes/code-generation-callback.js
+@@ -88,17 +88,17 @@ print('globals', calls.every(Boolean), calls.length);
+ // CHECK-NEXT: trusted 42
+ // CHECK-NEXT: callback undefined [object Object]
+ // CHECK-NEXT: object true
+-// CHECK-NEXT: callback "(function (a,b){return a + b\n})" ["a", "b", "return a + b"]
++// CHECK-NEXT: callback "(function (a,b\n) {\nreturn a + b\n})" ["a", "b", "return a + b"]
+ // CHECK-NEXT: Function 3
+-// CHECK-NEXT: callback "(function (){refuse()\n})" ["refuse()"]
++// CHECK-NEXT: callback "(function (\n) {\nrefuse()\n})" ["refuse()"]
+ // CHECK-NEXT: Function refused true EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self'
+-// CHECK-NEXT: callback "(function (){return 9\n})" ["return 9"]
++// CHECK-NEXT: callback "(function (\n) {\nreturn 9\n})" ["return 9"]
+ // CHECK-NEXT: new Function 9
+-// CHECK-NEXT: callback "(async function (){await 1\n})" ["await 1"]
++// CHECK-NEXT: callback "(async function (\n) {\nawait 1\n})" ["await 1"]
+ // CHECK-NEXT: AsyncFunction "function"
+-// CHECK-NEXT: callback "(function*(){yield refuse\n})" ["yield refuse"]
++// CHECK-NEXT: callback "(function*(\n) {\nyield refuse\n})" ["yield refuse"]
+ // CHECK-NEXT: GeneratorFunction refused true EvalError: Evaluating a string as JavaScript violates the following Content Security Policy directive because 'unsafe-eval' is not an allowed source of script: script-src 'self'
+-// CHECK-NEXT: callback "(async function*(){yield 1\n})" ["yield 1"]
++// CHECK-NEXT: callback "(async function*(\n) {\nyield 1\n})" ["yield 1"]
+ // CHECK-NEXT: AsyncGeneratorFunction "function"
+ // CHECK-NEXT: invalid false TypeError: The code generation callback must return undefined, a string, or an object
+ // CHECK-NEXT: throws false RangeError: from the host
+diff --git a/test/hermes/eval-errors.js b/test/hermes/eval-errors.js
+index 1e3c263f..ba7e80c7 100644
+--- a/test/hermes/eval-errors.js
++++ b/test/hermes/eval-errors.js
+@@ -31,6 +31,6 @@ try {
+ } catch (e) {
+     print(e.stack);
+ }
+-//CHECK: SyntaxError: 1:41:with statement is not supported
++//CHECK: SyntaxError: 3:28:with statement is not supported
+ //CHECK-NEXT:     at new Function (<anonymous>)
+ //CHECK-NEXT:     at {{.*}}eval-errors.js:{{.*}}:13
+diff --git a/test/hermes/syntax-error-callback.js b/test/hermes/syntax-error-callback.js
+new file mode 100644
+index 00000000..2145151f
+--- /dev/null
++++ b/test/hermes/syntax-error-callback.js
+@@ -0,0 +1,115 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -w -Xhermes-internal-test-methods -Xasync-generators -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -w -Xhermes-internal-test-methods -Xasync-generators -O %s | %FileCheck --match-full-lines %s
++
++// The host's syntax error callback words the SyntaxError of code that eval
++// and the dynamic function constructors can't compile.
++
++var AsyncFunction = async function () {}.constructor;
++var GeneratorFunction = function* () {}.constructor;
++var AsyncGeneratorFunction = async function* () {}.constructor;
++
++function t(name, f) {
++  try {
++    var r = f();
++    print(name + ': ok ' + r);
++  } catch (e) {
++    print(name + ': ' + e.constructor.name + ': ' + e.message);
++  }
++}
++
++var hermesMessage;
++try {
++  eval('a b');
++} catch (e) {
++  hermesMessage = e.message;
++}
++
++var calls = [];
++HermesInternal.setSyntaxErrorCallback(function (
++  kind,
++  source,
++  message,
++  strict,
++  parameters,
++  body,
++) {
++  calls.push(
++    [
++      kind,
++      JSON.stringify(source),
++      message === hermesMessage || typeof message,
++      strict,
++      String(JSON.stringify(parameters)),
++      String(JSON.stringify(body)),
++    ].join(' '),
++  );
++  if (source === 'keep me') return undefined;
++  if (source === 'throw (') throw new RangeError('from the callback');
++  return 'reworded ' + kind;
++});
++
++t('eval', () => eval('a b'));
++t('indirect', () => (0, eval)('a b'));
++t('strict', function () {
++  'use strict';
++  return eval('a b');
++});
++t('keep', () => eval('keep me'));
++t('throws', () => eval('throw ('));
++t('runtime', () => eval("JSON.parse('{')"));
++t('function', () => new Function('a', 'b c', 'x y'));
++t('generator', () => new GeneratorFunction('yield y z'));
++t('async', () => new AsyncFunction('a b'));
++t('asyncGenerator', () => new AsyncGeneratorFunction('p, q', 'a b'));
++t('stack', function () {
++  try {
++    eval('a b');
++  } catch (e) {
++    return e.stack.split('\n')[0] + ' ' + (e instanceof SyntaxError);
++  }
++});
++t('comment', () => new Function('a //', 'return a')(5));
++t('line', function () {
++  try {
++    new Function('\nthrow new Error("x")')();
++  } catch (e) {
++    return /:4:/.test(e.stack.split('\n')[1]);
++  }
++});
++t('name', () => Function('return typeof anonymous')());
++HermesInternal.setSyntaxErrorCallback(undefined);
++t('removed', () => eval('a b').message === hermesMessage);
++for (var c of calls) print('call: ' + c);
++
++// CHECK: eval: SyntaxError: reworded eval
++// CHECK-NEXT: indirect: SyntaxError: reworded eval
++// CHECK-NEXT: strict: SyntaxError: reworded eval
++// CHECK-NEXT: keep: SyntaxError: {{.+}}
++// CHECK-NEXT: throws: RangeError: from the callback
++// CHECK-NEXT: runtime: SyntaxError: {{.+}}
++// CHECK-NEXT: function: SyntaxError: reworded function
++// CHECK-NEXT: generator: SyntaxError: reworded function*
++// CHECK-NEXT: async: SyntaxError: reworded async function
++// CHECK-NEXT: asyncGenerator: SyntaxError: reworded async function*
++// CHECK-NEXT: stack: ok SyntaxError: reworded eval true
++// CHECK-NEXT: comment: ok 5
++// CHECK-NEXT: line: ok true
++// CHECK-NEXT: name: ok undefined
++// CHECK-NEXT: removed: SyntaxError: {{.+}}
++// CHECK-NEXT: call: eval "a b" true false undefined undefined
++// CHECK-NEXT: call: eval "a b" true false undefined undefined
++// CHECK-NEXT: call: eval "a b" true true undefined undefined
++// CHECK-NEXT: call: eval "keep me" string false undefined undefined
++// CHECK-NEXT: call: eval "throw (" string false undefined undefined
++// CHECK-NEXT: call: function "(function (a,b c\n) {\nx y\n})" string false "a,b c" "x y"
++// CHECK-NEXT: call: function* "(function*(\n) {\nyield y z\n})" string false "" "yield y z"
++// CHECK-NEXT: call: async function "(async function (\n) {\na b\n})" string false "" "a b"
++// CHECK-NEXT: call: async function* "(async function*(p, q\n) {\na b\n})" string false "p, q" "a b"
++// CHECK-NEXT: call: eval "a b" true false undefined undefined

@@ -1,11 +1,10 @@
-import {
-  evaluator,
-  IMPORT_FUNCTION,
-  loadScriptTools,
-  syntaxError,
-} from "./classic-script.ts";
+import { nativeHost } from "#connection";
+import { bundledModule } from "#hooks";
+import { evaluator, loadScriptTools, syntaxError } from "./classic-script.ts";
 import { internalFetch } from "./csp.ts";
 import { registerSource } from "./events.ts";
+import { IMPORT_FUNCTION } from "./runtime-path.ts";
+import { sourceMap } from "./source-map.ts";
 
 type Body = (
   load: (index: number) => object,
@@ -224,7 +223,11 @@ function createRecord(
       result.line,
       result.column,
     );
-  registerSource(evaluatedAs, url, result.mappings);
+  const isMapsSources = nativeHost()?.evaluate != null;
+  registerSource(evaluatedAs, url, isMapsSources ? [] : result.mappings);
+  const encoded = isMapsSources
+    ? sourceMap(evaluatedAs, result.mappings)
+    : undefined;
   return {
     url,
     imports: result.imports,
@@ -236,7 +239,7 @@ function createRecord(
     deps: [],
     bindings: new Map(),
     namespace: null,
-    body: evaluator(map.global)(result.code, evaluatedAs) as Body,
+    body: evaluator(map.global)(result.code, evaluatedAs, encoded) as Body,
     run: null,
     status: "new",
     evaluation: null,
@@ -471,7 +474,7 @@ function instantiate(record: ModuleRecord): void {
     (name, value) => record.bindings.set(name, value),
     meta,
     async (specifier, options) =>
-      importModule(String(specifier), record.url, options, record.map),
+      importModule(specifier, record.url, options, record.map),
     start,
   );
   if (record.isAsync) {
@@ -537,23 +540,47 @@ export function evaluateModule(record: ModuleRecord): Promise<void> | null {
   return record.evaluation;
 }
 
+function isObject(value: unknown): value is object {
+  return (
+    (typeof value === "object" && value !== null) || typeof value === "function"
+  );
+}
+
+function attributesOf(options: unknown): Record<string, string> {
+  const attributes: Record<string, string> = Object.create(null) as Record<
+    string,
+    string
+  >;
+  if (options === undefined) return attributes;
+  if (!isObject(options))
+    throw new TypeError("The second argument to import() must be an object");
+  const given: unknown = Reflect.get(options, "with");
+  if (given === undefined) return attributes;
+  if (!isObject(given))
+    throw new TypeError("The 'with' option must be an object");
+  for (const key of Object.keys(given)) {
+    const value: unknown = Reflect.get(given, key);
+    if (typeof value !== "string")
+      throw new TypeError("Import attribute value must be a string");
+    attributes[key] = value;
+  }
+  return attributes;
+}
+
 export async function importModule(
-  specifier: string,
+  specifier: unknown,
   base: string,
   options?: unknown,
   map = mainModules,
 ): Promise<object> {
-  const attributes: unknown =
-    options != null && typeof options === "object"
-      ? Reflect.get(options, "with")
-      : null;
-  const type: unknown =
-    attributes != null && typeof attributes === "object"
-      ? Reflect.get(attributes, "type")
-      : null;
+  const specifierString = "".concat(specifier as string);
+  const { type } = attributesOf(options);
+  const bundled =
+    map === mainModules ? bundledModule(specifierString) : undefined;
+  if (bundled != null) return (await bundled()) as object;
   const record = await fetchModule(
-    resolveModule(specifier, base, false, map),
-    type == null ? null : String(type),
+    resolveModule(specifierString, base, false, map),
+    type ?? null,
     map,
   );
   await linkModule(record);
@@ -576,8 +603,17 @@ export function installDynamicImport(
     configurable: true,
     writable: true,
     value: async (specifier: unknown, options?: unknown): Promise<object> =>
-      importModule(String(specifier), base(), options, map),
+      importModule(specifier, base(), options, map),
   });
 }
 
 installDynamicImport(globalThis, mainModules, documentBase);
+nativeHost()?.setDynamicImportCallback?.(
+  async (specifier, attributes, _referrer, global) => {
+    const load = Reflect.get(global, IMPORT_FUNCTION) as (
+      specifier: string,
+      options: object,
+    ) => Promise<object>;
+    return load(specifier, { with: attributes });
+  },
+);

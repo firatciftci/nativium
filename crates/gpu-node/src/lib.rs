@@ -1,5 +1,6 @@
 pub mod gl;
 pub mod webgpu;
+pub mod webrtc;
 
 use core::ffi::c_void;
 

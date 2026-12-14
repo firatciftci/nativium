@@ -2,8 +2,11 @@ import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
+import type { TrackHost } from "./web/parts/mediastream.ts";
+import type { WasmFactory } from "./web/parts/wasm/host.ts";
 import type { GLHost } from "./web/parts/webgl/context.ts";
 import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
+import type { WebRTCHost } from "./web/parts/webrtc/wire.ts";
 
 export type HostEnv = {
   dark?: boolean;
@@ -30,6 +33,7 @@ export type HostStorage = {
   load: () => string;
   set: (key: string, value: string | null) => void;
   clear: () => void;
+  version?: () => number;
 };
 
 export type KeyHandle = { readonly __brand?: "KeyHandle" };
@@ -48,6 +52,10 @@ export type Host = Backend & {
   name?: string;
   app?: string;
   reload?: (url?: string) => void;
+  prerendering?: boolean;
+  activate?: () => void;
+  prerender?: (url: string) => void;
+  cancelPrerender?: (url: string) => void;
   url?: string;
   languages?: Array<string>;
   dateFormats?: () => string;
@@ -73,6 +81,9 @@ export type Host = Backend & {
   ) => ArrayBuffer;
   gl?: () => GLHost | null;
   webgpu?: () => WebGPUHost | null;
+  webrtc?: () => WebRTCHost | null;
+  tracks?: TrackHost;
+  wasm?: () => WasmFactory | null;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -155,6 +166,9 @@ export type Host = Backend & {
   query?: (scope: number, selector: string) => Array<number> | null;
   matches?: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches?: (query: string, scope: number) => boolean;
+  beginPrint?: (scope: number, title: string) => void;
+  endPrint?: () => void;
+  loadLazyImages?: () => void;
   screenshot?: () => string | Promise<string>;
   sweep?: (
     target: number,
@@ -180,9 +194,11 @@ export type Host = Backend & {
   ) => string;
   nativeEvent?: (handle: number, type: string, detail: string) => string;
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
+  nativeCallDirect?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
   nativeObserve?: (id: number, isActive: boolean, object: number) => void;
+  nativeObserveDirect?: (id: number, isActive: boolean, object: number) => void;
   nativeSettle?: (
     call: number,
     isOk: boolean,
@@ -209,6 +225,7 @@ export type Host = Backend & {
   permissions?: PermissionControls;
   setEnv?: (env: HostEnv) => void;
   animations?: (request: string) => string;
+  snapshot?: (request: string) => void;
   text?: (request: string) => string;
   animationEvents?: () => void;
   frameEnd?: () => void;
@@ -227,6 +244,7 @@ export type Host = Backend & {
   portStart?: (port: number) => void;
   portClose?: (port: number) => void;
   portJoin?: (name: string) => number;
+  isDetachable?: (buffer: ArrayBuffer) => boolean;
   shareBuffer?: (buffer: object) => number;
   sharedBuffer?: (id: number) => object | null;
   portMessage?: (
@@ -239,15 +257,21 @@ export type Host = Backend & {
   blobRevoke?: (url: string) => void;
   blobRead?: (url: string) => [type: string, data: ArrayBuffer] | null;
   hardwareConcurrency?: number;
+  physicalMemory?: number;
   workerStart?: (port: number, options: string) => number;
   workerTerminate?: (id: number) => void;
   worker?: string;
   load?: (url: string, global?: object) => boolean;
   scriptBase?: string;
   read?: (url: string) => string | null;
-  evaluate?: (source: string, url: string) => unknown;
+  evaluate?: (source: string, url: string, map?: string) => unknown;
   createRealm?: () => object | null;
-  evaluateInRealm?: (global: object, source: string, url: string) => unknown;
+  evaluateInRealm?: (
+    global: object,
+    source: string,
+    url: string,
+    map?: string,
+  ) => unknown;
   setPromiseJobCallbacks?: (
     capture: () => unknown,
     before: (context: unknown, realm: object | null) => void,
@@ -272,6 +296,30 @@ export type Host = Backend & {
     ) => boolean,
   ) => void;
   setGlobalIndex?: (global: object, index: number, value?: unknown) => void;
+  createWindowProxy?: (global: object) => object;
+  setDynamicImportCallback?: (
+    callback:
+      | ((
+          specifier: string,
+          attributes: Record<string, string>,
+          referrer: string | undefined,
+          global: object,
+        ) => unknown)
+      | undefined,
+  ) => void;
+  setSyntaxErrorCallback?: (
+    callback:
+      | ((
+          kind: string,
+          source: string,
+          message: string,
+          isStrict: boolean,
+          parameters: string | undefined,
+          body: string | undefined,
+        ) => string | undefined)
+      | undefined,
+  ) => void;
+  setWindowProxyTarget?: (proxy: object, global: object) => void;
   scriptTools?: ScriptTools;
   close?: () => void;
   uncaught?: (error: unknown) => void;

@@ -17,13 +17,16 @@
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
+    "push:check": "node tools/push-check/check.ts",
     "gpu:angle": "node scripts/heavy.ts node scripts/gpu/build-angle.ts",
+    "webrtc:build": "node scripts/heavy.ts --mem=8000 node scripts/webrtc/build.ts",
     "gpu:dawn": "node scripts/heavy.ts --mem=10000 node scripts/gpu/build-dawn.ts",
     "gpu:generate": "node scripts/gpu/generate-gl.ts",
     "gpu:cts": "node scripts/heavy.ts node scripts/gpu/cts.ts",
     "gpu:khronos": "node scripts/heavy.ts --mem=12000 node scripts/gpu/khronos.ts",
     "hermes": "node scripts/heavy.ts --mem=8000 node scripts/hermes.ts",
     "size": "node scripts/heavy.ts node scripts/size.ts",
+    "wasm:size": "node scripts/heavy.ts node scripts/wasm-size.ts",
     "checkpoint": "node scripts/checkpoint.ts",
     "test": "pnpm run build:node && pnpm --filter kit exec svelte-kit sync && node scripts/heavy.ts --mem=14000 vitest run",
     "lint": "eslint .",
@@ -33,6 +36,9 @@
     "docs": "pnpm run build:node && node scripts/docs.ts && oxfmt documentation",
     "schema": "node scripts/schema.ts",
     "web-gaps": "pnpm run build:node && node scripts/heavy.ts node scripts/web-gaps.ts && pnpm run docs",
+    "wasm:wpt": "pnpm run build:node && node scripts/wasm-wpt.ts",
+    "webrtc:wpt": "pnpm run build:node && node scripts/webrtc/wpt.ts",
+    "webrtc:size": "node scripts/heavy.ts node scripts/webrtc/size.ts",
     "capture-platform": "node scripts/capture-platform.ts",
     "device-paint": "node scripts/device-paint.ts",
     "device-text": "node scripts/device-text.ts",
@@ -42,12 +48,20 @@
     "pre-commit": "pnpm exec lint-staged"
   },
   "lint-staged": {
+    "*": "node scripts/conflicts.ts",
     "*.{js,ts,tsx,svelte,json,yaml}": [
+      "node scripts/conflicts.ts",
       "eslint --fix",
       "oxfmt --no-error-on-unmatched-pattern"
     ],
-    "*.{md,css}": "oxfmt --no-error-on-unmatched-pattern",
-    "*.rs": "rustfmt --edition 2024"
+    "*.{md,css}": [
+      "node scripts/conflicts.ts",
+      "oxfmt --no-error-on-unmatched-pattern"
+    ],
+    "*.rs": [
+      "node scripts/conflicts.ts",
+      "rustfmt --edition 2024"
+    ]
   },
   "devDependencies": {
     "@antfu/eslint-config": "^10.0.0",
@@ -83,6 +97,7 @@
   "imports": {
     "#cli/*": "./packages/cli/src/*.ts",
     "#core/*": "./packages/core/src/*.ts",
+    "#core-test/*": "./packages/core/test/*.ts",
     "#oracle/*": "./tools/oracle/src/*.ts",
     "#vite/*": "./packages/vite/src/*.ts"
   }

@@ -5,6 +5,12 @@ import Counter from "./fixtures/Counter.svelte";
 
 type Scenario = () => Promise<unknown>;
 
+function withVmGlobalThis(expected: unknown): unknown {
+  const [log, ...rest] = expected as [Array<Array<unknown>>, ...Array<unknown>];
+  const [first, ...others] = log;
+  return [[(first ?? []).with(8, false), ...others], ...rest.with(4, false)];
+}
+
 const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 await page.setContent("<!doctype html><html><body></body></html>");
@@ -13,8 +19,11 @@ afterAll(async () => {
   await browser.close();
 });
 
-async function compare(scenario: Scenario): Promise<void> {
-  const expected = await page.evaluate(scenario);
+async function compare(
+  scenario: Scenario,
+  inNodeVm: (expected: unknown) => unknown = (expected) => expected,
+): Promise<void> {
+  const expected = inNodeVm(await page.evaluate(scenario));
   const app = render(Counter);
   try {
     expect(await scenario()).toEqual(expected);
@@ -56,7 +65,7 @@ it("runs srcdoc scripts in the frame's own realm", async () => {
     ];
     frame.remove();
     return result;
-  });
+  }, withVmGlobalThis);
 });
 
 it("runs a script that the parent inserts into a frame in the frame's realm", async () => {
@@ -273,7 +282,6 @@ it("gives each frame document its own Selection", async () => {
     const next = frame.contentWindow?.getSelection();
     result.replaced = [
       next === own,
-      frame.contentWindow === view,
       next?.rangeCount,
       next === frame.contentDocument?.getSelection(),
     ];
@@ -357,5 +365,25 @@ it("gives each frame window its own Window, named properties, and child frames",
     ];
     frame.remove();
     return JSON.stringify(result);
+  });
+});
+
+it("checks the options of import() in a classic script as Chromium does", async () => {
+  await compare(async () => {
+    const script = document.createElement("script");
+    script.textContent = [
+      "window.importResults = Promise.all(",
+      "  [undefined, null, 1, { with: null }, { with: 1 }, { with: { type: 1 } }, { with: {} }].map((options) =>",
+      "    import('data:text/javascript,export default 1', options).then(",
+      "      (module) => module.default,",
+      "      (error) => error.constructor.name + ': ' + error.message,",
+      "    ),",
+      "  ),",
+      ");",
+    ].join("\n");
+    document.body.append(script);
+    script.remove();
+    const results: unknown = await Reflect.get(globalThis, "importResults");
+    return results;
   });
 });

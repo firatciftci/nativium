@@ -3,7 +3,10 @@ import { Buffer } from "node:buffer";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
+import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
@@ -14,6 +17,8 @@ import type {
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessNotifications } from "./headless-notifications.ts";
+import type { HeadlessPush } from "./headless-push.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
@@ -34,19 +39,22 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
-import { headlessGL, headlessWebGPU } from "./headless-gl.ts";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
   dom,
   expose,
   isElement,
   native,
   own,
+  printing,
   roles,
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
+import { headlessTracks } from "./headless-tracks.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
@@ -88,7 +96,12 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
-import { ProgressEvent, report } from "./web/events.ts";
+import {
+  ConstructedDOMException,
+  ProgressEvent,
+  QuotaExceededError,
+  report,
+} from "./web/events.ts";
 import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
@@ -231,6 +244,14 @@ const setPromiseJobCallbacks: PromiseJobCallbacks = (
   return true;
 };
 
+type WindowProxyState = { global: object; proxy: object | null };
+
+const proxyStates = new WeakMap<object, WindowProxyState>();
+const RECEIVERS = new Map<string, number>([
+  ["get", 1],
+  ["set", 2],
+]);
+
 function nodeRealms(): Realms {
   const contexts = new WeakMap<object, vm.Context>();
   return {
@@ -248,6 +269,32 @@ function nodeRealms(): Realms {
       const context = contexts.get(global);
       if (context == null) throw new TypeError("not the global of a realm");
       return vm.runInContext(source, context, { filename: url }) as unknown;
+    },
+    createWindowProxy: (global) => {
+      const state: WindowProxyState = { global, proxy: null };
+      const handler: ProxyHandler<object> = {};
+      for (const trap of Object.getOwnPropertyNames(Reflect) as Array<
+        keyof typeof Reflect & keyof ProxyHandler<object>
+      >)
+        Object.defineProperty(handler, trap, {
+          value: (_: object, ...rest: Array<unknown>): unknown =>
+            Reflect.apply(Reflect[trap], Reflect, [
+              state.global,
+              ...rest.map((value, index) =>
+                value === state.proxy && RECEIVERS.get(trap) === index
+                  ? state.global
+                  : value,
+              ),
+            ]),
+        });
+      const proxy = new Proxy(global, handler);
+      state.proxy = proxy;
+      proxyStates.set(proxy, state);
+      return proxy;
+    },
+    setWindowProxyTarget: (proxy, global) => {
+      const state = proxyStates.get(proxy);
+      if (state != null) state.global = global;
     },
   };
 }
@@ -283,6 +330,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 
 function forbidMainThreadWait(): void {
@@ -402,9 +450,14 @@ class Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
+  readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
 
   constructor(
@@ -422,6 +475,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      prerendering,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -458,6 +512,7 @@ class Headless {
       });
     const host: Host = {
       ...(url != null && { url }),
+      ...(prerendering === true && { prerendering }),
       profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
@@ -468,6 +523,28 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
+      beginPrint: (scope, title) => {
+        const { width, height, margins } = printing.paper;
+        printing.title = title;
+        this.core.beginPrint(
+          width,
+          height,
+          margins,
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
+      },
+      endPrint: () => {
+        try {
+          printing.inspect?.(
+            this.core.pageGeometry(),
+            this.core.pageRepeats(),
+            this.core.printRoot(),
+            this.core.pageMargins(),
+          );
+        } finally {
+          this.core.endPrint();
+        }
+      },
       animations: (request) => this.core.animations(request),
       text: (request) => this.core.text(request),
       fonts: () => this.core.fonts(),
@@ -510,6 +587,9 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
+      wasm: headlessWasm,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -530,8 +610,13 @@ class Headless {
     this.device = web.device;
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
+    this.notifications = web.notifications;
+    this.backgroundFetch = web.backgroundFetch;
+    this.push = web.push;
     this.mediaSession = web.mediaSession;
+    this.audioSession = web.audioSession;
     this.contacts = web.contacts;
+    this.credentials = web.credentials;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -562,6 +647,8 @@ class Headless {
       XMLHttpRequest,
       WebSocket,
       structuredClone,
+      DOMException: ConstructedDOMException,
+      QuotaExceededError,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
       SubtleCrypto: part("subtle").SubtleCrypto,
@@ -1024,6 +1111,11 @@ class Headless {
     }
   }
 
+  activate(): void {
+    this.host.activate?.();
+    this.settle();
+  }
+
   setHidden(isHidden: boolean): void {
     this.host.visibility?.(isHidden);
     this.settle();
@@ -1230,7 +1322,16 @@ export type { Headless };
 export { walk } from "./a11y.ts";
 export type { AXNode as HeadlessAXNode, Rect as HeadlessRect } from "./a11y.ts";
 export { installWindow } from "./dom/window.ts";
+export type {
+  HeadlessAudioSession,
+  HeadlessAudioSessionState,
+} from "./headless-audio-session.ts";
+export type {
+  HeadlessBackgroundFetch,
+  HeadlessBackgroundFetchJob,
+} from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
+export type { HeadlessCredentials } from "./headless-credentials.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessBattery,
@@ -1256,7 +1357,12 @@ export type {
   HeadlessView,
   HeadlessViewContext,
 } from "./headless-natives.ts";
+export type {
+  HeadlessNotification,
+  HeadlessNotifications,
+} from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type { HeadlessPush } from "./headless-push.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,

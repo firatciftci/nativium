@@ -2,7 +2,6 @@ import type { SNChild } from "#renderer";
 import {
   cachedList,
   capturePointer,
-  document,
   doesMatch,
   executing,
   hasPointerCapture,
@@ -12,7 +11,9 @@ import {
   linked,
   moving,
   nodeTree,
+  registryOf,
   rootOf,
+  setAriaElements,
   slots,
   SNCharacterData,
   SNDocument,
@@ -174,6 +175,21 @@ function stableList(
   return next;
 }
 
+function syncExplicit(source: SNElement): void {
+  const lists = new Map<string, Array<SNElement>>();
+  const explicit =
+    explicitLists.get(source) ?? new Map<string, Array<WeakRef<SNElement>>>();
+  for (const [attribute, refs] of explicit) {
+    const targets: Array<SNElement> = [];
+    for (const ref of refs) {
+      const target = ref.deref();
+      if (target != null) targets.push(target);
+    }
+    lists.set(attribute, targets);
+  }
+  setAriaElements(source, false, lists);
+}
+
 function elementList(member: string, attribute: string): PropertyDescriptor {
   return {
     configurable: true,
@@ -191,6 +207,7 @@ function elementList(member: string, attribute: string): PropertyDescriptor {
       if (value == null) {
         lists.delete(attribute);
         this.removeAttribute(attribute);
+        syncExplicit(this);
         return;
       }
       const context = settingFailure(member, "Element");
@@ -211,9 +228,13 @@ function elementList(member: string, attribute: string): PropertyDescriptor {
       }
       this.setAttribute(attribute, "");
       lists.set(attribute, elements);
+      syncExplicit(this);
       const watched = lists;
       slots(this).attributes.watch(attribute, () => {
-        if (this.getAttribute(attribute) !== "") watched.delete(attribute);
+        if (this.getAttribute(attribute) === "" || !watched.has(attribute))
+          return;
+        watched.delete(attribute);
+        syncExplicit(this);
       });
     },
   };
@@ -510,11 +531,7 @@ function elementMembers(): PropertyDescriptorMap {
       0,
       fullscreen,
     ),
-    customElementRegistry: getter((self: SNElement) =>
-      nodeTree.owner(self) === document
-        ? Reflect.get(globalThis, "customElements")
-        : null,
-    ),
+    customElementRegistry: getter((self: SNElement) => registryOf(self)),
     moveBefore: method(owner, "moveBefore", 2, (self: SNElement, args) => {
       moveBefore(self, args, owner);
     }),

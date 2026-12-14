@@ -7,12 +7,17 @@ import type { File as WebFile } from "./web/form-data.ts";
 import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
+import { HeadlessAudioSession } from "./headless-audio-session.ts";
+import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
+import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
+import { HeadlessNotifications } from "./headless-notifications.ts";
+import { HeadlessPush } from "./headless-push.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
@@ -116,11 +121,27 @@ export class HeadlessWeb {
   readonly mediaSession = new HeadlessMediaSession((command) =>
     this.emit("sn.mediasession", "action", command),
   );
+  readonly audioSession = new HeadlessAudioSession((state) =>
+    this.emit("sn.audiosession", "state", { state }),
+  );
+
+  readonly push = new HeadlessPush((event, detail) => {
+    this.emit("sn.push", event, detail);
+  });
+
+  readonly notifications = new HeadlessNotifications((event, detail) => {
+    this.emit("sn.notifications", event, detail);
+  });
+
+  readonly backgroundFetch = new HeadlessBackgroundFetch((event, detail) => {
+    this.emit("sn.backgroundFetch", event, detail);
+  });
 
   readonly geolocation = new HeadlessGeolocation((event, detail) =>
     this.emit("sn.geolocation", event, detail),
   );
   readonly contacts = new HeadlessContacts();
+  readonly credentials = new HeadlessCredentials();
   readonly gamepads = new HeadlessGamepads((event, detail) =>
     this.emit("sn.gamepad", event, detail),
   );
@@ -156,6 +177,7 @@ export class HeadlessWeb {
     options: Array<{ value: string; label: string }>;
   } | null = null;
   scale = 3;
+  wasDiscarded = false;
   storeLatency = 0;
   system: Partial<Record<"android" | "ios", DeviceSystem>> = {};
 
@@ -319,6 +341,7 @@ export class HeadlessWeb {
           this.system[this.host?.profile ?? "android"] ?? { model: "" },
         isOnline: () => this.isOnline,
         scale: () => this.scale,
+        wasDiscarded: () => this.wasDiscarded,
       },
       "sn.storage": {
         session: (origin: string) => Object.fromEntries(this.store(origin)),
@@ -429,8 +452,13 @@ export class HeadlessWeb {
       "sn.device": this.device.stubs(),
       "sn.sensors": this.sensors.stubs(),
       "sn.geolocation": this.geolocation.stubs(),
+      "sn.notifications": this.notifications.stubs(),
+      "sn.push": this.push.stubs(),
+      "sn.backgroundFetch": this.backgroundFetch.stubs(),
       "sn.mediasession": this.mediaSession.stubs(),
+      "sn.audiosession": this.audioSession.stubs(),
       "sn.contacts": this.contacts.stubs(),
+      "sn.credentials": this.credentials.stubs(),
       "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {
         share: async (

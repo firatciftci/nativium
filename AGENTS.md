@@ -6,7 +6,7 @@ The mobile web platform, implemented natively: apps written with HTML elements, 
 
 1. **HTML and CSS are the vocabulary.** Templates use standard HTML elements, styled with `class`, `style`, and `<style>`. Tailwind is just CSS. No style props, no native-named elements.
 2. **The browser is the spec for primitives.** Within the declared supported subset, Chromium's engine is correct and native differences are bugs: layout, CSS, paint, the DOM, and events are checked against Chromium emulating a phone. Platform-shaped behavior (editing, selection, form-control UI, and the keyboard) follows each platform's mobile browser: Chrome on Android, Safari on iOS. Chromium's user-agent stylesheet applies. Anything outside the subset is a compile-time warning, never a silent difference.
-3. **Three tiers of UI.** Tier 1: HTML primitives. Tier 2: `@nativium/ui`, native components per platform (UIKit/SwiftUI, Views/Compose) that wrap Bits UI on the web. Tier 3: any native view or API.
+3. **Three tiers of UI.** Tier 1: HTML primitives. Tier 2: `@nativium/ui`, framework-free custom elements that present as native components per platform (UIKit/SwiftUI, Views/Compose) and wrap the closest web primitive on the web. Tier 3: any native view or API.
 4. **Synchronous where it matters.** Text input, list cells, gestures, cancelable events, and the first frame never wait on an asynchronous round trip.
 5. **iOS, Android, and web from the first slice.** Nothing lands that works on only one platform.
 6. **Integrate first.** Adopt permissively licensed, maintained projects; build only the parts specific to Nativium.
@@ -34,6 +34,9 @@ The mobile web platform, implemented natively: apps written with HTML elements, 
 | `packages/sveltekit`      | `@nativium/sveltekit`: the SvelteKit integration                    |
 | `packages/react-router`   | `@nativium/react-router`: the React Router integration              |
 | `packages/tanstack-start` | `@nativium/tanstack-start`: the TanStack Start integration          |
+| `packages/next`           | `@nativium/next`: the Next.js integration, through vinext           |
+| `packages/nuxt`           | `@nativium/nuxt`: the Nuxt integration                              |
+| `packages/astro`          | `@nativium/astro`: the Astro integration                            |
 | `packages/create`         | `create-nativium`: the project starter                              |
 | `packages/ui`             | `@nativium/ui`: Tier 2 components                                   |
 | `packages/cli`            | The `nativium` CLI: dev, drive, oracle, verify                      |

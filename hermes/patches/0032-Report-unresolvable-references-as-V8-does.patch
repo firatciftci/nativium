@@ -1,0 +1,197 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 11:07:58 -0500
+Subject: [PATCH] Report unresolvable references as V8 does
+
+---
+ include/hermes/VM/Runtime.h          |  5 +++
+ lib/VM/JSObject.cpp                  | 15 ++------
+ lib/VM/Runtime.cpp                   |  6 ++++
+ test/hermes/global-lexical-scope.js  |  2 +-
+ test/hermes/global_arguments.js      |  2 +-
+ test/hermes/reference-not-defined.js | 52 ++++++++++++++++++++++++++++
+ test/shermes/error_stack.js          |  2 +-
+ unittests/API/APITest.cpp            |  2 +-
+ 8 files changed, 70 insertions(+), 16 deletions(-)
+ create mode 100644 test/hermes/reference-not-defined.js
+
+diff --git a/include/hermes/VM/Runtime.h b/include/hermes/VM/Runtime.h
+index c3db0155..9c9e30ea 100644
+--- a/include/hermes/VM/Runtime.h
++++ b/include/hermes/VM/Runtime.h
+@@ -999,6 +999,11 @@ class Runtime : public RuntimeBase, public HandleRootOwner {
+   /// \return ExecutionStatus::EXCEPTION
+   LLVM_NODISCARD ExecutionStatus raiseUninitializedBindingError(SymbolID name);
+ 
++  /// Raise a ReferenceError for a reference to \p name that doesn't resolve
++  /// to any binding, with V8's message.
++  /// \return ExecutionStatus::EXCEPTION
++  LLVM_NODISCARD ExecutionStatus raiseNotDefinedError(SymbolID name);
++
+   /// Raise a \c URIError exception.
+   /// \return ExecutionStatus::EXCEPTION
+   LLVM_NODISCARD ExecutionStatus raiseURIError(const TwineChar16 &msg);
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index 13ccd445..ac3e2035 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -284,10 +284,7 @@ proxyMustHave(Runtime &runtime, Handle<JSObject> proxy, SymbolID name) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   if (!*has) {
+-    return runtime.raiseReferenceError(
+-        TwineChar16("Property '") +
+-        runtime.getIdentifierTable().getStringViewForDev(runtime, name) +
+-        "' doesn't exist");
++    return runtime.raiseNotDefinedError(name);
+   }
+   return ExecutionStatus::RETURNED;
+ }
+@@ -1250,10 +1247,7 @@ CallResult<PseudoHandle<>> JSObject::getNamedWithReceiver_RJS(
+   JSObject *propObj = getNamedDescriptorUnsafe(selfHandle, runtime, name, desc);
+   if (!propObj) {
+     if (LLVM_UNLIKELY(opFlags.getMustExist())) {
+-      return runtime.raiseReferenceError(
+-          TwineChar16("Property '") +
+-          runtime.getIdentifierTable().getStringViewForDev(runtime, name) +
+-          "' doesn't exist");
++      return runtime.raiseNotDefinedError(name);
+     }
+     return createPseudoHandle(HermesValue::encodeUndefinedValue());
+   }
+@@ -1719,10 +1713,7 @@ CallResult<bool> JSObject::putNamedWithReceiver_RJS(
+ 
+   // Does the caller require it to exist?
+   if (LLVM_UNLIKELY(opFlags.getMustExist())) {
+-    return runtime.raiseReferenceError(
+-        TwineChar16("Property '") +
+-        runtime.getIdentifierTable().getStringViewForDev(runtime, name) +
+-        "' doesn't exist");
++    return runtime.raiseNotDefinedError(name);
+   }
+ 
+   // Add a new property.
+diff --git a/lib/VM/Runtime.cpp b/lib/VM/Runtime.cpp
+index 81f3c262..4e8aec5a 100644
+--- a/lib/VM/Runtime.cpp
++++ b/lib/VM/Runtime.cpp
+@@ -1853,6 +1853,12 @@ ExecutionStatus Runtime::raiseUninitializedBindingError(SymbolID name) {
+       TwineChar16("Cannot access '") + view + "' before initialization");
+ }
+ 
++ExecutionStatus Runtime::raiseNotDefinedError(SymbolID name) {
++  return raiseReferenceError(
++      getIdentifierTable().getStringViewForDev(*this, name).toTwine() +
++      " is not defined");
++}
++
+ CallResult<HermesValue> Runtime::getGlobalLexical(
+     SymbolID name,
+     const NamedPropertyDescriptor &desc,
+diff --git a/test/hermes/global-lexical-scope.js b/test/hermes/global-lexical-scope.js
+index 80fbf41f..2c089fdd 100644
+--- a/test/hermes/global-lexical-scope.js
++++ b/test/hermes/global-lexical-scope.js
+@@ -47,7 +47,7 @@ print(out.join("\n"));
+ // CHECK-NEXT: assignLet=7
+ // CHECK-NEXT: sloppyNew=4
+ // CHECK-NEXT: typeofUndeclared=undefined
+-// CHECK-NEXT: undeclaredRead!ReferenceError:Property 'nope' doesn't exist
++// CHECK-NEXT: undeclaredRead!ReferenceError:nope is not defined
+ // CHECK-NEXT: shadow=lexical,global
+ // CHECK-NEXT: closure=2
+ // CHECK-NEXT: indirectEval=undefined
+diff --git a/test/hermes/global_arguments.js b/test/hermes/global_arguments.js
+index 2dbb9ee8..b1d41b63 100644
+--- a/test/hermes/global_arguments.js
++++ b/test/hermes/global_arguments.js
+@@ -20,4 +20,4 @@ try {
+ } catch (e) {
+     print(e);
+ }
+-//CHECK-NEXT: ReferenceError: Property 'arguments' doesn't exist
++//CHECK-NEXT: ReferenceError: arguments is not defined
+diff --git a/test/hermes/reference-not-defined.js b/test/hermes/reference-not-defined.js
+new file mode 100644
+index 00000000..82512de7
+--- /dev/null
++++ b/test/hermes/reference-not-defined.js
+@@ -0,0 +1,52 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -w -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -w -O %s | %FileCheck --match-full-lines %s
++
++// A reference that doesn't resolve throws V8's ReferenceError message.
++
++function t(name, f) {
++  try {
++    f();
++    print(name + ": no error");
++  } catch (e) {
++    print(name + ": " + e.constructor.name + ": " + e.message);
++  }
++}
++t("read", () => notDefinedA);
++t("call", () => notDefinedB());
++t("typeof", () => typeof notDefinedC);
++t("sloppyWrite", () => { notDefinedD = 1; delete globalThis.notDefinedD; });
++t("strictWrite", () => { "use strict"; notDefinedE = 1; });
++t("compound", () => { notDefinedF += 1; });
++t("update", () => { notDefinedG++; });
++t("indirectEval", () => (0, eval)("notDefinedH"));
++t("functionCtor", () => new Function("return notDefinedI")());
++t("deleted", () => { globalThis.gone = 1; delete globalThis.gone; return gone; });
++t("unicode", () => ñandú);
++t("dollar", () => $notDefined);
++t("proxyProto", () => {
++  const saved = Object.getPrototypeOf(globalThis);
++  const p = new Proxy({}, { has: () => false });
++  try { Object.setPrototypeOf(globalThis, p); } catch { return notViaProxy; }
++  try { return notViaProxy; } finally { Object.setPrototypeOf(globalThis, saved); }
++});
++
++// CHECK: read: ReferenceError: notDefinedA is not defined
++// CHECK-NEXT: call: ReferenceError: notDefinedB is not defined
++// CHECK-NEXT: typeof: no error
++// CHECK-NEXT: sloppyWrite: no error
++// CHECK-NEXT: strictWrite: ReferenceError: notDefinedE is not defined
++// CHECK-NEXT: compound: ReferenceError: notDefinedF is not defined
++// CHECK-NEXT: update: ReferenceError: notDefinedG is not defined
++// CHECK-NEXT: indirectEval: ReferenceError: notDefinedH is not defined
++// CHECK-NEXT: functionCtor: ReferenceError: notDefinedI is not defined
++// CHECK-NEXT: deleted: ReferenceError: gone is not defined
++// CHECK-NEXT: unicode: ReferenceError: ñandú is not defined
++// CHECK-NEXT: dollar: ReferenceError: $notDefined is not defined
++// CHECK-NEXT: proxyProto: ReferenceError: notViaProxy is not defined
+diff --git a/test/shermes/error_stack.js b/test/shermes/error_stack.js
+index 0e3afc0b..c56a9997 100644
+--- a/test/shermes/error_stack.js
++++ b/test/shermes/error_stack.js
+@@ -40,7 +40,7 @@ try {
+   })();
+ } catch (e) {
+   print(e.stack);
+-// CHECK-NEXT:ReferenceError: Property 'Foo' doesn't exist
++// CHECK-NEXT:ReferenceError: Foo is not defined
+ // CHECK-NEXT:    at anonymous ({{.*}}error_stack.js{{.*}})
+ // CHECK-NEXT:    at global ({{.*}}error_stack.js{{.*}})
+ }
+diff --git a/unittests/API/APITest.cpp b/unittests/API/APITest.cpp
+index 48f26c3a..cd110562 100644
+--- a/unittests/API/APITest.cpp
++++ b/unittests/API/APITest.cpp
+@@ -336,7 +336,7 @@ c.doSomething(a, 15);
+     FAIL() << "Expected JSIException";
+   } catch (const facebook::jsi::JSIException &err) {
+     EXPECT_STREQ(
+-        "Property 'invalidRef' doesn't exist\n\nReferenceError: Property 'invalidRef' doesn't exist\n    at MyClass.doSomething (script.ts:8:9)\n    at script.ts:12:3",
++        "invalidRef is not defined\n\nReferenceError: invalidRef is not defined\n    at MyClass.doSomething (script.ts:8:9)\n    at script.ts:12:3",
+         err.what());
+   }
+ }

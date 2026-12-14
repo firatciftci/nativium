@@ -400,6 +400,13 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
       "];",
     ),
   );
+  const pages = new Set(
+    rustStrings(
+      "crates/core/src/css.rs",
+      "fn page_selector",
+      "_ => return Err",
+    ).map((name) => `:${name}`),
+  );
   const applied = new Set(
     rustStrings(
       "crates/core/src/css.rs",
@@ -437,10 +444,11 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
           ? unrendered.has(key) || key.startsWith("-webkit-")
           : never.has(key);
         out[item.id] =
-          !isInert &&
-          (item.examples ?? [sample]).some(
-            (candidate) => core.query(0, candidate) != null,
-          );
+          pages.has(name) ||
+          (!isInert &&
+            (item.examples ?? [sample]).some(
+              (candidate) => core.query(0, candidate) != null,
+            ));
         break;
       }
       case "at-rule": {

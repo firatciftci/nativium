@@ -207,6 +207,13 @@ pub struct Element {
     pub assigned: Vec<NodeId>,
     pub states: Vec<String>,
     pub aria_defaults: Option<Box<Vec<(String, String)>>>,
+    pub aria_elements: Option<Box<AriaElements>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AriaElements {
+    pub explicit: Vec<(String, Vec<NodeId>)>,
+    pub defaults: Vec<(String, Vec<NodeId>)>,
 }
 
 pub const NO_FILE: &str = "No file chosen";
@@ -257,6 +264,7 @@ impl Element {
             assigned: Vec::new(),
             states: Vec::new(),
             aria_defaults: None,
+            aria_elements: None,
         }
     }
 
@@ -348,6 +356,19 @@ impl Element {
         })
     }
 
+    pub fn aria_elements(&self, name: &str, defaults: bool) -> Option<&[NodeId]> {
+        let elements = self.aria_elements.as_deref()?;
+        let lists = if defaults {
+            &elements.defaults
+        } else {
+            &elements.explicit
+        };
+        lists
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, targets)| targets.as_slice())
+    }
+
     pub fn set_attr(&mut self, name: &str, value: &str) {
         match name {
             "class" => {
@@ -396,6 +417,7 @@ pub struct Node {
     pub slot: Option<NodeId>,
     pub host: Option<NodeId>,
     pub anchors: std::cell::Cell<u8>,
+    pub positional: std::cell::Cell<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -410,6 +432,10 @@ pub struct Links {
 pub const ANCHORS_HAS: u8 = 1;
 pub const ANCHORS_HAS_NON_SUBJECT: u8 = 2;
 
+pub const POSITIONAL_ALL: u8 = 1;
+pub const POSITIONAL_LATER: u8 = 2;
+pub const POSITIONAL_EDGE: u8 = 4;
+
 impl Node {
     fn new(kind: Kind) -> Self {
         Self {
@@ -423,6 +449,7 @@ impl Node {
             slot: None,
             host: None,
             anchors: std::cell::Cell::new(0),
+            positional: std::cell::Cell::new(0),
         }
     }
 
@@ -444,6 +471,14 @@ pub struct Tree {
     shadows: u32,
     frames: Vec<NodeId>,
     namespaces: Vec<String>,
+    pub transitions: Vec<Transition>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Transition {
+    pub scope: NodeId,
+    pub types: Vec<String>,
+    pub names: Vec<(String, Vec<String>)>,
 }
 
 impl Default for Tree {
@@ -463,6 +498,7 @@ impl Tree {
             shadows: 0,
             frames: Vec::new(),
             namespaces: Vec::new(),
+            transitions: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -545,7 +581,7 @@ impl Tree {
         let node = self.get(id)?;
         let is_kind = |child: NodeId| {
             self.element(child)
-                .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                .is_some_and(|element| *element.tag == *pseudo.tag())
         };
         if pseudo.is_leading() {
             let second = node.first_child.and_then(|first| self.node(first).next);
@@ -572,7 +608,7 @@ impl Tree {
                 .take_while(|&child| self.is_trailing(child))
                 .filter(|&child| {
                     self.element(child)
-                        .is_some_and(|element| Pseudo::of_tag(&element.tag) == Some(pseudo))
+                        .is_some_and(|element| *element.tag == *pseudo.tag())
                 })
                 .collect();
         found.reverse();
@@ -909,18 +945,25 @@ impl Tree {
     }
 
     pub fn document_mode(&self, root: NodeId) -> crate::style::Mode {
-        let state = self
-            .element_children(root)
+        mode_of_state(
+            self.document_element(root)
+                .and_then(|html| self.element(html))
+                .map(|element| element.state),
+        )
+    }
+
+    pub fn document_element(&self, root: NodeId) -> Option<NodeId> {
+        self.element_children(root)
             .chain(
                 self.node(root)
                     .host
                     .into_iter()
                     .flat_map(|host| self.element_children(host)),
             )
-            .filter_map(|child| self.element(child))
-            .map(|element| element.state)
-            .find(|state| state.has(State::DOCUMENT_ROOT));
-        mode_of_state(state)
+            .find(|&child| {
+                self.element(child)
+                    .is_some_and(|element| element.state.has(State::DOCUMENT_ROOT))
+            })
     }
 
     pub fn mode_of(&self, id: NodeId) -> crate::style::Mode {
@@ -1058,6 +1101,10 @@ impl Tree {
         self.get(root).and_then(|node| node.host)
     }
 
+    pub fn flat_parent(&self, id: NodeId) -> Option<NodeId> {
+        self.get(id).and_then(|node| node.parent)
+    }
+
     pub fn composed_parent(&self, id: NodeId) -> Option<NodeId> {
         let node = self.node(id);
         node.dom.parent.or(node.host)
@@ -1148,6 +1195,12 @@ impl Tree {
             }
         }
         out
+    }
+
+    pub fn transition_of(&self, scope: NodeId) -> Option<&Transition> {
+        self.transitions
+            .iter()
+            .find(|transition| transition.scope == scope)
     }
 
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {

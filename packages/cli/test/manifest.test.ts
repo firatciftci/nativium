@@ -1,0 +1,185 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, expect, it } from "vitest";
+import type { App } from "nativium/internal/build";
+import {
+  androidProject,
+  appManifest,
+  manifestOverlay,
+  resources,
+} from "#android";
+import { iosProject } from "#ios";
+import { cssColor, webApp } from "#manifest";
+import { bundleApp } from "nativium/internal/build";
+
+const HOST = { directory: "/hosts/ios", checkout: null, version: "0" };
+const ROOT = fileURLToPath(
+  new URL("fixtures/capabilities/manifest", import.meta.url),
+);
+
+const out = mkdtempSync(path.join(tmpdir(), "sn-manifest-"));
+const app: App = await bundleApp(ROOT, { outDir: out, hasBytecode: false });
+
+afterAll(() => {
+  rmSync(out, { recursive: true, force: true });
+});
+
+it("takes the app's name, icons, colors, and start URL from the manifest", () => {
+  expect(app.name).toBe("Notes");
+  expect(path.relative(ROOT, app.icon)).toBe("public/icons/any.png");
+  expect(app.splash.background).toBe("#fafafa");
+  expect(app.web).toMatchObject({
+    name: "Field Notes",
+    start: "https://app.example.com/notes/?source=app",
+    theme: "#663399",
+    display: "fullscreen",
+    orientation: "portrait",
+  });
+  expect(path.relative(ROOT, app.web?.maskable ?? "")).toBe(
+    "public/icons/maskable.png",
+  );
+});
+
+it("writes the manifest's settings into the iOS project", () => {
+  const target = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  }).targets[app.product];
+  expect(target?.info.properties).toMatchObject({
+    CFBundleDisplayName: "Notes",
+    CFBundleDevelopmentRegion: "fr",
+    UISupportedInterfaceOrientations: ["UIInterfaceOrientationPortrait"],
+    UIStatusBarHidden: true,
+    nativiumDisplay: "fullscreen",
+    nativiumStartURL: "https://app.example.com/notes/?source=app",
+    UIApplicationShortcutItems: [
+      {
+        UIApplicationShortcutItemType: "https://app.example.com/notes/new",
+        UIApplicationShortcutItemTitle: "New",
+        UIApplicationShortcutItemSubtitle: "Start a blank note",
+      },
+    ],
+    nativiumProtocolHandlers: [
+      { protocol: "web+notes", url: "https://app.example.com/notes/open?u=%s" },
+      { protocol: "mailto", url: "https://app.example.com/notes/mail?to=%s" },
+    ],
+    CFBundleURLTypes: [
+      {
+        CFBundleURLName: "com.example.notes",
+        CFBundleURLSchemes: ["web+notes", "mailto"],
+      },
+    ],
+  });
+  expect(target?.entitlements?.properties).toEqual({
+    "com.apple.developer.associated-domains": [
+      "applinks:app.example.com",
+      "webcredentials:app.example.com",
+    ],
+  });
+});
+
+it("writes the manifest's settings into the Android project", () => {
+  const overlay = manifestOverlay(app, androidProject(app));
+  expect(overlay).toContain('android:autoVerify="true"');
+  expect(overlay).toContain(
+    '<data android:scheme="https" android:host="app.example.com" android:pathPrefix="/notes/" />',
+  );
+  expect(overlay).toContain('<data android:scheme="web+notes" />');
+  expect(overlay).toContain('<data android:scheme="mailto" />');
+  expect(overlay).toContain(
+    'android:name="dev.nativium.startURL" android:value="https://app.example.com/notes/?source=app"',
+  );
+  expect(overlay).toContain(
+    'android:name="dev.nativium.display" android:value="fullscreen"',
+  );
+  const main = appManifest(app);
+  expect(main).toContain('android:screenOrientation="portrait"');
+  expect(main).toContain('android:launchMode="singleTask"');
+  expect(main).toContain('android:resource="@xml/shortcuts"');
+  const files = resources(app);
+  expect(files["xml/shortcuts.xml"]).toContain(
+    'android:data="https://app.example.com/notes/new"',
+  );
+  expect(files["values/strings.xml"]).toContain(
+    '<string name="shortcut0_short">New</string>',
+  );
+  expect(files["values/themes.xml"]).toContain(
+    '<item name="android:colorPrimary">#663399</item>',
+  );
+});
+
+it("falls back to the document for a start URL on another origin and leaves localhost unlinked", () => {
+  const web = webApp("/app/static/manifest.webmanifest", "https://localhost", {
+    start_url: "https://elsewhere.example/",
+    display: "minimal-ui",
+    orientation: "sideways",
+  });
+  expect(web).toMatchObject({
+    start: "https://localhost/",
+    display: "minimal-ui",
+    orientation: null,
+    icon: null,
+    label: null,
+  });
+  expect(web.native.ios?.entitlements).toBeUndefined();
+  expect(web.native.android?.manifest?.intentFilters).toEqual([]);
+});
+
+it("reads CSS colors and rejects what isn't one", () => {
+  expect(cssColor("hsl(120 100% 25%)", "theme_color")).toBe("#008000");
+  expect(cssColor("#abc", "theme_color")).toBe("#aabbcc");
+  expect(() => cssColor("currentcolor", "theme_color")).toThrow(
+    'theme_color is "currentcolor"; use a hex, rgb(), hsl(), or named color',
+  );
+});
+
+it("writes the Firebase values for the app's package from google-services.json", () => {
+  const file = path.join(out, "google-services.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      project_info: {
+        project_number: "123",
+        project_id: "check",
+        storage_bucket: "check.app",
+      },
+      client: [
+        {
+          client_info: {
+            mobilesdk_app_id: "1:123:android:other",
+            android_client_info: { package_name: "com.example.other" },
+          },
+          api_key: [{ current_key: "other" }],
+        },
+        {
+          client_info: {
+            mobilesdk_app_id: "1:123:android:abc",
+            android_client_info: { package_name: app.id },
+          },
+          api_key: [{ current_key: "key" }],
+        },
+      ],
+    }),
+  );
+  const linked = {
+    ...app.linked,
+    android: { ...app.linked.android, googleServices: file },
+  };
+  const values = resources({ ...app, linked })["values/google-services.xml"];
+  expect(values).toContain(
+    '<string name="google_app_id" translatable="false">1:123:android:abc</string>',
+  );
+  expect(values).toContain(
+    '<string name="gcm_defaultSenderId" translatable="false">123</string>',
+  );
+  expect(values).toContain(
+    '<string name="google_api_key" translatable="false">key</string>',
+  );
+  expect(values).not.toContain("firebase_database_url");
+  const other = { ...app, id: "com.example.missing", linked };
+  expect(() => resources(other)).toThrow(
+    "google-services.json has no Android app with the package name com.example.missing",
+  );
+});

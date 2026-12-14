@@ -70,8 +70,13 @@ export interface Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
+  readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
+  readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
@@ -122,6 +127,7 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  activate(): void;
   setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
@@ -414,6 +420,27 @@ export interface HeadlessContacts {
 
 <!-- end generated -->
 
+### HeadlessCredentials
+
+`app.credentials` stands in for the passkey provider in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+
+<!-- generated: headless-HeadlessCredentials -->
+
+```ts
+export interface HeadlessCredentials {
+  isAvailable;
+  readonly passkeys: Array<{
+    id: string;
+    rpId: string;
+    userId: string;
+    isDiscoverable: boolean;
+  }>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessGamepad
 
 The gamepad that `app.gamepads.connect()` plugs in. Each field is optional; by default, it is a standard gamepad with 17 buttons, four axes at rest, and a dual-rumble actuator.
@@ -505,7 +532,6 @@ An `<iframe>`, as `natives.frame(element)` returns it. Because nothing loads in 
 ```ts
 export type HeadlessFrame = {
   readonly url: string;
-  readonly isLocal: boolean;
   readonly attributes: Map<string, string>;
   readonly messages: Array<{ data: unknown; targetOrigin: string }>;
   readonly navigations: Array<string>;
@@ -537,6 +563,35 @@ export interface HeadlessGeolocation {
 
 <!-- end generated -->
 
+### HeadlessAudioSession
+
+`app.audioSession` stands in for the system's audio session in a headless test. `types` lists, in order, each type that the app applied through `navigator.audioSession.type`. Use `interrupt()` to interrupt the session the way a phone call does. To end the interruption, use `resume()`.
+
+<!-- generated: headless-HeadlessAudioSession -->
+
+```ts
+export interface HeadlessAudioSession {
+  readonly types: Array<string>;
+  interrupt(): void;
+  resume(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessAudioSessionState
+
+The state of the system's audio session that `app.audioSession` reports to the app: `inactive`, `active`, or `interrupted`.
+
+<!-- generated: headless-HeadlessAudioSessionState -->
+
+```ts
+export type HeadlessAudioSessionState = "inactive" | "active" | "interrupted";
+```
+
+<!-- end generated -->
+
 ### HeadlessMediaSession
 
 `app.mediaSession` stands in for the system's media controls (the lock screen and the notification shade) in a headless test. `states` lists each update the app sends while audible media plays, in order. `act(command)` presses a control the way a user would, so `act({ action: "nexttrack", seekTime: 0, seekOffset: 0 })` runs the app's `nexttrack` handler from `navigator.mediaSession.setActionHandler()`.
@@ -547,6 +602,113 @@ export interface HeadlessGeolocation {
 export interface HeadlessMediaSession {
   readonly states: Array<HeadlessMediaSessionState>;
   act(command: HeadlessMediaSessionCommand): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessNotification
+
+One notification that the app showed through `registration.showNotification()`, as the system received it. `id` names the notification for `click()` and `dismiss()`. `key` is the tag that replaces an earlier notification, and `buttons` holds the actions the system shows (at most `Notification.maxActions` of them).
+
+<!-- generated: headless-HeadlessNotification -->
+
+```ts
+export type HeadlessNotification = {
+  id: string;
+  key: string;
+  title: string;
+  body: string;
+  isSilent: boolean;
+  isRenotify: boolean;
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: Array<number>;
+  buttons: Array<{ action: string; title: string; icon: string }>;
+  timestamp: number;
+  showAt: number;
+  record: string;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessNotifications
+
+`app.notifications` stands in for the system's notification center in a headless test. `shown` lists the notifications on screen, oldest first, and `scheduled` lists the ones still waiting for their `showTrigger` time. `trigger()` moves every scheduled notification whose time has come into `shown`, so that a test can call it once that time has passed. When `click(id, action)` taps a notification, or one of its buttons (if `action` names it), the app's service worker gets a `notificationclick` event. When `dismiss(id)` swipes it away, the worker gets a `notificationclose` event. Showing a notification takes the `notifications` permission, which a test grants through `app.permissions`.
+
+<!-- generated: headless-HeadlessNotifications -->
+
+```ts
+export interface HeadlessNotifications {
+  readonly shown: Array<HeadlessNotification>;
+  readonly scheduled: Array<HeadlessNotification>;
+  permission;
+  click(id: string, action?: string): void;
+  trigger(now?: number): void;
+  dismiss(id: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetch
+
+`app.backgroundFetch` stands in for the system's download service in a headless test. When a page calls `registration.backgroundFetch.fetch()`, the requests download one after another with Node's `fetch`, and the page and the service worker get the same progress and events that they get on a device. `jobs` lists the background fetches the app still keeps, with the title and icon the system shows for each. `click(key)` taps a fetch's download notification, which sends the service worker a `backgroundfetchclick` event.
+
+<!-- generated: headless-HeadlessBackgroundFetch -->
+
+```ts
+export interface HeadlessBackgroundFetch {
+  readonly jobs: Array<HeadlessBackgroundFetchJob>;
+  click(key: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetchJob
+
+As the system sees it, one background fetch has its `key`, the `title` and `icon` that its notification shows (a worker's `updateUI()` changes them), its `downloadTotal`, and its requests.
+
+<!-- generated: headless-HeadlessBackgroundFetchJob -->
+
+```ts
+export type HeadlessBackgroundFetchJob = {
+  key: string;
+  title: string;
+  icon: string;
+  downloadTotal: number;
+  requests: Array<{
+    url: string;
+    method: string;
+    headers: Array<Array<string>>;
+    body: ArrayBuffer | null;
+  }>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessPush
+
+`app.push` stands in for the push service in a headless test. When a page subscribes through `pushManager.subscribe()`, the subscription's endpoint starts with `headless:push`. `send(subscription, data)` encrypts `data` for that subscription the way a push server does (RFC 8291, `aes128gcm`), delivers it, and resolves once the service worker's `push` event has finished. Pass the result of `subscription.toJSON()`. If you leave out `data`, the worker's event has `data` set to `null`. `isRegistered` tells you whether the app holds a registration with the push service. Set `isAvailable` to `false` to make `subscribe()` fail the way it does on a device that has no push service linked.
+
+<!-- generated: headless-HeadlessPush -->
+
+```ts
+export interface HeadlessPush {
+  isAvailable;
+  isRegistered;
+  send(
+    subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+    data?: string | Uint8Array,
+  ): Promise<void>;
+  deliver(subscription: string, payload: string): Promise<void>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
@@ -670,7 +832,7 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views.
+The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views. `prerendering` starts the app as a prerendered page that stays hidden until the test calls `activate()` on the harness, the same way a navigation to the page would.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -688,6 +850,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 ```
 

@@ -45,6 +45,8 @@ export type IosConfig = {
   backgroundModes?: Array<string>;
   urlSchemes?: Array<string>;
   extensions?: Array<IosExtension>;
+  appGroup?: string;
+  pushService?: boolean;
 };
 
 export type IntentFilter = {
@@ -89,6 +91,7 @@ export type AndroidConfig = {
   proguard?: Array<string>;
   resources?: Array<string>;
   blockedPermissions?: Array<string>;
+  googleServices?: string;
 };
 
 export type NativeConfig = { ios?: IosConfig; android?: AndroidConfig };
