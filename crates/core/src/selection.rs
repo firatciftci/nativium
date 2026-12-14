@@ -306,7 +306,7 @@ impl Core {
             pieces = self.text_pieces(node, end, end);
         }
         if pieces.iter().any(|&(_, _, from, to)| from < to) {
-            pieces.retain(|&(_, _, from, to)| from < to);
+            pieces.retain(|&(_, index, from, to)| from < to || self.hyphen_frame(index).is_some());
         }
         pieces.into_iter().map(|(frame, ..)| frame).collect()
     }
