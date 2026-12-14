@@ -74,30 +74,16 @@ internal data class HighlightPiece(
   val y: Double,
   val width: Double,
   val height: Double,
-  val background: String? = null,
-  val color: String? = null,
-  val fragment: Double,
-  val left: Double,
-  val top: Double,
-  val baseline: Double,
-  val text: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.f64(this.x)
     w.f64(this.y)
     w.f64(this.width)
     w.f64(this.height)
-    w.optional(this.background) { x1 -> this.string(x1) }
-    w.optional(this.color) { x1 -> this.string(x1) }
-    w.f64(this.fragment)
-    w.f64(this.left)
-    w.f64(this.top)
-    w.f64(this.baseline)
-    w.string(this.text)
   }
 
   companion object {
-    fun read(r: NativeReader): HighlightPiece = HighlightPiece(x = r.f64(), y = r.f64(), width = r.f64(), height = r.f64(), background = r.optional { this.string() }, color = r.optional { this.string() }, fragment = r.f64(), left = r.f64(), top = r.f64(), baseline = r.f64(), text = r.string())
+    fun read(r: NativeReader): HighlightPiece = HighlightPiece(x = r.f64(), y = r.f64(), width = r.f64(), height = r.f64())
   }
 }
 
@@ -296,7 +282,7 @@ internal enum class SnEditorObservable {
   Dismiss,
 }
 
-internal abstract class SnEditorSpec : NativeModule("sn.editor", "a889f9afccbaa79a") {
+internal abstract class SnEditorSpec : NativeModule("sn.editor", "1facc15c8cf0ecb2") {
   abstract fun focus(traits: EditorTraits, state: EditorState?)
 
   abstract fun update(state: EditorState)

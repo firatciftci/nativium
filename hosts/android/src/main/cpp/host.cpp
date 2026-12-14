@@ -355,7 +355,7 @@ std::vector<float> encodeTextPaint(const SnTextPaint& paint) {
   out.push_back(static_cast<float>(paint.highlight_count));
   for (size_t i = 0; i < paint.highlight_count; ++i) {
     const SnTextSpan& span = paint.highlights[i];
-    out.insert(out.end(), {static_cast<float>(span.kind), span.x, span.width});
+    out.insert(out.end(), {static_cast<float>(span.kind), span.x, span.y, span.width, span.height});
     encodeColor(out, span.color);
   }
   return out;

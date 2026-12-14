@@ -326,7 +326,9 @@ typedef struct {
 typedef struct {
   uint8_t kind;
   float x;
+  float y;
   float width;
+  float height;
   SnColor color;
 } SnTextSpan;
 

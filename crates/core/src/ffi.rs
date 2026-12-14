@@ -224,7 +224,9 @@ pub struct SnTextPaint {
 pub struct SnTextSpan {
     pub kind: u8,
     pub x: f32,
+    pub y: f32,
     pub width: f32,
+    pub height: f32,
     pub color: SnColor,
 }
 
@@ -2553,7 +2555,9 @@ pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTex
         .map(|span| SnTextSpan {
             kind: span.kind,
             x: span.x,
+            y: span.y,
             width: span.width,
+            height: span.height,
             color: span.color.into(),
         })
         .collect();

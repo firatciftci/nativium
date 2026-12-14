@@ -253,7 +253,7 @@ struct TextPaint {
   var gaps: Array<(Int, CGFloat)>
   var strokeWidth: CGFloat
   var strokeColor: SnColor
-  var highlights: Array<(isText: Bool, x: CGFloat, width: CGFloat, color: SnColor)>
+  var highlights: Array<(isText: Bool, rect: CGRect, color: SnColor)>
 
   init(_ paint: SnTextPaint) {
     lines = UnsafeBufferPointer(start: paint.lines, count: paint.line_count).map(Line.init)
@@ -269,7 +269,7 @@ struct TextPaint {
     strokeWidth = CGFloat(paint.stroke_width)
     strokeColor = paint.stroke_color
     highlights = UnsafeBufferPointer(start: paint.highlights, count: paint.highlight_count).map {
-      ($0.kind == 1, CGFloat($0.x), CGFloat($0.width), $0.color)
+      ($0.kind == 1, CGRect(x: CGFloat($0.x), y: CGFloat($0.y), width: CGFloat($0.width), height: CGFloat($0.height)), $0.color)
     }
   }
 
@@ -282,6 +282,9 @@ struct TextPaint {
     var ink = box.insetBy(dx: -strokeWidth / 2, dy: -strokeWidth / 2)
     for line in lines {
       ink = ink.union(line.bounds)
+    }
+    for span in highlights where !span.isText {
+      ink = ink.union(span.rect)
     }
     if !mark.isEmpty {
       ink = ink.union(

@@ -17,9 +17,11 @@ import { internalFetch, isAllowedInline, isAllowedURL } from "#web/csp";
 import { dispatch, DOMException, Event, trust } from "#web/events";
 import { idl, illegal, unsupportedIndex } from "#web/idl";
 import { elementPolicies, nonceOf } from "./csp.ts";
+import { upgradeRules } from "./css-rules.ts";
 import {
   CSSStyleDeclaration,
   parseInMode,
+  POSITION_TRY_PROPERTIES,
   setParentRule,
   withProperties,
 } from "./style.ts";
@@ -208,6 +210,29 @@ class RuleStyle extends CSSStyleDeclaration {
   override set parentRule(rule: object | null) {
     setParentRule(this, rule);
   }
+}
+
+class CSSPositionTryDescriptors extends RuleStyle {}
+
+function camelCase(name: string): string {
+  return name.replaceAll(/-([a-z])/g, (_, letter: string) =>
+    letter.toUpperCase(),
+  );
+}
+
+for (const name of POSITION_TRY_PROPERTIES) {
+  const keys = new Set([name, camelCase(name)]);
+  for (const key of keys)
+    Object.defineProperty(CSSPositionTryDescriptors.prototype, key, {
+      configurable: true,
+      enumerable: true,
+      get(this: CSSStyleDeclaration) {
+        return this.getPropertyValue(name);
+      },
+      set(this: CSSStyleDeclaration, value: unknown) {
+        this.setProperty(name, value == null ? "" : String(value));
+      },
+    });
 }
 
 class CSSStyleSheet extends cssom.CSSStyleSheet {
@@ -435,6 +460,20 @@ function setHidden(object: object, name: string, value: unknown): void {
   }
   fields[name] =
     name === "__cssRules" && Array.isArray(value) ? ruleList(value) : value;
+}
+
+function matchPositionTry(): void {
+  Object.defineProperty(cssom.CSSPositionTryRule.prototype, "__style", {
+    configurable: true,
+    get(this: object): unknown {
+      return hiddenFields.get(this)?.__style;
+    },
+    set(this: object, value: unknown) {
+      if (value instanceof RuleStyle)
+        Object.setPrototypeOf(value, CSSPositionTryDescriptors.prototype);
+      setHidden(this, "__style", value);
+    },
+  });
 }
 
 function hideFields(prototype: object, names: Array<string>): void {
@@ -777,7 +816,7 @@ function matchChromiumRuleErrors(): void {
       },
   );
   const grouping: unknown = Reflect.get(
-    Reflect.get(cssom, "CSSGroupingRule") as object,
+    Reflect.get(cssom, "CSSGroupingRule"),
     "prototype",
   );
   if (typeof grouping !== "object" || grouping === null) return;
@@ -847,6 +886,18 @@ function setUp(): Record<string, unknown> {
   for (const prototype of [cssom.CSSRule.prototype, cssom.StyleSheet.prototype])
     hideFields(prototype, HIDDEN);
   hideFields(RuleStyle.prototype, ["__starts", "__ends"]);
+  hideFields(cssom.StyleSheet.prototype, ["disabled"]);
+  hideFields(cssom.CSSKeyframesRule.prototype, ["cssRules"]);
+  hideFields(cssom.CSSLayerBlockRule.prototype, ["name"]);
+  hideFields(cssom.CSSLayerStatementRule.prototype, ["nameList"]);
+  Object.defineProperty(cssom.CSSKeyframesRule.prototype, "length", {
+    configurable: true,
+    get(this: { cssRules: cssom.CSSRuleList }) {
+      return this.cssRules.length;
+    },
+  });
+  matchPositionTry();
+  Object.assign(globals, upgradeRules(edited));
   hideMediaLength();
   matchKeyframes();
   closeLastDescriptor();
@@ -857,6 +908,7 @@ function setUp(): Record<string, unknown> {
     ["CSSRuleList", CSSRuleList],
     ["StyleSheetList", StyleSheetList],
     ["CSSStyleDeclaration", CSSStyleDeclaration],
+    ["CSSPositionTryDescriptors", CSSPositionTryDescriptors],
   ] as const) {
     Object.defineProperty(type, "name", { value: name });
     globals[name] = type;
