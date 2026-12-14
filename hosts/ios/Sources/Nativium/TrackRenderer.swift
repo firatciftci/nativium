@@ -7,6 +7,7 @@ import UIKit
 
 final class TrackRenderer: @unchecked Sendable {
   let layer = AVSampleBufferDisplayLayer()
+  private nonisolated(unsafe) let renderer: AVSampleBufferVideoRenderer
   var onSize: (CGSize) -> Void = { _ in }
   private let lock = NSLock()
   private var size = CGSize.zero
@@ -17,7 +18,8 @@ final class TrackRenderer: @unchecked Sendable {
 
   var isAttached: Bool { track != 0 }
 
-  init() {
+  @MainActor init() {
+    renderer = layer.sampleBufferRenderer
     layer.videoGravity = .resizeAspect
     layer.backgroundColor = UIColor.clear.cgColor
   }
@@ -80,7 +82,6 @@ final class TrackRenderer: @unchecked Sendable {
     size = next
     last = buffer
     lock.unlock()
-    let renderer = layer.sampleBufferRenderer
     if renderer.status == .failed { renderer.flush() }
     renderer.enqueue(sample)
     guard isResized else { return }
