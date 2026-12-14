@@ -35,7 +35,20 @@ unsafe extern "C" fn call_import(user: *mut c_void, import: u32, base: u32) -> u
 }
 
 #[cfg(not(windows))]
-struct V8Backing(crate::v8::ResizableBuffer);
+enum V8Backing {
+    Resizable(crate::v8::ResizableBuffer),
+    Growable(crate::v8::GrowableShared),
+}
+
+#[cfg(not(windows))]
+impl V8Backing {
+    unsafe fn value(&self) -> sys::napi_value {
+        match self {
+            Self::Resizable(buffer) => pin(unsafe { buffer.value() }),
+            Self::Growable(buffer) => unsafe { buffer.value() },
+        }
+    }
+}
 
 #[cfg(not(windows))]
 unsafe impl Send for V8Backing {}
@@ -47,18 +60,32 @@ impl nativium_wasm::linear::Backing for V8Backing {
     }
 
     fn data(&self) -> *mut u8 {
-        self.0.data()
+        match self {
+            Self::Resizable(buffer) => buffer.data(),
+            Self::Growable(buffer) => buffer.data(),
+        }
     }
 
     fn resize(&mut self, length: usize) -> bool {
-        self.0.resize(length)
+        match self {
+            Self::Resizable(buffer) => buffer.resize(length),
+            Self::Growable(buffer) => buffer.grow(length),
+        }
     }
 }
 
 #[cfg(not(windows))]
-fn allocate(length: usize, maximum: usize) -> Option<Box<dyn nativium_wasm::linear::Backing>> {
-    let buffer = unsafe { crate::v8::ResizableBuffer::new(length, maximum) }?;
-    Some(Box::new(V8Backing(buffer)))
+fn allocate(
+    length: usize,
+    maximum: usize,
+    shared: bool,
+) -> Option<Box<dyn nativium_wasm::linear::Backing>> {
+    let backing = if shared {
+        V8Backing::Growable(unsafe { crate::v8::GrowableShared::new(length, maximum) }?)
+    } else {
+        V8Backing::Resizable(unsafe { crate::v8::ResizableBuffer::new(length, maximum) }?)
+    };
+    Some(Box::new(backing))
 }
 
 #[cfg(not(windows))]
@@ -240,7 +267,7 @@ impl WasmContext {
             && region.backing != 0
         {
             let backing = unsafe { &*(region.backing as *const V8Backing) };
-            let value = pin(unsafe { backing.0.value() });
+            let value = unsafe { backing.value() };
             return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
         }
         let _ = memory;

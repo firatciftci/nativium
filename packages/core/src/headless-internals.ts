@@ -79,9 +79,16 @@ export type NativeCore = {
   query: (scope: number, selector: string) => Array<number> | null;
   matches: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches: (query: string, scope: number) => boolean;
-  beginPrint: (width: number, height: number, margins: Array<number>) => void;
+  beginPrint: (
+    width: number,
+    height: number,
+    margins: Array<number>,
+    scope: number | null,
+  ) => void;
   pageGeometry: () => Array<number>;
+  printRoot: () => Array<number> | null;
   pageRepeats: () => Array<number>;
+  pageMargins: () => Array<PageMargin>;
   endPrint: () => void;
   svg: (id: number) => SvgDrawing | null;
   paint: (
@@ -210,14 +217,34 @@ export type { DeviceSystem } from "./web/user-agent.ts";
 
 const CENTIMETER = 96 / 2.54;
 
+export type PageMargin = {
+  page: number;
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  baseline: number;
+  size: number;
+};
+
 export const printing: {
   paper: { width: number; height: number; margins: Array<number> };
-  inspect: ((pages: Array<number>, repeats: Array<number>) => void) | null;
+  title: string;
+  inspect:
+    | ((
+        pages: Array<number>,
+        repeats: Array<number>,
+        root: Array<number> | null,
+        margins: Array<PageMargin>,
+      ) => void)
+    | null;
 } = {
   paper: {
     width: 816,
     height: 1056,
     margins: [CENTIMETER, CENTIMETER, CENTIMETER, CENTIMETER],
   },
+  title: "",
   inspect: null,
 };

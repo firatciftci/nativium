@@ -55,8 +55,9 @@ NS_SWIFT_UI_ACTOR
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
 - (void)engineSnapshot:(NSString *)request NS_SWIFT_NAME(engineSnapshot(_:));
-- (void)engineBeginPrint;
+- (void)engineBeginPrintScope:(uint32_t)scope title:(NSString *)title NS_SWIFT_NAME(engineBeginPrint(scope:title:));
 - (void)engineEndPrint;
+- (void)engineLoadLazyImages;
 - (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
 - (void)enginePress:(NSString *)keys held:(BOOL)held NS_SWIFT_NAME(enginePress(_:held:));

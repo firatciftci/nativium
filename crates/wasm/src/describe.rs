@@ -111,6 +111,33 @@ pub fn func_type(ty: &FuncType) -> String {
     out
 }
 
+#[cfg(not(target_os = "ios"))]
+fn write_leb(mut value: u64, out: &mut Vec<u8>) {
+    loop {
+        let byte = (value & 0x7f) as u8;
+        value >>= 7;
+        if value == 0 {
+            out.push(byte);
+            return;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn shared_memory_module(initial: u64, maximum: u64, index64: bool) -> Vec<u8> {
+    let mut memory = vec![1, if index64 { 0x07 } else { 0x03 }];
+    write_leb(initial, &mut memory);
+    write_leb(maximum, &mut memory);
+    let mut bytes = b"\0asm\x01\0\0\0".to_vec();
+    for (id, body) in [(5, memory), (7, vec![1, 1, b'm', 2, 0])] {
+        bytes.push(id);
+        write_leb(body.len() as u64, &mut bytes);
+        bytes.extend(body);
+    }
+    bytes
+}
+
 fn limits(minimum: u64, maximum: Option<u64>, index64: bool, out: &mut String) {
     out.push_str(&format!("\"minimum\":{minimum}"));
     if let Some(maximum) = maximum {
@@ -262,6 +289,6 @@ pub fn module(module: &Module, bytes: &[u8]) -> String {
         }
         out.push('}');
     }
-    out.push_str("]}");
+    out.push_str(&format!("],\"size\":{}}}", bytes.len()));
     out
 }

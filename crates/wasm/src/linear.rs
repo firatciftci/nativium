@@ -14,7 +14,7 @@ pub trait Backing: Send {
     fn resize(&mut self, length: usize) -> bool;
 }
 
-pub type Allocate = fn(length: usize, maximum: usize) -> Option<Box<dyn Backing>>;
+pub type Allocate = fn(length: usize, maximum: usize, shared: bool) -> Option<Box<dyn Backing>>;
 
 static ALLOCATE: OnceLock<Allocate> = OnceLock::new();
 
@@ -37,6 +37,29 @@ static REGIONS: LazyLock<Mutex<HashMap<usize, Arc<Region>>>> =
 
 pub fn region(data: *mut u8) -> Option<Arc<Region>> {
     REGIONS.lock().ok()?.get(&(data as usize)).cloned()
+}
+
+#[cfg(target_os = "ios")]
+pub fn track(data: *mut u8, maximum: usize, size: usize) {
+    let length = Arc::new(AtomicU32::new(0));
+    store_length(&length, size);
+    let region = Arc::new(Region {
+        length,
+        maximum,
+        backing: 0,
+    });
+    if let Ok(mut regions) = REGIONS.lock() {
+        regions.insert(data as usize, region);
+    }
+}
+
+#[cfg(target_os = "ios")]
+pub fn tracked_grow(data: *mut u8, size: usize) {
+    if let Some(region) = region(data) {
+        region
+            .length
+            .fetch_max(u32::try_from(size).unwrap_or(u32::MAX), Ordering::AcqRel);
+    }
 }
 
 fn store_length(length: &AtomicU32, size: usize) {
@@ -192,10 +215,10 @@ unsafe impl MemoryCreator for Creator {
             .and_then(|pages| usize::try_from(pages).ok())
             .and_then(|pages| pages.checked_mul(PAGE))
             .filter(|maximum| *maximum <= MOST_RESERVED);
-        let resizable = maximum.filter(|_| !ty.is_shared());
+        let resizable = maximum;
         let guard = request.guard_size_in_bytes();
         let backing = match (resizable, ALLOCATE.get()) {
-            (Some(maximum), Some(allocate)) => match allocate(minimum, maximum) {
+            (Some(maximum), Some(allocate)) => match allocate(minimum, maximum, ty.is_shared()) {
                 Some(backing) => Some(backing),
                 None => bail!("could not allocate {maximum} bytes"),
             },

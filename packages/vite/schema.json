@@ -82,6 +82,12 @@
           "items": {
             "$ref": "#/definitions/IosExtension"
           }
+        },
+        "appGroup": {
+          "type": "string"
+        },
+        "pushService": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

@@ -339,9 +339,14 @@ export class HeadlessHost {
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query, scope) => core.mediaMatches(query, scope),
-      beginPrint: () => {
+      beginPrint: (scope) => {
         const margin = 96 / 2.54;
-        core.beginPrint(816, 1056, [margin, margin, margin, margin]);
+        core.beginPrint(
+          816,
+          1056,
+          [margin, margin, margin, margin],
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
       },
       endPrint: () => {
         core.endPrint();

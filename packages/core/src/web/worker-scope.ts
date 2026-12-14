@@ -53,6 +53,7 @@ import {
 } from "./modules.ts";
 import { part } from "./parts.ts";
 import { relayEvent } from "./relay.ts";
+import { localService } from "./service-worker-local.ts";
 import { serviceObjects } from "./service-worker-objects.ts";
 import {
   serviceEvents,
@@ -199,11 +200,22 @@ function importScripts(...urls: Array<unknown>): void {
       );
 }
 
+const local = service?.local == null ? null : localService(service.local);
+
+function sendService(
+  value: unknown,
+  prefix = "",
+  transfer: Array<unknown> = [],
+): void {
+  if (local == null) post(settings.port, SERVICE, value, prefix, transfer);
+  else local.send(value);
+}
+
 function evaluated(isOk: boolean): void {
   if (service == null) return;
   const hasFetch =
     hasListeners(scope, "fetch") || typeof handler("onfetch") === "function";
-  post(settings.port, SERVICE, ["evaluated", isOk, hasFetch], "");
+  sendService(["evaluated", isOk, hasFetch]);
 }
 
 const languages = Object.freeze(
@@ -219,12 +231,11 @@ if (service != null) {
     info: service.client as RegistrationInfo,
     worker: service.worker as VersionInfo,
     permission: service.permission,
-    send: (value, prefix = "", transfer = []) => {
-      post(settings.port, SERVICE, value, prefix, transfer);
-    },
+    send: sendService,
     reportError,
     events: serviceEvents(),
   });
+  local?.attach(active.receive);
   services.scope = active;
   Object.assign(globalThis, {
     clients: active.clients,

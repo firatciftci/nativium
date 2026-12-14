@@ -230,6 +230,17 @@ pub unsafe extern "C" fn sn_wasm_memory_resize(
 }
 
 /// # Safety
+/// `owner` came from `sn_wasm_memory_owner` and isn't freed yet, on any thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_shared_resize(owner: *const c_void, length: f64) -> bool {
+    !owner.is_null()
+        && crate::shared_resize(
+            unsafe { &*owner.cast::<wasmtime::SharedMemory>() },
+            length as u64,
+        )
+}
+
+/// # Safety
 /// `owner` came from `sn_wasm_memory_owner`, on any thread, once.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_wasm_owner_free(owner: *mut c_void) {

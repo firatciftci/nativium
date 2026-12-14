@@ -29,7 +29,11 @@ type ExternType =
   | { kind: "tag"; type: FuncType };
 type ImportEntry = ExternType & { module: string; name: string };
 type ExportEntry = ExternType & { name: string; index?: number };
-type Description = { imports: Array<ImportEntry>; exports: Array<ExportEntry> };
+type Description = {
+  imports: Array<ImportEntry>;
+  exports: Array<ExportEntry>;
+  size: number;
+};
 type Compiled = { handle: number; description: Description };
 type ErrorType = new (message: string) => Error;
 type Raw = new (...args: Array<unknown>) => object;
@@ -38,6 +42,8 @@ type Exports = Record<string, unknown>;
 const MAX_PAGES = 65_536;
 const MAX_TABLE = 10_000_000;
 const MAIN_THREAD_LIMIT = 8 * 1024 * 1024;
+const UNLIMITED_FLAG =
+  "use the flag `--enable-features=WebAssemblyUnlimitedSyncCompilation`.";
 const STREAMING = "Failed to execute 'compile' on 'WebAssembly': ";
 
 function named<T>(name: string, value: T): T {
@@ -182,26 +188,41 @@ function receiverError(context: string, name: string): TypeError {
   return new TypeError(`${context}: Receiver is not a WebAssembly.${name}`);
 }
 
-function resizeThrough(
+const growing = new WeakSet<object>();
+
+function growThrough(
   host: WasmHost,
-  resizables: WeakMap<ArrayBuffer, number>,
+  owners: WeakMap<object, number>,
+  buffer: object,
 ): void {
-  if (host.memoryResize == null) return;
-  const prototype: object = ArrayBuffer.prototype;
-  const original: unknown = Reflect.get(prototype, "resize");
-  function resize(this: ArrayBuffer, length: unknown): void {
-    const handle = resizables.get(this);
-    if (handle === undefined) {
-      Reflect.apply(original as Callable, this, [length]);
-      return;
-    }
-    if (host.memoryResize?.(handle, Number(length)) !== true)
-      throw new RangeError(
-        "ArrayBuffer.prototype.resize: Invalid length parameter",
-      );
-  }
-  looksNative(resize, "resize");
-  Object.defineProperty(prototype, "resize", { value: resize });
+  const prototype: unknown = Object.getPrototypeOf(buffer);
+  if (
+    host.memoryResize == null ||
+    !isObject(prototype) ||
+    growing.has(prototype)
+  )
+    return;
+  growing.add(prototype);
+  const isShared =
+    Object.prototype.toString.call(buffer) === "[object SharedArrayBuffer]";
+  const [name, label] = isShared
+    ? ["grow", "SharedArrayBuffer.prototype.grow"]
+    : ["resize", "ArrayBuffer.prototype.resize"];
+  const original: unknown = Reflect.get(prototype, name);
+  const method = {
+    [name](this: object, length: unknown): void {
+      const handle = owners.get(this);
+      if (handle === undefined) {
+        Reflect.apply(original as Callable, this, [length]);
+        return;
+      }
+      if (host.memoryResize?.(handle, Number(length)) !== true)
+        throw new RangeError(`${label}: Invalid length parameter`);
+    },
+  }[name];
+  if (method == null) return;
+  looksNative(method, name);
+  Object.defineProperty(prototype, name, { value: method });
 }
 
 export function createWebAssembly(
@@ -213,7 +234,7 @@ export function createWebAssembly(
   const RuntimeError = defineError("RuntimeError");
   const runtime = new Runtime(factory, RuntimeError);
   const { host } = runtime;
-  const resizables = new WeakMap<ArrayBuffer, number>();
+  const owners = new WeakMap<object, number>();
   const { internal } = factory;
   const forward = (name: string): Callable | null =>
     internal?.isCaller() === true
@@ -273,7 +294,7 @@ export function createWebAssembly(
       const bytes = bufferArgument(args[0], context);
       if (isWindow && bytes.length > MAIN_THREAD_LIMIT)
         throw new RangeError(
-          `${context}: Buffer size is over the main thread limit of 8 MB, use WebAssembly.compile instead`,
+          `WebAssembly.Compile is disallowed on the main thread, if the buffer size is larger than 8MB. Use WebAssembly.compile, compile on a worker thread, or ${UNLIMITED_FLAG}`,
         );
       this.#compiled = compile(bytes, context);
     }
@@ -409,13 +430,13 @@ export function createWebAssembly(
       if (memory.#isResizable && memory.#buffer != null) return memory.#buffer;
       if (!memory.#hasMaximum)
         throw new TypeError(`${context}: Memory must have a maximum`);
-      const resizable = memory.#isShared
-        ? null
-        : host.memoryResizable(memory.#handle);
+      const resizable = host.memoryResizable(memory.#handle);
       if (resizable == null)
         throw new RangeError(`${context}: could not allocate memory`);
-      if (memory.#buffer != null) detach(host, memory.#buffer);
-      resizables.set(resizable, memory.#handle);
+      if (memory.#isShared) Object.freeze(resizable);
+      else if (memory.#buffer != null) detach(host, memory.#buffer);
+      owners.set(resizable, memory.#handle);
+      growThrough(host, owners, resizable);
       memory.#buffer = resizable;
       memory.#isResizable = true;
       return resizable;
@@ -424,7 +445,6 @@ export function createWebAssembly(
   runtime.onGrow = () => {
     RawMemory.refresh();
   };
-  resizeThrough(host, resizables);
 
   class RawGlobal {
     static readonly #known = new Map<number, RawGlobal>();
@@ -785,11 +805,12 @@ export function createWebAssembly(
       const native = forward("Instance");
       if (native != null) return Reflect.construct(native, args) as RawInstance;
       const context = "WebAssembly.Instance()";
-      this.#exports = instantiate(
-        RawModule.compiled(args[0], context),
-        args[1],
-        context,
-      );
+      const compiled = RawModule.compiled(args[0], context);
+      if (isWindow && compiled.description.size > MAIN_THREAD_LIMIT)
+        throw new RangeError(
+          `WebAssembly.Instance is disallowed on the main thread, if the buffer size is larger than 8MB. Use WebAssembly.instantiate, or ${UNLIMITED_FLAG}`,
+        );
+      this.#exports = instantiate(compiled, args[1], context);
     }
 
     get exports(): Exports {

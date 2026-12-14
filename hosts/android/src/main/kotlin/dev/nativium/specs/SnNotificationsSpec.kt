@@ -50,6 +50,7 @@ internal data class NotificationRequest(
   val buttons: List<NotificationButton>,
   val timestamp: Double,
   val showAt: Double,
+  val record: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.id)
@@ -62,10 +63,25 @@ internal data class NotificationRequest(
     w.array(this.buttons) { x1 -> x1.write(this) }
     w.f64(this.timestamp)
     w.f64(this.showAt)
+    w.string(this.record)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationRequest = NotificationRequest(id = r.string(), key = r.string(), title = r.string(), body = r.string(), isSilent = r.bool(), isRenotify = r.bool(), requiresInteraction = r.bool(), buttons = r.array { NotificationButton.read(this) }, timestamp = r.f64(), showAt = r.f64())
+    fun read(r: NativeReader): NotificationRequest = NotificationRequest(id = r.string(), key = r.string(), title = r.string(), body = r.string(), isSilent = r.bool(), isRenotify = r.bool(), requiresInteraction = r.bool(), buttons = r.array { NotificationButton.read(this) }, timestamp = r.f64(), showAt = r.f64(), record = r.string())
+  }
+}
+
+internal data class ShownNotification(
+  val id: String,
+  val record: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.string(this.id)
+    w.string(this.record)
+  }
+
+  companion object {
+    fun read(r: NativeReader): ShownNotification = ShownNotification(id = r.string(), record = r.string())
   }
 }
 
@@ -73,15 +89,17 @@ internal data class NotificationResponse(
   val id: String,
   val action: String,
   val isClosed: Boolean,
+  val record: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.id)
     w.string(this.action)
     w.bool(this.isClosed)
+    w.string(this.record)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationResponse = NotificationResponse(id = r.string(), action = r.string(), isClosed = r.bool())
+    fun read(r: NativeReader): NotificationResponse = NotificationResponse(id = r.string(), action = r.string(), isClosed = r.bool(), record = r.string())
   }
 }
 
@@ -89,12 +107,12 @@ internal enum class SnNotificationsObservable {
   Responded,
 }
 
-internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "57f4a2732903b576") {
+internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "3a488a892cc6d5fe") {
   abstract fun permission(): String
 
   abstract suspend fun show(request: NotificationRequest)
 
-  abstract suspend fun displayed(): List<String>
+  abstract suspend fun displayed(): List<ShownNotification>
 
   abstract suspend fun scheduled(): List<String>
 
@@ -147,7 +165,7 @@ internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "
     nativeLaunch(call) {
       val value = displayed()
       val w = nativeWriter()
-      w.array(value) { x1 -> this.string(x1) }
+      w.array(value) { x1 -> x1.write(this) }
       NativeResult.Bytes(w.bytes())
     }
   }

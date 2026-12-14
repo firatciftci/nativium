@@ -110,6 +110,30 @@ struct State {
 
 unsafe impl Send for State {}
 
+pub fn pages(current: u64, length: u64) -> Option<u64> {
+    let page = 1 << 16;
+    (length.is_multiple_of(page) && length >= current).then(|| (length - current) / page)
+}
+
+fn shared_data(memory: &SharedMemory) -> *mut u8 {
+    memory.data().as_ptr() as *mut u8
+}
+
+fn grow_shared(memory: &SharedMemory, delta: u64) -> wasmtime::Result<u64> {
+    let old = memory.grow(delta)?;
+    #[cfg(target_os = "ios")]
+    linear::tracked_grow(shared_data(memory), memory.data_size());
+    Ok(old)
+}
+
+pub fn shared_resize(memory: &SharedMemory, length: u64) -> bool {
+    match pages(memory.data_size() as u64, length) {
+        Some(0) => true,
+        Some(delta) => grow_shared(memory, delta).is_ok(),
+        None => false,
+    }
+}
+
 impl ResourceLimiter for State {
     fn memory_growing(
         &mut self,
@@ -516,16 +540,10 @@ impl Context {
         shared: bool,
     ) -> u32 {
         if shared {
-            let created = match maximum {
-                Some(maximum) => MemoryType::builder()
-                    .shared(true)
-                    .memory64(index64)
-                    .min(initial)
-                    .max(Some(maximum))
-                    .build(),
-                None => return self.fail(STATUS_TYPE, "maximum".into()),
+            let Some(maximum) = maximum else {
+                return self.fail(STATUS_TYPE, "maximum".into());
             };
-            return match created.and_then(|ty| SharedMemory::new(engine::engine(), ty)) {
+            return match self.new_shared(initial, maximum, index64) {
                 Ok(memory) => store!(self).data_mut().shared(Object::SharedMemory(memory)),
                 Err(error) => self.fail(STATUS_ERROR, error.to_string()),
             };
@@ -545,6 +563,44 @@ impl Context {
         }
     }
 
+    #[cfg(target_os = "ios")]
+    fn new_shared(
+        &mut self,
+        initial: u64,
+        maximum: u64,
+        index64: bool,
+    ) -> wasmtime::Result<SharedMemory> {
+        let ty = MemoryType::builder()
+            .shared(true)
+            .memory64(index64)
+            .min(initial)
+            .max(Some(maximum))
+            .build()?;
+        let memory = SharedMemory::new(engine::engine(), ty)?;
+        linear::track(
+            shared_data(&memory),
+            (maximum as usize).saturating_mul(linear::PAGE),
+            memory.data_size(),
+        );
+        Ok(memory)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn new_shared(
+        &mut self,
+        initial: u64,
+        maximum: u64,
+        index64: bool,
+    ) -> wasmtime::Result<SharedMemory> {
+        let bytes = describe::shared_memory_module(initial, maximum, index64);
+        let module = engine::compile(&bytes)?;
+        let mut store = store!(self);
+        let instance = Instance::new(&mut store, &module, &[])?;
+        instance
+            .get_shared_memory(&mut store, "m")
+            .ok_or_else(|| wasmtime::format_err!("no shared memory"))
+    }
+
     pub fn memory_data(&mut self, handle: u32) -> (*mut u8, usize) {
         match self.object(handle) {
             Some(Object::Memory(memory)) => {
@@ -562,18 +618,18 @@ impl Context {
     pub fn memory_region(&mut self, handle: u32) -> Option<Arc<linear::Region>> {
         match self.object(handle) {
             Some(Object::Memory(memory)) => linear::region(memory.data_ptr(store!(self))),
+            Some(Object::SharedMemory(memory)) => linear::region(shared_data(&memory)),
             _ => None,
         }
     }
 
     pub fn memory_resize(&mut self, handle: u32, length: u64) -> bool {
         let (_, current) = self.memory_data(handle);
-        let current = current as u64;
-        let page = 1 << 16;
-        if !length.is_multiple_of(page) || length < current {
-            return false;
+        match pages(current as u64, length) {
+            Some(0) => true,
+            Some(delta) => self.memory_grow(handle, delta) >= 0,
+            None => false,
         }
-        length == current || self.memory_grow(handle, (length - current) / page) >= 0
     }
 
     pub fn memory_owner(&mut self, handle: u32) -> Option<SharedMemory> {
@@ -622,7 +678,9 @@ impl Context {
             Some(Object::Memory(memory)) => memory
                 .grow(store!(self), delta)
                 .map_or(-1, |old| old as i64),
-            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
+            Some(Object::SharedMemory(memory)) => {
+                grow_shared(&memory, delta).map_or(-1, |old| old as i64)
+            }
             _ => -1,
         }
     }

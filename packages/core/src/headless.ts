@@ -511,13 +511,24 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
-      beginPrint: () => {
+      beginPrint: (scope, title) => {
         const { width, height, margins } = printing.paper;
-        this.core.beginPrint(width, height, margins);
+        printing.title = title;
+        this.core.beginPrint(
+          width,
+          height,
+          margins,
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
       },
       endPrint: () => {
         try {
-          printing.inspect?.(this.core.pageGeometry(), this.core.pageRepeats());
+          printing.inspect?.(
+            this.core.pageGeometry(),
+            this.core.pageRepeats(),
+            this.core.printRoot(),
+            this.core.pageMargins(),
+          );
         } finally {
           this.core.endPrint();
         }
