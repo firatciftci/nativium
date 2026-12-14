@@ -145,7 +145,12 @@ FITS.push(
 const PROSE =
   "The <b>quick</b> brown fox, jumping over 12 lazy dogs, didn't stop: it ran <i>far</i> away.";
 const STRUCTURES: Array<[string, string]> = [];
-for (const family of ["sans-serif", "serif", "monospace", "system-ui"])
+for (const family of [
+  "sans-serif",
+  `"Times New Roman", serif`,
+  "monospace",
+  "system-ui",
+])
   for (const [size, width] of [
     [15, 150],
     [17, 230],
