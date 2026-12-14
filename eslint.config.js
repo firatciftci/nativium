@@ -26,6 +26,7 @@ export default antfu(
       "packages/core/test/fixtures/indexeddb/**",
       "packages/core/test/fixtures/file-system/**",
       "packages/core/test/fixtures/cookie-store/**",
+      "packages/core/test/fixtures/body/**",
       "packages/core/test/fixtures/csp/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",

@@ -4645,7 +4645,8 @@ Files.on("picked", ({ node, files }) => {
     fire(input, "cancel", { bubbles: true });
     return;
   }
-  input.files = new FileList(files as Array<File>);
+  const picked: Array<unknown> = files;
+  input.files = new FileList(picked as Array<File>);
   fire(input, "input", { bubbles: true, composed: true });
   fire(input, "change", { bubbles: true });
 });
