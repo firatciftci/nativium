@@ -9,6 +9,7 @@ import {
 import { idl } from "#web/idl";
 import {
   addRemoteTrack,
+  endRemoteTrack,
   MediaStream,
   MediaStreamTrack,
   remoteStream,
@@ -17,10 +18,12 @@ import {
 } from "#web/parts/mediastream";
 import type { RTCDTMFSender } from "./dtmf.ts";
 import type { RTCStatsReport } from "./stats.ts";
+import type { RTCDtlsTransport, TransportSet } from "./transport.ts";
 import type { Reader } from "./wire.ts";
 import { dictionary, enumValue, member } from "./convert.ts";
 import { createDtmf, tonePlayed } from "./dtmf.ts";
 import { emptyStats } from "./stats.ts";
+import { readDtls } from "./transport.ts";
 
 const TOKEN = Symbol("rtp");
 
@@ -63,6 +66,7 @@ type SenderSlot = {
   dtmf: RTCDTMFSender | null;
   track: MediaStreamTrack | null;
   streams: Array<string>;
+  transport: RTCDtlsTransport | null;
   transceiver: TransceiverSlot | null;
 };
 
@@ -70,6 +74,7 @@ const transceiverSlots = new WeakMap<object, TransceiverSlot>();
 const senderSlots = new WeakMap<object, SenderSlot>();
 const receiverTracks = new WeakMap<object, MediaStreamTrack>();
 const receiverOwners = new WeakMap<object, TransceiverSlot>();
+const receiverTransports = new WeakMap<object, RTCDtlsTransport | null>();
 
 function slotOf<T>(map: WeakMap<object, T>, self: object): T {
   const found = map.get(self);
@@ -93,6 +98,7 @@ export class RTCRtpSender {
       dtmf: null,
       track: null,
       streams: [],
+      transport: null,
       transceiver: null,
     });
   }
@@ -101,9 +107,8 @@ export class RTCRtpSender {
     return slotOf(senderSlots, this).track;
   }
 
-  get transport(): null {
-    slotOf(senderSlots, this);
-    return null;
+  get transport(): RTCDtlsTransport | null {
+    return slotOf(senderSlots, this).transport;
   }
 
   get dtmf(): RTCDTMFSender | null {
@@ -196,9 +201,9 @@ export class RTCRtpReceiver {
     return slotOf(receiverTracks, this);
   }
 
-  get transport(): null {
+  get transport(): RTCDtlsTransport | null {
     slotOf(receiverTracks, this);
-    return null;
+    return receiverTransports.get(this) ?? null;
   }
 
   async getStats(): Promise<RTCStatsReport> {
@@ -279,6 +284,7 @@ export class RTCRtpTransceiver {
     slot.control.stop(slot.id);
     slot.isStopping = true;
     slot.direction = "stopped";
+    endRemoteTrack(slot.receiver.track);
   }
 }
 idl(RTCRtpTransceiver);
@@ -358,6 +364,7 @@ idl(RTCTrackEvent);
 export type TransceiverSet = {
   list: Array<RTCRtpTransceiver>;
   streams: Map<string, MediaStream>;
+  transports: TransportSet;
   control: TransceiverControl;
 };
 
@@ -416,7 +423,7 @@ export function closeTransceivers(set: TransceiverSet): void {
     slot.isStopping = false;
     slot.direction = "stopped";
     slot.current = "stopped";
-    slot.receiver.track.stop();
+    endRemoteTrack(slot.receiver.track);
   }
 }
 
@@ -468,6 +475,7 @@ export function syncTransceivers(
 ): () => void {
   const count = reader.number();
   const changed: Array<[RTCRtpTransceiver, boolean, Array<string>]> = [];
+  const present: Array<RTCRtpTransceiver> = [];
   for (let index = 0; index < count; index += 1) {
     const id = reader.number();
     const mid = reader.string();
@@ -482,8 +490,13 @@ export function syncTransceivers(
     const streams = readStrings(reader);
     reader.number();
     readStrings(reader);
+    const senderTransport = readDtls(set.transports, reader);
+    const receiverTransport = readDtls(set.transports, reader);
     const transceiver = adopt(set, id, kind, track, trackId);
+    present.push(transceiver);
     const slot = slotOf(transceiverSlots, transceiver);
+    slotOf(senderSlots, slot.sender).transport = senderTransport;
+    receiverTransports.set(slot.receiver, receiverTransport);
     slot.mid = mid === "" ? null : mid;
     slot.direction = direction;
     slot.current = current === "" ? null : (current as Direction);
@@ -493,6 +506,7 @@ export function syncTransceivers(
     if (target != null && fired !== "" && isReceiving !== slot.isReceiving)
       changed.push([transceiver, isReceiving, streams]);
   }
+  set.list.splice(0, set.list.length, ...present);
   return () => {
     for (const [transceiver, isReceiving, ids] of changed)
       applyReceiving(set, target, transceiver, isReceiving, ids);

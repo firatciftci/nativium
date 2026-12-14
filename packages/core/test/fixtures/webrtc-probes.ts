@@ -839,3 +839,155 @@ export async function certificates(): Promise<unknown> {
   relay.close();
   return log;
 }
+
+export async function transports(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const events: Record<string, Array<string>> = {};
+  const note = (type: string, text: string): void => {
+    events[type] = [...(events[type] ?? []), text];
+  };
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  const transceiver = a.addTransceiver("audio");
+  a.createDataChannel("probe");
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  log.push(["before", transceiver.sender.transport]);
+  const constructs = (make: () => unknown): string => {
+    try {
+      make();
+      return "constructed";
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  };
+  log.push([
+    constructs(() => Reflect.construct(RTCIceTransport, [])),
+    constructs(() => Reflect.construct(RTCDtlsTransport, [])),
+  ]);
+  await a.setLocalDescription();
+  const dtls = transceiver.sender.transport!;
+  type Candidate = RTCIceCandidate & { url: string | null };
+  type Ice = Omit<RTCIceTransport, "getSelectedCandidatePair"> & {
+    role: string | null;
+    getLocalParameters: () => unknown;
+    getRemoteParameters: () => unknown;
+    getLocalCandidates: () => Array<Candidate>;
+    getRemoteCandidates: () => Array<Candidate>;
+    getSelectedCandidatePair: () => {
+      local: Candidate;
+      remote: Candidate;
+    } | null;
+  };
+  const ice = dtls.iceTransport as Ice;
+  const sctp = a.sctp!.transport;
+  log.push([
+    "offer",
+    Object.prototype.toString.call(dtls),
+    Object.prototype.toString.call(ice),
+    dtls === transceiver.receiver.transport,
+    dtls === sctp,
+    dtls.state,
+    ice.state,
+    ice.role,
+    ice.getLocalParameters(),
+    ice.getRemoteParameters(),
+    ice.getRemoteCandidates().length,
+    ice.getSelectedCandidatePair(),
+  ]);
+  sctp.addEventListener("statechange", () =>
+    note("old", `${sctp.state} ${sctp.iceTransport.state}`),
+  );
+  dtls.addEventListener("statechange", () =>
+    note("dtls", `${dtls.state} ${dtls.getRemoteCertificates().length}`),
+  );
+  ice.addEventListener("statechange", () => note("ice", ice.state));
+  ice.addEventListener("gatheringstatechange", () =>
+    note("gathering", ice.gatheringState),
+  );
+  ice.addEventListener("selectedcandidatepairchange", () => {
+    if (events.pair == null)
+      note("pair", String(ice.getSelectedCandidatePair()?.local.type));
+  });
+  ice.addEventListener("icecandidate", (event) =>
+    note(
+      "candidate",
+      `${event.constructor.name} ${String(Reflect.get(event, "candidate"))}`,
+    ),
+  );
+  const connected = new Promise<void>((resolve, reject) => {
+    a.addEventListener("connectionstatechange", () => {
+      if (a.connectionState === "connected") resolve();
+      else if (a.connectionState === "failed") reject(new Error("ICE failed"));
+    });
+  });
+  await b.setRemoteDescription(a.localDescription!);
+  const remote = b.getTransceivers()[0];
+  log.push([
+    "answerer",
+    remote?.sender.transport ?? null,
+    b.sctp?.transport.state,
+  ]);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription!);
+  log.push([
+    "bundled",
+    transceiver.sender.transport === dtls,
+    a.sctp?.transport === dtls,
+    sctp.state,
+  ]);
+  await connected;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const pair = ice.getSelectedCandidatePair();
+  const local = ice.getLocalCandidates();
+  const certificates = dtls.getRemoteCertificates();
+  log.push([
+    "connected",
+    dtls.state,
+    ice.state,
+    ice.gatheringState,
+    a.iceConnectionState,
+    Object.keys(pair ?? {}),
+    pair?.local.type,
+    ["host", "prflx"].includes(String(pair?.remote.type)),
+    pair?.local.sdpMid,
+    pair?.local.sdpMLineIndex,
+    pair?.local.url,
+    pair?.local.candidate.includes(` ufrag ${pair.local.usernameFragment}`),
+    ice.getSelectedCandidatePair() === pair,
+    ice.getSelectedCandidatePair()?.local === pair?.local,
+    local.length > 0,
+    local[0] === ice.getLocalCandidates()[0],
+    local === ice.getLocalCandidates(),
+    certificates.length,
+    certificates[0] instanceof ArrayBuffer,
+    certificates[0] === dtls.getRemoteCertificates()[0],
+    certificates === dtls.getRemoteCertificates(),
+    remote?.sender.transport?.state,
+    (remote?.sender.transport?.iceTransport as Ice | undefined)?.role,
+  ]);
+  a.close();
+  log.push([
+    "closed",
+    dtls.state,
+    ice.state,
+    ice.gatheringState,
+    ice.getSelectedCandidatePair(),
+    ice.getLocalCandidates().length > 0,
+    dtls.getRemoteCertificates().length,
+    transceiver.sender.transport === dtls,
+    a.sctp?.transport === dtls,
+  ]);
+  b.close();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  log.push(
+    Object.entries(events).toSorted(([first], [second]) =>
+      first.localeCompare(second),
+    ),
+  );
+  return log;
+}

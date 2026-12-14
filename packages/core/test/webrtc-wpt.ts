@@ -77,13 +77,10 @@ return Promise.race([
 })()`;
 }
 
-export async function webrtcChromium(
-  args: Array<string>,
+export async function webrtcPage(
+  browser: Browser,
   context: Parameters<Browser["newPage"]>[0],
-): Promise<{ page: Page; browser: Browser }> {
-  const browser = await chromium.launch({
-    args: [...args, "--disable-features=WebRtcHideLocalIpsWithMdns"],
-  });
+): Promise<Page> {
   const page = await browser.newPage(context);
   await page.route("https://localhost/", async (route) =>
     route.fulfill({
@@ -92,5 +89,11 @@ export async function webrtcChromium(
     }),
   );
   await page.goto("https://localhost/");
-  return { page, browser };
+  return page;
+}
+
+export async function webrtcBrowser(args: Array<string>): Promise<Browser> {
+  return chromium.launch({
+    args: [...args, "--disable-features=WebRtcHideLocalIpsWithMdns"],
+  });
 }
