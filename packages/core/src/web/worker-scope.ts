@@ -65,12 +65,21 @@ import {
   networkInformation,
   updateNetwork,
 } from "./network-information.ts";
+import {
+  Notification,
+  setNotificationBackend,
+} from "./notification-objects.ts";
 import { part } from "./parts.ts";
 import {
   installPermissions,
   permissionReplied,
   relayPermissions,
 } from "./permissions.ts";
+import {
+  PushManager,
+  PushSubscription,
+  PushSubscriptionOptions,
+} from "./push-objects.ts";
 import { rejectionTracker, trackRejections } from "./rejections.ts";
 import { relayEvent } from "./relay.ts";
 import { localService } from "./service-worker-local.ts";
@@ -248,6 +257,25 @@ const reachable = {
 Object.setPrototypeOf(globalThis, GlobalScope.prototype);
 
 const services: { scope: ServiceScope | null } = { scope: null };
+const notifications = {
+  permission: settings.notificationPermission ?? "default",
+};
+if (service == null) {
+  setNotificationBackend({
+    permission: () =>
+      notifications.permission === "default"
+        ? "denied"
+        : notifications.permission,
+    close: () => {},
+  });
+  const exposed = {
+    Notification,
+    PushManager,
+    PushSubscription,
+    PushSubscriptionOptions,
+  };
+  for (const [name, value] of Object.entries(exposed)) define(name, value);
+}
 if (service != null) {
   const active = serviceScope({
     scope,
@@ -418,7 +446,9 @@ function changed(kind: unknown, value: unknown): void {
     return;
   }
   if (kind === "permissions") {
-    permissionsChanged(value == null ? null : String(value));
+    const [key, permission] = value as [string | null, NotificationPermission];
+    notifications.permission = permission;
+    permissionsChanged(key);
     return;
   }
   let type: string;

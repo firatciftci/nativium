@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Notification and the push interfaces in dedicated workers
+
+- A dedicated worker now has `Notification`, `PushManager`, `PushSubscription`, and `PushSubscriptionOptions`, as in Chromium. Calling `new Notification("title")` in a worker throws the same `TypeError` that Chrome on Android throws in a window or a service worker. Workers have no `Notification.requestPermission`.
+- When the page's notification permission is `default`, a dedicated worker's `Notification.permission` is `denied`, as in Chromium. The page passes its permission when it starts the worker and sends the new one on each permission change.
+- `new Notification()` with no arguments now throws the missing-argument `TypeError` before the illegal-constructor one, in windows and workers alike.
+- `SyncManager` and `PeriodicSyncManager` are still missing in workers, because windows don't have Background Sync either (`ServiceWorkerRegistration.sync` and `periodicSync` are gaps that the triage didn't place).
+
 ### 2026-12-14: navigator.connection, navigator.deviceMemory, and navigator.permissions in workers
 
 - A dedicated or service worker now has `navigator.connection`, `navigator.deviceMemory`, and `navigator.permissions`, along with the `NetworkInformation`, `Permissions`, and `PermissionStatus` interfaces, as Chromium exposes them in workers.

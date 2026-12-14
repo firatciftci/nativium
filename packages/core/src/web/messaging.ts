@@ -24,6 +24,7 @@ import {
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
+import { notificationPermission } from "./notifications.ts";
 import { permissionAnswer } from "./permissions.ts";
 import { whenActivated } from "./prerender.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
@@ -477,7 +478,7 @@ type WorkerSlot = {
 const workers = slotted<WorkerSlot>();
 const running = new Set<WorkerSlot>();
 watchPermissions((key) => {
-  tellWorkers("permissions", key);
+  tellWorkers("permissions", [key, notificationPermission()]);
 });
 
 export function tellWorkers(
@@ -689,6 +690,7 @@ export class Worker extends EventTarget {
         tellWorkers("network", reading);
       }),
       hardwareConcurrency: native.hardwareConcurrency ?? 1,
+      notificationPermission: notificationPermission(),
       deviceMemory: deviceMemory(native.physicalMemory),
     });
     whenActivated(() => {

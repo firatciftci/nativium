@@ -17,6 +17,7 @@ export type WorkerSettings = {
   network?: NetworkReading | null;
   hardwareConcurrency?: number;
   deviceMemory?: number | null;
+  notificationPermission?: NotificationPermission;
   intl: boolean;
   identity: BrowserIdentity | null;
   platform: string;

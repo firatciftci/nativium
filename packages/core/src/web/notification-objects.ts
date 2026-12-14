@@ -92,6 +92,7 @@ export class Notification extends EventTarget {
 
   constructor(...args: Array<unknown>) {
     super();
+    if (args.length === 0) throw missingArguments("Notification", 1, 0);
     const [token, record] = args;
     if (token !== INTERNAL || record == null)
       throw new TypeError(

@@ -90,8 +90,8 @@ it("answers a worker's queries from the page and fires change there", async () =
   const body = `
     const status = await navigator.permissions.query({ name: "geolocation" });
     const storage = await navigator.permissions.query({ name: "persistent-storage" });
-    status.onchange = () => postMessage(["change", status.state]);
-    postMessage(["start", status.state, storage.state]);
+    status.onchange = () => postMessage(["change", status.state, Notification.permission]);
+    postMessage(["start", status.state, storage.state, Notification.permission]);
   `;
   const messages: Array<unknown> = [];
   const worker = evaluate(
@@ -110,12 +110,13 @@ it("answers a worker's queries from the page and fires change there", async () =
       Object.assign(waiting, { count, resolve });
     });
   await received(1);
+  app.permissions.set("notifications", "granted");
   app.permissions.set("geolocation", "denied");
   await received(2);
   worker.terminate();
   expect(messages).toEqual([
-    ["start", "granted", "granted"],
-    ["change", "denied"],
+    ["start", "granted", "granted", "denied"],
+    ["change", "denied", "granted"],
   ]);
   await app.destroy();
 });
