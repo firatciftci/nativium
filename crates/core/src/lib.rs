@@ -460,6 +460,9 @@ pub struct Core {
     font_gates: rustc_hash::FxHashMap<String, font::Gate>,
     fonts_reported: bool,
     font_due: Option<f64>,
+    updating: bool,
+    fonts_invalid: bool,
+    skipped_update: bool,
     dirty: bool,
     timelines_moved: bool,
     pins_scrolled: bool,
@@ -563,6 +566,9 @@ impl Core {
             font_gates: rustc_hash::FxHashMap::default(),
             fonts_reported: false,
             font_due: None,
+            updating: false,
+            fonts_invalid: false,
+            skipped_update: false,
             dirty: true,
             timelines_moved: false,
             pins_scrolled: false,
@@ -1134,6 +1140,10 @@ impl Core {
     }
 
     pub fn invalidate_fonts(&mut self) {
+        if self.updating {
+            self.fonts_invalid = true;
+            return;
+        }
         self.redraw_text();
         self.layout.reset(false);
         self.dirty = true;
@@ -2675,6 +2685,22 @@ impl Core {
     }
 
     pub fn update(&mut self) {
+        if self.updating {
+            self.skipped_update = true;
+            return;
+        }
+        self.updating = true;
+        self.run_update();
+        self.updating = false;
+        if std::mem::take(&mut self.fonts_invalid) {
+            self.invalidate_fonts();
+        }
+        if std::mem::take(&mut self.skipped_update) {
+            self.dirty = true;
+        }
+    }
+
+    fn run_update(&mut self) {
         device::set_env(&self.env);
         if !self.framing
             && !self.host_played.is_empty()
