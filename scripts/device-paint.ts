@@ -100,6 +100,13 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .anch i { display: block; anchor-name: --probe; width: 16px; height: 10px; margin: 24px 0 0 20px; background: rgb(40 40 40); }
 .anch b { position: absolute; position-anchor: --probe; position-area: bottom; width: 12px; height: 12px; margin: 0; background: rgb(30 60 200); position-try-fallbacks: flip-block; }
 .anch s { position: absolute; position-anchor: --probe; left: anchor(right); top: anchor(top); width: 10px; height: 6px; background: rgb(30 200 60); }
+details.marks[open] { anchor-name: --opened; }
+.g > .shade { position: absolute; position-anchor: --opened; top: anchor(bottom); width: 100px; height: 52px; margin-top: 6px; padding: 0; border: 0; background: white; }
+.shade.near { right: anchor(right); }
+.shade.far { right: calc(anchor(right) + 106px); }
+.shade i { display: block; width: 40px; height: 16px; margin: 16px 0 0 30px; border-radius: 6px; background: rgb(250 220 220 / 0.5); }
+.shade.near i { box-shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 2px 6px 1px rgb(30 60 200 / 0.4); }
+.shade.far i { box-shadow: 0 3px 10px rgb(0 0 0 / 0.3), 0 6px 24px 2px rgb(0 0 0 / 0.45); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -130,6 +137,8 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 <div class="probe vmarks">${["", " lr", " lr outside"].map((kind) => `<ul class="marks vertical${kind}"><li><i></i></li><li class="circle"><i></i></li><li class="square"><i></i></li></ul>`).join("")}</div>
 <div class="probe lines clone"><span>wrap words here</span></div>
 <div class="probe anch"><i></i><b></b><s></s></div>
+<div class="probe shade near"><i></i></div>
+<div class="probe shade far"><i></i></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
