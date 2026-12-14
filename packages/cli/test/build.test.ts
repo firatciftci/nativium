@@ -29,6 +29,7 @@ const counter = fileURLToPath(
   new URL("../../../apps/counter", import.meta.url),
 );
 const tla = fileURLToPath(new URL("fixtures/tla", import.meta.url));
+const split = fileURLToPath(new URL("fixtures/split", import.meta.url));
 const STRICT_PROBE =
   "\nglobalThis.strictProbe = (function () { return this === undefined; })();\n";
 
@@ -132,6 +133,45 @@ it("runs top-level await in Chromium's module order and compiles a worker that a
         "main.hbc",
         expect.stringMatching(/worker-\w+\.hbc$/),
       ]),
+    );
+  } finally {
+    host.close();
+    server.close();
+    rmSync(out, { recursive: true, force: true });
+  }
+}, 180_000);
+
+it("splits a release bundle into chunks that load when the app imports them", async () => {
+  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+  const app = await bundleApp(split, { outDir: out });
+  const chunks = readdirSync(path.join(app.bundle, "__nativium/chunks"));
+  expect(chunks.filter((file) => file.endsWith(".hbc")).length).toBe(3);
+  const main = readFileSync(path.join(app.bundle, "main.js"), "utf8");
+  expect(main).not.toMatch(/lazyalpha|lazybeta/);
+  const { server, port } = await serve(app.bundle);
+  const host = new HeadlessHost(`http://localhost:${port}/`, {
+    script: path.join(app.bundle, "main.js"),
+  });
+  try {
+    await host.start();
+    host.evaluate(
+      'splitLoad("first").then((text) => { globalThis.splitFirst = text; })',
+    );
+    await vi.waitFor(() => {
+      expect(host.evaluate("globalThis.splitFirst")).toBe(
+        "lazyalpha chunk 101",
+      );
+    });
+    host.evaluate(
+      'splitLoad("second").then((text) => { globalThis.splitSecond = text; })',
+    );
+    await vi.waitFor(() => {
+      expect(host.evaluate("globalThis.splitSecond")).toBe(
+        "lazybeta chunk 111",
+      );
+    });
+    expect(host.evaluate('document.querySelector("p").textContent')).toBe(
+      "lazybeta chunk 111",
     );
   } finally {
     host.close();
