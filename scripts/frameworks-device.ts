@@ -68,6 +68,12 @@ const APPS: Record<string, App> = {
     release: "preview",
   },
   astro: { title: "Astro", routes: true, port: 5350, release: "astro" },
+  "astro-static": {
+    title: "Astro",
+    routes: true,
+    port: 5355,
+    release: "astro",
+  },
 };
 
 function run(command: string, args: Array<string>, cwd = root): string {
