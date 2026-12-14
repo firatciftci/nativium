@@ -19,6 +19,16 @@ const route: Route = async (root, probe) => {
   await probe.waitFor("KaTeX_Main loaded", () =>
     document.fonts.check("16px KaTeX_Main"),
   );
+  await document.fonts.ready;
+  probe.observe(
+    "loaded faces",
+    [...document.fonts]
+      .filter((face) => face.status !== "unloaded")
+      .map(
+        (face) => `${face.family} ${face.weight} ${face.style} ${face.status}`,
+      )
+      .toSorted((a, b) => a.localeCompare(b)),
+  );
   const fraction = root.querySelector<HTMLElement>(".mfrac");
   probe.ok(
     "fraction has height",

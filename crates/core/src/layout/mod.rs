@@ -1011,6 +1011,10 @@ impl LayoutState {
             .collect()
     }
 
+    pub fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
     pub fn needs_layout(&self) -> bool {
         self.root.is_none() || !self.marked.is_empty()
     }
