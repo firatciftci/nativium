@@ -214,8 +214,8 @@ pub unsafe extern "C" fn sn_source_push_video(source: u32, frame: *const SnVideo
         handle: std::ptr::null_mut(),
         ..frame
     };
-    let sinks = registry().sinks(source);
     let _delivering = DELIVERY.read();
+    let sinks = registry().sinks(source);
     for (enabled, sink) in sinks {
         if let Some(video) = sink.video {
             video(sink.context, if enabled { &frame } else { &black });
@@ -227,6 +227,7 @@ pub unsafe extern "C" fn sn_source_push_video(source: u32, frame: *const SnVideo
 /// `frame` must point to a valid frame whose samples stay readable for the call.
 pub unsafe extern "C" fn sn_source_push_audio(source: u32, frame: *const SnAudioFrame) {
     let frame = unsafe { *frame };
+    let _delivering = DELIVERY.read();
     let (sinks, silence) = {
         let mut registry = registry();
         let count = (frame.frames * frame.channels) as usize;
@@ -239,7 +240,6 @@ pub unsafe extern "C" fn sn_source_push_audio(source: u32, frame: *const SnAudio
         samples: silence,
         ..frame
     };
-    let _delivering = DELIVERY.read();
     for (enabled, sink) in sinks {
         if let Some(audio) = sink.audio {
             audio(sink.context, if enabled { &frame } else { &quiet });
