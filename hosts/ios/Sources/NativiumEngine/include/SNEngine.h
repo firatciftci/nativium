@@ -71,6 +71,8 @@ NS_SWIFT_UI_ACTOR
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
 - (void)engineReload:(nullable NSString *)url;
+- (void)enginePrerender:(NSString *)url;
+- (void)engineCancelPrerender:(NSString *)url;
 - (NSString *)engineCookie:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
@@ -144,6 +146,8 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)back;
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url NS_SWIFT_NAME(allowsLoad(_:url:));
 - (void)visibility:(BOOL)hidden;
+- (void)markPrerendering;
+- (void)activate;
 - (void)keyboard:(double)inset;
 @property(nonatomic, readonly) double frameLag;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));

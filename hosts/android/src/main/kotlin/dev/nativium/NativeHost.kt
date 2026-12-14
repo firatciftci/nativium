@@ -196,6 +196,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
 
+  fun markPrerendering() { if (handle != 0L) nativeMarkPrerendering(handle) }
+
+  fun activate() { if (handle != 0L) nativeActivate(handle) }
+
   fun keyboard(inset: Float) { if (handle != 0L) nativeKeyboard(handle, inset) }
 
   fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
@@ -323,6 +327,16 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     if (url != null && !view.navigate(url)) return
     val reload = view.onReload ?: return
     handler.post(reload)
+  }
+
+  fun prerender(url: String) {
+    val target = view.sameOrigin(url) ?: return
+    handler.post { view.onPrerender?.invoke(target) }
+  }
+
+  fun cancelPrerender(url: String) {
+    val target = view.sameOrigin(url) ?: return
+    handler.post { view.onCancelPrerender?.invoke(target) }
   }
 
   fun cookie(url: String): String = cookies.header(url)
@@ -483,6 +497,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   private external fun nativeAllowsLoad(handle: Long, directive: String, url: String): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
+
+  private external fun nativeMarkPrerendering(handle: Long)
+
+  private external fun nativeActivate(handle: Long)
 
   private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)

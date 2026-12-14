@@ -1018,6 +1018,8 @@ struct Host {
   jmethodID prefer;
   jmethodID send;
   jmethodID reload;
+  jmethodID prerender;
+  jmethodID cancelPrerender;
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
@@ -2184,6 +2186,14 @@ struct Host {
       if (next != nullptr) e->DeleteLocalRef(next);
       return jsi::Value::undefined();
     }));
+    for (auto [name, target] : {std::pair{"prerender", prerender}, std::pair{"cancelPrerender", cancelPrerender}})
+      bridge.setProperty(rt, name, hostFunction(name, 1, [this, target](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+        JNIEnv* e = env();
+        jstring url = javaString(e, args[0].asString(rt).utf16(rt));
+        call(rt, target, url);
+        e->DeleteLocalRef(url);
+        return jsi::Value::undefined();
+      }));
     bridge.setProperty(rt, "cookie", hostFunction("cookie", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2589,6 +2599,15 @@ struct Host {
     enter([&] { callBridge("visibility", hidden); });
   }
 
+  void markPrerendering() {
+    jsi::Runtime& rt = *runtime;
+    rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+  }
+
+  void activate() {
+    enter([&] { callBridge("activate"); });
+  }
+
   void scrolled(uint32_t id, float x, float y) {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
@@ -2737,6 +2756,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->prefer = env->GetMethodID(type, "prefer", "(IFI)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
   host->reload = env->GetMethodID(type, "reload", "(Ljava/lang/String;)V");
+  host->prerender = env->GetMethodID(type, "prerender", "(Ljava/lang/String;)V");
+  host->cancelPrerender = env->GetMethodID(type, "cancelPrerender", "(Ljava/lang/String;)V");
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
@@ -2928,6 +2949,14 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobj
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
                                                                          jboolean hidden) {
   from(handle)->visibility(hidden);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeMarkPrerendering(JNIEnv*, jobject, jlong handle) {
+  from(handle)->markPrerendering();
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeActivate(JNIEnv*, jobject, jlong handle) {
+  from(handle)->activate();
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,

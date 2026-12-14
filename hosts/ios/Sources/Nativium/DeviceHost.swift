@@ -12,6 +12,13 @@ import UserNotifications
 }
 
 open class NativiumHostController: UIViewController {
+  @_spi(Dev) public var prerenders: Prerenders?
+
+  override open func didReceiveMemoryWarning() {
+    super.didReceiveMemoryWarning()
+    prerenders?.cancelAll()
+  }
+
   override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
     OrientationLock.mask ?? super.supportedInterfaceOrientations
   }
