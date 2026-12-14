@@ -37,7 +37,6 @@
     "acorn": "8.19.0",
     "core-js": "3.51.0",
     "eventsource": "5.1.7",
-    "fake-indexeddb": "6.2.9",
     "magic-string": "^0.30.21",
     "observable-polyfill": "0.0.29",
     "parse5": "8.1.1",
@@ -68,6 +67,7 @@
     "ws": "^8.23.1"
   },
   "imports": {
+    "#vendor/*": "./src/vendor/*",
     "#*": "./src/*.ts"
   },
   "optionalDependencies": {

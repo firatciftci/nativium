@@ -14,6 +14,7 @@ export default antfu(
       ".oracle/**",
       "tools/oracle/*-support.json",
       "packages/core/src/dom/frame-relay.js",
+      "packages/core/src/vendor/**",
       "packages/core/src/web/parts/webgl/idl.ts",
       "packages/core/src/web/parts/webgl/native.ts",
       "packages/core/test/fixtures/specs/golden/**",

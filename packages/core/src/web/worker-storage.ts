@@ -1,4 +1,4 @@
-import FDBKeyRange from "fake-indexeddb/lib/FDBKeyRange";
+import FDBKeyRange from "#vendor/fake-indexeddb/FDBKeyRange.js";
 import type { IDBErrorCode } from "./idb-errors.ts";
 import type {
   DatabaseSchema,

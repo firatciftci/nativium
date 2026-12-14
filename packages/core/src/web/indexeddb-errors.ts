@@ -8,7 +8,7 @@ import {
   IDBOpenDBRequest,
   IDBRequest,
   IDBTransaction,
-} from "fake-indexeddb";
+} from "#vendor/fake-indexeddb/index.js";
 import type { IDBErrorCode } from "./idb-errors.ts";
 import { forStorage } from "./clone.ts";
 import { DOMException } from "./events.ts";

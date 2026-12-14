@@ -11,7 +11,7 @@ import {
   IDBRequest,
   IDBTransaction,
   IDBVersionChangeEvent,
-} from "fake-indexeddb";
+} from "#vendor/fake-indexeddb/index.js";
 import type { DataStore, Entry, StoreOp } from "./data-store.ts";
 import type { Key } from "./keys.ts";
 import { deserialize, serialize } from "./clone.ts";
