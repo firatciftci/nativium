@@ -51,6 +51,7 @@ pub mod text;
 pub mod theme;
 pub mod timeline;
 pub mod timing;
+pub mod tracks;
 pub mod tree;
 pub mod typography;
 pub mod values;

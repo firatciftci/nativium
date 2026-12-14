@@ -15,6 +15,12 @@ import type { Host } from "./hosts.ts";
 import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
 
+const OPTIONAL_UNITS = new Set([
+  "NativiumGPU",
+  "NativiumWasm",
+  "NativiumWebRTC",
+]);
+
 async function prepare(ios: Host, shell: Shell): Promise<void> {
   if (ios.checkout != null) {
     const { prepareFrameworks } = (await import(
@@ -462,10 +468,19 @@ export function iosProject(
         ],
         dependencies: [
           { package: "Nativium" },
-          ...linked.units.ios.map((product) => ({
-            package: "Nativium",
-            product,
-          })),
+          ...linked.units.ios
+            .filter(
+              (product) =>
+                !OPTIONAL_UNITS.has(product) ||
+                existsSync(
+                  path.join(
+                    ios.directory,
+                    "Frameworks",
+                    `${product}.xcframework`,
+                  ),
+                ),
+            )
+            .map((product) => ({ package: "Nativium", product })),
           ...packages.flatMap((item) =>
             item.products.map((product) => ({
               package: packageName(item.url),

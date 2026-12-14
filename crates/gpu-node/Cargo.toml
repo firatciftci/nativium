@@ -13,6 +13,7 @@ napi = "3"
 napi-derive = "3"
 nativium-gl = { path = "../gl" }
 nativium-gpu = { path = "../gpu" }
+libloading = "0.9.1"
 
 [build-dependencies]
 napi-build = "2"

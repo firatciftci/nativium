@@ -1342,6 +1342,7 @@ dependencies = [
 name = "nativium-gpu-node"
 version = "0.0.0"
 dependencies = [
+ "libloading",
  "napi",
  "napi-build",
  "napi-derive",
