@@ -11,6 +11,7 @@ import {
   acceptCanvas,
   acceptVideo,
   answer,
+  dtmf,
   exchange,
   loopback,
   offer,
@@ -19,6 +20,7 @@ import {
   receiveVideo,
   sendCanvas,
   sendVideo,
+  stats,
   stopCanvas,
   stopVideo,
   transceivers,
@@ -204,6 +206,8 @@ try {
       ["loopback", loopback],
       ["validation", validation],
       ["transceivers", transceivers],
+      ["stats", stats],
+      ["dtmf", dtmf],
     ] as Array<[string, () => Promise<unknown>]>) {
       const ours = call(probe);
       const theirs = await reference.page.evaluate(probe);
