@@ -44,6 +44,11 @@
   kind: environment guard
   reason: Needs the WPT checkout that pnpm wasm:wpt makes in ~/.cache/nativium/wpt-src, or SN_WPT.
   track: wasm
+- file: packages/core/test/wasm-wpt.test.ts
+  match: gc/exported-object.tentative.any.js
+  kind: known difference
+  reason: Node V8 can't make a proxy refuse private fields, so headless WebAssembly GC objects accept them; the Hermes hosts match Chromium.
+  track: hermes
 - file: packages/core/test/wasm-wpt.ts
   match: esm-integration
   kind: dropped WPT file
@@ -54,11 +59,6 @@
   kind: dropped WPT file
   reason: Fetches IDL files, which the WPT runner doesn't serve.
   track: wasm
-- file: scripts/wasm-device.ts
-  match: gc/exported-object.tentative.any.js
-  kind: known difference
-  reason: Needs private fields on GC objects, which wait on a hook in our Hermes; Hermes adds them to the proxy that stands for the object.
-  track: hermes
 
 - file: packages/core/test/webgl-chromium.test.ts
   match: describe.skipIf(!hasAngle)
@@ -180,6 +180,11 @@
   kind: ignored
   reason: A release-mode frame cost measurement, run by hand.
   track: perf
+- file: scripts/device-paint.ts
+  match: .paged
+  kind: tolerance
+  reason: "On Android, probe 15 (::column::scroll-marker) compares against Chromium while Chrome on the device is older than 159. Chrome 145 marks the last column marker current after the :target probe's fragment navigation, though the scroller's scrollLeft stays 0. Without the navigation it marks the first, as Chromium 159 and the core do."
+  track: css
 - file: scripts/device-paint.ts
   match: "#sn-paint .vmarks .lr li"
   kind: tolerance

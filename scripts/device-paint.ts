@@ -18,8 +18,9 @@ type Shot = {
   dpr: number;
   width: number;
   probes: Array<Rect>;
-  lacking: Array<number>;
+  lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
+  hit?: string;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -127,6 +128,9 @@ details.marks[open] { anchor-name: --opened; }
 .cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
 .cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); z-index: 2; }
 .cliprect u { position: absolute; left: 14px; top: 12px; width: 14px; height: 14px; background: rgb(200 30 30); z-index: 1; }
+.g > .shut { position: absolute; top: 0; left: 160px; width: 30px; height: 12px; padding: 0; border: 0; overflow: hidden; }
+.shut b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.shut b + b { background: rgb(30 200 60); }
 .g > .imported { position: absolute; top: 0; left: 120px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
 .g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
 .smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
@@ -174,6 +178,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe target"><b id="sn-target"></b></div>
 <div class="probe smoothed" id="sn-smoothed"><b></b><b></b></div>
 <div class="probe imported"></div>
+<div class="probe shut" id="sn-hidden"><b></b><b></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -195,6 +200,9 @@ const SETUP = `(() => {
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       location.hash = "#sn-target";
       document.getElementById("sn-smoothed").scrollTop = 12;
+      const shut = document.getElementById("sn-hidden");
+      shut.scrollTop = 12;
+      shut.addEventListener("pointerdown", (event) => { globalThis.snHit = event.target === shut.lastElementChild ? "the second child" : event.target === shut.firstElementChild ? "the first child" : "the box"; });
       const imported = document.createElement("style");
       imported.textContent = '@import url("data:text/css,' + encodeURIComponent("#sn-paint .g > .imported { background: rgb(30 200 60) }") + '");';
       document.head.append(imported);
@@ -212,6 +220,11 @@ const SETUP = `(() => {
     }, 150);
   }));
 })()`;
+const CHROME_TOLERATED = {
+  ".paged":
+    "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
+};
+
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":
     "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
@@ -221,7 +234,7 @@ const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
-  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
+  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
   tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
@@ -536,13 +549,13 @@ async function oracle(
   }
 }
 
-function drive(devPort: number, script: string): string {
+function drive(devPort: number, script: string, op = "eval"): string {
   return output("pnpm", [
     "--dir",
     lab,
     "nativium",
     "drive",
-    "eval",
+    op,
     "--on",
     platform,
     "--port",
@@ -617,7 +630,17 @@ async function native(): Promise<Shot> {
     const measured = JSON.parse(
       JSON.parse(drive(devPort, MEASURE)) as string,
     ) as Omit<Shot, "png">;
-    return { ...measured, png: screen() };
+    const png = screen();
+    drive(
+      devPort,
+      "(() => { for (const animation of document.getAnimations()) if (animation.effect?.pseudoElement?.startsWith('::view-transition')) animation.finish(); })()",
+    );
+    await delay(1000);
+    drive(devPort, "#sn-hidden", "tap");
+    const hit = JSON.parse(
+      drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
+    ) as string;
+    return { ...measured, png, hit };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -680,9 +703,9 @@ try {
       actual.probes,
       actual.dpr,
     );
-    for (const index of expected.lacking)
+    for (const [index, reason] of expected.lacking)
       lines[index] =
-        `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
+        `${chromium[index]} against Chromium, since ${reference} ${reason}`;
   }
   if (metrics != null) {
     const adjusted = compare(
@@ -713,7 +736,14 @@ try {
   process.stdout.write(
     `${lines.join("\n")}\nnative against ${reference} at ${actual.dpr}x\n`,
   );
-  if (lines.some((line) => !line.includes(": 0 wrong"))) process.exitCode = 1;
+  process.stdout.write(
+    `a tap on the scrolled overflow: hidden box hit ${actual.hit}\n`,
+  );
+  if (
+    lines.some((line) => !line.includes(": 0 wrong")) ||
+    actual.hit !== "the second child"
+  )
+    process.exitCode = 1;
 } finally {
   await browser.close();
 }

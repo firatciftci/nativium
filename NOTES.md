@@ -23,6 +23,23 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Static text is trimmed, with whitespace-only text left out. A heading's level is its value, and a field named only by its placeholder gets an empty label with the placeholder as its value. A number input is the real text field, so VoiceOver can edit it.
 - Against Safari 26.0 on sn-intl (iOS 26.0), the 13 pages went from 240 differences to 67. The text, landmarks, widgets, hidden, dialog, and live pages match.
 
+### 2026-12-14: Stack traces name unnamed functions as V8 does
+
+- V8 names a frame of a function without a name after the code that defined it: `o.inner.f` for `o.inner.f = function () {}`, `exports.foo`, `module.exports`, `o.inner.<computed>` for a computed key, `C.deep.x` (it drops `prototype` and `this`), and `w.q.r.w.q.s` for a chained assignment. A variable whose initializer holds the function in an array, a conditional, or a logical expression names it too (`Array.arr`). An anonymous class assigned to `o.K` gives its instances and its static methods the type `o.K` (`o.K.m`). Hermes printed `Object.f`, `Array.<anonymous>`, `Function.s`, or an internal `?anon_0_` label.
+- Patch `0044` has the compiler infer these names and follow V8's `FuncNameInferrer` for functions and classes that have no name of their own. Only stack traces and `CallSite` read the names in the debug info. `Function.prototype.name` and every other observable value stay as the spec says. The debug info header gains a count, so the bytecode version goes from 103 to 104 and every host needs the new Hermes build. The lit test `stack-inferred-names.js` matches Chromium on 71 frames.
+- Method lookup for the ` [as m]` suffix skips array index keys, as V8 does.
+- Under lazy compilation, Hermes infers no names, because each lazily compiled function gets its own debug info. Because Nativium compiles app code ahead of time, this affects only large `eval` code.
+
+### 2026-12-14: Hermes throws on private fields in WebAssembly GC objects
+
+- V8 throws `TypeError: WebAssembly objects are opaque` when code adds a private field, method, or accessor to a WebAssembly GC object. `#x in` returns false for such an object. Hermes added private elements to the proxy itself, the stand-in that Nativium uses for each GC object.
+- Patch `0042` adds `IHermesOpaqueObjects::setOpaque`, which the shared host has as `setOpaque`. For each GC object it creates, the WebAssembly runtime calls it, and Hermes then throws V8's error when code adds a private element to that object. The mark is an internal property. Hermes looks for it only when a private element is added to a proxy or a host object. Now `wasm/jsapi/gc/exported-object.tentative.any.js` matches Chromium on both devices, as does the lit test `opaque-private-elements.js`.
+
+### 2026-12-14: Object.isFrozen and Object.isSealed on a proxy
+
+- `Object.isFrozen` and `Object.isSealed` read the frozen and sealed flags of the proxy object itself, which Hermes never sets, so for a proxy over a frozen object they returned false. Patch `0043` makes a proxy follow TestIntegrityLevel: It calls the `isExtensible` trap, then `ownKeys`, then `getOwnPropertyDescriptor` for each key until one fails, in V8's order.
+- The `ownKeys` invariant checks compared the target's index keys with the trap's string keys. Because Hermes lists index keys as numbers, `Reflect.ownKeys` threw for a proxy over a frozen or non-extensible array. The checks now compare the keys as strings. The lit test `proxy-integrity-level.js` matches Chromium, and a revoked proxy throws V8's message, which names the trap (`Cannot perform 'get' on a proxy that has been revoked`).
+
 ### 2026-12-14: Uint8Array base64 and hex, and Map and WeakMap getOrInsert, in Hermes
 
 - pdf.js calls `Uint8Array.fromBase64`, `toBase64`, `toHex`, and `Map.prototype.getOrInsertComputed`, which Chrome ships and Hermes lacked, so its corpus route failed on both devices. Because a polyfill would have shipped in every app and kept the wrong `length`, `name`, and property order, patch `0041` adds them to Hermes instead: `Uint8Array.fromBase64` and `fromHex`, `Uint8Array.prototype.toBase64`, `setFromBase64`, `toHex`, and `setFromHex`. It also adds `getOrInsert` and `getOrInsertComputed` on `Map.prototype` and `WeakMap.prototype`.
@@ -111,6 +128,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `requestIdleCallback()`, `cancelIdleCallback()`, and `IdleDeadline` follow Chromium (`packages/core/src/dom/idle.ts`). An idle period starts in a task after the callbacks are requested. If the page has an animation frame callback waiting, the period waits until a task after that frame and lasts one frame (16.7 ms). Otherwise, it lasts 50 ms. Each callback runs in turn with its microtasks before the next one, and a callback that is requested during a period waits for the next period. A callback whose `timeout` has passed runs with `didTimeout` set and no time left. An error that a callback throws goes to `reportError()` without stopping the others.
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
+
+### 2026-12-14: scrolling an overflow: hidden box
+
+- Setting `scrollTop` or `scrollLeft` on an `overflow: hidden` box (as carousels and virtual lists do) moved hit testing in the core, but neither host drew the content at the new offset. Such a box has no native scroll view. Each host clips it on its own: iOS with a plain clipping view, Android in `NodeView`. Now iOS sets the scroll offset as the clipping view's bounds origin. Android translates the box's children and its own text by the offset when it draws them.
+- `tools/oracle/test/hidden-scroll.test.ts` checks hit testing against Chromium after a programmatic scroll on both axes. `scripts/device-paint.ts` checks the drawing on both platforms and taps the box to see whether the tap reaches the child scrolled into view. The page's view transition has to finish before the tap, because while one runs, Chromium and the core both send every hit to the root element.
 
 ### 2026-12-14: @import
 
@@ -2036,6 +2058,7 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 - A `groove` or `ridge` border shows two tones only when it is at least two device pixels wide. A `double` border shows two stripes only from three device pixels, as in Chromium's `border_edge.cc`. Each band rounds its width in device pixels.
 - The headless host's Ahem metrics round the ascent half down in device pixels, since that is what the oracle's Chromium does: a 15 px span at 2.625x has a 31.5 device pixel ascent, which Chromium lays out as 31.
 - Hit testing uses Blink's one-device-pixel probe. A layer tests a square one device pixel wide at the point, not the point itself.
+- The oracle's desktop Chromium emulates the device scale, so it lays out in LayoutUnits of 1/64 CSS pixel, while Chrome on Android lays out with zoom-for-DSF in LayoutUnits of 1/64 device pixel (as the core does). At 2.625x, `padding-top: 52.190476px` puts a child at 52.1875 in the oracle and at 52.19047546386719 in Chrome 145 on sn-android and in the core. Wherever 1/64 px matters, an Android layout check compares against Chrome on the device, not the oracle.
 - A block takes hits inside its line boxes too, as Blink's `HitTestLineBoxFragment` does. A line box spans the line's content from its aligned start and can reach past the block, so a zero-width block whose inline content overflows still takes hits beside that content. The core keeps each block's line boxes from its last layout, but line boxes in anonymous blocks don't take hits yet.
 - Hit testing places each box where paint draws it. When a box has a transform that isn't a plain translation or scale, its offset snaps to whole device pixels, as Chromium paints it. Text takes hits only inside its rect rounded to device pixels. The probe square maps into each box's local space and grows to the enclosing 1/64 of a device pixel. An edge within 0.02 of a unit boundary counts as on the boundary, because the core keeps geometry in `f32`, where a value like 1/3 px is never exact.
 - A unitless `line-height` multiplies the font size, rounded to 1/64 of a device pixel, and truncates the product, as Chromium's `ComputedLineHeightAsFixed` does. The icon of a date or time input truncates its `1em` (or `1.05em`) size the same way.
@@ -2738,6 +2761,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 ## Deferred bugs
 
 - On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
+- On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
+- On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
 - On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
 - In `packages/cli/test/web.test.ts`, the web device's verify fixture page has an empty body.
 - The web device fails to start when the dev server restarts during its first `goto`.
@@ -2747,7 +2772,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `getClientRects()` on a collapsed range in text with preserved newlines returns the end of the first line for every offset after the first newline, while Chromium returns the caret's own line and x.
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
-- Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
 
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).

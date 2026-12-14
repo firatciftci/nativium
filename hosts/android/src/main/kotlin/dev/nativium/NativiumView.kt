@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -112,6 +113,7 @@ public class NativiumView @JvmOverloads public constructor(
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
+  private val clipOffsets = HashMap<Int, PointF>()
   internal val proxied = LinkedHashSet<NodeView>()
   private val advance =
     ViewTreeObserver.OnPreDrawListener {
@@ -561,7 +563,10 @@ public class NativiumView @JvmOverloads public constructor(
   ) {
     applying = true
     try {
-      for (id in removed) views[id]?.let(::unrealize)
+      for (id in removed) {
+        views[id]?.let(::unrealize)
+        clipOffsets.remove(id)
+      }
       place(frame, count, strings)
     } finally {
       applying = false
@@ -673,6 +678,7 @@ public class NativiumView @JvmOverloads public constructor(
         parentView,
       )
       view.embed(embedded(id))
+      view.clipOffset(clipOffsets[id])
       if (view.proxies > 0) proxied.add(view) else proxied.remove(view)
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
@@ -970,7 +976,11 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {
-    val box = box(id) ?: return host.scroll(id, x, y)
+    val box = box(id) ?: run {
+      if (x == 0f && y == 0f) clipOffsets.remove(id) else clipOffsets[id] = PointF(x * density, y * density)
+      views[id]?.clipOffset(clipOffsets[id])
+      return host.scroll(id, x, y)
+    }
     scripted { box.scrollToExact(x, y, density) }
   }
 
