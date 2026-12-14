@@ -973,7 +973,10 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
   platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
-  platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
+    std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
+    return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
+  };
   platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](nativium::LogLevel level, const std::string& message) {
     static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
@@ -1007,6 +1010,7 @@ struct Host {
   jobject owner;
   jfloatArray measured;
   jmethodID measure;
+  jmethodID carets;
   jmethodID render;
   jmethodID schedule;
   jmethodID cancel;
@@ -1916,6 +1920,15 @@ struct Host {
     bridge.setProperty(rt, "stats", hostFunction("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnStats stats = sn_core_stats(core);
       jsi::Object out(rt);
+      if (FILE* status = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        while (std::fgets(line, sizeof line, status) != nullptr) {
+          long kilobytes = 0;
+          if (std::sscanf(line, "VmRSS: %ld kB", &kilobytes) == 1) out.setProperty(rt, "memoryBytes", kilobytes * 1024.0);
+          if (std::sscanf(line, "VmHWM: %ld kB", &kilobytes) == 1) out.setProperty(rt, "memoryPeakBytes", kilobytes * 1024.0);
+        }
+        std::fclose(status);
+      }
       out.setProperty(rt, "restyled", static_cast<double>(stats.restyled));
       out.setProperty(rt, "built", static_cast<double>(stats.built));
       out.setProperty(rt, "laidOut", static_cast<double>(stats.laid_out));
@@ -2747,6 +2760,23 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
           out[11], out[7], out[8], out[9], out[10], {out[12], out[13]}};
 }
 
+void caretsText(void* context, SnStr text, const SnFont* font, bool rtl, float* out, size_t count) {
+  auto* host = static_cast<Host*>(context);
+  JNIEnv* e = host->env();
+  jstring content = javaString(e, text.ptr, text.len);
+  jstring family = javaString(e, font->family.ptr, font->family.len);
+  jstring features = javaString(e, font->features.ptr, font->features.len);
+  jfloatArray result = e->NewFloatArray(static_cast<jsize>(count));
+  e->CallVoidMethod(host->owner, host->carets, content, family, font->size, static_cast<jint>(font->weight),
+                    static_cast<jboolean>(font->italic), font->letter_spacing, static_cast<jint>(font->numeric),
+                    features, static_cast<jboolean>(rtl), result);
+  e->GetFloatArrayRegion(result, 0, static_cast<jsize>(count), out);
+  e->DeleteLocalRef(result);
+  e->DeleteLocalRef(content);
+  e->DeleteLocalRef(family);
+  e->DeleteLocalRef(features);
+}
+
 Host* from(jlong handle) {
   return reinterpret_cast<Host*>(handle);
 }
@@ -2801,6 +2831,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->measured = static_cast<jfloatArray>(env->NewGlobalRef(measured));
   jclass type = env->GetObjectClass(owner);
   host->measure = env->GetMethodID(type, "measure", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;[F)V");
+  host->carets = env->GetMethodID(type, "carets", "(Ljava/lang/String;Ljava/lang/String;FIZFILjava/lang/String;Z[F)V");
   host->render = env->GetMethodID(type, "render", "([II[Ljava/lang/String;[I[I[Ljava/lang/String;[I)V");
   host->request = env->GetMethodID(type, "request", "(ILjava/lang/String;Ljava/lang/String;[Ljava/lang/String;[BZ)V");
   host->cancelRequest = env->GetMethodID(type, "cancelRequest", "(I)V");
@@ -2849,7 +2880,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   nativeObserve = env->GetMethodID(moduleType, "nativeObserve", "(IZD)V");
   env->DeleteLocalRef(moduleType);
   host->link = std::make_unique<NativeLink>(env, owner, nativeObserve);
-  host->core = sn_core_new(host, measureText);
+  host->core = sn_core_new(host, measureText, caretsText);
   host->looper = ALooper_forThread();
   ALooper_acquire(host->looper);
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);

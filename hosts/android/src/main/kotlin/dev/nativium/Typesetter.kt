@@ -212,6 +212,37 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     return -capBounds.top
   }
 
+  fun carets(
+    text: String,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    numeric: Int,
+    features: String,
+    rtl: Boolean,
+    out: FloatArray,
+  ) {
+    val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
+    var base = 0f
+    for (segment in segments(text, paint, family, weight, italic)) {
+      val width = advance(segment, rtl)
+      val count = segment.end - segment.start
+      val measuring = precise(segment.paint)
+      val raw = if (segment.mapped == null && count > 0) measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, rtl, segment.end) else 0f
+      for (offset in segment.start..segment.end) {
+        val part = when {
+          raw > 0f -> measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, rtl, offset) / raw * width
+          count > 0 -> width * (offset - segment.start) / count
+          else -> 0f
+        }
+        if (offset < out.size) out[offset] = (base + part) / density
+      }
+      base += width
+    }
+  }
+
   fun measure(
     text: String,
     family: String,

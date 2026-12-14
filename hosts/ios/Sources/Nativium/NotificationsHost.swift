@@ -117,7 +117,7 @@ final class NotificationsHost: SnNotificationsSpec {
         id: request.id, key: request.key, title: request.title, body: request.body, isSilent: request.isSilent,
         icon: icon, image: image, buttons: request.buttons.map { .init(action: $0.action, title: $0.title) },
         showAt: request.showAt, record: request.record),
-      load: { try? await Downloads.shared.data($0) })
+      load: { (try? await Downloads.shared.data($0)).flatMap(NotificationContents.temporary) })
     let delay = (request.showAt - Date().timeIntervalSince1970 * 1000) / 1000
     let trigger = delay > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false) : nil
     try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: request.key, content: content, trigger: trigger))

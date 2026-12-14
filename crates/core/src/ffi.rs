@@ -94,6 +94,17 @@ pub struct SnMeasured {
 pub type SnMeasure =
     extern "C" fn(context: *mut c_void, text: SnStr, font: *const SnFont) -> SnMeasured;
 
+pub type SnCarets = Option<
+    extern "C" fn(
+        context: *mut c_void,
+        text: SnStr,
+        font: *const SnFont,
+        rtl: bool,
+        out: *mut f32,
+        count: usize,
+    ),
+>;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SnEnv {
@@ -513,6 +524,7 @@ fn image_rect(
 struct Callback {
     context: *mut c_void,
     measure: SnMeasure,
+    carets: SnCarets,
 }
 
 fn font_of(style: &ComputedStyle) -> SnFont {
@@ -543,6 +555,21 @@ fn placeholder_font(style: &ComputedStyle, placeholder: &Placeholder) -> SnFont 
 }
 
 impl TextMeasurer for Callback {
+    fn carets(&self, text: &str, style: &ComputedStyle, rtl: bool) -> Option<Vec<f32>> {
+        let carets = self.carets?;
+        let font = font_of(style);
+        let mut out = vec![0.0; text.encode_utf16().count() + 1];
+        carets(
+            self.context,
+            SnStr::of(text),
+            &font,
+            rtl,
+            out.as_mut_ptr(),
+            out.len(),
+        );
+        Some(out)
+    }
+
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured {
         let font = font_of(style);
         let measured = (self.measure)(self.context, SnStr::of(text), &font);
@@ -1419,11 +1446,19 @@ fn shadow_of(shadow: &paint::Shadow, current: Rgba) -> SnShadow {
 }
 
 /// # Safety
-/// `measure` must stay callable with `context` for the lifetime of the returned core.
+/// `measure` and `carets` must stay callable with `context` for the lifetime of the returned core.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -> *mut SnCore {
+pub unsafe extern "C" fn sn_core_new(
+    context: *mut c_void,
+    measure: SnMeasure,
+    carets: SnCarets,
+) -> *mut SnCore {
     Box::into_raw(Box::new(SnCore {
-        core: Core::new(Box::new(Callback { context, measure })),
+        core: Core::new(Box::new(Callback {
+            context,
+            measure,
+            carets,
+        })),
         svg_commands: Vec::new(),
         svg_clips: Vec::new(),
         svg_stops: Vec::new(),

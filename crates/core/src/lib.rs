@@ -27,6 +27,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod multicol;
+mod offset;
 pub mod page;
 pub mod paint;
 pub mod palette;
@@ -59,6 +60,7 @@ pub mod variant;
 pub mod vars;
 pub mod vector;
 mod view_transition;
+mod web_fonts;
 
 use std::rc::Rc;
 
@@ -483,6 +485,7 @@ pub struct Core {
     html_filters: rustc_hash::FxHashMap<NodeId, HtmlFilter>,
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
+    fonts_scanned: u64,
     image_generation: u64,
     drawing_generation: u64,
     font_swaps: u64,
@@ -585,6 +588,7 @@ impl Core {
             html_filters: rustc_hash::FxHashMap::default(),
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
+            fonts_scanned: 0,
             image_generation: 0,
             drawing_generation: 0,
             font_swaps: 0,
@@ -1063,7 +1067,7 @@ impl Core {
 
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
-        device::set_scale(env.scale);
+        device::set_env(&env);
         if old.scale != env.scale {
             self.drawings.clear();
             self.drawing_generation += 1;
@@ -2646,7 +2650,7 @@ impl Core {
     }
 
     pub fn update(&mut self) {
-        device::set_scale(self.env.scale);
+        device::set_env(&self.env);
         if !self.framing
             && !self.host_played.is_empty()
             && self.animation.time() != self.host_sampled
@@ -3566,7 +3570,13 @@ impl Core {
                 continue;
             };
             let svg = &style.svg;
-            if svg.clip_path.is_none() && svg.clip_shape.is_none() {
+            let rect = style.clip.filter(|_| {
+                matches!(
+                    style.position,
+                    style::Position::Absolute | style::Position::Fixed
+                )
+            });
+            if svg.clip_path.is_none() && svg.clip_shape.is_none() && rect.is_none() {
                 continue;
             }
             if self
@@ -3592,7 +3602,27 @@ impl Core {
                         |shape| shape.element(area),
                     ))
                 }
-                (None, None) => continue,
+                (None, None) => {
+                    let Some([top, right, bottom, left]) = rect else {
+                        continue;
+                    };
+                    let origin = self
+                        .absolute(index, false)
+                        .map_or([0.0; 2], |frame| [frame.x, frame.y]);
+                    let scale = self.env.scale.max(1.0);
+                    let snap = |value: f32, axis: usize| {
+                        ((origin[axis] + value) * scale).round() / scale - origin[axis]
+                    };
+                    let left = snap(left.unwrap_or(0.0), 0);
+                    let top = snap(top.unwrap_or(0.0), 1);
+                    let right = snap(right.unwrap_or(width), 0).max(left);
+                    let bottom = snap(bottom.unwrap_or(height), 1).max(top);
+                    vector::ClipSource::Shape(format!(
+                        "<rect x=\"{left}\" y=\"{top}\" width=\"{}\" height=\"{}\"/>",
+                        right - left,
+                        bottom - top
+                    ))
+                }
             };
             let id = node.id;
             let (markup, built) = vector::clip(
@@ -4552,7 +4582,7 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
-        device::set_scale(self.env.scale);
+        device::set_env(&self.env);
         if let Some((pseudo, name)) = name.split_once(' ') {
             return self.boxless_pseudo_value(id, pseudo, name);
         }

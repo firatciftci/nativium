@@ -17,7 +17,7 @@ my-app/
 
 ## index.html
 
-The web app loads this page. The native app reads the same page: it takes the page's title, the attributes of `<html>` and `<body>`, and the content of `<body>`, but skips the scripts, because a native app starts from its entry file.
+The web app loads this page. The native app reads the same page and builds its document from `<html>`, `<head>`, and `<body>` the way a browser parses them, so the meta tags, `<base>`, and the title end up in `document.head`. Vite replaces `%VITE_*%` placeholders in the page, as it does for the web build. Stylesheets from `<link rel="stylesheet">` and `<style>` go through Vite's CSS pipeline and ship in the bundle, so the first frame is already styled. Classic scripts in `<head>` run in order before your entry file. Module scripts stay in the document without running, and scripts in `<body>` are skipped, because a native app starts from its entry file.
 
 Keep `viewport-fit=cover` in the viewport meta tag, since without it a browser reports every [safe area inset](units-and-safe-areas#safe-areas) as zero.
 

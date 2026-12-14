@@ -98,6 +98,7 @@ const scopes = new Map<ScopeKey, Scope>();
 const stale = new Set<Scope>();
 const states = new WeakMap<object, SheetState>();
 const owners = new Map<SNElement, Owner>();
+const bundled = new Map<string, string>();
 const mediaOwners = new WeakMap<object, object>();
 const quiet = { depth: 0 };
 const installed = { isDone: false };
@@ -1105,8 +1106,8 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
     })
   )
     return refuse(element, owner);
-  if (owner.key.startsWith("data:")) {
-    const source = decodeData(owner.key);
+  if (owner.key.startsWith("data:") || bundled.has(owner.key)) {
+    const source = bundled.get(owner.key) ?? decodeData(owner.key);
     if (source != null) loaded(element, owner, source);
     await Promise.resolve();
     if (owners.get(element) === owner)
@@ -1126,6 +1127,13 @@ async function load(element: SNElement, owner: Owner): Promise<void> {
   if (owners.get(element) !== owner) return;
   loaded(element, owner, source);
   fire(element, "load");
+}
+
+export function provideSheet(url: string, source: string): void {
+  bundled.set(url, source);
+  for (const [element, owner] of owners)
+    if (owner.key === url && slots(element).tag === "link")
+      loaded(element, owner, source);
 }
 
 function ownerChanged(element: SNElement): void {

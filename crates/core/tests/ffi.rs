@@ -73,7 +73,7 @@ fn host_drives_the_core_through_the_c_abi() {
     let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -214,7 +214,7 @@ fn checkboxes_keep_native_appearance_under_author_borders() {
     let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -255,7 +255,7 @@ fn stale_ids_are_ignored_across_the_c_abi() {
     let strings = ["div", "text", "inert", "", "p", "color", "*"];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         let build = [
             op::CREATE_ELEMENT,
             2,
@@ -359,7 +359,7 @@ fn changes_list_a_new_parent_before_its_children() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         let page = [
             op::CREATE_ELEMENT,
             2,
@@ -691,7 +691,7 @@ fn svg_images_lay_out_and_fit_like_chromium() {
     }
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(apply(core, &words, &strings));
         let changes = sn_core_changes(core);
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
@@ -813,7 +813,7 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
     );
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(apply(core, &words, &strings));
         let changes = sn_core_changes(core);
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
@@ -878,7 +878,7 @@ fn boxes_snap_to_device_pixels_from_their_exact_position() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -955,7 +955,7 @@ fn column_fragments_snap_from_their_exact_position() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -1028,7 +1028,7 @@ fn groove_and_double_borders_pick_their_style_in_device_pixels() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -1090,7 +1090,7 @@ fn a_view_transition_refreshes_a_live_capture_only_when_its_element_changes() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         let build = [
             op::ADD_SHEET,
             1,

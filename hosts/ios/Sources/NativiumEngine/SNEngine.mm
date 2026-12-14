@@ -117,11 +117,15 @@ jsi::Object object(jsi::Runtime &rt, NSDictionary<NSString *, NSNumber *> *value
   return out;
 }
 
-double footprint() {
-  task_vm_info_data_t info;
+task_vm_info_data_t vmInfo() {
+  task_vm_info_data_t info = {};
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
-  return static_cast<double>(info.phys_footprint);
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return {};
+  return info;
+}
+
+double footprint() {
+  return static_cast<double>(vmInfo().phys_footprint);
 }
 
 struct PortsWake {
@@ -149,13 +153,18 @@ std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
   return std::vector<uint8_t>(start, start + data.length);
 }
 
-std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+std::shared_ptr<const facebook::jsi::Buffer> bufferOf(NSData *_Nullable data) {
+  return data == nil ? nullptr : std::make_shared<DataBuffer>(data);
+}
+
+std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
   @autoreleasepool {
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
-    if (url == nil) return std::nullopt;
-    if (NSString *file = bundledFile(url, base, files)) return bytesOf([NSData dataWithContentsOfFile:file]);
-    if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
-    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
+    if (url == nil) return nullptr;
+    if (NSString *file = bundledFile(url, base, files))
+      return bufferOf([NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil]);
+    if (url.isFileURL) return bufferOf([NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil]);
+    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return nullptr;
     __block NSData *body = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSURLSessionDataTask *task = [NSURLSession.sharedSession
@@ -167,7 +176,7 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
         }];
     [task resume];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    return bytesOf(body);
+    return bufferOf(body);
   }
 }
 
@@ -763,7 +772,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     NSMutableDictionary<NSString *, NSNumber *> *values = [[engine->_delegate engineStats] mutableCopy];
-    values[@"memoryBytes"] = @(footprint());
+    task_vm_info_data_t info = vmInfo();
+    values[@"memoryBytes"] = @(static_cast<double>(info.phys_footprint));
+    values[@"memoryPeakBytes"] = @(static_cast<double>(info.ledger_phys_footprint_peak));
     SnStats stats = sn_core_stats(engine->_core);
     values[@"restyled"] = @(stats.restyled);
     values[@"built"] = @(stats.built);
