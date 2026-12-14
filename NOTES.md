@@ -47,6 +47,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: Legacy -webkit-box layout
+
+- `display: -webkit-box` and `-webkit-inline-box` lay out as a single-line flex container, as in Chromium, unless the box is vertical with `-webkit-line-clamp` set, which keeps the flow-root line clamp. `-webkit-box-orient` and `-webkit-box-direction` set the flex direction, `-webkit-box-pack` sets justify-content (`justify` is space-between), and `-webkit-box-align` sets align-items. An item's `-webkit-box-flex` sets both its grow and shrink factors, and its `-webkit-box-ordinal-group` orders it. The modern flex-grow, flex-shrink, order, and align-self don't apply, but flex-basis, gap, and auto margins do. An item's automatic minimum size is 0. Unlike flex containers, the box doesn't blockify its children: adjacent inline content goes into one anonymous block item. Children take z-index like flex items, and the inline box takes its baseline from its first item. The oracle's LegacyBox fixture covers this.
+
 ### 2026-12-14: scrollbar-width
 
 - `scrollbar-width`, which is not inherited, takes `auto`, `thin`, and `none` in any case. Mobile Chromium and Safari draw overlay scrollbars, which take no layout space, so the property never changes the layout. For a scroller with `none`, the core sets a flag in the node's scroll axes, and the hosts hide the native scroll indicators (`showsVerticalScrollIndicator` on iOS and `isVerticalScrollBarEnabled` on Android). The value on the root element applies to the viewport. `thin` keeps the platform's indicators, which are already thin. Tests cover the computed values in the oracle's ScrollbarWidth fixture and the flag in a core test.

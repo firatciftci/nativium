@@ -723,6 +723,7 @@ These properties are not supported:
 | Property                       | Values                   | Not supported |
 | ------------------------------ | ------------------------ | ------------- |
 | `-webkit-box-decoration-break` | `slice`                  |               |
+| `-webkit-box-direction`        | `normal`                 |               |
 | `-webkit-font-smoothing`       | Accepted, with no effect |               |
 | `-webkit-line-break`           | `auto`                   |               |
 | `-webkit-text-combine`         | `none`                   |               |
@@ -820,7 +821,11 @@ These properties are not supported:
 | `-webkit-border-radius`              | Shorthand for `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`                                                                                                  |               |
 | `-webkit-border-top-left-radius`     | `1px`                                                                                                                                                                                                                         |               |
 | `-webkit-border-top-right-radius`    | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-box-align`                  | `stretch`                                                                                                                                                                                                                     |               |
+| `-webkit-box-flex`                   | `0`                                                                                                                                                                                                                           |               |
+| `-webkit-box-ordinal-group`          | `1`                                                                                                                                                                                                                           |               |
 | `-webkit-box-orient`                 | `horizontal`                                                                                                                                                                                                                  |               |
+| `-webkit-box-pack`                   | `start`                                                                                                                                                                                                                       |               |
 | `-webkit-box-shadow`                 | `1px 1px`                                                                                                                                                                                                                     |               |
 | `-webkit-box-sizing`                 | `content-box`                                                                                                                                                                                                                 |               |
 | `-webkit-filter`                     | `none`                                                                                                                                                                                                                        |               |

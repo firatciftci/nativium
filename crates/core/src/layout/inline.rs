@@ -2718,7 +2718,8 @@ impl Layout<'_> {
                 let flex_like = matches!(
                     style.display,
                     Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ) || self.tree.is_button(element);
+                ) || style.is_legacy_box()
+                    || self.tree.is_button(element);
                 let scrolls = [style.overflow_x, style.overflow_y]
                     .into_iter()
                     .any(|overflow| {

@@ -711,6 +711,7 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
             Display::Block
                 | Display::InlineBlock
                 | Display::WebkitBox
+                | Display::WebkitInlineBox
                 | Display::TableCell
                 | Display::TableCaption
         ) && !style.multicol.is_container()
@@ -1802,7 +1803,10 @@ impl Accessibility {
                         && style.is_some_and(|style| {
                             matches!(
                                 style.display,
-                                Display::InlineBlock | Display::InlineFlex | Display::InlineGrid
+                                Display::InlineBlock
+                                    | Display::InlineFlex
+                                    | Display::InlineGrid
+                                    | Display::WebkitInlineBox
                             ) || style.display == Display::Inline
                                 && space::is_replaced(tag)
                                 && tag != "canvas"

@@ -115,6 +115,7 @@ pub enum Display {
     Grid,
     InlineGrid,
     WebkitBox,
+    WebkitInlineBox,
     Table,
     InlineTable,
     TableRowGroup,
@@ -136,6 +137,7 @@ impl Display {
                 | Self::InlineFlex
                 | Self::InlineGrid
                 | Self::InlineTable
+                | Self::WebkitInlineBox
         )
     }
 
@@ -176,6 +178,7 @@ impl Display {
             Self::Grid => "grid",
             Self::InlineGrid => "inline-grid",
             Self::WebkitBox => "-webkit-box",
+            Self::WebkitInlineBox => "-webkit-inline-box",
             Self::Table => "table",
             Self::InlineTable => "inline-table",
             Self::TableRowGroup => "table-row-group",
@@ -694,6 +697,11 @@ pub struct ComputedStyle {
     pub overflow_anchor: bool,
     pub line_clamp: Option<u32>,
     pub box_orient_vertical: bool,
+    pub box_flex: f32,
+    pub box_ordinal_group: u32,
+    pub box_pack: u8,
+    pub box_align: u8,
+    pub box_reverse: bool,
     pub numeric: u8,
     pub font_features: Rc<str>,
     pub font_variations: Rc<str>,
@@ -1180,6 +1188,11 @@ impl ComputedStyle {
             overflow_anchor: true,
             line_clamp: None,
             box_orient_vertical: false,
+            box_flex: 0.0,
+            box_ordinal_group: 1,
+            box_pack: 0,
+            box_align: 0,
+            box_reverse: false,
             numeric: 0,
             font_features: Rc::from(""),
             font_variations: Rc::from(""),
@@ -1358,6 +1371,14 @@ impl ComputedStyle {
         }
     }
 
+    pub fn is_legacy_box(&self) -> bool {
+        match self.display {
+            Display::WebkitBox => !(self.box_orient_vertical && self.line_clamp.is_some()),
+            Display::WebkitInlineBox => true,
+            _ => false,
+        }
+    }
+
     pub fn clip_rect(&self) -> Option<[Option<f32>; 4]> {
         self.clip
             .filter(|_| matches!(self.position, Position::Absolute | Position::Fixed))
@@ -1390,6 +1411,8 @@ pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer
     }
 }
 
+const BOX_PACK: [&str; 4] = ["start", "end", "center", "justify"];
+const BOX_ALIGN: [&str; 5] = ["stretch", "start", "end", "center", "baseline"];
 pub const TOUCH_PAN_X: u8 = 1;
 pub const TOUCH_PAN_Y: u8 = 2;
 const TOUCH_PINCH: u8 = 4;
@@ -3130,6 +3153,11 @@ impl ComputedStyle {
             "overflow-anchor" => self.overflow_anchor = from.overflow_anchor,
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
+            "-webkit-box-flex" => self.box_flex = from.box_flex,
+            "-webkit-box-ordinal-group" => self.box_ordinal_group = from.box_ordinal_group,
+            "-webkit-box-pack" => self.box_pack = from.box_pack,
+            "-webkit-box-align" => self.box_align = from.box_align,
+            "-webkit-box-direction" => self.box_reverse = from.box_reverse,
             "font-variant-numeric" => self.numeric = from.numeric,
             "font-feature-settings" => {
                 self.font_features = from.font_features.clone();
@@ -3358,6 +3386,7 @@ impl ComputedStyle {
                     ["grid"] | ["block", "grid"] => Display::Grid,
                     ["inline-grid"] | ["inline", "grid"] => Display::InlineGrid,
                     ["-webkit-box"] => Display::WebkitBox,
+                    ["-webkit-inline-box"] => Display::WebkitInlineBox,
                     _ => return false,
                 };
                 self.flow_root = matches!(parts.as_slice(), ["flow-root"] | ["block", "flow-root"]);
@@ -4065,6 +4094,31 @@ impl ComputedStyle {
                 };
                 true
             }
+            "-webkit-box-flex" => values::number(value, units)
+                .map(|flex| self.box_flex = flex)
+                .is_some(),
+            "-webkit-box-ordinal-group" => values::integer(value, units)
+                .and_then(|group| u32::try_from(group).ok())
+                .filter(|group| *group > 0)
+                .map(|group| self.box_ordinal_group = group)
+                .is_some(),
+            "-webkit-box-pack" => crate::paint::keyword(&BOX_PACK, value)
+                .map(|pack| self.box_pack = pack)
+                .is_some(),
+            "-webkit-box-align" => crate::paint::keyword(&BOX_ALIGN, value)
+                .map(|align| self.box_align = align)
+                .is_some(),
+            "-webkit-box-direction" => match value {
+                "normal" => {
+                    self.box_reverse = false;
+                    true
+                }
+                "reverse" => {
+                    self.box_reverse = true;
+                    true
+                }
+                _ => false,
+            },
             "font-variant-numeric" => numeric_bits(value)
                 .map(|bits| self.numeric = bits)
                 .is_some(),
@@ -4368,11 +4422,7 @@ impl ComputedStyle {
             }
         }
         Some(match name {
-            "display"
-                if self.display == Display::WebkitBox
-                    && self.box_orient_vertical
-                    && self.line_clamp.is_some() =>
-            {
+            "display" if self.display == Display::WebkitBox && !self.is_legacy_box() => {
                 "flow-root".to_owned()
             }
             "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
@@ -4428,6 +4478,16 @@ impl ComputedStyle {
             },
             "opacity" => trim_float(self.opacity),
             "flex-grow" => trim_float(self.flex_grow),
+            "-webkit-box-flex" => trim_float(self.box_flex),
+            "-webkit-box-ordinal-group" => self.box_ordinal_group.to_string(),
+            "-webkit-box-pack" => BOX_PACK[usize::from(self.box_pack)].to_owned(),
+            "-webkit-box-align" => BOX_ALIGN[usize::from(self.box_align)].to_owned(),
+            "-webkit-box-direction" => if self.box_reverse {
+                "reverse"
+            } else {
+                "normal"
+            }
+            .to_owned(),
             "flex-shrink" => trim_float(self.flex_shrink),
             "box-sizing" => match self.box_sizing {
                 BoxSizing::BorderBox => "border-box",
@@ -8100,6 +8160,7 @@ impl Styler {
                 display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,
                 Display::InlineGrid => Display::Grid,
+                Display::WebkitInlineBox => Display::WebkitBox,
                 other => other,
             };
         } else if style.display == Display::Inline
@@ -8114,6 +8175,7 @@ impl Styler {
                     | Display::InlineFlex
                     | Display::InlineGrid
                     | Display::InlineTable
+                    | Display::WebkitInlineBox
             )
         {
             style.decoration = initial.decoration;

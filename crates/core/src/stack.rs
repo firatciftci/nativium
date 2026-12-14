@@ -283,10 +283,11 @@ impl Core {
             .parent
             .and_then(|parent| self.style(parent))
             .is_some_and(|parent| {
-                matches!(
-                    parent.display,
-                    Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                )
+                parent.is_legacy_box()
+                    || matches!(
+                        parent.display,
+                        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                    )
             });
         let z = style.z_index.filter(|_| positioned || item);
         let paint = &style.paint;
@@ -418,7 +419,8 @@ impl Core {
                         | Display::InlineBlock
                         | Display::InlineFlex
                         | Display::InlineGrid
-                        | Display::InlineTable,
+                        | Display::InlineTable
+                        | Display::WebkitInlineBox,
                     ) => Flow::Inline,
                     Some(Display::TableColumn | Display::TableColumnGroup | Display::None)
                     | None => Flow::Other,
@@ -449,14 +451,21 @@ impl Core {
         }
         let mut parent = self.tree().get(id).and_then(|item| item.parent);
         while let Some(at) = parent {
-            match self.style(at).map(|style| style.display) {
-                Some(Display::Contents) => {
-                    parent = self.tree().get(at).and_then(|item| item.parent)
+            match self.style(at) {
+                Some(style) if style.display == Display::Contents => {
+                    parent = self.tree().get(at).and_then(|item| item.parent);
                 }
-                Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) => {
-                    return true;
+                Some(style) => {
+                    return style.is_legacy_box()
+                        || matches!(
+                            style.display,
+                            Display::Flex
+                                | Display::InlineFlex
+                                | Display::Grid
+                                | Display::InlineGrid
+                        );
                 }
-                _ => return false,
+                None => return false,
             }
         }
         false
