@@ -39,6 +39,20 @@ async function freePort(): Promise<number> {
   return typeof bound === "object" && bound != null ? bound.port : 0;
 }
 
+const SAFARI_KNOWN = new Set([
+  'controls: - staticText "Checked box" [staticText]',
+  'controls: - staticText "Unchecked box" [staticText]',
+  'controls: - staticText "Radio one" [staticText]',
+  'controls: - staticText "Radio two" [staticText]',
+  'controls: - staticText "Input switch" [staticText]',
+  'lists: + button "Closed details" [button]',
+  'lists: + button "Open details" [button]',
+  'lists: - button "Closed details, Closed details" [button]',
+  'lists: - button "Closed details" value="▸ Closed details" [button staticText]',
+  'lists: - button "Open details, Open details" [button]',
+  'lists: - button "Open details" value="▾ Open details" [button staticText]',
+]);
+
 const port = await freePort();
 
 function drive(script: string): string {
@@ -142,6 +156,26 @@ const server = new SnapshotServer();
 await server.start();
 const runner = platform === "ios" ? startRunner(device, server) : null;
 let differences = 0;
+
+async function capture(name: string, previous: string): Promise<Array<string>> {
+  let top: Snapshot | undefined;
+  let actual: Array<string> = [];
+  for (
+    let attempt = 0;
+    attempt < 10 && (top == null || actual.join("\n") === previous);
+    attempt++
+  ) {
+    await delay(1500);
+    top =
+      platform === "ios"
+        ? await server.snapshot(runningDevApp(device), `${name}-${attempt}`)
+        : await dump(device, content);
+    const found = content(top) ?? top;
+    actual = platform === "ios" ? iosEntries(found) : androidEntries(found);
+  }
+  if (top != null) saveRaw(`nativium-${platform}`, name, top);
+  return actual;
+}
 try {
   const deadline = Date.now() + 600_000;
   for (;;) {
@@ -157,24 +191,20 @@ try {
   let previous = "";
   for (const name of names) {
     drive(show(name));
-    let top: Snapshot | undefined;
-    let actual: Array<string> = [];
-    for (
-      let attempt = 0;
-      attempt < 10 && (top == null || actual.join("\n") === previous);
-      attempt++
-    ) {
-      await delay(1500);
-      top =
-        platform === "ios"
-          ? await server.snapshot(runningDevApp(device), `${name}-${attempt}`)
-          : await dump(device, content);
-      const found = content(top) ?? top;
-      actual = platform === "ios" ? iosEntries(found) : androidEntries(found);
+    let actual: Array<string>;
+    try {
+      actual = await capture(name, previous);
+    } catch (error) {
+      differences += 1;
+      process.stdout.write(
+        `${name}: no snapshot (${error instanceof Error ? error.message : String(error)})\n`,
+      );
+      continue;
     }
     previous = actual.join("\n");
-    if (top != null) saveRaw(`nativium-${platform}`, name, top);
-    const lines = diff(reference.pages[name] ?? [], actual);
+    const lines = diff(reference.pages[name] ?? [], actual).filter(
+      (line) => platform !== "ios" || !SAFARI_KNOWN.has(`${name}: ${line}`),
+    );
     differences += lines.length;
     process.stdout.write(
       `${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,

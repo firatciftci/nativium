@@ -335,8 +335,13 @@ function parseDump(xml: string): Snapshot {
 
 function dumpOnce(serial: string): Snapshot {
   const file = "/data/local/tmp/a11y-snapshot.xml";
-  adb(serial, "shell", "uiautomator", "dump", file);
-  return parseDump(adb(serial, "shell", "cat", file));
+  adb(serial, "shell", "rm", "-f", file);
+  try {
+    adb(serial, "shell", "uiautomator", "dump", file);
+    return parseDump(adb(serial, "shell", "cat", file));
+  } catch {
+    return { type: "hierarchy", label: "", frame: [0, 0, 0, 0] };
+  }
 }
 
 function size({ children = [] }: Snapshot): number {
