@@ -1,5 +1,6 @@
 import Foundation
 import NativiumEngine
+import Synchronization
 import UniformTypeIdentifiers
 
 private let reasons: Dictionary<Int, String> = [
@@ -118,13 +119,24 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return request
   }
 
+  private static let creation = Mutex<(next: Int, order: Dictionary<String, Int>)>((0, [:]))
+
+  private static func cookieKey(_ cookie: HTTPCookie) -> String {
+    "\(cookie.name)\n\(cookie.domain)\n\(cookie.path)"
+  }
+
   private static func scriptCookies(for url: String) -> Array<HTTPCookie> {
     guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return [] }
     let created = HTTPCookiePropertyKey("Created")
+    let order = creation.withLock { $0.order }
+    func rank(_ cookie: HTTPCookie) -> (Int, Double) {
+      if let index = order[cookieKey(cookie)] { return (1, Double(index)) }
+      return (0, cookie.properties?[created] as? Double ?? 0)
+    }
     return cookies.filter { !$0.isHTTPOnly }.enumerated().sorted { a, b in
       if a.element.path.count != b.element.path.count { return a.element.path.count > b.element.path.count }
-      let first = a.element.properties?[created] as? Double ?? 0
-      let second = b.element.properties?[created] as? Double ?? 0
+      let first = rank(a.element)
+      let second = rank(b.element)
       return first != second ? first < second : a.offset < b.offset
     }.map(\.element)
   }
@@ -157,10 +169,18 @@ final class Transport: NSObject, URLSessionDataDelegate {
       $0.name == cookie.name && $0.domain == cookie.domain && $0.path == cookie.path
     }
     if previous?.isHTTPOnly == true { return }
+    let key = cookieKey(cookie)
     if let expires = cookie.expiresDate, expires <= Date() {
       if let previous { storage.deleteCookie(previous) }
+      creation.withLock { _ = $0.order.removeValue(forKey: key) }
     } else {
       storage.setCookie(cookie)
+      creation.withLock { state in
+        if state.order[key] == nil {
+          state.order[key] = state.next
+          state.next += 1
+        }
+      }
     }
   }
 
