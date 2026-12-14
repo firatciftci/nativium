@@ -24,7 +24,7 @@ import { DOMException, Event, userActivation } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
-import { hostTrack, MediaStream } from "#web/parts/mediastream";
+import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
 import { elementPolicies } from "./csp.ts";
@@ -338,6 +338,7 @@ class Media {
   private waiters: Array<Waiter> = [];
   private streamTimer: ReturnType<typeof setInterval> | null = null;
   private streamWatch: (() => void) | null = null;
+  private heard = new Set<MediaStreamTrack>();
   readonly element: SNElement;
   stream: MediaStream | null = null;
   networkState = EMPTY;
@@ -667,6 +668,21 @@ class Media {
     });
   }
 
+  private syncOutput(): void {
+    const isAudible =
+      this.stream != null &&
+      this.readyState !== NOTHING &&
+      !this.paused &&
+      !this.muted;
+    const playing = new Set(
+      isAudible ? (this.stream?.getAudioTracks() ?? []) : [],
+    );
+    for (const track of this.heard)
+      if (!playing.has(track)) setOutput(track, this, 0);
+    for (const track of playing) setOutput(track, this, this.volume);
+    this.heard = playing;
+  }
+
   private get streamVideo(): MediaStreamTrack | null {
     if (this.stream == null || this.readyState === NOTHING) return null;
     return (
@@ -852,6 +868,7 @@ class Media {
   }
 
   push(): void {
+    this.syncOutput();
     this.handlers ??= this.listeners();
     const props = { ...this.props(), ...this.handlers };
     if (this.view == null) {

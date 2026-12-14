@@ -103,6 +103,10 @@ const registry = new FinalizationRegistry<number>((id) =>
   engine.wire?.host.webrtcRelease(id),
 );
 
+export function outputLevel(): number {
+  return host().call(OP.outputLevel);
+}
+
 function host(): Wire {
   if (engine.wire != null) return engine.wire;
   const native = (globalThis as typeof globalThis & { __nativium?: Host })
@@ -759,6 +763,12 @@ export class RTCPeerConnection extends EventTarget {
               .number(transceiver)
               .number(track == null ? 0 : hostTrack(track))
               .call(OP.replaceTrack),
+          output: (transceiver, volume) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .number(volume)
+              .call(OP.setVolume),
         },
       },
     });

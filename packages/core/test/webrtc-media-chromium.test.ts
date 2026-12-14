@@ -5,8 +5,10 @@ import { canvasRun } from "#headless-canvas";
 import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
+import { grantActivation } from "#web/events";
 import * as mediastream from "#web/parts/mediastream";
 import * as webrtc from "#web/parts/webrtc";
+import { outputLevel } from "#web/parts/webrtc/api";
 import {
   acceptCanvas,
   acceptVideo,
@@ -198,6 +200,77 @@ describe.runIf(headlessWebRTC() != null)(
         isRed: true,
         isBlue: false,
       });
+    }, 30_000);
+
+    it("plays remote audio only through a media element", async () => {
+      const sdp = await page.evaluate(async () => {
+        const context = new AudioContext();
+        await context.resume();
+        const oscillator = context.createOscillator();
+        const destination = context.createMediaStreamDestination();
+        oscillator.connect(destination);
+        oscillator.start();
+        const peer = new RTCPeerConnection();
+        peer.addTrack(destination.stream.getAudioTracks()[0]!);
+        Reflect.set(globalThis, "tone", { peer, context });
+        await peer.setLocalDescription();
+        await new Promise<void>((resolve) => {
+          if (peer.iceGatheringState === "complete") resolve();
+          peer.onicegatheringstatechange = () => {
+            if (peer.iceGatheringState === "complete") resolve();
+          };
+        });
+        return peer.localDescription?.sdp ?? "";
+      });
+      const pc = new RTCPeerConnection();
+      const received = new Promise<MediaStreamTrack>((resolve) => {
+        pc.ontrack = (event) => resolve(event.track);
+      });
+      await pc.setRemoteDescription({ type: "offer", sdp });
+      await pc.setLocalDescription();
+      const answer = await gathered(pc);
+      await page.evaluate(async (remote) => {
+        const { peer } = Reflect.get(globalThis, "tone") as {
+          peer: RTCPeerConnection;
+        };
+        await peer.setRemoteDescription({ type: "answer", sdp: remote });
+      }, answer);
+      const track = await received;
+      const settle = async (): Promise<void> =>
+        new Promise((resolve) => setTimeout(resolve, 800));
+      await settle();
+      const silent = outputLevel();
+      const audio = document.createElement("audio");
+      audio.srcObject = new MediaStream([track]);
+      grantActivation();
+      await audio.play();
+      await settle();
+      const playing = outputLevel();
+      audio.muted = true;
+      await settle();
+      const muted = outputLevel();
+      audio.muted = false;
+      await settle();
+      const resumed = outputLevel();
+      audio.pause();
+      await settle();
+      const paused = outputLevel();
+      await page.evaluate(async () => {
+        const { peer, context } = Reflect.get(globalThis, "tone") as {
+          peer: RTCPeerConnection;
+          context: AudioContext;
+        };
+        peer.close();
+        await context.close();
+      });
+      pc.close();
+      expect([silent, playing > 0.01, muted, resumed > 0.01, paused]).toEqual([
+        0,
+        true,
+        0,
+        true,
+        0,
+      ]);
     }, 30_000);
 
     it("sends a captured canvas to a Chromium peer", async () => {

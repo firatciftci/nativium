@@ -34,6 +34,8 @@ export const OP = {
   setDirection: 19,
   stopTransceiver: 20,
   transceivers: 21,
+  setVolume: 22,
+  outputLevel: 23,
 } as const;
 
 export const EVENT = {

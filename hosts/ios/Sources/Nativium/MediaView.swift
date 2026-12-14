@@ -340,6 +340,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   }
 
   private func apply() {
+    if wantsPlaying, source.isEmpty { AudioSessionPolicy.activate(video: kind == "video") }
     guard hasMetadata else { return }
     if wantsPlaying {
       AudioSessionPolicy.activate(video: kind == "video")

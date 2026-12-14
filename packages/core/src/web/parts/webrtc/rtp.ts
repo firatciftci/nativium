@@ -28,6 +28,7 @@ export type TransceiverControl = {
   setDirection: (id: number, direction: Direction) => void;
   stop: (id: number) => void;
   replace: (id: number, track: MediaStreamTrack | null) => void;
+  output: (id: number, volume: number) => void;
 };
 
 type TransceiverSlot = {
@@ -378,7 +379,12 @@ function adopt(
   const sender = new RTCRtpSender(TOKEN, kind);
   const receiver = new RTCRtpReceiver(
     TOKEN,
-    trackFromHost(track, { id: trackId }),
+    trackFromHost(
+      track,
+      kind === "audio"
+        ? { id: trackId, output: (volume) => set.control.output(id, volume) }
+        : { id: trackId },
+    ),
   );
   const slot: TransceiverSlot = {
     id,

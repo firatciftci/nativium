@@ -1,5 +1,6 @@
 #include "engine.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <deque>
@@ -62,6 +63,8 @@ enum Op : uint32_t {
   kSetDirection = 19,
   kStopTransceiver = 20,
   kTransceivers = 21,
+  kSetVolume = 22,
+  kOutputLevel = 23,
 };
 
 enum Event : uint32_t {
@@ -827,6 +830,8 @@ std::unique_ptr<Outgoing> outgoing(uint32_t hostTrack) {
   return entry;
 }
 
+std::atomic<int> audible{0};
+
 struct Transceiver {
   uint32_t id = 0;
   webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver;
@@ -835,8 +840,10 @@ struct Transceiver {
   std::unique_ptr<IncomingVideo> video;
   std::unique_ptr<IncomingAudio> audio;
   std::unique_ptr<Outgoing> sending;
+  double volume = 0;
 
   ~Transceiver() {
+    if (volume > 0 && audible.fetch_sub(1) == 1) setSpeakerOpen(false);
     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> remote = transceiver->receiver()->track();
     if (video != nullptr) static_cast<webrtc::VideoTrackInterface *>(remote.get())->RemoveSink(video.get());
     if (audio != nullptr) static_cast<webrtc::AudioTrackInterface *>(remote.get())->RemoveSink(audio.get());
@@ -884,7 +891,9 @@ std::shared_ptr<Transceiver> adopt(Peer &peer, webrtc::scoped_refptr<webrtc::Rtp
     static_cast<webrtc::VideoTrackInterface *>(remote.get())->AddOrUpdateSink(entry->video.get(), webrtc::VideoSinkWants());
   } else {
     entry->audio = std::make_unique<IncomingAudio>(entry->source);
-    static_cast<webrtc::AudioTrackInterface *>(remote.get())->AddSink(entry->audio.get());
+    auto *audioTrack = static_cast<webrtc::AudioTrackInterface *>(remote.get());
+    audioTrack->AddSink(entry->audio.get());
+    audioTrack->GetSource()->SetVolume(0);
   }
   return entry;
 }
@@ -992,6 +1001,13 @@ double changeTransceiver(Peer &peer, uint32_t op, Reader &reader, void *out, siz
     error = entry->transceiver->SetDirectionWithError(parseDirection(reader.string()));
   } else if (op == kStopTransceiver) {
     error = entry->transceiver->StopStandard();
+  } else if (op == kSetVolume && entry->audio != nullptr) {
+    double volume = std::clamp(reader.number(), 0.0, 10.0);
+    webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> remote = entry->transceiver->receiver()->track();
+    static_cast<webrtc::AudioTrackInterface *>(remote.get())->GetSource()->SetVolume(volume);
+    if (entry->volume == 0 && volume > 0 && audible.fetch_add(1) == 0) setSpeakerOpen(true);
+    if (entry->volume > 0 && volume == 0 && audible.fetch_sub(1) == 1) setSpeakerOpen(false);
+    entry->volume = volume;
   }
   return finish(peer, writer, error, entry->id, out, size);
 }
@@ -1218,6 +1234,7 @@ double send(Channel &channel, Reader &reader, const void *data, size_t length) {
 
 double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data, size_t length) {
   if (op == kCreatePeer) return createPeer(reader, out, size);
+  if (op == kOutputLevel) return speakerLevel();
   if (op == kSend || op == kCloseChannel || op == kChannelInfo) {
     std::shared_ptr<Channel> channel = engine().channel(static_cast<uint32_t>(reader.number()));
     if (channel == nullptr) return 0;
@@ -1261,7 +1278,8 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     case kRemoveTrack:
     case kReplaceTrack:
     case kSetDirection:
-    case kStopTransceiver: return changeTransceiver(*peer, op, reader, out, size);
+    case kStopTransceiver:
+    case kSetVolume: return changeTransceiver(*peer, op, reader, out, size);
     case kTransceivers: {
       Writer writer;
       writeTransceivers(writer, *peer);

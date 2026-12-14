@@ -38,6 +38,7 @@ export type TrackInit = {
   settings?: () => Record<string, unknown>;
   capabilities?: () => Record<string, unknown>;
   cloned?: (copy: MediaStreamTrack) => void;
+  output?: (volume: number) => void;
 };
 
 const TOKEN = Symbol("mediastream");
@@ -69,6 +70,7 @@ type StreamSlot = {
 };
 
 const trackSlots = new WeakMap<object, TrackSlot>();
+const outputs = new WeakMap<object, Map<object, number>>();
 const streamSlots = new WeakMap<object, StreamSlot>();
 const released = new FinalizationRegistry<number>((id) => {
   tracks().release(id);
@@ -138,6 +140,25 @@ export function trackFromHost(
   init: TrackInit = {},
 ): MediaStreamTrack {
   return new MediaStreamTrack(TOKEN, id, init);
+}
+
+export function setOutput(
+  track: MediaStreamTrack,
+  owner: object,
+  volume: number,
+): void {
+  const { init } = trackSlot(track);
+  if (init.output == null) return;
+  const owners = outputs.get(track) ?? new Map<object, number>();
+  outputs.set(track, owners);
+  const before = [...owners.values()];
+  if (volume > 0) owners.set(owner, volume);
+  else owners.delete(owner);
+  let total = 0;
+  for (const value of owners.values()) total += value;
+  let previous = 0;
+  for (const value of before) previous += value;
+  if (total !== previous) init.output(total);
 }
 
 export function hostTrack(track: MediaStreamTrack): number {
