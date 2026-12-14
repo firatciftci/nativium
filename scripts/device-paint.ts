@@ -112,7 +112,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
 .vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
 .g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
-.svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-scoped; }
+.svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
 .svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
 </style>
 <div class="g">
@@ -166,7 +166,9 @@ const SETUP = `(() => {
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
-      const scoped = document.querySelector(".svt").startViewTransition?.(() => document.getElementById("sn-svt").classList.add("moved"));
+      const scope = document.querySelector(".svt");
+      if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
+      const scoped = scope.startViewTransition?.(() => document.getElementById("sn-svt").classList.add("moved"));
       Promise.all([transition.ready, scoped?.ready]).then(() => {
         for (const animation of document.getAnimations()) {
           if (!animation.effect?.pseudoElement?.startsWith("::view-transition")) continue;
@@ -317,11 +319,16 @@ async function capture(page: Page, width: number): Promise<Buffer> {
   return Buffer.from(data, "base64");
 }
 
-function overlay(full: Bitmap, visible: Bitmap, rows: number): void {
-  const [fx, fy] = origin(full);
+function overlay(
+  full: Bitmap,
+  visible: Bitmap,
+  rows: number,
+  [fx, fy]: [number, number],
+): void {
   const [vx, vy] = origin(visible);
   const span = Math.min(full.width - fx, visible.width - vx);
-  for (let row = 0; row < rows; row++) {
+  for (let row = -2; row < rows; row++) {
+    if (fy + row < 0 || vy + row < 0) continue;
     if (fy + row >= full.height || vy + row >= visible.height) return;
     const from = ((vy + row) * visible.width + vx) * 4;
     const to = ((fy + row) * full.width + fx) * 4;
@@ -540,6 +547,10 @@ try {
       a,
       await decode(page, expected.visible),
       Math.round(16 * expected.dpr),
+      [
+        Math.round((expected.probes[0]?.x ?? 0) * expected.dpr),
+        Math.round((expected.probes[0]?.y ?? 0) * expected.dpr),
+      ],
     );
   const b = await decode(page, actual.png);
   const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
