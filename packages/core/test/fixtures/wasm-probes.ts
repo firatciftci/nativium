@@ -136,6 +136,44 @@ const MODULES: Record<string, string> = {
         end
       end)
   )`,
+  jspi: `(module
+    (import "env" "next" (func $next (param i32) (result i32)))
+    (import "env" "plain" (func $plain (result i32)))
+    (import "env" "outer" (func $outer (param i32) (result i32)))
+    (global $g (export "g") (mut i32) (i32.const 0))
+    (func (export "loop") (param i32) (result i32)
+      (local $i i32)
+      block $done
+        loop $again
+          local.get $i
+          local.get 0
+          i32.ge_s
+          br_if $done
+          global.get $g
+          local.get $i
+          call $next
+          i32.add
+          global.set $g
+          local.get $i
+          i32.const 1
+          i32.add
+          local.set $i
+          br $again
+        end
+      end
+      global.get $g)
+    (func (export "inner") (param i32) (result i32)
+      local.get 0
+      call $next
+      i32.const 1000
+      i32.add)
+    (func (export "top") (param i32) (result i32)
+      local.get 0
+      call $outer
+      i32.const 1
+      i32.add)
+    (func (export "reenter") (result i32) call $plain)
+  )`,
 };
 export async function assemble(): Promise<Modules> {
   const wabt = await wabtInit();
@@ -773,6 +811,81 @@ export const SCENARIOS: Record<string, Entry> = {
       };
       isThrowing = false;
       results.quiet = call("js");
+      return results;
+    },
+  },
+  jspi: {
+    title: "suspends and resumes WebAssembly with JSPI like Chromium",
+    isolation: [false],
+    run: async ({ jspi }) => {
+      type Wrap = (
+        value: unknown,
+      ) => (...args: Array<number>) => Promise<number>;
+      type SuspendingType = new (value: unknown) => WebAssembly.ImportValue;
+      const promising = Reflect.get(WebAssembly, "promising") as Wrap;
+      const Suspending = Reflect.get(
+        WebAssembly,
+        "Suspending",
+      ) as SuspendingType;
+      const rejected = new Error("rejected");
+      const order: Array<string> = [];
+      const exports: Record<string, unknown> = {};
+      const settle = async (run: () => Promise<unknown>): Promise<unknown> => {
+        try {
+          return await run();
+        } catch (error) {
+          return error === rejected
+            ? "same error"
+            : [(error as Error).name, (error as Error).message !== ""];
+        }
+      };
+      const next = new Suspending(async (value: number) => {
+        order.push(`next ${value}`);
+        if (value < 0) throw rejected;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return value * 2;
+      });
+      const outer = new Suspending(async (value: number) =>
+        promising(exports.inner)(value + 1),
+      );
+      const plain = (): unknown =>
+        (exports.inner as (value: number) => number)(1);
+      const { instance } = await WebAssembly.instantiate(
+        new Uint8Array(jspi ?? []),
+        { env: { next, plain, outer } },
+      );
+      Object.assign(exports, instance.exports);
+      const g = instance.exports.g as WebAssembly.Global;
+      const loop = promising(instance.exports.loop);
+      const first = loop(3);
+      const during = g.value as number;
+      order.push("after call");
+      const results: Record<string, unknown> = {
+        promise: Object.prototype.toString.call(first),
+        loop: await first,
+        during,
+        concurrent: await Promise.all([loop(2), loop(2)]),
+        sandwich: await settle(async () => promising(instance.exports.top)(4)),
+        rejected: await settle(async () =>
+          promising(instance.exports.inner)(-1),
+        ),
+        unwrapped: await settle(async () =>
+          (instance.exports.inner as (value: number) => number)(1),
+        ),
+        reentered: await settle(async () =>
+          promising(instance.exports.reenter)(),
+        ),
+        notExported: await settle(async () => promising(() => 1)()),
+        notFunction: await settle(async () => promising({})()),
+        notNew: await settle(async () =>
+          (Suspending as unknown as () => object)(),
+        ),
+        tag: Object.prototype.toString.call(new Suspending(() => 1)),
+        lengths: [Suspending.length, promising.length, loop.length],
+        errorType: typeof Reflect.get(WebAssembly, "SuspendError"),
+        order,
+        final: g.value,
+      };
       return results;
     },
   },
