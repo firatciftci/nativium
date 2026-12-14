@@ -31,6 +31,13 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
   }
 
   open func application(
+    _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    BackgroundFetches.shared.resume(completion: completionHandler)
+  }
+
+  open func application(
     _ application: UIApplication,
     configurationForConnecting session: UISceneSession,
     options: UIScene.ConnectionOptions

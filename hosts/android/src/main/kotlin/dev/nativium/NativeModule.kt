@@ -496,6 +496,7 @@ internal class NativeModules(
         "sn.mediasession" to ::MediaSessionHost,
         "sn.notifications" to ::NotificationsHost,
         "sn.push" to ::PushHost,
+        "sn.backgroundFetch" to ::BackgroundFetchHost,
         "sn.audiosession" to ::AudioSessionHost,
         "sn.updates" to ::UpdatesHost,
         "sn.forms" to ::FormsHost,
