@@ -284,6 +284,11 @@ export function matchMediaIn(
 }
 
 const screenScale: { value: number | null } = { value: null };
+
+function readScale(): number | null {
+  screenScale.value ??= (System.supported && System.scale()) || null;
+  return screenScale.value;
+}
 const lastOrientation = { angle: 0 };
 export const WINDOW_EVENTS =
   "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
@@ -934,11 +939,9 @@ export function installWindow(): void {
   define("navigator", new Navigator(INTERNAL, fields));
   installUpdates();
   define("screen", new Screen(INTERNAL));
+  readScale();
   Object.defineProperty(globalThis, "devicePixelRatio", {
-    get: () => {
-      screenScale.value ??= (System.supported && System.scale()) || null;
-      return screenScale.value ?? 1;
-    },
+    get: () => readScale() ?? 1,
     set: (value: unknown) => {
       define("devicePixelRatio", value);
     },
