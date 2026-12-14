@@ -190,7 +190,7 @@ overrides:
   tar@<8.0.2: ^8.1.7
 
 patchedDependencies:
-  '@acemir/cssom@0.10.1': c9320cc2d3d686163277b3e0e7cab0101d7879801e0bfb4e5f1377d2cbe31677
+  '@acemir/cssom@0.10.1': 25ffc9e5abca727f6091700f9b2494b0dfcbccdab2ab2d7887ca54d422bf4aa9
   '@formatjs/intl-datetimeformat@8.2.3': b5a57be5d316b62ae6099e627708a3a627b9601fa18acc714788a9b9c1e24ef4
   '@formatjs/intl-enumerator@2.1.2': e18d205a883aac29af73e96557309807191ac65590c445ea6c7900967e7cae93
   '@formatjs/intl-locale@5.5.3': ea13dc954a9b763ab9faac794a16d9d5eafa9815a843a0278e115afb8e998b4d
@@ -913,7 +913,7 @@ importers:
     dependencies:
       '@acemir/cssom':
         specifier: 0.10.1
-        version: 0.10.1(patch_hash=c9320cc2d3d686163277b3e0e7cab0101d7879801e0bfb4e5f1377d2cbe31677)
+        version: 0.10.1(patch_hash=25ffc9e5abca727f6091700f9b2494b0dfcbccdab2ab2d7887ca54d422bf4aa9)
       acorn:
         specifier: 8.19.0
         version: 8.19.0
@@ -9905,7 +9905,7 @@ packages:
 
 snapshots:
 
-  '@acemir/cssom@0.10.1(patch_hash=c9320cc2d3d686163277b3e0e7cab0101d7879801e0bfb4e5f1377d2cbe31677)': {}
+  '@acemir/cssom@0.10.1(patch_hash=25ffc9e5abca727f6091700f9b2494b0dfcbccdab2ab2d7887ca54d422bf4aa9)': {}
 
   '@ampproject/remapping@2.3.0':
     dependencies:
