@@ -13,7 +13,11 @@ import { HeadlessContacts } from "./headless-contacts.ts";
 import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
-import { fileSystemStub } from "./headless-file-system.ts";
+import {
+  closeFileSystem,
+  fileSystemStub,
+  windowOwner,
+} from "./headless-file-system.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
@@ -109,6 +113,8 @@ export class HeadlessWeb {
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
   private readonly sharing: Array<(isDone: boolean) => void> = [];
+  private readonly owner = windowOwner();
+  private readonly fileSystem = fileSystemStub(this.owner);
   readonly device = new HeadlessDevice(
     (event, detail) => this.emit("sn.device", event, detail),
     () => {
@@ -337,7 +343,7 @@ export class HeadlessWeb {
 
   stubs(): Record<string, HeadlessStub> {
     return {
-      "sn.fs": fileSystemStub(),
+      "sn.fs": this.fileSystem,
       "sn.system": {
         version: () =>
           this.system[this.host?.profile ?? "android"] ?? { model: "" },
@@ -555,6 +561,10 @@ export class HeadlessWeb {
         },
       },
     };
+  }
+
+  close(): void {
+    closeFileSystem(this.owner);
   }
 
   serve(host: Host): void {

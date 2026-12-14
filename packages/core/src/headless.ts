@@ -1283,6 +1283,7 @@ class Headless {
     this.settle();
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
+    this.internal.web.close();
   }
 }
 
