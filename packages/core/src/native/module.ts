@@ -609,8 +609,11 @@ export class ModuleState {
     if (host == null || host !== nativeHost()) return;
     const headless = this.headless(host);
     const name = this.descriptor.slots[slot]?.name ?? "";
+    const observe = VIEWLESS.has(this.descriptor.name)
+      ? (host.nativeObserveDirect ?? host.nativeObserve)
+      : host.nativeObserve;
     if (headless == null)
-      host.nativeObserve?.(this.base + slot, isActive, instance?.handle ?? 0);
+      observe?.call(host, this.base + slot, isActive, instance?.handle ?? 0);
     else if (instance == null)
       headless.observe(this.descriptor.name, name, isActive);
     else if (this.isWeb) this.observeWeb(instance, name, isActive);

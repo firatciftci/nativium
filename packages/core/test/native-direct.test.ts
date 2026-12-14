@@ -1,26 +1,45 @@
 import { expect, it } from "vitest";
+import Device from "#web/device.native";
 import Storage from "#web/storage.native";
 import Clock from "./fixtures/native/clock.native.ts";
 
-it("calls the built-in storage module without rendering first, and every other module after rendering", () => {
+it("calls and observes built-in modules that never read views without rendering first, and every other module after rendering", () => {
   const entries: Array<string> = [];
+  const bases = new Map([
+    ["sn.storage", 100],
+    ["sn.device", 200],
+    ["Clock", 300],
+  ]);
   const host = {
     platform: "ios",
-    nativeModule: (name: string) => (name === "sn.storage" ? 100 : 200),
+    nativeModule: (name: string) => bases.get(name) ?? 400,
     nativeScratch: (size: number) => new ArrayBuffer(size),
     nativeCall: () => {
-      entries.push("rendered");
+      entries.push("call rendered");
       return 0;
     },
     nativeCallDirect: () => {
-      entries.push("direct");
+      entries.push("call direct");
+    },
+    nativeObserve: () => {
+      entries.push("observe rendered");
+    },
+    nativeObserveDirect: () => {
+      entries.push("observe direct");
     },
   };
   Reflect.set(globalThis, "__nativium", host);
   try {
     Storage.setSession("https://app.test", "key", "value");
+    Device.on("networkChanged", () => {});
     Clock.now();
-    expect(entries).toEqual(["direct", "rendered"]);
+    Clock.on("tick", () => {});
+    expect(entries).toEqual([
+      "call direct",
+      "observe direct",
+      "call rendered",
+      "observe rendered",
+    ]);
   } finally {
     Reflect.deleteProperty(globalThis, "__nativium");
   }

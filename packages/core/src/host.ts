@@ -193,6 +193,7 @@ export type Host = Backend & {
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
   nativeObserve?: (id: number, isActive: boolean, object: number) => void;
+  nativeObserveDirect?: (id: number, isActive: boolean, object: number) => void;
   nativeSettle?: (
     call: number,
     isOk: boolean,

@@ -897,12 +897,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
     return jsi::Value(base);
   });
-  method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    if (engine->_nativeObserve != nullptr)
-      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
-                             args[2].asNumber());
-    return jsi::Value::undefined();
-  });
+  for (const char *name : {"nativeObserve", "nativeObserveDirect"})
+    method(host, name, 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+      if (engine->_nativeObserve != nullptr)
+        engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
+                               args[2].asNumber());
+      return jsi::Value::undefined();
+    });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeControl == nullptr) return jsi::Value(0);
     return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
