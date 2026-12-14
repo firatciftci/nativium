@@ -11,6 +11,22 @@ import sqlWasm from "sql.js/dist/sql-wasm.wasm?url";
 
 export type Load = (url: string) => Promise<ArrayBuffer>;
 
+export const MODULES: Record<string, string> = {
+  "esbuild-wasm": esbuildWasm,
+  "sql.js": sqlWasm,
+  "@jsquash/png": pngWasm,
+};
+
+export async function compute(load: Load, rows: number): Promise<unknown> {
+  const SQL = await initSqlJs({ wasmBinary: await load(sqlWasm) });
+  const db = new SQL.Database();
+  const result = db.exec(
+    `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < ${rows}) SELECT sum(x * x % 7), count(*) FROM c`,
+  );
+  db.close();
+  return result;
+}
+
 const esbuildState: { ready?: Promise<void> } = {};
 
 async function startEsbuild(load: Load): Promise<void> {

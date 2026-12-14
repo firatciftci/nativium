@@ -1,6 +1,7 @@
 mod describe;
 mod engine;
 mod ffi;
+mod legacy;
 #[cfg(unix)]
 pub mod linear;
 mod messages;
@@ -17,6 +18,7 @@ use wasmtime::{
     Val, ValType,
 };
 
+pub use engine::{PRECOMPILED, key, precompile};
 pub use ffi::*;
 
 pub const STATUS_OK: u32 = 0;
