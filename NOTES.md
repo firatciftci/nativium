@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Eval frames say where the code came from
+
+- V8 puts an eval or `new Function` frame at the place that evaluated it: `at eval (eval at f (app.js:5:25), <anonymous>:1:1)`, where `f` is the function that called eval and `<anonymous>:1:1` is the position in the evaluated source. When eval code calls eval again, V8 nests the origin: `eval at <anonymous> (eval at m (app.js:15:25))`. Eval code with a `//# sourceURL` (which Vite's module runner appends to every module) prints that URL as its location instead. Code that it evaluates names only the URL as its origin (`eval at drive (http://localhost:5173/src/drive.ts)`). V8 names the top level of eval code, the function that `new Function` makes, and any other unnamed function in eval code as `eval`. Hermes printed `at eval (:1:1)` and `at anonymous (:3:8)`.
+- When it runs eval code, Hermes patch `0045` records the origin from the innermost JavaScript frame and prints it ahead of the eval code's own location. If the caller has no debug info, the origin uses the `address at` form, so that a source map can symbolicate it. The bytecode format doesn't change.
+- Because the dev server's module runner runs each module through `new AsyncFunction`, an unnamed function in a dev build is named `eval` on devices, the same way V8 names it when that module runner runs in Chromium. Release builds load bytecode and aren't affected.
+- Hermes's `test/hermes/stack-eval-frames.js` checks thirteen cases against Chromium. On devices, `csp.ts` now reads an eval frame as `<anonymous>` with an empty file, as the headless host already did.
+
 ### 2026-12-14: VoiceOver gets Safari's traits and containers
 
 - The accessibility tree is now checked against Safari on iOS and Chrome on Android, as well as desktop Chromium. `pnpm device-a11y` compares the lab app on a device with what `pnpm capture-a11y` records for each browser on the pages in `tools/oracle/src/a11y-pages.ts`.
