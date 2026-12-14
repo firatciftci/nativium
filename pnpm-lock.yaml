@@ -1632,6 +1632,19 @@ importers:
         specifier: workspace:*
         version: link:../../packages/cli
 
+  tools/route-transition:
+    dependencies:
+      '@nativium/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+    devDependencies:
+      '@nativium/vite':
+        specifier: workspace:*
+        version: link:../../packages/vite
+      nativium:
+        specifier: workspace:*
+        version: link:../../packages/cli
+
 packages:
 
   '@acemir/cssom@0.10.1':
