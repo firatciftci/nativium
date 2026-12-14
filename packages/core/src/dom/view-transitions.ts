@@ -1,3 +1,4 @@
+import type { EventInit } from "#web/events";
 import {
   document,
   flush,
@@ -6,7 +7,7 @@ import {
   SNDocument,
   SNElement,
 } from "#renderer";
-import { DOMException, missingArguments } from "#web/events";
+import { DOMException, Event, missingArguments } from "#web/events";
 import type { NavigationActivation } from "./navigation.ts";
 import { holdFrames, unheldFrame } from "./frame-hold.ts";
 
