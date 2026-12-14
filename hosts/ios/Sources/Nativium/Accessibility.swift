@@ -47,6 +47,7 @@ private enum Kind: UInt8 {
 }
 
 private let flagDisabled: UInt32 = 1
+private let flagReadOnly: UInt32 = 1 << 1
 private let flagModal: UInt32 = 1 << 4
 private let flagSurface: UInt32 = 1 << 8
 private let actionScrollDown: UInt32 = 1 << 11
@@ -57,6 +58,29 @@ private let relevantRemovals: UInt8 = 2
 private let relevantText: UInt8 = 4
 private let relevantAll: UInt8 = 8
 private let listRoles: Set<String> = ["list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup"]
+private let landmarkRoles: Set<String> = [
+  "banner", "navigation", "main", "complementary", "contentinfo", "region", "form", "search",
+]
+private let roleDescriptions: Dictionary<String, String> = [
+  "banner": "banner", "navigation": "navigation", "main": "main", "region": "region", "article": "article",
+  "complementary": "complementary", "form": "form", "search": "search", "note": "note",
+  "contentinfo": "content information", "tabpanel": "tab panel", "dialog": "web dialog", "alert": "alert",
+  "status": "application status", "log": "log", "timer": "timer", "tooltip": "tooltip",
+]
+private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
+private let namedGroupRoles: Set<String> = ["Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic"]
+private let webCore = Bundle(identifier: "com.apple.WebCore")
+
+private func webKitString(_ key: String) -> String {
+  webCore?.localizedString(forKey: key, value: key, table: nil) ?? key
+}
+private let traitTextEntry = UIAccessibilityTraits(rawValue: 1 << 18)
+private let traitRadio = UIAccessibilityTraits(rawValue: 1 << 20)
+private let traitTab = UIAccessibilityTraits(rawValue: 1 << 28)
+private let traitPopUp = UIAccessibilityTraits(rawValue: 1 << 40)
+private let traitReadOnly = UIAccessibilityTraits(rawValue: 1 << 51)
+private let traitMath = UIAccessibilityTraits(rawValue: 1 << 42)
+private let traitMenuItem = UIAccessibilityTraits(rawValue: 1 << 52)
 private let showMenuName = Bundle(for: UIView.self).localizedString(forKey: "Show Menu", value: "Show Menu", table: nil)
 
 struct AXCustomAction: Equatable {
@@ -82,6 +106,8 @@ struct AXItem: Equatable {
   var scroll: Array<CGFloat>?
   var kind: UInt8 = 0
   var relevant: UInt8 = 0
+  var level: UInt32 = 0
+  var hasPopup: UInt8 = 0
   var customActions: Array<AXCustomAction> = []
 
   func changes(from previous: AXItem) -> UInt8 {
@@ -150,9 +176,12 @@ private struct Reader {
     while true {
       switch u8() {
       case 0:
-        if item.kind == Kind.text.rawValue, item.label.isEmpty {
-          item.label = item.value
-          item.value = ""
+        if item.kind == Kind.text.rawValue {
+          if item.label.isEmpty {
+            item.label = item.value
+            item.value = ""
+          }
+          item.label = item.label.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return (id, item)
       case 1: item.label = text()
@@ -161,9 +190,11 @@ private struct Reader {
       case 4, 5: _ = text()
       case 6: item.numeric = f64()
       case 7, 8, 9: _ = f64()
-      case 10, 11, 12: _ = u32()
+      case 10: item.level = u32()
+      case 11, 12: _ = u32()
       case 13: item.live = u8()
-      case 14, 15, 16, 17: _ = u8()
+      case 15: item.hasPopup = u8()
+      case 14, 16, 17: _ = u8()
       case 18: at += 4 * Int(u32())
       case 19:
         let coefficients = (0..<6).map { _ in f32() }
@@ -196,6 +227,7 @@ final class AXElement: UIAccessibilityElement {
 
   private var item: AXItem { model.items[id] ?? AXItem() }
   private var kind: Kind { Kind(rawValue: item.kind) ?? .none }
+  private var isSeparator: Bool { kind == .none && model.roleName(item.role) == "separator" }
 
   override var isAccessibilityElement: Bool {
     get { true }
@@ -203,7 +235,7 @@ final class AXElement: UIAccessibilityElement {
   }
 
   override var accessibilityLabel: String? {
-    get { item.label }
+    get { isSeparator && item.label.isEmpty ? webKitString("separator") : item.label }
     set {}
   }
 
@@ -216,11 +248,13 @@ final class AXElement: UIAccessibilityElement {
     get {
       let item = item
       switch kind {
-      case .checkbox, .toggle:
+      case .checkbox, .toggle, .radio:
         return ["0", "0", "1", "2"][Int(min(item.toggled, 3))]
+      case .heading:
+        return item.level > 0 ? String(item.level) : nil
       case .adjustable, .progress:
         if !item.value.isEmpty { return item.value }
-        guard let number = item.numeric else { return nil }
+        guard let number = item.numeric else { return kind == .progress ? "0" : nil }
         return number.rounded() == number ? String(Int(number)) : String(number)
       default:
         if item.toggled != 0, kind == .button { return ["0", "0", "1", "2"][Int(min(item.toggled, 3))] }
@@ -238,24 +272,31 @@ final class AXElement: UIAccessibilityElement {
   override var accessibilityTraits: UIAccessibilityTraits {
     get {
       let item = item
+      let isMenuItem = model.roleName(item.role).hasPrefix("menuitem")
       var traits: UIAccessibilityTraits =
         switch kind {
         case .text: .staticText
-        case .button, .popupButton, .menuItem, .option: .button
-        case .tab: [.button]
+        case .button: item.hasPopup != 0 ? traitPopUp : .button
+        case .popupButton: traitPopUp
+        case .menuItem: traitMenuItem
+        case .option: []
+        case .tab: traitTab
         case .link: .link
         case .heading: .header
         case .image: .image
-        case .checkbox, .toggle: [.button, .toggleButton]
-        case .radio: .button
-        case .textField: []
-        case .searchField: .searchField
+        case .checkbox, .toggle: isMenuItem ? [.toggleButton, traitMenuItem] : [.button, .toggleButton]
+        case .radio: isMenuItem ? [.toggleButton, traitMenuItem] : [.toggleButton, traitRadio]
+        case .textField: traitTextEntry
+        case .searchField: [.searchField, traitTextEntry]
         case .adjustable: .adjustable
-        case .progress: [.staticText, .updatesFrequently]
-        case .none, .embedded: []
+        case .progress: []
+        case .none: isSeparator ? .notEnabled : model.roleName(item.role) == "math" ? traitMath : []
+        case .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
-      if item.selected == 2 || (kind == .radio && item.toggled == 2) { traits.insert(.selected) }
+      if item.selected == 2 || (accessibilityContainer as? AXList)?.accessibilityTraits.contains(.selected) == true {
+        traits.insert(.selected)
+      }
       if item.flags & flagDisabled != 0 { traits.insert(.notEnabled) }
       return traits
     }
@@ -320,12 +361,21 @@ final class AXList: UIAccessibilityElement {
   }
 
   override var accessibilityContainerType: UIAccessibilityContainerType {
-    get { .list }
+    get { model.items[id].flatMap(model.containerType) ?? .none }
     set {}
   }
 
   override var accessibilityLabel: String? {
-    get { model.items[id].flatMap { $0.label.isEmpty ? nil : $0.label } }
+    get { model.containerLabel(id) }
+    set {}
+  }
+
+  override var accessibilityTraits: UIAccessibilityTraits {
+    get {
+      guard let item = model.items[id] else { return [] }
+      if model.roleName(item.role) == "tablist" { return .tabBar }
+      return item.selected == 2 ? .selected : []
+    }
     set {}
   }
 
@@ -349,8 +399,7 @@ final class Accessibility {
   private var listContainers: Dictionary<UInt32, AXList> = [:]
   private var parentOf: Dictionary<ObjectIdentifier, AnyObject> = [:]
   fileprivate var actionOwners: Dictionary<UInt32, UInt32> = [:]
-  private lazy var listRoleCodes: Set<UInt8> = Set(
-    (0...255).map(UInt8.init).filter { listRoles.contains(String(sn_core_a11y_role_name($0))) })
+  private lazy var roleNames: Array<String> = (0...255).map { String(sn_core_a11y_role_name(UInt8($0))) }
   private var lists: Dictionary<UInt32, Array<Any>> = [:]
   private var root: UInt32 = 0
   private var focus: UInt32 = 0
@@ -540,6 +589,7 @@ final class Accessibility {
     collect(start, start: start, container: view, owner: 0, into: &out)
     if surface != noNode {
       view.accessibilityViewIsModal = isModal(surface)
+      view.accessibilityLabel = items[surface].flatMap { roleDescriptions[roleName($0.role)] } == nil ? nil : containerLabel(surface)
     }
     lists[surface] = out
     return out
@@ -562,10 +612,23 @@ final class Accessibility {
       for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
       return
     }
+    if item.kind == Kind.none.rawValue,
+      roleName(item.role) == "separator" && item.children.isEmpty || roleName(item.role) == "math" && !item.label.isEmpty
+    {
+      out.append(element(id, in: container))
+      return
+    }
     if let kind = Kind(rawValue: item.kind), kind != .none {
       if kind == .text, item.label.isEmpty { return }
-      if kind == .textField || kind == .searchField, let field = control(id) {
+      if kind == .textField || kind == .searchField || kind == .adjustable, let field = control(id) {
         field.accessibilityLabel = item.label
+        if kind == .searchField, !field.accessibilityTraits.contains(.searchField) {
+          field.accessibilityTraits = field.accessibilityTraits.union(.searchField)
+        }
+        let isReadOnly = item.flags & flagReadOnly != 0
+        if field.accessibilityTraits.contains(traitReadOnly) != isReadOnly {
+          field.accessibilityTraits = field.accessibilityTraits.symmetricDifference(traitReadOnly)
+        }
         field.accessibilityHint = item.description.isEmpty ? nil : item.description
         field.accessibilityCustomActions = customActions(owner == 0 ? id : owner)
         parentOf[ObjectIdentifier(field)] = container
@@ -575,7 +638,7 @@ final class Accessibility {
       }
       return
     }
-    if id != start, listRoleCodes.contains(item.role) {
+    if id != start, containerType(item) != nil {
       let list = listContainer(id, in: container)
       var inner: Array<Any> = []
       for child in item.children { collect(child, start: start, container: list, owner: owner, into: &inner) }
@@ -585,6 +648,29 @@ final class Accessibility {
       return
     }
     for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+  }
+
+  fileprivate func roleName(_ role: UInt8) -> String {
+    roleNames[Int(role)]
+  }
+
+  fileprivate func containerType(_ item: AXItem) -> UIAccessibilityContainerType? {
+    let role = roleName(item.role)
+    if listRoles.contains(role) { return .list }
+    if cellRoles.contains(role), item.selected == 2 { return UIAccessibilityContainerType.none }
+    if landmarkRoles.contains(role) { return .landmark }
+    if roleDescriptions[role] != nil || (namedGroupRoles.contains(role) && !item.label.isEmpty) {
+      return .semanticGroup
+    }
+    return nil
+  }
+
+  fileprivate func containerLabel(_ id: UInt32) -> String? {
+    guard let item = items[id] else { return nil }
+    let description = roleDescriptions[roleName(item.role)].map(webKitString)
+    let name = roleName(item.role) == "tooltip" || cellRoles.contains(roleName(item.role)) ? "" : item.label
+    let parts = [name, description ?? ""].filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
   }
 
   private func listContainer(_ id: UInt32, in container: AnyObject) -> AXList {
@@ -788,11 +874,7 @@ final class Accessibility {
         if traits.contains(.toggleButton) {
           out["checked"] = ["0": "false", "1": "true", "2": "mixed"][object.accessibilityValue ?? "0"] ?? "false"
         }
-        if traits.contains(.selected) {
-          if kind == .radio { out["checked"] = "true" } else { out["selected"] = true }
-        } else if kind == .radio {
-          out["checked"] = "false"
-        }
+        if traits.contains(.selected) { out["selected"] = true }
         if traits.contains(.notEnabled) { out["disabled"] = true }
         switch object.accessibilityExpandedStatus {
         case .expanded: out["expanded"] = true
@@ -813,7 +895,9 @@ final class Accessibility {
     }
     let title = items[root]?.label ?? ""
     let data =
-      (try? JSONSerialization.data(withJSONObject: ["active": isActive, "title": title, "containers": containers]))
+      (try? JSONSerialization.data(withJSONObject: [
+        "active": isActive, "title": title, "trimsText": true, "containers": containers,
+      ]))
       ?? Data()
     return String(decoding: data, as: UTF8.self)
   }

@@ -1,0 +1,202 @@
+export type A11yPage = { html: string; setup?: string };
+
+export const a11yPages: Record<string, A11yPage> = {
+  text: {
+    html: `<h1>Heading one</h1>
+<h2>Heading two</h2>
+<h3>Heading three</h3>
+<h4>Heading four</h4>
+<h5>Heading five</h5>
+<h6>Heading six</h6>
+<div role="heading" aria-level="7">Heading seven</div>
+<p>Plain paragraph text.</p>
+<p>Mixed <b>bold</b>, <em>emphasis</em>, <code>code</code>, <mark>marked</mark>, <del>deleted</del>, <ins>inserted</ins>, <s>struck</s>, <abbr title="HyperText Markup Language">HTML</abbr>, <time datetime="2026-12-14">today</time>, <q>quoted</q>, H<sub>2</sub>O, and x<sup>2</sup>.</p>
+<p>A sentence with <a href="#here">an inline link</a> in it.</p>
+<blockquote>Quoted block</blockquote>
+<pre>Preformatted text</pre>
+<address>Address text</address>
+<hr>
+<figure><img alt="Figure image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="40"><figcaption>Figure caption</figcaption></figure>
+<img alt="Plain image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="40">
+<img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="40" height="40">
+<div role="img" aria-label="ARIA image">🙂</div>
+<svg width="40" height="40" role="img"><title>SVG image</title><rect width="40" height="40"/></svg>
+<p lang="fr">Bonjour le monde.</p>
+<p dir="rtl" lang="ar">مرحبا</p>`,
+  },
+  lists: {
+    html: `<ul><li>Bullet one</li><li>Bullet two</li></ul>
+<ol><li>Number one</li><li>Number two</li><li>Number three</li></ol>
+<dl><dt>Term</dt><dd>Definition</dd></dl>
+<ul role="list" style="list-style: none"><li>Styled one</li><li>Styled two</li></ul>
+<div role="list"><div role="listitem">ARIA item one</div><div role="listitem">ARIA item two</div></div>
+<details><summary>Closed details</summary><p>Hidden details text</p></details>
+<details open><summary>Open details</summary><p>Shown details text</p></details>`,
+  },
+  landmarks: {
+    html: `<header><p>Banner text</p></header>
+<nav aria-label="Primary"><a href="#a">Nav link</a></nav>
+<main><p>Main text</p>
+<section aria-label="Named section"><p>Section text</p></section>
+<section><p>Unnamed section text</p></section>
+<article><p>Article text</p></article>
+<aside><p>Aside text</p></aside>
+<form aria-label="Named form"><p>Form text</p></form>
+<search><p>Search landmark text</p></search>
+<div role="region" aria-label="Region"><p>Region text</p></div>
+<div role="note">Note text</div>
+<div role="group" aria-label="Group">Group text</div>
+</main>
+<footer><p>Footer text</p></footer>`,
+  },
+  table: {
+    html: `<table>
+<caption>Table caption</caption>
+<thead><tr><th>Name</th><th>Count</th></tr></thead>
+<tbody><tr><td>Apples</td><td>3</td></tr><tr><td>Pears</td><td>5</td></tr></tbody>
+</table>
+<div role="grid" aria-label="Grid">
+<div role="row"><div role="columnheader">Col A</div><div role="columnheader">Col B</div></div>
+<div role="row"><div role="gridcell">Cell A</div><div role="gridcell" aria-selected="true">Cell B</div></div>
+</div>
+<table role="presentation"><tr><td>Layout cell</td></tr></table>`,
+  },
+  controls: {
+    html: `<button>Button</button>
+<button disabled>Disabled button</button>
+<button aria-pressed="true">Pressed toggle</button>
+<button aria-pressed="false">Unpressed toggle</button>
+<button aria-expanded="false" aria-haspopup="menu">Menu button</button>
+<button aria-expanded="true">Expanded button</button>
+<a href="#target">Link</a>
+<a href="#current" aria-current="page">Current link</a>
+<a>Anchor without href</a>
+<div role="button" tabindex="0">ARIA button</div>
+<div role="button" aria-disabled="true">ARIA disabled button</div>
+<div role="link" tabindex="0">ARIA link</div>
+<label><input type="checkbox" checked> Checked box</label>
+<label><input type="checkbox"> Unchecked box</label>
+<div role="checkbox" aria-checked="mixed" tabindex="0">Mixed box</div>
+<fieldset><legend>Radio group</legend>
+<label><input type="radio" name="r" checked> Radio one</label>
+<label><input type="radio" name="r"> Radio two</label>
+</fieldset>
+<div role="switch" aria-checked="true" tabindex="0">Switch on</div>
+<label><input type="checkbox" switch> Input switch</label>
+<input type="button" value="Input button">
+<input type="submit" value="Submit">
+<input type="reset">
+<input type="image" alt="Image button" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20">`,
+  },
+  fields: {
+    html: `<label>Text <input type="text" value="Typed"></label>
+<input type="text" placeholder="Placeholder only">
+<input type="text" aria-label="ARIA labeled" title="Title tip">
+<label>Email <input type="email"></label>
+<label>Password <input type="password" value="secret"></label>
+<label>Search <input type="search"></label>
+<label>Number <input type="number" value="4"></label>
+<label>Phone <input type="tel"></label>
+<label>Address <input type="url"></label>
+<label>Required <input required></label>
+<label>Invalid <input aria-invalid="true" aria-describedby="error"></label>
+<p id="error">Error text</p>
+<label>Read only <input readonly value="Fixed"></label>
+<label>Disabled <input disabled value="Off"></label>
+<label>Notes <textarea>Two
+lines</textarea></label>
+<div role="textbox" contenteditable aria-label="Editable"></div>
+<label>Date <input type="date" value="2026-12-14"></label>
+<label>Time <input type="time" value="09:30"></label>
+<label>Color <input type="color" value="#ff0000"></label>
+<label>File <input type="file"></label>`,
+  },
+  ranges: {
+    html: `<label>Volume <input type="range" min="0" max="10" value="4"></label>
+<div role="slider" aria-label="ARIA slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="30" aria-valuetext="thirty percent" tabindex="0"></div>
+<div role="spinbutton" aria-label="Spinner" aria-valuemin="1" aria-valuemax="9" aria-valuenow="3" tabindex="0">3</div>
+<label>Loading <progress value="70" max="100"></progress></label>
+<label>Waiting <progress></progress></label>
+<label>Fuel <meter value="0.6"></meter></label>
+<div role="progressbar" aria-label="ARIA progress" aria-valuenow="25"></div>
+<output>Output text</output>`,
+  },
+  selects: {
+    html: `<label>Fruit <select><option>Apple</option><option selected>Pear</option></select></label>
+<label>Colors <select multiple size="3"><option selected>Red</option><option>Green</option><option>Blue</option></select></label>
+<div role="listbox" aria-label="ARIA listbox"><div role="option" aria-selected="true">Option one</div><div role="option" aria-selected="false">Option two</div></div>
+<div role="combobox" aria-expanded="false" aria-label="ARIA combobox" tabindex="0">Choice</div>`,
+  },
+  widgets: {
+    html: `<div role="tablist" aria-label="Tabs">
+<div role="tab" aria-selected="true" tabindex="0">First tab</div>
+<div role="tab" aria-selected="false" tabindex="-1">Second tab</div>
+</div>
+<div role="tabpanel" aria-label="First tab">Panel text</div>
+<div role="menu" aria-label="Menu">
+<div role="menuitem" tabindex="-1">Menu item</div>
+<div role="menuitemcheckbox" aria-checked="true" tabindex="-1">Checked item</div>
+<div role="menuitemradio" aria-checked="false" tabindex="-1">Radio item</div>
+</div>
+<div role="tree" aria-label="Tree">
+<div role="treeitem" aria-expanded="true" tabindex="0">Parent node</div>
+</div>
+<div role="toolbar" aria-label="Toolbar"><button>Tool</button></div>
+<div role="tooltip">Tooltip text</div>
+<div role="dialog" aria-label="Inline dialog"><p>Dialog text</p></div>
+<div role="alert">Alert text</div>
+<div role="status">Status text</div>
+<div role="log">Log text</div>
+<div role="timer">Timer text</div>
+<div role="feed"><div role="article" aria-label="Feed article">Feed text</div></div>
+<div role="math" aria-label="x squared">x²</div>
+<div role="definition">Definition text</div>
+<div role="term">Term text</div>
+<div role="button" aria-roledescription="slide" tabindex="0">Described role</div>
+<button aria-keyshortcuts="Control+S">Save</button>
+<button aria-describedby="hint">Described button</button>
+<p id="hint">Hint text</p>
+<button aria-description="Description attribute">Description button</button>`,
+  },
+  hidden: {
+    html: `<p>Visible text</p>
+<p style="display: none">Display none</p>
+<p style="visibility: hidden">Visibility hidden</p>
+<p hidden>Hidden attribute</p>
+<p aria-hidden="true">ARIA hidden</p>
+<div inert><button>Inert button</button></div>
+<p style="opacity: 0">Transparent text</p>
+<p style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap">Visually hidden</p>
+<p style="position: absolute; left: -9999px">Offscreen text</p>
+<div style="height: 0; overflow: hidden"><p>Zero height</p></div>
+<p>Last text</p>`,
+  },
+  names: {
+    html: `<span id="first">First</span> <span id="second">Second</span>
+<button aria-labelledby="first second">Ignored content</button>
+<button aria-label="ARIA label">Content</button>
+<button title="Title only"></button>
+<button><img alt="Image alt" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20"></button>
+<a href="#img"><img alt="Linked image" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20"></a>
+<a href="#empty"></a>
+<label for="for">Label for</label> <input id="for">
+<button class="generated">Generated</button>
+<style>.generated::before { content: "Before "; } .generated::after { content: " after"; }</style>
+<div aria-label="Generic label">Generic content</div>
+<p><span>Split </span><span>across </span><span>spans</span></p>`,
+  },
+  dialog: {
+    html: `<p>Behind the dialog</p>
+<button>Behind button</button>
+<dialog aria-labelledby="title"><h2 id="title">Dialog title</h2><p>Dialog body</p><button>Close</button></dialog>`,
+    setup: `document.querySelector("dialog").showModal();`,
+  },
+  live: {
+    html: `<div aria-live="polite">Polite region</div>
+<div aria-live="assertive">Assertive region</div>
+<div aria-busy="true">Busy region</div>
+<button popovertarget="pop">Popover button</button>
+<div id="pop" popover>Popover text</div>`,
+    setup: `document.getElementById("pop").showPopover();`,
+  },
+};

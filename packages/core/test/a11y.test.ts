@@ -285,3 +285,34 @@ it("names the root after the document title, as Chromium does", async () => {
   ]);
   await app.destroy();
 });
+
+it("compares text trimmed, and skips whitespace-only text, when the screen reader trims it as Safari does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "StaticText", kind: "text", name: " " },
+      { id: 3, role: "StaticText", kind: "text", name: " Checked box" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 3, kind: "text", label: "Checked box", frame: [0, 0, 0, 0] },
+        ],
+        next: [3],
+        previous: [3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  expect(readerMismatches(root, { ...reader, trimsText: false })).not.toEqual(
+    [],
+  );
+});
