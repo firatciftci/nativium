@@ -134,3 +134,42 @@ it("applies one adopted sheet in every scope that adopts it, and edits reach eac
   document.adoptedStyleSheets = [];
   expect(color()).toBe("rgb(0, 0, 0)");
 });
+
+it("parses @view-transition into CSSViewTransitionRule as Chromium does", () => {
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`@view-transition { navigation: auto; types: slide forwards; }
+@view-transition { navigation: bogus; types: none; }
+@view-transition { types: a, b; }
+@view-transition { foo: bar; navigation: auto; navigation: none }
+@view-transition x { navigation: auto; }
+@view-transition { types: x; navigation: AUTO; }
+@view-transition { types: -ua-x; }
+@view-transition { navigation: auto !important; }
+@media screen { @view-transition { navigation: auto; } }`);
+  const rules = [...sheet.cssRules].map((rule) =>
+    rule instanceof CSSViewTransitionRule
+      ? [rule.cssText, rule.navigation, [...rule.types]]
+      : [rule.constructor.name],
+  );
+  expect(rules).toEqual([
+    [
+      "@view-transition { navigation: auto; types: slide forwards; }",
+      "auto",
+      ["slide", "forwards"],
+    ],
+    ["@view-transition { types: none; }", "", []],
+    ["@view-transition { }", "", []],
+    ["@view-transition { navigation: none; }", "none", []],
+    ["@view-transition { navigation: auto; types: x; }", "auto", ["x"]],
+    ["@view-transition { }", "", []],
+    ["@view-transition { }", "", []],
+    ["CSSMediaRule"],
+  ]);
+  const rule = sheet.cssRules[0] as CSSViewTransitionRule;
+  expect(Object.isFrozen(rule.types)).toBe(true);
+  expect(rule.types).toBe(rule.types);
+  expect(Reflect.get(rule, "type")).toBe(0);
+  expect(Object.prototype.toString.call(rule)).toBe(
+    "[object CSSViewTransitionRule]",
+  );
+});

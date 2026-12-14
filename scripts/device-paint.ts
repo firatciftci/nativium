@@ -107,7 +107,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .anch b { position: absolute; position-anchor: --probe; position-area: bottom; width: 12px; height: 12px; margin: 0; background: rgb(30 60 200); position-try-fallbacks: flip-block; }
 .anch s { position: absolute; position-anchor: --probe; left: anchor(right); top: anchor(top); width: 10px; height: 6px; background: rgb(30 200 60); }
 :root { view-transition-name: none; }
-.g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; }
+.g > .vt { position: absolute; top: 0; left: 20px; width: 40px; height: 12px; padding: 0; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px rgb(30 60 200); view-transition-name: sn-frame; view-transition-group: contain; }
 .vt b { position: absolute; left: 1px; top: 1px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); view-transition-name: sn-probe; }
 .vt b.moved { left: 24px; top: 4px; width: 14px; height: 7px; background: rgb(30 60 200); }
 </style>

@@ -292,15 +292,17 @@ pub enum Part {
     Root,
     Group,
     ImagePair,
+    GroupChildren,
     Old,
     New,
 }
 
 impl Part {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Root,
         Self::Group,
         Self::ImagePair,
+        Self::GroupChildren,
         Self::Old,
         Self::New,
     ];
@@ -310,6 +312,7 @@ impl Part {
             Self::Root => "::view-transition",
             Self::Group => "::view-transition-group",
             Self::ImagePair => "::view-transition-image-pair",
+            Self::GroupChildren => "::view-transition-group-children",
             Self::Old => "::view-transition-old",
             Self::New => "::view-transition-new",
         }
