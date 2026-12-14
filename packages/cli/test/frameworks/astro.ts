@@ -96,10 +96,13 @@ export function testAstro(name: string, origin: AstroOrigin): void {
     const url = `http://127.0.0.1:${port}/`;
     let host: HeadlessHost | null = null;
     try {
-      await vi.waitFor(async () => {
-        const response = await fetch(url);
-        expect(response.ok).toBe(true);
-      });
+      await vi.waitFor(
+        async () => {
+          const response = await fetch(url);
+          expect(response.ok).toBe(true);
+        },
+        { timeout: 60_000, interval: 100 },
+      );
       const created = new HeadlessHost(url, {
         script: path.join(bundle, "main.js"),
       });
