@@ -374,3 +374,9 @@
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
+
+- file: scripts/corpus.ts
+  match: d3
+  kind: upstream
+  reason: "In a release build the d3 route fails identically in the web production build: d3 7.9.2 declares sideEffects false, so Rolldown, Rollup, webpack, and esbuild all drop its re-export of d3-transition, and selection.transition is undefined. https://github.com/d3/d3/issues/4151"
+  track: corpus
