@@ -44,6 +44,8 @@ export const ORACLE_TIMEOUT = 20_000;
 
 export const IMAGE_DELAY = 1000;
 
+export const AHEM_STYLE = addStyle("* { font-family: Ahem !important; }");
+
 const owned = new Map<string, Array<string>>();
 const active: Array<number> = [];
 

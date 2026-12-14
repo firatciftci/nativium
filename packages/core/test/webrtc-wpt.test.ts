@@ -17,9 +17,10 @@ import { wptDifferences } from "./wasm-wpt.ts";
 import {
   hasWebRTCWpt,
   WEBRTC_SUBSET,
+  webrtcBrowser,
   webrtcBundle,
   webrtcCases,
-  webrtcChromium,
+  webrtcPage,
 } from "./webrtc-wpt.ts";
 
 installWindow();
@@ -48,7 +49,7 @@ const cases = isReady
     )
   : ["(no checkout; run pnpm webrtc:wpt)"];
 const { args, context } = inject("phone");
-const { page, browser } = await webrtcChromium(args, context);
+const browser = await webrtcBrowser(args);
 
 afterAll(async () => {
   await browser.close();
@@ -59,7 +60,9 @@ it.skipIf(!isReady).for(cases)(
   { timeout: 60_000 },
   async (name) => {
     const bundle = webrtcBundle(name);
+    const page = await webrtcPage(browser, context);
     const expected = await page.evaluate<WptResult>(bundle);
+    await page.close();
     const actual = (await vm.runInThisContext(bundle)) as WptResult;
     const differences = wptDifferences(actual, expected);
     if (report != null)

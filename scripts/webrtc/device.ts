@@ -27,13 +27,15 @@ import {
   stopCanvas,
   stopVideo,
   transceivers,
+  transports,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
 import { wptDifferences } from "../../packages/core/test/wasm-wpt.ts";
 import {
   WEBRTC_SUBSET,
+  webrtcBrowser,
   webrtcBundle,
-  webrtcChromium,
+  webrtcPage,
 } from "../../packages/core/test/webrtc-wpt.ts";
 
 const serial = process.env.ANDROID_SERIAL;
@@ -204,13 +206,15 @@ const results: Array<[string, boolean]> = [];
 const expected = { replies: ["ping:echo", [2, 4, 6]], state: "connected" };
 try {
   const reference = await desktopChromium();
-  const peer = platform === "ios" ? reference : await androidChrome();
+  let peer = reference;
   try {
     let matched = 0;
-    const wpt = await webrtcChromium(PHONE_ARGS, phone());
+    const wpt = await webrtcBrowser(PHONE_ARGS);
     for (const name of WEBRTC_SUBSET) {
       const bundle = webrtcBundle(name);
-      const theirs = await wpt.page.evaluate<WptResult>(bundle);
+      const page = await webrtcPage(wpt, phone());
+      const theirs = await page.evaluate<WptResult>(bundle);
+      await page.close();
       let ours: WptResult = { status: "timeout", tests: [] };
       try {
         ours = drive(bundle, 60_000) as WptResult;
@@ -219,7 +223,8 @@ try {
       if (differences.length === 0) matched += 1;
       else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
     }
-    await wpt.browser.close();
+    await wpt.close();
+    if (platform === "android") peer = await androidChrome();
     results.push([
       `wpt ${matched}/${WEBRTC_SUBSET.length}`,
       matched === WEBRTC_SUBSET.length,
@@ -236,6 +241,7 @@ try {
       ["stats", stats],
       ["dtmf", dtmf],
       ["certificates", certificates],
+      ["transports", transports],
     ] as Array<[string, () => Promise<unknown>]>) {
       const ours = call(probe);
       const theirs = await reference.page.evaluate(probe);

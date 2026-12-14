@@ -54,4 +54,4 @@ const channel = peer.createDataChannel("chat");
 channel.onmessage = (event) => console.log(event.data);
 ```
 
-Data channels, transceivers, `getStats()`, DTMF, and `RTCPeerConnection.generateCertificate()` all work. A remote track plays in a `<video>` or `<audio>` element through `srcObject`. Remote audio stays silent until an element plays it, as in a browser. To send video, capture a canvas with `canvas.captureStream()`.
+Data channels, transceivers, `getStats()`, DTMF, and `RTCPeerConnection.generateCertificate()` all work. Senders, receivers, and `peer.sctp` have a `transport`, which is an `RTCDtlsTransport` whose `iceTransport` reports its state, gathering state, and selected candidate pair, as it does in Chrome. A remote track plays in a `<video>` or `<audio>` element, through `srcObject`. Remote audio stays silent until an element plays it, as in a browser. To send video, capture a canvas with `canvas.captureStream()`.
