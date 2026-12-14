@@ -60,7 +60,7 @@ fn len(word: &str, units: &Units) -> Option<Len> {
     })
 }
 
-fn four<T: Copy>(values: &[T]) -> Option<[T; 4]> {
+pub(crate) fn four<T: Copy>(values: &[T]) -> Option<[T; 4]> {
     Some(match *values {
         [a] => [a, a, a, a],
         [a, b] => [a, b, a, b],

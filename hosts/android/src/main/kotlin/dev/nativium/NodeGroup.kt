@@ -14,7 +14,20 @@ import android.graphics.Shader
 import android.view.View
 import android.view.ViewGroup
 
+internal fun View.isPresentedNatively(): Boolean {
+  var current: View = this
+  while (true) {
+    val parent = current.parent as? View ?: return false
+    if (parent is NodeView && (parent.field === current || parent.embedded === current)) return true
+    current = parent
+  }
+}
+
 internal abstract class NodeGroup(context: Context) : ViewGroup(context) {
+  override fun notifySubtreeAccessibilityStateChanged(child: View, source: View, changeType: Int) {
+    if (source.isPresentedNatively()) super.notifySubtreeAccessibilityStateChanged(child, source, changeType)
+  }
+
   fun insert(view: NodeView) {
     var low = firstNode()
     var high = childCount

@@ -894,6 +894,16 @@ idl(UserActivation);
 
 export const userActivation = new UserActivation();
 
+const autoplay = { isAllowed: false };
+
+export function allowAutoplay(isAllowed: boolean): void {
+  autoplay.isAllowed = isAllowed;
+}
+
+export function isAutoplayAllowed(): boolean {
+  return autoplay.isAllowed || userActivation.hasBeenActive;
+}
+
 export function grantActivation(): void {
   const state = activation();
   state.hasBeenActive = true;

@@ -123,6 +123,7 @@ import {
   textEntries,
   writeClipboard,
 } from "./web/clipboard.ts";
+import { cookiesChanged } from "./web/cookie-store.ts";
 import { internalFetch } from "./web/csp.ts";
 import Device from "./web/device.native.ts";
 import Editor from "./web/editor.native.ts";
@@ -4644,7 +4645,8 @@ Files.on("picked", ({ node, files }) => {
     fire(input, "cancel", { bubbles: true });
     return;
   }
-  input.files = new FileList(files as Array<File>);
+  const picked: Array<unknown> = files;
+  input.files = new FileList(picked as Array<File>);
   fire(input, "input", { bubbles: true, composed: true });
   fire(input, "change", { bubbles: true });
 });
@@ -4796,6 +4798,7 @@ export class SNDocument extends EventTarget {
 
   set cookie(value: unknown) {
     nativeHost()?.setCookie?.(this.URL, String(value));
+    cookiesChanged();
   }
 
   hasFocus(): boolean {

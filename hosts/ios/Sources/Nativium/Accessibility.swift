@@ -231,7 +231,13 @@ final class AXElement: UIAccessibilityElement {
   }
 
   override var accessibilityLabel: String? {
-    get { isSeparator && item.label.isEmpty ? webKitString("separator") : item.label }
+    get {
+      let item = item
+      if isSeparator && item.label.isEmpty { return webKitString("separator") }
+      if kind == .none, let text = model.listItemText(item) { return text }
+      if kind == .none, model.roleName(item.role) == "ListMarker" { return markerText(item.label) }
+      return item.label
+    }
     set {}
   }
 
@@ -614,6 +620,15 @@ final class Accessibility {
       out.append(element(id, in: container))
       return
     }
+    if listItemText(item) != nil {
+      out.append(element(id, in: container))
+      for child in item.children {
+        if let marker = items[child], roleName(marker.role) == "ListMarker", !markerText(marker.label).isEmpty {
+          out.append(element(child, in: container))
+        }
+      }
+      return
+    }
     if let kind = Kind(rawValue: item.kind), kind != .none {
       if kind == .text, item.label.isEmpty { return }
       if kind == .textField || kind == .searchField || kind == .adjustable, let field = control(id) {
@@ -644,6 +659,14 @@ final class Accessibility {
 
   fileprivate func roleName(_ role: UInt8) -> String {
     roleNames[Int(role)]
+  }
+
+  fileprivate func listItemText(_ item: AXItem) -> String? {
+    guard item.kind == Kind.none.rawValue, roleName(item.role) == "listitem" else { return nil }
+    let texts = item.children.compactMap { items[$0] }.filter { roleName($0.role) != "ListMarker" }
+    guard !texts.isEmpty, texts.allSatisfy({ $0.kind == Kind.text.rawValue }) else { return nil }
+    return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+      .joined(separator: " ")
   }
 
   fileprivate func containerType(_ item: AXItem) -> UIAccessibilityContainerType? {
@@ -893,4 +916,9 @@ final class Accessibility {
       ?? Data()
     return String(decoding: data, as: UTF8.self)
   }
+}
+
+private func markerText(_ label: String) -> String {
+  let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+  return trimmed.count > 1 && trimmed.hasSuffix(".") ? String(trimmed.dropLast()) : trimmed
 }

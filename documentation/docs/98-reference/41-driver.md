@@ -60,6 +60,14 @@ Saves a PNG screenshot of the device. With a selector, it first scrolls that con
 nativium drive screenshot [selector] [dx] [dy]
 ```
 
+## autoplay
+
+Lets media elements and Web Audio start without a user activation until the app reloads, the way Chromium's `--autoplay-policy=no-user-gesture-required` switch does. It's for tests: only dev builds and builds with the driver have it.
+
+```sh
+nativium drive autoplay
+```
+
 ## tap
 
 Taps the center of the matched element, or a point, through the host's own touch handling. A tap that lands on an iframe goes into the frame's web view as a real touch, so the page inside the frame receives it (on iOS, only in debug builds).

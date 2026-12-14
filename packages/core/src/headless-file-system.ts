@@ -19,7 +19,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { isMainThread, workerData } from "node:worker_threads";
+import { isMainThread, threadId, workerData } from "node:worker_threads";
 import type { HeadlessStub } from "./headless-web-natives.ts";
 
 const root = { path: "" };
@@ -53,11 +53,49 @@ function lockKey(origin: string, file: string): string {
   return encodeURIComponent(`${origin}\n${file}`);
 }
 
-export function fileSystemStub(): HeadlessStub {
-  const files = new Map<number, number>();
-  const tokens = new Map<number, string>();
-  const locks = path.join(fileSystemRoot(), "locks");
-  mkdirSync(locks, { recursive: true });
+type Opened = { files: Map<number, number>; tokens: Map<number, string> };
+
+const owners = new Map<string, Opened>();
+const ids = { next: 1, windows: 0 };
+
+function lockFolder(): string {
+  const target = path.join(fileSystemRoot(), "locks");
+  mkdirSync(target, { recursive: true });
+  return target;
+}
+
+export function workerOwner(thread: number): string {
+  return `t${thread}`;
+}
+
+export function windowOwner(): string {
+  ids.windows += 1;
+  return `t${threadId}w${ids.windows}`;
+}
+
+export function unlockFileSystem(owner: string): void {
+  const locks = lockFolder();
+  for (const name of readdirSync(locks))
+    if (name.endsWith(` ${owner}`))
+      rmSync(path.join(locks, name), { force: true });
+}
+
+export function closeFileSystem(owner: string): void {
+  const opened = owners.get(owner);
+  owners.delete(owner);
+  if (opened != null) {
+    for (const found of opened.files.values()) closeSync(found);
+    opened.files.clear();
+    opened.tokens.clear();
+  }
+  unlockFileSystem(owner);
+}
+
+export function fileSystemStub(owner: string): HeadlessStub {
+  const opened: Opened = { files: new Map(), tokens: new Map() };
+  owners.set(owner, opened);
+  const { files, tokens } = opened;
+  const locks = lockFolder();
   const descriptor = (file: number): number => {
     const found = files.get(file);
     if (found == null)
@@ -103,13 +141,17 @@ export function fileSystemStub(): HeadlessStub {
     modified: (origin: string, file: string) =>
       statSync(resolve(origin, file)).mtimeMs,
     open: (origin: string, file: string) => {
-      const opened = openSync(resolve(origin, file), "r+");
-      files.set(opened, opened);
-      return opened;
+      const found = openSync(resolve(origin, file), "r+");
+      const id = ids.next;
+      ids.next += 1;
+      files.set(id, found);
+      return id;
     },
     close: (file: number) => {
-      closeSync(descriptor(file));
+      const found = files.get(file);
+      if (found == null) return;
       files.delete(file);
+      closeSync(found);
     },
     read: (file: number, offset: number, length: number) => {
       const bytes = new Uint8Array(length);
@@ -140,7 +182,7 @@ export function fileSystemStub(): HeadlessStub {
           return 0;
       }
       const token = 1 + Math.floor(Math.random() * 0x7f_ff_ff_ff);
-      const name = `${key} ${mode} ${token}`;
+      const name = `${key} ${mode} ${token} ${owner}`;
       writeFileSync(path.join(locks, name), "");
       tokens.set(token, name);
       return token;

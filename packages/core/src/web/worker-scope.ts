@@ -290,6 +290,10 @@ if (service == null) {
     ServiceWorkerRegistration,
     SyncManager,
   } = serviceObjects();
+  Reflect.deleteProperty(
+    Reflect.get(ServiceWorkerRegistration as object, "prototype") as object,
+    "cookies",
+  );
   const exposed = {
     Notification,
     PushManager,
@@ -319,6 +323,8 @@ if (service != null) {
     registration: active.registration,
     serviceWorker: active.serviceWorker,
     skipWaiting: active.skipWaiting,
+    cookieStore: active.cookieStore,
+    oncookiechange: null,
     oninstall: null,
     onactivate: null,
     onfetch: null,

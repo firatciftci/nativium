@@ -477,7 +477,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
               loaded()
             }
           }
-        }
+        } +
+        listOfNotNull(
+          next.borderImage?.let { border ->
+            border.layer.url?.let { url ->
+              root.images.layer(url, border.layer) { width, height ->
+                border.natural = floatArrayOf(width, height)
+                loaded()
+              }
+            }
+          },
+        )
     }
     if (next.backdrop.isNotEmpty() != effects.backdrop.isNotEmpty()) {
       if (next.backdrop.isEmpty()) {
@@ -875,7 +885,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   internal fun fillPrintImage() {
     val source = image ?: return
-    if (bitmap != null) return
+    if (bitmap != null || source.startsWith(SNAPSHOT_SCHEME)) return
     val width = (imageRect[2] * root.density).roundToInt()
     val height = (imageRect[3] * root.density).roundToInt()
     if (width <= 0 || height <= 0) return
@@ -1001,7 +1011,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         canvas.clipOutRect((hole[0] - dx) * density, (hole[1] - dy) * density, (hole[0] - dx + hole[2]) * density, (hole[1] - dy + hole[3]) * density)
       }
     }
-    canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+    val image = effects.borderImage?.takeIf { it.isReady }
+    if (image != null) {
+      canvas.drawBorderImage(image, root.density, root::borderImagePieces)
+    } else {
+      canvas.drawBorders(0f, 0f, w, h, outer, Edges(border, borderColor, borderInner, borderStyle), fill)
+    }
     canvas.restoreToCount(clipped)
   }
 

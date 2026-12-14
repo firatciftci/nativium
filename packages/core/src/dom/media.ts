@@ -20,7 +20,12 @@ import {
 import { audioSessionMediaChanged } from "#web/audio-session";
 import { addImageSource } from "#web/canvas";
 import { isAllowedURL } from "#web/csp";
-import { DOMException, Event, userActivation } from "#web/events";
+import {
+  DOMException,
+  Event,
+  isAutoplayAllowed,
+  userActivation,
+} from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
 import MediaView from "#web/media.native";
@@ -596,9 +601,7 @@ class Media {
   }
 
   private get isAllowed(): boolean {
-    return (
-      this.muted || userActivation.hasBeenActive || userActivation.isActive
-    );
+    return this.muted || isAutoplayAllowed() || userActivation.isActive;
   }
 
   private seeked(time: number): void {

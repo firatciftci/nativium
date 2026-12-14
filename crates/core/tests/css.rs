@@ -2696,3 +2696,45 @@ fn scrollbar_width_none_hides_scroll_indicators() {
         sn_core_free(core);
     }
 }
+
+#[test]
+fn border_image_pieces_follow_the_repeat_rules() {
+    use nativium_core::paint::border_image_pieces;
+    let area = [0.0, 0.0, 80.0, 60.0];
+    let stretch = border_image_pieces([30.0, 30.0], [10.0; 4], false, [10.0; 4], area, [0, 0]);
+    assert_eq!(stretch.len(), 8);
+    assert_eq!(stretch[4].source, [10.0, 0.0, 10.0, 10.0]);
+    assert_eq!(stretch[4].dest, [10.0, 0.0, 60.0, 10.0]);
+    assert_eq!(stretch[4].tile, [60.0, 10.0]);
+    let repeat = border_image_pieces([30.0, 30.0], [10.0; 4], true, [5.0; 4], area, [1, 1]);
+    assert_eq!(repeat.len(), 9);
+    assert_eq!(repeat[4].tile, [5.0, 5.0]);
+    assert_eq!(repeat[4].start, [2.5, 0.0]);
+    assert_eq!(repeat[8].tile, [5.0, 5.0]);
+    let round = border_image_pieces([30.0, 30.0], [10.0; 4], false, [8.0; 4], area, [2, 2]);
+    assert_eq!(round[4].tile, [64.0 / 8.0, 8.0]);
+    assert_eq!(round[6].tile, [8.0, 44.0 / 6.0]);
+    let space = border_image_pieces([30.0, 30.0], [10.0; 4], false, [7.0; 4], area, [3, 3]);
+    assert_eq!(space[4].tile, [7.0, 7.0]);
+    assert_eq!(space[4].start[0], 7.0 + (66.0 - 63.0) / 10.0);
+    assert_eq!(space[4].step[0], 7.0 + 0.3);
+    let crowded = border_image_pieces([30.0, 30.0], [10.0; 4], false, [50.0; 4], area, [0, 0]);
+    assert!(
+        crowded[0].dest[2..]
+            .iter()
+            .all(|side| (side - 30.0).abs() < 1e-4)
+    );
+}
+
+#[test]
+fn border_image_edge_widths_snap_like_blink() {
+    use nativium_core::paint::snap_edge_widths;
+    assert_eq!(
+        snap_edge_widths([10.5; 4], [0.0, 0.0, 42.0, 42.0]),
+        [10.0; 4]
+    );
+    assert_eq!(
+        snap_edge_widths([10.5, 21.0, 10.5, 21.0], [0.0, 0.0, 42.0, 21.0]),
+        [11.0, 21.0, 10.0, 21.0]
+    );
+}

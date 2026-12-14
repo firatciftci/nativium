@@ -347,6 +347,7 @@ final class NodeView: UIView {
   private var outlineLayer: OutlineLayer?
   private var resizerLayer: ResizerLayer?
   private var clipText: ClipTextLayer?
+  private var borderImageLayer: BorderImageLayer?
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
   private var filterLayer: CALayer?
@@ -496,8 +497,9 @@ final class NodeView: UIView {
     let radii = node.radii
     borderRadii = radii
     let background = node.visible ? node.background.cgColor : nil
-    let colors = borderColors.map { node.visible ? $0.cgColor : nil }
-    let inner = innerColors.map { node.visible ? $0.cgColor : nil }
+    let border = node.visible ? effects.borderImage.flatMap { $0.isReady ? $0 : nil } : nil
+    let colors = borderColors.map { node.visible && border == nil ? $0.cgColor : nil }
+    let inner = innerColors.map { node.visible && border == nil ? $0.cgColor : nil }
     let backgrounds = node.visible ? effects.backgrounds : []
     let colorClipsText = backgrounds.last?.clip == 3
     let boxBackgrounds = backgrounds.filter { $0.clip < 3 }
@@ -585,6 +587,22 @@ final class NodeView: UIView {
       clip.decoration = Decoration(
         origin: area.origin, size: area.size, background: colorClipsText ? background : nil, edges: edges, radii: radii,
         padding: node.padding, backgrounds: textBackgrounds)
+    }
+
+    if let border {
+      let drawn = borderImageLayer ?? BorderImageLayer()
+      if borderImageLayer == nil { borderImageLayer = drawn }
+      if let anchor = clipText ?? face ?? backdropLayer ?? shadowLayer {
+        layer.insertSublayer(drawn, above: anchor)
+      } else if drawn.superlayer !== layer {
+        layer.insertSublayer(drawn, at: 0)
+      }
+      drawn.contentsScale = scale
+      drawn.frame = border.area
+      drawn.border = border
+    } else {
+      borderImageLayer?.removeFromSuperlayer()
+      borderImageLayer = nil
     }
 
     let outer = node.visible ? effects.outer : []
