@@ -1,0 +1,285 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 06:08:32 -0500
+Subject: [PATCH] Let the host make an object refuse private elements
+
+V8 throws "WebAssembly objects are opaque" when code adds a private
+field, method, or accessor to a WebAssembly GC object. A host that stands
+for such an object with a proxy or a host object can now mark it with
+IHermesOpaqueObjects::setOpaque, and adding a private element to it then
+throws the same TypeError. A private name check on it returns false. The
+mark is an internal property, so only proxies and host objects pay for
+the lookup when a private element is added.
+---
+ API/hermes/hermes.cpp                    | 10 ++++
+ API/hermes/hermes.h                      | 19 +++++++
+ include/hermes/VM/InternalProperties.def |  1 +
+ include/hermes/VM/JSObject.h             |  7 +++
+ include/hermes/VM/NativeFunctions.def    |  1 +
+ lib/VM/JSLib/HermesInternal.cpp          |  8 +++
+ lib/VM/JSObject.cpp                      | 31 +++++++++++
+ test/hermes/opaque-private-elements.js   | 67 ++++++++++++++++++++++++
+ 8 files changed, 144 insertions(+)
+ create mode 100644 test/hermes/opaque-private-elements.js
+
+diff --git a/API/hermes/hermes.cpp b/API/hermes/hermes.cpp
+index 2ba39004..2e4ebaab 100644
+--- a/API/hermes/hermes.cpp
++++ b/API/hermes/hermes.cpp
+@@ -289,6 +289,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+                                 public IHermesPromiseJobs,
+                                 public IHermesCodeGeneration,
+                                 public IHermesHTMLDDA,
++                                public IHermesOpaqueObjects,
+                                 public IHermesGlobalIndices,
+                                 public IHermesWindowProxy,
+                                 public IHermesDynamicImport,
+@@ -1393,6 +1394,7 @@ class HermesRuntimeImpl final : public HermesRuntime,
+       const jsi::Value &after) override;
+   void setCodeGenerationCallback(const jsi::Value &callback) override;
+   void setIsHTMLDDA(const jsi::Object &object) override;
++  void setOpaque(const jsi::Object &object) override;
+   void setGlobalIndexHandler(
+       const jsi::Object &global,
+       const jsi::Function &handler) override;
+@@ -1707,6 +1709,8 @@ jsi::ICast *HermesRuntimeImpl::castInterface(const jsi::UUID &interfaceUUID) {
+     return static_cast<IHermesCodeGeneration *>(this);
+   } else if (interfaceUUID == IHermesHTMLDDA::uuid) {
+     return static_cast<IHermesHTMLDDA *>(this);
++  } else if (interfaceUUID == IHermesOpaqueObjects::uuid) {
++    return static_cast<IHermesOpaqueObjects *>(this);
+   } else if (interfaceUUID == IHermesGlobalIndices::uuid) {
+     return static_cast<IHermesGlobalIndices *>(this);
+   } else if (interfaceUUID == IHermesDetachableBuffers::uuid) {
+@@ -1772,6 +1776,12 @@ void HermesRuntimeImpl::setIsHTMLDDA(const jsi::Object &object) {
+   vm::vmcast<vm::JSObject>(phv(object))->setIsHTMLDDA();
+ }
+ 
++void HermesRuntimeImpl::setOpaque(const jsi::Object &object) {
++  vm::GCScope gcScope(runtime_);
++  vm::JSObject::setOpaque(
++      vm::Handle<vm::JSObject>::vmcast(&phv(object)), runtime_);
++}
++
+ void HermesRuntimeImpl::setGlobalIndexHandler(
+     const jsi::Object &global,
+     const jsi::Function &handler) {
+diff --git a/API/hermes/hermes.h b/API/hermes/hermes.h
+index 56203d54..a128f7e8 100644
+--- a/API/hermes/hermes.h
++++ b/API/hermes/hermes.h
+@@ -273,6 +273,25 @@ class HERMES_EXPORT IHermesHTMLDDA : public jsi::ICast {
+   ~IHermesHTMLDDA() = default;
+ };
+ 
++/// Interface for host objects that refuse private elements, as V8's
++/// WebAssembly objects do.
++class HERMES_EXPORT IHermesOpaqueObjects : public jsi::ICast {
++ public:
++  static constexpr jsi::UUID uuid{
++      0x8b1f3e52,
++      0xc47a,
++      0x4d09,
++      0xa6e3,
++      0x51d2f07b9c48};
++
++  /// Make \p object, a proxy or a host object, throw a TypeError when code
++  /// adds a private field, method, or accessor to it.
++  virtual void setOpaque(const jsi::Object &object) = 0;
++
++ protected:
++  ~IHermesOpaqueObjects() = default;
++};
++
+ /// Interface for a global object whose array index properties belong to the
+ /// host, such as the HTML standard's WindowProxy, whose indices are the
+ /// window's child frames.
+diff --git a/include/hermes/VM/InternalProperties.def b/include/hermes/VM/InternalProperties.def
+index 381bd5d8..8023f488 100644
+--- a/include/hermes/VM/InternalProperties.def
++++ b/include/hermes/VM/InternalProperties.def
+@@ -31,6 +31,7 @@ NAMED_PROP(IntlNativeType)
+ NAMED_PROP(NativeState)
+ NAMED_PROP(ArrayBufferExternalFinalizer)
+ NAMED_PROP(ExternalMemoryPressure)
++NAMED_PROP(Opaque)
+ 
+ /// A reserved symbol ID to use for the HC transition to the frozen state.
+ NAMED_PROP(FreezeTransition)
+diff --git a/include/hermes/VM/JSObject.h b/include/hermes/VM/JSObject.h
+index bb04ab1a..9da9955d 100644
+--- a/include/hermes/VM/JSObject.h
++++ b/include/hermes/VM/JSObject.h
+@@ -420,6 +420,13 @@ class JSObject : public GCCell {
+     flags_.isHTMLDDA = 1;
+   }
+ 
++  /// Make \p selfHandle refuse private elements, as V8 does for WebAssembly
++  /// objects. Only a proxy or a host object can be made opaque.
++  static void setOpaque(Handle<JSObject> selfHandle, Runtime &runtime);
++
++  /// \return whether \p self was made opaque with \c setOpaque.
++  static bool isOpaque(JSObject *self, Runtime &runtime);
++
+   /// ES9 9.1 O.[[Extensible]] internal slot
+   bool isExtensible() const {
+     return !flags_.noExtend;
+diff --git a/include/hermes/VM/NativeFunctions.def b/include/hermes/VM/NativeFunctions.def
+index 32a43873..22f634be 100644
+--- a/include/hermes/VM/NativeFunctions.def
++++ b/include/hermes/VM/NativeFunctions.def
+@@ -184,6 +184,7 @@ NATIVE_FUNCTION(hermesInternalGetInstrumentedStats)
+ NATIVE_FUNCTION(hermesInternalGetRuntimeProperties)
+ NATIVE_FUNCTION(hermesInternalGetWeakSize)
+ NATIVE_FUNCTION(hermesInternalIsProxy)
++NATIVE_FUNCTION(hermesInternalSetOpaque)
+ NATIVE_FUNCTION(hermesInternalHasPromise)
+ NATIVE_FUNCTION(hermesInternalTTIReached)
+ NATIVE_FUNCTION(hermesInternalTTRCReached)
+diff --git a/lib/VM/JSLib/HermesInternal.cpp b/lib/VM/JSLib/HermesInternal.cpp
+index 445edc08..78797e55 100644
+--- a/lib/VM/JSLib/HermesInternal.cpp
++++ b/lib/VM/JSLib/HermesInternal.cpp
+@@ -713,6 +713,13 @@ CallResult<HermesValue> hermesInternalIsProxy(void *, Runtime &runtime) {
+   return HermesValue::encodeBoolValue(obj && obj->isProxyObject());
+ }
+ 
++CallResult<HermesValue> hermesInternalSetOpaque(void *, Runtime &runtime) {
++  NativeArgs args = runtime.getCurrentFrame().getNativeArgs();
++  if (Handle<JSObject> obj = args.dyncastArg<JSObject>(0))
++    JSObject::setOpaque(obj, runtime);
++  return HermesValue::encodeUndefinedValue();
++}
++
+ CallResult<HermesValue> hermesInternalHasPromise(void *, Runtime &runtime) {
+   return HermesValue::encodeBoolValue(true);
+ }
+@@ -1214,6 +1221,7 @@ HermesValue createHermesInternalObject(
+         P::copyDataProperties, hermesBuiltinCopyDataProperties, 3);
+     defineInternMethodAndSymbol("isProxy", hermesInternalIsProxy);
+     defineInternMethodAndSymbol("isLazy", hermesInternalIsLazy);
++    defineInternMethodAndSymbol("setOpaque", hermesInternalSetOpaque, 1);
+     defineInternMethod(P::drainJobs, hermesInternalDrainJobs);
+     defineInternMethodAndSymbol(
+         "setPromiseJobCallbacks", hermesInternalSetPromiseJobCallbacks, 3);
+diff --git a/lib/VM/JSObject.cpp b/lib/VM/JSObject.cpp
+index ac3e2035..db552980 100644
+--- a/lib/VM/JSObject.cpp
++++ b/lib/VM/JSObject.cpp
+@@ -2308,12 +2308,43 @@ CallResult<bool> JSObject::defineOwnPropertyInternal(
+       selfHandle, runtime, name, dpFlags, valueOrAccessor, opFlags);
+ }
+ 
++void JSObject::setOpaque(Handle<JSObject> selfHandle, Runtime &runtime) {
++  if (!selfHandle->flags_.proxyObject && !selfHandle->flags_.hostObject)
++    return;
++  if (isOpaque(*selfHandle, runtime))
++    return;
++  [[maybe_unused]] auto res = defineNewOwnProperty(
++      selfHandle,
++      runtime,
++      Predefined::getSymbolID(Predefined::InternalPropertyOpaque),
++      PropertyFlags::privateFieldPropertyFlags(),
++      Runtime::getBoolValue(true));
++  assert(res != ExecutionStatus::EXCEPTION && "marking an object can't throw");
++}
++
++bool JSObject::isOpaque(JSObject *self, Runtime &runtime) {
++  if (!self->flags_.proxyObject && !self->flags_.hostObject)
++    return false;
++  return HiddenClass::findPropertyNoAlloc(
++             self->getClass(runtime),
++             runtime,
++             Predefined::getSymbolID(Predefined::InternalPropertyOpaque))
++      .hasValue();
++}
++
+ ExecutionStatus JSObject::defineNewOwnProperty(
+     Handle<JSObject> selfHandle,
+     Runtime &runtime,
+     SymbolID name,
+     PropertyFlags propertyFlags,
+     Handle<> valueOrAccessor) {
++  if (LLVM_UNLIKELY(
++          propertyFlags.privateName &&
++          (selfHandle->flags_.proxyObject || selfHandle->flags_.hostObject) &&
++          name != Predefined::getSymbolID(Predefined::InternalPropertyOpaque) &&
++          isOpaque(*selfHandle, runtime))) {
++    return runtime.raiseTypeError("WebAssembly objects are opaque");
++  }
+   assert(
+       (!selfHandle->flags_.proxyObject || propertyFlags.privateName) &&
+       "cannot define non-private properties on Proxy");
+diff --git a/test/hermes/opaque-private-elements.js b/test/hermes/opaque-private-elements.js
+new file mode 100644
+index 00000000..969139c7
+--- /dev/null
++++ b/test/hermes/opaque-private-elements.js
+@@ -0,0 +1,67 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O0 -Xhermes-internal-test-methods %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -O -Xhermes-internal-test-methods %s | %FileCheck --match-full-lines %s
++
++// An opaque object refuses private fields, methods, and accessors, as V8's
++// WebAssembly objects do. The expected output is V8's.
++
++class Base {
++  constructor(x) {
++    return x;
++  }
++}
++class Field extends Base {
++  #x = 1;
++  static has(x) {
++    return #x in x;
++  }
++}
++class Method extends Base {
++  #m() {}
++}
++class Accessor extends Base {
++  get #a() {
++    return 1;
++  }
++}
++
++function attempt(name, make) {
++  try {
++    make();
++    print(name + ' ok');
++  } catch (e) {
++    print(name + ' ' + e.constructor.name + ': ' + e.message);
++  }
++}
++
++var opaque = new Proxy({}, {});
++HermesInternal.setOpaque(opaque);
++attempt('field', () => new Field(opaque));
++attempt('method', () => new Method(opaque));
++attempt('accessor', () => new Accessor(opaque));
++print('in ' + Field.has(opaque));
++// CHECK: field TypeError: WebAssembly objects are opaque
++// CHECK-NEXT: method TypeError: WebAssembly objects are opaque
++// CHECK-NEXT: accessor TypeError: WebAssembly objects are opaque
++// CHECK-NEXT: in false
++
++var proxy = new Proxy({}, {});
++attempt('proxy', () => new Field(proxy));
++print('proxy in ' + Field.has(proxy));
++// CHECK-NEXT: proxy ok
++// CHECK-NEXT: proxy in true
++
++var plain = {};
++HermesInternal.setOpaque(plain);
++attempt('plain', () => new Field(plain));
++// CHECK-NEXT: plain ok
++
++HermesInternal.setOpaque(opaque);
++print(Reflect.ownKeys(opaque).length);
++// CHECK-NEXT: 0
