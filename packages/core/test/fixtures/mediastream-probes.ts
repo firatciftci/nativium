@@ -357,6 +357,11 @@ export async function devices(): Promise<unknown> {
   log.push([clone.label, plain(clone.getSettings())]);
   for (const track of [audio, video, clone]) track.stop();
   const made = new OverconstrainedError("width", "why");
-  log.push([made.name, made.message, made.constraint, made instanceof DOMException]);
+  log.push([
+    made.name,
+    made.message,
+    made.constraint,
+    made instanceof DOMException,
+  ]);
   return log;
 }

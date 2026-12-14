@@ -284,7 +284,8 @@ function closest(target: Array<number>, region: Region): Array<number> {
   const y = clamp(ty, region.y);
   const ratio = x / y;
   if (ratio >= region.aspect.min && ratio <= region.aspect.max) return [x, y];
-  const bound = ratio < region.aspect.min ? region.aspect.min : region.aspect.max;
+  const bound =
+    ratio < region.aspect.min ? region.aspect.min : region.aspect.max;
   return onLine(target, region, bound) ?? [x, y];
 }
 
@@ -392,7 +393,10 @@ function canApplyVideo(
   return isFitting(region);
 }
 
-const FIXED: Record<string, number> = { latency: LATENCY, sampleSize: SAMPLE_SIZE };
+const FIXED: Record<string, number> = {
+  latency: LATENCY,
+  sampleSize: SAMPLE_SIZE,
+};
 
 function canApplyAudio(
   choice: AudioChoice,
@@ -412,7 +416,8 @@ function canApplyAudio(
     return exact == null || exact === state;
   }
   if (key === "voiceIsolation") return flag(value).exact !== true;
-  if (key === "sampleRate") choice.rate = narrow(choice.rate, numberRange(value));
+  if (key === "sampleRate")
+    choice.rate = narrow(choice.rate, numberRange(value));
   else if (key === "channelCount")
     choice.channels = narrow(choice.channels, numberRange(value));
   return !isEmpty(choice.rate) && !isEmpty(choice.channels);
@@ -448,7 +453,8 @@ function narrowAdvanced<T>(
     if (!isObject(set)) continue;
     const exact: Dict = {};
     for (const [key, value] of Object.entries(set))
-      exact[key] = isObject(value) && !Array.isArray(value) ? value : { exact: value };
+      exact[key] =
+        isObject(value) && !Array.isArray(value) ? value : { exact: value };
     const tried = narrowAll(make(), [...sets, exact], order, canApply);
     if (tried.found.length > 0) sets.push(exact);
   }
@@ -520,7 +526,8 @@ function selectVideo(
     if (width == null || height == null) continue;
     const [nativeWidth, nativeHeight] = choice.native;
     const isNative = width === nativeWidth && height === nativeHeight;
-    const resizeMode = isNative && !choice.isCropped ? "none" : "crop-and-scale";
+    const resizeMode =
+      isNative && !choice.isCropped ? "none" : "crop-and-scale";
     const keptRate = kept == null ? null : Number(kept.settings.frameRate);
     const frameRate = clamp(
       idealRate ?? keptRate ?? choice.region.rate.max,
@@ -621,7 +628,8 @@ function audioFallback(
   };
   let fallback = 0;
   for (const [key, value] of Object.entries(flags))
-    if (value !== preferred[key]) fallback += key === "echoCancellation" ? 4 : 1;
+    if (value !== preferred[key])
+      fallback += key === "echoCancellation" ? 4 : 1;
   return fallback;
 }
 
@@ -947,7 +955,8 @@ export class MediaDevices extends EventTarget {
       const id = open(pick.device, pick.request);
       if (id === 0) {
         for (const track of opened) track.stop();
-        const kind: Kind = pick.device.kind === "videoinput" ? "video" : "audio";
+        const kind: Kind =
+          pick.device.kind === "videoinput" ? "video" : "audio";
         throw new DOMException(
           `Could not start ${kind} source`,
           "NotReadableError",

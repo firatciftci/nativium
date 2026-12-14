@@ -388,9 +388,7 @@ export class MediaStreamTrack extends EventTarget {
     const slot = trackSlot(this);
     const given = (constraints ?? {}) as Record<string, unknown>;
     slot.constraints =
-      slot.init.apply == null
-        ? structuredClone(given)
-        : slot.init.apply(given);
+      slot.init.apply == null ? structuredClone(given) : slot.init.apply(given);
     return undefined;
   }
 }
