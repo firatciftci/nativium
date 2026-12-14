@@ -336,6 +336,7 @@ async function releaseAndroid(): Promise<number> {
   );
   const id = /applicationId = "([^"]+)"/.exec(gradle)?.[1];
   if (id == null) throw new Error("no applicationId in the generated project");
+  adb("shell", "am", "force-stop", DEV_APP);
   adb("install", "-r", path.join(dist, apk));
   const server = await startServer(FIXTURE, []);
   adb("reverse", `tcp:${PORT}`, `tcp:${PORT}`);
