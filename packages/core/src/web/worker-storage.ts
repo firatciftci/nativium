@@ -1,4 +1,5 @@
 import FDBKeyRange from "#vendor/fake-indexeddb/FDBKeyRange.js";
+import type { Estimate } from "./data-store.ts";
 import type { IDBErrorCode } from "./idb-errors.ts";
 import type {
   DatabaseSchema,
@@ -1776,6 +1777,10 @@ const interfaces = {
   IDBVersionChangeEvent,
 };
 for (const [name, type] of Object.entries(interfaces)) idl(type, {}, name);
+
+export async function storageEstimate(): Promise<Estimate> {
+  return ask((id) => ["estimate", id]) as Promise<Estimate>;
+}
 
 export const storageGlobals = {
   indexedDB: new IDBFactory(TOKEN),

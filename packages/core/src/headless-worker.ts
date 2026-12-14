@@ -12,6 +12,7 @@ import {
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
+import { fileSystemStub } from "./headless-file-system.ts";
 import { headlessWebGPU } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
@@ -93,7 +94,7 @@ const host: Host = {
   webgpu: headlessWebGPU,
   wasm: headlessWasm,
   requestSync,
-  natives: webNatives(),
+  natives: webNatives({ "sn.fs": fileSystemStub() }),
   scriptTools: {
     analyze: analyzeScript,
     transformModule,
