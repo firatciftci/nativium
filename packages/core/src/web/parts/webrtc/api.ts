@@ -191,8 +191,13 @@ function readDescription(reader: Reader): Description {
   return { type: reader.string() as SdpType, sdp: reader.string() };
 }
 
+const described = new WeakMap<object, RTCSessionDescription>();
+
 function describe(found: Description): RTCSessionDescription | null {
-  return found == null ? null : new RTCSessionDescription(found);
+  if (found == null) return null;
+  const known = described.get(found) ?? new RTCSessionDescription(found);
+  described.set(found, known);
+  return known;
 }
 
 function deliver(): void {
@@ -1010,6 +1015,14 @@ export class RTCPeerConnection extends EventTarget {
     if (slot.signalingState === "closed")
       throw new DOMException(
         `Failed to execute 'createOffer' on 'RTCPeerConnection': ${CLOSED_MESSAGE}`,
+        "InvalidStateError",
+      );
+    if (
+      slot.signalingState !== "stable" &&
+      slot.signalingState !== "have-local-offer"
+    )
+      throw new DOMException(
+        "Failed to execute 'createOffer' on 'RTCPeerConnection': PeerConnection cannot create an offer in a state other than stable or have-local-offer.",
         "InvalidStateError",
       );
     const options = dictionary(
