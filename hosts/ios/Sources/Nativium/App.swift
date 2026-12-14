@@ -217,7 +217,7 @@ enum ServiceProbe {
     else { return }
     let service = NativiumNotificationService()
     self.service = service
-    service.serve(info) { content in
+    service.serve(info) { @Sendable content in
       log.notice("service probe: \(content.title, privacy: .public) | \(content.body, privacy: .public)")
       guard !content.title.isEmpty else { return }
       let id = content.userInfo[NotificationContents.keyKey] as? String ?? UUID().uuidString
