@@ -59,7 +59,7 @@ afterAll(async () => {
   server.close();
   await persistent.close();
   rmSync(profile, { recursive: true, force: true });
-});
+}, 60_000);
 
 const KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";

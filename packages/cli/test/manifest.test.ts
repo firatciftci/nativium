@@ -73,7 +73,10 @@ it("writes the manifest's settings into the iOS project", () => {
     ],
   });
   expect(target?.entitlements?.properties).toEqual({
-    "com.apple.developer.associated-domains": ["applinks:app.example.com"],
+    "com.apple.developer.associated-domains": [
+      "applinks:app.example.com",
+      "webcredentials:app.example.com",
+    ],
   });
 });
 

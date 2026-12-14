@@ -147,6 +147,14 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "credentials",
+    globals: ["navigator.credentials", "PublicKeyCredential"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { android: "credentials" },
+  },
+  {
     name: "background-sync",
     globals: ["SyncManager", "PeriodicSyncManager"],
     members: ["sync", "periodicSync"],

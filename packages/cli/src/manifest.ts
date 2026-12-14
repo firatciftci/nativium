@@ -275,6 +275,7 @@ function iosConfig(launch: Launch): NonNullable<NativeConfig["ios"]> {
       entitlements: {
         "com.apple.developer.associated-domains": [
           `applinks:${scope.hostname}`,
+          `webcredentials:${scope.hostname}`,
         ],
       },
     }),

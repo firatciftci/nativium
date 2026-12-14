@@ -76,6 +76,7 @@ export interface Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
@@ -413,6 +414,27 @@ export interface HeadlessContacts {
   choose(contacts: Array<HeadlessContact>): void;
   cancel(): void;
   fail(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessCredentials
+
+`app.credentials` stands in for the passkey provider in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+
+<!-- generated: headless-HeadlessCredentials -->
+
+```ts
+export interface HeadlessCredentials {
+  isAvailable;
+  readonly passkeys: Array<{
+    id: string;
+    rpId: string;
+    userId: string;
+    isDiscoverable: boolean;
+  }>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
