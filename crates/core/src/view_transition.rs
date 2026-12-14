@@ -411,6 +411,7 @@ impl Core {
             if style.display == crate::style::Display::None
                 || crate::tree::is_pseudo(id)
                 || style.view_transition_scope && id != scope
+                || id != scope && self.tree.is_document_root(id)
             {
                 continue;
             }
