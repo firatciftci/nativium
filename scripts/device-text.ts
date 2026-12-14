@@ -515,6 +515,12 @@ async function native(): Promise<Result> {
         if (Date.now() > deadline) throw error;
       }
     }
+    const loaded = Date.now() + 60_000;
+    while (
+      Date.now() < loaded &&
+      !drive(devPort, "document.fonts.status").includes("loaded")
+    )
+      await delay(1000);
     await delay(3000);
     return JSON.parse(JSON.parse(drive(devPort, MEASURE)) as string) as Result;
   } finally {
