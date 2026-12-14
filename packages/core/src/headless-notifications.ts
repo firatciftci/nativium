@@ -1,16 +1,6 @@
-export type HeadlessNotification = {
-  id: string;
-  key: string;
-  title: string;
-  body: string;
-  isSilent: boolean;
-  isRenotify: boolean;
-  requiresInteraction: boolean;
-  buttons: Array<{ action: string; title: string }>;
-  timestamp: number;
-  showAt: number;
-  record: string;
-};
+import type { NotificationRequest } from "./web/notifications.native.ts";
+
+export type HeadlessNotification = NotificationRequest;
 
 type Emit = (event: string, detail: unknown) => void;
 

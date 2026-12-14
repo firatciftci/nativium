@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 
 public enum AppGroup {
@@ -47,13 +49,14 @@ public struct NotificationDraft: Decodable, Sendable {
   public var title: String
   public var body: String
   public var isSilent: Bool
-  public var requiresInteraction: Bool
+  public var icon: String
+  public var image: String
   public var buttons: [Button]
   public var showAt: Double
   public var record: String
 
   public init(
-    id: String, key: String, title: String, body: String, isSilent: Bool, requiresInteraction: Bool, buttons: [Button],
+    id: String, key: String, title: String, body: String, isSilent: Bool, icon: String, image: String, buttons: [Button],
     showAt: Double, record: String
   ) {
     self.id = id
@@ -61,7 +64,8 @@ public struct NotificationDraft: Decodable, Sendable {
     self.title = title
     self.body = body
     self.isSilent = isSilent
-    self.requiresInteraction = requiresInteraction
+    self.icon = icon
+    self.image = image
     self.buttons = buttons
     self.showAt = showAt
     self.record = record
@@ -75,15 +79,53 @@ public enum NotificationContents {
   public static let recordKey = "nativiumRecord"
   public static let plainCategory = "nativium"
 
-  public static func content(_ draft: NotificationDraft) async -> UNMutableNotificationContent {
+  public static func content(_ draft: NotificationDraft, load: @Sendable (URL) async -> Data?) async
+    -> UNMutableNotificationContent
+  {
     let content = UNMutableNotificationContent()
     content.title = draft.title
     content.body = draft.body
     content.sound = draft.isSilent ? nil : .default
     content.userInfo = [idKey: draft.id, silentKey: draft.isSilent, keyKey: draft.key, recordKey: draft.record]
     content.categoryIdentifier = await category(for: draft.buttons)
-    if draft.requiresInteraction { content.interruptionLevel = .active }
+    let (source, box) = draft.image.isEmpty ? (draft.icon, CGSize(width: 320, height: 320)) : (draft.image, CGSize(width: 1800, height: 900))
+    if let url = URL(string: source), !source.isEmpty, let data = await load(url), let attachment = attachment(data, fitting: box) {
+      content.attachments = [attachment]
+    }
     return content
+  }
+
+  static func bundled(_ url: URL, origin: URL?, files: URL) -> URL? {
+    guard let origin, url.scheme == origin.scheme, url.host == origin.host, url.port == origin.port else { return nil }
+    let file = files.appending(path: String(url.path.drop { $0 == "/" })).standardized
+    guard file.path.hasPrefix(files.standardized.path + "/"), FileManager.default.fileExists(atPath: file.path) else { return nil }
+    return file
+  }
+
+  public static func download(_ url: URL) async -> Data? {
+    try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 90)).0
+  }
+
+  static func attachment(_ data: Data, fitting box: CGSize) -> UNNotificationAttachment? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
+      let height = properties[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
+    else { return nil }
+    let scale = min(1, box.width / width, box.height / height)
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: max(1, (max(width, height) * scale).rounded()),
+    ]
+    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).png")
+    guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+      return nil
+    }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { return nil }
+    return try? UNNotificationAttachment(identifier: "image", url: file)
   }
 
   public static func category(for buttons: [NotificationDraft.Button]) async -> String {
