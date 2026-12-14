@@ -115,6 +115,7 @@ pub enum Display {
     Grid,
     InlineGrid,
     WebkitBox,
+    WebkitInlineBox,
     Table,
     InlineTable,
     TableRowGroup,
@@ -136,6 +137,7 @@ impl Display {
                 | Self::InlineFlex
                 | Self::InlineGrid
                 | Self::InlineTable
+                | Self::WebkitInlineBox
         )
     }
 
@@ -176,6 +178,7 @@ impl Display {
             Self::Grid => "grid",
             Self::InlineGrid => "inline-grid",
             Self::WebkitBox => "-webkit-box",
+            Self::WebkitInlineBox => "-webkit-inline-box",
             Self::Table => "table",
             Self::InlineTable => "inline-table",
             Self::TableRowGroup => "table-row-group",
@@ -653,6 +656,7 @@ pub struct ComputedStyle {
     pub scroll_target_group: bool,
     pub shape_outside: Option<Rc<ShapeOutside>>,
     pub shape_margin: Len,
+    pub clip: Option<[Option<f32>; 4]>,
     pub shape_image_threshold: f32,
     pub opacity: f32,
     pub background_color: ColorValue,
@@ -693,6 +697,11 @@ pub struct ComputedStyle {
     pub overflow_anchor: bool,
     pub line_clamp: Option<u32>,
     pub box_orient_vertical: bool,
+    pub box_flex: f32,
+    pub box_ordinal_group: u32,
+    pub box_pack: u8,
+    pub box_align: u8,
+    pub box_reverse: bool,
     pub numeric: u8,
     pub font_features: Rc<str>,
     pub font_variations: Rc<str>,
@@ -1138,6 +1147,7 @@ impl ComputedStyle {
             reading_order: 0,
             shape_outside: None,
             shape_margin: Len::ZERO,
+            clip: None,
             shape_image_threshold: 0.0,
             opacity: 1.0,
             background_color: ColorValue::Rgba(Rgba::TRANSPARENT),
@@ -1178,6 +1188,11 @@ impl ComputedStyle {
             overflow_anchor: true,
             line_clamp: None,
             box_orient_vertical: false,
+            box_flex: 0.0,
+            box_ordinal_group: 1,
+            box_pack: 0,
+            box_align: 0,
+            box_reverse: false,
             numeric: 0,
             font_features: Rc::from(""),
             font_variations: Rc::from(""),
@@ -1356,11 +1371,35 @@ impl ComputedStyle {
         }
     }
 
+    pub fn is_legacy_box(&self) -> bool {
+        match self.display {
+            Display::WebkitBox => !(self.box_orient_vertical && self.line_clamp.is_some()),
+            Display::WebkitInlineBox => true,
+            _ => false,
+        }
+    }
+
+    pub fn clip_rect(&self) -> Option<[Option<f32>; 4]> {
+        self.clip
+            .filter(|_| matches!(self.position, Position::Absolute | Position::Fixed))
+    }
+
     pub fn used_line_height(&self, normal: f32) -> f32 {
+        let whole = |px: f32| {
+            if crate::device::whole_lines() {
+                (px + 1e-4).trunc()
+            } else {
+                px
+            }
+        };
         match self.line_height {
             LineHeight::Normal => normal,
+            LineHeight::Number(number) if crate::device::whole_lines() => {
+                let percent = (f64::from(number) * 100.0) as f32;
+                whole(self.font_size * percent / 100.0)
+            }
             LineHeight::Number(number) => number * self.font_size,
-            LineHeight::Px(px) => px,
+            LineHeight::Px(px) => whole(px),
         }
     }
 }
@@ -1372,6 +1411,8 @@ pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer
     }
 }
 
+const BOX_PACK: [&str; 4] = ["start", "end", "center", "justify"];
+const BOX_ALIGN: [&str; 5] = ["stretch", "start", "end", "center", "baseline"];
 pub const TOUCH_PAN_X: u8 = 1;
 pub const TOUCH_PAN_Y: u8 = 2;
 const TOUCH_PINCH: u8 = 4;
@@ -3059,6 +3100,7 @@ impl ComputedStyle {
             "reading-order" => self.reading_order = from.reading_order,
             "shape-outside" => self.shape_outside.clone_from(&from.shape_outside),
             "shape-margin" => self.shape_margin = from.shape_margin,
+            "clip" => self.clip = from.clip,
             "shape-image-threshold" => self.shape_image_threshold = from.shape_image_threshold,
             "opacity" => self.opacity = from.opacity,
             "background-color" => self.background_color = from.background_color,
@@ -3111,6 +3153,11 @@ impl ComputedStyle {
             "overflow-anchor" => self.overflow_anchor = from.overflow_anchor,
             "-webkit-line-clamp" => self.line_clamp = from.line_clamp,
             "-webkit-box-orient" => self.box_orient_vertical = from.box_orient_vertical,
+            "-webkit-box-flex" => self.box_flex = from.box_flex,
+            "-webkit-box-ordinal-group" => self.box_ordinal_group = from.box_ordinal_group,
+            "-webkit-box-pack" => self.box_pack = from.box_pack,
+            "-webkit-box-align" => self.box_align = from.box_align,
+            "-webkit-box-direction" => self.box_reverse = from.box_reverse,
             "font-variant-numeric" => self.numeric = from.numeric,
             "font-feature-settings" => {
                 self.font_features = from.font_features.clone();
@@ -3339,6 +3386,7 @@ impl ComputedStyle {
                     ["grid"] | ["block", "grid"] => Display::Grid,
                     ["inline-grid"] | ["inline", "grid"] => Display::InlineGrid,
                     ["-webkit-box"] => Display::WebkitBox,
+                    ["-webkit-inline-box"] => Display::WebkitInlineBox,
                     _ => return false,
                 };
                 self.flow_root = matches!(parts.as_slice(), ["flow-root"] | ["block", "flow-root"]);
@@ -3573,6 +3621,9 @@ impl ComputedStyle {
             },
             "shape-outside" => ShapeOutside::parse(value, units, self.dark)
                 .map(|v| self.shape_outside = v)
+                .is_some(),
+            "clip" => parse_clip(value, units)
+                .map(|clip| self.clip = clip)
                 .is_some(),
             "shape-margin" => values::length(value, units)
                 .filter(|len| len.px >= 0.0 && len.pct >= 0.0)
@@ -4043,6 +4094,31 @@ impl ComputedStyle {
                 };
                 true
             }
+            "-webkit-box-flex" => values::number(value, units)
+                .map(|flex| self.box_flex = flex)
+                .is_some(),
+            "-webkit-box-ordinal-group" => values::integer(value, units)
+                .and_then(|group| u32::try_from(group).ok())
+                .filter(|group| *group > 0)
+                .map(|group| self.box_ordinal_group = group)
+                .is_some(),
+            "-webkit-box-pack" => crate::paint::keyword(&BOX_PACK, value)
+                .map(|pack| self.box_pack = pack)
+                .is_some(),
+            "-webkit-box-align" => crate::paint::keyword(&BOX_ALIGN, value)
+                .map(|align| self.box_align = align)
+                .is_some(),
+            "-webkit-box-direction" => match value {
+                "normal" => {
+                    self.box_reverse = false;
+                    true
+                }
+                "reverse" => {
+                    self.box_reverse = true;
+                    true
+                }
+                _ => false,
+            },
             "font-variant-numeric" => numeric_bits(value)
                 .map(|bits| self.numeric = bits)
                 .is_some(),
@@ -4346,11 +4422,7 @@ impl ComputedStyle {
             }
         }
         Some(match name {
-            "display"
-                if self.display == Display::WebkitBox
-                    && self.box_orient_vertical
-                    && self.line_clamp.is_some() =>
-            {
+            "display" if self.display == Display::WebkitBox && !self.is_legacy_box() => {
                 "flow-root".to_owned()
             }
             "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
@@ -4406,6 +4478,16 @@ impl ComputedStyle {
             },
             "opacity" => trim_float(self.opacity),
             "flex-grow" => trim_float(self.flex_grow),
+            "-webkit-box-flex" => trim_float(self.box_flex),
+            "-webkit-box-ordinal-group" => self.box_ordinal_group.to_string(),
+            "-webkit-box-pack" => BOX_PACK[usize::from(self.box_pack)].to_owned(),
+            "-webkit-box-align" => BOX_ALIGN[usize::from(self.box_align)].to_owned(),
+            "-webkit-box-direction" => if self.box_reverse {
+                "reverse"
+            } else {
+                "normal"
+            }
+            .to_owned(),
             "flex-shrink" => trim_float(self.flex_shrink),
             "box-sizing" => match self.box_sizing {
                 BoxSizing::BorderBox => "border-box",
@@ -4554,6 +4636,21 @@ impl ComputedStyle {
                 .as_ref()
                 .map_or_else(|| "none".to_owned(), |shape| shape.css(self.color)),
             "shape-margin" => self.shape_margin.css(),
+            "clip" => self.clip.map_or_else(
+                || "auto".to_owned(),
+                |edges| {
+                    let parts: Vec<String> = edges
+                        .iter()
+                        .map(|edge| {
+                            edge.map_or_else(
+                                || "auto".to_owned(),
+                                |px| format!("{}px", values::serialize_number(px)),
+                            )
+                        })
+                        .collect();
+                    format!("rect({})", parts.join(", "))
+                },
+            ),
             "shape-image-threshold" => trim_float(self.shape_image_threshold),
             _ if NO_EFFECT.contains(&name) => self.inert_css(name)?,
             _ if motion::index(name).is_some() => motion::css_value(&self.motion, name)?,
@@ -4678,6 +4775,33 @@ fn inert_key(name: &str) -> &str {
     } else {
         name
     }
+}
+
+fn parse_clip(value: &str, units: &Units) -> Option<Option<[Option<f32>; 4]>> {
+    if value.eq_ignore_ascii_case("auto") {
+        return Some(None);
+    }
+    let inner = value
+        .get(..5)
+        .filter(|head| head.eq_ignore_ascii_case("rect("))
+        .and_then(|_| value[5..].strip_suffix(')'))?;
+    let parts: Vec<&str> = if inner.contains(',') {
+        inner.split(',').map(str::trim).collect()
+    } else {
+        inner.split_whitespace().collect()
+    };
+    let [top, right, bottom, left] = parts.as_slice() else {
+        return None;
+    };
+    let edge = |part: &str| -> Option<Option<f32>> {
+        if part.eq_ignore_ascii_case("auto") {
+            return Some(None);
+        }
+        values::length(part, units)
+            .filter(|len| len.pct == 0.0 && len.expr == 0)
+            .map(|len| Some(len.px))
+    };
+    Some(Some([edge(top)?, edge(right)?, edge(bottom)?, edge(left)?]))
 }
 
 fn trim_float(value: f32) -> String {
@@ -8036,6 +8160,7 @@ impl Styler {
                 display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,
                 Display::InlineGrid => Display::Grid,
+                Display::WebkitInlineBox => Display::WebkitBox,
                 other => other,
             };
         } else if style.display == Display::Inline
@@ -8050,6 +8175,7 @@ impl Styler {
                     | Display::InlineFlex
                     | Display::InlineGrid
                     | Display::InlineTable
+                    | Display::WebkitInlineBox
             )
         {
             style.decoration = initial.decoration;

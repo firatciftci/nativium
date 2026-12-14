@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use crate::Core;
 use crate::layout::{Frame, Paint};
 use crate::paint;
+use crate::style::Display;
 use crate::tree::{Kind, NodeId};
 use crate::values::Rgba;
 
@@ -72,7 +73,12 @@ impl Core {
             .filter(|ch| matches!(ch, ' ' | '\u{a0}'))
             .count();
         let graphemes = unicode_segmentation::UnicodeSegmentation::graphemes(prefix, true).count();
-        self.measurer.measure(prefix, style).width
+        let width = self
+            .measurer
+            .carets(run.text, style, run.rtl)
+            .and_then(|carets| carets.get(prefix.encode_utf16().count()).copied())
+            .unwrap_or_else(|| self.measurer.measure(prefix, style).width);
+        width
             + run.word_spacing * spaces as f32
             + run.letter_spacing * graphemes as f32
             + run
@@ -182,14 +188,7 @@ impl Core {
             };
             let name = crate::select::intern_highlight(name);
             for part in entry.get(1).and_then(Value::as_array).into_iter().flatten() {
-                if let Some([node, start, end]) = part.as_array().and_then(|part| {
-                    let values: Vec<u32> = part
-                        .iter()
-                        .filter_map(Value::as_u64)
-                        .map(|value| value as u32)
-                        .collect();
-                    <[u32; 3]>::try_from(values).ok()
-                }) {
+                if let Some([node, start, end]) = part.as_array().and_then(|part| triple(part)) {
                     next.push((name, node, start, end));
                 }
             }
@@ -197,12 +196,58 @@ impl Core {
         if next == self.highlights {
             return;
         }
-        let mut touched: Vec<NodeId> = self
+        let touched: Vec<NodeId> = self
             .highlights
             .iter()
             .chain(&next)
             .map(|&(_, node, ..)| node)
             .collect();
+        self.touch_texts(touched);
+        self.highlights = next;
+    }
+
+    fn set_selection(&mut self, parsed: &Value) {
+        let next: Vec<(NodeId, u32, u32, u8)> = parsed
+            .get("parts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|part| {
+                let values = part.as_array()?;
+                let [node, start, end] = triple(values.get(..3)?)?;
+                let flags = values.get(3).and_then(Value::as_u64).unwrap_or(0);
+                Some((node, start, end, flags as u8))
+            })
+            .collect();
+        let colors = ["active", "inactive"].map(|state| {
+            ["light", "dark"].map(|scheme| {
+                let pair = parsed
+                    .get(state)
+                    .and_then(|colors| colors.get(scheme))
+                    .and_then(Value::as_array);
+                [0, 1].map(|index| {
+                    pair.and_then(|pair| pair.get(index))
+                        .and_then(Value::as_str)
+                        .and_then(|css| crate::values::color(css, Rgba::TRANSPARENT, false))
+                        .map(|value| value.resolve(Rgba::TRANSPARENT))
+                })
+            })
+        });
+        if next == self.selection && colors == self.selection_colors {
+            return;
+        }
+        let touched: Vec<NodeId> = self
+            .selection
+            .iter()
+            .chain(&next)
+            .map(|&(node, ..)| node)
+            .collect();
+        self.touch_texts(touched);
+        self.selection = next;
+        self.selection_colors = colors;
+    }
+
+    fn touch_texts(&mut self, mut touched: Vec<NodeId>) {
         touched.sort_unstable();
         touched.dedup();
         for id in touched {
@@ -211,7 +256,6 @@ impl Core {
             }
             self.changes.touched.push(id);
         }
-        self.highlights = next;
     }
 
     fn originating_text(&self, id: NodeId) -> NodeId {
@@ -225,50 +269,95 @@ impl Core {
 
     pub(crate) fn highlight_spans(&self, position: usize) -> Vec<crate::decoration::HighlightSpan> {
         let mut out = Vec::new();
-        if self.highlights.is_empty() {
+        if self.highlights.is_empty() && self.selection.is_empty() {
             return out;
         }
         let Some(run) = self.run(position) else {
             return out;
         };
         let node = &self.render[position];
-        let Some(known) = self
-            .style(node.style_of)
-            .and_then(|style| style.custom_highlights.clone())
-        else {
+        let Some(style) = self.style(node.style_of) else {
             return out;
         };
         let text = self.originating_text(node.node);
         let count = run.source.len() - 1;
         let (first, last) = (run.source[0], run.source[count]);
-        let mut colors: Vec<Option<Rgba>> = vec![None; count];
-        let span = |kind: u8, from: usize, to: usize, color: Rgba| {
+        let range = |start: u32, end: u32| {
+            if start >= last || end <= first {
+                return None;
+            }
+            let from = run.source[..count].iter().filter(|&&at| at < start).count();
+            let to = run.source[..count].iter().filter(|&&at| at < end).count();
+            (from < to).then_some((from, to))
+        };
+        let span = |kind: u8, (from, to): (usize, usize), [y, height]: [f32; 2], color: Rgba| {
             let (start, end) = (self.edge(&run, from), self.edge(&run, to));
             crate::decoration::HighlightSpan {
                 kind,
                 x: start.min(end),
+                y,
                 width: (end - start).abs(),
+                height,
                 color,
             }
         };
-        for &(name, id, start, end) in &self.highlights {
-            if id != text || start >= last || end <= first {
+        let own = [0.0, node.frame.height];
+        let line = match node.paint {
+            Paint::Text { line, .. } => line,
+            _ => own,
+        };
+        let mut colors: Vec<Option<Rgba>> = vec![None; count];
+        if let Some(known) = style.custom_highlights.as_deref() {
+            for &(name, id, start, end) in &self.highlights {
+                let Some(found) = range(start, end).filter(|_| id == text) else {
+                    continue;
+                };
+                let Some(&(_, [color, background])) =
+                    known.iter().find(|(known, _)| *known == name)
+                else {
+                    continue;
+                };
+                if let Some(background) = background {
+                    out.push(span(0, found, own, background));
+                }
+                if let Some(color) = color {
+                    colors[found.0..found.1].fill(Some(color));
+                }
+            }
+        }
+        let declared = style
+            .highlight
+            .as_deref()
+            .filter(|[color, background]| color.is_some() || background.is_some());
+        let mut ends_line = None;
+        for &(id, start, end, flags) in &self.selection {
+            if id != text {
                 continue;
             }
-            let Some(&(_, [color, background])) = known.iter().find(|(known, _)| *known == name)
-            else {
+            let continues = start <= last && (end > last || (end == last && flags & 2 != 0));
+            let found = range(start, end);
+            let breaks =
+                continues && *ends_line.get_or_insert_with(|| self.ends_line(position, run.rtl));
+            let Some(found) = found.or_else(|| breaks.then_some((count, count))) else {
                 continue;
             };
-            let from = run.source[..count].iter().filter(|&&at| at < start).count();
-            let to = run.source[..count].iter().filter(|&&at| at < end).count();
-            if from >= to {
-                continue;
-            }
+            let inactive = usize::from(flags & 1 != 0);
+            let [color, background] = declared
+                .copied()
+                .unwrap_or(self.selection_colors[inactive][usize::from(style.dark)]);
             if let Some(background) = background {
-                out.push(span(0, from, to, background));
+                let mut painted = span(0, found, line, background);
+                if breaks {
+                    let space = self.measurer.measure(" ", style).width;
+                    if run.rtl {
+                        painted.x -= space;
+                    }
+                    painted.width += space;
+                }
+                out.push(painted);
             }
             if let Some(color) = color {
-                colors[from..to].fill(Some(color));
+                colors[found.0..found.1].fill(Some(color));
             }
         }
         let mut at = 0;
@@ -280,10 +369,67 @@ impl Core {
             let end = (at..count)
                 .find(|&index| colors[index] != Some(color))
                 .unwrap_or(count);
-            out.push(span(1, at, end, color));
+            out.push(span(1, (at, end), own, color));
             at = end;
         }
         out
+    }
+
+    fn ends_line(&self, position: usize, rtl: bool) -> bool {
+        let node = &self.render[position];
+        let Paint::Text { line, .. } = node.paint else {
+            return false;
+        };
+        let mut root = node.node;
+        while let Some(parent) = self.tree.get(root).and_then(|node| node.parent) {
+            root = parent;
+            if self
+                .style(root)
+                .is_none_or(|style| style.display != Display::Inline)
+            {
+                break;
+            }
+        }
+        let Some(style) = self.style(root) else {
+            return false;
+        };
+        if style.rtl != rtl || (style.ellipsis && style.overflow_x != taffy::Overflow::Visible) {
+            return false;
+        }
+        let Some(corner) = self.absolute(position, false) else {
+            return false;
+        };
+        let top = corner.y + line[0];
+        let bottom = top + line[1];
+        for index in position + 1..self.main_len.max(position + 1).min(self.render.len()) {
+            let other = &self.render[index];
+            if !self.is_inclusive_ancestor(root, other.node) {
+                break;
+            }
+            if other.hidden || matches!(other.paint, Paint::Inline { .. }) {
+                continue;
+            }
+            let Some(frame) = self.absolute(index, false) else {
+                continue;
+            };
+            let at = match other.paint {
+                Paint::Text { line, .. } => frame.y + line[0],
+                _ if self
+                    .style(other.node)
+                    .is_some_and(|style| style.display.is_inline_level()) =>
+                {
+                    frame.y + frame.height / 2.0
+                }
+                _ => return true,
+            };
+            if at >= bottom - 0.5 {
+                return true;
+            }
+            if at > top - 0.5 {
+                return false;
+            }
+        }
+        style.display != Display::InlineBlock
     }
 
     fn hyphen_frame(&self, index: usize) -> Option<Frame> {
@@ -326,29 +472,6 @@ impl Core {
             height: line[1],
             ..frame
         }
-    }
-
-    fn piece_of(&self, frame: Frame, index: usize, from: usize, to: usize) -> Option<Value> {
-        if self.render[index].hidden {
-            return None;
-        }
-        let run = self.run(index)?;
-        let whole = self.part(&run, 0.0, run.width)?;
-        let Paint::Text { baseline, .. } = self.render[index].paint else {
-            return None;
-        };
-        let text: String = run.text.chars().skip(from).take(to - from).collect();
-        Some(json!([
-            frame.x,
-            frame.y,
-            frame.width,
-            frame.height,
-            self.render[index].id,
-            whole.x,
-            whole.y,
-            baseline,
-            text
-        ]))
     }
 
     fn is_culled(&self, id: NodeId) -> bool {
@@ -750,6 +873,16 @@ impl Core {
                 }
                 json!(out)
             }
+            Some("offset") => match self.offset(number("id") as NodeId) {
+                Some(offset) => json!([
+                    offset.parent.map_or(-1.0, f64::from),
+                    offset.border_box.x - offset.reference[0],
+                    offset.border_box.y - offset.reference[1],
+                    offset.border_box.width,
+                    offset.border_box.height
+                ]),
+                None => Value::Null,
+            },
             Some("pieces") => {
                 let mut out = Vec::new();
                 for part in parts_of(&parsed) {
@@ -761,12 +894,11 @@ impl Core {
                     let pieces: Vec<Value> = self
                         .text_pieces(id as NodeId, start as u32, end as u32)
                         .into_iter()
-                        .filter_map(|(frame, index, from, to)| {
+                        .filter_map(|(frame, index, ..)| {
                             let frame = self.line_box(frame, index);
                             let frame = clip.map_or(frame, |clip| intersect(frame, clip));
-                            (frame.width > 0.0 && frame.height > 0.0)
-                                .then(|| self.piece_of(frame, index, from, to))
-                                .flatten()
+                            (frame.width > 0.0 && frame.height > 0.0 && !self.render[index].hidden)
+                                .then(|| json!([frame.x, frame.y, frame.width, frame.height]))
                         })
                         .collect();
                     out.push(json!(pieces));
@@ -826,6 +958,10 @@ impl Core {
                 self.set_highlights(parsed.get("list").unwrap_or(&Value::Null));
                 Value::Null
             }
+            Some("selection") => {
+                self.set_selection(&parsed);
+                Value::Null
+            }
             Some("highlightSpans") => {
                 self.update();
                 let id = number("node") as NodeId;
@@ -839,7 +975,9 @@ impl Core {
                         out.push(json!([
                             span.kind,
                             corner.x + span.x,
+                            corner.y + span.y,
                             span.width,
+                            span.height,
                             span.color.to_css()
                         ]));
                     }
@@ -876,6 +1014,15 @@ impl Core {
         };
         result.to_string()
     }
+}
+
+fn triple(part: &[Value]) -> Option<[u32; 3]> {
+    let values: Vec<u32> = part
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|value| value as u32)
+        .collect();
+    <[u32; 3]>::try_from(values).ok()
 }
 
 fn parts_of(parsed: &Value) -> Vec<Vec<f64>> {

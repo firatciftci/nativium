@@ -364,6 +364,11 @@ impl Core {
     }
 
     #[napi]
+    pub fn wanted_fonts(&mut self) -> Vec<u32> {
+        self.inner.take_wanted_fonts()
+    }
+
+    #[napi]
     pub fn wanted_images(&mut self) -> Vec<String> {
         self.inner
             .take_wanted_images()
@@ -1087,24 +1092,13 @@ pub mod tracks {
     #[napi]
     pub fn track_source_push(source: u32, width: u32, height: u32) {
         static PHASE: AtomicU32 = AtomicU32::new(0);
-        let phase = PHASE.fetch_add(7, Ordering::Relaxed);
-        let (w, h) = (width as usize, height as usize);
-        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
-        let luma: Vec<u8> = (0..w * h)
-            .map(|index| ((index % w + index / w + phase as usize) % 256) as u8)
-            .collect();
-        let chroma = vec![128u8; cw * ch];
-        let frame = core::SnVideoFrame {
-            format: core::FORMAT_I420,
+        core::fake_push_video(
+            source,
             width,
             height,
-            rotation: 0,
-            timestamp_us: 0,
-            planes: [luma.as_ptr(), chroma.as_ptr(), chroma.as_ptr()],
-            strides: [w as i32, cw as i32, cw as i32],
-            handle: std::ptr::null_mut(),
-        };
-        unsafe { core::sn_source_push_video(source, &frame) };
+            PHASE.fetch_add(7, Ordering::Relaxed),
+            0,
+        );
     }
 
     #[napi]
@@ -1115,6 +1109,18 @@ pub mod tracks {
     #[napi]
     pub fn track_source_end(source: u32) {
         core::sn_source_end(source);
+    }
+
+    #[napi]
+    pub fn track_fake_capture(
+        kind: u32,
+        width: u32,
+        height: u32,
+        frame_rate: f64,
+        sample_rate: u32,
+        channels: u32,
+    ) -> u32 {
+        core::sn_fake_capture(kind, width, height, frame_rate, sample_rate, channels)
     }
 
     #[napi]

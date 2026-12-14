@@ -39,29 +39,6 @@ pub fn region(data: *mut u8) -> Option<Arc<Region>> {
     REGIONS.lock().ok()?.get(&(data as usize)).cloned()
 }
 
-#[cfg(target_os = "ios")]
-pub fn track(data: *mut u8, maximum: usize, size: usize) {
-    let length = Arc::new(AtomicU32::new(0));
-    store_length(&length, size);
-    let region = Arc::new(Region {
-        length,
-        maximum,
-        backing: 0,
-    });
-    if let Ok(mut regions) = REGIONS.lock() {
-        regions.insert(data as usize, region);
-    }
-}
-
-#[cfg(target_os = "ios")]
-pub fn tracked_grow(data: *mut u8, size: usize) {
-    if let Some(region) = region(data) {
-        region
-            .length
-            .fetch_max(u32::try_from(size).unwrap_or(u32::MAX), Ordering::AcqRel);
-    }
-}
-
 fn store_length(length: &AtomicU32, size: usize) {
     length.store(u32::try_from(size).unwrap_or(u32::MAX), Ordering::Release);
 }
@@ -86,7 +63,7 @@ unsafe impl Send for Linear {}
 unsafe impl Sync for Linear {}
 
 fn map(reserved: usize, guard: usize, size: usize) -> Result<(*mut u8, usize)> {
-    let mapped = reserved.max(size) + guard;
+    let mapped = (reserved.max(size) + guard).max(1);
     let base = unsafe {
         libc::mmap(
             std::ptr::null_mut(),

@@ -285,3 +285,80 @@ it("names the root after the document title, as Chromium does", async () => {
   ]);
   await app.destroy();
 });
+
+it("compares text trimmed, and skips whitespace-only text, when the screen reader trims it as Safari does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "StaticText", kind: "text", name: " " },
+      { id: 3, role: "StaticText", kind: "text", name: " Checked box" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 3, kind: "text", label: "Checked box", frame: [0, 0, 0, 0] },
+        ],
+        next: [3],
+        previous: [3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  expect(readerMismatches(root, { ...reader, trimsText: false })).not.toEqual(
+    [],
+  );
+});
+
+it("presents a role with only text inside as one element when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "paragraph",
+        name: "",
+        children: [
+          { id: 3, role: "StaticText", kind: "text", name: "Mixed " },
+          {
+            id: 4,
+            role: "emphasis",
+            name: "",
+            children: [
+              { id: 5, role: "StaticText", kind: "text", name: "emphasis" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 3, kind: "text", label: "Mixed ", frame: [0, 0, 0, 0] },
+          { id: 4, kind: "none", label: "emphasis", frame: [0, 0, 0, 0] },
+        ],
+        next: [3, 4],
+        previous: [4, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+  expect(
+    readerMismatches(root, { ...reader, collapsesText: false }),
+  ).not.toEqual([]);
+});

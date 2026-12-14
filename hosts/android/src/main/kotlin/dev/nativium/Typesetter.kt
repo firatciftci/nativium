@@ -38,6 +38,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
   private val usedMetrics = Paint.FontMetrics()
+  private val fontMetrics = java.util.IdentityHashMap<TextPaint, HashMap<Long, Paint.FontMetrics>>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -53,6 +54,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     variants.clear()
     precise.clear()
     unspaced.clear()
+    fontMetrics.clear()
   }
 
   private fun precise(paint: TextPaint): TextPaint =
@@ -184,8 +186,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val font = glyphs.getFont(index)
       if (font === last) continue
       last = font
-      font.getMetrics(segment.paint, usedMetrics)
-      extend(usedMetrics, out)
+      val key = (font.sourceIdentifier.toLong() shl 32) or ((font.ttcIndex * 31 + (font.axes?.contentHashCode() ?: 0)).toLong() and 0xffffffffL)
+      val known = fontMetrics.getOrPut(segment.paint) { HashMap() }.getOrPut(key) { Paint.FontMetrics().also { font.getMetrics(segment.paint, it) } }
+      extend(known, out)
     }
   }
 
@@ -207,6 +210,37 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     paint.getTextPath(glyph, 0, 1, 0f, 0f, capPath)
     capPath.computeBounds(capBounds, true)
     return -capBounds.top
+  }
+
+  fun carets(
+    text: String,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    numeric: Int,
+    features: String,
+    rtl: Boolean,
+    out: FloatArray,
+  ) {
+    val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
+    var base = 0f
+    for (segment in segments(text, paint, family, weight, italic)) {
+      val width = advance(segment, rtl)
+      val count = segment.end - segment.start
+      val measuring = precise(segment.paint)
+      val raw = if (segment.mapped == null && count > 0) measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, rtl, segment.end) else 0f
+      for (offset in segment.start..segment.end) {
+        val part = when {
+          raw > 0f -> measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, rtl, offset) / raw * width
+          count > 0 -> width * (offset - segment.start) / count
+          else -> 0f
+        }
+        if (offset < out.size) out[offset] = (base + part) / density
+      }
+      base += width
+    }
   }
 
   fun measure(

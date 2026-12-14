@@ -33,6 +33,9 @@ function render(): void {
   host?.cache?.set("pushcheck:status", text);
   const out = document.querySelector("#status");
   if (out != null) out.textContent = text;
+  const passkey = document.querySelector("#passkey");
+  if (passkey != null)
+    passkey.textContent = `passkey ${JSON.stringify(status.passkey)}`;
 }
 
 function failed(error: unknown): string {

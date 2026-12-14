@@ -40,17 +40,22 @@ it("runs a scoped plugin's environment config hook only for its environment", as
   expect(seen).toEqual(["client", "native"]);
 });
 
-it("gives the native document the attributes, title, and body markup of index.html, without its scripts", () => {
+it("gives the native document the attributes, head, and body markup of index.html, without the body's scripts", () => {
   const source = documentSource(
     `<!doctype html>
 <html lang="tr" dir="ltr">
-  <head><title>Notes</title></head>
+  <head><title>Notes</title><script type="module" src="/src/main.ts"></script></head>
   <body class="app">
     <main id="app"></main>
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/other.ts"></script>
   </body>
 </html>`,
-    "/renderer.ts",
+    {
+      renderer: "/renderer.ts",
+      stylesheet: "/stylesheet.ts",
+      linked: () => null,
+      styled: (index) => `/style-${index}.css`,
+    },
   );
   const calls: Array<[string, string, string]> = [];
   const element = (tag: string) => ({
@@ -58,21 +63,29 @@ it("gives the native document the attributes, title, and body markup of index.ht
     setAttribute: (name: string, value: string): void => {
       calls.push([tag, name, value]);
     },
+    insertAdjacentHTML: (_: string, markup: string): void => {
+      calls.push([tag, "markup", markup]);
+    },
   });
   const html = element("html");
+  const head = element("head");
   const body = element("body");
-  const document = { title: "" };
   runInNewContext(source.split("\n").slice(1).join("\n"), {
     html,
+    head,
     body,
-    document,
+    document: {},
   });
   expect(calls).toEqual([
     ["html", "lang", "tr"],
     ["html", "dir", "ltr"],
+    [
+      "head",
+      "markup",
+      '<title>Notes</title><script type="module" src="/src/main.ts"></script>',
+    ],
     ["body", "class", "app"],
   ]);
-  expect(document.title).toBe("Notes");
   expect(Reflect.get(body, "innerHTML")).toBe('<main id="app"></main>');
 });
 

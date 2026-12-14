@@ -288,8 +288,9 @@ final class Scroller: UIScrollView {
     bouncesHorizontally = overscroll.x != 2
     bouncesVertically = overscroll.y != 2
     alwaysBounceVertical = vertical && overscroll.y != 2
-    showsHorizontalScrollIndicator = horizontal
-    showsVerticalScrollIndicator = vertical
+    let shown = axes & 4 == 0
+    showsHorizontalScrollIndicator = horizontal && shown
+    showsVerticalScrollIndicator = vertical && shown
     if !isTracking, !isDecelerating {
       let clamped = clamp(contentOffset)
       if clamped != contentOffset { contentOffset = clamped }
@@ -456,12 +457,17 @@ final class NodeView: UIView {
   func shape(_ proxy: ClipProxy) {
     guard let host = proxy.superview else { return }
     let clip = scroller ?? clipper ?? self
-    let frame = clip.convert(clip.bounds, to: host)
+    var frame = clip.convert(clip.bounds, to: host)
+    var radii = shrink(borderRadii, by: inset)
+    if let rect = clipPath?.boundingBoxOfPath {
+      let css = convert(rect, to: host)
+      frame = clip === self ? css : frame.intersection(css)
+      radii = radii.map { _ in .zero }
+    }
     if proxy.frame != frame { proxy.frame = frame }
-    let origin = clip.convert(clip.bounds.origin, to: contentView)
+    let origin = host.convert(frame.origin, to: contentView)
     let shift = CGPoint(x: -origin.x, y: -origin.y)
     if proxy.content.frame.origin != shift { proxy.content.frame.origin = shift }
-    let radii = shrink(borderRadii, by: inset)
     guard proxy.size != frame.size || proxy.radii != radii else { return }
     proxy.size = frame.size
     proxy.radii = radii
@@ -1335,6 +1341,7 @@ final class TextLayer: CALayer {
   private var baseline: CGFloat = 0
   private var start: CGFloat = 0
   private var letterSpacing: CGFloat = 0
+  private var turned = false
   private var origin: CGPoint = .zero
   private var inks: Dictionary<Array<CGFloat>, Array<(CGFloat, CGFloat)>> = [:]
   private var clusters: Array<(line: CTLine, upright: Bool, advance: CGFloat, cell: CGFloat)> = []
@@ -1362,7 +1369,7 @@ final class TextLayer: CALayer {
     baseline = node.baseline
     start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
     letterSpacing = node.textStyle.letterSpacing
-    let turned = (1...4).contains(node.orientation)
+    turned = (1...4).contains(node.orientation)
     let logical = turned ? CGSize(width: content.height, height: content.width) : content.size
     height = logical.height
     clusters = []
@@ -1465,7 +1472,7 @@ final class TextLayer: CALayer {
     for span in highlights where !span.isText {
       guard let fill = span.color.cgColor else { continue }
       context.setFillColor(fill)
-      context.fill(CGRect(x: span.x, y: 0, width: span.width, height: height))
+      context.fill(turned ? CGRect(x: span.rect.minX, y: 0, width: span.rect.width, height: height) : span.rect)
     }
     for decoration in lines where !decoration.overText {
       draw(decoration, in: context, tint: tint)
@@ -1477,9 +1484,9 @@ final class TextLayer: CALayer {
     if !texts.isEmpty {
       var outside = Array<CGRect>()
       var left = -reach
-      for span in texts.sorted(by: { $0.x < $1.x }) {
-        outside.append(band(left, max(0, span.x - left)))
-        left = max(left, span.x + span.width)
+      for span in texts.sorted(by: { $0.rect.minX < $1.rect.minX }) {
+        outside.append(band(left, max(0, span.rect.minX - left)))
+        left = max(left, span.rect.maxX)
       }
       outside.append(band(left, reach - left))
       context.clip(to: outside)
@@ -1489,7 +1496,7 @@ final class TextLayer: CALayer {
     for span in texts {
       guard let fill = span.color.cgColor else { continue }
       context.saveGState()
-      context.clip(to: band(span.x, span.width))
+      context.clip(to: band(span.rect.minX, span.rect.width))
       drawGlyphRun(line, in: context, color: fill, tint: tint)
       context.restoreGState()
     }

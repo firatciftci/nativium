@@ -101,7 +101,8 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
     while let Some(parent) = chain.last().and_then(|last| by_id.get(&host_parent(last))) {
         chain.push(parent);
     }
-    let mut placed = Transform::from_scale(scale, scale).pre_translate(-rect[0], -rect[1]);
+    let base = Transform::from_scale(scale, scale).pre_translate(-rect[0], -rect[1]);
+    let mut placed = base;
     for ancestor in chain.iter().skip(1).rev() {
         placed = placed
             .pre_translate(ancestor.x, ancestor.y)
@@ -123,6 +124,8 @@ pub fn paint(core: &mut Core, root: NodeId, rect: [f32; 4], scale: f32) -> Optio
         filters,
         texts,
         children,
+        by_id: by_id.clone(),
+        base,
         canvas: vec![Pixmap::new(size.width(), size.height())?],
         groups: Vec::new(),
         glyph_edges: Mask::new(size.width(), size.height())?,
@@ -166,6 +169,8 @@ struct Painter<'a> {
     filters: HashMap<u32, usize>,
     texts: HashMap<u32, TextPaint>,
     children: HashMap<u32, Vec<&'a SnNode>>,
+    by_id: HashMap<u32, &'a SnNode>,
+    base: Transform,
     canvas: Vec<Pixmap>,
     groups: Vec<Group>,
     glyph_edges: Mask,
@@ -176,13 +181,19 @@ impl Painter<'_> {
         if node.opacity <= 0.0 {
             return;
         }
+        let placed = if node.proxies > 0 {
+            self.origin(node)
+        } else {
+            placed
+        };
         let matrix = placed.pre_concat(affine(node.transform));
         let root = self.root;
         if (matrix.sx - placed.sx).abs() > 1e-4 || (matrix.sy - placed.sy).abs() > 1e-4 {
             self.root = [placed.tx, placed.ty];
         }
+        let proxies = self.clip_proxies(node);
         self.push(node.opacity, None);
-        let levels = self.clips.remove(&node.id).unwrap_or_default();
+        let levels = self.clips.get(&node.id).cloned().unwrap_or_default();
         for level in &levels {
             let shapes: Vec<(Path, FillRule, Transform)> = level
                 .iter()
@@ -269,6 +280,12 @@ impl Painter<'_> {
             };
             let decorated = self.texts.get(&node.id).cloned();
             if let Some(paint) = &decorated {
+                for span in paint.highlights.iter().filter(|span| span.kind == 0) {
+                    let area = [span.x, span.y, span.width, span.height];
+                    for (path, rule, transform) in rect(area, matrix.pre_concat(turn.matrix)) {
+                        self.fill(&path, &solid(span.color.into()), rule, transform);
+                    }
+                }
                 for shadow in paint.shadows.iter().rev() {
                     self.text_shadow(&request, paint, shadow, node.baseline, matrix, turn);
                 }
@@ -299,7 +316,58 @@ impl Painter<'_> {
             self.pop();
         }
         self.pop();
+        for _ in 0..proxies {
+            self.pop();
+        }
         self.root = root;
+    }
+
+    fn origin(&self, node: &SnNode) -> Transform {
+        let above = if node.proxies > 0 {
+            node.chain
+        } else {
+            node.parent
+        };
+        self.by_id
+            .get(&above)
+            .map_or(self.base, |above| self.placement(above))
+            .pre_translate(node.x, node.y)
+    }
+
+    fn placement(&self, node: &SnNode) -> Transform {
+        self.origin(node).pre_concat(affine(node.transform))
+    }
+
+    fn clip_proxies(&mut self, node: &SnNode) -> usize {
+        let mut pushed = 0;
+        let mut id = node.chain;
+        for _ in 0..node.proxies {
+            let Some(clipper) = self.by_id.get(&id).copied() else {
+                break;
+            };
+            let matrix = self.placement(clipper);
+            if clipper.clips {
+                let area = if clipper.clip_content {
+                    content_box(clipper)
+                } else {
+                    padding_box(clipper)
+                };
+                let mask = self.mask(&rect(snapped(area, matrix, self.scale, self.root), matrix));
+                self.push(1.0, mask);
+                pushed += 1;
+            }
+            for level in self.clips.get(&clipper.id).cloned().unwrap_or_default() {
+                let shapes: Vec<Shape> = level
+                    .into_iter()
+                    .map(|(path, rule, transform)| (path, rule, matrix.pre_concat(transform)))
+                    .collect();
+                let mask = self.mask(&shapes);
+                self.push(1.0, mask);
+                pushed += 1;
+            }
+            id = clipper.chain;
+        }
+        pushed
     }
 
     fn table_edges(&mut self, node: &SnNode, matrix: Transform) {
@@ -931,44 +999,57 @@ impl Painter<'_> {
             .filter(|paint| paint.stroke_width > 0.0)
             .map(|paint| (pick(paint.stroke_color), paint.stroke_width));
         let gaps = decorated.map_or(&[][..], |paint| &paint.gaps[..]);
-        if upright >= 3 {
-            self.upright_text(
+        let spans: Vec<([f32; 4], Rgba)> = decorated
+            .filter(|_| shadow.is_none())
+            .into_iter()
+            .flat_map(|paint| &paint.highlights)
+            .filter(|span| span.kind == 1)
+            .map(|span| {
+                let band = [span.x, span.y - span.height, span.width, span.height * 3.0];
+                (band, span.color)
+            })
+            .collect();
+        let mut outside = PathBuilder::new();
+        if !spans.is_empty()
+            && let Some(all) = Rect::from_xywh(-1e5, -1e5, 2e5, 2e5)
+        {
+            outside.push_rect(all);
+        }
+        for &([x, y, width, height], _) in &spans {
+            if let Some(area) = Rect::from_xywh(x, y, width, height) {
+                outside.push_rect(area);
+            }
+        }
+        let base = outside
+            .finish()
+            .map(|path| self.mask(&[(path, FillRule::EvenOdd, matrix)]));
+        let layered = base.is_some();
+        if let Some(clip) = base {
+            self.push(1.0, clip);
+        }
+        self.html_glyphs(
+            request,
+            gaps,
+            baseline,
+            matrix,
+            (glyph_paint, stroke.clone()),
+            upright,
+        );
+        if layered {
+            self.pop();
+        }
+        for (area, tint) in spans {
+            let clip = self.mask(&rect(area, matrix));
+            self.push(1.0, clip);
+            self.html_glyphs(
                 request,
                 gaps,
                 baseline,
                 matrix,
-                (glyph_paint, stroke),
-                upright == 4,
+                (solid(tint.into()), stroke.clone()),
+                upright,
             );
-        } else {
-            let advance = |text: &str| {
-                glyphs::source()
-                    .run(&TextRequest { text, ..*request })
-                    .advance
-            };
-            let total = advance(request.text) + gaps.iter().map(|&(_, gap)| gap).sum::<f32>();
-            let mut x = 0.0;
-            let mut from = 0;
-            for (end, gap) in gaps
-                .iter()
-                .map(|&(at, gap)| (at as usize, gap))
-                .chain(std::iter::once((request.text.len(), 0.0)))
-            {
-                let part = TextRequest {
-                    text: &request.text[from..end],
-                    ..*request
-                };
-                let width = advance(part.text);
-                let left = if request.rtl { total - x - width } else { x };
-                self.glyphs(
-                    &part,
-                    matrix.pre_translate(left, baseline),
-                    Some(glyph_paint.clone()),
-                    stroke.clone(),
-                );
-                x += width + gap;
-                from = end;
-            }
+            self.pop();
         }
         let Some(paint) = decorated else {
             return;
@@ -1019,6 +1100,56 @@ impl Painter<'_> {
                 Some(mark_paint.clone()),
                 None,
             );
+        }
+    }
+
+    fn html_glyphs(
+        &mut self,
+        request: &TextRequest,
+        gaps: &[(u32, f32)],
+        baseline: f32,
+        matrix: Transform,
+        (glyph_paint, stroke): (Paint, Option<(Paint, f32)>),
+        upright: u8,
+    ) {
+        if upright >= 3 {
+            self.upright_text(
+                request,
+                gaps,
+                baseline,
+                matrix,
+                (glyph_paint, stroke),
+                upright == 4,
+            );
+        } else {
+            let advance = |text: &str| {
+                glyphs::source()
+                    .run(&TextRequest { text, ..*request })
+                    .advance
+            };
+            let total = advance(request.text) + gaps.iter().map(|&(_, gap)| gap).sum::<f32>();
+            let mut x = 0.0;
+            let mut from = 0;
+            for (end, gap) in gaps
+                .iter()
+                .map(|&(at, gap)| (at as usize, gap))
+                .chain(std::iter::once((request.text.len(), 0.0)))
+            {
+                let part = TextRequest {
+                    text: &request.text[from..end],
+                    ..*request
+                };
+                let width = advance(part.text);
+                let left = if request.rtl { total - x - width } else { x };
+                self.glyphs(
+                    &part,
+                    matrix.pre_translate(left, baseline),
+                    Some(glyph_paint.clone()),
+                    stroke.clone(),
+                );
+                x += width + gap;
+                from = end;
+            }
         }
     }
 

@@ -557,3 +557,125 @@ pub static TRACKS: SnMediaTracks = SnMediaTracks {
 pub extern "C" fn sn_media_tracks() -> *const SnMediaTracks {
     &TRACKS
 }
+
+struct Fake {
+    is_stopped: std::sync::atomic::AtomicBool,
+}
+
+extern "C" fn fake_stopped(context: *mut c_void) {
+    let fake = unsafe { &*context.cast::<Fake>() };
+    fake.is_stopped
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+extern "C" fn fake_released(context: *mut c_void) {
+    let fake = unsafe { std::sync::Arc::from_raw(context.cast::<Fake>()) };
+    fake.is_stopped
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+pub fn fake_push_video(source: u32, width: u32, height: u32, phase: u32, timestamp_us: i64) {
+    let (w, h) = (width as usize, height as usize);
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let luma: Vec<u8> = (0..w * h)
+        .map(|index| ((index % w + index / w + phase as usize) % 256) as u8)
+        .collect();
+    let chroma = vec![128u8; cw * ch];
+    let frame = SnVideoFrame {
+        format: FORMAT_I420,
+        width,
+        height,
+        rotation: 0,
+        timestamp_us,
+        planes: [luma.as_ptr(), chroma.as_ptr(), chroma.as_ptr()],
+        strides: [w as i32, cw as i32, cw as i32],
+        handle: std::ptr::null_mut(),
+    };
+    unsafe { sn_source_push_video(source, &frame) };
+}
+
+fn fake_push_audio(source: u32, sample_rate: u32, channels: u32, tick: u64, timestamp_us: i64) {
+    let frames = sample_rate / 100;
+    let is_beeping = tick % 100 < 10;
+    let mut samples = Vec::with_capacity((frames * channels) as usize);
+    for index in 0..frames {
+        let time = f64::from(index) / f64::from(sample_rate);
+        let value = if is_beeping {
+            (time * 1000.0 * std::f64::consts::TAU).sin() * 8000.0
+        } else {
+            0.0
+        };
+        for _ in 0..channels {
+            samples.push(value as i16);
+        }
+    }
+    let frame = SnAudioFrame {
+        samples: samples.as_ptr(),
+        frames,
+        channels,
+        sample_rate,
+        timestamp_us,
+    };
+    unsafe { sn_source_push_audio(source, &frame) };
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_fake_capture(
+    kind: u32,
+    width: u32,
+    height: u32,
+    frame_rate: f64,
+    sample_rate: u32,
+    channels: u32,
+) -> u32 {
+    use std::sync::Arc;
+    use std::sync::atomic::Ordering;
+    use std::time::{Duration, Instant};
+    let fake = Arc::new(Fake {
+        is_stopped: std::sync::atomic::AtomicBool::new(false),
+    });
+    let source = sn_source_create(
+        kind,
+        SnTrackSource {
+            context: Arc::into_raw(Arc::clone(&fake)).cast_mut().cast::<c_void>(),
+            stop: Some(fake_stopped),
+            release: Some(fake_released),
+        },
+    );
+    sn_source_set_settings(
+        source,
+        SnTrackSettings {
+            width,
+            height,
+            frame_rate,
+            sample_rate,
+            channel_count: channels,
+        },
+    );
+    let track = sn_track_create(source);
+    let is_video = kind == KIND_VIDEO;
+    let period = if is_video {
+        Duration::from_secs_f64(1.0 / frame_rate.max(1.0))
+    } else {
+        Duration::from_millis(10)
+    };
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut tick: u64 = 0;
+        while !fake.is_stopped.load(Ordering::Acquire) {
+            let timestamp_us = start.elapsed().as_micros() as i64;
+            if is_video {
+                fake_push_video(source, width, height, (tick * 7) as u32, timestamp_us);
+            } else {
+                fake_push_audio(source, sample_rate, channels, tick, timestamp_us);
+            }
+            tick += 1;
+            if let Some(wait) =
+                (start + period.mul_f64(tick as f64)).checked_duration_since(Instant::now())
+            {
+                std::thread::sleep(wait);
+            }
+        }
+    });
+    track
+}

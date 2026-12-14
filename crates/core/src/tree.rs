@@ -178,6 +178,7 @@ impl State {
     pub const TARGET_BEFORE: u32 = 8388608;
     pub const TARGET_AFTER: u32 = 16777216;
     pub const DISABLED: u32 = 33554432;
+    pub const TARGET: u32 = 67108864;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0

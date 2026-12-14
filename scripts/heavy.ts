@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { execFileSync } from "node:child_process";
 import {
@@ -12,6 +13,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { adb, adbPath, avdSerial, devices } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Holder = { pid: number; budget: number; protocol: number };
@@ -226,8 +228,9 @@ function didLease(file: string): boolean {
     writeFileSync(file, lease, { flag: "wx" });
     return true;
   } catch {
-    const [, owner] = readText(file).split(/\s+/, 2);
-    if (isAlive(Number(owner))) return false;
+    const [, owner, , child] = readText(file).split(/\s+/, 4);
+    if (isAlive(Number(owner)) || (child != null && isAlive(Number(child))))
+      return false;
     rmSync(file, { force: true });
     return didLease(file);
   }
@@ -315,20 +318,11 @@ function emulatorSerial(name: string): string | null {
     sdk == null ? "emulator" : path.join(sdk, "emulator", "emulator");
   if (!output(emulator, ["-list-avds"]).split(/\s+/).includes(name))
     return null;
-  const ports: Array<number> = [];
-  for (const line of output("adb", ["devices"]).split("\n")) {
-    const port = /^emulator-(\d+)\s/.exec(line)?.[1];
-    if (port == null) continue;
-    const serial = `emulator-${port}`;
-    const [avd] = output("adb", ["-s", serial, "emu", "avd", "name"]).split(
-      /\s+/,
-      1,
-    );
-    if (avd === name) return serial;
-    ports.push(Number(port));
-  }
+  const running = avdSerial(name);
+  if (running != null) return running;
+  const serials = devices();
   for (let port = 5584; port <= 5682; port += 2)
-    if (!ports.includes(port)) return `emulator-${port}`;
+    if (!serials.includes(`emulator-${port}`)) return `emulator-${port}`;
   throw new Error("heavy: every emulator port from 5584 to 5682 is taken");
 }
 
@@ -359,7 +353,7 @@ const STALE_APP = /^package:((?:dev\.nativium|com\.example)\.\S+)$/gm;
 
 function isBooted(serial: string): boolean {
   return (
-    output("adb", [
+    output(adbPath(), [
       "-s",
       serial,
       "shell",
@@ -370,16 +364,9 @@ function isBooted(serial: string): boolean {
 }
 
 function stopStaleApps(serial: string): void {
-  const listed = output("adb", [
-    "-s",
-    serial,
-    "shell",
-    "pm",
-    "list",
-    "packages",
-  ]);
+  const listed = adb(serial, ["shell", "pm", "list", "packages"]);
   for (const [, id = ""] of listed.matchAll(STALE_APP))
-    output("adb", ["-s", serial, "shell", "am", "force-stop", id]);
+    adb(serial, ["shell", "am", "force-stop", id]);
 }
 
 async function bootRemote(name: string, serial: string): Promise<void> {
@@ -415,8 +402,23 @@ function defaultBudget(device: Device | undefined): number {
   return DEVICE_BUDGETS[device.platform];
 }
 
+function hold(child: ChildProcess, leased: string | undefined): void {
+  const { pid } = child;
+  if (pid == null) return;
+  if (leased != null)
+    writeFileSync(leased, `${readText(leased).trim()} ${pid}\n`);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      try {
+        process.kill(-pid, signal);
+      } catch {}
+    });
+  }
+}
+
 async function run(): Promise<void> {
-  if (deviceName != null) owned.push(await lease(deviceName));
+  const leased = deviceName == null ? undefined : await lease(deviceName);
+  if (leased != null) owned.push(leased);
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
   const budget = Number(options.get("mem") ?? defaultBudget(device));
   if (!Number.isSafeInteger(budget))
@@ -434,6 +436,7 @@ async function run(): Promise<void> {
   if (serial != null && isBootedFirst) stopStaleApps(serial);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
+    detached: true,
     env: {
       ...process.env,
       ...device?.env,
@@ -443,11 +446,7 @@ async function run(): Promise<void> {
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
     },
   });
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
-      child.kill(signal);
-    });
-  }
+  hold(child, leased);
   let isRunning = true;
   child.on("exit", (code, signal) => {
     isRunning = false;

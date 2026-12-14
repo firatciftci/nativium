@@ -2,10 +2,12 @@ use std::ffi::c_void;
 
 use nativium_core::ffi::{
     SnCore, SnEnv, SnFont, SnMeasured, SnNode, SnStr, sn_core_a11y_changes, sn_core_a11y_tree,
-    sn_core_apply, sn_core_attribute, sn_core_background_color, sn_core_changes, sn_core_clip,
-    sn_core_computed, sn_core_free, sn_core_hit_test, sn_core_hit_test_surface, sn_core_mask,
-    sn_core_new, sn_core_paint, sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size,
-    sn_core_set_env, sn_core_set_scroll, sn_core_set_surface, sn_core_svg, sn_core_svg_image,
+    sn_core_animations, sn_core_apply, sn_core_attribute, sn_core_background_color,
+    sn_core_changes, sn_core_clip, sn_core_computed, sn_core_free, sn_core_hit_test,
+    sn_core_hit_test_surface, sn_core_invalidate_fonts, sn_core_mask, sn_core_new, sn_core_paint,
+    sn_core_press, sn_core_query, sn_core_rect, sn_core_scroll_size, sn_core_set_env,
+    sn_core_set_scroll, sn_core_set_surface, sn_core_stale_captures, sn_core_svg,
+    sn_core_svg_image, sn_core_tick,
 };
 use nativium_core::op;
 
@@ -72,7 +74,7 @@ fn host_drives_the_core_through_the_c_abi() {
     let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -213,7 +215,7 @@ fn checkboxes_keep_native_appearance_under_author_borders() {
     let ffi_strings: Vec<SnStr> = strings.iter().map(|text| str_of(text)).collect();
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -254,7 +256,7 @@ fn stale_ids_are_ignored_across_the_c_abi() {
     let strings = ["div", "text", "inert", "", "p", "color", "*"];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         let build = [
             op::CREATE_ELEMENT,
             2,
@@ -358,7 +360,7 @@ fn changes_list_a_new_parent_before_its_children() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         let page = [
             op::CREATE_ELEMENT,
             2,
@@ -690,7 +692,7 @@ fn svg_images_lay_out_and_fit_like_chromium() {
     }
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(apply(core, &words, &strings));
         let changes = sn_core_changes(core);
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
@@ -812,7 +814,7 @@ fn foreign_object_svgs_send_runs_and_groups_to_the_host() {
     );
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         assert!(apply(core, &words, &strings));
         let changes = sn_core_changes(core);
         let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
@@ -877,7 +879,7 @@ fn boxes_snap_to_device_pixels_from_their_exact_position() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -954,7 +956,7 @@ fn column_fragments_snap_from_their_exact_position() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -1027,7 +1029,7 @@ fn groove_and_double_borders_pick_their_style_in_device_pixels() {
     ];
     let mut calls = 0u32;
     unsafe {
-        let core = sn_core_new((&raw mut calls).cast(), measure);
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -1073,4 +1075,250 @@ fn groove_and_double_borders_pick_their_style_in_device_pixels() {
         assert_eq!([style(2), style(3), style(4)], [[4; 4], [3; 4], [0; 4]]);
         sn_core_free(core);
     }
+}
+
+#[test]
+fn a_live_capture_goes_stale_when_a_wrapped_inline_inside_it_changes() {
+    let strings = [
+        "div",
+        "id",
+        "a",
+        "span",
+        "#a { view-transition-name: a; width: 50px } span { background: blue } .x { color: red }",
+        "class",
+        "x",
+        "aa bb cc dd",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        let build = [
+            op::ADD_SHEET,
+            1,
+            4,
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::CREATE_ELEMENT,
+            3,
+            3,
+            op::CREATE_TEXT,
+            4,
+            7,
+            op::INSERT,
+            3,
+            4,
+            op::NONE,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &build, &strings));
+        sn_core_changes(core);
+        for step in ["transitionBegin", "transitionCapture", "transitionStart"] {
+            let body = format!(r#"{{"op":"{step}"}}"#);
+            sn_core_animations(core, str_of(&body));
+        }
+        sn_core_changes(core);
+        sn_core_tick(core, 50.0);
+        sn_core_changes(core);
+        assert!(apply(core, &[op::SET_ATTR, 3, 5, 6], &strings));
+        sn_core_tick(core, 66.0);
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        assert!(nodes.iter().any(|node| node.id & 0x8000_0000 != 0));
+        let ids = sn_core_stale_captures(core);
+        assert_eq!(std::slice::from_raw_parts(ids.ptr, ids.len), [2]);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn a_view_transition_refreshes_a_live_capture_only_when_its_element_changes() {
+    let strings = [
+        "div",
+        "id",
+        "a",
+        "span",
+        "#a { view-transition-name: a } .x { color: red }",
+        "class",
+        "x",
+        "text",
+    ];
+    let mut calls = 0u32;
+    unsafe {
+        let core = sn_core_new((&raw mut calls).cast(), measure, None);
+        let build = [
+            op::ADD_SHEET,
+            1,
+            4,
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::SET_ATTR,
+            2,
+            1,
+            2,
+            op::CREATE_ELEMENT,
+            3,
+            3,
+            op::CREATE_TEXT,
+            4,
+            7,
+            op::INSERT,
+            3,
+            4,
+            op::NONE,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+        ];
+        assert!(apply(core, &build, &strings));
+        sn_core_changes(core);
+        for step in ["transitionBegin", "transitionCapture", "transitionStart"] {
+            let body = format!(r#"{{"op":"{step}"}}"#);
+            sn_core_animations(core, str_of(&body));
+        }
+        sn_core_changes(core);
+        let stale = |core: *mut SnCore| {
+            let ids = sn_core_stale_captures(core);
+            std::slice::from_raw_parts(ids.ptr, ids.len).to_vec()
+        };
+        sn_core_tick(core, 50.0);
+        sn_core_changes(core);
+        assert_eq!(stale(core), Vec::<u32>::new());
+        assert!(apply(core, &[op::SET_ATTR, 3, 5, 6], &strings));
+        sn_core_tick(core, 66.0);
+        sn_core_changes(core);
+        assert_eq!(stale(core), vec![2]);
+        sn_core_tick(core, 83.0);
+        sn_core_changes(core);
+        assert_eq!(stale(core), Vec::<u32>::new());
+        sn_core_free(core);
+    }
+}
+
+struct Reentrant {
+    core: *mut SnCore,
+    reenter: Option<unsafe extern "C" fn(*mut SnCore)>,
+    fonts: u32,
+}
+
+unsafe extern "C" fn update(core: *mut SnCore) {
+    unsafe { sn_core_changes(core) };
+}
+
+extern "C" fn reentrant_measure(
+    context: *mut c_void,
+    text: SnStr,
+    font: *const SnFont,
+) -> SnMeasured {
+    let host = unsafe { &mut *context.cast::<Reentrant>() };
+    if text.len == 0 {
+        host.fonts += 1;
+        if let Some(reenter) = host.reenter {
+            unsafe { reenter(host.core) };
+        }
+    }
+    let mut calls = 0u32;
+    measure((&raw mut calls).cast(), text, font)
+}
+
+fn reenter_from_measure(reenter: unsafe extern "C" fn(*mut SnCore)) {
+    let strings = [
+        "p",
+        "span",
+        "b",
+        "x",
+        "p { font-size: 10px } span { font-size: 20px } b { font-size: 30px }",
+    ];
+    let mut host = Reentrant {
+        core: std::ptr::null_mut(),
+        reenter: None,
+        fonts: 0,
+    };
+    unsafe {
+        let core = sn_core_new((&raw mut host).cast(), reentrant_measure, None);
+        host.core = core;
+        let build = [
+            op::ADD_SHEET,
+            1,
+            4,
+            op::CREATE_ELEMENT,
+            2,
+            0,
+            op::CREATE_TEXT,
+            3,
+            3,
+            op::INSERT,
+            2,
+            3,
+            op::NONE,
+            op::CREATE_ELEMENT,
+            4,
+            1,
+            op::CREATE_TEXT,
+            5,
+            3,
+            op::INSERT,
+            4,
+            5,
+            op::NONE,
+            op::CREATE_ELEMENT,
+            6,
+            2,
+            op::CREATE_TEXT,
+            7,
+            3,
+            op::INSERT,
+            6,
+            7,
+            op::NONE,
+            op::INSERT,
+            1,
+            2,
+            op::NONE,
+            op::INSERT,
+            1,
+            4,
+            op::NONE,
+            op::INSERT,
+            1,
+            6,
+            op::NONE,
+        ];
+        assert!(apply(core, &build, &strings));
+        host.reenter = Some(reenter);
+        assert!(sn_core_changes(core).count > 0);
+        host.reenter = None;
+        let first = host.fonts;
+        assert!(first >= 3);
+        sn_core_changes(core);
+        assert!(host.fonts > first);
+        sn_core_free(core);
+    }
+}
+
+#[test]
+fn a_measure_that_invalidates_fonts_defers_the_reset_until_layout_ends() {
+    reenter_from_measure(sn_core_invalidate_fonts);
+}
+
+#[test]
+fn a_measure_that_updates_the_core_skips_the_nested_update() {
+    reenter_from_measure(update);
 }

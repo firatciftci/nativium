@@ -11,6 +11,12 @@ private let measure: SnMeasure = { context, text, font in
   return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee)
 }
 
+private let carets: SnCarets = { context, text, font, rtl, out, count in
+  guard let context, let font, let out else { return }
+  Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue()
+    .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -48,6 +54,7 @@ private let measure: SnMeasure = { context, text, font in
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
+  private var staleCaptures: Set<UInt32> = []
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
@@ -76,12 +83,12 @@ private let measure: SnMeasure = { context, text, font in
     self.url = url ?? baseURL
     self.files = files
     fonts = FontLoader(base: baseURL)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
-    transport.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -111,8 +118,6 @@ private let measure: SnMeasure = { context, text, font in
     selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
     contentEditor.module = selectionOverlay.module
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
-    selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
-    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -205,6 +210,14 @@ private let measure: SnMeasure = { context, text, font in
     engine?.activate()
   }
 
+  nonisolated func route(_ url: URL, method: String) -> LocalRoute? {
+    guard files != nil, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    if method == "GET" || method == "HEAD", let file = bundled(url) { return .file(file) }
+    let isServed = !(baseURL.scheme == "https" && baseURL.host == "localhost" && baseURL.port == nil)
+    return isServed ? nil : .missing
+  }
+
   nonisolated func bundled(_ url: URL) -> URL? {
     guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
     else { return nil }
@@ -231,7 +244,7 @@ private let measure: SnMeasure = { context, text, font in
     modules.reset()
     engine = nil
     sn_core_free(core)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -456,6 +469,8 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let stale = sn_core_stale_captures(core)
+    if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
     let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
@@ -838,7 +853,8 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineDidApply() {
     render()
-    renderer.transitions.refresh(renderer: renderer)
+    renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
+    staleCaptures.removeAll()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
       DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
@@ -870,7 +886,7 @@ private let measure: SnMeasure = { context, text, font in
   ) -> Array<Any> {
     Transport.requestSync(
       method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
-      file: URL(string: url).flatMap(bundled))
+      local: URL(string: url).flatMap { route($0, method: method) })
   }
 
   public func engineCancelRequest(_ request: UInt32) {

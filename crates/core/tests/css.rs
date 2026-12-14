@@ -227,7 +227,7 @@ fn font_faces_reach_the_host() {
     let strings = [str_of(css)];
     let words = [op::ADD_SHEET, 1, 0];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -356,7 +356,7 @@ fn paint_reaches_the_host() {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -495,7 +495,7 @@ fn every_size_dependent_paint_follows_a_resize() {
         ];
         let resize = [op::SET_ATTR, 2, 2, 4];
         unsafe {
-            let core = sn_core_new(std::ptr::null_mut(), measure);
+            let core = sn_core_new(std::ptr::null_mut(), measure, None);
             let sent = |words: &[u32]| {
                 assert!(sn_core_apply(
                     core,
@@ -546,7 +546,7 @@ fn layer_stops(css: &str) -> Vec<(f32, [f32; 4])> {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -682,7 +682,7 @@ fn loaded_fonts_relayout_text() {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), generational);
+        let core = sn_core_new(std::ptr::null_mut(), generational, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -770,7 +770,7 @@ fn a_font_status_reported_while_measuring_waits_for_the_next_update() {
         words.extend([op::INSERT, id, id + 1, op::NONE]);
     }
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), reporting);
+        let core = sn_core_new(std::ptr::null_mut(), reporting, None);
         REPORTING.store(core, std::sync::atomic::Ordering::Relaxed);
         assert!(sn_core_apply(
             core,
@@ -1620,7 +1620,7 @@ fn with_card(
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -1859,7 +1859,7 @@ fn pressed_controls_reach_the_host() {
             .map(|node| node.pressed)
     };
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         assert!(sn_core_apply(
             core,
             words.as_ptr(),
@@ -2455,7 +2455,7 @@ fn background_layers_fill_the_snapped_box_at_fractional_device_pixels() {
         op::NONE,
     ];
     unsafe {
-        let core = sn_core_new(std::ptr::null_mut(), measure);
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
         sn_core_set_env(
             core,
             SnEnv {
@@ -2611,4 +2611,88 @@ fn view_transition_rules_keep_valid_descriptors_as_chromium_does() {
             (true, owned(&["wide"]), 1),
         ]
     );
+}
+
+#[test]
+fn scrollbar_width_none_hides_scroll_indicators() {
+    use nativium_core::ffi::{
+        SN_SCROLL_NO_SCROLLBARS, sn_core_apply, sn_core_changes, sn_core_free, sn_core_new,
+    };
+    let css = "body { margin: 0; }
+               div { width: 100px; height: 50px; overflow: auto; }
+               p { height: 200px; margin: 0; }
+               .none { scrollbar-width: none; }";
+    let strings = [
+        str_of(css),
+        str_of("div"),
+        str_of("p"),
+        str_of("class"),
+        str_of("none"),
+    ];
+    let (hidden, shown, first, second) = (2, 3, 4, 5);
+    let words = [
+        op::ADD_SHEET,
+        1,
+        0,
+        op::CREATE_ELEMENT,
+        hidden,
+        1,
+        op::SET_ATTR,
+        hidden,
+        3,
+        4,
+        op::CREATE_ELEMENT,
+        shown,
+        1,
+        op::CREATE_ELEMENT,
+        first,
+        2,
+        op::CREATE_ELEMENT,
+        second,
+        2,
+        op::INSERT,
+        hidden,
+        first,
+        op::NONE,
+        op::INSERT,
+        shown,
+        second,
+        op::NONE,
+        op::INSERT,
+        BODY,
+        hidden,
+        op::NONE,
+        op::INSERT,
+        BODY,
+        shown,
+        op::NONE,
+    ];
+    unsafe {
+        let core = sn_core_new(std::ptr::null_mut(), measure, None);
+        assert!(sn_core_apply(
+            core,
+            words.as_ptr(),
+            words.len(),
+            strings.as_ptr(),
+            strings.len()
+        ));
+        let changes = sn_core_changes(core);
+        let nodes = std::slice::from_raw_parts(changes.nodes, changes.count);
+        let scroll = |id: u32| {
+            nodes
+                .iter()
+                .find(|node| node.id == id)
+                .map(|node| node.scroll)
+        };
+        assert_eq!(
+            scroll(hidden),
+            scroll(shown).map(|axes| axes | SN_SCROLL_NO_SCROLLBARS)
+        );
+        assert_eq!(
+            scroll(shown).map(|axes| axes & SN_SCROLL_NO_SCROLLBARS),
+            Some(0)
+        );
+        assert_ne!(scroll(shown), Some(0));
+        sn_core_free(core);
+    }
 }

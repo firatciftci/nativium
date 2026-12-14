@@ -30,7 +30,13 @@ import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
-import { documentSource, headScripts } from "./document-markup.ts";
+import { CHUNK_FILES, nativeChunks } from "./chunks.ts";
+import {
+  documentSource,
+  headScripts,
+  headStyles,
+  withEnv,
+} from "./document-markup.ts";
 import { Hub } from "./hub.ts";
 import { integrate, own } from "./integrations.ts";
 import { INTL_MODULE, intlPolyfills } from "./intl.ts";
@@ -43,6 +49,7 @@ import {
 import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
+import { pinnedPackages } from "./pinned.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -84,6 +91,9 @@ const UNDECLARED_POLICIES =
 const UNDECLARED_RESPONSE_POLICIES =
   "const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;";
 const DOM = modulePath("dom/index");
+const STYLESHEET = modulePath("dom/stylesheet");
+const HEAD_STYLE = /[?&]nativium-head-style=(\d+)&inline&lang\.css$/;
+const EXTERNAL_URL = /^(?:[a-z][\w+.-]*:|\/\/|#)/i;
 const ELEMENT_BASE = modulePath("dom/html-element");
 const VITE_CLIENT = modulePath("dev/vite-client");
 const PACKAGE_ROOT = path.posix.dirname(SOURCE_ROOT);
@@ -91,6 +101,7 @@ const TYPESCRIPT = /\.[cm]?tsx?$/;
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const CSS_MODIFIERS = new Set(["inline", "raw", "url", "direct"]);
+const BARE = /^(?![./\0]|[a-z][\w+.-]*:)/i;
 
 function inlineRequest(id: string): string | null {
   const [file = id, query] = id.split("?", 2);
@@ -400,6 +411,9 @@ export function shimRuntime(file: string, code: string): string {
 function nativeSource(source: Source): Array<Plugin> {
   let entryFile = "";
   let page = "";
+  let root = "";
+  let publicDir = "";
+  let env: Record<string, unknown> = {};
   let isBuild = false;
   let isTest = false;
   let hasDriver = false;
@@ -425,6 +439,9 @@ function nativeSource(source: Source): Array<Plugin> {
         };
         entryFile = normalizePath(path.join(config.root, source.entry));
         page = path.join(config.root, "index.html");
+        root = config.root;
+        publicDir = config.publicDir;
+        env = config.env;
         isBuild = config.command === "build";
         isTest = config.mode === "test";
         hasDriver = isBuild && Reflect.get(globalThis, RELEASE_DRIVER) === true;
@@ -450,10 +467,31 @@ function nativeSource(source: Source): Array<Plugin> {
             preamble.map((_, index) => `${PREAMBLE_PART}${index}`),
           );
         }
+        const style = HEAD_STYLE.exec(id);
+        if (style?.[1] != null)
+          return headStyles(withEnv(readFileSync(page, "utf8"), env))[
+            Number(style[1])
+          ];
         if (id !== `\0${DOCUMENT_MODULE}`) return null;
         if (!existsSync(page)) return "";
         this.addWatchFile(page);
-        return documentSource(readFileSync(page, "utf8"), RENDERER);
+        return documentSource(withEnv(readFileSync(page, "utf8"), env), {
+          renderer: RENDERER,
+          stylesheet: STYLESHEET,
+          linked: (href) => {
+            if (EXTERNAL_URL.test(href.trim())) return null;
+            const { pathname } = new URL(href.trim(), "file:///");
+            const file = path.join(root, decodeURI(pathname));
+            if (
+              !existsSync(file) ||
+              (publicDir !== "" && existsSync(path.join(publicDir, pathname)))
+            )
+              return null;
+            return `${normalizePath(file)}?inline`;
+          },
+          styled: (index) =>
+            `${normalizePath(page)}?nativium-head-style=${index}&inline&lang.css`,
+        });
       },
       transform(code, id) {
         const file = id.split("?", 1)[0] ?? id;
@@ -550,8 +588,8 @@ function nativeModules(): Plugin {
     async resolveId(id, importer, options) {
       if (
         importer == null ||
-        inlineRequest(id) == null ||
-        importer.includes("?")
+        importer.includes("?") ||
+        (inlineRequest(id) == null && (id.includes("?") || !BARE.test(id)))
       )
         return null;
       const resolved = await this.resolve(id, importer, {
@@ -586,6 +624,18 @@ function nativeModules(): Plugin {
         "if (import.meta.hot) import.meta.hot.accept();",
         sheetSource("css"),
       ].join("\n");
+    },
+    generateBundle(_, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk") continue;
+        const injected = chunk.moduleIds.find(
+          (id) => inlineRequest(id) != null,
+        );
+        if (injected != null)
+          this.error(
+            `${chunk.fileName} would inject ${injected} with a <style> element before the native document exists`,
+          );
+      }
     },
   };
 }
@@ -833,13 +883,23 @@ function native(
                     return;
                   handler(level, log);
                 },
-                output: {
-                  format: "iife",
-                  strict: true,
-                  entryFileNames: workerEntry == null ? "main.js" : "worker.js",
-                  codeSplitting: false,
-                  keepNames: true,
-                },
+                output:
+                  workerEntry == null
+                    ? {
+                        format: "cjs",
+                        exports: "named",
+                        strict: true,
+                        entryFileNames: "main.js",
+                        chunkFileNames: CHUNK_FILES,
+                        keepNames: true,
+                      }
+                    : {
+                        format: "iife",
+                        strict: true,
+                        entryFileNames: "worker.js",
+                        codeSplitting: false,
+                        keepNames: true,
+                      },
               },
             },
           },
@@ -898,6 +958,7 @@ export async function nativium({
     serve: (file) => file,
   };
   return own([
+    pinnedPackages(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
@@ -913,6 +974,7 @@ export async function nativium({
         lowerSyntax(),
         servedModules(),
         topLevelAwait(),
+        nativeChunks(),
         capabilities.plugin,
       ],
       NATIVE,

@@ -113,6 +113,7 @@ export function hermesc(): string {
 }
 
 const WORKERS = "__nativium/workers.json";
+const CHUNKS = "__nativium/chunks";
 
 function compileFile(source: string, flags: Array<string>): void {
   const output = source.replace(/\.m?js$/, ".hbc");
@@ -159,6 +160,10 @@ function prepend(bundle: string, code: string): void {
 
 export function compile(bundle: string): void {
   compileFile(path.join(bundle, "main.js"), []);
+  const chunks = path.join(bundle, CHUNKS);
+  if (existsSync(chunks))
+    for (const file of readdirSync(chunks))
+      if (file.endsWith(".js")) compileFile(path.join(chunks, file), []);
   const intl = path.join(bundle, "intl.js");
   if (existsSync(intl)) compileFile(intl, []);
   const manifest = path.join(bundle, WORKERS);
@@ -282,7 +287,13 @@ export async function bundleApp(
     hasDriver = false,
     hasBytecode = true,
     outDir,
-  }: { hasDriver?: boolean; hasBytecode?: boolean; outDir?: string } = {},
+    origin: originOverride,
+  }: {
+    hasDriver?: boolean;
+    hasBytecode?: boolean;
+    outDir?: string;
+    origin?: string;
+  } = {},
 ): Promise<App> {
   Reflect.set(globalThis, RELEASE_DRIVER, hasDriver);
   const integrations = await findIntegrations(path.resolve(root));
@@ -297,7 +308,11 @@ export async function bundleApp(
   const capabilities = JSON.parse(
     readFileSync(path.join(built.root, CAPABILITIES_FILE), "utf8"),
   ) as Capabilities;
-  const origin = (options.origin ?? "https://localhost").replace(/\/+$/, "");
+  const origin = (
+    originOverride ??
+    options.origin ??
+    "https://localhost"
+  ).replace(/\/+$/, "");
   const manifestFile = findManifest(root);
   const web = manifestFile == null ? null : webApp(manifestFile, origin);
   const linked = link(root, {

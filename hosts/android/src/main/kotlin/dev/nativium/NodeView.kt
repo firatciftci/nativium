@@ -83,6 +83,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val transform = FloatArray(9)
   private var transformed = false
   private val placed = Matrix()
+  private var trackMatrix: Matrix? = null
+  private var trackAlpha: Float? = null
   private var outlineWidth = 0f
   private var outlineStyle = 0
   private var outlineColor = 0
@@ -327,8 +329,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     this.features = features ?: ""
     this.image = image
     updateInk()
-    groupAlpha = opacity * effects.opacity
-    alpha = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
+    applyAlpha()
     configureField()
     place(parent)
     updateImage()
@@ -392,8 +393,38 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     return list
   }
 
+  private fun applyAlpha() {
+    groupAlpha = (trackAlpha ?: opacity) * effects.opacity
+    val next = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
+    if (next == 1f && alpha == 1f) invalidate()
+    alpha = next
+  }
+
+  fun playTransform(values: FloatArray?) {
+    if (values == null) {
+      if (trackMatrix == null) return
+      trackMatrix = null
+      setAnimationMatrix(null)
+      (parent as? View)?.invalidate()
+      return
+    }
+    val matrix = trackMatrix ?: Matrix().also {
+      trackMatrix = it
+      (parent as? View)?.invalidate()
+    }
+    val d = root.density
+    matrix.setValues(floatArrayOf(values[0], values[3], values[6] * d, values[1], values[4], values[7] * d, values[2] / d, values[5] / d, values[8]))
+    setAnimationMatrix(matrix)
+  }
+
+  fun playOpacity(value: Float?) {
+    if (value == trackAlpha) return
+    trackAlpha = value
+    applyAlpha()
+  }
+
   fun placedTransform(): Matrix? {
-    if (!transformed) return null
+    if (!transformed || trackMatrix != null) return null
     val d = root.density
     placed.setValues(
       floatArrayOf(transform[0], transform[2], transform[4] * d, transform[1], transform[3], transform[5] * d, transform[6] / d, transform[7] / d, transform[8]),
@@ -405,6 +436,11 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   private var svgJobs: List<Loading> = emptyList()
 
+  private fun loaded() {
+    root.transitions.contentChanged()
+    invalidate()
+  }
+
   private fun showSvg(drawing: SvgDrawing?) {
     for (job in svgJobs) job.dispose()
     svg = drawing
@@ -415,15 +451,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
           onError = {
             root.images.broken?.let { drawing.pictures[href] = it }
             drawing.broken.add(href)
-            invalidate()
+            loaded()
           },
           onVector = { vector ->
             drawing.place(href, vector, root.density)
-            invalidate()
+            loaded()
           },
         ) { bitmap ->
           drawing.pictures[href] = bitmap
-          invalidate()
+          loaded()
         }
       } ?: emptyList()
   }
@@ -436,7 +472,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
           layer.url?.let { url ->
             root.images.layer(url, layer) { width, height ->
               root.backgroundPainted(nodeId, url, width, height)
-              invalidate()
+              loaded()
             }
           }
         }
@@ -698,6 +734,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
+    box.scrollbars(scrollAxes)
     box.isTouchable = pointerEvents
     val left = px(absoluteX)
     val top = px(absoluteY)
@@ -873,7 +910,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       root.images.fetch(url, width, height) { loaded ->
         if (imageKey != key) return@fetch
         bitmap = loaded
-        invalidate()
+        loaded()
       }
   }
 
@@ -1023,7 +1060,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     for (clipper in clippers.asReversed()) {
       val (x, y) = offsetIn(clipper, group) ?: return false
       canvas.translate(x, y)
-      clipper.clipPadding(canvas)
+      if (clipper.flags and CLIPS != 0) clipper.clipPadding(canvas)
+      clipper.clipPaths?.forEach(canvas::clipPath)
       canvas.translate(-x, -y)
     }
     val (x, y) = offsetIn(clippers[0].container, group) ?: return false
@@ -1228,10 +1266,6 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private fun textPaint(): TextPaint =
     root.typesetter.paint(family, fontSize, fontWeight, flags and ITALIC != 0, letterSpacing, numeric, features)
 
-  fun drawSelectedText(canvas: Canvas, tint: Int) {
-    text?.let { drawText(canvas, it, tint) }
-  }
-
   private fun updateInk() {
     val decor = decor
     val text = text
@@ -1314,11 +1348,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val density = root.density
     val lines = ink?.lines.orEmpty()
     val highlights = if (highlighted) decor?.highlights.orEmpty() else emptyList()
-    val extent = if (orientation in 1..4) boxWidth else boxHeight
+    val vertical = orientation in 1..4
     for (span in highlights) {
       if (span.isText) continue
       fill.color = span.color
-      canvas.drawRect(span.x * density, 0f, (span.x + span.width) * density, extent * density, fill)
+      val top = if (vertical) 0f else span.y
+      val bottom = if (vertical) boxWidth else span.y + span.height
+      canvas.drawRect(span.x * density, top * density, (span.x + span.width) * density, bottom * density, fill)
     }
     fill.maskFilter = mask
     for (line in lines) if (!line.overText) drawInkLine(canvas, line, shadowColor)

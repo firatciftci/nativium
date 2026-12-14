@@ -401,6 +401,7 @@ These properties are not supported:
 
 | Property         | Values                                                                                                                             | Not supported |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `clip`           | `<length-percentage>`, `auto`, `rect()`                                                                                            |               |
 | `clip-path`      | `<basic-shape>`, `<string>`, `<visual-box>`, `fill-box`, `margin-box`, `none`, `stroke-box`, `url()`, `view-box`                   |               |
 | `clip-rule`      | `evenodd`, `nonzero`                                                                                                               |               |
 | `mask`           | Shorthand for `mask-image`, `mask-position`, `mask-size`, `mask-repeat`, `mask-origin`, `mask-clip`, `mask-composite`, `mask-mode` |               |
@@ -415,7 +416,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`clip`, `mask-type`
+`mask-type`
 
 ## CSS Mobile Text Size Adjustment
 
@@ -454,6 +455,7 @@ These properties are not supported:
 | `overflow-inline`     | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-x`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `scroll-behavior`     | `auto`, `smooth`                              |               |
 | `scroll-marker-group` | `after`, `before`, `none`                     |               |
 | `scroll-target-group` | `auto`, `none`                                |               |
 | `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
@@ -461,7 +463,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`overflow-clip-margin`, `scroll-axis-lock`, `scroll-behavior`
+`overflow-clip-margin`, `scroll-axis-lock`
 
 ## CSS Overscroll Behavior
 
@@ -554,9 +556,9 @@ These properties are not supported:
 
 ## CSS Scrollbars Styling
 
-These properties are not supported:
-
-`scrollbar-width`
+| Property          | Values                 | Not supported |
+| ----------------- | ---------------------- | ------------- |
+| `scrollbar-width` | `auto`, `none`, `thin` |               |
 
 ## CSS Shapes
 
@@ -722,6 +724,7 @@ These properties are not supported:
 | Property                       | Values                   | Not supported |
 | ------------------------------ | ------------------------ | ------------- |
 | `-webkit-box-decoration-break` | `slice`                  |               |
+| `-webkit-box-direction`        | `normal`                 |               |
 | `-webkit-font-smoothing`       | Accepted, with no effect |               |
 | `-webkit-line-break`           | `auto`                   |               |
 | `-webkit-text-combine`         | `none`                   |               |
@@ -819,7 +822,11 @@ These properties are not supported:
 | `-webkit-border-radius`              | Shorthand for `border-top-left-radius`, `border-top-right-radius`, `border-bottom-right-radius`, `border-bottom-left-radius`                                                                                                  |               |
 | `-webkit-border-top-left-radius`     | `1px`                                                                                                                                                                                                                         |               |
 | `-webkit-border-top-right-radius`    | `1px`                                                                                                                                                                                                                         |               |
+| `-webkit-box-align`                  | `stretch`                                                                                                                                                                                                                     |               |
+| `-webkit-box-flex`                   | `0`                                                                                                                                                                                                                           |               |
+| `-webkit-box-ordinal-group`          | `1`                                                                                                                                                                                                                           |               |
 | `-webkit-box-orient`                 | `horizontal`                                                                                                                                                                                                                  |               |
+| `-webkit-box-pack`                   | `start`                                                                                                                                                                                                                       |               |
 | `-webkit-box-shadow`                 | `1px 1px`                                                                                                                                                                                                                     |               |
 | `-webkit-box-sizing`                 | `content-box`                                                                                                                                                                                                                 |               |
 | `-webkit-filter`                     | `none`                                                                                                                                                                                                                        |               |

@@ -67,6 +67,8 @@ final class TextEngine {
   private var stubs: Dictionary<String, Bool> = [:]
   private var capsSupport: Dictionary<String, UInt8> = [:]
   private var bolds: Dictionary<TextStyle, Bool> = [:]
+  private var fallbacks: Dictionary<TextStyle, Dictionary<String, CTFont>> = [:]
+  private var familyLists: Dictionary<String, Array<String>> = [:]
   private(set) var all: Array<WebFace> = []
   private(set) var generation = 0
 
@@ -87,6 +89,7 @@ final class TextEngine {
     bolds = [:]
     webFonts = [:]
     substitutes = [:]
+    fallbacks = [:]
     generation += 1
   }
 
@@ -113,15 +116,33 @@ final class TextEngine {
       used: built.map { used($0, fallback: resolved) } ?? (0, 0))
   }
 
-  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica", "Courier"]
+  func carets(_ text: SnStr, _ font: SnFont, _ rtl: Bool, _ out: UnsafeMutableBufferPointer<Float>) {
+    let string = String(text)
+    let style = TextStyle(font)
+    let shaped = attributed(string, style: style)
+    let built = CTLineCreateWithAttributedString(shaped)
+    let width = CTLineGetTypographicBounds(built, nil, nil, nil)
+    let units = Array(string.utf16)
+    for index in 0..<min(out.count, units.count + 1) {
+      if shaped.length == units.count {
+        let x = CTLineGetOffsetForStringIndex(built, index, nil)
+        out[index] = Float(rtl ? width - x : x)
+      } else if index > 0 {
+        let prefix = String(decoding: units[0..<index], as: UTF16.self)
+        out[index] = Float(CTLineGetTypographicBounds(line(prefix, style: style), nil, nil, nil))
+      }
+    }
+  }
+
+  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica"]
 
   private func metrics(_ font: CTFont) -> (CGFloat, CGFloat, CGFloat) {
-    var ascent = (CTFontGetAscent(font) * scale).rounded()
-    let descent = (CTFontGetDescent(font) * scale).rounded()
+    var ascent = CTFontGetAscent(font).rounded(.up)
+    let descent = CTFontGetDescent(font).rounded(.up)
     if Self.adjustedFamilies.contains(CTFontCopyFamilyName(font) as String) {
-      ascent += ((ascent + descent) * 0.15 + 0.5).rounded(.down)
+      ascent += ((ascent + descent) * 0.15).rounded(.up)
     }
-    return (ascent, descent, (CTFontGetLeading(font) * scale).rounded())
+    return (ascent * scale, descent * scale, CTFontGetLeading(font).rounded(.up) * scale)
   }
 
   private func used(_ line: CTLine, fallback: CTFont) -> (Float, Float) {
@@ -405,10 +426,13 @@ final class TextEngine {
     return CTFontCreateCopyWithAttributes(font, 0, &matrix, nil)
   }
 
+  private static let quoted = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'"))
+
   private func families(_ style: TextStyle) -> Array<String> {
-    style.family.split(separator: ",").map {
-      $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'"))).lowercased()
-    }
+    if let known = familyLists[style.family] { return known }
+    let names = style.family.split(separator: ",").map { $0.trimmingCharacters(in: Self.quoted).lowercased() }
+    familyLists[style.family] = names
+    return names
   }
 
   private func segment(_ family: String, _ style: TextStyle) -> Array<WebFace>? {
@@ -461,8 +485,11 @@ final class TextEngine {
     let names = families(style)
     guard names.contains(where: { faces[$0] != nil }) else { return }
     let primary = font(for: style)
+    var key = style
+    key.letterSpacing = 0
     var installed: Dictionary<String, CTFont?> = [:]
-    var known: Dictionary<String, CTFont> = [:]
+    var known = fallbacks.removeValue(forKey: key) ?? [:]
+    defer { fallbacks[key] = known }
     let text = string.string as NSString
     text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byComposedCharacterSequences) {
       cluster, range, _, _ in

@@ -8,6 +8,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import { adbPath, emulator } from "./adb.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Bitmap = { data: Buffer; width: number; height: number };
@@ -18,15 +19,16 @@ type Shot = {
   width: number;
   probes: Array<Rect>;
   lacking: Array<number>;
+  tolerated: Array<Rect>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
-const serial = process.env.ANDROID_SERIAL;
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 if (serial == null && udid == null)
   throw new Error(
@@ -121,6 +123,19 @@ details.marks[open] { anchor-name: --opened; }
 .g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
 .svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
 .svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
+.g > .cliprect { position: absolute; top: 0; left: 358px; width: 30px; height: 30px; padding: 0; border: 0; }
+.cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
+.cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); z-index: 2; }
+.cliprect u { position: absolute; left: 14px; top: 12px; width: 14px; height: 14px; background: rgb(200 30 30); z-index: 1; }
+.g > .imported { position: absolute; top: 0; left: 120px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
+.g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
+.smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.smoothed b + b { background: rgb(30 200 60); }
+.g > .target { position: absolute; top: 0; left: 320px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); }
+.target b { width: 20px; height: 12px; margin: 0; scroll-margin-top: 10000px; background: rgb(200 30 30); }
+.target b:target { background: rgb(30 200 60); }
+.g > .target:has(:target) { background: rgb(30 60 200); }
+.cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
 <div class="probe">${"<b></b>".repeat(6)}</div>
@@ -155,6 +170,10 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe shade far"><i></i></div>
 <div class="probe vt"><b id="sn-vt"></b></div>
 <div class="probe svt"><b id="sn-svt"></b></div>
+<div class="probe cliprect"><b><i></i></b><u></u><s>visually hidden label</s></div>
+<div class="probe target"><b id="sn-target"></b></div>
+<div class="probe smoothed" id="sn-smoothed"><b></b><b></b></div>
+<div class="probe imported"></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -174,6 +193,11 @@ const SETUP = `(() => {
       find("sn-revert").backgroundColor = "";
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
+      location.hash = "#sn-target";
+      document.getElementById("sn-smoothed").scrollTop = 12;
+      const imported = document.createElement("style");
+      imported.textContent = '@import url("data:text/css,' + encodeURIComponent("#sn-paint .g > .imported { background: rgb(30 200 60) }") + '");';
+      document.head.append(imported);
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
       const scope = document.querySelector(".svt");
       if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
@@ -188,12 +212,55 @@ const SETUP = `(() => {
     }, 150);
   }));
 })()`;
+const TOLERATED_SHIFT = {
+  "#sn-paint .vmarks .lr li":
+    "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
+};
+
 const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
+  tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
+
+const SAFARI_METRICS = new Map<number, string>([
+  [5, "text metrics: Safari on iOS"],
+  [10, "text metrics: Safari on iOS"],
+  [11, "text metrics: Safari on iOS"],
+  [12, "text metrics: Safari on iOS"],
+  [13, "text metrics: Safari on iOS"],
+  [25, "text metrics: Safari on iOS"],
+  [26, "text metrics: Safari on iOS"],
+]);
+
+const withSafariMetrics = (dpr: number): string => String.raw`(() => {
+  const probes = [...document.querySelectorAll("#sn-paint .probe")];
+  const sizes = new Set();
+  for (const index of ${JSON.stringify([...SAFARI_METRICS.keys()])}) {
+    for (const element of [probes[index], ...probes[index].querySelectorAll("*")]) {
+      const style = getComputedStyle(element);
+      if (!style.fontFamily.includes("sans-serif")) continue;
+      const size = parseFloat(style.fontSize);
+      sizes.add(size);
+      element.style.fontFamily = "sn-safari-" + size;
+    }
+  }
+  const dpr = ${dpr};
+  const faces = [...sizes].map((size) => {
+    const ascent = Math.ceil(size * 1577 / 2048);
+    const descent = Math.ceil(size * 471 / 2048);
+    const target = (ascent + Math.ceil((ascent + descent) * 0.15)) * dpr;
+    let chromium = target;
+    while (chromium + Math.floor((chromium + descent * dpr) * 0.15 + 0.5) > target) chromium -= 1;
+    return "@font-face { font-family: sn-safari-" + size + "; src: local('Helvetica'); ascent-override: " + chromium / dpr / size * 100 + "%; descent-override: " + descent / size * 100 + "%; line-gap-override: 0%; }";
+  });
+  const sheet = document.createElement("style");
+  sheet.textContent = faces.join("\n");
+  document.head.append(sheet);
+  return document.fonts.ready.then(() => 0);
+})()`;
 
 function output(command: string, args: Array<string>): string {
   return execFileSync(command, args, {
@@ -247,21 +314,43 @@ function wrongPixels(
   from: [number, number],
   to: [number, number],
   size: [number, number],
-): number {
+  loose: Array<[number, number, number, number]> = [],
+): [number, number] {
+  const isDifferent = (
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+  ): boolean => {
+    const i = ((from[1] + y) * a.width + from[0] + x) * 4;
+    const j = ((to[1] + y + dy) * b.width + to[0] + x + dx) * 4;
+    let difference = 0;
+    for (const c of [0, 1, 2])
+      difference = Math.max(
+        difference,
+        Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
+      );
+    return difference > 96;
+  };
   let wrong = 0;
+  let forgiven = 0;
   for (let y = 0; y < size[1]; y++)
     for (let x = 0; x < size[0]; x++) {
-      const i = ((from[1] + y) * a.width + from[0] + x) * 4;
-      const j = ((to[1] + y) * b.width + to[0] + x) * 4;
-      let difference = 0;
-      for (const c of [0, 1, 2])
-        difference = Math.max(
-          difference,
-          Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
-        );
-      if (difference > 96) wrong++;
+      if (!isDifferent(x, y, 0, 0)) continue;
+      const isLoose = loose.some(
+        ([left, top, right, bottom]) =>
+          x >= left && x < right && y >= top && y < bottom,
+      );
+      if (
+        isLoose &&
+        [-1, 0, 1].some((dx) =>
+          [-1, 0, 1].some((dy) => !isDifferent(x, y, dx, dy)),
+        )
+      )
+        forgiven++;
+      else wrong++;
     }
-  return wrong;
+  return [wrong, forgiven];
 }
 
 function compare(
@@ -270,6 +359,7 @@ function compare(
   wanted: Array<Rect>,
   got: Array<Rect>,
   dpr: number,
+  tolerated: Array<Rect> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -285,15 +375,26 @@ function compare(
       Math.round(rect.width * dpr) + 4,
       Math.round(rect.height * dpr) + 4,
     ];
-    const wrong = wrongPixels(
+    const left = device(rect.x - marker.x);
+    const top = device(rect.y - marker.y);
+    const local = (value: number, from: number, start: number): number =>
+      Math.round((value - from) * dpr) - start;
+    const loose = tolerated.map((area): [number, number, number, number] => [
+      local(area.x, marker.x, left),
+      local(area.y, marker.y, top),
+      local(area.x + area.width, marker.x, left),
+      local(area.y + area.height, marker.y, top),
+    ]);
+    const [wrong, forgiven] = wrongPixels(
       a,
       b,
-      [ax + device(rect.x - marker.x), ay + device(rect.y - marker.y)],
+      [ax + left, ay + top],
       [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
       size,
+      loose,
     );
     out.push(
-      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels`,
+      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}`,
     );
   }
   return out;
@@ -371,7 +472,7 @@ async function chrome(): Promise<Shot> {
           const tab = browser
             .contexts()
             .flatMap((context) => context.pages())
-            .find((each) => each.url() === url);
+            .find((each) => each.url().split("#", 1)[0] === url);
           if (tab != null) {
             await tab.waitForLoadState("load");
             await delay(2000);
@@ -401,7 +502,11 @@ async function chrome(): Promise<Shot> {
   }
 }
 
-async function oracle(dpr: number, width: number): Promise<Shot> {
+async function oracle(
+  dpr: number,
+  width: number,
+  hasSafariMetrics = false,
+): Promise<Shot> {
   const browser = await chromium.launch({
     args: [`--force-device-scale-factor=${dpr}`],
   });
@@ -414,6 +519,7 @@ async function oracle(dpr: number, width: number): Promise<Shot> {
       hasTouch: true,
     });
     await page.goto(`${base}/oracle`);
+    if (hasSafariMetrics) await page.evaluate(withSafariMetrics(dpr));
     await delay(1000);
     const measured = JSON.parse(await page.evaluate<string>(MEASURE)) as Omit<
       Shot,
@@ -522,6 +628,7 @@ async function native(): Promise<Shot> {
 let expected: Shot;
 let actual: Shot;
 let fallback: Shot | null = null;
+let metrics: Shot | null = null;
 const reference = platform === "android" ? "Chrome" : "Chromium";
 try {
   execFileSync(
@@ -542,6 +649,8 @@ try {
       : await oracle(actual.dpr, actual.width);
   if (expected.lacking.length > 0)
     fallback = await oracle(actual.dpr, Math.round(actual.width));
+  if (platform === "ios")
+    metrics = await oracle(actual.dpr, actual.width, true);
 } finally {
   server.close();
   if (platform === "ios") quietly(["simctl", "shutdown", udid ?? ""]);
@@ -575,11 +684,25 @@ try {
       lines[index] =
         `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
   }
+  if (metrics != null) {
+    const adjusted = compare(
+      await decode(page, metrics.png),
+      b,
+      metrics.probes,
+      actual.probes,
+      actual.dpr,
+      metrics.tolerated,
+    );
+    for (const [index, reason] of SAFARI_METRICS)
+      lines[index] =
+        `${adjusted[index]} against Chromium with ${reason} (${lines[index]} without)`;
+  }
   const saved = path.join(tmpdir(), `device-paint-${platform}`);
   writeFileSync(`${saved}-expected.png`, expected.png);
   writeFileSync(`${saved}-actual.png`, actual.png);
   if (expected.visible != null)
     writeFileSync(`${saved}-visible.png`, expected.visible);
+  if (metrics != null) writeFileSync(`${saved}-metrics.png`, metrics.png);
   writeFileSync(
     `${saved}-rects.json`,
     JSON.stringify({ expected: expected.probes, actual: actual.probes }),

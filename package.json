@@ -39,10 +39,14 @@
     "wasm:wpt": "pnpm run build:node && node scripts/wasm-wpt.ts",
     "webrtc:wpt": "pnpm run build:node && node scripts/webrtc/wpt.ts",
     "webrtc:size": "node scripts/heavy.ts node scripts/webrtc/size.ts",
+    "capture-a11y": "node scripts/capture-a11y.ts",
     "capture-platform": "node scripts/capture-platform.ts",
+    "device-a11y": "node scripts/device-a11y.ts",
     "device-paint": "node scripts/device-paint.ts",
     "device-text": "node scripts/device-text.ts",
-    "frameworks-device": "node scripts/frameworks-device.ts"
+    "frameworks-device": "node scripts/frameworks-device.ts",
+    "corpus": "node scripts/heavy.ts --mem=4000 node scripts/corpus.ts",
+    "verify:device": "node scripts/heavy.ts --mem=6000 node scripts/verify-device.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"
@@ -92,12 +96,14 @@
     "ts-json-schema-generator": "2.10.0",
     "typescript": "6.0.3",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "2.9.1"
   },
   "imports": {
     "#cli/*": "./packages/cli/src/*.ts",
     "#core/*": "./packages/core/src/*.ts",
     "#core-test/*": "./packages/core/test/*.ts",
+    "#corpus/*": "./apps/corpus/src/*.ts",
     "#oracle/*": "./tools/oracle/src/*.ts",
     "#vite/*": "./packages/vite/src/*.ts"
   }

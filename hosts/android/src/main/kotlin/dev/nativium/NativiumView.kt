@@ -73,7 +73,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
-  internal val selection = TextSelectionOverlay(context, { nodeView(it) }, ::editorHost, host::sync)
+  internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE
@@ -96,6 +96,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal val overlays = Overlays(this)
   internal val transitions = Transitions(context, this)
+  internal val tracks = Tracks(this)
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -245,6 +246,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
+    removeCallbacks(dueWake)
+    tracks.stop()
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
@@ -481,6 +484,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
+  internal fun staleCaptures(): IntArray = host.staleCaptures()
+
   internal fun clip(id: Int): FloatArray = host.clip(id)
 
   internal fun mask(id: Int): ByteArray = host.mask(id)
@@ -708,6 +713,7 @@ public class NativiumView @JvmOverloads public constructor(
     val axes = html?.scrollAxes ?: 0
     val overscroll = html?.overscroll ?: 0
     viewport.overscroll(overscroll and 0xff, overscroll shr 8)
+    viewport.scrollbars(axes)
     fun extent(viewport: Int, frameEnd: Int, origin: Float, content: Float, axis: Int) =
       if (html == null || axes and axis == 0) viewport else max(viewport, max(frameEnd, ceil((origin + content) * density).toInt()))
     viewport.place(
@@ -1024,6 +1030,13 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun requestFrame() {
     frameWanted = true
     postFrame()
+  }
+
+  private val dueWake = Runnable { requestFrame() }
+
+  internal fun wakeAt(delay: Long) {
+    removeCallbacks(dueWake)
+    postDelayed(dueWake, delay)
   }
 
   private fun postFrame() {

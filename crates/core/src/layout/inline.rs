@@ -1325,7 +1325,7 @@ fn source_of(
 
 pub(super) fn line_height(style: &ComputedStyle, normal: f32) -> f32 {
     match style.line_height {
-        LineHeight::Number(number) => {
+        LineHeight::Number(number) if !crate::device::whole_lines() => {
             let scale = crate::device::scale();
             let font = (style.font_size * scale * 64.0).round() / 64.0;
             let percent = (f64::from(number) * 100.0) as f32;
@@ -2718,7 +2718,8 @@ impl Layout<'_> {
                 let flex_like = matches!(
                     style.display,
                     Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                ) || self.tree.is_button(element);
+                ) || style.is_legacy_box()
+                    || self.tree.is_button(element);
                 let scrolls = [style.overflow_x, style.overflow_y]
                     .into_iter()
                     .any(|overflow| {

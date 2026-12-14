@@ -21,6 +21,7 @@ import {
 import { idl, slotted } from "#web/idl";
 import { clockBase, rawTime } from "#web/performance";
 import { pumpTiming, setTimingCore } from "#web/rendering";
+import { registerProperty } from "./css-rules.ts";
 import { highlightRegistry } from "./highlight.ts";
 import {
   cssNamespace,
@@ -1363,15 +1364,18 @@ export function installAnimations(): Record<string, unknown> {
     CSSNumericValue,
     CSSUnitValue,
     CSS: Object.defineProperty(
-      cssNamespace(
-        (name, value) =>
-          nativeHost()?.animations != null &&
-          (call(
-            value === undefined
-              ? { op: "supports", condition: name }
-              : { op: "supports", name, value },
-          ) as boolean),
-      ),
+      {
+        ...cssNamespace(
+          (name, value) =>
+            nativeHost()?.animations != null &&
+            (call(
+              value === undefined
+                ? { op: "supports", condition: name }
+                : { op: "supports", name, value },
+            ) as boolean),
+        ),
+        registerProperty,
+      },
       "highlights",
       { get: () => highlightRegistry, enumerable: true, configurable: true },
     ),

@@ -174,6 +174,7 @@ struct Base {
 #[derive(Default)]
 pub struct Tick {
     pub changed: Vec<NodeId>,
+    pub moved: Vec<NodeId>,
     pub active: bool,
     pub events: bool,
 }
@@ -616,11 +617,15 @@ impl Engine {
     }
 
     pub fn animating(&self) -> bool {
+        self.animating_except(&rustc_hash::FxHashSet::default())
+    }
+
+    pub fn animating_except(&self, played: &rustc_hash::FxHashSet<NodeId>) -> bool {
         let now = self.time();
         self.animations.iter().any(|a| {
             a.pending != Pending::None
                 || (a.play_state(now) == PlayState::Running
-                    && a.target.is_some()
+                    && a.target.is_some_and(|target| !played.contains(&target))
                     && a.scroll.is_none())
         })
     }
@@ -1760,6 +1765,7 @@ impl Engine {
         self.observe(now);
         let now = self.time();
         let mut changed: Vec<NodeId> = Vec::new();
+        let mut moved: Vec<NodeId> = Vec::new();
         for i in 0..self.animations.len() {
             let before = self.animations[i].play_state(now);
             match self.animations[i].pending {
@@ -1806,11 +1812,17 @@ impl Engine {
                 self.touch(i);
             }
             let a = &self.animations[i];
-            if let Some(target) = a.target
-                && ((before == PlayState::Running && a.scroll.is_none()) || after != before)
-                && !changed.contains(&target)
-            {
-                changed.push(target);
+            if let Some(target) = a.target {
+                if after != before {
+                    if !changed.contains(&target) {
+                        changed.push(target);
+                    }
+                } else if before == PlayState::Running
+                    && a.scroll.is_none()
+                    && !moved.contains(&target)
+                {
+                    moved.push(target);
+                }
             }
         }
         self.remove_replaced();
@@ -1831,8 +1843,10 @@ impl Engine {
                 changed.push(id);
             }
         }
+        moved.retain(|id| !changed.contains(id));
         Tick {
             changed,
+            moved,
             active: self.animating(),
             events: self.has_events(),
         }

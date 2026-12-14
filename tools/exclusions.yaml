@@ -1,0 +1,377 @@
+- match: runIf(process.platform === "darwin")
+  kind: environment guard
+  reason: The simulator tests in scripts/heavy.test.ts run only on macOS, where simctl exists. They skip nothing on the Macs that run pnpm fast.
+  track: release
+
+- file: packages/cli/test/frameworks/vm.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: hermes
+- file: packages/cli/test/frameworks/vm.ts
+  match: "(hasVm ? it.concurrent : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: hermes
+- file: packages/cli/test/css-export.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
+- file: packages/core/test/reference-error.test.ts
+  match: reports an unresolvable reference in Hermes
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+- file: packages/core/test/resource-management.test.ts
+  match: runs using declarations and disposable stacks in Hermes
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+- file: packages/core/test/stack.test.ts
+  match: shows built-in frames in Hermes stacks
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+- file: packages/core/test/stack.test.ts
+  match: names the receiver of a method call in Hermes stacks
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+
+- file: packages/core/test/wasm-wpt.test.ts
+  match: it.skipIf(!hasWpt())
+  kind: environment guard
+  reason: Needs the WPT checkout that pnpm wasm:wpt makes in ~/.cache/nativium/wpt-src, or SN_WPT.
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: esm-integration
+  kind: dropped WPT file
+  reason: Needs module loading from a server, which the WPT runner doesn't provide.
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: idlharness.any.js
+  kind: dropped WPT file
+  reason: Fetches IDL files, which the WPT runner doesn't serve.
+  track: wasm
+
+- file: packages/core/test/webgl-chromium.test.ts
+  match: describe.skipIf(!hasAngle)
+  kind: environment guard
+  reason: Needs the ANGLE build (pnpm gpu:angle).
+  track: gpu
+- file: packages/core/test/webgpu-chromium.test.ts
+  match: describe.skipIf(headlessWebGPU() == null)
+  kind: environment guard
+  reason: Needs the Dawn build (pnpm gpu:dawn).
+  track: gpu
+- file: packages/core/test/cts.test.ts
+  match: the WebGPU CTS against Chromium
+  kind: environment guard
+  reason: Needs the WebGPU CTS checkout (pnpm gpu:cts).
+  track: gpu
+- file: packages/core/test/khronos.test.ts
+  match: khronos WebGL conformance against Chromium
+  kind: environment guard
+  reason: Needs the Khronos WebGL conformance checkout (pnpm gpu:khronos).
+  track: gpu
+- file: packages/core/test/webgpu-chromium.test.ts
+  match: '.filter((name) => name !== "fragment_depth")'
+  kind: fixture filter
+  reason: fragment_depth is the one extra WGSL feature that Chromium's --enable-unsafe-webgpu flag turns on.
+  track: gpu
+
+- file: packages/core/test/webrtc-chromium.test.ts
+  match: describe.runIf(isAvailable)
+  kind: environment guard
+  reason: Needs the libwebrtc build (pnpm webrtc:build).
+  track: webrtc
+- file: packages/core/test/webrtc-media-chromium.test.ts
+  match: describe.runIf(headlessWebRTC() != null)
+  kind: environment guard
+  reason: Needs the libwebrtc build (pnpm webrtc:build).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
+  track: webrtc
+
+- file: packages/ui/test/dialog.test.ts
+  match: names the dialog from the host's aria-labelledby
+  kind: expected failure
+  reason: The dialog doesn't take its accessible name from aria-labelledby on its host element yet.
+  track: ui
+
+- file: tools/oracle/test/harness.ts
+  match: it.fails(name, body, timeout)
+  kind: expected failure
+  reason: The oracle harness's fails() helper; each known difference that uses it has its own entry.
+  track: webapi
+- file: tools/oracle/test/selection.ts
+  match: fails(name, async () => {
+  kind: expected failure
+  reason: Runs the DIFFERENT map of known selection differences; each has its own entry.
+  track: webapi
+- file: tools/oracle/test/selection.ts
+  match: caret from point on a submit input
+  kind: known difference
+  reason: caretPositionFromPoint on a submit input answers differently from Chromium.
+  track: webapi
+- file: tools/oracle/test/platform.test.ts
+  match: it.skipIf(probes[name] === undefined)
+  kind: environment guard
+  reason: Skips the probes that a profile's Safari or Chrome capture doesn't have; pnpm capture-platform records them.
+  track: webapi
+- file: tools/oracle/test/platform.test.ts
+  match: it.runIf(profile === "ios" && probes.hardwareKeys !== undefined)
+  kind: environment guard
+  reason: Runs only for the iOS profile when its capture has the hardware key table.
+  track: webapi
+
+- file: packages/core/test/fixtures/indexeddb/shape.js
+  match: '.filter((n) => !n.startsWith("_"))'
+  kind: fixture filter
+  reason: Leaves out the engine's underscore-prefixed internal members, which Chromium doesn't have.
+  track: webapi
+- file: packages/core/test/fixtures/indexeddb/shape.js
+  match: '(n) => n !== "constructor" && !n.startsWith("_")'
+  kind: fixture filter
+  reason: Leaves out the engine's underscore-prefixed internal members, which Chromium doesn't have.
+  track: webapi
+- file: packages/core/test/fixtures/indexeddb/shape.js
+  match: 'shape(upgrade, "IDBVersionChangeEvent", ['
+  kind: fixture filter
+  reason: Compares only newVersion and oldVersion, leaving out IDBVersionChangeEvent's own properties.
+  track: webapi
+- file: packages/core/test/fixtures/worker-scope/sync.js
+  match: '.filter((n) => n !== "paymentManager")'
+  kind: fixture filter
+  reason: ServiceWorkerRegistration.paymentManager is after 1.0.
+  track: webapi
+- file: packages/core/test/fixtures/worker-scope/shared.js
+  match: '.filter((n) => n !== "PERSISTENT" && n !== "TEMPORARY")'
+  kind: fixture filter
+  reason: The legacy FileSystem constants that Chromium still puts on worker scopes, which Nativium doesn't ship.
+  track: webapi
+
+- file: crates/core/tests/restyle.rs
+  match: fn class_toggle_benchmark
+  kind: ignored
+  reason: A benchmark, run by hand with cargo test --release --test restyle -- --ignored --nocapture.
+  track: perf
+- file: crates/core/tests/restyle.rs
+  match: fn root_custom_property_benchmark
+  kind: ignored
+  reason: A benchmark, run by hand with cargo test --release --test restyle -- --ignored --nocapture.
+  track: perf
+- file: crates/core/tests/restyle.rs
+  match: fn container_size_benchmark
+  kind: ignored
+  reason: A benchmark, run by hand with cargo test --release --test restyle -- --ignored --nocapture.
+  track: perf
+- file: crates/core/tests/animation.rs
+  match: fn measure_frame_cost
+  kind: ignored
+  reason: A release-mode frame cost measurement, run by hand.
+  track: perf
+- file: scripts/device-paint.ts
+  match: "#sn-paint .vmarks .lr li"
+  kind: tolerance
+  reason: "On iOS, probe 25 compares against Chromium with Safari's font metrics forced through @font-face overrides. At 15px, Chromium's 15% ascent adjustment lets the override reach an ascent of 44 or 46 device pixels but not Safari's 45, so the markers of the two 15px vertical lists may sit 1 device pixel off in either direction. Only those marker areas get the shift; everything else in the probe compares exactly."
+  track: css
+
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform-readable.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform-buffer-source.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RollbackEvents.https.html
+  kind: dropped WPT file
+  reason: Times out with real tracks, because rollback doesn't remove the transceiver a remote offer created, and remote tracks don't mute.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpEncodingParameters-codec-opus-stereo.https.html
+  kind: dropped WPT file
+  reason: Times out once fake audio flows.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpReceiver-audio-jitterBufferTarget-stats.https.html
+  kind: dropped WPT file
+  reason: Passes headless, but the harness errors on both devices.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCCertificate-postMessage.html
+  kind: dropped WPT file
+  reason: The harness errors on iOS.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCPeerConnection-video-element-loadedmetadata-event.html
+  kind: dropped WPT file
+  reason: The harness errors on iOS.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCCertificate.html
+  kind: dropped WPT file
+  reason: The harness errors on Android.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpReceiver-video-anyCodec.html
+  kind: dropped WPT file
+  reason: Needs H264, which the Android emulator doesn't have.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCSctpTransport-maxChannels.html
+  kind: dropped WPT file
+  reason: Races on Android, where maxChannels is null after the transport connects once.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpSender-maxFramerate.https.html
+  kind: dropped WPT file
+  reason: The frame rate it measures depends on the machine's load.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/BrowserCaptureMediaStreamTrack-cropTo.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/BrowserCaptureMediaStreamTrack-restrictTo.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/enumerateDevices-with-navigation.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-iframe-transfer.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-iframe-audio-transfer.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/parallel-capture-requests.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/historical.https.html
+  kind: dropped WPT file
+  reason: Chromium still has webkitMediaStream.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaDevices-after-discard.https.html
+  kind: dropped WPT file
+  reason: Needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStream-MediaElement-preload-none.https.html
+  kind: dropped WPT file
+  reason: The video element path, not looked at yet.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrackEvent-constructor.https.html
+  kind: dropped WPT file
+  reason: Needs AudioContext.
+  track: webrtc
+
+- file: packages/core/test/fixtures/file-system/behavior.js
+  match: '"closedAfterFail",'
+  kind: fixture filter
+  reason: Logs only the error's name for close() on a stream that a bad write errored, not its message.
+  track: webapi
+
+- file: scripts/device-text.ts
+  match: '`"Times New Roman", serif`,'
+  kind: fixture filter
+  reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
+  track: css
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Checked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Unchecked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio one" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio two" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Input switch" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details, Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details" value="▸ Closed details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details, Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details" value="▾ Open details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/corpus.ts
+  match: d3
+  kind: upstream
+  reason: "In a release build the d3 route fails identically in the web production build: d3 7.9.2 declares sideEffects false, so Rolldown, Rollup, webpack, and esbuild all drop its re-export of d3-transition, and selection.transition is undefined. https://github.com/d3/d3/issues/4151"
+  track: corpus

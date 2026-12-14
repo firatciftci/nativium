@@ -47,6 +47,13 @@ inline void installTracks(facebook::jsi::Runtime &rt, facebook::jsi::Object &hos
     auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());
     return jsi::Value(sn_canvas_capture_push(id(args, count, 0), id(args, count, 1), now.count()));
   });
+  method("fakeCapture", 6, [](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto number = [&](size_t at) { return count > at && args[at].isNumber() ? args[at].asNumber() : 0.0; };
+    return jsi::Value(static_cast<double>(
+        sn_fake_capture(static_cast<uint32_t>(number(0)), static_cast<uint32_t>(number(1)),
+                        static_cast<uint32_t>(number(2)), number(3), static_cast<uint32_t>(number(4)),
+                        static_cast<uint32_t>(number(5)))));
+  });
   method("stop", 1, [table, id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     table->track_stop(id(args, count, 0));
     return jsi::Value::undefined();
