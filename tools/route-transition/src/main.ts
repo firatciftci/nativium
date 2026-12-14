@@ -7,7 +7,7 @@ function home(): string {
   const entries: Array<string> = [];
   for (let index = 1; index <= 120; index++)
     entries.push(
-      `<a class="entry" href="/kelime/word-${index}"><h2>word ${index}</h2><p>${TEXT}</p><span class="tag">noun</span><span class="tag">old</span></a>`,
+      `<a class="entry" href="/word/word-${index}"><h2>word ${index}</h2><p>${TEXT}</p><span class="tag">noun</span><span class="tag">old</span></a>`,
     );
   return `<header>Words</header><main>${entries.join("")}</main>`;
 }
@@ -23,8 +23,8 @@ function word(name: string): string {
 
 function render(): void {
   const path = location.pathname;
-  document.body.innerHTML = path.startsWith("/kelime/")
-    ? word(decodeURIComponent(path.slice("/kelime/".length)))
+  document.body.innerHTML = path.startsWith("/word/")
+    ? word(decodeURIComponent(path.slice("/word/".length)))
     : home();
 }
 
