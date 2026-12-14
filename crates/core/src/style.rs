@@ -4150,8 +4150,12 @@ impl ComputedStyle {
                     self.view_transition_name = Rc::from("");
                     return true;
                 }
-                if !is_ident(value) {
+                if !is_ident(value) || value.eq_ignore_ascii_case("auto") {
                     return false;
+                }
+                if value.eq_ignore_ascii_case("match-element") {
+                    self.view_transition_name = Rc::from("match-element");
+                    return true;
                 }
                 self.view_transition_name = Rc::from(value);
                 true

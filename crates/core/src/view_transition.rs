@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 const SHEET: u32 = u32::MAX - 1;
 const IMAGE_SCHEME: &str = "nativium-snapshot:";
+const GENERATED: &str = "-ua-auto-";
 
 const STATIC: &str = "\
 @keyframes -ua-view-transition-fade-in { from { opacity: 0; } }
@@ -109,6 +110,7 @@ pub(crate) struct Transition {
     hidden: Vec<NodeId>,
     is_held: bool,
     clips: bool,
+    token: String,
 }
 
 #[derive(Debug, Default)]
@@ -153,7 +155,26 @@ pub(crate) fn transition_rank(
         Part::New => 3 + count + 4 * index,
         Part::Old => 4 + count + 4 * index,
     };
-    Some((format!("{}({name})", part.tag()), rank, scope))
+    Some((format!("{}({})", part.tag(), shown(name)), rank, scope))
+}
+
+fn random_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let state = std::collections::hash_map::RandomState::new();
+    let half = |salt: u64| {
+        let mut hasher = state.build_hasher();
+        hasher.write_u64(salt);
+        hasher.finish()
+    };
+    format!("{:016X}{:016X}", half(1), half(2))
+}
+
+fn shown(name: &str) -> &str {
+    if name.starts_with(GENERATED) {
+        "match-element"
+    } else {
+        name
+    }
 }
 
 fn escape(name: &str) -> String {
@@ -218,6 +239,7 @@ impl Core {
                     hidden: Vec::new(),
                     is_held: false,
                     clips: false,
+                    token: random_token(),
                 });
                 self.full_restyle = true;
                 self.dirty = true;
@@ -254,6 +276,10 @@ impl Core {
 
     fn named(&mut self, scope: NodeId) -> Result<Vec<Named>, String> {
         self.update();
+        let token = self
+            .transition(scope)
+            .map(|transition| transition.token.clone())
+            .unwrap_or_default();
         let mut found: Vec<(Named, Rc<str>)> = Vec::new();
         let mut states: FxHashMap<String, (String, Option<String>)> = FxHashMap::default();
         let mut stack: Vec<(NodeId, Option<String>, Option<String>)> = vec![(scope, None, None)];
@@ -267,7 +293,10 @@ impl Core {
             {
                 continue;
             }
-            let name = style.view_transition_name.to_string();
+            let name = match &*style.view_transition_name {
+                "match-element" => format!("{GENERATED}{token}-{id}"),
+                name => name.to_owned(),
+            };
             let current = (!name.is_empty() && self.render_index.contains_key(&id)).then_some(name);
             if let Some(name) = &current {
                 if found.iter().any(|(known, _)| known.name == *name) {
@@ -732,7 +761,11 @@ impl Core {
             Some(if part == Part::Root {
                 part.tag().to_owned()
             } else {
-                format!("{}({})", part.tag(), transition.captures.get(index)?.name)
+                format!(
+                    "{}({})",
+                    part.tag(),
+                    shown(&transition.captures.get(index)?.name)
+                )
             })
         })
     }
