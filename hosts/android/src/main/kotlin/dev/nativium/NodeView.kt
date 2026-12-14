@@ -83,6 +83,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val transform = FloatArray(9)
   private var transformed = false
   private val placed = Matrix()
+  private var trackMatrix: Matrix? = null
+  private var trackAlpha: Float? = null
   private var outlineWidth = 0f
   private var outlineStyle = 0
   private var outlineColor = 0
@@ -327,8 +329,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     this.features = features ?: ""
     this.image = image
     updateInk()
-    groupAlpha = opacity * effects.opacity
-    alpha = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
+    applyAlpha()
     configureField()
     place(parent)
     updateImage()
@@ -392,8 +393,38 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     return list
   }
 
+  private fun applyAlpha() {
+    groupAlpha = (trackAlpha ?: opacity) * effects.opacity
+    val next = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
+    if (next == 1f && alpha == 1f) invalidate()
+    alpha = next
+  }
+
+  fun playTransform(values: FloatArray?) {
+    if (values == null) {
+      if (trackMatrix == null) return
+      trackMatrix = null
+      setAnimationMatrix(null)
+      (parent as? View)?.invalidate()
+      return
+    }
+    val matrix = trackMatrix ?: Matrix().also {
+      trackMatrix = it
+      (parent as? View)?.invalidate()
+    }
+    val d = root.density
+    matrix.setValues(floatArrayOf(values[0], values[3], values[6] * d, values[1], values[4], values[7] * d, values[2] / d, values[5] / d, values[8]))
+    setAnimationMatrix(matrix)
+  }
+
+  fun playOpacity(value: Float?) {
+    if (value == trackAlpha) return
+    trackAlpha = value
+    applyAlpha()
+  }
+
   fun placedTransform(): Matrix? {
-    if (!transformed) return null
+    if (!transformed || trackMatrix != null) return null
     val d = root.density
     placed.setValues(
       floatArrayOf(transform[0], transform[2], transform[4] * d, transform[1], transform[3], transform[5] * d, transform[6] / d, transform[7] / d, transform[8]),

@@ -54,10 +54,7 @@ final class Compositor {
   }
 
   private func layer(for track: Track, _ renderer: Renderer) -> CALayer? {
-    guard let entry = renderer.entries[track.node], let view = entry.view,
-      entry.effects.filters.isEmpty, entry.effects.backdrop.isEmpty
-    else { return nil }
-    return view.layer
+    renderer.entries[track.node]?.view?.layer
   }
 
   private func install(_ track: Track, key: UInt64, on layer: CALayer, renderer: Renderer) {

@@ -366,3 +366,35 @@ fn a_scroll_driven_animation_past_its_range_restyles_nothing_as_the_scroll_moves
     }
     assert_eq!(core.take_stats().restyled, 0);
 }
+
+#[test]
+fn animations_the_host_plays_restyle_nothing_until_read() {
+    let (mut core, id) = started(SLIDE);
+    assert!(core.animating());
+    assert_eq!(core.next_due(), None);
+    assert_eq!(core.compositor().len(), 1);
+    request(&mut core, json!({"op": "events"}));
+    assert!(!core.animating());
+    assert_eq!(core.next_due(), Some(2000.0));
+    core.take_changes();
+    core.take_stats();
+    for time in [1100.0, 1200.0, 1300.0] {
+        core.tick(time);
+        core.take_changes();
+    }
+    assert_eq!(core.take_stats().restyled, 0);
+    core.observe(1450.0);
+    assert_eq!(
+        core.css_value(id, "transform").as_deref(),
+        Some("matrix(1, 0, 0, 1, 45, 0)")
+    );
+    core.tick(2001.0);
+    assert_eq!(core.next_due(), Some(3000.0));
+}
+
+#[test]
+fn filtered_elements_keep_their_animations_on_the_core() {
+    let (mut core, _) = started(&format!("{SLIDE} .a {{ filter: blur(1px) }}"));
+    assert_eq!(core.compositor(), Vec::new());
+    assert!(core.animating());
+}

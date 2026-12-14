@@ -173,10 +173,15 @@ impl Core {
     }
 
     pub fn compositor(&mut self) -> Vec<Track> {
-        self.update();
+        self.frame_update();
         let mut current: Vec<((NodeId, u8), Exported, Span)> = Vec::new();
         if !self.animation.frozen() {
             for id in self.animation.targets() {
+                if self.styles[id].as_ref().is_some_and(|style| {
+                    !style.paint.filters.is_empty() || !style.paint.backdrop.is_empty()
+                }) {
+                    continue;
+                }
                 let Some(placement) = self.placement(id) else {
                     continue;
                 };
@@ -224,6 +229,15 @@ impl Core {
             }
         }
         out.sort_by_key(|track| (track.node, track.property));
+        self.host_played = self
+            .animation
+            .targets()
+            .into_iter()
+            .filter(|&id| {
+                self.animation
+                    .plays_on_host(id, |group| self.exported.contains_key(&(id, group)))
+            })
+            .collect();
         out
     }
 

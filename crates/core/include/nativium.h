@@ -620,6 +620,10 @@ void sn_core_background(SnCore *core,
 
 uint32_t sn_core_frame(SnCore *core, double start, double end);
 
+double sn_core_next_due(SnCore *core);
+
+void sn_core_observe(SnCore *core, double now);
+
 bool sn_core_animating(SnCore *core);
 
 SnStr sn_core_animations(SnCore *core, SnStr request);
