@@ -11,6 +11,151 @@ index 6951fb848ede91767e895ab248106276546e2ff0..52051c49394790894b3d661e53996ce2
  							state = "keyframeRule-begin";
  						} else {
  							state = "before-selector";
+diff --git a/lib/CSSMarginRule.js b/lib/CSSMarginRule.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..895998721bf46538dac67967c0ff66d3005087c5
+--- /dev/null
++++ b/lib/CSSMarginRule.js
+@@ -0,0 +1,69 @@
++//.CommonJS
++var CSSOM = {
++	CSSRule: require("./CSSRule").CSSRule
++};
++var styleDeclarationProvider = require("./styleDeclarationProvider");
++Object.defineProperty(CSSOM, "CSSStyleDeclaration", {
++	enumerable: true,
++	configurable: true,
++	get: styleDeclarationProvider.getCSSStyleDeclaration
++});
++///CommonJS
++
++
++/**
++ * @constructor
++ * @see https://drafts.csswg.org/cssom/#the-cssmarginrule-interface
++ */
++CSSOM.CSSMarginRule = function CSSMarginRule() {
++	CSSOM.CSSRule.call(this);
++	this.__name = "";
++	this.__style = new CSSOM.CSSStyleDeclaration();
++	this.__style.parentRule = this;
++};
++
++CSSOM.CSSMarginRule.names = [
++	"top-left-corner", "top-left", "top-center", "top-right", "top-right-corner",
++	"bottom-left-corner", "bottom-left", "bottom-center", "bottom-right", "bottom-right-corner",
++	"left-top", "left-middle", "left-bottom", "right-top", "right-middle", "right-bottom"
++];
++
++CSSOM.CSSMarginRule.prototype = Object.create(CSSOM.CSSRule.prototype);
++CSSOM.CSSMarginRule.prototype.constructor = CSSOM.CSSMarginRule;
++
++Object.setPrototypeOf(CSSOM.CSSMarginRule, CSSOM.CSSRule);
++
++Object.defineProperty(CSSOM.CSSMarginRule.prototype, "type", {
++	value: 9,
++	writable: false
++});
++
++Object.defineProperty(CSSOM.CSSMarginRule.prototype, "name", {
++	get: function() {
++		return this.__name;
++	}
++});
++
++Object.defineProperty(CSSOM.CSSMarginRule.prototype, "style", {
++	get: function() {
++		return this.__style;
++	},
++	set: function(value) {
++		if (typeof value === "string") {
++			this.__style.cssText = value;
++		} else {
++			this.__style = value;
++		}
++	}
++});
++
++Object.defineProperty(CSSOM.CSSMarginRule.prototype, "cssText", {
++	get: function() {
++		return "@" + this.__name + " {" + (this.style.cssText ? " " + this.style.cssText : "") + " }";
++	}
++});
++
++
++//.CommonJS
++exports.CSSMarginRule = CSSOM.CSSMarginRule;
++///CommonJS
+diff --git a/lib/CSSPageRule.js b/lib/CSSPageRule.js
+index b54e43cfb421ddfe562cf83af88cdcf55937a8a9..70e0c25ad45df724b3fffc69b09095a93a0a6d11 100644
+--- a/lib/CSSPageRule.js
++++ b/lib/CSSPageRule.js
+@@ -4,6 +4,7 @@ var CSSOM = {
+ 	CSSRuleList: require("./CSSRuleList").CSSRuleList,
+ 	CSSGroupingRule: require("./CSSGroupingRule").CSSGroupingRule,
+ };
++var errorUtils = require("./errorUtils").errorUtils;
+ var styleDeclarationProvider = require("./styleDeclarationProvider");
+ var regexPatterns = require("./regexPatterns").regexPatterns;
+ Object.defineProperty(CSSOM, "CSSStyleDeclaration", {
+@@ -101,24 +102,42 @@ Object.defineProperty(CSSOM.CSSPageRule.prototype, "style", {
+ 
+ Object.defineProperty(CSSOM.CSSPageRule.prototype, "cssText", {
+ 	get: function() {
+-        var values = "";
+-        if (this.cssRules.length) {
+-            var valuesArr = [" {"];
+-            this.style.cssText && valuesArr.push(this.style.cssText);
+-            valuesArr.push(this.cssRules.reduce(function(acc, rule){ 
+-				if (rule.cssText !== "") {
+-					acc.push(rule.cssText);
+-				}
+-				return acc;
+-			}, []).join("\n  "));
+-            values = valuesArr.join("\n  ") + "\n}";
+-        } else {
+-            values = " {" + (this.style.cssText ? " " + this.style.cssText : "") + " }";
+-        }
+-		return "@page" + (this.selectorText ? " " + this.selectorText : "") + values;
++		var parts = [];
++		if (this.style.cssText) {
++			parts.push(this.style.cssText);
++		}
++		for (var index = 0; index < this.cssRules.length; index++) {
++			parts.push(this.cssRules[index].cssText);
++		}
++		return "@page" + (this.selectorText ? " " + this.selectorText : "") + " {" + (parts.length ? " " + parts.join(" ") : "") + " }";
+ 	}
+ });
+ 
++CSSOM.CSSPageRule.prototype.insertRule = function insertRule(rule, index) {
++	if (rule === undefined && index === undefined) {
++		errorUtils.throwMissingArguments(this, 'insertRule', this.constructor.name);
++	}
++	index = index === void 0 ? 0 : Number(index);
++	if (index < 0) {
++		index = 4294967296 + index;
++	}
++	if (index > this.cssRules.length) {
++		errorUtils.throwIndexError(this, 'insertRule', this.constructor.name, index, this.cssRules.length);
++	}
++	var text = String(rule).trim();
++	var parsed = new CSSOM.CSSRuleList();
++	require("./parse").parse("@page { " + text + " }", { styleSheet: this.parentStyleSheet, cssRules: parsed });
++	var page = parsed[0];
++	if (!page || page.cssRules.length !== 1 || page.style.length !== 0) {
++		errorUtils.throwParseError(this, 'insertRule', this.constructor.name, text, 'SyntaxError');
++	}
++	var marginRule = page.cssRules[0];
++	marginRule.__parentRule = this;
++	marginRule.__parentStyleSheet = this.parentStyleSheet;
++	this.cssRules.splice(index, 0, marginRule);
++	return index;
++};
++
+ //.CommonJS
+ exports.CSSPageRule = CSSOM.CSSPageRule;
+ ///CommonJS
 diff --git a/lib/CSSPositionTryRule.js b/lib/CSSPositionTryRule.js
 new file mode 100644
 index 0000000000000000000000000000000000000000..f51d40454dc8988d226b5e5680fb2048303e1c63
@@ -89,19 +234,20 @@ index 0000000000000000000000000000000000000000..f51d40454dc8988d226b5e5680fb2048
 +exports.CSSPositionTryRule = CSSOM.CSSPositionTryRule;
 +///CommonJS
 diff --git a/lib/index.js b/lib/index.js
-index 2423e9934409a0c609a0f2d3e31b9e3a9013861a..c04082db6310144c72313b6e9d5e7ec68e889a7e 100644
+index 2423e9934409a0c609a0f2d3e31b9e3a9013861a..f4b0f184113901e1ca453ce07c9cff8c52a334c5 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -24,6 +24,7 @@ exports.CSSNestedDeclarations = require('./CSSNestedDeclarations').CSSNestedDecl
+@@ -24,6 +24,8 @@ exports.CSSNestedDeclarations = require('./CSSNestedDeclarations').CSSNestedDecl
  exports.CSSGroupingRule = require('./CSSGroupingRule').CSSGroupingRule;
  exports.CSSCounterStyleRule = require('./CSSCounterStyleRule').CSSCounterStyleRule;
  exports.CSSPropertyRule = require('./CSSPropertyRule').CSSPropertyRule;
 +exports.CSSPositionTryRule = require('./CSSPositionTryRule').CSSPositionTryRule;
++exports.CSSMarginRule = require('./CSSMarginRule').CSSMarginRule;
  exports.CSSConditionRule = require('./CSSConditionRule').CSSConditionRule;
  exports.CSSStyleRule = require('./CSSStyleRule').CSSStyleRule;
  exports.MediaList = require('./MediaList').MediaList;
 diff --git a/lib/parse.js b/lib/parse.js
-index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..6c3eb91e19d141719c8c5b9552a0280a4f6fbe1b 100644
+index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab873f295ec 100644
 --- a/lib/parse.js
 +++ b/lib/parse.js
 @@ -54,6 +54,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
@@ -157,7 +303,23 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..6c3eb91e19d141719c8c5b9552a0280a
  				} else if (state === "propertyBlock") {
  					var propertyName = buffer.trim().replace(newlineRemovalRegExp, "");
  					// Validate: name must start with -- (custom property)
-@@ -3074,6 +3097,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -2819,6 +2842,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+ 						(styleRule.constructor.name === "CSSPageRule" && parentRule === styleRule)) {
+ 						// Skip the nested block
+ 						var ruleClosingMatch = token.slice(i).match(forwardRuleClosingBraceRegExp);
++						var marginName = /^@([a-z-]+)$/i.exec(buffer.trim());
++						if (ruleClosingMatch && marginName && styleRule.constructor.name === "CSSPageRule" && ruleClosingMatch.index === 0 && CSSOM.CSSMarginRule.names.indexOf(marginName[1].toLowerCase()) !== -1) {
++							var marginRule = new CSSOM.CSSMarginRule();
++							marginRule.__name = marginName[1].toLowerCase();
++							marginRule.__parentRule = styleRule;
++							marginRule.__parentStyleSheet = styleSheet;
++							marginRule.style.cssText = ruleClosingMatch[0].slice(1, -1);
++							styleRule.cssRules.push(marginRule);
++						}
+ 						if (ruleClosingMatch) {
+ 							i += ruleClosingMatch.index + ruleClosingMatch[0].length - 1;
+ 							buffer = "";
+@@ -3074,6 +3106,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  					state = "before-selector";
  					break;
  				}
@@ -173,7 +335,7 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..6c3eb91e19d141719c8c5b9552a0280a
  				if (state === "propertyBlock") {
  					// Only process if name was set (valid)
  					if (propertyRule.__name) {
-@@ -3134,7 +3166,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -3134,7 +3175,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  							}
  						}
  						buffer = "";
@@ -182,11 +344,12 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..6c3eb91e19d141719c8c5b9552a0280a
  							state = "keyframeRule-begin";
  						} else {
  							state = "before-selector";
-@@ -3393,6 +3425,7 @@ CSSOM.CSSGroupingRule = require("./CSSGroupingRule").CSSGroupingRule;
+@@ -3393,6 +3434,8 @@ CSSOM.CSSGroupingRule = require("./CSSGroupingRule").CSSGroupingRule;
  CSSOM.CSSMediaRule = require("./CSSMediaRule").CSSMediaRule;
  CSSOM.CSSCounterStyleRule = require("./CSSCounterStyleRule").CSSCounterStyleRule;
  CSSOM.CSSPropertyRule = require("./CSSPropertyRule").CSSPropertyRule;
 +CSSOM.CSSPositionTryRule = require("./CSSPositionTryRule").CSSPositionTryRule;
++CSSOM.CSSMarginRule = require("./CSSMarginRule").CSSMarginRule;
  CSSOM.CSSContainerRule = require("./CSSContainerRule").CSSContainerRule;
  CSSOM.CSSConditionRule = require("./CSSConditionRule").CSSConditionRule;
  CSSOM.CSSSupportsRule = require("./CSSSupportsRule").CSSSupportsRule;

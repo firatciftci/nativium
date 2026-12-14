@@ -814,7 +814,10 @@ pub struct LayoutState {
     pub letters: HashMap<NodeId, u32>,
     pub scroll: Hoist,
     pub pages: Option<crate::page::Pages>,
+    pub page_scope: Option<NodeId>,
+    pub page_box: Option<usize>,
     pub page_count: usize,
+    pub page_names: Vec<Option<Rc<str>>>,
     paging: bool,
 }
 
@@ -890,8 +893,12 @@ pub struct Laid {
 }
 
 impl LayoutState {
+    pub fn page_name(&self, index: usize) -> Option<&str> {
+        self.page_names.get(index).and_then(|name| name.as_deref())
+    }
+
     pub fn page_repeats(&self) -> Vec<NodeId> {
-        let Some(root) = self.root.filter(|_| self.pages.is_some()) else {
+        let Some(root) = self.page_box.filter(|_| self.pages.is_some()) else {
             return Vec::new();
         };
         self.boxes[root]
@@ -1719,6 +1726,16 @@ impl<'a> Layout<'a> {
         }
     }
 
+    fn is_paged(&self, b: usize) -> bool {
+        self.state.pages.is_some()
+            && match self.state.page_scope {
+                None => self.state.root == Some(b),
+                Some(frame) => {
+                    self.state.boxes[b].element.is_none() && self.state.boxes[b].style_of == frame
+                }
+            }
+    }
+
     fn lay_out_frame(&mut self, b: usize, viewport: usize, size: Size<f32>) {
         let Some(style) = self.state.boxes[b].element.and_then(|id| self.style(id)) else {
             return;
@@ -1742,36 +1759,23 @@ impl<'a> Layout<'a> {
         {
             self.apply_quirks(root, known);
         }
-        let output = self.compute(
-            viewport,
-            LayoutInput {
-                run_mode: RunMode::PerformLayout,
-                sizing_mode: taffy::SizingMode::InherentSize,
-                axis: taffy::RequestedAxis::Both,
-                known_dimensions: Size {
-                    width: Some(known.width),
-                    height: Some(known.height),
-                },
-                known_dimensions_are_definite: Size {
-                    width: true,
-                    height: true,
-                },
-                parent_size: Size {
-                    width: Some(known.width),
-                    height: Some(known.height),
-                },
-                available_space: Size {
-                    width: AvailableSpace::Definite(known.width),
-                    height: AvailableSpace::Definite(known.height),
-                },
-                vertical_margins_are_collapsible: taffy::Line::FALSE,
+        self.state.boxes[viewport].hoisted.clear();
+        let [width, height] = match &self.state.pages {
+            Some(pages) if self.is_paged(viewport) => pages.at(0, None).content(),
+            _ => [known.width, known.height],
+        };
+        taffy::compute_root_layout(
+            self,
+            taffy::NodeId::from(viewport),
+            Size {
+                width: AvailableSpace::Definite(width),
+                height: AvailableSpace::Definite(height),
             },
-            None,
         );
+        self.include_root_hoisted(viewport);
         let node = &mut self.state.boxes[viewport];
         node.layout.location = Point { x: left, y: top };
         node.layout.size = known;
-        node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
     }
 
     fn apply_quirks(&mut self, root: usize, viewport: Size<f32>) {
@@ -3392,9 +3396,7 @@ impl<'a> Layout<'a> {
             Content::Flow if let Some(legend) = self.rendered_legend(b) => {
                 self.compute_fieldset(b, legend, inputs)
             }
-            Content::Flow if self.state.pages.is_some() && self.state.root == Some(b) => {
-                self.compute_pages(b, inputs)
-            }
+            Content::Flow if self.is_paged(b) => self.compute_pages(b, inputs),
             Content::Flow if self.is_multicol(b) => self.compute_multicol(b, inputs),
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
@@ -4771,7 +4773,7 @@ impl<'a> Layout<'a> {
                 }
             }
             let hoisted_from = stack.len();
-            let paged = self.state.pages.is_some() && self.state.root == Some(b);
+            let paged = self.state.pages.is_some() && self.state.page_box == Some(b);
             for &child in node.hoisted.iter().rev() {
                 let placed = if node.columns.is_some() && !paged {
                     frag.map(|frag| frag.with_pin(pin))

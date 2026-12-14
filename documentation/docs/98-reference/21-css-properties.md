@@ -184,6 +184,7 @@ These properties are not supported:
 | `color-scheme`        | `dark`, `light`, `normal`, `only`       | `<custom-ident>` |
 | `forced-color-adjust` | `auto`, `none`, `preserve-parent-color` |                  |
 | `opacity`             | `<number>`, `<percentage>`              |                  |
+| `print-color-adjust`  | `economy`, `exact`                      |                  |
 
 These properties are not supported:
 
@@ -470,6 +471,15 @@ These properties are not supported:
 These properties are not supported:
 
 `overscroll-behavior-block`, `overscroll-behavior-inline`
+
+## CSS Paged Media
+
+| Property            | Values                                     | Not supported |
+| ------------------- | ------------------------------------------ | ------------- |
+| `page`              | `<custom-ident>`, `auto`                   |               |
+| `page-break-after`  | `always`, `auto`, `avoid`, `left`, `right` |               |
+| `page-break-before` | `always`, `auto`, `avoid`, `left`, `right` |               |
+| `page-break-inside` | `auto`, `avoid`                            |               |
 
 ## CSS Positioned Layout
 
@@ -852,11 +862,9 @@ These properties are not supported:
 
 These are left out on purpose, because iOS and Android have no equivalent:
 
-| Feature                                                                            | Why                                                                                                 | On iOS and Android                                                           |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `page`                                                                             | Applies only to print. It names a page type for paged media, which iOS and Android apps don't have. |                                                                              |
-| `page-break-after`, `page-break-before`, `page-break-inside`, `print-color-adjust` | Applies only to print. iOS and Android apps have no print or paged media.                           |                                                                              |
-| `window-drag`, `app-region`                                                        | Only installed desktop web apps can drag their window.                                              | The core parses it with no effect, as a Chromium tab does.                   |
-| `scrollbar-color`                                                                  | iOS scroll indicators take only a light or dark style.                                              | The color maps to the indicator style on iOS and tints the thumb on Android. |
+| Feature                     | Why                                                    | On iOS and Android                                                           |
+| --------------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `window-drag`, `app-region` | Only installed desktop web apps can drag their window. | The core parses it with no effect, as a Chromium tab does.                   |
+| `scrollbar-color`           | iOS scroll indicators take only a light or dark style. | The color maps to the indicator style on iOS and tints the thumb on Android. |
 
 <!-- end generated -->

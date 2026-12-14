@@ -2,6 +2,7 @@ import type { PermissionControls } from "./native/permissions.ts";
 import type { HeadlessNatives } from "./native/types.ts";
 import type { Backend } from "./renderer.ts";
 import type { ScriptTools } from "./web/classic-script.ts";
+import type { WasmFactory } from "./web/parts/wasm/host.ts";
 import type { GLHost } from "./web/parts/webgl/context.ts";
 import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
 
@@ -73,6 +74,7 @@ export type Host = Backend & {
   ) => ArrayBuffer;
   gl?: () => GLHost | null;
   webgpu?: () => WebGPUHost | null;
+  wasm?: () => WasmFactory | null;
   canvas?: (
     commands: ArrayBuffer,
     count: number,
@@ -155,8 +157,9 @@ export type Host = Backend & {
   query?: (scope: number, selector: string) => Array<number> | null;
   matches?: (id: number, selector: string, scope: number) => boolean | null;
   mediaMatches?: (query: string, scope: number) => boolean;
-  beginPrint?: (scope: number) => void;
+  beginPrint?: (scope: number, title: string) => void;
   endPrint?: () => void;
+  loadLazyImages?: () => void;
   screenshot?: () => string | Promise<string>;
   sweep?: (
     target: number,

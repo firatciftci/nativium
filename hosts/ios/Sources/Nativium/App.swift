@@ -1,5 +1,7 @@
+import NativiumServiceExtension
 import OSLog
 import UIKit
+@preconcurrency import UserNotifications
 
 private let log = Logger(subsystem: "dev.nativium", category: "app")
 
@@ -168,6 +170,7 @@ public final class NativiumViewController: NativiumHostController {
       }
       self.hub = hub
       hub.start()
+      if let push = UserDefaults.standard.string(forKey: "nativiumServicePush") { ServiceProbe.run(push) }
       return
     }
     view.onReload = { [weak view, weak self] in
@@ -188,6 +191,24 @@ public final class NativiumViewController: NativiumHostController {
       log.error(
         "\(file.path, privacy: .public) could not be read: \(error.localizedDescription, privacy: .public)"
       )
+    }
+  }
+}
+
+@MainActor
+enum ServiceProbe {
+  private static var service: NativiumNotificationService?
+
+  static func run(_ json: String) {
+    guard let data = Data(base64Encoded: json), let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return }
+    let service = NativiumNotificationService()
+    self.service = service
+    service.serve(info) { content in
+      log.notice("service probe: \(content.title, privacy: .public) | \(content.body, privacy: .public)")
+      guard !content.title.isEmpty else { return }
+      let id = content.userInfo[NotificationContents.keyKey] as? String ?? UUID().uuidString
+      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
   }
 }

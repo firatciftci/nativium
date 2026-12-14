@@ -37,11 +37,11 @@ type TreeDocument = TreeNode & {
 type Point = [TreeNode, number];
 
 const geometry: {
-  rects: (parts: Array<Array<number>>) => Array<Array<number>>;
+  rects: (parts: Array<Array<number>>, node: TreeNode) => Array<Array<number>>;
 } = { rects: () => [] };
 
 export function onRangeGeometry(
-  rects: (parts: Array<Array<number>>) => Array<Array<number>>,
+  rects: (parts: Array<Array<number>>, node: TreeNode) => Array<Array<number>>,
 ): void {
   geometry.rects = rects;
 }
@@ -595,7 +595,7 @@ function clientRects(slot: Slot): Array<DOMRect> {
   const parts = geometryParts(slot);
   const out: Array<DOMRect> = [];
   if (parts.length === 0) return out;
-  for (const values of geometry.rects(parts))
+  for (const values of geometry.rects(parts, slot.startContainer))
     for (let index = 0; index + 3 < values.length; index += 4)
       out.push(
         new DOMRect(

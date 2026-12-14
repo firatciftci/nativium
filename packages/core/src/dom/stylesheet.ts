@@ -83,6 +83,7 @@ const EXPOSED = new Set([
   "CSSStartingStyleRule",
   "CSSScopeRule",
   "CSSPageRule",
+  "CSSMarginRule",
   "CSSCounterStyleRule",
   "CSSPositionTryRule",
   "CSSNestedDeclarations",

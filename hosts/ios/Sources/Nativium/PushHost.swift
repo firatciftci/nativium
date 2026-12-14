@@ -1,3 +1,4 @@
+import NativiumServiceExtension
 import UIKit
 
 final class PushRegistration: @unchecked Sendable {
@@ -85,7 +86,23 @@ final class PushRegistration: @unchecked Sendable {
 }
 
 final class PushHost: SnPushSpec {
-  deinit {
+  private var observers: [NSObjectProtocol] = []
+
+  init() {
+    let center = NotificationCenter.default
+    AppGroup.setVisible(UIApplication.shared.applicationState == .active)
+    observers = [
+      center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        AppGroup.setVisible(true)
+      },
+      center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+        AppGroup.setVisible(false)
+      },
+    ]
+  }
+
+  isolated deinit {
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
     PushRegistration.shared.listen(nil)
   }
 
