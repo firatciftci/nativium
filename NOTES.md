@@ -24,6 +24,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Static text is trimmed, with whitespace-only text left out. A heading's level is its value, and a field named only by its placeholder gets an empty label with the placeholder as its value. A number input is the real text field, so VoiceOver can edit it.
 - Against Safari 26.0 on sn-intl (iOS 26.0), the 13 pages went from 240 differences to 67. The text, landmarks, widgets, hidden, dialog, and live pages match.
 
+### 2026-12-14: Stack traces name unnamed functions as V8 does
+
+- V8 names a frame of a function without a name after the code that defined it: `o.inner.f` for `o.inner.f = function () {}`, `exports.foo`, `module.exports`, `o.inner.<computed>` for a computed key, `C.deep.x` (it drops `prototype` and `this`), and `w.q.r.w.q.s` for a chained assignment. A variable whose initializer holds the function in an array, a conditional, or a logical expression names it too (`Array.arr`). An anonymous class assigned to `o.K` gives its instances and its static methods the type `o.K` (`o.K.m`). Hermes printed `Object.f`, `Array.<anonymous>`, `Function.s`, or an internal `?anon_0_` label.
+- Patch `0044` has the compiler infer these names and follow V8's `FuncNameInferrer` for functions and classes that have no name of their own. Only stack traces and `CallSite` read the names in the debug info. `Function.prototype.name` and every other observable value stay as the spec says. The debug info header gains a count, so the bytecode version goes from 103 to 104 and every host needs the new Hermes build. The lit test `stack-inferred-names.js` matches Chromium on 71 frames.
+- Method lookup for the ` [as m]` suffix skips array index keys, as V8 does.
+- Under lazy compilation, Hermes infers no names, because each lazily compiled function gets its own debug info. Because Nativium compiles app code ahead of time, this affects only large `eval` code.
+
 ### 2026-12-14: Hermes throws on private fields in WebAssembly GC objects
 
 - V8 throws `TypeError: WebAssembly objects are opaque` when code adds a private field, method, or accessor to a WebAssembly GC object. `#x in` returns false for such an object. Hermes added private elements to the proxy itself, the stand-in that Nativium uses for each GC object.
@@ -2765,7 +2772,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `getClientRects()` on a collapsed range in text with preserved newlines returns the end of the first line for every offset after the first newline, while Chromium returns the caret's own line and x.
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
-- Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
 
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).

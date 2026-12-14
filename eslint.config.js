@@ -151,6 +151,7 @@ export default antfu(
       "packages/core/test/webrtc-wpt.test.ts",
       "packages/core/test/cts.test.ts",
       "packages/cli/test/frameworks/release.ts",
+      "vitest.config.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },
