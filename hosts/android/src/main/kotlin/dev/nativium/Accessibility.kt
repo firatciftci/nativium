@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityNodeProvider
+import android.widget.TextView
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -65,6 +66,7 @@ private const val RELEVANT_TEXT = 4
 private const val RELEVANT_ALL = 8
 private const val CUSTOM_ACTION_BASE = 0x00f0_0000
 private const val THROTTLE_MILLIS = 100L
+private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
 private val LISTS = setOf("list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup")
 private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", "tablist", "radiogroup", "menu", "menubar", "tree")
 private val ITEMS = setOf("listitem", "row", "treeitem")
@@ -407,8 +409,10 @@ internal class Accessibility(
     item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0
 
   private fun collapsedText(item: Item): String? {
-    if (item.kind != 0 || item.children.isEmpty()) return null
+    if (item.kind != 0) return null
     val role = roleOf(item)
+    if (role == "ListMarker") return item.label.ifEmpty { null }
+    if (item.children.isEmpty()) return null
     if (role in UNCOLLAPSED_ROLES || item.label.isEmpty() && role in PLAIN_ROLES) return null
     val texts = item.children.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }
     return item.label.ifEmpty { texts.joinToString("") { it.label } }
@@ -474,7 +478,7 @@ internal class Accessibility(
   private fun field(id: Int): View? {
     val kind = items[id]?.kind ?: return null
     if (kind == EMBEDDED) return root.embedded(id)?.takeIf { it.isAttachedToWindow }
-    if (kind != TEXT_FIELD && kind != SEARCH_FIELD) return null
+    if (kind != TEXT_FIELD && kind != SEARCH_FIELD && kind != ADJUSTABLE) return null
     return root.nodeView(id)?.field?.takeIf { it.isAttachedToWindow }
   }
 
@@ -559,7 +563,16 @@ internal class Accessibility(
       val parent = layouts[provider.surface]?.parents?.get(id) ?: HOST
       if (parent == HOST) info.setParent(provider.view) else info.setParent(provider.view, parent)
       val item = items[id] ?: return
-      if (item.label.isNotEmpty()) info.hintText = item.label
+      info.isLongClickable = false
+      info.removeAction(AccessibilityAction.ACTION_LONG_CLICK)
+      if ((host as? TextView)?.text.isNullOrEmpty()) info.text = null
+      if (item.kind == ADJUSTABLE) {
+        info.className = "android.widget.EditText"
+        info.text = item.value.ifEmpty { item.label }
+        info.hintText = null
+      } else if (item.label.isNotEmpty()) {
+        info.hintText = item.label
+      }
       if (item.description.isNotEmpty()) info.tooltipText = item.description
     }
   }
@@ -655,10 +668,17 @@ internal class Accessibility(
       if (parent == HOST) info.setParent(view) else info.setParent(view, parent)
       layout.children[virtualViewId]?.let { children -> for (child in children) addChild(info, child) }
       val rect = hostRect(virtualViewId)
+      if (rect.isEmpty || !Rect.intersects(rect, Rect(0, 0, view.width, view.height))) info.extras.putBoolean(OFFSCREEN, true)
+      rect.set(
+        rect.left.coerceIn(0, view.width),
+        rect.top.coerceIn(0, view.height),
+        rect.right.coerceIn(0, view.width),
+        rect.bottom.coerceIn(0, view.height),
+      )
       info.setBoundsInParent(rect)
       view.getLocationOnScreen(location)
       info.setBoundsInScreen(Rect(rect).apply { offset(location[0], location[1]) })
-      info.isVisibleToUser = !rect.isEmpty && Rect.intersects(rect, Rect(0, 0, view.width, view.height))
+      info.isVisibleToUser = true
       describe(info, item, virtualViewId, parent)
       if (accessibilityFocus == virtualViewId) {
         info.isAccessibilityFocused = true
@@ -712,7 +732,7 @@ internal class Accessibility(
         RADIO -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.RadioButton"
         SWITCH -> "android.widget.Switch"
         TEXT_FIELD, SEARCH_FIELD -> "android.widget.EditText"
-        ADJUSTABLE -> "android.widget.SeekBar"
+        ADJUSTABLE -> if (roleOf(item) == "spinbutton") "android.widget.EditText" else "android.widget.SeekBar"
         PROGRESS -> "android.widget.ProgressBar"
         POPUP_BUTTON -> "android.widget.Spinner"
         TAB -> "android.app.ActionBar\$Tab"

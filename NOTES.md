@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: TalkBack events follow Chrome, and Maestro drives the todo app
+
+- On Android, the Views that draw elements no longer report their own layout or scrolling to accessibility services. Before this change, an indeterminate `<progress>` laid out the View that draws its moving bar every 125 ms, and Android turned each layout into a window content change. The lab app's ranges page sent 28 of them in 4 seconds, while Chrome sent none, so uiautomator never went idle and TalkBack would have refreshed its view of the page without pause. Only a node's real text field or embedded view still reports for itself.
+- The provider sends the events that Chrome's `WebContentsAccessibilityImpl` sends. Content changes and scroll events are throttled to one per node every 100 ms, as Chrome's `AccessibilityEventDispatcher` does. A scroll sends `TYPE_VIEW_SCROLLED` from the scroller's virtual node. When a presented node only moves, the provider sends one content change, as Chrome does for location changes. `pnpm device-a11y` and `pnpm capture-a11y` count the events that each page sends while it is idle.
+- Every presented node is visible to the user, as in Chrome. An offscreen node carries the `AccessibilityNodeInfo.offscreen` extra with its bounds clipped to the view. TalkBack can then reach content below the fold. Zero-size elements, such as an empty ARIA slider, stay in the tree.
+- Prior art checked: Chromium's `WebContentsAccessibilityImpl.java`, `AccessibilityEventDispatcher.java`, `AccessibilityNodeInfoBuilder.java`, `browser_accessibility_android.cc`, and `browser_accessibility_manager_android.cc` on main.
+- `pnpm maestro-todo` runs `apps/todo/maestro/todo.yaml`, a Maestro flow that adds, checks, and deletes a todo by its labels, its text, and its checked state, under `node scripts/heavy.ts --device=<name>`. It passed on sn-shared and sn-android with Maestro 2.13.0, the official release from https://github.com/mobile-dev-inc/maestro/releases (Apache 2.0, a development tool that the repo doesn't ship). Maestro runs on Java 21. Set `MAESTRO` to the `maestro` launcher if it isn't on the path.
+
 ### 2026-12-14: VoiceOver gets Safari's traits and containers
 
 - The accessibility tree is now checked against Safari on iOS and Chrome on Android, as well as desktop Chromium. `pnpm device-a11y` compares the lab app on a device with what `pnpm capture-a11y` records for each browser on the pages in `tools/oracle/src/a11y-pages.ts`.

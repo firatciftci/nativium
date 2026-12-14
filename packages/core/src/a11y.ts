@@ -533,6 +533,8 @@ const UNCOLLAPSED_ROLES = new Set(["tabpanel", "tablist", "listbox"]);
 export function collapsedText(node: AXNode): string | undefined {
   const children = node.children ?? [];
   const name = node.name ?? "";
+  if (node.role === "ListMarker" && (node.kind ?? "none") === "none")
+    return name === "" ? undefined : name;
   if (
     (node.kind ?? "none") !== "none" ||
     children.length === 0 ||

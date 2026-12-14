@@ -362,3 +362,52 @@ it("presents a role with only text inside as one element when the screen reader 
     readerMismatches(root, { ...reader, collapsesText: false }),
   ).not.toEqual([]);
 });
+
+it("presents a list marker as its own element and keeps its item apart when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            children: [
+              { id: 4, role: "ListMarker", name: "• " },
+              { id: 5, role: "StaticText", kind: "text", name: "Bullet" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 4, kind: "none", label: "• ", frame: [0, 0, 0, 0], list: 2 },
+          {
+            id: 5,
+            kind: "text",
+            label: "Bullet",
+            frame: [0, 0, 0, 0],
+            list: 2,
+          },
+        ],
+        next: [4, 5],
+        previous: [5, 4],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
