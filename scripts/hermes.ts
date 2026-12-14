@@ -130,6 +130,7 @@ export function installHermes(): void {
 }
 
 const KEY = /^\d+\.\d+\.\d+-[0-9a-f]{12}$/;
+export const DEVICE_SYMBOLS = "ios/hermesvm.framework.dSYM";
 const KEPT = 3;
 const UNFINISHED_AGE = 24 * 60 * 60 * 1000;
 
@@ -175,6 +176,11 @@ export function pruneHermes(
       removed.push(key);
   }
   finished.sort((a, b) => b.time - a.time);
+  for (const { key } of finished.slice(0, kept))
+    rmSync(path.join(directory, key, DEVICE_SYMBOLS), {
+      recursive: true,
+      force: true,
+    });
   for (const { key } of finished.slice(kept)) removed.push(key);
   for (const key of removed)
     rmSync(path.join(directory, key), { recursive: true, force: true });
@@ -259,15 +265,27 @@ function buildApple(out: string): void {
 
   rmSync(path.join(out, "ios"), { recursive: true, force: true });
   rmSync(path.join(out, "macos"), { recursive: true, force: true });
+  const device = path.join(out, "ios", "device", "hermesvm.framework");
+  cpSync(path.join(builds, "iphoneos", "lib", "hermesvm.framework"), device, {
+    recursive: true,
+    verbatimSymlinks: true,
+  });
+  run("dsymutil", [
+    path.join(device, "hermesvm"),
+    "-o",
+    path.join(out, DEVICE_SYMBOLS),
+  ]);
+  run("strip", ["-x", path.join(device, "hermesvm")]);
   run("xcodebuild", [
     "-create-xcframework",
-    ...["iphoneos", "iphonesimulator"].flatMap((platform) => [
-      "-framework",
-      path.join(builds, platform, "lib", "hermesvm.framework"),
-    ]),
+    "-framework",
+    device,
+    "-framework",
+    path.join(builds, "iphonesimulator", "lib", "hermesvm.framework"),
     "-output",
     path.join(out, "ios", "hermesvm.xcframework"),
   ]);
+  rmSync(path.dirname(device), { recursive: true, force: true });
   const include = path.join(out, "ios", "include");
   for (const [from, to] of [
     ["public/hermes/Public", "hermes/Public"],

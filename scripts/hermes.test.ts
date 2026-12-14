@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -10,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { expect, it } from "vitest";
-import { pruneHermes } from "./hermes.ts";
+import { DEVICE_SYMBOLS, pruneHermes } from "./hermes.ts";
 
 const NOW = Date.UTC(2026, 11, 13);
 const HOUR = 60 * 60 * 1000;
@@ -51,6 +52,18 @@ it("keeps the Hermes builds in use and the newest few, and removes the rest", ()
   expect(sorted(readdirSync(cache))).toEqual(
     sorted([key(1), key(2), key(3), key(7), key(8), "build", "dev", "src"]),
   );
+});
+
+it("drops the device symbols of kept Hermes builds that no worktree uses", () => {
+  const cache = mkdtempSync(path.join(os.tmpdir(), "nativium-hermes-"));
+  for (const n of [1, 2]) {
+    build(cache, key(n), n);
+    mkdirSync(path.join(cache, key(n), DEVICE_SYMBOLS), { recursive: true });
+  }
+  pruneHermes(cache, new Set([key(1)]), 3, NOW);
+  expect(existsSync(path.join(cache, key(1), DEVICE_SYMBOLS))).toBe(true);
+  expect(existsSync(path.join(cache, key(2), DEVICE_SYMBOLS))).toBe(false);
+  expect(existsSync(path.join(cache, key(2), "DONE"))).toBe(true);
 });
 
 it("refuses an unknown command instead of building", () => {
