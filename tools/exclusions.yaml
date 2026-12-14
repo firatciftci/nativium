@@ -181,6 +181,11 @@
   reason: A release-mode frame cost measurement, run by hand.
   track: perf
 - file: scripts/device-paint.ts
+  match: .paged
+  kind: tolerance
+  reason: "On Android, probe 15 (::column::scroll-marker) compares against Chromium while Chrome on the device is older than 159. Chrome 145 marks the last column marker current after the :target probe's fragment navigation, though the scroller's scrollLeft stays 0. Without the navigation it marks the first, as Chromium 159 and the core do."
+  track: css
+- file: scripts/device-paint.ts
   match: "#sn-paint .vmarks .lr li"
   kind: tolerance
   reason: "On iOS, probe 25 compares against Chromium with Safari's font metrics forced through @font-face overrides. At 15px, Chromium's 15% ascent adjustment lets the override reach an ascent of 44 or 46 device pixels but not Safari's 45, so the markers of the two 15px vertical lists may sit 1 device pixel off in either direction. Only those marker areas get the shift; everything else in the probe compares exactly."
