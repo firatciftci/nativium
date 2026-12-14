@@ -38,6 +38,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
   private val usedMetrics = Paint.FontMetrics()
+  private val fontMetrics = java.util.IdentityHashMap<TextPaint, HashMap<Long, Paint.FontMetrics>>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -53,6 +54,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     variants.clear()
     precise.clear()
     unspaced.clear()
+    fontMetrics.clear()
   }
 
   private fun precise(paint: TextPaint): TextPaint =
@@ -184,8 +186,9 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val font = glyphs.getFont(index)
       if (font === last) continue
       last = font
-      font.getMetrics(segment.paint, usedMetrics)
-      extend(usedMetrics, out)
+      val key = (font.sourceIdentifier.toLong() shl 32) or ((font.ttcIndex * 31 + (font.axes?.contentHashCode() ?: 0)).toLong() and 0xffffffffL)
+      val known = fontMetrics.getOrPut(segment.paint) { HashMap() }.getOrPut(key) { Paint.FontMetrics().also { font.getMetrics(segment.paint, it) } }
+      extend(known, out)
     }
   }
 
