@@ -80,6 +80,16 @@ it("writes the manifest's settings into the iOS project", () => {
   });
 });
 
+it("lets an iPhone app animate at a ProMotion display's full rate", () => {
+  const target = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  }).targets[app.product];
+  expect(target?.info.properties.CADisableMinimumFrameDurationOnPhone).toBe(
+    true,
+  );
+});
+
 it("writes the manifest's settings into the Android project", () => {
   const overlay = manifestOverlay(app, androidProject(app));
   expect(overlay).toContain('android:autoVerify="true"');
@@ -182,4 +192,11 @@ it("writes the Firebase values for the app's package from google-services.json",
   expect(() => resources(other)).toThrow(
     "google-services.json has no Android app with the package name com.example.missing",
   );
+});
+
+it("lets the shell profile driver builds and only those", () => {
+  expect(appManifest({ ...app, driver: true })).toContain(
+    '<profileable android:shell="true" />',
+  );
+  expect(appManifest({ ...app, driver: false })).not.toContain("profileable");
 });

@@ -23,6 +23,12 @@ typedef struct {
 } SnFloats;
 
 typedef struct {
+  const uint32_t *ptr;
+  size_t len;
+  bool valid;
+} SnIds;
+
+typedef struct {
   const uint8_t *verbs;
   size_t verb_count;
   const float *points;
@@ -215,12 +221,6 @@ typedef struct {
   const SnTrack *tracks;
   size_t count;
 } SnTracks;
-
-typedef struct {
-  const uint32_t *ptr;
-  size_t len;
-  bool valid;
-} SnIds;
 
 typedef struct {
   SnStr url;
@@ -572,6 +572,8 @@ extern "C" {
 
 SnFloats sn_core_pieces(SnCore *core, uint32_t id);
 
+SnIds sn_core_stale_captures(SnCore *core);
+
 SnClip sn_core_clip(SnCore *core, uint32_t id);
 
 SnMask sn_core_mask(SnCore *core, uint32_t id);
@@ -624,6 +626,10 @@ void sn_core_background(SnCore *core,
                         double time);
 
 uint32_t sn_core_frame(SnCore *core, double start, double end);
+
+double sn_core_next_due(SnCore *core);
+
+void sn_core_observe(SnCore *core, double now);
 
 bool sn_core_animating(SnCore *core);
 

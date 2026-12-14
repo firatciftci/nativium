@@ -154,7 +154,9 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    guard window != nil, screen.parent == nil, let parent = events.instance?.nativeView?.presenter() else { return }
+    var responder = next
+    while let current = responder, !(current is UIViewController) { responder = current.next }
+    guard window != nil, screen.parent == nil, let parent = responder as? UIViewController else { return }
     parent.addChild(screen)
     screen.didMove(toParent: parent)
   }

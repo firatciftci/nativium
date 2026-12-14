@@ -54,7 +54,7 @@ afterAll(async () => {
   await browser.close();
   await server.close();
   rmSync(out, { recursive: true, force: true });
-});
+}, 60_000);
 
 async function inChromium(): Promise<unknown> {
   const page = await browser.newPage();

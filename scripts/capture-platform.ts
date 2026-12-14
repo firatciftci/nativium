@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { chromium, webkit } from "playwright-core";
 import { platformProbes } from "#oracle/platform-probes";
+import { adbPath, devices, emulator } from "./adb.ts";
 
 type Capture = {
   browser: string;
@@ -17,10 +18,7 @@ type Capture = {
 };
 
 const root = path.resolve(import.meta.dirname, "..");
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
+const adb = adbPath();
 const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const TIMEOUT = 90_000;
@@ -340,22 +338,19 @@ function uinputKeyboard(serial: string): Keyboard {
 }
 
 function androidSerial(): string | null {
-  let devices: Array<string>;
+  let serials: Array<string>;
   try {
-    devices = output(adb, ["devices"])
-      .split("\n")
-      .slice(1)
-      .filter((line) => line.endsWith("\tdevice"))
-      .map((line) => line.split("\t", 1)[0] ?? "")
-      .filter((serial) => (process.env.ANDROID_SERIAL ?? serial) === serial);
+    serials = devices().filter(
+      (serial) => (process.env.ANDROID_SERIAL ?? serial) === serial,
+    );
   } catch {
     return null;
   }
-  if (devices.length > 1)
+  if (serials.length > 1)
     throw new Error(
       "more than one Android device is connected, so set ANDROID_SERIAL",
     );
-  return devices[0] ?? null;
+  return serials[0] == null ? null : emulator(serials[0]);
 }
 
 async function captureAndroid(serial: string): Promise<void> {

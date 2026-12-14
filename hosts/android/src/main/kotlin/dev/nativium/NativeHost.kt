@@ -25,6 +25,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   }
 
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
+
+  init {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) nativePlayTracks(handle)
+  }
   private val modules = NativeModules(view, this)
 
   fun nativeBind(name: String, hash: String): Int = modules.bind(name, hash)
@@ -103,6 +107,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun backgroundColor(id: Int): Int = if (handle == 0L) 0 else nativeBackgroundColor(handle, id)
 
   fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
+
+  fun staleCaptures(): IntArray = if (handle == 0L) IntArray(0) else nativeStaleCaptures(handle)
 
   fun clip(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeClip(handle, id)
 
@@ -412,6 +418,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun requestFrame() = view.requestFrame()
 
+  fun playTracks(data: DoubleArray) = view.tracks.update(data)
+
+  fun wakeAt(delay: Long) = view.wakeAt(delay)
+
   fun storageLoad(scope: Int): String = view.storageLoad(scope)
 
   fun storageSet(key: String, value: String?, scope: Int) = view.storageSet(key, value, scope)
@@ -449,6 +459,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
   private external fun nativeBackgroundColor(handle: Long, id: Int): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray
+  private external fun nativeStaleCaptures(handle: Long): IntArray
+  private external fun nativePlayTracks(handle: Long)
 
   private external fun nativeClip(handle: Long, id: Int): FloatArray
 

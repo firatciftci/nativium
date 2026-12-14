@@ -360,6 +360,84 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
     },
   );
 
+  it.each(VERSIONS)("applies %s depthRange and clearDepth", async (version) => {
+    await compare((type) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 4;
+      canvas.height = 4;
+      const gl = canvas.getContext(type, {
+        antialias: false,
+        depth: true,
+      }) as WebGLRenderingContext;
+      const compile = (kind: number, source: string): WebGLShader => {
+        const shader = gl.createShader(kind)!;
+        gl.shaderSource(shader, source);
+        gl.compileShader(shader);
+        return shader;
+      };
+      const program = gl.createProgram();
+      gl.attachShader(
+        program,
+        compile(
+          gl.VERTEX_SHADER,
+          "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }",
+        ),
+      );
+      gl.attachShader(
+        program,
+        compile(
+          gl.FRAGMENT_SHADER,
+          "precision mediump float; uniform vec4 c; void main() { gl_FragColor = c; }",
+        ),
+      );
+      gl.linkProgram(program);
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+        gl.STATIC_DRAW,
+      );
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      const color = gl.getUniformLocation(program, "c");
+      const pixel = new Uint8Array(4);
+      const results: Record<string, unknown> = {};
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.depthRange(0.1, 0.1);
+      gl.uniform4f(color, 1, 0, 0, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.depthRange(0.9, 0.9);
+      gl.uniform4f(color, 0, 0, 1, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      results.nearer = [...pixel];
+      results.range = [...(gl.getParameter(gl.DEPTH_RANGE) as Float32Array)];
+      gl.depthRange(0.8, 0.2);
+      results.reversed = [
+        gl.getError(),
+        [...(gl.getParameter(gl.DEPTH_RANGE) as Float32Array)],
+      ];
+      gl.depthRange(-1, 2);
+      results.clamped = [...(gl.getParameter(gl.DEPTH_RANGE) as Float32Array)];
+      gl.clearDepth(3);
+      results.clearClamped = gl.getParameter(gl.DEPTH_CLEAR_VALUE);
+      gl.clearDepth(0.25);
+      results.clear = gl.getParameter(gl.DEPTH_CLEAR_VALUE);
+      gl.depthRange(0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.depthFunc(gl.LESS);
+      gl.uniform4f(color, 0, 1, 0, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.readPixels(1, 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      results.behindClear = [...pixel];
+      results.error = gl.getError();
+      return results;
+    }, version);
+  });
+
   it("runs WebGL 2 vertex arrays, uniform blocks, pixel buffers, and queries", async () => {
     await compare(async () => {
       const canvas = document.createElement("canvas");

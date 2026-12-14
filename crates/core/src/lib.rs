@@ -27,6 +27,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod multicol;
+mod offset;
 pub mod page;
 pub mod paint;
 pub mod palette;
@@ -59,6 +60,7 @@ pub mod variant;
 pub mod vars;
 pub mod vector;
 mod view_transition;
+mod web_fonts;
 
 use std::rc::Rc;
 
@@ -483,6 +485,7 @@ pub struct Core {
     html_filters: rustc_hash::FxHashMap<NodeId, HtmlFilter>,
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
+    fonts_scanned: u64,
     image_generation: u64,
     drawing_generation: u64,
     font_swaps: u64,
@@ -499,6 +502,9 @@ pub struct Core {
     screen: Option<Env>,
     print_scope: Option<(NodeId, Env)>,
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
+    host_played: rustc_hash::FxHashSet<NodeId>,
+    host_sampled: f64,
+    framing: bool,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     scroll_markers: scroll_markers::ScrollMarkers,
@@ -582,6 +588,7 @@ impl Core {
             html_filters: rustc_hash::FxHashMap::default(),
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
+            fonts_scanned: 0,
             image_generation: 0,
             drawing_generation: 0,
             font_swaps: 0,
@@ -598,6 +605,9 @@ impl Core {
             screen: None,
             print_scope: None,
             exported: rustc_hash::FxHashMap::default(),
+            host_played: rustc_hash::FxHashSet::default(),
+            host_sampled: 0.0,
+            framing: false,
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             scroll_markers: scroll_markers::ScrollMarkers::default(),
@@ -640,14 +650,14 @@ impl Core {
     }
 
     pub fn tick_scrolled(&mut self, now: f64) -> u32 {
-        if self.animation.animating() {
+        if self.animation.animating_except(&self.host_played) {
             return ffi::SN_TICK_CHANGED;
         }
         self.tick(now)
     }
 
     pub fn tick(&mut self, now: f64) -> u32 {
-        self.update();
+        self.frame_update();
         let mut moved = std::mem::take(&mut self.timelines_moved);
         self.animation.observe(now);
         self.timing.stamp(self.animation.time());
@@ -677,12 +687,21 @@ impl Core {
             return timed | active | if moved { ffi::SN_TICK_CHANGED } else { 0 };
         }
         let outcome = self.animation.tick(now);
-        let changed = moved || !outcome.changed.is_empty();
+        let changed = moved || !outcome.changed.is_empty() || !outcome.moved.is_empty();
         for id in outcome.changed {
+            self.host_played.remove(&id);
             self.animation_changed(id);
         }
+        for id in outcome.moved {
+            if !self.host_played.contains(&id) {
+                self.animation_changed(id);
+            }
+        }
         let mut flags = timed;
-        if outcome.active || !self.spinners.is_empty() || self.timing.waiting() {
+        if self.animation.animating_except(&self.host_played)
+            || !self.spinners.is_empty()
+            || self.timing.waiting()
+        {
             flags |= ffi::SN_TICK_ACTIVE;
         }
         if outcome.events {
@@ -700,7 +719,7 @@ impl Core {
             || self.timing.is_stale()
             || self.font_due.is_some()
             || !self.spinners.is_empty()
-            || self.animation.animating()
+            || self.animation.animating_except(&self.host_played)
             || self.animation.has_events()
             || (self.dirty && self.animation.has_timelines())
     }
@@ -2634,8 +2653,39 @@ impl Core {
                 != ComputedStyle::inheriting(style, initial)
     }
 
+    pub fn next_due(&self) -> Option<f64> {
+        if self.host_played.is_empty() {
+            return None;
+        }
+        self.animation
+            .next_due(&self.host_played)
+            .map(|due| due - self.animation.clock_offset())
+    }
+
+    pub fn observe(&mut self, now: f64) {
+        if !self.host_played.is_empty() {
+            self.animation.observe(now);
+        }
+    }
+
+    pub fn frame_update(&mut self) {
+        let framing = std::mem::replace(&mut self.framing, true);
+        self.update();
+        self.framing = framing;
+    }
+
     pub fn update(&mut self) {
         device::set_env(&self.env);
+        if !self.framing
+            && !self.host_played.is_empty()
+            && self.animation.time() != self.host_sampled
+        {
+            self.host_sampled = self.animation.time();
+            let played: Vec<NodeId> = self.host_played.iter().copied().collect();
+            for id in played {
+                self.animation_changed(id);
+            }
+        }
         if std::mem::take(&mut self.fonts_reported) {
             self.update_font_gates();
         }
@@ -4471,7 +4521,7 @@ impl Core {
     }
 
     pub fn take_changes(&mut self) -> Changes {
-        self.update();
+        self.frame_update();
         if self.changes.layout
             || !self.changes.moved.is_empty()
             || !self.changes.inserted.is_empty()
@@ -6986,7 +7036,7 @@ impl Core {
 
     pub fn frame_timed(&mut self, start: f64, end: f64) -> bool {
         let offset = self.animation.clock_offset();
-        self.update();
+        self.frame_update();
         self.observe_timing();
         self.timing.task(start + offset, end + offset, true);
         self.timing.stamp_shifts(end + offset);

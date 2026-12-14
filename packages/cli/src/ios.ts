@@ -510,6 +510,7 @@ export function iosProject(
             CFBundleDisplayName: shell.name,
             CFBundleShortVersionString: shell.version,
             CFBundleVersion: String(shell.build),
+            CADisableMinimumFrameDurationOnPhone: true,
             UILaunchScreen: {
               UIColorName: "LaunchBackground",
               UIImageName: "LaunchImage",

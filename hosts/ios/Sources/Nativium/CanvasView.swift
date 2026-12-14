@@ -112,6 +112,7 @@ final class SnCanvasView: UIView, SnCanvasViewSpec {
     if isLive, window != nil {
       guard link == nil else { return }
       let next = CADisplayLink(target: self, selector: #selector(tick))
+      next.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
       next.add(to: .main, forMode: .common)
       link = next
     } else {

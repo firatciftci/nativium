@@ -1386,6 +1386,17 @@ export function parentOf(node: SNNode): SNParent | SNDocument | null {
   return slots(node).parent ?? documentParents.get(node) ?? null;
 }
 
+const removingHooks = new Set<(node: object, parent: object) => void>();
+
+export function onRemoving(hook: (node: object, parent: object) => void): void {
+  removingHooks.add(hook);
+}
+
+function removing(node: object, parent: object): void {
+  rangesRemoving(node, parent);
+  for (const hook of removingHooks) hook(node, parent);
+}
+
 export const nodeTree = {
   parent: (node: object): SNParent | SNDocument | null =>
     kindOf(node) === "document" ? null : parentOf(node as SNNode),
@@ -3209,28 +3220,24 @@ export class SNElement extends SNNode {
   }
 
   get offsetWidth(): number {
-    return Math.round(this.getBoundingClientRect().width);
+    return Math.round(offsetOf(this)?.[3] ?? 0);
   }
 
   get offsetHeight(): number {
-    return Math.round(this.getBoundingClientRect().height);
+    return Math.round(offsetOf(this)?.[4] ?? 0);
   }
 
   get offsetLeft(): number {
-    return Math.round(this.getBoundingClientRect().left);
+    return Math.round(offsetOf(this)?.[1] ?? 0);
   }
 
   get offsetTop(): number {
-    const scroll =
-      ownerOf(this) === roots().document
-        ? slots(roots().html).scrollPosition.y
-        : 0;
-    return Math.round(this.getBoundingClientRect().top + scroll);
+    return Math.round(offsetOf(this)?.[2] ?? 0);
   }
 
   get offsetParent(): SNElement | null {
-    const { body: owned } = ownerOf(this);
-    return this.isConnected && this !== owned ? owned : null;
+    const id = offsetOf(this)?.[0] ?? -1;
+    return id < 0 ? null : (elementById(id) ?? null);
   }
 
   get clientWidth(): number {
@@ -4494,6 +4501,16 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
   for (const child of nodesOf(parent))
     if (slots(child).nodeId === id) return child;
   return null;
+}
+
+function offsetOf(
+  element: SNElement,
+):
+  | [parent: number, left: number, top: number, width: number, height: number]
+  | null {
+  if (!element.isConnected) return null;
+  layoutRead();
+  return textQuery({ op: "offset", id: slots(element).nodeId });
 }
 
 export function textQuery<Result>(
@@ -5840,7 +5857,7 @@ function removeFromDocument(
       "NotSupportedError",
     );
   const { prev, next } = slots(node);
-  rangesRemoving(node, owner);
+  removing(node, owner);
   unlinkDocumentChild(node);
   queueChildList(owner, [], [node], prev, next);
 }
@@ -7571,7 +7588,7 @@ function placeNode(
     if (isMoveRecorded)
       queueChildList(previous, [], [node], slots(node).prev, slots(node).next);
     keepObserving(node, previous);
-    rangesRemoving(node, previous);
+    removing(node, previous);
   }
   if (foreign.isPresent) adoptInto(node, ownerOf(parent));
   attach(parent, node, anchor);
@@ -7708,7 +7725,7 @@ function removeNodeNow(node: SNChild, isRecorded: boolean): void {
     if (isRecorded)
       queueChildList(parent, [], [node], slots(node).prev, slots(node).next);
     keepObserving(node, parent);
-    rangesRemoving(node, parent);
+    removing(node, parent);
   }
   const hooks = custom.hooks?.isActive() === true ? custom.hooks : null;
   const wasConnected = hooks != null && isConnectedAnywhere(node);

@@ -1,4 +1,4 @@
-import { nodeTree, SNDocument } from "#renderer";
+import { nodeTree, onRemoving, SNDocument } from "#renderer";
 import { DOMException } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { Attr, NamedNodeMap } from "./attributes.ts";
@@ -173,6 +173,52 @@ function traverse(slot: Slot, isNext: boolean): TraversalNode | null {
   return node;
 }
 
+const iterators = new Set<WeakRef<Slot>>();
+
+function isInclusiveAncestor(
+  ancestor: TraversalNode,
+  node: TraversalNode,
+): boolean {
+  for (let at: TraversalNode | null = node; at != null; at = parentOf(at))
+    if (at === ancestor) return true;
+  return false;
+}
+
+function lastInclusiveDescendant(node: TraversalNode): TraversalNode {
+  let last = node;
+  for (let child = lastOf(last); child != null; child = lastOf(last))
+    last = child;
+  return last;
+}
+
+function iteratorsRemoving(removed: object, parent: object): void {
+  const node = removed as TraversalNode;
+  for (const reference of iterators) {
+    const slot = reference.deref();
+    if (slot == null) {
+      iterators.delete(reference);
+      continue;
+    }
+    if (node === slot.root || !isInclusiveAncestor(node, slot.current))
+      continue;
+    if (slot.isBefore) {
+      const next = after(slot, node);
+      if (next != null) {
+        slot.current = next;
+        continue;
+      }
+      slot.isBefore = false;
+    }
+    const previous = previousOf(node);
+    slot.current =
+      previous == null
+        ? (parent as TraversalNode)
+        : lastInclusiveDescendant(previous);
+  }
+}
+
+onRemoving(iteratorsRemoving);
+
 class NodeIterator {
   constructor(
     root: TraversalNode,
@@ -182,6 +228,8 @@ class NodeIterator {
   ) {
     if (token !== TOKEN) throw new TypeError("Illegal constructor");
     create(this, "NodeIterator", root, whatToShow, filter);
+    const slot = traversals.slots.get(this);
+    if (slot != null) iterators.add(new WeakRef(slot));
   }
 
   get root(): TraversalNode {

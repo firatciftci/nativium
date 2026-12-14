@@ -973,7 +973,10 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
   platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
-  platform->fetch = [scripts](const std::string& url) { return scripts->fetch(url); };
+  platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
+    std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
+    return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
+  };
   platform->request = [scripts](const nativium::SyncRequest& request) { return scripts->request(request); };
   platform->log = [](nativium::LogLevel level, const std::string& message) {
     static const int priorities[] = {ANDROID_LOG_INFO, ANDROID_LOG_INFO, ANDROID_LOG_DEBUG, ANDROID_LOG_WARN,
@@ -1032,6 +1035,10 @@ struct Host {
   jmethodID scrollBy;
   jmethodID type;
   jmethodID requestFrame;
+  jmethodID playTracks;
+  jmethodID wakeAt;
+  bool playsTracks = false;
+  double dueAt = NAN;
   jmethodID storageLoad;
   jmethodID storageSet;
   jmethodID storageClear;
@@ -1087,6 +1094,7 @@ struct Host {
   uint32_t focusedId = NONE;
   std::unordered_set<uint32_t> pinned;
   std::unordered_set<uint32_t> reorder;
+  std::unordered_set<uint32_t> stale;
   bool syncing = false;
   bool again = false;
   bool pending = false;
@@ -1123,9 +1131,44 @@ struct Host {
   }
 
   void wake() {
-    if (frameRequested || !sn_core_animating(core)) return;
+    if (frameRequested) return;
+    if (!sn_core_animating(core)) {
+      wakeWhenDue();
+      return;
+    }
     frameRequested = true;
     env()->CallVoidMethod(owner, requestFrame);
+  }
+
+  void wakeWhenDue() {
+    double due = sn_core_next_due(core);
+    if (!std::isfinite(due) || due == dueAt) return;
+    dueAt = due;
+    env()->CallVoidMethod(owner, wakeAt, static_cast<jlong>(std::ceil(std::max(0.0, due + 1 - now()))));
+  }
+
+  void sendTracks() {
+    SnTracks list = sn_core_tracks(core);
+    if (list.count == 0) return;
+    std::vector<double> data;
+    double base = std::chrono::duration<double, std::milli>(origin().time_since_epoch()).count();
+    for (size_t i = 0; i < list.count; ++i) {
+      const SnTrack& track = list.tracks[i];
+      size_t stride = track.property == 0 ? 9 : 1;
+      data.insert(data.end(), {static_cast<double>(track.node), static_cast<double>(track.property),
+                               static_cast<double>(track.count), track.begin + base, track.period, track.repeat,
+                               track.has_after ? 1.0 : 0.0});
+      if (track.count == 0) continue;
+      data.insert(data.end(), track.before, track.before + stride);
+      if (track.has_after) data.insert(data.end(), track.after, track.after + stride);
+      data.insert(data.end(), track.times, track.times + track.count);
+      data.insert(data.end(), track.values, track.values + track.count * stride);
+    }
+    JNIEnv* e = env();
+    jdoubleArray array = e->NewDoubleArray(static_cast<jsize>(data.size()));
+    e->SetDoubleArrayRegion(array, 0, static_cast<jsize>(data.size()), data.data());
+    e->CallVoidMethod(owner, playTracks, array);
+    e->DeleteLocalRef(array);
   }
 
   Node* find(uint32_t id) {
@@ -1265,6 +1308,8 @@ struct Host {
     for (uint32_t id : gone) forget(id, gone);
     std::vector<uint32_t> images;
     for (size_t i = 0; i < changes.count; ++i) take(changes.nodes[i], images);
+    SnIds captures = sn_core_stale_captures(core);
+    stale.insert(captures.ptr, captures.ptr + captures.len);
     for (uint32_t parent : reorder) {
       auto* children = childrenOf(parent);
       if (children == nullptr) continue;
@@ -1457,6 +1502,7 @@ struct Host {
       }
       cull();
       deliver();
+      if (playsTracks) sendTracks();
     } while (again || pending);
     syncing = false;
     wake();
@@ -1632,6 +1678,7 @@ struct Host {
   void enter(Body&& body) {
     bool isTask = depth == 0 && taskDepth == 0;
     double start = isTask ? now() : 0;
+    if (isTask && !frameRequested) sn_core_observe(core, start);
     ++depth;
     attempt(body);
     if (depth > 1) {
@@ -1873,6 +1920,15 @@ struct Host {
     bridge.setProperty(rt, "stats", hostFunction("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnStats stats = sn_core_stats(core);
       jsi::Object out(rt);
+      if (FILE* status = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        while (std::fgets(line, sizeof line, status) != nullptr) {
+          long kilobytes = 0;
+          if (std::sscanf(line, "VmRSS: %ld kB", &kilobytes) == 1) out.setProperty(rt, "memoryBytes", kilobytes * 1024.0);
+          if (std::sscanf(line, "VmHWM: %ld kB", &kilobytes) == 1) out.setProperty(rt, "memoryPeakBytes", kilobytes * 1024.0);
+        }
+        std::fclose(status);
+      }
       out.setProperty(rt, "restyled", static_cast<double>(stats.restyled));
       out.setProperty(rt, "built", static_cast<double>(stats.built));
       out.setProperty(rt, "laidOut", static_cast<double>(stats.laid_out));
@@ -2414,6 +2470,7 @@ struct Host {
 
   void animateFrame(int64_t nanos) {
     frameRequested = false;
+    dueAt = NAN;
     running.swap(frames);
     bool hadFrames = !running.empty();
     double timestamp = sinceOrigin(nanos);
@@ -2801,6 +2858,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->scrollBy = env->GetMethodID(type, "scrollBy", "(IFF)V");
   host->type = env->GetMethodID(type, "type", "(ILjava/lang/String;[Ljava/lang/String;)V");
   host->requestFrame = env->GetMethodID(type, "requestFrame", "()V");
+  host->playTracks = env->GetMethodID(type, "playTracks", "([D)V");
+  host->wakeAt = env->GetMethodID(type, "wakeAt", "(J)V");
   host->storageLoad = env->GetMethodID(type, "storageLoad", "(I)Ljava/lang/String;");
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;I)V");
   host->storageClear = env->GetMethodID(type, "storageClear", "(I)V");
@@ -3097,6 +3156,19 @@ JNIEXPORT jfloatArray JNICALL Java_dev_nativium_NativeHost_nativePieces(JNIEnv* 
   SnFloats pieces = sn_core_pieces(from(handle)->core, static_cast<uint32_t>(id));
   jfloatArray out = env->NewFloatArray(static_cast<jsize>(pieces.len));
   if (pieces.len > 0) env->SetFloatArrayRegion(out, 0, static_cast<jsize>(pieces.len), pieces.ptr);
+  return out;
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativePlayTracks(JNIEnv*, jobject, jlong handle) {
+  from(handle)->playsTracks = true;
+}
+
+JNIEXPORT jintArray JNICALL Java_dev_nativium_NativeHost_nativeStaleCaptures(JNIEnv* env, jobject, jlong handle) {
+  Host* host = from(handle);
+  std::vector<jint> ids(host->stale.begin(), host->stale.end());
+  host->stale.clear();
+  jintArray out = env->NewIntArray(static_cast<jsize>(ids.size()));
+  if (!ids.empty()) env->SetIntArrayRegion(out, 0, static_cast<jsize>(ids.size()), ids.data());
   return out;
 }
 

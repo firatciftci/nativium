@@ -744,6 +744,19 @@ pub unsafe extern "C" fn sn_core_pieces(core: *mut SnCore, id: u32) -> SnFloats 
     }
 }
 
+/// # Safety
+/// `core` must be live. The result stays valid until the next frame. Lists the elements captured
+/// live by a running view transition whose rendering changed in the last frame.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_stale_captures(core: *mut SnCore) -> SnIds {
+    let core = unsafe { &*core };
+    SnIds {
+        ptr: core.frames.stale.as_ptr(),
+        len: core.frames.stale.len(),
+        valid: true,
+    }
+}
+
 #[repr(C)]
 pub struct SnClip {
     pub paths: *const SnSvgPath,
@@ -767,7 +780,7 @@ pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
         clip_levels,
         ..
     } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     clip_paths.clear();
     clip_levels.clear();
     let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
@@ -812,7 +825,7 @@ pub struct SnMask {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
     let core = unsafe { &mut (*core).core };
-    core.update();
+    core.frame_update();
     core.svg_mask(id).map_or(
         SnMask {
             alpha: std::ptr::null(),
@@ -1687,6 +1700,7 @@ pub struct Frames {
     pub removed: Vec<u32>,
     pub pieces: HashMap<u32, Vec<f32>>,
     pub subpixels: HashMap<u32, [f32; 2]>,
+    pub stale: Vec<u32>,
     pub sent: u32,
     seen: HashMap<u32, Sent>,
     three_d: bool,
@@ -1707,6 +1721,7 @@ impl Frames {
         self.nodes.clear();
         self.removed.clear();
         self.pieces.clear();
+        self.stale.clear();
         if core.rendering_held() {
             return;
         }
@@ -1721,6 +1736,8 @@ impl Frames {
         }
         self.three_d = three_d;
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
+        let changed: Vec<u32> = self.nodes.iter().map(|node| node.id).collect();
+        self.stale = core.stale_captures(&changed, !self.removed.is_empty());
     }
 
     fn send(&mut self, converted: SnNode, place: u64, forced: bool) {
@@ -2115,6 +2132,24 @@ pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) 
     } else {
         0
     }
+}
+
+/// # Safety
+/// `core` must be live. Returns the host time, in milliseconds, at which an animation the host
+/// plays reaches its next event, or infinity when none will.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_next_due(core: *mut SnCore) -> f64 {
+    let core = unsafe { &*core };
+    core.core.next_due().unwrap_or(f64::INFINITY)
+}
+
+/// # Safety
+/// `core` must be live. Moves the animation clock to the host time `now`, in milliseconds,
+/// without ticking, so reads see the animations the host plays where they are.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_observe(core: *mut SnCore, now: f64) {
+    let core = unsafe { &mut *core };
+    core.core.observe(now);
 }
 
 /// # Safety
@@ -2574,7 +2609,7 @@ pub(crate) struct TextBuffers {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTextPaint {
     let SnCore { core, text, .. } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     let paint = core
         .render_position(id)
         .and_then(|position| crate::decoration::text_paint(core, position))
@@ -3251,7 +3286,7 @@ pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
         svg_stops,
         ..
     } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     let key = core.svg_key(id);
     if let Some((list, commands, origin)) = core.run_drawing(id) {
         return export_svg(

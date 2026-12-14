@@ -96,6 +96,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal val overlays = Overlays(this)
   internal val transitions = Transitions(context, this)
+  internal val tracks = Tracks(this)
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -245,6 +246,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
+    removeCallbacks(dueWake)
+    tracks.stop()
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
@@ -480,6 +483,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun textPaint(id: Int): FloatArray = host.textPaint(id)
 
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
+
+  internal fun staleCaptures(): IntArray = host.staleCaptures()
 
   internal fun clip(id: Int): FloatArray = host.clip(id)
 
@@ -1025,6 +1030,13 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun requestFrame() {
     frameWanted = true
     postFrame()
+  }
+
+  private val dueWake = Runnable { requestFrame() }
+
+  internal fun wakeAt(delay: Long) {
+    removeCallbacks(dueWake)
+    postDelayed(dueWake, delay)
   }
 
   private fun postFrame() {
