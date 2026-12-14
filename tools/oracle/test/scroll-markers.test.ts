@@ -65,8 +65,15 @@ function point(row: { x: number; y: number }, action: Step): [number, number] {
   return [0, 0];
 }
 
+async function settle(): Promise<unknown> {
+  return page.evaluate(
+    `new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 300))`,
+  );
+}
+
 async function chromium(steps: Array<Step>): Promise<Snapshot> {
   await oracle.open(FIXTURE);
+  await settle();
   const rows = await page.evaluate<Array<{ x: number; y: number }>>(
     `[...document.querySelectorAll("[data-row]")].map((row) => { const box = row.getBoundingClientRect(); return { x: box.left, y: box.top }; })`,
   );
@@ -84,9 +91,7 @@ async function chromium(steps: Array<Step>): Promise<Snapshot> {
         action.shift === true ? `Shift+${action.key}` : action.key,
       );
     else await page.mouse.click(...point(row, action));
-    await page.evaluate(
-      `new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 300))`,
-    );
+    await settle();
   }
   return page.evaluate<Snapshot>(
     `(${snapshot.toString()})([...document.querySelectorAll("[data-scroll]")])`,
@@ -208,15 +213,14 @@ async function chromiumTargets(
   steps: Array<TargetStep>,
 ): Promise<Array<string>> {
   await oracle.open(TARGETS);
+  await settle();
   for (const step of steps) {
     await page.evaluate(
       "top" in step
         ? `document.querySelector("[data-scroll]").scrollTop = ${step.top}`
         : `document.querySelectorAll("a")[${step.anchor}].click()`,
     );
-    await page.evaluate(
-      `new Promise((resolve) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(resolve)), 300))`,
-    );
+    await settle();
   }
   return page.evaluate<Array<string>>(`(${anchorColors.toString()})()`);
 }
