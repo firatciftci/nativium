@@ -555,10 +555,10 @@ try {
     overlay(
       a,
       await decode(page, expected.visible),
-      Math.round(16 * expected.dpr),
+      Math.round(16 * actual.dpr),
       [
-        Math.round((expected.probes[0]?.x ?? 0) * expected.dpr),
-        Math.round((expected.probes[0]?.y ?? 0) * expected.dpr),
+        Math.round((expected.probes[0]?.x ?? 0) * actual.dpr),
+        Math.round((expected.probes[0]?.y ?? 0) * actual.dpr),
       ],
     );
   const b = await decode(page, actual.png);
