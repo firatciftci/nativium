@@ -128,7 +128,7 @@ class VirtualClock implements Clock {
 
 const clock = new VirtualClock();
 const intervals = new Map<number, number>();
-export const state: DevState = { logs, clock };
+export const state: DevState = { logs, clock, waiting: [] };
 setDevState(state);
 performance.now = () => clock.now();
 Object.assign(globalThis, {

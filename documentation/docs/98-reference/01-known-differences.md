@@ -25,6 +25,7 @@ These are the ones you're most likely to see:
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
 - on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
 - on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
+- on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin, because Credential Manager reports native apps that way. Your server has to accept that origin too
 
 ## Intl
 

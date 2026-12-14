@@ -332,6 +332,55 @@ function shortcutsXml(shell: Shell): Record<string, string> {
   };
 }
 
+type GoogleServices = {
+  project_info?: {
+    project_number?: string;
+    project_id?: string;
+    storage_bucket?: string;
+    firebase_url?: string;
+  };
+  client?: Array<{
+    client_info?: {
+      mobilesdk_app_id?: string;
+      android_client_info?: { package_name?: string };
+    };
+    api_key?: Array<{ current_key?: string }>;
+  }>;
+};
+
+function googleServices(shell: Shell): Record<string, string> {
+  const file = shell.linked.android.googleServices;
+  if (file == null) return {};
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as GoogleServices;
+  const client = parsed.client?.find(
+    (item) => item.client_info?.android_client_info?.package_name === shell.id,
+  );
+  if (client == null)
+    throw new Error(
+      `${path.basename(file)} has no Android app with the package name ${shell.id}`,
+    );
+  const project = parsed.project_info ?? {};
+  const values: Record<string, string | undefined> = {
+    google_app_id: client.client_info?.mobilesdk_app_id,
+    gcm_defaultSenderId: project.project_number,
+    project_id: project.project_id,
+    google_api_key: client.api_key?.[0]?.current_key,
+    google_crash_reporting_api_key: client.api_key?.[0]?.current_key,
+    google_storage_bucket: project.storage_bucket,
+    firebase_database_url: project.firebase_url,
+  };
+  const strings = Object.entries(values)
+    .filter((entry): entry is [string, string] => entry[1] != null)
+    .map(
+      ([name, value]) =>
+        `  <string name="${name}" translatable="false">${escapeXml(value)}</string>\n`,
+    )
+    .join("");
+  return {
+    "values/google-services.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${strings}</resources>\n`,
+  };
+}
+
 export function resources(shell: Shell): Record<string, string> {
   const labels = (shell.web?.shortcuts ?? [])
     .map(
@@ -345,6 +394,7 @@ export function resources(shell: Shell): Record<string, string> {
       : `    <item name="android:colorPrimary">${shell.web.theme}</item>\n`;
   return {
     ...shortcutsXml(shell),
+    ...googleServices(shell),
     "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${resourceText(shell.name)}</string>\n${labels}</resources>\n`,
     "values/colors.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="launch_background">${escapeXml(shell.splash.background)}</color>\n</resources>\n`,
     "values/themes.xml": theme(

@@ -70,3 +70,7 @@ it("keeps one joint session history for the app and its frames like Chromium", a
 it("detaches a frame's old navigation, history, and location like Chromium", async () => {
   await compare("frame-stale");
 });
+
+it("resolves a srcdoc frame's URLs against its base URL and replaces entries until its load event ends, as Chromium does", async () => {
+  await compare("frame-srcdoc");
+});

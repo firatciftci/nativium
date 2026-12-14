@@ -50,6 +50,7 @@ import Clipboard from "#web/clipboard.native";
 import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
+import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
   deviceInterfaces,
@@ -1011,6 +1012,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
@@ -1142,6 +1144,7 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...credentialsInterfaces(),
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,

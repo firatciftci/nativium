@@ -137,6 +137,7 @@ export default antfu(
       "scripts/**",
       "apps/*/test/**",
       "tools/oracle/test/**",
+      "tools/push-check/*.ts",
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
       "packages/core/test/wasm-wpt.ts",
@@ -224,6 +225,12 @@ export default antfu(
       "packages/core/src/web/realm-runtime.ts",
     ],
     rules: { "unicorn/no-unnecessary-polyfills": "off" },
+  },
+  {
+    files: ["tools/push-check/public/sw.js"],
+    languageOptions: {
+      globals: { clients: "readonly", registration: "readonly" },
+    },
   },
   {
     files: ["packages/core/test/fixtures/workers/**"],

@@ -2,7 +2,6 @@ import type { SNChild } from "#renderer";
 import {
   cachedList,
   capturePointer,
-  document,
   doesMatch,
   executing,
   hasPointerCapture,
@@ -12,6 +11,7 @@ import {
   linked,
   moving,
   nodeTree,
+  registryOf,
   rootOf,
   setAriaElements,
   slots,
@@ -531,11 +531,7 @@ function elementMembers(): PropertyDescriptorMap {
       0,
       fullscreen,
     ),
-    customElementRegistry: getter((self: SNElement) =>
-      nodeTree.owner(self) === document
-        ? Reflect.get(globalThis, "customElements")
-        : null,
-    ),
+    customElementRegistry: getter((self: SNElement) => registryOf(self)),
     moveBefore: method(owner, "moveBefore", 2, (self: SNElement, args) => {
       moveBefore(self, args, owner);
     }),

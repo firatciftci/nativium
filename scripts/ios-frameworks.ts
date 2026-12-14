@@ -59,7 +59,7 @@ function stripped(target: string, scratch: string): string {
     "-S",
     "-o",
     library,
-    path.join(root, "target", target, "release", "libnativium_core.a"),
+    path.join(root, "target", target, "mobile", "libnativium_core.a"),
   ]);
   return library;
 }
@@ -77,7 +77,8 @@ function buildCore(): void {
       "build",
       "-p",
       "nativium-core",
-      "--release",
+      "--profile",
+      "mobile",
       "--target",
       target,
     ]);
@@ -198,7 +199,8 @@ function buildGL(): void {
       "build",
       "-p",
       "nativium-gl",
-      "--release",
+      "--profile",
+      "mobile",
       "--target",
       slice.rust,
     ]);
@@ -229,7 +231,7 @@ function buildGL(): void {
       "hermesvm",
       path.join(root, "crates", "gl", "cpp", "gl_glue_generated.cpp"),
       path.join(root, "crates", "gl", "cpp", "nativium_gl_unit.cpp"),
-      path.join(root, "target", slice.rust, "release", "libnativium_gl.a"),
+      path.join(root, "target", slice.rust, "mobile", "libnativium_gl.a"),
       "-framework",
       "IOSurface",
       "-framework",
@@ -267,7 +269,8 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
       "build",
       "-p",
       "nativium-gpu",
-      "--release",
+      "--profile",
+      "mobile",
       "--target",
       slice.rust,
     ]);
@@ -297,7 +300,7 @@ async function buildGPU(units: ReadonlyArray<string>): Promise<void> {
       "-framework",
       "hermesvm",
       path.join(root, "crates", "gpu", "cpp", "nativium_gpu_unit.cpp"),
-      path.join(root, "target", slice.rust, "release", "libnativium_gpu.a"),
+      path.join(root, "target", slice.rust, "mobile", "libnativium_gpu.a"),
       path.join(dawnCache(), slice.angle, "libwebgpu_dawn.a"),
       "-framework",
       "Metal",

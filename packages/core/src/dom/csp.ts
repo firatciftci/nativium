@@ -4,6 +4,7 @@ import { nativeHost } from "#connection";
 import {
   document,
   frameHostOf,
+  isLocalURL,
   ownerOf,
   policyHooks,
   SNElement,
@@ -39,8 +40,7 @@ function parentDocument(owner: SNDocument): SNDocument | null {
 
 function selfURL(owner: SNDocument): string {
   const parent = parentDocument(owner);
-  const isLocal = owner.URL === "about:srcdoc" || owner.URL === "about:blank";
-  return parent != null && isLocal ? selfURL(parent) : owner.URL;
+  return parent != null && isLocalURL(owner.URL) ? selfURL(parent) : owner.URL;
 }
 
 function create(owner: SNDocument): PolicyList {

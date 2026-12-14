@@ -59,7 +59,7 @@ If your app has a web app manifest (`manifest.webmanifest`, `manifest.json`, or 
 | `shortcuts`                      | the quick actions you get when you press and hold the app icon                                         |
 | `protocol_handlers`              | URL schemes that open the app at the handler's URL                                                     |
 
-When the scope is an `https` URL, links to it open the app too, once your site allows it with an `apple-app-site-association` file and an `assetlinks.json` file. If the manifest and the `app` option set the same thing to different values, the build stops and names both files.
+When the scope is an `https` URL, links to it open the app once your site allows it with an `apple-app-site-association` file and an `assetlinks.json` file. The app can also use the site's passkeys, under that same condition. If the manifest and the `app` option set the same thing to different values, the build stops and names both files.
 
 ## iOS
 
@@ -201,6 +201,7 @@ The keys for Android:
 | `proguard`           | rule files for R8                                                                                           |
 | `resources`          | resource folders                                                                                            |
 | `blockedPermissions` | permissions to remove, even if a library adds them                                                          |
+| `googleServices`     | the path to the `google-services.json` file of your Firebase project, which push needs on Android           |
 
 A package sets the same keys in the `nativium` field of its `package.json`.
 

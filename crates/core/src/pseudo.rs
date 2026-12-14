@@ -270,6 +270,9 @@ impl Core {
         name: &str,
     ) -> Option<String> {
         if pseudo.starts_with("::view-transition") {
+            if let Some(style) = self.absent_transition_style(id, pseudo) {
+                return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
+            }
             let parent = self.styles.get(id).and_then(Option::as_ref)?;
             let initial = ComputedStyle::initial(&self.env);
             let style = ComputedStyle::inheriting(parent, &initial);
@@ -772,11 +775,8 @@ impl Core {
             if pseudo != Pseudo::ColumnMarker
                 && let Some(node) = self.tree.pseudo(id, pseudo)
                 && let Some(style) = self.styles[node].as_mut()
-                && let Some(inherited) = change.inherit(style)
+                && change.inherit(style).is_some()
             {
-                if inherited.is_some() {
-                    self.changes.styles.push(node);
-                }
                 continue;
             }
             self.generate_one(id, pseudo, rem, initial);

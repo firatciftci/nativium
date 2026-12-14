@@ -500,7 +500,7 @@ pub struct Core {
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     scroll_markers: scroll_markers::ScrollMarkers,
-    transition: view_transition::Transition,
+    transitions: view_transition::Transitions,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
@@ -597,7 +597,7 @@ impl Core {
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             scroll_markers: scroll_markers::ScrollMarkers::default(),
-            transition: view_transition::Transition::default(),
+            transitions: view_transition::Transitions::default(),
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
@@ -705,6 +705,11 @@ impl Core {
         let parsed: serde_json::Value = serde_json::from_str(request).unwrap_or_default();
         if let Some(answer) = cssom::request(&parsed) {
             return answer.to_string();
+        }
+        if parsed.get("op").and_then(serde_json::Value::as_str) == Some("pending")
+            && !self.may_snap()
+        {
+            return serde_json::Value::Null.to_string();
         }
         self.update();
         let ops: Vec<serde_json::Value> = match parsed {
@@ -1006,7 +1011,7 @@ impl Core {
             return self.letter_of(id);
         }
         if tag.starts_with("::view-transition") {
-            return (id == HTML).then(|| self.transition_pseudo(tag)).flatten();
+            return self.transition_pseudo(id, tag);
         }
         if let Some(index) = tag
             .strip_prefix(tree::Pseudo::ColumnMarker.tag())
@@ -1066,6 +1071,15 @@ impl Core {
                 self.tree
                     .element(id)
                     .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+    }
+
+    fn may_snap(&self) -> bool {
+        self.styler.dependencies().snaps
+            || (0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::declares_snap_inline(&element.style_attr))
             })
     }
 
@@ -2354,6 +2368,8 @@ impl Core {
                         capability::adjust(&mut style, &initial);
                     }
                 }
+                style.transition_scope = self.is_transition_scope(id);
+                style.view_transition_scope |= style.transition_scope;
                 style.skipped = match style.content_visibility {
                     container::HIDDEN => true,
                     container::AUTO => {

@@ -6,6 +6,7 @@ import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
 import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
@@ -451,6 +452,7 @@ class Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
 
   constructor(
@@ -609,6 +611,7 @@ class Headless {
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
     this.contacts = web.contacts;
+    this.credentials = web.credentials;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -1321,6 +1324,7 @@ export type {
   HeadlessBackgroundFetchJob,
 } from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
+export type { HeadlessCredentials } from "./headless-credentials.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessBattery,
