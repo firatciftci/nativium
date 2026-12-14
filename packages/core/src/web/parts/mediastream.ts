@@ -30,6 +30,42 @@ export type TrackHost = {
   unobserve: (track: number, observer: number) => void;
   captureCanvas?: (frameRate: number) => [number, number];
   pushCanvas?: (source: number, canvas: number) => boolean;
+  isFakeCapture?: boolean;
+  fakeCapture?: (
+    kind: number,
+    width: number,
+    height: number,
+    frameRate: number,
+    sampleRate: number,
+    channels: number,
+  ) => number;
+  captureDevices?: () => Array<CaptureDevice>;
+  captureOpen?: (device: string, request: CaptureRequest) => number;
+  capturePermission?: (
+    name: string,
+    isAsking: boolean,
+  ) => Promise<"granted" | "denied" | "prompt">;
+  watchDevices?: (changed: () => void) => void;
+};
+
+export type CaptureDevice = {
+  kind: "audioinput" | "audiooutput" | "videoinput";
+  id: string;
+  label: string;
+  group: string;
+  facing: string;
+  formats: Array<Array<number>>;
+  settings?: Record<string, unknown>;
+  capabilities?: Record<string, unknown>;
+};
+
+export type CaptureRequest = {
+  width: number;
+  height: number;
+  frameRate: number;
+  sampleRate: number;
+  channelCount: number;
+  isProcessed: boolean;
 };
 
 export type TrackInit = {
@@ -37,7 +73,9 @@ export type TrackInit = {
   label?: string;
   settings?: () => Record<string, unknown>;
   capabilities?: () => Record<string, unknown>;
-  cloned?: (copy: MediaStreamTrack) => void;
+  cloned?: (copy: MediaStreamTrack) => TrackInit | undefined;
+  apply?: (constraints: Record<string, unknown>) => Record<string, unknown>;
+  constraints?: Record<string, unknown>;
   output?: (volume: number) => void;
 };
 
@@ -46,6 +84,7 @@ const STATE_ENDED = 1;
 const STATE_MUTED = 2;
 const EVENT_ENDED = 0;
 const EVENT_MUTE = 1;
+const INHERENT = ["deviceId", "facingMode", "groupId"];
 const AUDIO_HINTS = ["speech", "speech-recognition", "music"];
 const VIDEO_HINTS = ["motion", "detail", "text"];
 
@@ -76,7 +115,7 @@ const released = new FinalizationRegistry<number>((id) => {
   tracks().release(id);
 });
 
-function tracks(): TrackHost {
+export function tracks(): TrackHost {
   const found = (globalThis as typeof globalThis & { __nativium?: Host })
     .__nativium?.tracks;
   if (found == null)
@@ -220,7 +259,7 @@ export class MediaStreamTrack extends EventTarget {
       muted: (state & STATE_MUTED) !== 0,
       ended: (state & STATE_ENDED) !== 0,
       contentHint: "",
-      constraints: {},
+      constraints: init?.constraints ?? {},
       init: init ?? {},
       streams: new Set(),
     };
@@ -289,8 +328,8 @@ export class MediaStreamTrack extends EventTarget {
       [TOKEN, tracks().clone(slot.id), slot.init],
       this.constructor,
     ) as MediaStreamTrack;
-    slot.init.cloned?.(copy);
     const copied = trackSlot(copy);
+    copied.init = slot.init.cloned?.(copy) ?? slot.init;
     copied.enabled = slot.enabled;
     copied.muted = slot.muted;
     copied.ended = slot.ended;
@@ -317,6 +356,12 @@ export class MediaStreamTrack extends EventTarget {
   getSettings(): Record<string, unknown> {
     const slot = trackSlot(this);
     const extra = slot.init.settings?.() ?? {};
+    if (slot.ended) {
+      const inherent: Record<string, unknown> = {};
+      for (const key of INHERENT)
+        if (extra[key] !== undefined) inherent[key] = extra[key];
+      return inherent;
+    }
     const settings = tracks().settings(slot.id);
     if (slot.kind === "video") {
       const measured: Record<string, unknown> = {};
@@ -340,9 +385,12 @@ export class MediaStreamTrack extends EventTarget {
       throw new TypeError(
         "Failed to execute 'applyConstraints' on 'MediaStreamTrack': The provided value is not of type 'MediaTrackConstraints'.",
       );
-    trackSlot(this).constraints = structuredClone(
-      (constraints ?? {}) as Record<string, unknown>,
-    );
+    const slot = trackSlot(this);
+    const given = (constraints ?? {}) as Record<string, unknown>;
+    slot.constraints =
+      slot.init.apply == null
+        ? structuredClone(given)
+        : slot.init.apply(given);
     return undefined;
   }
 }
@@ -572,7 +620,9 @@ export function captureCanvas(
         width: { max: width, min: 1 },
       };
     },
-    cloned: (copy) => captures.set(copy, capture),
+    cloned: (copy) => {
+      captures.set(copy, capture);
+    },
   };
   const track = new CanvasCaptureMediaStreamTrack(TOKEN, id, init);
   captures.set(track, capture);

@@ -4,8 +4,15 @@ import { installWindow } from "#dom/window";
 import { canvasRun } from "#headless-canvas";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
+import { ConstructedDOMException } from "#web/events";
+import * as capture from "#web/parts/capture";
 import * as mediastream from "#web/parts/mediastream";
-import { capture, playback, streams } from "./fixtures/mediastream-probes.ts";
+import {
+  capture as canvasCapture,
+  devices,
+  playback,
+  streams,
+} from "./fixtures/mediastream-probes.ts";
 
 installWindow();
 Reflect.set(globalThis, "__nativium", { tracks: headlessTracks });
@@ -17,6 +24,8 @@ for (const name of [
   "MediaStreamTrackEvent",
 ] as const)
   Reflect.set(globalThis, name, mediastream[name]);
+Reflect.set(globalThis, "OverconstrainedError", capture.OverconstrainedError);
+Reflect.set(globalThis, "DOMException", ConstructedDOMException);
 
 const VIDEO = 1;
 
@@ -75,8 +84,12 @@ async function framedSource(): Promise<MediaStreamTrack> {
 }
 
 describe("mediaStream against Chromium", () => {
+  it("lists and opens fake devices as Chromium does", async () => {
+    expect(await devices()).toEqual(await page.evaluate(devices));
+  });
+
   it("captures a canvas as Chromium does", async () => {
-    expect(await capture()).toEqual(await page.evaluate(capture));
+    expect(await canvasCapture()).toEqual(await page.evaluate(canvasCapture));
   });
 
   it("plays a stream in a video element as Chromium does", async () => {

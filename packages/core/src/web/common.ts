@@ -176,13 +176,20 @@ defineFrom("webgpu", [
   "WGSLLanguageFeatures",
 ]);
 
-if (native?.tracks != null)
+if (native?.tracks != null) {
   defineFrom("mediastream", [
     "CanvasCaptureMediaStreamTrack",
     "MediaStream",
     "MediaStreamTrack",
     "MediaStreamTrackEvent",
   ]);
+  defineFrom("capture", [
+    "InputDeviceInfo",
+    "MediaDeviceInfo",
+    "MediaDevices",
+    "OverconstrainedError",
+  ]);
+}
 
 if (native?.webrtc != null)
   defineFrom("webrtc", [

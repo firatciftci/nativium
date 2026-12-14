@@ -115,6 +115,7 @@ import {
   mediaSessionInterfaces,
 } from "#web/media-session";
 import { part } from "#web/parts";
+import { installMediaDevices } from "#web/parts/capture";
 import {
   installWindowPerformance,
   rawTime,
@@ -1009,6 +1010,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installMediaDevices()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
