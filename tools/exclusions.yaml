@@ -308,3 +308,8 @@
   kind: fixture filter
   reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
   track: css
+- file: scripts/corpus.ts
+  match: d3
+  kind: upstream
+  reason: "In a release build the d3 route fails identically in the web production build: d3 7.9.2 declares sideEffects false, so Rolldown, Rollup, webpack, and esbuild all drop its re-export of d3-transition, and selection.transition is undefined. https://github.com/d3/d3/issues/4151"
+  track: corpus
