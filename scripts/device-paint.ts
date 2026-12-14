@@ -127,6 +127,9 @@ details.marks[open] { anchor-name: --opened; }
 .cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
 .cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); z-index: 2; }
 .cliprect u { position: absolute; left: 14px; top: 12px; width: 14px; height: 14px; background: rgb(200 30 30); z-index: 1; }
+.g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
+.smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.smoothed b + b { background: rgb(30 200 60); }
 .g > .target { position: absolute; top: 0; left: 320px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); }
 .target b { width: 20px; height: 12px; margin: 0; scroll-margin-top: 10000px; background: rgb(200 30 30); }
 .target b:target { background: rgb(30 200 60); }
@@ -168,6 +171,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe svt"><b id="sn-svt"></b></div>
 <div class="probe cliprect"><b><i></i></b><u></u><s>visually hidden label</s></div>
 <div class="probe target"><b id="sn-target"></b></div>
+<div class="probe smoothed" id="sn-smoothed"><b></b><b></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -188,6 +192,7 @@ const SETUP = `(() => {
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
       location.hash = "#sn-target";
+      document.getElementById("sn-smoothed").scrollTop = 12;
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
       const scope = document.querySelector(".svt");
       if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
