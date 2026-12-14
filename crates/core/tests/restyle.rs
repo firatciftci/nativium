@@ -357,6 +357,30 @@ fn an_insertion_restyles_only_the_siblings_that_positional_selectors_matched() {
 }
 
 #[test]
+fn a_scroll_asks_for_its_snap_target_without_restyling_when_nothing_can_snap() {
+    let cases = [
+        ("", None, false),
+        (".never { scroll-snap-type: y mandatory }", None, true),
+        ("@keyframes snap { to { scroll-snap-type: x } }", None, true),
+        ("", Some("scroll-snap-type: y"), true),
+    ];
+    for (css, inline, restyles) in cases {
+        let (mut core, paragraphs, _) = page_with(css);
+        if let Some(inline) = inline {
+            set_attribute(&mut core, paragraphs[1], "style", inline);
+        }
+        core.update();
+        core.take_stats();
+        set_class(&mut core, paragraphs[0], "text-lg");
+        let pending = core.animation_request(&format!(
+            r#"{{"op":"pending","id":{BODY},"left":0,"top":40,"x":false,"y":true}}"#
+        ));
+        assert_eq!(pending, "null", "{css} {inline:?}");
+        assert_eq!(core.take_stats().restyled > 0, restyles, "{css} {inline:?}");
+    }
+}
+
+#[test]
 fn an_ancestor_attribute_restyles_only_the_descendants_its_selectors_can_match() {
     let mut page = Page {
         words: Vec::new(),
