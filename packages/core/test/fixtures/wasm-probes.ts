@@ -955,7 +955,13 @@ export const SCENARIOS: Record<string, Entry> = {
       ownTable.set(0, b.f);
       const { instance: third } = await WebAssembly.instantiate(
         new Uint8Array(borrower ?? []),
-        { env: { table, boom: a.boom, raise: a.raise } },
+        {
+          env: {
+            table,
+            boom: first.exports.boom as WebAssembly.ImportValue,
+            raise: first.exports.raise as WebAssembly.ImportValue,
+          },
+        },
       );
       const c = third.exports as unknown as Exports;
       const attempt = (run: () => unknown): unknown => {
@@ -1385,7 +1391,7 @@ export const SCENARIOS: Record<string, Entry> = {
         ...section(10, [[7, 0, 32, 0, 251, 7, 3, 11]]),
       ]);
       const options = { builtins: ["js-string"], importedStringConstants: "'" };
-      const broken = (imports: Array<Array<number>>): Uint8Array =>
+      const broken = (imports: Array<Array<number>>): Uint8Array<ArrayBuffer> =>
         new Uint8Array([
           0,
           97,
