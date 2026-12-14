@@ -121,7 +121,7 @@ details.marks[open] { anchor-name: --opened; }
 .g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
 .svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
 .svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
-.g > .cliprect { order: 5; position: relative; width: 40px; height: 30px; padding: 0; border: 0; }
+.g > .cliprect { position: absolute; top: 0; left: 358px; width: 30px; height: 30px; padding: 0; border: 0; }
 .cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
 .cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }

@@ -47,6 +47,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: clip
+
+- `clip: rect()` only works on boxes with `position: absolute` or `fixed`, as in Chromium; on other boxes it has no effect. Each `auto` edge is the border box's edge, and the clip rectangle snaps to device pixels the way Chromium snaps its CSS clip, so its edges are hard, not antialiased. Because the core turns the rectangle into the same clip that `clip-path` uses, painting and hit testing need no new code, on either host or in the reference painter.
+- A clipped box becomes a stacking context, so that its positioned descendants are clipped and hit-tested with it. Chromium clips them through its clip tree without a stacking context, which means the two differ only when a descendant of the clipped box has a `z-index` that should place it among the clipped box's siblings.
+- The `ClipRect` oracle fixture compares paint, hit testing, and computed values with Chromium. On devices, the paint probe's clipped box and visually hidden label both match Chromium on sn-intl and Chrome on sn-android.
+
 ### 2026-12-14: real-font text checks and the selection probe
 
 - Text drawn in real fonts (anything but Ahem) is compared with Chromium by its structure, never by its glyph pixels: the line count, the offsets where lines break, the baseline, the line boxes, and the caret and selection rectangles, each within 1px. Glyph pixels can't match, because the platforms rasterize glyphs differently, but the layout must. Comparisons in Ahem stay exact.
