@@ -661,6 +661,37 @@ fn a_custom_property_change_skips_animated_elements_that_do_not_read_it() {
 }
 
 #[test]
+fn a_custom_property_change_reports_no_style_change_for_markers_that_do_not_read_it() {
+    let (mut core, _, items) = list("li::marker { color: var(--c, blue) } ul { --unused: 0 }");
+    let markers: Vec<u32> = items
+        .iter()
+        .map(|&item| core.tree().pseudo(item, Pseudo::Marker).expect("marker"))
+        .collect();
+    core.take_changes();
+    for round in 1..4 {
+        set_attribute(
+            &mut core,
+            nativium_core::tree::HTML,
+            "style",
+            &format!("--other: {round}"),
+        );
+        let changes = core.take_changes();
+        assert!(
+            markers
+                .iter()
+                .all(|marker| !changes.styles.contains(marker))
+        );
+        assert_eq!(
+            core.css_value(markers[0], "--other").as_deref(),
+            Some(round.to_string().as_str())
+        );
+    }
+    set_attribute(&mut core, nativium_core::tree::HTML, "style", "--c: red");
+    let changes = core.take_changes();
+    assert!(markers.iter().all(|marker| changes.styles.contains(marker)));
+}
+
+#[test]
 fn a_root_custom_property_reaches_generated_content() {
     let (mut core, [first, _, child, grandchild, ..]) = family(
         "div::before { content: 'a'; display: block; width: 1px } \

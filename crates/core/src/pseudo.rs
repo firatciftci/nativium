@@ -775,11 +775,8 @@ impl Core {
             if pseudo != Pseudo::ColumnMarker
                 && let Some(node) = self.tree.pseudo(id, pseudo)
                 && let Some(style) = self.styles[node].as_mut()
-                && let Some(inherited) = change.inherit(style)
+                && change.inherit(style).is_some()
             {
-                if inherited.is_some() {
-                    self.changes.styles.push(node);
-                }
                 continue;
             }
             self.generate_one(id, pseudo, rem, initial);
