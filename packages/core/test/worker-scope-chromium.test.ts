@@ -28,7 +28,7 @@ function inWorker(file: string): string {
     new URL(`fixtures/worker-scope/${file}`, import.meta.url),
     "utf8",
   );
-  const source = `${body.trim()}.then((value) => postMessage(JSON.stringify(value)), (error) => postMessage(JSON.stringify({ fail: String(error) })));`;
+  const source = `${body.trim().replace(/;$/u, "")}.then((value) => postMessage(JSON.stringify(value)), (error) => postMessage(JSON.stringify({ fail: String(error) })));`;
   return `(async () => {
   const worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(source)}], { type: "text/javascript" })), { name: "probe" });
   const result = await new Promise((resolve) => {
@@ -43,12 +43,11 @@ function inWorker(file: string): string {
 
 async function compare(file: string): Promise<void> {
   const source = inWorker(file);
-  const expected: unknown = await page.evaluate(source);
+  const expected: unknown = JSON.parse(String(await page.evaluate(source)));
+  expect(expected).not.toHaveProperty("fail");
   const app = render(Counter, { url: ORIGIN });
   try {
-    expect(JSON.parse(String(await evaluate(source)))).toEqual(
-      JSON.parse(String(expected)),
-    );
+    expect(JSON.parse(String(await evaluate(source)))).toEqual(expected);
   } finally {
     await app.destroy();
   }

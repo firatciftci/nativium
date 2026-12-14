@@ -21,7 +21,9 @@ const evaluate = Reflect.get(globalThis, "eval") as (source: string) => unknown;
 const shape = readFileSync(
   new URL("fixtures/indexeddb/shape.js", import.meta.url),
   "utf8",
-).trim();
+)
+  .trim()
+  .replace(/;$/u, "");
 
 afterAll(async () => {
   await browser.close();
@@ -29,6 +31,7 @@ afterAll(async () => {
 
 async function compare(source: string): Promise<void> {
   const expected: unknown = await page.evaluate(source);
+  expect(String(expected)).not.toContain('"fail"');
   const app = render(Counter, { url: ORIGIN });
   try {
     expect(await evaluate(source)).toEqual(expected);

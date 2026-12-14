@@ -150,11 +150,19 @@ function animationFrames(
   report: (error: unknown) => void,
 ): Record<string, Callback> {
   const pending = new Map<number, Callback>();
-  const state = { next: 0, isScheduled: false };
-  const run = (): void => {
+  const state = { next: 0, isScheduled: false, time: -FRAME };
+  function schedule(): void {
+    state.isScheduled = true;
+    setTimeout(run, Math.max(1, FRAME - (performance.now() % FRAME)));
+  }
+  function run(): void {
+    const time = Math.floor(performance.now() / FRAME) * FRAME;
+    if (time <= state.time) {
+      schedule();
+      return;
+    }
     state.isScheduled = false;
-    const now = performance.now();
-    const time = Math.floor(now / FRAME) * FRAME;
+    state.time = time;
     const batch = [...pending.values()];
     pending.clear();
     for (const callback of batch)
@@ -163,7 +171,7 @@ function animationFrames(
       } catch (error) {
         report(error);
       }
-  };
+  }
   return {
     requestAnimationFrame(...args: Array<unknown>): number {
       if (args.length === 0)
@@ -177,11 +185,7 @@ function animationFrames(
         );
       state.next += 1;
       pending.set(state.next, callback as Callback);
-      if (!state.isScheduled) {
-        state.isScheduled = true;
-        const now = performance.now();
-        setTimeout(run, Math.max(1, FRAME - (now % FRAME)));
-      }
+      if (!state.isScheduled) schedule();
       return state.next;
     },
     cancelAnimationFrame(...args: Array<unknown>): void {
