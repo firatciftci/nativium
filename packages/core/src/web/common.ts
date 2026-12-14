@@ -193,6 +193,36 @@ if (native?.tracks != null) {
   ]);
 }
 
+if (native?.audio != null)
+  defineFrom("webaudio", [
+    "AnalyserNode",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioListener",
+    "AudioNode",
+    "AudioParam",
+    "AudioScheduledSourceNode",
+    "BaseAudioContext",
+    "BiquadFilterNode",
+    "ChannelMergerNode",
+    "ChannelSplitterNode",
+    "ConstantSourceNode",
+    "ConvolverNode",
+    "DelayNode",
+    "DynamicsCompressorNode",
+    "GainNode",
+    "IIRFilterNode",
+    "OfflineAudioCompletionEvent",
+    "OfflineAudioContext",
+    "OscillatorNode",
+    "PannerNode",
+    "PeriodicWave",
+    "StereoPannerNode",
+    "WaveShaperNode",
+  ]);
+
 if (native?.webrtc != null)
   defineFrom("webrtc", [
     "RTCCertificate",

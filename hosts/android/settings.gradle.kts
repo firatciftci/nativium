@@ -21,6 +21,7 @@ rootProject.name = "nativium"
 include(":gl")
 include(":gpu")
 include(":wasm")
+include(":audio")
 include(":decoders")
 include(":webrtc")
 include(":push")

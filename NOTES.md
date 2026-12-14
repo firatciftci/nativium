@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Web Audio on web-audio-api-rs
+
+- `AudioContext`, `OfflineAudioContext`, `decodeAudioData()`, and the core nodes (gain, delay, biquad, IIR, oscillator, constant source, buffer source, stereo panner, panner, convolver, dynamics compressor, wave shaper, analyser, channel splitter, and channel merger) run on web-audio-api-rs 1.8.0 (https://crates.io/crates/web-audio-api, MIT) in `crates/audio`. The crate renders the graph on its own audio thread and plays it through cpal 0.18 (https://crates.io/crates/cpal, Apache-2.0), which uses Core Audio on iOS and AAudio on Android. The headless host renders without a device.
+- The crate decodes audio with Symphonia 0.6 (https://crates.io/crates/symphonia, MPL-2.0) and spatializes with hrtf 0.9 (MIT). Symphonia is a required dependency of the crate. We use it unmodified, the same way the core uses `cssparser` and `selectors` (both MPL-2.0).
+- The JavaScript side in `packages/core/src/web/parts/webaudio` does all argument checks and throws Chromium's error messages, because the crate panics on invalid input. A panic that gets past the checks becomes an error, not a crash. The unit is held by `NativiumAudio.framework` on iOS and by `libnativium_audio.so` on Android. Only apps that use Web Audio link the unit.
+- The crate can't set a wave shaper's curve twice, though Chromium allows it. Setting a new curve swaps in a new `WaveShaperNode` between two gain nodes that stay connected.
+- `packages/core/test/webaudio-chromium.test.ts` renders 13 offline graphs in Chromium and in the headless host and compares them sample by sample within 1e-4. Two differences remain. Square, sawtooth, and triangle oscillators are band-limited with polyBLEP, not Chromium's wavetables, so the test compares them by correlation and RMS level. A value curve that ends between two frames ends one frame early (2.3e-4).
+- Not yet: `AudioWorklet`, `ScriptProcessorNode`, and the media element and media stream nodes.
+- Prior art checked: react-native-audio-api 1.0.2 (Software Mansion, MIT), which builds its own C++ graph and is tied to React Native, and node-web-audio-api 2.3.0 (BSD-3-Clause), the Node binding of the same Rust crate.
+
 ### 2026-12-14: VoiceOver gets Safari's traits and containers
 
 - The accessibility tree is now checked against Safari on iOS and Chrome on Android, as well as desktop Chromium. `pnpm device-a11y` compares the lab app on a device with what `pnpm capture-a11y` records for each browser on the pages in `tools/oracle/src/a11y-pages.ts`.

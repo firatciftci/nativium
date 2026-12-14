@@ -374,3 +374,23 @@
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: square
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: sawtooth
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: triangle
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: curve
+  kind: tolerance
+  reason: A setValueCurveAtTime curve that ends between two sample frames ends one frame early in the Web Audio engine, so the last frame inside the curve reads its final value where Chromium still interpolates (2.3e-4 in the probe). Every other offline render compares within 1e-4.
+  track: media

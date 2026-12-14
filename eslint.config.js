@@ -287,6 +287,7 @@ export default antfu(
       "packages/core/test/fixtures/url-probes.ts",
       "packages/core/test/fixtures/webrtc-probes.ts",
       "packages/core/test/fixtures/wasm-probes.ts",
+      "packages/core/test/fixtures/webaudio-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",
