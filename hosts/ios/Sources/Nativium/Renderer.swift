@@ -247,7 +247,9 @@ final class Renderer {
   }
 
   func restore(_ id: UInt32, at offset: CGPoint) {
-    if id != 0 { offsets[id] = offset }
+    guard id != 0 else { return }
+    offsets[id] = offset
+    if let view = entries[id]?.view { view.clipOffset = offset }
   }
 
   func scrolled(_ scroller: Scroller) {
@@ -528,6 +530,7 @@ final class Renderer {
       node, effects: effects, frame: frame, scale: scale, tint: tint, text: text, field: field, value: value,
       owner: owner)
     view.embed(owner.embedded(node.id))
+    view.clipOffset = offsets[node.id] ?? .zero
     if let scroller = view.scroller, let offset = offsets[node.id] {
       let next = scroller.offset(for: offset)
       if next != scroller.contentOffset {

@@ -245,6 +245,7 @@ pub const SN_TICK_ACTIVE: u32 = 1;
 pub const SN_TICK_EVENTS: u32 = 2;
 pub const SN_TICK_CHANGED: u32 = 4;
 
+pub const SN_SCROLL_NO_SCROLLBARS: u8 = 4;
 pub const SN_EFFECT_SHADOWS: u8 = 1;
 pub const SN_EFFECT_BACKGROUND_IMAGES: u8 = 2;
 pub const SN_EFFECT_FILTERS: u8 = 4;
@@ -927,6 +928,11 @@ fn node_of(
     let indeterminate = element.is_some_and(|element| element.state.has(State::INDETERMINATE));
     let readonly = has("readonly");
     let scroll = if is_box { core.scroll_axes(node) } else { 0 };
+    let scroll = if scroll != 0 && style.paint.scrollbar_width == 2 {
+        scroll | SN_SCROLL_NO_SCROLLBARS
+    } else {
+        scroll
+    };
     let tag = if is_text { None } else { core.tag(node.node) };
     let disabled = tag.is_some() && core.is_disabled(node.node);
     let (text, baseline, rtl, word_spacing, letter_spacing, text_opacity, text_scale) =
@@ -1696,6 +1702,7 @@ pub struct Frames {
     pub subpixels: HashMap<u32, [f32; 2]>,
     pub stale: Vec<u32>,
     pub sent: u32,
+    owners: Vec<crate::tree::NodeId>,
     seen: HashMap<u32, Sent>,
     three_d: bool,
 }
@@ -1713,6 +1720,7 @@ impl Frames {
 
     pub fn collect(&mut self, core: &mut Core) {
         self.nodes.clear();
+        self.owners.clear();
         self.removed.clear();
         self.pieces.clear();
         self.stale.clear();
@@ -1730,14 +1738,14 @@ impl Frames {
         }
         self.three_d = three_d;
         self.sent += (self.nodes.len() + self.removed.len()) as u32;
-        let changed: Vec<u32> = self.nodes.iter().map(|node| node.id).collect();
-        self.stale = core.stale_captures(&changed, !self.removed.is_empty());
+        self.stale = core.stale_captures(&self.owners, !self.removed.is_empty());
     }
 
-    fn send(&mut self, converted: SnNode, place: u64, forced: bool) {
+    fn send(&mut self, converted: SnNode, owner: crate::tree::NodeId, place: u64, forced: bool) {
         let print = fingerprint(&converted);
         if self.seen.get(&converted.id).map(|sent| sent.print) != Some(print) || forced {
             self.nodes.push(converted);
+            self.owners.push(owner);
         }
         self.seen.insert(
             converted.id,
@@ -1781,6 +1789,7 @@ impl Frames {
                 || forced.contains(&converted.id)
             {
                 self.nodes.push(converted);
+                self.owners.push(node.node);
             }
             self.seen.insert(
                 converted.id,
@@ -1876,7 +1885,7 @@ impl Frames {
             }
             let place = places[position];
             converted.index = ordinals[position];
-            self.send(converted, place, forced);
+            self.send(converted, node.node, place, forced);
         }
     }
 }

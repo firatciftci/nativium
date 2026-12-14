@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { execFileSync } from "node:child_process";
 import {
@@ -227,8 +228,9 @@ function didLease(file: string): boolean {
     writeFileSync(file, lease, { flag: "wx" });
     return true;
   } catch {
-    const [, owner] = readText(file).split(/\s+/, 2);
-    if (isAlive(Number(owner))) return false;
+    const [, owner, , child] = readText(file).split(/\s+/, 4);
+    if (isAlive(Number(owner)) || (child != null && isAlive(Number(child))))
+      return false;
     rmSync(file, { force: true });
     return didLease(file);
   }
@@ -400,8 +402,23 @@ function defaultBudget(device: Device | undefined): number {
   return DEVICE_BUDGETS[device.platform];
 }
 
+function hold(child: ChildProcess, leased: string | undefined): void {
+  const { pid } = child;
+  if (pid == null) return;
+  if (leased != null)
+    writeFileSync(leased, `${readText(leased).trim()} ${pid}\n`);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      try {
+        process.kill(-pid, signal);
+      } catch {}
+    });
+  }
+}
+
 async function run(): Promise<void> {
-  if (deviceName != null) owned.push(await lease(deviceName));
+  const leased = deviceName == null ? undefined : await lease(deviceName);
+  if (leased != null) owned.push(leased);
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
   const budget = Number(options.get("mem") ?? defaultBudget(device));
   if (!Number.isSafeInteger(budget))
@@ -419,6 +436,7 @@ async function run(): Promise<void> {
   if (serial != null && isBootedFirst) stopStaleApps(serial);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
+    detached: true,
     env: {
       ...process.env,
       ...device?.env,
@@ -428,11 +446,7 @@ async function run(): Promise<void> {
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
     },
   });
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
-      child.kill(signal);
-    });
-  }
+  hold(child, leased);
   let isRunning = true;
   child.on("exit", (code, signal) => {
     isRunning = false;

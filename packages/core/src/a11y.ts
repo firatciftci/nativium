@@ -487,6 +487,8 @@ export type ReaderElement = {
 export type ReaderTree = {
   active: boolean;
   title?: string;
+  trimsText?: boolean;
+  collapsesText?: boolean;
   containers: Array<{
     surface: number;
     elements: Array<ReaderElement>;
@@ -514,16 +516,58 @@ function actionCount(node: AXNode): number {
   );
 }
 
+const PLAIN_ROLES = new Set([
+  "generic",
+  "paragraph",
+  "LabelText",
+  "StaticText",
+  "RootWebArea",
+  "LayoutTable",
+  "LayoutTableRow",
+  "LayoutTableCell",
+  "Unknown",
+  "none",
+]);
+const UNCOLLAPSED_ROLES = new Set(["tabpanel", "tablist", "listbox"]);
+
+export function collapsedText(node: AXNode): string | undefined {
+  const children = node.children ?? [];
+  const name = node.name ?? "";
+  if (
+    (node.kind ?? "none") !== "none" ||
+    children.length === 0 ||
+    UNCOLLAPSED_ROLES.has(node.role) ||
+    (name === "" && PLAIN_ROLES.has(node.role)) ||
+    children.some((child) => child.kind !== "text")
+  )
+    return undefined;
+  return name === ""
+    ? children.map((child) => child.name ?? "").join("")
+    : name;
+}
+
+type Presentation = { isTrimmed: boolean; isCollapsed: boolean };
+
+function presentedName(node: AXNode, how: Presentation): string {
+  const name = node.name ?? "";
+  if (how.isCollapsed && (node.kind ?? "none") === "none")
+    return collapsedText(node) ?? name;
+  return how.isTrimmed && node.kind === "text" ? name.trim() : name;
+}
+
 function presented(
   node: AXNode,
   surface: number,
-  context: { list: number | undefined; actions: number },
+  context: { list: number | undefined; actions: number; how: Presentation },
   out: Map<number, Array<Presented>>,
 ): void {
   const own = node.surface === true ? node.id : surface;
   const actions = actionCount(node) || context.actions;
-  if (node.kind != null && node.kind !== "none" && node.kind !== "embedded") {
-    if (node.kind !== "text" || (node.name ?? "") !== "") {
+  const isLeaf =
+    (node.kind != null && node.kind !== "none" && node.kind !== "embedded") ||
+    (context.how.isCollapsed && collapsedText(node) != null);
+  if (isLeaf) {
+    if (node.kind !== "text" || presentedName(node, context.how) !== "") {
       const entries = out.get(own) ?? [];
       entries.push({ node, list: context.list, actions });
       out.set(own, entries);
@@ -537,7 +581,8 @@ function presented(
         ? node.id
         : context.list;
   const children = node.children ?? [];
-  for (const child of children) presented(child, own, { list, actions }, out);
+  for (const child of children)
+    presented(child, own, { list, actions, how: context.how }, out);
 }
 
 function describeNode(node: AXNode): string {
@@ -581,7 +626,11 @@ export function readerMismatches(
   reader: ReaderTree,
 ): Array<string> {
   const expected = new Map<number, Array<Presented>>();
-  presented(root, 0, { list: undefined, actions: 0 }, expected);
+  const how = {
+    isTrimmed: reader.trimsText === true,
+    isCollapsed: reader.collapsesText === true,
+  };
+  presented(root, 0, { list: undefined, actions: 0, how }, expected);
   const problems = titleMismatches(root, reader);
   for (const container of reader.containers) {
     const wanted = expected.get(container.surface) ?? [];
@@ -600,8 +649,8 @@ export function readerMismatches(
       }
       const checked = node.checked ?? node.pressed;
       for (const [field, want, have] of [
-        ["kind", node.kind, element.kind],
-        ["label", node.name ?? "", element.label],
+        ["kind", node.kind ?? "none", element.kind],
+        ["label", presentedName(node, how), element.label],
         ["checked", checked, element.checked],
         ["selected", node.selected === true, element.selected === true],
         ["disabled", node.disabled === true, element.disabled === true],

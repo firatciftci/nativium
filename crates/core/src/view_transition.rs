@@ -891,7 +891,7 @@ impl Core {
                         }
                         break;
                     }
-                    cursor = self.tree.node(node).parent;
+                    cursor = self.tree.get(node).and_then(|node| node.parent);
                 }
             }
         }

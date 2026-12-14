@@ -13,6 +13,8 @@ const KINDS = [
   "known difference",
   "dropped WPT file",
   "fixture filter",
+  "tolerance",
+  "upstream",
 ] as const;
 
 type Kind = (typeof KINDS)[number];
@@ -62,6 +64,14 @@ function markerKind(name: string | undefined): Kind {
   if (name === "todo") return "todo";
   if (name === "skipIf" || name === "runIf") return "environment guard";
   return "expected failure";
+}
+
+function listKind(name: string): Kind {
+  if (name.includes("SKIPPED") || name.includes("DROPPED"))
+    return "dropped WPT file";
+  if (name.includes("TOLERATED")) return "tolerance";
+  if (name.includes("UPSTREAM")) return "upstream";
+  return "known difference";
 }
 
 function initializer(source: string, start: number): string {
@@ -122,20 +132,24 @@ function scan(file: string): Array<Found> {
         file,
         line: lineOf(source, match.index),
         context: item,
-        kind:
-          name.includes("SKIPPED") || name.includes("DROPPED")
-            ? "dropped WPT file"
-            : "known difference",
+        kind: listKind(name),
       });
   }
   return found;
 }
 
+const EXACT = new Set<Kind>([
+  "known difference",
+  "dropped WPT file",
+  "tolerance",
+  "upstream",
+]);
+
 function isCovering(entry: Entry, found: Found): boolean {
   return (
     (entry.file == null || entry.file === found.file) &&
     entry.kind === found.kind &&
-    (found.kind === "known difference" || found.kind === "dropped WPT file"
+    (EXACT.has(found.kind)
       ? found.context === entry.match
       : found.context.includes(entry.match))
   );

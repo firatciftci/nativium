@@ -1,5 +1,7 @@
+#!/usr/bin/env node
 import type { ViteDevServer } from "vite";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -260,10 +262,12 @@ function hostAddress(): string {
 async function build(root: string): Promise<string> {
   process.chdir(root);
   try {
-    const app = await bundleApp(root, {
-      hasDriver: true,
-      ...(options.origin != null && { origin: options.origin }),
-    });
+    const app = await catchingRejections(async () =>
+      bundleApp(root, {
+        hasDriver: true,
+        ...(options.origin != null && { origin: options.origin }),
+      }),
+    );
     if (platform === "android") return buildAndroid(app)[0] ?? "";
     const [built = ""] = await buildIos(app, {
       simulator: simulator != null,
@@ -507,20 +511,30 @@ async function checkFeed(
   );
 }
 
-function checkCorpus(server: string, failures: Array<string>): void {
-  const result = spawnSync(
+async function checkCorpus(
+  server: string,
+  failures: Array<string>,
+): Promise<void> {
+  const child = spawn(
     process.execPath,
     [path.join(repo, "scripts/corpus.ts"), platform],
     {
       cwd: repo,
-      encoding: "utf8",
       env: { ...process.env, CORPUS_HUB: server },
       stdio: ["ignore", "pipe", "inherit"],
     },
   );
-  const lines = result.stdout.split("\n").filter((line) => line !== "");
-  for (const line of lines)
-    if (/^(?:FAIL| {5})/.test(line)) failures.push(line.trim());
+  let output = "";
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => {
+    output += chunk;
+  });
+  const [code] = (await once(child, "close")) as [number | null];
+  const lines = output.split("\n").filter((line) => line !== "");
+  const failed = lines.filter((line) => /^(?:FAIL| {5})/.test(line));
+  failures.push(...failed.map((line) => line.trim()));
+  if (code !== 0 && failed.length === 0)
+    failures.push(`the corpus check exited with code ${code}`);
   say(`  ${lines.at(-1) ?? "the corpus printed nothing"}`);
 }
 
@@ -670,7 +684,7 @@ async function runChecks(
     }
     case "corpus": {
       session.controller.close();
-      checkCorpus(hub, failures);
+      await checkCorpus(hub, failures);
       return attach(hub, name);
     }
     // No default
@@ -689,6 +703,129 @@ function foreignPackages(): Array<string> {
   return foreign;
 }
 
+function installedVersion(root: string, name: string): string | null {
+  const manifest = path.join(root, "node_modules", name, "package.json");
+  if (existsSync(manifest))
+    return (
+      (JSON.parse(readFileSync(manifest, "utf8")) as { version?: string })
+        .version ?? null
+    );
+  const parent = path.dirname(root);
+  return parent === root ? null : installedVersion(parent, name);
+}
+
+function versionParts(version: string): Array<number> {
+  return (version.split("-", 1)[0] ?? "")
+    .split(".")
+    .map((part) => Number(part.replace(/^[v=]/, "")));
+}
+
+function isAtLeast(version: Array<number>, floor: Array<number>): boolean {
+  for (const [index, part] of floor.entries()) {
+    const own = version[index] ?? 0;
+    if (own !== part) return own > part;
+  }
+  return true;
+}
+
+function isWithin(version: string, range: string): boolean {
+  const own = versionParts(version);
+  return range.split("||").some((alternative) => {
+    const wanted = alternative.trim();
+    const match = /^(\^|~|>=)?(\d+(?:\.\d+){0,2})$/.exec(wanted);
+    if (match == null) throw new Error(`can't check the peer range ${range}`);
+    const [, operator = "", floorText = ""] = match;
+    const floor = versionParts(floorText);
+    if (!isAtLeast(own, floor)) return false;
+    if (operator === ">=") return true;
+    const fixed =
+      operator === "~"
+        ? 2
+        : operator === "^"
+          ? Math.max(1, floor.findIndex((part) => part !== 0) + 1)
+          : floor.length;
+    return floor
+      .slice(0, Math.min(fixed, floor.length))
+      .every((part, index) => own[index] === part);
+  });
+}
+
+function messageOf(error: unknown): string {
+  const messages: Array<string> = [];
+  let current = error;
+  while (current != null) {
+    messages.push(current instanceof Error ? current.message : String(current));
+    current = current instanceof Error ? current.cause : null;
+  }
+  return messages.join("\n");
+}
+
+async function catchingRejections<T>(work: () => Promise<T>): Promise<T> {
+  const errors: Array<unknown> = [];
+  const onRejection = (reason: unknown): void => {
+    errors.push(reason);
+  };
+  process.on("unhandledRejection", onRejection);
+  try {
+    let result: { value: T } | null = null;
+    try {
+      result = { value: await work() };
+    } catch (error) {
+      errors.push(error);
+    }
+    if (result == null || errors.length > 0) throw errors[0];
+    return result.value;
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+}
+
+function rangeProblem(version: string, range: string): string | null {
+  try {
+    return isWithin(version, range)
+      ? null
+      : `${version} is outside the supported range ${range}`;
+  } catch (error) {
+    return messageOf(error);
+  }
+}
+
+function peerSkew(root: string): Array<string> {
+  const { dependencies = {}, devDependencies = {} } = JSON.parse(
+    readFileSync(path.join(root, "package.json"), "utf8"),
+  ) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+  };
+  const declared = Object.keys({ ...dependencies, ...devDependencies }).filter(
+    (name) => existsSync(path.join(farm, "node_modules", name)),
+  );
+  const wanted = new Map<string, Array<[string, string]>>();
+  for (const name of declared) {
+    const { peerDependencies = {} } = JSON.parse(
+      readFileSync(
+        path.join(farm, "node_modules", name, "package.json"),
+        "utf8",
+      ),
+    ) as { peerDependencies?: Record<string, string> };
+    for (const [peer, range] of Object.entries(peerDependencies))
+      wanted.set(peer, [...(wanted.get(peer) ?? []), [name, range]]);
+  }
+  const skew: Array<string> = [];
+  const peers = [...wanted].toSorted(([a], [b]) => a.localeCompare(b));
+  for (const [peer, wanters] of peers) {
+    const version = installedVersion(root, peer);
+    const ranges = wanters.map(([name, range]) => `${name} wants ${range}`);
+    say(`  ${peer} ${version ?? "not installed"} (${ranges.join(", ")})`);
+    if (version == null) continue;
+    for (const [name, range] of wanters) {
+      const problem = rangeProblem(version, range);
+      if (problem != null) skew.push(`${peer} ${problem} for ${name}`);
+    }
+  }
+  return skew;
+}
+
 async function verify(app: string): Promise<Report> {
   const root = app.includes("/")
     ? path.resolve(process.env.INIT_CWD ?? process.cwd(), app)
@@ -705,13 +842,19 @@ async function verify(app: string): Promise<Report> {
   };
   say(`== ${name}`);
   pin.seen.clear();
+  failures.push(...peerSkew(root));
+  if (failures.length > 0) return report;
   let id: string;
   try {
     id = install(await build(root));
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     failures.push(
-      `build or install failed: ${message.split("\n", 1)[0] ?? ""}`,
+      `build or install failed: ${messageOf(error)
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .slice(0, 8)
+        .join("\n       ")}`,
+      ...foreignPackages(),
     );
     return report;
   }
@@ -720,9 +863,7 @@ async function verify(app: string): Promise<Report> {
     hubServer = await startHub(root, name);
   } catch (error) {
     stopApp(id);
-    failures.push(
-      `the dev server didn't start: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    failures.push(`the dev server didn't start: ${messageOf(error)}`);
     return report;
   }
   const { server, port } = hubServer;
@@ -766,7 +907,7 @@ async function verify(app: string): Promise<Report> {
       perf.core?.memoryPeakBytes ?? perf.core?.memoryBytes ?? null;
     return report;
   } catch (error) {
-    failures.push(error instanceof Error ? error.message : String(error));
+    failures.push(messageOf(error));
     return report;
   } finally {
     session?.controller.close();
@@ -808,4 +949,4 @@ say("");
 for (const report of reports) for (const line of summary(report)) say(line);
 const failed = reports.filter((report) => report.failures.length > 0).length;
 say(`${platform}: ${reports.length - failed} of ${reports.length} apps passed`);
-process.exitCode = failed > 0 ? 1 : 0;
+process.exit(failed > 0 ? 1 : 0);

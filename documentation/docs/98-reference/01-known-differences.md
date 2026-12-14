@@ -12,7 +12,7 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 ## CSS
 
-- a box with `clip: rect()` becomes a stacking context, which Chromium doesn't do. The difference shows only when a positioned descendant of the clipped box has a `z-index` meant to place it among the clipped box's siblings (give the clipped box its own `z-index` instead)
+- `:visited` never matches, so links always get their unvisited styles. Chrome matches it only for links to pages in the browser's history. `getComputedStyle` reports unvisited styles for those pages too
 
 ## DOM and web APIs
 

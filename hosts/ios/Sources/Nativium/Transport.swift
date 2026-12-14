@@ -32,12 +32,17 @@ private final class ManualRedirects: NSObject, URLSessionTaskDelegate, Sendable 
   }
 }
 
+enum LocalRoute: Sendable {
+  case file(URL)
+  case missing
+}
+
 @MainActor
 final class Transport: NSObject, URLSessionDataDelegate {
   private nonisolated static let syncSession = URLSession(
     configuration: .default, delegate: ManualRedirects(), delegateQueue: nil)
   weak var engine: SNEngine?
-  var local: (URL) -> URL? = { _ in nil }
+  var local: (URL, String) -> LocalRoute? = { _, _ in nil }
   private var session: URLSession?
   private var files: Set<UInt32> = []
   private var requests: Dictionary<Int, UInt32> = [:]
@@ -50,10 +55,17 @@ final class Transport: NSObject, URLSessionDataDelegate {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
       return
     }
-    if let file = local(target), method == "GET" || method == "HEAD" {
+    switch local(target, method) {
+    case .file(let file):
       files.insert(id)
       DispatchQueue.main.async { [weak self] in self?.serve(id, file: file, url: url, method: method) }
       return
+    case .missing:
+      files.insert(id)
+      DispatchQueue.main.async { [weak self] in self?.notFound(id, url: url) }
+      return
+    case nil:
+      break
     }
     var request = Self.request(target, method: method, headers: headers, credentials: credentials)
     request.httpBody = body
@@ -72,6 +84,11 @@ final class Transport: NSObject, URLSessionDataDelegate {
     guard let target = URL(string: url) else {
       engine?.completed(id, error: "Failed to fetch: \(url) is not a valid URL")
       return nil
+    }
+    if case .missing = local(target, method) {
+      files.insert(id)
+      DispatchQueue.main.async { [weak self] in self?.notFound(id, url: url) }
+      return OutputStream.toMemory()
     }
     var input: InputStream?
     var output: OutputStream?
@@ -125,19 +142,24 @@ final class Transport: NSObject, URLSessionDataDelegate {
 
   nonisolated static func requestSync(
     _ method: String, url: String, headers: Array<Array<String>>, body: Data?, timeout: Double, credentials: Bool,
-    file: URL?
+    local: LocalRoute?
   ) -> Array<Any> {
     func reply(_ fields: Dictionary<String, Any>, _ data: Data = Data()) -> Array<Any> {
       let json = (try? JSONSerialization.data(withJSONObject: fields)).flatMap { String(data: $0, encoding: .utf8) }
       return [json ?? "{\"error\":\"unreadable reply\"}", data]
     }
-    if let file, method == "GET" || method == "HEAD" {
+    switch local {
+    case .file(let file):
       guard let data = try? Data(contentsOf: file, options: .alwaysMapped) else {
         return reply(["error": "\(url) could not be read"])
       }
       return reply(
         ["status": 200, "statusText": "OK", "url": url, "headers": fileHeaders(file, size: data.count)],
         method == "GET" ? data : Data())
+    case .missing:
+      return reply(["status": 404, "statusText": "Not Found", "url": url, "headers": [["content-length", "0"]]])
+    case nil:
+      break
     }
     guard let target = URL(string: url) else { return reply(["error": "\(url) is not a valid URL"]) }
     var request = request(target, method: method, headers: headers, credentials: credentials)
@@ -194,6 +216,12 @@ final class Transport: NSObject, URLSessionDataDelegate {
     }
     engine.responded(id, status: 200, statusText: "OK", url: url, headers: Self.fileHeaders(file, size: data.count))
     if method == "GET", !data.isEmpty { engine.received(id, data: data) }
+    engine.completed(id, error: nil)
+  }
+
+  private func notFound(_ id: UInt32, url: String) {
+    guard files.remove(id) != nil, let engine else { return }
+    engine.responded(id, status: 404, statusText: "Not Found", url: url, headers: [["content-length", "0"]])
     engine.completed(id, error: nil)
   }
 

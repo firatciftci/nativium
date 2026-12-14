@@ -90,6 +90,7 @@ fn blank_has_layout(core: &Core, parent: NodeId, previous: Option<NodeId>) -> bo
                     | Display::Grid
                     | Display::InlineGrid
                     | Display::WebkitBox
+                    | Display::WebkitInlineBox
             )
         });
     if restricted {

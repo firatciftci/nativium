@@ -102,11 +102,12 @@ impl Fonts {
         if let Some(&id) = self.ids.get(&key) {
             return id;
         }
+        let measured = measurer.measure("", style);
         let id = self.metrics.len() as u32;
         self.faces
             .push((key.family.clone(), key.weight, key.italic));
         self.generation = next_generation();
-        self.metrics.push(measurer.measure("", style));
+        self.metrics.push(measured);
         self.orientations.push(orientation);
         self.widths.push(HashMap::default());
         self.ids.insert(key, id);

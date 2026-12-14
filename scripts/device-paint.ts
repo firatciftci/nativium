@@ -18,7 +18,9 @@ type Shot = {
   dpr: number;
   width: number;
   probes: Array<Rect>;
-  lacking: Array<number>;
+  lacking: Array<[number, string]>;
+  tolerated: Array<Rect>;
+  hit?: string;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -124,7 +126,19 @@ details.marks[open] { anchor-name: --opened; }
 .svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
 .g > .cliprect { position: absolute; top: 0; left: 358px; width: 30px; height: 30px; padding: 0; border: 0; }
 .cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
-.cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); }
+.cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); z-index: 2; }
+.cliprect u { position: absolute; left: 14px; top: 12px; width: 14px; height: 14px; background: rgb(200 30 30); z-index: 1; }
+.g > .shut { position: absolute; top: 0; left: 160px; width: 30px; height: 12px; padding: 0; border: 0; overflow: hidden; }
+.shut b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.shut b + b { background: rgb(30 200 60); }
+.g > .imported { position: absolute; top: 0; left: 120px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
+.g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
+.smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
+.smoothed b + b { background: rgb(30 200 60); }
+.g > .target { position: absolute; top: 0; left: 320px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); }
+.target b { width: 20px; height: 12px; margin: 0; scroll-margin-top: 10000px; background: rgb(200 30 30); }
+.target b:target { background: rgb(30 200 60); }
+.g > .target:has(:target) { background: rgb(30 60 200); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -160,7 +174,11 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe shade far"><i></i></div>
 <div class="probe vt"><b id="sn-vt"></b></div>
 <div class="probe svt"><b id="sn-svt"></b></div>
-<div class="probe cliprect"><b><i></i></b><s>visually hidden label</s></div>
+<div class="probe cliprect"><b><i></i></b><u></u><s>visually hidden label</s></div>
+<div class="probe target"><b id="sn-target"></b></div>
+<div class="probe smoothed" id="sn-smoothed"><b></b><b></b></div>
+<div class="probe imported"></div>
+<div class="probe shut" id="sn-hidden"><b></b><b></b></div>
 </div>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
@@ -180,6 +198,14 @@ const SETUP = `(() => {
       find("sn-revert").backgroundColor = "";
       find("sn-grow").height = "20px";
       find("sn-grow").backgroundImage = "linear-gradient(rgb(30 200 60), rgb(40 40 40))";
+      location.hash = "#sn-target";
+      document.getElementById("sn-smoothed").scrollTop = 12;
+      const shut = document.getElementById("sn-hidden");
+      shut.scrollTop = 12;
+      shut.addEventListener("pointerdown", (event) => { globalThis.snHit = event.target === shut.lastElementChild ? "the second child" : event.target === shut.firstElementChild ? "the first child" : "the box"; });
+      const imported = document.createElement("style");
+      imported.textContent = '@import url("data:text/css,' + encodeURIComponent("#sn-paint .g > .imported { background: rgb(30 200 60) }") + '");';
+      document.head.append(imported);
       const transition = document.startViewTransition(() => document.getElementById("sn-vt").classList.add("moved"));
       const scope = document.querySelector(".svt");
       if ("startViewTransition" in scope) document.getElementById("sn-svt").style.viewTransitionName = "sn-scoped";
@@ -194,11 +220,22 @@ const SETUP = `(() => {
     }, 150);
   }));
 })()`;
+const CHROME_TOLERATED = {
+  ".paged":
+    "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
+};
+
+const TOLERATED_SHIFT = {
+  "#sn-paint .vmarks .lr li":
+    "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
+};
+
 const MEASURE = `JSON.stringify({
   dpr: devicePixelRatio,
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
-  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [index] : []),
+  lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
+  tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
 const SAFARI_METRICS = new Map<number, string>([
@@ -207,6 +244,7 @@ const SAFARI_METRICS = new Map<number, string>([
   [11, "text metrics: Safari on iOS"],
   [12, "text metrics: Safari on iOS"],
   [13, "text metrics: Safari on iOS"],
+  [25, "text metrics: Safari on iOS"],
   [26, "text metrics: Safari on iOS"],
 ]);
 
@@ -289,21 +327,43 @@ function wrongPixels(
   from: [number, number],
   to: [number, number],
   size: [number, number],
-): number {
+  loose: Array<[number, number, number, number]> = [],
+): [number, number] {
+  const isDifferent = (
+    x: number,
+    y: number,
+    dx: number,
+    dy: number,
+  ): boolean => {
+    const i = ((from[1] + y) * a.width + from[0] + x) * 4;
+    const j = ((to[1] + y + dy) * b.width + to[0] + x + dx) * 4;
+    let difference = 0;
+    for (const c of [0, 1, 2])
+      difference = Math.max(
+        difference,
+        Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
+      );
+    return difference > 96;
+  };
   let wrong = 0;
+  let forgiven = 0;
   for (let y = 0; y < size[1]; y++)
     for (let x = 0; x < size[0]; x++) {
-      const i = ((from[1] + y) * a.width + from[0] + x) * 4;
-      const j = ((to[1] + y) * b.width + to[0] + x) * 4;
-      let difference = 0;
-      for (const c of [0, 1, 2])
-        difference = Math.max(
-          difference,
-          Math.abs((a.data[i + c] ?? 0) - (b.data[j + c] ?? 0)),
-        );
-      if (difference > 96) wrong++;
+      if (!isDifferent(x, y, 0, 0)) continue;
+      const isLoose = loose.some(
+        ([left, top, right, bottom]) =>
+          x >= left && x < right && y >= top && y < bottom,
+      );
+      if (
+        isLoose &&
+        [-1, 0, 1].some((dx) =>
+          [-1, 0, 1].some((dy) => !isDifferent(x, y, dx, dy)),
+        )
+      )
+        forgiven++;
+      else wrong++;
     }
-  return wrong;
+  return [wrong, forgiven];
 }
 
 function compare(
@@ -312,6 +372,7 @@ function compare(
   wanted: Array<Rect>,
   got: Array<Rect>,
   dpr: number,
+  tolerated: Array<Rect> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -327,15 +388,26 @@ function compare(
       Math.round(rect.width * dpr) + 4,
       Math.round(rect.height * dpr) + 4,
     ];
-    const wrong = wrongPixels(
+    const left = device(rect.x - marker.x);
+    const top = device(rect.y - marker.y);
+    const local = (value: number, from: number, start: number): number =>
+      Math.round((value - from) * dpr) - start;
+    const loose = tolerated.map((area): [number, number, number, number] => [
+      local(area.x, marker.x, left),
+      local(area.y, marker.y, top),
+      local(area.x + area.width, marker.x, left),
+      local(area.y + area.height, marker.y, top),
+    ]);
+    const [wrong, forgiven] = wrongPixels(
       a,
       b,
-      [ax + device(rect.x - marker.x), ay + device(rect.y - marker.y)],
+      [ax + left, ay + top],
       [bx + device(other.x - gotMarker.x), by + device(other.y - gotMarker.y)],
       size,
+      loose,
     );
     out.push(
-      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels`,
+      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}`,
     );
   }
   return out;
@@ -413,7 +485,7 @@ async function chrome(): Promise<Shot> {
           const tab = browser
             .contexts()
             .flatMap((context) => context.pages())
-            .find((each) => each.url() === url);
+            .find((each) => each.url().split("#", 1)[0] === url);
           if (tab != null) {
             await tab.waitForLoadState("load");
             await delay(2000);
@@ -477,13 +549,13 @@ async function oracle(
   }
 }
 
-function drive(devPort: number, script: string): string {
+function drive(devPort: number, script: string, op = "eval"): string {
   return output("pnpm", [
     "--dir",
     lab,
     "nativium",
     "drive",
-    "eval",
+    op,
     "--on",
     platform,
     "--port",
@@ -558,7 +630,17 @@ async function native(): Promise<Shot> {
     const measured = JSON.parse(
       JSON.parse(drive(devPort, MEASURE)) as string,
     ) as Omit<Shot, "png">;
-    return { ...measured, png: screen() };
+    const png = screen();
+    drive(
+      devPort,
+      "(() => { for (const animation of document.getAnimations()) if (animation.effect?.pseudoElement?.startsWith('::view-transition')) animation.finish(); })()",
+    );
+    await delay(1000);
+    drive(devPort, "#sn-hidden", "tap");
+    const hit = JSON.parse(
+      drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
+    ) as string;
+    return { ...measured, png, hit };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -621,9 +703,9 @@ try {
       actual.probes,
       actual.dpr,
     );
-    for (const index of expected.lacking)
+    for (const [index, reason] of expected.lacking)
       lines[index] =
-        `${chromium[index]} against Chromium, since ${reference} lacks this feature`;
+        `${chromium[index]} against Chromium, since ${reference} ${reason}`;
   }
   if (metrics != null) {
     const adjusted = compare(
@@ -632,6 +714,7 @@ try {
       metrics.probes,
       actual.probes,
       actual.dpr,
+      metrics.tolerated,
     );
     for (const [index, reason] of SAFARI_METRICS)
       lines[index] =
@@ -653,7 +736,14 @@ try {
   process.stdout.write(
     `${lines.join("\n")}\nnative against ${reference} at ${actual.dpr}x\n`,
   );
-  if (lines.some((line) => !line.includes(": 0 wrong"))) process.exitCode = 1;
+  process.stdout.write(
+    `a tap on the scrolled overflow: hidden box hit ${actual.hit}\n`,
+  );
+  if (
+    lines.some((line) => !line.includes(": 0 wrong")) ||
+    actual.hit !== "the second child"
+  )
+    process.exitCode = 1;
 } finally {
   await browser.close();
 }

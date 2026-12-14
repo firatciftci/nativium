@@ -460,6 +460,9 @@ pub struct Core {
     font_gates: rustc_hash::FxHashMap<String, font::Gate>,
     fonts_reported: bool,
     font_due: Option<f64>,
+    updating: bool,
+    fonts_invalid: bool,
+    skipped_update: bool,
     dirty: bool,
     timelines_moved: bool,
     pins_scrolled: bool,
@@ -563,6 +566,9 @@ impl Core {
             font_gates: rustc_hash::FxHashMap::default(),
             fonts_reported: false,
             font_due: None,
+            updating: false,
+            fonts_invalid: false,
+            skipped_update: false,
             dirty: true,
             timelines_moved: false,
             pins_scrolled: false,
@@ -987,10 +993,11 @@ impl Core {
                 .pending(id, [number("left"), number("top")], [flag("x"), flag("y")])
                 .map_or(serde_json::Value::Null, |found| landing(id, &found)),
             "snapTarget" => {
-                self.snap_target = op
+                let target = op
                     .get("target")
                     .and_then(serde_json::Value::as_u64)
                     .and_then(|id| u32::try_from(id).ok());
+                self.set_target(target);
                 serde_json::Value::Null
             }
             _ => {
@@ -1133,6 +1140,10 @@ impl Core {
     }
 
     pub fn invalidate_fonts(&mut self) {
+        if self.updating {
+            self.fonts_invalid = true;
+            return;
+        }
         self.redraw_text();
         self.layout.reset(false);
         self.dirty = true;
@@ -1380,6 +1391,29 @@ impl Core {
             .chain(self.element_siblings(id, preceding, false))
         {
             self.invalidate(sibling, bits);
+        }
+    }
+
+    fn set_target(&mut self, target: Option<NodeId>) {
+        let before = std::mem::replace(&mut self.snap_target, target);
+        if before == target {
+            return;
+        }
+        for (id, on) in [(before, false), (target, true)] {
+            let Some(id) = id else { continue };
+            let Some(element) = self.tree.element_mut(id) else {
+                continue;
+            };
+            let before = element.state.0;
+            element.state.0 = if on {
+                before | State::TARGET
+            } else {
+                before & !State::TARGET
+            };
+            if element.state.0 != before {
+                self.states_changed(id, State::TARGET);
+                self.dirty = true;
+            }
         }
     }
 
@@ -1721,7 +1755,7 @@ impl Core {
                 op::SET_STATE => {
                     let mut changed = u32::MAX;
                     if let Some(element) = self.tree.element_mut(args[0]) {
-                        let owned = State::ACTIVE | scroll_markers::TARGETS;
+                        let owned = State::ACTIVE | State::TARGET | scroll_markers::TARGETS;
                         let before = element.state.0;
                         element.state = State((element.state.0 & owned) | (args[1] & !owned));
                         changed = before ^ element.state.0;
@@ -1951,6 +1985,7 @@ impl Core {
                     self.layout.forget(subtree);
                     self.tree.destroy(args[0]);
                     self.focused.retain(|&id| self.tree.get(id).is_some());
+                    self.snap_target = self.snap_target.filter(|&id| self.tree.get(id).is_some());
                     self.active.retain(|&id| self.tree.get(id).is_some());
                     if !self.layout.surfaces.is_empty() {
                         let tree = &self.tree;
@@ -2650,6 +2685,22 @@ impl Core {
     }
 
     pub fn update(&mut self) {
+        if self.updating {
+            self.skipped_update = true;
+            return;
+        }
+        self.updating = true;
+        self.run_update();
+        self.updating = false;
+        if std::mem::take(&mut self.fonts_invalid) {
+            self.invalidate_fonts();
+        }
+        if std::mem::take(&mut self.skipped_update) {
+            self.dirty = true;
+        }
+    }
+
+    fn run_update(&mut self) {
         device::set_env(&self.env);
         if !self.framing
             && !self.host_played.is_empty()
@@ -3570,12 +3621,7 @@ impl Core {
                 continue;
             };
             let svg = &style.svg;
-            let rect = style.clip.filter(|_| {
-                matches!(
-                    style.position,
-                    style::Position::Absolute | style::Position::Fixed
-                )
-            });
+            let rect = style.clip_rect();
             if svg.clip_path.is_none() && svg.clip_shape.is_none() && rect.is_none() {
                 continue;
             }
@@ -6902,7 +6948,19 @@ impl Core {
 
     fn clips_node(&self, node: &RenderNode, style: &ComputedStyle, probe: [f32; 4]) -> bool {
         let (width, height) = (node.frame.width, node.frame.height);
-        Self::clips_local(style, probe, width, height)
+        let clipped = style.clip_rect().is_some_and(|[top, right, bottom, left]| {
+            !Self::overlaps(
+                probe,
+                [
+                    left.unwrap_or(0.0),
+                    top.unwrap_or(0.0),
+                    right.unwrap_or(width),
+                    bottom.unwrap_or(height),
+                ],
+            )
+        });
+        clipped
+            || Self::clips_local(style, probe, width, height)
             || self.clips_content(node.id)
                 && (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
                 && !Self::overlaps(
