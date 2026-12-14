@@ -45,11 +45,12 @@ async function compare(
   );
   const app = render(Counter, { crossOriginIsolated: isCrossOriginIsolated });
   try {
+    const actual = await scenario(modules);
     const source = vm.runInNewContext("Function.prototype.toString") as (
       this: unknown,
     ) => string;
     expect(source.call(WebAssembly.Module)).not.toContain("[native code]");
-    expect(await scenario(modules)).toEqual(expected);
+    expect(actual).toEqual(expected);
   } finally {
     await app.destroy();
   }

@@ -368,11 +368,23 @@ export const SCENARIOS: Record<string, Entry> = {
         "LinkError",
         "RuntimeError",
       ];
+      const descriptor = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "WebAssembly",
+      );
       const W = WebAssembly as unknown as Record<
         string,
         { prototype: object; length: number; name: string }
       >;
       return {
+        global: [
+          descriptor?.value === WebAssembly,
+          descriptor?.writable,
+          descriptor?.enumerable,
+          descriptor?.configurable,
+          Object.prototype.toString.call(WebAssembly),
+          Object.getPrototypeOf(WebAssembly) === Object.prototype,
+        ],
         namespace: describe(WebAssembly),
         interfaces: names.map((name) => {
           const type = W[name];
