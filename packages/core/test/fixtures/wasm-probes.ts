@@ -174,6 +174,44 @@ const MODULES: Record<string, string> = {
       i32.add)
     (func (export "reenter") (result i32) call $plain)
   )`,
+  owner: `(module
+    (import "env" "fail" (func $fail))
+    (table $t (export "t") 2 funcref)
+    (func $f (export "f") (param i32) (result i32) local.get 0 i32.const 10 i32.mul)
+    (func (export "boom") call $fail)
+    (tag $e (export "e") (param i32))
+    (func (export "raise") i32.const 7 throw $e)
+    (func (export "callAt") (param i32 i32) (result i32)
+      local.get 1
+      local.get 0
+      call_indirect $t (param i32) (result i32))
+    (elem (table $t) (i32.const 1) func $f)
+  )`,
+  borrower: `(module
+    (import "env" "table" (table $t 2 funcref))
+    (import "env" "boom" (func $boom))
+    (import "env" "raise" (func $raise))
+    (func (export "callAt") (param i32 i32) (result i32)
+      local.get 1
+      local.get 0
+      call_indirect $t (param i32) (result i32))
+    (func (export "isNull") (param i32) (result i32)
+      local.get 0
+      table.get $t
+      ref.is_null)
+    (func (export "boom") call $boom)
+    (func (export "raise") call $raise)
+    (func (export "caught") (result i32)
+      (block $h
+        (try_table (catch_all $h) call $raise)
+        (return (i32.const 0)))
+      i32.const 1)
+    (func (export "rethrown")
+      (block $h (result exnref)
+        (try_table (catch_all_ref $h) call $raise)
+        return)
+      throw_ref)
+  )`,
 };
 export async function assemble(): Promise<Modules> {
   const wabt = await wabtInit();
@@ -887,6 +925,77 @@ export const SCENARIOS: Record<string, Entry> = {
         final: g.value,
       };
       return results;
+    },
+  },
+  realms: {
+    title: "shares functions between instances and JS tables like Chromium",
+    isolation: [false],
+    run: async ({ owner, borrower }) => {
+      const failure = new Error("fail");
+      const { instance: first } = await WebAssembly.instantiate(
+        new Uint8Array(owner ?? []),
+        {
+          env: {
+            fail: () => {
+              throw failure;
+            },
+          },
+        },
+      );
+      const { instance: second } = await WebAssembly.instantiate(
+        new Uint8Array(owner ?? []),
+        { env: { fail: () => {} } },
+      );
+      type Exports = Record<string, (...args: Array<number>) => number>;
+      const a = first.exports as unknown as Exports;
+      const b = second.exports as unknown as Exports;
+      const ownTable = first.exports.t as WebAssembly.Table;
+      const table = new WebAssembly.Table({ element: "anyfunc", initial: 2 });
+      table.set(0, a.f);
+      ownTable.set(0, b.f);
+      const { instance: third } = await WebAssembly.instantiate(
+        new Uint8Array(borrower ?? []),
+        { env: { table, boom: a.boom, raise: a.raise } },
+      );
+      const c = third.exports as unknown as Exports;
+      const attempt = (run: () => unknown): unknown => {
+        try {
+          return run();
+        } catch (error) {
+          return error === failure ? "same error" : String(error);
+        }
+      };
+      return {
+        same: table.get(0) === a.f,
+        empty: table.get(1) as unknown,
+        ownSame: ownTable.get(0) === b.f,
+        ownElement: ownTable.get(1) === a.f,
+        throughOwn: a.callAt?.(0, 4),
+        throughBorrowed: c.callAt?.(0, 5),
+        isNull: [c.isNull?.(0), c.isNull?.(1)],
+        nullCall: attempt(() => c.callAt?.(1, 1)),
+        thrown: attempt(() => c.boom?.()),
+        raised: ["raise", "rethrown"].map((name) => {
+          const tag = first.exports.e as WebAssembly.Tag;
+          try {
+            c[name]?.();
+            return "returned";
+          } catch (error) {
+            return error instanceof WebAssembly.Exception
+              ? [error.is(tag), error.getArg(tag, 0) as unknown]
+              : String(error);
+          }
+        }),
+        caught: c.caught?.(),
+        moved: (() => {
+          table.set(1, ownTable.get(1));
+          return [table.get(1) === a.f, c.callAt?.(1, 6)];
+        })(),
+        mismatch: (() => {
+          table.set(1, a.boom);
+          return attempt(() => c.callAt?.(1, 1));
+        })(),
+      };
     },
   },
   streaming: {
