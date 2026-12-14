@@ -20,7 +20,7 @@ These selectors warn:
 
 These at-rules warn:
 
-`@counter-style`, `@function`, `@import`, `@scope`, `@view-transition`
+`@counter-style`, `@function`, `@import`, `@scope`
 
 These container features warn:
 

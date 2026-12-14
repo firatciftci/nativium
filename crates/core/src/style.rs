@@ -6205,6 +6205,14 @@ impl Styler {
         }
     }
 
+    pub fn view_transition_rule(&self, env: &Env) -> Option<&crate::css::ViewTransitionRule> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.scope.is_none() && matches!(entry.origin, Origin::Author))
+            .flat_map(|entry| &entry.sheet.view_transitions)
+            .rfind(|rule| rule.media.iter().all(|query| media_matches(query, env)))
+    }
+
     fn rank_entries(&mut self) {
         self.layers = Layers::default();
         self.registered.clear();

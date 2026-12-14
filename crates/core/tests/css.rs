@@ -2574,3 +2574,41 @@ fn math_in_angle_contexts_matches_the_plain_values() {
         );
     }
 }
+
+#[test]
+fn view_transition_rules_keep_valid_descriptors_as_chromium_does() {
+    let sheet = nativium_core::css::parse_sheet(
+        "@view-transition { navigation: auto; types: slide fade; }
+         @view-transition { navigation: AUTO; types: none; }
+         @view-transition { navigation: sideways; types: a, b; }
+         @view-transition { navigation: auto !important; types: -ua-x; }
+         @view-transition { types: a none; }
+         @view-transition { types: initial; }
+         @view-transition x { navigation: auto; }
+         @media (min-width: 1px) { @view-transition { navigation: auto; types: wide; } }",
+        &|_, _| true,
+    );
+    let rules: Vec<(bool, Vec<String>, usize)> = sheet
+        .view_transitions
+        .iter()
+        .map(|rule| (rule.navigation, rule.types.clone(), rule.media.len()))
+        .collect();
+    let owned = |types: &[&str]| {
+        types
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rules,
+        vec![
+            (true, owned(&["slide", "fade"]), 0),
+            (true, Vec::new(), 0),
+            (false, Vec::new(), 0),
+            (false, Vec::new(), 0),
+            (false, Vec::new(), 0),
+            (false, Vec::new(), 0),
+            (true, owned(&["wide"]), 1),
+        ]
+    );
+}

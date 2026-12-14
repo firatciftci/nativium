@@ -4,7 +4,6 @@
     "at-rule:@function",
     "at-rule:@import",
     "at-rule:@scope",
-    "at-rule:@view-transition",
     "attribute:audio controlslist",
     "attribute:video controlslist",
     "container-feature:scrollable",

@@ -58,6 +58,47 @@ pub struct Sheet {
     pub palette_values: Vec<(String, Vec<String>, std::rc::Rc<crate::palette::Values>)>,
     pub pages: Vec<PageRule>,
     pub position_tries: Vec<(String, Vec<Declaration>)>,
+    pub view_transitions: Vec<ViewTransitionRule>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ViewTransitionRule {
+    pub media: Vec<String>,
+    pub navigation: bool,
+    pub types: Vec<String>,
+}
+
+fn view_transition_types(value: &str) -> Option<Vec<String>> {
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    if let [single] = parts.as_slice()
+        && single.eq_ignore_ascii_case("none")
+    {
+        return Some(Vec::new());
+    }
+    let valid = !parts.is_empty()
+        && parts.iter().all(|part| {
+            let lower = part.to_ascii_lowercase();
+            Parser::new(part)
+                .parse_entirely(|input| {
+                    input
+                        .expect_ident()
+                        .map(|_| ())
+                        .map_err(ParseError::<()>::from)
+                })
+                .is_ok()
+                && !lower.starts_with("-ua-")
+                && !matches!(
+                    lower.as_str(),
+                    "none"
+                        | "initial"
+                        | "inherit"
+                        | "unset"
+                        | "revert"
+                        | "revert-layer"
+                        | "default"
+                )
+        });
+    valid.then(|| parts.into_iter().map(str::to_owned).collect())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -473,6 +514,7 @@ enum Prelude {
     Namespace(Option<String>, String),
     Page(Vec<PageSelector>),
     StartingStyle,
+    ViewTransition,
     Skip,
 }
 
@@ -787,6 +829,7 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 Prelude::PositionTry(name)
             }
             "starting-style" => Prelude::StartingStyle,
+            "view-transition" if input.is_exhausted() => Prelude::ViewTransition,
             "page" => Prelude::Page(if input.is_exhausted() {
                 Vec::new()
             } else {
@@ -931,6 +974,31 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
             Prelude::PositionTry(name) => {
                 let declarations = parse_declarations(input);
                 self.sheet.position_tries.push((name, declarations));
+            }
+            Prelude::ViewTransition => {
+                let mut rule = ViewTransitionRule {
+                    media: self.media.clone(),
+                    ..ViewTransitionRule::default()
+                };
+                for declaration in parse_declarations(input) {
+                    let value = declaration.value.trim();
+                    match declaration.name.as_str() {
+                        _ if declaration.important => {}
+                        "navigation" if value.eq_ignore_ascii_case("auto") => {
+                            rule.navigation = true
+                        }
+                        "navigation" if value.eq_ignore_ascii_case("none") => {
+                            rule.navigation = false
+                        }
+                        "types" => {
+                            if let Some(types) = view_transition_types(value) {
+                                rule.types = types;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                self.sheet.view_transitions.push(rule);
             }
             Prelude::FontFeatureValues(families) => {
                 let values = feature_values(families, input);

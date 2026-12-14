@@ -167,6 +167,10 @@ impl Core {
             "transitionCapture" => self.capture_old(),
             "transitionStart" => self.start_transition(),
             "transitionBusy" => json!(self.transition_busy()),
+            "navigationTransition" => match self.styler.view_transition_rule(&self.env) {
+                Some(rule) if rule.navigation => json!({ "types": rule.types }),
+                _ => Json::Null,
+            },
             "transitionEnd" => {
                 self.end_transition();
                 Json::Null

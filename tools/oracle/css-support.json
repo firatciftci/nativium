@@ -2510,7 +2510,7 @@
     "at-rule:@top-left-corner": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@top-left-corner {}"},
     "at-rule:@top-right": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@top-right {}"},
     "at-rule:@top-right-corner": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@top-right-corner {}"},
-    "at-rule:@view-transition": {"chromium":true,"bcd":true,"core":false,"status":"gap","example":"@view-transition {}"},
+    "at-rule:@view-transition": {"chromium":true,"bcd":true,"core":true,"status":"supported","example":"@view-transition {}"},
     "at-rule:@when": {"chromium":false,"bcd":null,"core":false,"status":"unshipped","example":"@when {}"},
     "media-feature:-webkit-device-pixel-ratio": {"chromium":true,"bcd":true,"core":true,"status":"supported"},
     "media-feature:-webkit-transform-3d": {"chromium":true,"bcd":true,"core":true,"status":"supported"},
