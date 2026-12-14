@@ -79,6 +79,11 @@ enum Op : uint32_t {
   kCanInsertDtmf = 25,
   kInsertDtmf = 26,
   kGenerateCertificate = 27,
+  kCapabilities = 28,
+  kSetCodecPreferences = 29,
+  kHeaderExtensions = 30,
+  kSetHeaderExtensions = 31,
+  kSetJitterTarget = 32,
 };
 
 enum Event : uint32_t {
@@ -1190,6 +1195,87 @@ double changeTransceiver(Peer &peer, uint32_t op, Reader &reader, void *out, siz
   return finish(peer, writer, error, entry->id, out, size);
 }
 
+void writeCodecs(Writer &writer, const std::vector<webrtc::RtpCodecCapability> &codecs) {
+  writer.number(static_cast<double>(codecs.size()));
+  for (const webrtc::RtpCodecCapability &codec : codecs) {
+    std::string fmtp;
+    for (const auto &[key, value] : codec.parameters) {
+      if (!fmtp.empty()) fmtp += ";";
+      fmtp += key.empty() ? value : key + "=" + value;
+    }
+    writer.string(codec.mime_type());
+    writer.number(codec.clock_rate.has_value() ? *codec.clock_rate : -1);
+    writer.number(codec.num_channels.has_value() ? *codec.num_channels : -1);
+    writer.flag(!codec.parameters.empty()).string(fmtp);
+  }
+}
+
+void writeExtensions(Writer &writer, const std::vector<webrtc::RtpHeaderExtensionCapability> &extensions) {
+  writer.number(static_cast<double>(extensions.size()));
+  for (const webrtc::RtpHeaderExtensionCapability &extension : extensions)
+    writer.string(extension.uri).string(directionName(extension.direction));
+}
+
+double capabilities(Reader &reader, void *out, size_t size) {
+  bool isSender = reader.flag();
+  webrtc::MediaType kind = reader.string() == "video" ? webrtc::MediaType::VIDEO : webrtc::MediaType::AUDIO;
+  webrtc::RtpCapabilities found = isSender ? engine().factory()->GetRtpSenderCapabilities(kind)
+                                           : engine().factory()->GetRtpReceiverCapabilities(kind);
+  Writer writer;
+  writeCodecs(writer, found.codecs);
+  writer.number(static_cast<double>(found.header_extensions.size()));
+  for (const webrtc::RtpHeaderExtensionCapability &extension : found.header_extensions) writer.string(extension.uri);
+  writer.copy(out, size);
+  return 1;
+}
+
+double rtpOp(Peer &peer, uint32_t op, Reader &reader, void *out, size_t size) {
+  std::shared_ptr<Transceiver> entry = findTransceiver(peer, static_cast<uint32_t>(reader.number()));
+  Writer writer;
+  if (entry == nullptr) {
+    fail(writer, webrtc::RTCError(webrtc::RTCErrorType::INVALID_STATE), out, size);
+    return 0;
+  }
+  webrtc::RtpTransceiverInterface &transceiver = *entry->transceiver;
+  webrtc::RTCError error = webrtc::RTCError::OK();
+  if (op == kSetCodecPreferences) {
+    std::vector<webrtc::RtpCodecCapability> codecs(static_cast<size_t>(reader.number()));
+    for (webrtc::RtpCodecCapability &codec : codecs) {
+      codec.kind = reader.string() == "video" ? webrtc::MediaType::VIDEO : webrtc::MediaType::AUDIO;
+      codec.name = reader.string();
+      codec.clock_rate = reader.integer();
+      int channels = reader.integer();
+      if (channels >= 0) codec.num_channels = channels;
+      size_t count = static_cast<size_t>(reader.number());
+      for (size_t index = 0; index < count; index++) {
+        std::string key = reader.string();
+        codec.parameters[key] = reader.string();
+      }
+    }
+    error = transceiver.SetCodecPreferences(codecs);
+  } else if (op == kHeaderExtensions) {
+    writeExtensions(writer, reader.flag() ? transceiver.GetNegotiatedHeaderExtensions()
+                                          : transceiver.GetHeaderExtensionsToNegotiate());
+  } else if (op == kSetHeaderExtensions) {
+    std::vector<webrtc::RtpHeaderExtensionCapability> extensions;
+    size_t count = static_cast<size_t>(reader.number());
+    for (size_t index = 0; index < count; index++) {
+      std::string uri = reader.string();
+      extensions.emplace_back(uri, webrtc::RtpHeaderExtensionId(1), parseDirection(reader.string()));
+    }
+    error = transceiver.SetHeaderExtensionsToNegotiate(extensions);
+  } else if (op == kSetJitterTarget) {
+    double target = reader.number();
+    transceiver.receiver()->SetJitterBufferMinimumDelay(target < 0 ? std::nullopt : std::optional<double>(target));
+  }
+  if (!error.ok()) {
+    fail(writer, error, out, size);
+    return 0;
+  }
+  writer.copy(out, size);
+  return 1;
+}
+
 void writeState(Writer &writer, Peer &peer) {
   webrtc::PeerConnectionInterface &pc = *peer.pc;
   writer.string(signalingName(pc.signaling_state()));
@@ -1535,6 +1621,7 @@ double generateCertificate(Reader &reader) {
 double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data, size_t length) {
   if (op == kCreatePeer) return createPeer(reader, out, size);
   if (op == kGenerateCertificate) return generateCertificate(reader);
+  if (op == kCapabilities) return capabilities(reader, out, size);
   if (op == kOutputLevel) return speakerLevel();
   if (op == kSend || op == kCloseChannel || op == kChannelInfo) {
     std::shared_ptr<Channel> channel = engine().channel(static_cast<uint32_t>(reader.number()));
@@ -1584,6 +1671,10 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     case kSetDirection:
     case kStopTransceiver:
     case kSetVolume: return changeTransceiver(*peer, op, reader, out, size);
+    case kSetCodecPreferences:
+    case kHeaderExtensions:
+    case kSetHeaderExtensions:
+    case kSetJitterTarget: return rtpOp(*peer, op, reader, out, size);
     case kTransceivers: {
       Writer writer;
       writeTransceivers(writer, *peer);

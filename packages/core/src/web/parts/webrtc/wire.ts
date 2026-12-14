@@ -40,6 +40,11 @@ export const OP = {
   canInsertDtmf: 25,
   insertDtmf: 26,
   generateCertificate: 27,
+  capabilities: 28,
+  setCodecPreferences: 29,
+  headerExtensions: 30,
+  setHeaderExtensions: 31,
+  setJitterTarget: 32,
 } as const;
 
 export const EVENT = {

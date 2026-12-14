@@ -15,6 +15,7 @@ import {
   dtmf,
   playVideo,
   receiveVideo,
+  rtpExtras,
   sendCanvas,
   sendVideo,
   stats,
@@ -66,6 +67,11 @@ describe.runIf(headlessWebRTC() != null)(
     it("manages transceivers like Chromium", async () => {
       const expected = await page.evaluate(transceivers);
       expect(await transceivers()).toEqual(expected);
+    }, 30_000);
+
+    it("matches Chromium's codec, header extension, and receiver extras", async () => {
+      const expected = await page.evaluate(rtpExtras);
+      expect(await rtpExtras()).toEqual(expected);
     }, 30_000);
 
     it("exposes DTLS and ICE transports like Chromium", async () => {
