@@ -5465,7 +5465,7 @@
     "member:Selection.getComposedRanges": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:Selection","group":"window"},
     "member:Selection.getRangeAt": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Selection","group":"window"},
     "member:Selection.isCollapsed": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Selection","group":"window"},
-    "member:Selection.modify": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:Selection","group":"window"},
+    "member:Selection.modify": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Selection","group":"window"},
     "member:Selection.rangeCount": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Selection","group":"window"},
     "member:Selection.removeAllRanges": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Selection","group":"window"},
     "member:Selection.removeRange": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:Selection","group":"window"},

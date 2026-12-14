@@ -1005,6 +1005,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       [engine->_delegate engineStorageClear:scope];
       return jsi::Value::undefined();
     });
+    method(store, "version", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+      return jsi::Value([engine->_delegate engineStorageVersion:scope]);
+    });
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);

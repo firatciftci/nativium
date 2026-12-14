@@ -7,12 +7,24 @@ private let log = Logger(subsystem: "dev.nativium", category: "storage")
 private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 final class Storage: @unchecked Sendable {
+  private static let lock = NSLock()
+  nonisolated(unsafe) private static var stores: Dictionary<String, Storage> = [:]
   private let queue = DispatchQueue(label: "dev.nativium.storage")
   private let name: String
   private let isShared: Bool
   private var database: OpaquePointer?
+  private(set) var version = 0.0
 
-  init(origin: String, isShared: Bool = false) {
+  static func of(origin: String, isShared: Bool = false) -> Storage {
+    lock.withLock {
+      if let store = stores[origin] { return store }
+      let store = Storage(origin: origin, isShared: isShared)
+      stores[origin] = store
+      return store
+    }
+  }
+
+  private init(origin: String, isShared: Bool) {
     name = origin.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "default"
     self.isShared = isShared
     queue.async { [self] in _ = open() }
@@ -36,6 +48,7 @@ final class Storage: @unchecked Sendable {
   }
 
   func set(_ key: String, value: String?) {
+    version += 1
     queue.async { [self] in
       if let value {
         run("INSERT OR REPLACE INTO items (key, value) VALUES (?, ?)", key, value) { sqlite3_step($0) }
@@ -46,6 +59,7 @@ final class Storage: @unchecked Sendable {
   }
 
   func clear() {
+    version += 1
     queue.async { [self] in
       run("DELETE FROM items") { sqlite3_step($0) }
     }

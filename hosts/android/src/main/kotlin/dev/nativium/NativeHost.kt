@@ -400,6 +400,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun storageClear(scope: Int) = view.storageClear(scope)
 
+  fun storageVersion(scope: Int): Double = view.storageVersion(scope)
+
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
   private external fun nativeSetEnv(
     handle: Long,

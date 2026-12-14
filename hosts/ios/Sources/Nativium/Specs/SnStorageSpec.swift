@@ -29,6 +29,7 @@ protocol SnStorageSpec: NativeModule {
   func session(origin: String) throws -> [String: String]
   func setSession(origin: String, key: String, value: String?) throws
   func clearSession(origin: String) throws
+  func sessionVersion(origin: String) throws -> Double
   @concurrent func read(origin: String, ranges: Data, limit: Double?, isReverse: Bool) async throws -> Data
   @concurrent func write(origin: String, ops: Data) async throws
   func estimate(origin: String) throws -> StoreEstimate
@@ -37,7 +38,7 @@ protocol SnStorageSpec: NativeModule {
 extension SnStorageSpec {
   static var nativeName: String { "sn.storage" }
 
-  static var nativeHash: String { "75d1eba5f7d9bfac" }
+  static var nativeHash: String { "1ccc64d1a87889c1" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -60,6 +61,10 @@ extension SnStorageSpec {
       let p0 = try a.string(0)
       try self.clearSession(origin: p0)
       return .void
+    },
+    .sync { a in
+      let p0 = try a.string(0)
+      return .number(try self.sessionVersion(origin: p0))
     },
     .async { a in
       var r = a.reader

@@ -349,6 +349,16 @@ impl Lane {
 }
 
 impl Flow {
+    fn resume_after(&self, start: f32, end: f32, limit: f32) -> Option<Point_> {
+        self.points
+            .iter()
+            .filter(|point| point.pos > start + EPSILON)
+            .take_while(|point| !point.forced)
+            .find(|point| point.pos >= end - EPSILON && point.resume != Resume::None)
+            .filter(|point| point.end <= limit)
+            .copied()
+    }
+
     fn edges(&self, at: f32) -> (f32, f32) {
         let mut edges = (0.0, 0.0);
         for &(top, bottom, lead, tail) in &self.clones {
@@ -370,10 +380,12 @@ struct Run {
     clones: Vec<(f32, f32, f32, f32)>,
     low: f32,
     high: f32,
+    shared: bool,
 }
 
 struct Fill {
     resume: Option<Point_>,
+    shared: Option<f32>,
     columns: Vec<[f32; 2]>,
     leads: Vec<f32>,
     lanes: Vec<(usize, usize, f32)>,
@@ -393,6 +405,8 @@ fn fill_pages(
     stop: &dyn Fn(usize, f32) -> bool,
 ) -> Fill {
     let mut resume = None;
+    let mut shared = None;
+    let mut switched: Option<f32> = None;
     let mut columns = Vec::new();
     let mut leads = Vec::new();
     let mut lanes: Vec<(usize, usize, f32)> = Vec::new();
@@ -409,6 +423,14 @@ fn fill_pages(
         leads.push(lead);
         let room = height(leads.len() - 1, start) - lead;
         let limit = start + room + EPSILON;
+        if let Some(end) = switched
+            && let Some(point) = flow.resume_after(start, end, limit)
+        {
+            columns.push([start, point.end]);
+            shared = Some(lead + point.pos - start);
+            resume = Some(point);
+            break;
+        }
         let pending = flow
             .points
             .iter()
@@ -476,6 +498,7 @@ fn fill_pages(
                 }
                 start = next;
                 lead = 0.0;
+                switched = stop(columns.len(), start).then_some(row.bottom);
                 continue;
             }
         }
@@ -483,6 +506,7 @@ fn fill_pages(
             columns.push([start, target]);
             start = target;
             lead = flow.edges(target).0;
+            switched = stop(columns.len(), start).then_some(start);
             continue;
         }
         let after: Vec<&Point_> = flow
@@ -528,6 +552,7 @@ fn fill_pages(
                 columns.push([start, target]);
                 start = target;
                 lead = flow.edges(target).0;
+                switched = stop(columns.len(), start).then_some(start);
                 continue;
             }
             None => {
@@ -553,9 +578,11 @@ fn fill_pages(
         }
         start = chosen.pos;
         lead = chosen.lead;
+        switched = None;
     }
     Fill {
         resume,
+        shared,
         columns,
         leads,
         lanes,
@@ -1163,6 +1190,10 @@ impl Layout<'_> {
         let mut boxes = Vec::new();
         let mut names = Vec::new();
         let mut top = 0.0;
+        let mut pages_used = 0;
+        let mut page_top = 0.0;
+        let mut hoisted = Vec::new();
+        let mut page_boxes = Vec::new();
         let mut ranges = Vec::new();
         for run in &runs {
             let from = segments.len();
@@ -1172,38 +1203,56 @@ impl Layout<'_> {
                 run.spans.clone()
             };
             for (local, span) in spans.iter().enumerate() {
-                let index = segments.len();
-                let name = run
-                    .names
-                    .get(local)
-                    .cloned()
-                    .unwrap_or_else(|| first.clone());
+                let continues = local == 0 && run.shared && pages_used > 0;
+                let index = if continues {
+                    pages_used - 1
+                } else {
+                    pages_used
+                };
+                let name = if continues {
+                    names.last().cloned().unwrap_or_else(|| first.clone())
+                } else {
+                    run.names
+                        .get(local)
+                        .cloned()
+                        .unwrap_or_else(|| first.clone())
+                };
                 let page = pages.at(index, name.as_deref());
                 let [content_width, content_height] = page.content();
-                segments.push(Segment {
+                if !continues {
+                    page_top = top;
+                    top += page.size[1];
+                    pages_used += 1;
+                    names.push(name);
+                }
+                let segment = Segment {
                     start: span[0],
-                    top: top + page.margins[0],
+                    top: page_top + page.margins[0],
                     height: content_height,
                     dx: page.margins[3],
                     lead: run.leads.get(local).copied().unwrap_or(0.0),
-                });
-                boxes.push([
+                };
+                let area = [
                     page.margins[3],
-                    top + page.margins[0],
+                    page_top + page.margins[0],
                     content_width,
                     content_height,
-                ]);
-                names.push(name);
-                top += page.size[1];
+                ];
+                if !continues {
+                    hoisted.push(segment);
+                    page_boxes.push(area);
+                }
+                segments.push(segment);
+                boxes.push(area);
             }
             ranges.push((from, segments.len()));
         }
         let multiple = runs.len() > 1;
-        let count = segments.len();
+        let count = pages_used;
         self.state.page_hoist = multiple.then(|| {
             let mut consumed = 0.0;
             Box::new(Columns {
-                segments: segments
+                segments: hoisted
                     .iter()
                     .map(|segment| {
                         let start = consumed;
@@ -1216,7 +1265,7 @@ impl Layout<'_> {
                     })
                     .collect(),
                 items: vec![(children.clone(), 0, count)],
-                boxes: boxes.clone(),
+                boxes: page_boxes,
                 ..Columns::default()
             })
         });
@@ -1277,6 +1326,7 @@ impl Layout<'_> {
         self.state.line_stop = None;
         let mut runs = Vec::new();
         let mut resume: Option<Point_> = None;
+        let mut shared: Option<f32> = None;
         let mut index0 = 0;
         let mut run_width = pages.at(0, first.as_deref()).content()[0];
         loop {
@@ -1295,7 +1345,7 @@ impl Layout<'_> {
                     None => (0.0, 0.0),
                     Some(point) => {
                         let found = flow.points.iter().find(|at| at.resume == point.resume)?;
-                        (found.pos, found.lead)
+                        (found.pos, shared.unwrap_or(found.lead))
                     }
                 };
                 let filled = fill_pages(
@@ -1344,13 +1394,15 @@ impl Layout<'_> {
                     f32::NEG_INFINITY
                 },
                 high,
+                shared: shared.is_some(),
             });
             let Some(point) = filled.resume else {
                 return Some(runs);
             };
             let snapshots = self.snapshot(b);
             self.state.page_runs.push(snapshots);
-            index0 += count;
+            shared = filled.shared;
+            index0 += count - usize::from(shared.is_some());
             run_width = pages.at(index0, next.flatten().as_deref()).content()[0];
             resume = Some(point);
             self.state.line_stop = match point.resume {

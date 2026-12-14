@@ -3065,7 +3065,7 @@ export class SNElement extends SNNode {
       !isSelectionPlaced(this)
     )
       return documentSelection(ownerOf(this)).direction;
-    return reportedDirection(shownSelection(this).direction);
+    return reportedDirection(shownSelection(this).direction, this);
   }
 
   set selectionDirection(value: string | null) {
