@@ -1567,6 +1567,8 @@ pub(crate) fn orient(name: &str, mode: crate::layout::writing::Mode, rtl: bool) 
         match name {
             "overflow-x" => return "overflow-y".to_owned(),
             "overflow-y" => return "overflow-x".to_owned(),
+            "overscroll-behavior-x" => return "overscroll-behavior-y".to_owned(),
+            "overscroll-behavior-y" => return "overscroll-behavior-x".to_owned(),
             _ => {}
         }
         if !name.starts_with("border-") {
@@ -1658,6 +1660,10 @@ pub(crate) fn logical(name: &str) -> Option<String> {
             "max-block-size" => "max-height",
             "contain-intrinsic-inline-size" => "contain-intrinsic-width",
             "contain-intrinsic-block-size" => "contain-intrinsic-height",
+            "overflow-inline" => "overflow-x",
+            "overflow-block" => "overflow-y",
+            "overscroll-behavior-inline" => "overscroll-behavior-x",
+            "overscroll-behavior-block" => "overscroll-behavior-y",
             _ => return None,
         }
         .to_owned(),
