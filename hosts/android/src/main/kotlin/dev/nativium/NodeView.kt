@@ -873,7 +873,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   internal fun fillPrintImage() {
     val source = image ?: return
-    if (bitmap != null) return
+    if (bitmap != null || source.startsWith(SNAPSHOT_SCHEME)) return
     val width = (imageRect[2] * root.density).roundToInt()
     val height = (imageRect[3] * root.density).roundToInt()
     if (width <= 0 || height <= 0) return
