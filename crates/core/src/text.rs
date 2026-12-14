@@ -24,6 +24,10 @@ pub struct Measured {
 pub trait TextMeasurer {
     fn measure(&self, text: &str, style: &ComputedStyle) -> Measured;
 
+    fn carets(&self, _text: &str, _style: &ComputedStyle, _rtl: bool) -> Option<Vec<f32>> {
+        None
+    }
+
     fn menu_list_arrow(&self) -> f32 {
         15.0
     }

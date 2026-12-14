@@ -4,14 +4,15 @@ export type TextStructure = {
   breaks: Array<number>;
   lines: Array<Box>;
   baseline: number;
-  carets: Array<Box>;
+  carets: Array<Box | null>;
 };
 
-export function measureStructure(selector: string, origin: string): string {
+export function measureStructure(selector: string, origin?: string): string {
   return `JSON.stringify((() => {
-    const base = document.querySelector(${JSON.stringify(origin)}).getBoundingClientRect();
-    const box = (r) => [r.x - base.x, r.y - base.y, r.width, r.height];
+    const fixed = ${origin == null ? "null" : `document.querySelector(${JSON.stringify(origin)})`};
     return [...document.querySelectorAll(${JSON.stringify(selector)})].map((element) => {
+      const base = (fixed ?? element).getBoundingClientRect();
+      const box = (r) => [r.x - base.x, r.y - base.y, r.width, r.height];
       const texts = [];
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node != null; node = walker.nextNode()) texts.push(node);
@@ -24,8 +25,9 @@ export function measureStructure(selector: string, origin: string): string {
         for (let offset = 0; offset <= text.data.length; offset++) {
           range.setStart(text, offset);
           range.setEnd(text, offset);
-          const rect = range.getClientRects()[0] ?? range.getBoundingClientRect();
-          carets.push(box(rect));
+          const rect = range.getClientRects()[0];
+          carets.push(rect == null ? null : box(rect));
+          if (rect == null) continue;
           if (top != null && rect.y > top + rect.height / 2) breaks.push(at + offset);
           top = rect.y;
         }
@@ -45,22 +47,26 @@ export function measureStructure(selector: string, origin: string): string {
 
 function boxes(
   name: string,
-  mine: Array<Box>,
-  theirs: Array<Box>,
+  mine: Array<Box | null>,
+  theirs: Array<Box | null>,
   tolerance: number,
+  reference: string,
 ): Array<string> {
   if (mine.length !== theirs.length)
-    return [`${name}: ${mine.length} boxes, Chromium has ${theirs.length}`];
+    return [`${name}: ${mine.length} boxes, ${reference} has ${theirs.length}`];
   const out: Array<string> = [];
   for (const [index, box] of theirs.entries()) {
     const other = mine[index];
-    if (other == null) continue;
+    if (box == null || other == null) {
+      if (box !== other) out.push(`${name} ${index}: only one of us has a box`);
+      continue;
+    }
     const drift = Math.max(
       ...box.map((value, at) => Math.abs(value - (other[at] ?? Infinity))),
     );
     if (drift > tolerance)
       out.push(
-        `${name} ${index}: [${other.map((value) => value.toFixed(2)).join(", ")}], Chromium [${box.map((value) => value.toFixed(2)).join(", ")}]`,
+        `${name} ${index}: [${other.map((value) => value.toFixed(2)).join(", ")}], ${reference} [${box.map((value) => value.toFixed(2)).join(", ")}]`,
       );
   }
   return out;
@@ -70,24 +76,37 @@ export function compareStructure(
   mine: Array<TextStructure>,
   theirs: Array<TextStructure>,
   tolerance = 1,
+  reference = "Chromium",
 ): Array<string> {
   if (mine.length !== theirs.length)
-    return [`${mine.length} text blocks, Chromium has ${theirs.length}`];
+    return [`${mine.length} text blocks, ${reference} has ${theirs.length}`];
   const out: Array<string> = [];
   for (const [index, want] of theirs.entries()) {
     const got = mine[index];
     if (got == null) continue;
     if (got.breaks.join(",") !== want.breaks.join(","))
       out.push(
-        `block ${index}: lines break at ${got.breaks.join(", ") || "none"}, Chromium at ${want.breaks.join(", ") || "none"}`,
+        `block ${index}: lines break at ${got.breaks.join(", ") || "none"}, ${reference} at ${want.breaks.join(", ") || "none"}`,
       );
     if (Math.abs(got.baseline - want.baseline) > tolerance)
       out.push(
-        `block ${index}: baseline ${got.baseline.toFixed(2)}, Chromium ${want.baseline.toFixed(2)}`,
+        `block ${index}: baseline ${got.baseline.toFixed(2)}, ${reference} ${want.baseline.toFixed(2)}`,
       );
     out.push(
-      ...boxes(`block ${index} line`, got.lines, want.lines, tolerance),
-      ...boxes(`block ${index} caret`, got.carets, want.carets, tolerance),
+      ...boxes(
+        `block ${index} line`,
+        got.lines,
+        want.lines,
+        tolerance,
+        reference,
+      ),
+      ...boxes(
+        `block ${index} caret`,
+        got.carets,
+        want.carets,
+        tolerance,
+        reference,
+      ),
     );
   }
   return out;

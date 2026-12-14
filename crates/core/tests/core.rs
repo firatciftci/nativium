@@ -122,7 +122,7 @@ impl Builder {
             })
             .collect();
         unsafe {
-            let core = sn_core_new(std::ptr::null_mut(), measure);
+            let core = sn_core_new(std::ptr::null_mut(), measure, None);
             assert!(sn_core_apply(
                 core,
                 self.words.as_ptr(),

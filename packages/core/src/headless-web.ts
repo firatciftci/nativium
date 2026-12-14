@@ -13,6 +13,7 @@ import { HeadlessContacts } from "./headless-contacts.ts";
 import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import { fileSystemStub } from "./headless-file-system.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
@@ -336,6 +337,7 @@ export class HeadlessWeb {
 
   stubs(): Record<string, HeadlessStub> {
     return {
+      "sn.fs": fileSystemStub(),
       "sn.system": {
         version: () =>
           this.system[this.host?.profile ?? "android"] ?? { model: "" },

@@ -16,6 +16,7 @@ import {
   policyState,
   SecurityPolicyViolationEvent,
 } from "./csp.ts";
+import { createStorageManager, StorageManager } from "./data-store.ts";
 import { define } from "./define.ts";
 import {
   CustomEvent,
@@ -33,6 +34,7 @@ import {
 } from "./events.ts";
 import { isTrustworthy } from "./fetch.ts";
 import { FileReaderSync } from "./file-reader.ts";
+import { installFileSystem } from "./file-system.ts";
 import { FileList } from "./form-data.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
@@ -107,6 +109,7 @@ import {
 import {
   receiveStorage,
   shutdownStorage,
+  storageEstimate,
   storageGlobals,
 } from "./worker-storage.ts";
 
@@ -429,6 +432,11 @@ relayPermissions((id, descriptor) => {
   post(settings.port, NETWORK, ["permission", id, descriptor], "");
 });
 workerNavigatorReaders.permissions = () => permissions;
+const storage = createStorageManager({ estimate: storageEstimate });
+workerNavigatorReaders.storage = () => storage;
+Reflect.deleteProperty(StorageManager.prototype, "persist");
+define("StorageManager", StorageManager);
+installFileSystem(!isShared && settings.service == null);
 if (settings.deviceMemory != null) {
   const memory = settings.deviceMemory;
   workerNavigatorReaders.deviceMemory = () => memory;

@@ -8,6 +8,7 @@ import {
 import { binding } from "#binding";
 import type { SyncCall } from "./headless-sync.ts";
 import type { Host } from "./host.ts";
+import { fileSystemRoot } from "./headless-file-system.ts";
 import { answerRelays } from "./headless-sync.ts";
 
 type Delivery = {
@@ -265,6 +266,7 @@ export class HeadlessWorkers {
         source,
         relay: port2,
         shares: shares.port2,
+        fileSystem: fileSystemRoot(),
       },
       transferList: [port2, shares.port2],
     });
