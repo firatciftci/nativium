@@ -73,7 +73,7 @@ public class NativiumView @JvmOverloads public constructor(
   internal val typesetter = Typesetter(density, fonts)
   private val host = NativeHost(this, baseURL, url)
   internal val editor = ContentEditor(context, ::editorHost, host::sync)
-  internal val selection = TextSelectionOverlay(context, { nodeView(it) }, ::editorHost, host::sync)
+  internal val selection = TextSelectionOverlay(context, ::editorHost, host::sync)
   private var lastScale = density
   private var isHandleDrag = false
   private var resizing = NodeView.NONE

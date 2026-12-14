@@ -182,14 +182,7 @@ impl Core {
             };
             let name = crate::select::intern_highlight(name);
             for part in entry.get(1).and_then(Value::as_array).into_iter().flatten() {
-                if let Some([node, start, end]) = part.as_array().and_then(|part| {
-                    let values: Vec<u32> = part
-                        .iter()
-                        .filter_map(Value::as_u64)
-                        .map(|value| value as u32)
-                        .collect();
-                    <[u32; 3]>::try_from(values).ok()
-                }) {
+                if let Some([node, start, end]) = triple(part) {
                     next.push((name, node, start, end));
                 }
             }
@@ -197,12 +190,49 @@ impl Core {
         if next == self.highlights {
             return;
         }
-        let mut touched: Vec<NodeId> = self
+        let touched: Vec<NodeId> = self
             .highlights
             .iter()
             .chain(&next)
             .map(|&(_, node, ..)| node)
             .collect();
+        self.touch_texts(touched);
+        self.highlights = next;
+    }
+
+    fn set_selection(&mut self, parsed: &Value) {
+        let next: Vec<(NodeId, u32, u32)> = parsed
+            .get("parts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(triple)
+            .map(|[node, start, end]| (node, start, end))
+            .collect();
+        let colors = ["light", "dark"].map(|scheme| {
+            let pair = parsed.get(scheme).and_then(Value::as_array);
+            [0, 1].map(|index| {
+                pair.and_then(|pair| pair.get(index))
+                    .and_then(Value::as_str)
+                    .and_then(|css| crate::values::color(css, Rgba::TRANSPARENT, false))
+                    .map(|value| value.resolve(Rgba::TRANSPARENT))
+            })
+        });
+        if next == self.selection && colors == self.selection_colors {
+            return;
+        }
+        let touched: Vec<NodeId> = self
+            .selection
+            .iter()
+            .chain(&next)
+            .map(|&(node, ..)| node)
+            .collect();
+        self.touch_texts(touched);
+        self.selection = next;
+        self.selection_colors = colors;
+    }
+
+    fn touch_texts(&mut self, mut touched: Vec<NodeId>) {
         touched.sort_unstable();
         touched.dedup();
         for id in touched {
@@ -211,7 +241,6 @@ impl Core {
             }
             self.changes.touched.push(id);
         }
-        self.highlights = next;
     }
 
     fn originating_text(&self, id: NodeId) -> NodeId {
@@ -225,50 +254,77 @@ impl Core {
 
     pub(crate) fn highlight_spans(&self, position: usize) -> Vec<crate::decoration::HighlightSpan> {
         let mut out = Vec::new();
-        if self.highlights.is_empty() {
+        if self.highlights.is_empty() && self.selection.is_empty() {
             return out;
         }
         let Some(run) = self.run(position) else {
             return out;
         };
         let node = &self.render[position];
-        let Some(known) = self
-            .style(node.style_of)
-            .and_then(|style| style.custom_highlights.clone())
-        else {
+        let Some(style) = self.style(node.style_of) else {
             return out;
         };
         let text = self.originating_text(node.node);
         let count = run.source.len() - 1;
         let (first, last) = (run.source[0], run.source[count]);
-        let mut colors: Vec<Option<Rgba>> = vec![None; count];
-        let span = |kind: u8, from: usize, to: usize, color: Rgba| {
+        let range = |start: u32, end: u32| {
+            if start >= last || end <= first {
+                return None;
+            }
+            let from = run.source[..count].iter().filter(|&&at| at < start).count();
+            let to = run.source[..count].iter().filter(|&&at| at < end).count();
+            (from < to).then_some((from, to))
+        };
+        let span = |kind: u8, (from, to): (usize, usize), [y, height]: [f32; 2], color: Rgba| {
             let (start, end) = (self.edge(&run, from), self.edge(&run, to));
             crate::decoration::HighlightSpan {
                 kind,
                 x: start.min(end),
+                y,
                 width: (end - start).abs(),
+                height,
                 color,
             }
         };
-        for &(name, id, start, end) in &self.highlights {
-            if id != text || start >= last || end <= first {
-                continue;
+        let own = [0.0, node.frame.height];
+        let line = match node.paint {
+            Paint::Text { line, .. } => line,
+            _ => own,
+        };
+        let mut colors: Vec<Option<Rgba>> = vec![None; count];
+        if let Some(known) = style.custom_highlights.as_deref() {
+            for &(name, id, start, end) in &self.highlights {
+                let Some(found) = range(start, end).filter(|_| id == text) else {
+                    continue;
+                };
+                let Some(&(_, [color, background])) =
+                    known.iter().find(|(known, _)| *known == name)
+                else {
+                    continue;
+                };
+                if let Some(background) = background {
+                    out.push(span(0, found, own, background));
+                }
+                if let Some(color) = color {
+                    colors[found.0..found.1].fill(Some(color));
+                }
             }
-            let Some(&(_, [color, background])) = known.iter().find(|(known, _)| *known == name)
-            else {
+        }
+        let [color, background] = match style.highlight.as_deref() {
+            Some(&[color, background]) if color.is_some() || background.is_some() => {
+                [color, background]
+            }
+            _ => self.selection_colors[usize::from(style.dark)],
+        };
+        for &(id, start, end) in &self.selection {
+            let Some(found) = range(start, end).filter(|_| id == text) else {
                 continue;
             };
-            let from = run.source[..count].iter().filter(|&&at| at < start).count();
-            let to = run.source[..count].iter().filter(|&&at| at < end).count();
-            if from >= to {
-                continue;
-            }
             if let Some(background) = background {
-                out.push(span(0, from, to, background));
+                out.push(span(0, found, line, background));
             }
             if let Some(color) = color {
-                colors[from..to].fill(Some(color));
+                colors[found.0..found.1].fill(Some(color));
             }
         }
         let mut at = 0;
@@ -280,7 +336,7 @@ impl Core {
             let end = (at..count)
                 .find(|&index| colors[index] != Some(color))
                 .unwrap_or(count);
-            out.push(span(1, at, end, color));
+            out.push(span(1, (at, end), own, color));
             at = end;
         }
         out
@@ -323,29 +379,6 @@ impl Core {
             height: line[1],
             ..frame
         }
-    }
-
-    fn piece_of(&self, frame: Frame, index: usize, from: usize, to: usize) -> Option<Value> {
-        if self.render[index].hidden {
-            return None;
-        }
-        let run = self.run(index)?;
-        let whole = self.part(&run, 0.0, run.width)?;
-        let Paint::Text { baseline, .. } = self.render[index].paint else {
-            return None;
-        };
-        let text: String = run.text.chars().skip(from).take(to - from).collect();
-        Some(json!([
-            frame.x,
-            frame.y,
-            frame.width,
-            frame.height,
-            self.render[index].id,
-            whole.x,
-            whole.y,
-            baseline,
-            text
-        ]))
     }
 
     fn is_culled(&self, id: NodeId) -> bool {
@@ -758,12 +791,11 @@ impl Core {
                     let pieces: Vec<Value> = self
                         .text_pieces(id as NodeId, start as u32, end as u32)
                         .into_iter()
-                        .filter_map(|(frame, index, from, to)| {
+                        .filter_map(|(frame, index, ..)| {
                             let frame = self.line_box(frame, index);
                             let frame = clip.map_or(frame, |clip| intersect(frame, clip));
-                            (frame.width > 0.0 && frame.height > 0.0)
-                                .then(|| self.piece_of(frame, index, from, to))
-                                .flatten()
+                            (frame.width > 0.0 && frame.height > 0.0 && !self.render[index].hidden)
+                                .then(|| json!([frame.x, frame.y, frame.width, frame.height]))
                         })
                         .collect();
                     out.push(json!(pieces));
@@ -817,6 +849,10 @@ impl Core {
                 self.set_highlights(parsed.get("list").unwrap_or(&Value::Null));
                 Value::Null
             }
+            Some("selection") => {
+                self.set_selection(&parsed);
+                Value::Null
+            }
             Some("highlightSpans") => {
                 self.update();
                 let id = number("node") as NodeId;
@@ -830,7 +866,9 @@ impl Core {
                         out.push(json!([
                             span.kind,
                             corner.x + span.x,
+                            corner.y + span.y,
                             span.width,
+                            span.height,
                             span.color.to_css()
                         ]));
                     }
@@ -867,6 +905,16 @@ impl Core {
         };
         result.to_string()
     }
+}
+
+fn triple(part: &Value) -> Option<[u32; 3]> {
+    let values: Vec<u32> = part
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_u64)
+        .map(|value| value as u32)
+        .collect();
+    <[u32; 3]>::try_from(values).ok()
 }
 
 fn parts_of(parsed: &Value) -> Vec<Vec<f64>> {

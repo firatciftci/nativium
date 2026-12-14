@@ -64,13 +64,6 @@ export interface HighlightPiece {
   y: number;
   width: number;
   height: number;
-  background: string | null;
-  color: string | null;
-  fragment: number;
-  left: number;
-  top: number;
-  baseline: number;
-  text: string;
 }
 
 export interface SelectionCaret {
