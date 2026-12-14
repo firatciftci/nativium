@@ -16,7 +16,7 @@ set_target_properties(nativium_core PROPERTIES
   IMPORTED_LOCATION ${SN_NATIVE_DIR}/${ANDROID_ABI}/libnativium_core.a
   INTERFACE_INCLUDE_DIRECTORIES ${SN_CORE_INCLUDE})
 
-add_library(nativium SHARED host.cpp canvas.cpp)
+add_library(nativium SHARED host.cpp canvas.cpp tracks.cpp)
 target_compile_options(nativium PRIVATE -O2 -Werror -fexceptions -frtti -fvisibility=hidden -ffunction-sections -fdata-sections)
 target_link_options(nativium PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 target_link_libraries(nativium hermes-engine::hermesvm jsi nativium_core android log)

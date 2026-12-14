@@ -363,3 +363,100 @@ export async function transceivers(): Promise<unknown> {
   other.close();
   return results;
 }
+
+export async function sendVideo(): Promise<string> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  const context = canvas.getContext("2d");
+  const timer = setInterval(() => {
+    if (context == null) return;
+    context.fillStyle = "rgb(220 30 30)";
+    context.fillRect(0, 0, 80, 60);
+  }, 33);
+  const peer = new RTCPeerConnection();
+  peer.addTrack(canvas.captureStream(30).getVideoTracks()[0]!);
+  Reflect.set(globalThis, "sending", { peer, timer });
+  const done = new Promise<void>((resolve) => {
+    peer.onicegatheringstatechange = () => {
+      if (peer.iceGatheringState === "complete") resolve();
+    };
+  });
+  await peer.setLocalDescription();
+  await done;
+  return peer.localDescription?.sdp ?? "";
+}
+
+export async function acceptVideo(remote: string): Promise<void> {
+  const { peer } = Reflect.get(globalThis, "sending") as {
+    peer: RTCPeerConnection;
+  };
+  await peer.setRemoteDescription({ type: "answer", sdp: remote });
+}
+
+export async function stopVideo(): Promise<void> {
+  const { peer, timer } = Reflect.get(globalThis, "sending") as {
+    peer: RTCPeerConnection;
+    timer: number;
+  };
+  clearInterval(timer);
+  peer.close();
+}
+
+export async function receiveVideo(remote: string): Promise<string> {
+  const pc = new RTCPeerConnection();
+  const received = new Promise<MediaStreamTrack>((resolve) => {
+    pc.ontrack = (event) => resolve(event.track);
+  });
+  Reflect.set(globalThis, "watching", { pc, received });
+  const done = new Promise<void>((resolve) => {
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    };
+  });
+  await pc.setRemoteDescription({ type: "offer", sdp: remote });
+  await pc.setLocalDescription();
+  await done;
+  return pc.localDescription?.sdp ?? "";
+}
+
+export async function playVideo(): Promise<unknown> {
+  const { pc, received } = Reflect.get(globalThis, "watching") as {
+    pc: RTCPeerConnection;
+    received: Promise<MediaStreamTrack>;
+  };
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.style.width = "160px";
+  video.style.height = "120px";
+  document.body.append(video);
+  const events: Array<string> = [];
+  for (const type of ["loadedmetadata", "playing"])
+    video.addEventListener(type, () => events.push(type), { once: true });
+  video.srcObject = new MediaStream([await received]);
+  await video.play();
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  let isRed = false;
+  try {
+    const context = canvas.getContext("2d");
+    context?.drawImage(video, 0, 0, 80, 60);
+    const [red = 0, green = 0, blue = 0] =
+      context?.getImageData(40, 30, 1, 1).data ?? [];
+    isRed = red > 150 && green < 100 && blue < 100;
+  } catch {
+    isRed = false;
+  }
+  const result = {
+    events,
+    size: [video.videoWidth, video.videoHeight],
+    state: [video.readyState, video.paused, video.duration],
+    isRed,
+  };
+  video.remove();
+  pc.close();
+  return result;
+}

@@ -8,11 +8,16 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
 import {
+  acceptVideo,
   answer,
   exchange,
   loopback,
   offer,
   pairs,
+  playVideo,
+  receiveVideo,
+  sendVideo,
+  stopVideo,
   transceivers,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
@@ -214,6 +219,21 @@ try {
         `chromium peer\n  ours ${JSON.stringify(echoed)}\n  chromium ${JSON.stringify(await peer.page.evaluate(pairs))}\n`,
       );
     results.push(["chromium peer", isEchoed]);
+    const sent = await peer.page.evaluate(sendVideo);
+    await peer.page.evaluate(acceptVideo, call(receiveVideo, sent) as string);
+    const played = call(playVideo);
+    await peer.page.evaluate(stopVideo);
+    const isPlayed = isDeepStrictEqual(played, {
+      events: ["loadedmetadata", "playing"],
+      size: [80, 60],
+      state: [4, false, null],
+      isRed: true,
+    });
+    if (!isPlayed)
+      process.stdout.write(
+        `video playback\n  ours ${JSON.stringify(played)}\n`,
+      );
+    results.push(["video playback", isPlayed]);
   } finally {
     await reference.close();
     if (peer !== reference) await peer.close();

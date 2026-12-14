@@ -83,6 +83,7 @@ internal class SnMediaView(
       ),
     ).build()
   private val texture = TextureView(context)
+  private val stream = TrackSurface(context) { fitVideo() }
   private val posterView = ImageView(context)
   private val cueOverlay = CueOverlay(context)
   private val controls = PlayerControlView(context)
@@ -177,6 +178,8 @@ internal class SnMediaView(
     texture.surfaceTextureListener = this
     player.setVideoTextureView(texture)
     addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    stream.visibility = GONE
+    addView(stream, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     posterView.scaleType = ImageView.ScaleType.FIT_CENTER
     posterView.visibility = GONE
     addView(posterView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -202,6 +205,7 @@ internal class SnMediaView(
     if (changed.position) position = props.position
     if (changed.cues) cueOverlay.cues = props.cues
     if (changed.src) load(props.src)
+    if (changed.track) stream.track = props.track
     if (changed.playing) wantsPlaying = props.playing
   }
 
@@ -355,23 +359,25 @@ internal class SnMediaView(
 
   override fun frame(previous: Int): MediaFrame? {
     val id = previous
-    val size = player.videoSize
-    if (size.width <= 0 || size.height <= 0 || !texture.isAvailable) return null
-    val bitmap = texture.getBitmap(size.width, size.height) ?: return null
+    val view = if (stream.isAttached) stream else texture
+    val frameWidth = if (stream.isAttached) stream.videoWidth else player.videoSize.width
+    val frameHeight = if (stream.isAttached) stream.videoHeight else player.videoSize.height
+    if (frameWidth <= 0 || frameHeight <= 0 || !view.isAvailable) return null
+    val bitmap = view.getBitmap(frameWidth, frameHeight) ?: return null
     val buffer = ByteBuffer.allocateDirect(bitmap.byteCount)
     bitmap.copyPixelsToBuffer(buffer)
     bitmap.recycle()
-    val stored = CanvasBridge.putImage(id, size.width, size.height, buffer)
-    return if (stored == 0) null else MediaFrame(stored, size.width, size.height)
+    val stored = CanvasBridge.putImage(id, frameWidth, frameHeight, buffer)
+    return if (stored == 0) null else MediaFrame(stored, frameWidth, frameHeight)
   }
 
   private fun fitVideo() {
     val size = player.videoSize
     val boxWidth = width.toFloat()
     val boxHeight = height.toFloat()
-    if (size.width <= 0 || size.height <= 0 || boxWidth <= 0 || boxHeight <= 0) return
-    val videoWidth = size.width * size.pixelWidthHeightRatio
-    val videoHeight = size.height.toFloat()
+    val videoWidth = if (stream.isAttached) stream.videoWidth.toFloat() else size.width * size.pixelWidthHeightRatio
+    val videoHeight = if (stream.isAttached) stream.videoHeight.toFloat() else size.height.toFloat()
+    if (videoWidth <= 0 || videoHeight <= 0 || boxWidth <= 0 || boxHeight <= 0) return
     val contain = min(boxWidth / videoWidth, boxHeight / videoHeight)
     val density = resources.displayMetrics.density
     val scale = when (fit) {
@@ -388,6 +394,7 @@ internal class SnMediaView(
     transform.setScale(drawnWidth / boxWidth, drawnHeight / boxHeight)
     transform.postTranslate(left, top)
     texture.setTransform(transform)
+    stream.setTransform(transform)
     posterView.scaleType = when (fit) {
       "fill" -> ImageView.ScaleType.FIT_XY
       "cover" -> ImageView.ScaleType.CENTER_CROP
@@ -440,6 +447,7 @@ internal class SnMediaView(
   override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
   override fun close() {
+    stream.close()
     posterLoading?.dispose()
     main.removeCallbacks(ticker)
     dialog?.dismiss()

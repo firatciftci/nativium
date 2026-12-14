@@ -1,6 +1,8 @@
 use rustc_hash::FxHashMap as HashMap;
 use std::ffi::c_void;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
+
+static DELIVERY: RwLock<()> = RwLock::new(());
 
 pub const KIND_AUDIO: u32 = 0;
 pub const KIND_VIDEO: u32 = 1;
@@ -211,6 +213,7 @@ pub unsafe extern "C" fn sn_source_push_video(source: u32, frame: *const SnVideo
         ..frame
     };
     let sinks = registry().sinks(source);
+    let _delivering = DELIVERY.read();
     for (enabled, sink) in sinks {
         if let Some(video) = sink.video {
             video(sink.context, if enabled { &frame } else { &black });
@@ -234,6 +237,7 @@ pub unsafe extern "C" fn sn_source_push_audio(source: u32, frame: *const SnAudio
         samples: silence,
         ..frame
     };
+    let _delivering = DELIVERY.read();
     for (enabled, sink) in sinks {
         if let Some(audio) = sink.audio {
             audio(sink.context, if enabled { &frame } else { &quiet });
@@ -376,9 +380,12 @@ pub extern "C" fn sn_track_release(track: u32) {
         (control, found.sinks, released)
     };
     stop_source(control);
-    for (_, sink) in sinks {
-        if let Some(release) = sink.release {
-            release(sink.context);
+    {
+        let _releasing = DELIVERY.write();
+        for (_, sink) in sinks {
+            if let Some(release) = sink.release {
+                release(sink.context);
+            }
         }
     }
     if let Some(control) = released
@@ -461,6 +468,7 @@ pub extern "C" fn sn_track_remove_sink(track: u32, sink: u32) {
         found.sinks.retain(|(id, _)| *id != sink);
         removed
     };
+    let _releasing = DELIVERY.write();
     for sink in removed {
         if let Some(release) = sink.release {
             release(sink.context);

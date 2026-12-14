@@ -5,7 +5,14 @@ import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks, trackBinding } from "#headless-tracks";
 import * as mediastream from "#web/parts/mediastream";
 import * as webrtc from "#web/parts/webrtc";
-import { transceivers } from "./fixtures/webrtc-probes.ts";
+import {
+  acceptVideo,
+  playVideo,
+  receiveVideo,
+  sendVideo,
+  stopVideo,
+  transceivers,
+} from "./fixtures/webrtc-probes.ts";
 
 installWindow();
 Reflect.set(globalThis, "__nativium", {
@@ -171,6 +178,19 @@ describe.runIf(headlessWebRTC() != null)(
       expect(events).toEqual(["track video true", "unmute false"]);
       expect(frames).toBeGreaterThan(3);
       expect([settings.width, settings.height]).toEqual([80, 60]);
+    }, 30_000);
+
+    it("plays received video in a video element", async () => {
+      const sent = await page.evaluate(sendVideo);
+      await page.evaluate(acceptVideo, await receiveVideo(sent));
+      const played = (await playVideo()) as Record<string, unknown>;
+      await page.evaluate(stopVideo);
+      expect({ ...played, isRed: true }).toEqual({
+        events: ["loadedmetadata", "playing"],
+        size: [80, 60],
+        state: [4, false, Infinity],
+        isRed: true,
+      });
     }, 30_000);
   },
 );
