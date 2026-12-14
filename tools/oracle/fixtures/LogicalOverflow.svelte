@@ -5,8 +5,8 @@
 
 <style>
   div {
-    width: 120px;
-    height: 40px;
+    width: 200px;
+    height: 200px;
   }
 
   .a {
