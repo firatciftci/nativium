@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,8 +20,27 @@ const platform = serial == null ? "ios" : "android";
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
 const PORT = 5397;
-const app = path.join(root, "apps/counter");
 const modules = await assemble();
+const HEADERS = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+};
+
+function isolatedApp(): string {
+  const app = mkdtempSync(
+    path.join(root, "packages/core/test/fixtures/.dev-isolated-"),
+  );
+  writeFileSync(path.join(app, "main.ts"), "");
+  writeFileSync(
+    path.join(app, "package.json"),
+    JSON.stringify({ name: "isolated", private: true, type: "module" }),
+  );
+  writeFileSync(
+    path.join(app, "vite.config.ts"),
+    `import { nativium } from "@nativium/vite";\n\nexport default {\n  plugins: [nativium({ entry: "/main.ts" })],\n  server: { headers: ${JSON.stringify(HEADERS)} },\n};\n`,
+  );
+  return app;
+}
 
 function probe(code: string): string {
   return `Promise.resolve((${code})(${JSON.stringify(modules)})).then((value) => JSON.parse(JSON.stringify(value ?? null, (_, item) => (typeof item === "bigint" ? \`\${item}n\` : item))))`;
@@ -30,7 +50,7 @@ function say(line: string): void {
   process.stdout.write(`${line}\n`);
 }
 
-function drive(code: string): unknown {
+function drive(app: string, code: string): unknown {
   const output = execFileSync(
     process.execPath,
     [CLI, "drive", "eval", code, "--on", device ?? "", "--port", String(PORT)],
@@ -39,7 +59,7 @@ function drive(code: string): unknown {
   return JSON.parse(output) as unknown;
 }
 
-async function startServer(): Promise<ChildProcess> {
+async function startServer(app: string): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
     [CLI, "dev", platform, "--on", device ?? "", "--port", String(PORT)],
@@ -63,26 +83,34 @@ async function startServer(): Promise<ChildProcess> {
       });
     child.on("exit", (code) => {
       clearTimeout(timer);
-      reject(
-        new Error(`the dev server exited with ${code}:\n${output.join("")}`),
-      );
+      const error = `the dev server exited with ${code}:\n${output.join("")}`;
+      reject(new Error(error));
+      if (code !== 0 && code != null) say(error);
     });
   });
   return child;
 }
 
-async function connect(): Promise<string> {
+async function connect(
+  app: string,
+  isIsolated: boolean,
+  server: ChildProcess,
+): Promise<void> {
   let last = "";
   for (let attempt = 0; attempt < 90; attempt++) {
+    if (server.exitCode != null)
+      throw new Error(`the dev server exited with ${server.exitCode}`);
     try {
-      last = String(drive("typeof WebAssembly"));
-      if (last === "object") return last;
+      last = String(drive(app, "[typeof WebAssembly, crossOriginIsolated]"));
+      if (last === `object,${isIsolated}`) return;
     } catch (error) {
       last = String(error);
     }
     await delay(1000);
   }
-  throw new Error(`WebAssembly never showed up on ${device}: ${last}`);
+  throw new Error(
+    `WebAssembly${isIsolated ? " with cross-origin isolation" : ""} never showed up on ${device}: ${last}`,
+  );
 }
 
 if (process.env.DEVAPP === "1")
@@ -96,43 +124,59 @@ if (process.env.DEVAPP === "1")
     { cwd: root, stdio: "inherit" },
   );
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-await page.route("http://localhost/", async (route) =>
-  route.fulfill({
-    body: "<!doctype html><html><body></body></html>",
-    contentType: "text/html",
-  }),
-);
-await page.goto("http://localhost/");
-const server = await startServer();
-let failures = 0;
-try {
-  await connect();
-  for (const [name, { run, isolation }] of Object.entries(SCENARIOS)) {
-    if (!isolation.includes(false)) {
-      say(`${name} skipped: devices aren't cross-origin isolated`);
-      continue;
+
+async function pass(app: string, isIsolated: boolean): Promise<number> {
+  let failures = 0;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.route("http://localhost/", async (route) =>
+    route.fulfill({
+      body: "<!doctype html><html><body></body></html>",
+      contentType: "text/html",
+      ...(isIsolated && { headers: HEADERS }),
+    }),
+  );
+  await page.goto("http://localhost/");
+  const server = await startServer(app);
+  try {
+    await connect(app, isIsolated, server);
+    for (const [name, { run, isolation }] of Object.entries(SCENARIOS)) {
+      if (!isolation.includes(isIsolated)) continue;
+      const label = isIsolated ? `${name} (isolated)` : name;
+      const code = probe(run.toString());
+      const expected: unknown = await page.evaluate(code);
+      let actual: unknown;
+      try {
+        actual = drive(app, code);
+      } catch (error) {
+        actual = String(error);
+      }
+      if (isDeepStrictEqual(actual, expected)) {
+        say(`${label} ok`);
+        continue;
+      }
+      failures += 1;
+      say(`${label} FAILED`);
+      say(`  expected ${JSON.stringify(expected)}`);
+      say(`  actual   ${JSON.stringify(actual)}`);
     }
-    const code = probe(run.toString());
-    const expected: unknown = await page.evaluate(code);
-    let actual: unknown;
-    try {
-      actual = drive(code);
-    } catch (error) {
-      actual = String(error);
+  } finally {
+    if (server.exitCode == null) {
+      server.kill("SIGINT");
+      await new Promise((resolve) => server.once("exit", resolve));
     }
-    if (isDeepStrictEqual(actual, expected)) {
-      say(`${name} ok`);
-      continue;
-    }
-    failures += 1;
-    say(`${name} FAILED`);
-    say(`  expected ${JSON.stringify(expected)}`);
-    say(`  actual   ${JSON.stringify(actual)}`);
+    await page.close();
   }
+  return failures;
+}
+
+const isolated = isolatedApp();
+try {
+  const failures =
+    (await pass(path.join(root, "apps/counter"), false)) +
+    (await pass(isolated, true));
+  process.exitCode = failures > 0 ? 1 : 0;
 } finally {
-  server.kill("SIGINT");
+  rmSync(isolated, { recursive: true, force: true });
   await browser.close();
   if (platform === "ios") simctl(["shutdown", udid ?? ""]);
 }
-process.exitCode = failures > 0 ? 1 : 0;

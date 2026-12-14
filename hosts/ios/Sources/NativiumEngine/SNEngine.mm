@@ -10,6 +10,7 @@
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_tracks.hpp>
 #include <NativiumCore/nativium_units.hpp>
 #include <NativiumCore/nativium_workers.hpp>
 #include <hermes/hermes.h>
@@ -285,6 +286,7 @@ constexpr uint32_t TickChanged = 4;
 @interface SNEngine ()
 - (void)tick:(CADisplayLink *)link;
 - (void)drainPorts;
+- (void)drainUnits;
 @end
 
 static void wakePorts(void *context) {
@@ -304,6 +306,7 @@ static void wakePorts(void *context) {
  @public
   SnCore *_core;
   __weak id<SNEngineDelegate> _delegate;
+  nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::unordered_map<uint32_t, Timer> _timers;
   uint32_t _nextTimer;
@@ -632,6 +635,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
     _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports);
+    __weak SNEngine *weak = self;
+    _units = new nativium::UnitQueue([weak] {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weak drainUnits];
+      });
+    });
     _runtime = nativium::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -643,6 +652,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _workers->terminateAll();
   sn_ports_detach(_ports);
   delete _portsWake;
+  _units->close();
   _frames.clear();
   _timers.clear();
   _runtime.reset();
@@ -659,6 +669,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   dispatch_async(dispatch_get_main_queue(), ^{
     [weak drainPorts];
   });
+}
+
+- (void)drainUnits {
+  _units->drain([self](auto &&body) { enter(self, body); });
 }
 
 - (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
@@ -980,9 +994,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
-  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
-  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
-  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm");
+  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL", _units);
+  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
+  nativium::installTracks(rt, host, _units);
+  nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

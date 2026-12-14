@@ -327,7 +327,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     this.image = image
     updateInk()
     groupAlpha = opacity * effects.opacity
-    alpha = if (groupAlpha < 1f && overflow() > 0f) 1f else groupAlpha
+    alpha = if (groupAlpha < 1f && (overflow() > 0f || blend != 0)) 1f else groupAlpha
     configureField()
     place(parent)
     updateImage()
@@ -456,7 +456,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   fun refreshLayer() {
-    val isolates = flags and STACKING != 0 && container.nodes().any { it.blend != 0 }
+    isolates = flags and STACKING != 0 && container.nodes().any { it.blend != 0 }
     val filter = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S || effects.needsSoftware) null else effects.colorFilter()
     blender = blendPaint(blend)?.apply { colorFilter = filter }
     underlay =
@@ -469,7 +469,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
         null
       }
     setSoftBlend(if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && blend in SoftBlend.MODES) blend else 0)
-    if (blender != null || filter == null && !isolates) {
+    if (blender != null || filter == null) {
       if (layerType != LAYER_TYPE_NONE) setLayerType(LAYER_TYPE_NONE, null)
       return
     }
@@ -477,11 +477,29 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private var blender: Paint? = null
+  private var isolates = false
   private var underlay: Paint? = null
 
   override fun draw(canvas: Canvas) {
     if (rendering) return super.draw(canvas)
     if (Backdrop.skips(this)) return
+    if (!isolates) return drawBlended(canvas)
+    val isolated = canvas.saveLayer(isolationBounds(), null)
+    drawBlended(canvas)
+    canvas.restoreToCount(isolated)
+  }
+
+  private fun isolationBounds(): RectF {
+    val reach = overflow()
+    val bounds = RectF(-reach, -reach, width + reach, height + reach)
+    for (child in container.nodes()) {
+      val inset = child.overflow()
+      bounds.union(child.left - inset, child.top - inset, child.right + inset, child.bottom + inset)
+    }
+    return bounds
+  }
+
+  private fun drawBlended(canvas: Canvas) {
     val reach = overflow()
     val bounds = RectF(-reach, -reach, width + reach, height + reach)
     if (softBlend != 0) return drawSoftBlend(canvas, bounds, ceil(reach).toInt())
@@ -1081,7 +1099,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     clipContent(canvas, w, h)
     val left = imageRect[0] * density
     val top = imageRect[1] * density
-    canvas.drawBitmap(image, null, RectF(left, top, left + imageRect[2] * density, top + imageRect[3] * density), picture)
+    val right = left + imageRect[2] * density
+    val bottom = top + imageRect[3] * density
+    val target =
+      if (imageKey?.startsWith(SNAPSHOT_SCHEME) == true) {
+        RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
+      } else {
+        RectF(left, top, right, bottom)
+      }
+    canvas.drawBitmap(image, null, target, picture)
     canvas.restore()
   }
 

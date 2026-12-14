@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import type { GLHost } from "./web/parts/webgl/context.ts";
 import type { WebGPUHost } from "./web/parts/webgpu/wire.ts";
+import type { WebRTCHost } from "./web/parts/webrtc/wire.ts";
+import { trackBinding } from "./headless-tracks.ts";
 import { platform } from "./platform.ts";
 
 const SWIFTSHADER = 4;
@@ -20,15 +22,18 @@ const DAWN: Record<string, string> = {
 };
 
 type Addon = GLHost &
-  WebGPUHost & {
+  WebGPUHost &
+  Omit<WebRTCHost, "webrtcLoad"> & {
     init: (egl: string, gles: string, platform: number) => boolean;
     webgpuLoad: (path: string) => boolean;
+    webrtcLoad: (path: string, deliver: () => void, tracks: number) => boolean;
   };
 
 const loaded: {
   host: GLHost | null | undefined;
   webgpu: WebGPUHost | null | undefined;
-} = { host: undefined, webgpu: undefined };
+  webrtc: WebRTCHost | null | undefined;
+} = { host: undefined, webgpu: undefined, webrtc: undefined };
 
 function addon(): Addon {
   return createRequire(import.meta.url)(
@@ -69,4 +74,26 @@ export function headlessWebGPU(): WebGPUHost | null {
   if (!dawn.webgpuLoad(library)) return null;
   loaded.webgpu = dawn;
   return dawn;
+}
+
+export function webrtcFolder(): string {
+  return path.join(os.homedir(), ".cache", "nativium", "webrtc", platform);
+}
+
+export function headlessWebRTC(): WebRTCHost | null {
+  if (loaded.webrtc !== undefined) return loaded.webrtc;
+  loaded.webrtc = null;
+  if (!platform.startsWith("darwin")) return null;
+  const library = path.join(webrtcFolder(), "libnativium_webrtc.dylib");
+  if (!existsSync(library)) return null;
+  const native = addon();
+  loaded.webrtc = {
+    webrtcLoad: (deliver) =>
+      native.webrtcLoad(library, deliver, trackBinding.tracksTable()),
+    webrtcCall: (op, args, out, data, offset, length) =>
+      native.webrtcCall(op, args, out, data, offset, length),
+    webrtcPoll: (out) => native.webrtcPoll(out),
+    webrtcRelease: (id) => native.webrtcRelease(id),
+  };
+  return loaded.webrtc;
 }

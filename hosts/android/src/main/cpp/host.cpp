@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <nativium.h>
+#include <nativium_tracks.hpp>
 #include <nativium_units.hpp>
 #include <nativium_workers.hpp>
 #include <android/looper.h>
@@ -1053,6 +1054,8 @@ struct Host {
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
   ALooper* looper = nullptr;
   int portsFd = -1;
+  int unitsFd = -1;
+  nativium::UnitQueue* units = nullptr;
   uint32_t ports = 0;
   std::shared_ptr<BlockingFetch> fetches;
   std::unique_ptr<nativium::Workers> workers;
@@ -2291,9 +2294,11 @@ struct Host {
       bridge.setProperty(rt, stores[scope], store);
     }
     workers->install(rt, bridge);
-    nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so");
-    nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so");
-    nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so");
+    nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so", units);
+    nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so", units);
+    nativium::installTracks(rt, bridge, units);
+    nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
+    nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);
@@ -2673,6 +2678,14 @@ void wakePorts(void* context) {
   eventfd_write(static_cast<Host*>(context)->portsFd, 1);
 }
 
+int drainUnits(int fd, int, void* data) {
+  eventfd_t value = 0;
+  eventfd_read(fd, &value);
+  auto* host = static_cast<Host*>(data);
+  host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime); }); });
+  return 1;
+}
+
 int drainPorts(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
@@ -2760,6 +2773,9 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
+  host->unitsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  ALooper_addFd(host->looper, host->unitsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainUnits, host);
+  host->units = new nativium::UnitQueue([fd = host->unitsFd] { eventfd_write(fd, 1); });
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
   host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports);
   host->runtime = nativium::makeRuntime();
@@ -3341,6 +3357,9 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, j
   Host* host = from(handle);
   host->workers->terminateAll();
   sn_ports_detach(host->ports);
+  host->units->close();
+  ALooper_removeFd(host->looper, host->unitsFd);
+  close(host->unitsFd);
   ALooper_removeFd(host->looper, host->portsFd);
   ALooper_release(host->looper);
   close(host->portsFd);

@@ -48,6 +48,7 @@ pub(crate) struct Transition {
     nodes: Vec<(NodeId, Part, usize)>,
     generation: u32,
     hidden: Vec<NodeId>,
+    is_held: bool,
 }
 
 pub(crate) fn transition_rank(tree: &crate::tree::Tree, id: NodeId) -> Option<(String, usize)> {
@@ -186,6 +187,7 @@ impl Core {
             Err(name) => return json!({ "error": name }),
         };
         self.transition.generation += 1;
+        self.transition.is_held = true;
         let generation = self.transition.generation;
         self.transition.captures = named
             .iter()
@@ -231,6 +233,7 @@ impl Core {
     }
 
     fn start_transition(&mut self) -> Json {
+        self.transition.is_held = false;
         let named = match self.named() {
             Ok(named) => named,
             Err(name) => return json!({ "error": name }),
@@ -439,11 +442,16 @@ impl Core {
         }) || self.animation.has_events()
     }
 
+    pub fn rendering_held(&self) -> bool {
+        self.transition.is_held
+    }
+
     pub(crate) fn end_transition(&mut self) {
         let was_active = self.tree.transition.is_active || !self.transition.nodes.is_empty();
         self.drop_pseudos();
         self.transition.captures.clear();
         self.transition.hidden.clear();
+        self.transition.is_held = false;
         self.tree.transition = crate::tree::Transition::default();
         self.styler.set_agent_sheet(SHEET, None);
         if was_active {

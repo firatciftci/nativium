@@ -179,6 +179,18 @@ export const SCENARIOS: Record<string, Entry> = {
           (section) => [...new Uint8Array(section)],
         ),
         missing: WebAssembly.Module.customSections(module, "none").length,
+        replacement: ["a\u{FFFD}b", "a\u{DC01}b", "a\u{1F600}b"].map(
+          (name) =>
+            WebAssembly.Module.customSections(
+              new WebAssembly.Module(
+                new Uint8Array([
+                  0, 97, 115, 109, 1, 0, 0, 0, 0, 8, 5, 97, 239, 191, 189, 98,
+                  1, 2,
+                ]),
+              ),
+              name,
+            ).length,
+        ),
         kinds: WebAssembly.Module.imports(module),
       };
     },
@@ -275,7 +287,21 @@ export const SCENARIOS: Record<string, Entry> = {
             W[name] as unknown as new (...values: Array<unknown>) => object,
             args,
           );
+      const large = new Uint8Array(8 * 1024 * 1024 + 1);
+      const sectionSize = large.length - 13;
+      large.set([0, 97, 115, 109, 1, 0, 0, 0, 0]);
+      large.set(
+        [0, 1, 2, 3].map(
+          (index) =>
+            ((sectionSize >>> (7 * index)) & 127) | (index < 3 ? 128 : 0),
+        ),
+        9,
+      );
+      large.set([1, 120], 13);
+      const compiled = await WebAssembly.compile(large);
       return Promise.all([
+        settle(construct("Module", large)),
+        settle(construct("Instance", compiled)),
         settle(
           () => Reflect.apply(WebAssembly.Module, undefined, []) as unknown,
         ),
@@ -292,6 +318,11 @@ export const SCENARIOS: Record<string, Entry> = {
         settle(construct("Memory", {})),
         settle(construct("Memory", { initial: 70_000 })),
         settle(construct("Memory", { initial: 2, maximum: 1 })),
+        settle(construct("Memory", { minimum: 1 })),
+        settle(construct("Table", { element: "anyfunc", minimum: 1 })),
+        settle(construct("Memory", { initial: 2 ** 32 })),
+        settle(construct("Global", { value: "i64" }, 1)),
+        settle(() => W.validate?.(ArrayBuffer.prototype)),
         settle(construct("Global")),
         settle(construct("Global", { value: "x" })),
         settle(construct("Global", { value: "v128" })),
@@ -629,7 +660,33 @@ export const SCENARIOS: Record<string, Entry> = {
       const { instance } = await WebAssembly.instantiateStreaming(
         Promise.resolve(respond(bytes)),
       );
+      const payload = 2 + 256 * 1024;
+      const large = new Uint8Array(bytes.length + 4 + payload);
+      large.set(bytes);
+      large.set(
+        [
+          0,
+          (payload & 127) | 128,
+          ((payload >>> 7) & 127) | 128,
+          payload >>> 14,
+          1,
+          120,
+        ],
+        bytes.length,
+      );
+      const [largeModule, largeResult, truncated] = await Promise.all([
+        WebAssembly.compile(large),
+        WebAssembly.instantiate(large),
+        settle(async () => WebAssembly.compile(large.subarray(0, -1))),
+      ]);
       return {
+        large: [
+          WebAssembly.Module.customSections(largeModule, "x")[0]?.byteLength,
+          (
+            largeResult.instance.exports.add as (a: number, b: number) => number
+          )(4, 5),
+          (truncated as Array<unknown>)[0],
+        ],
         sum: (instance.exports.add as (a: number, b: number) => number)(2, 3),
         lengths: [
           WebAssembly.compileStreaming.length,
@@ -754,6 +811,46 @@ export const SCENARIOS: Record<string, Entry> = {
         const next = memory.toResizableBuffer();
         return [shape(next), next === resizable];
       });
+      const shared = new WebAssembly.Memory({
+        initial: 1,
+        maximum: 4,
+        shared: true,
+      });
+      const sharedShape = (buffer: SharedArrayBuffer): unknown => [
+        Object.prototype.toString.call(buffer),
+        buffer.byteLength,
+        buffer.growable,
+        buffer.maxByteLength,
+        Object.isFrozen(buffer),
+      ];
+      const fixedShared = shared.buffer as unknown as SharedArrayBuffer;
+      const growable =
+        shared.toResizableBuffer() as unknown as SharedArrayBuffer;
+      const sharedView = new Uint8Array(growable);
+      result.sharedResizable = [
+        sharedShape(growable),
+        sharedShape(fixedShared),
+        (shared.buffer as unknown) === growable,
+        (shared.toResizableBuffer() as unknown) === growable,
+      ];
+      result.sharedGrow = settle(() => {
+        growable.grow(2 * page);
+        return [sharedShape(growable), sharedView.length];
+      });
+      result.sharedGrowOdd = settle(() => growable.grow(2 * page + 3));
+      result.sharedGrowDown = settle(() => growable.grow(page));
+      result.sharedMemoryGrow = [
+        shared.grow(1),
+        sharedShape(growable),
+        (shared.buffer as unknown) === growable,
+      ];
+      const sharedFixed =
+        shared.toFixedLengthBuffer() as unknown as SharedArrayBuffer;
+      result.sharedFixed = [
+        sharedShape(sharedFixed),
+        (shared.buffer as unknown) === sharedFixed,
+        sharedShape(growable),
+      ];
       const unbounded = new WebAssembly.Memory({ initial: 1 });
       result.fixedTransfer = settle(() => unbounded.buffer.transfer());
       result.fixedPost = settle(() =>
@@ -773,6 +870,69 @@ export const SCENARIOS: Record<string, Entry> = {
         Reflect.apply(method("toResizableBuffer"), {}, []),
       );
       return result;
+    },
+  },
+  gc: {
+    title: "passes GC objects and i31 values to JavaScript like Chromium",
+    isolation: [false],
+    run: async () => {
+      const settle = (run: () => unknown): unknown => {
+        try {
+          return ["ok", run()];
+        } catch (error) {
+          return error instanceof Error
+            ? [error.constructor.name, error.message]
+            : ["thrown"];
+        }
+      };
+      const bytes = new Uint8Array([
+        0, 97, 115, 109, 1, 0, 0, 0, 1, 25, 5, 95, 1, 127, 1, 96, 0, 1, 100, 0,
+        96, 1, 110, 1, 110, 96, 1, 110, 1, 127, 96, 1, 127, 1, 110, 3, 5, 4, 1,
+        2, 3, 4, 7, 30, 4, 4, 109, 97, 107, 101, 0, 0, 2, 105, 100, 0, 1, 8,
+        105, 115, 83, 116, 114, 117, 99, 116, 0, 2, 3, 105, 51, 49, 0, 3, 10,
+        29, 4, 7, 0, 65, 42, 251, 0, 0, 11, 4, 0, 32, 0, 11, 7, 0, 32, 0, 251,
+        20, 0, 11, 6, 0, 32, 0, 251, 28, 11,
+      ]);
+      const exports = new WebAssembly.Instance(new WebAssembly.Module(bytes))
+        .exports as Record<string, (...args: Array<unknown>) => unknown>;
+      const call = (name: string, ...args: Array<unknown>): unknown =>
+        exports[name]?.(...args);
+      const struct = call("make") as object;
+      const marker = {};
+      return {
+        type: typeof struct,
+        prototype: Object.getPrototypeOf(struct) as unknown,
+        same: call("id", struct) === struct,
+        mapKey: new Map([[struct, 1]]).get(call("id", struct) as object),
+        isStruct: [struct, 5, marker, null].map((value) =>
+          call("isStruct", value),
+        ),
+        i31: [7, -1, 2 ** 30, -(2 ** 30)].map((value) => call("i31", value)),
+        roundTrip: [7, 2 ** 30, -0, 1.5, "x", true, undefined].map((value) =>
+          Object.is(call("id", value), value),
+        ),
+        marker: call("id", marker) === marker,
+        foo: Reflect.get(struct, "foo") as unknown,
+        has: "foo" in struct,
+        keys: Object.keys(struct),
+        set: settle(() => Reflect.set(struct, "foo", 1)),
+        receiver: settle(() => {
+          const target = {};
+          return [Reflect.set(struct, "foo", 1, target), target];
+        }),
+        child: settle(() => {
+          const child = Object.create(struct) as Record<string, unknown>;
+          child.foo = 1;
+          return child.foo;
+        }),
+        define: settle(() => Object.defineProperty(struct, "foo", {})),
+        remove: settle(() => Reflect.deleteProperty(struct, "foo")),
+        setPrototype: settle(() => Reflect.setPrototypeOf(struct, {})),
+        extensible: Object.isExtensible(struct),
+        freeze: settle(() => Object.freeze(struct)),
+        json: JSON.stringify([struct]),
+        tag: Object.prototype.toString.call(struct),
+      };
     },
   },
   sharing: {

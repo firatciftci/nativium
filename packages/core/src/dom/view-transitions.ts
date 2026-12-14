@@ -1,7 +1,9 @@
 import { document, flush, nativeHost, SNDocument, SNElement } from "#renderer";
 import { DOMException } from "#web/events";
+import { holdFrames, unheldFrame } from "./frame-hold.ts";
 
 const TOKEN = Symbol("ViewTransition");
+const UPDATE_TIMEOUT = 4000;
 
 type Phase = "pending" | "updated" | "done";
 
@@ -58,6 +60,7 @@ function shoot(result: unknown, isLive: boolean): void {
 }
 
 function release(state: TransitionState): void {
+  holdFrames(false);
   if (!state.isCaptured) return;
   state.isCaptured = false;
   transitionCall({ op: "transitionEnd" });
@@ -208,12 +211,6 @@ async function markHandled(promise: Promise<unknown>): Promise<void> {
   } catch {}
 }
 
-function nextFrame(run: () => void): void {
-  const request: unknown = Reflect.get(globalThis, "requestAnimationFrame");
-  if (typeof request === "function") Reflect.apply(request, globalThis, [run]);
-  else setTimeout(run, 0);
-}
-
 function start(
   scope: SNDocument | SNElement,
   argument: unknown,
@@ -263,12 +260,16 @@ function start(
     transitionCall({ op: "transitionBegin", types: [...types] });
     state.isCaptured = true;
   }
-  nextFrame(() => {
+  unheldFrame(() => {
     if (state.isCaptured && !state.isSkipped) {
       const result = transitionCall({ op: "transitionCapture" });
       const error = duplicate(result);
-      if (error == null) shoot(result, false);
-      else skip(transition, error);
+      if (error == null) {
+        shoot(result, false);
+        holdFrames(true);
+      } else {
+        skip(transition, error);
+      }
     }
     void runUpdate(transition, options.update);
   });
@@ -280,6 +281,16 @@ async function runUpdate(
   update: unknown,
 ): Promise<void> {
   const state = stateOf(transition);
+  const timeout = setTimeout(() => {
+    if (state.phase === "pending")
+      skip(
+        transition,
+        new DOMException(
+          "Transition was aborted because of timeout in DOM update. DOM update timed out",
+          "TimeoutError",
+        ),
+      );
+  }, UPDATE_TIMEOUT);
   try {
     if (typeof update === "function")
       await Reflect.apply(update, undefined, []);
@@ -287,6 +298,8 @@ async function runUpdate(
     state.rejectUpdate(error);
     skip(transition, error);
     return;
+  } finally {
+    clearTimeout(timeout);
   }
   state.phase = "updated";
   state.resolveUpdate();
@@ -295,7 +308,7 @@ async function runUpdate(
 
 function animate(transition: ViewTransition): void {
   const state = stateOf(transition);
-  nextFrame(() => {
+  unheldFrame(() => {
     if (state.isSkipped) return;
     if (state.isCaptured) {
       const result = transitionCall({ op: "transitionStart" });
@@ -304,6 +317,7 @@ function animate(transition: ViewTransition): void {
         skip(transition, error);
         return;
       }
+      holdFrames(false);
       shoot(result, true);
     }
     state.resolveReady();
@@ -312,7 +326,7 @@ function animate(transition: ViewTransition): void {
 }
 
 function watch(transition: ViewTransition): void {
-  nextFrame(() => {
+  unheldFrame(() => {
     const state = stateOf(transition);
     if (state.isSkipped || state.phase === "done") return;
     if (state.isCaptured && transitionCall({ op: "transitionBusy" }) === true)
