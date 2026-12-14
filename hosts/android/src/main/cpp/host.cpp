@@ -1674,7 +1674,7 @@ struct Host {
   void enter(Body&& body) {
     bool isTask = depth == 0 && taskDepth == 0;
     double start = isTask ? now() : 0;
-    if (isTask) sn_core_observe(core, start);
+    if (isTask && !frameRequested) sn_core_observe(core, start);
     ++depth;
     attempt(body);
     if (depth > 1) {

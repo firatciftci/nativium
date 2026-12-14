@@ -2634,7 +2634,9 @@ impl Core {
     }
 
     pub fn observe(&mut self, now: f64) {
-        self.animation.observe(now);
+        if !self.host_played.is_empty() {
+            self.animation.observe(now);
+        }
     }
 
     pub fn frame_update(&mut self) {

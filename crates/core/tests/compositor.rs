@@ -393,6 +393,15 @@ fn animations_the_host_plays_restyle_nothing_until_read() {
 }
 
 #[test]
+fn a_task_before_the_clock_offset_is_set_leaves_the_timeline_running() {
+    let (mut core, _) = core_with("");
+    core.observe(5000.0);
+    request(&mut core, json!({"op": "clock", "offset": -4000.0}));
+    core.tick(5100.0);
+    assert_eq!(request(&mut core, json!({"op": "time"}))["now"], 1100.0);
+}
+
+#[test]
 fn filtered_elements_keep_their_animations_on_the_core() {
     let (mut core, _) = started(&format!("{SLIDE} .a {{ filter: blur(1px) }}"));
     assert_eq!(core.compositor(), Vec::new());

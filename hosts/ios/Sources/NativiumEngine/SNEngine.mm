@@ -381,7 +381,7 @@ static bool enter(SNEngine *engine, Body &&body) {
   bool ok = true;
   bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
-  if (isTask && engine->_core != nullptr) sn_core_observe(engine->_core, start);
+  if (isTask && engine->_core != nullptr && (engine->_link == nil || engine->_link.paused)) sn_core_observe(engine->_core, start);
   engine->_depth++;
   attempt(rt, [&] { body(rt); }, ok);
   if (engine->_depth > 1) {
