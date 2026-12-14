@@ -10,6 +10,10 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
+## CSS
+
+- `:visited` never matches, so links always get their unvisited styles. Chrome matches it only for links to pages in the browser's history. `getComputedStyle` reports unvisited styles for those pages too
+
 ## DOM and web APIs
 
 These are the ones you're most likely to see:
