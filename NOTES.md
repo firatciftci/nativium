@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: requestIdleCallback
+
+- `requestIdleCallback()`, `cancelIdleCallback()`, and `IdleDeadline` follow Chromium (`packages/core/src/dom/idle.ts`). An idle period starts in a task after the callbacks are requested. If the page has an animation frame callback waiting, the period waits until a task after that frame and lasts one frame (16.7 ms). Otherwise, it lasts 50 ms. Each callback runs in turn with its microtasks before the next one, and a callback that is requested during a period waits for the next period. A callback whose `timeout` has passed runs with `didTimeout` set and no time left. An error that a callback throws goes to `reportError()` without stopping the others.
+- Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
+- `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
+
 ### 2026-12-13: frames in release builds, and srcdoc navigation
 
 - A release build runs frames the same way a development build does. In a release `--driver` build of `apps/counter`, the frame document, frame index, srcdoc navigation, and scoped registry probes match Chromium on sn-shared and sn-android-2.
