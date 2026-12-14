@@ -505,7 +505,7 @@ export class AudioContext extends BaseAudioContext {
         `${executing("resume", "AudioContext")}Cannot resume a closed AudioContext.`,
       );
     await request(this, "resume");
-    if (self.state !== "closed") setState(this, "running");
+    if (slot(this).state !== "closed") setState(this, "running");
     return undefined;
   }
 
@@ -516,7 +516,7 @@ export class AudioContext extends BaseAudioContext {
         `${executing("suspend", "AudioContext")}Cannot suspend a closed AudioContext.`,
       );
     await request(this, "suspend");
-    if (self.state !== "closed") setState(this, "suspended");
+    if (slot(this).state !== "closed") setState(this, "suspended");
     return undefined;
   }
 
