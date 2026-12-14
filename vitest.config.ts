@@ -20,7 +20,9 @@ export default defineConfig({
       "packages/cli/test/frameworks/release.ts",
     ],
     setupFiles: ["scripts/test-watchdog.ts"],
-    maxWorkers: process.env.NATIVIUM_TEST_WORKERS,
+    ...(process.env.NATIVIUM_TEST_WORKERS != null && {
+      maxWorkers: process.env.NATIVIUM_TEST_WORKERS,
+    }),
     css: { include: [/@awesome\.me\/webawesome/] },
     include: [
       "packages/*/test/**/*.test.ts",
