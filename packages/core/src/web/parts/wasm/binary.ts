@@ -9,10 +9,25 @@ function isDifferent(bytes: Uint8Array, expected: Array<number>): boolean {
   return expected.some((byte, index) => bytes[index] !== byte);
 }
 
+const arrayBufferLength: unknown = Reflect.getOwnPropertyDescriptor(
+  ArrayBuffer.prototype,
+  "byteLength",
+)?.get;
+
+function isBuffer(source: unknown): source is ArrayBuffer {
+  if (Object.prototype.toString.call(source) === "[object SharedArrayBuffer]")
+    return true;
+  try {
+    if (typeof arrayBufferLength !== "function") return false;
+    Reflect.apply(arrayBufferLength as () => number, source, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function copyBytes(source: unknown): Uint8Array | null {
-  const tag = Object.prototype.toString.call(source);
-  if (tag === "[object ArrayBuffer]" || tag === "[object SharedArrayBuffer]")
-    return new Uint8Array(source as ArrayBuffer).slice();
+  if (isBuffer(source)) return new Uint8Array(source).slice();
   if (ArrayBuffer.isView(source))
     return new Uint8Array(
       source.buffer,

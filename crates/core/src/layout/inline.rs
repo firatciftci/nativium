@@ -120,6 +120,7 @@ struct Piece {
     brk: u8,
 }
 
+#[derive(Clone)]
 pub(super) struct Fragment {
     pub node: NodeId,
     pub style_of: NodeId,
@@ -153,6 +154,7 @@ pub(super) struct Inline {
     pub arranged: Option<Cached>,
     pub fragments: Vec<Fragment>,
     pub lines: Vec<[f32; 4]>,
+    pub starts: Vec<u32>,
     pub changed: bool,
     pub height: Option<f32>,
     pub lead: f32,
@@ -688,6 +690,7 @@ impl Layout<'_> {
             changed: true,
             fragments: Vec::new(),
             lines: Vec::new(),
+            starts: Vec::new(),
             height: None,
             lead: 0.0,
             trim: [false; 2],
@@ -2053,6 +2056,11 @@ impl Layout<'_> {
             piece: 0,
             byte: inline.pieces.first().map_or(0, |piece| piece.start),
         };
+        let forced = if intrinsic {
+            None
+        } else {
+            self.line_stop(inline)
+        };
         while (cut.piece as usize) < count {
             let first = lines.is_empty();
             let after_hard = lines.last().is_some_and(|line: &LineSpan| line.hard);
@@ -2071,7 +2079,7 @@ impl Layout<'_> {
                 basis,
                 &mut fit,
                 &[],
-                None,
+                forced.filter(|&piece| piece > cut.piece as usize),
             );
             cut = line.end;
             lines.push(line);
@@ -2796,7 +2804,28 @@ impl Layout<'_> {
     }
 }
 
+impl Inline {
+    pub fn line_start(&self, index: usize) -> Option<(NodeId, u32, u32)> {
+        let piece = *self.starts.get(index)?;
+        let byte = self.pieces.get(piece as usize)?.start;
+        Some((self.boxes.first()?.element, piece, byte))
+    }
+}
+
 impl Layout<'_> {
+    fn line_stop(&self, inline: &Inline) -> Option<usize> {
+        let (node, piece, byte) = self.state.line_stop?;
+        (inline
+            .boxes
+            .first()
+            .is_some_and(|root| root.element == node)
+            && inline
+                .pieces
+                .get(piece as usize)
+                .is_some_and(|found| found.start == byte))
+        .then_some(piece as usize)
+    }
+
     pub(super) fn arrange(
         &mut self,
         inline: &mut Inline,
@@ -2806,7 +2835,9 @@ impl Layout<'_> {
     ) -> Arranged {
         let root = inline.boxes[0].element;
         let style = self.style(root).expect("styled");
+        let stop = self.line_stop(inline);
         if let Some(cached) = inline.arranged
+            && stop.is_none()
             && width >= cached.need - EPSILON
             && width < cached.limit - EPSILON
             && (!emit || cached.origin.is_some())
@@ -2842,7 +2873,7 @@ impl Layout<'_> {
         let atomics = self.atomics(inline, AvailableSpace::Definite(width), Some(width), true);
         let indent = Indent::of(style, snap(style.text_indent.resolve(width)));
         let (mut lines, fit) = self.break_lines(inline, &atomics, width, indent, false, width);
-        if !fit.retried {
+        if !fit.retried && stop.is_none() {
             self.rewrap(inline, &atomics, &mut lines, width, indent, style);
         }
         let clamp = (style.display == Display::WebkitBox && style.box_orient_vertical)
@@ -2851,6 +2882,7 @@ impl Layout<'_> {
             .map(|lines| lines as usize);
         let clips = style.overflow_x != taffy::Overflow::Visible;
         let reusable = fit.exact
+            && stop.is_none()
             && matches!(style.text_wrap_style, WrapStyle::Auto | WrapStyle::Stable)
             && clamp.is_none()
             && !(style.ellipsis && clips)
@@ -2874,6 +2906,7 @@ impl Layout<'_> {
         if emit {
             inline.fragments.clear();
             inline.lines.clear();
+            inline.starts.clear();
             inline.changed = true;
         }
         let mut arranged = Arranged {
@@ -2996,6 +3029,7 @@ impl Layout<'_> {
                     placed.right - placed.left,
                     placed.height,
                 ]);
+                inline.starts.push(line.start.piece);
             }
             top = line_top + placed.height;
             if !hidden {
@@ -3317,9 +3351,11 @@ impl Layout<'_> {
         if emit {
             inline.fragments.clear();
             inline.lines.clear();
+            inline.starts.clear();
             inline.changed = true;
         }
         inline.arranged = None;
+        let stop = self.line_stop(inline);
         let mut arranged = Arranged {
             height: 0.0,
             first: None,
@@ -3444,8 +3480,9 @@ impl Layout<'_> {
                 if !mid {
                     shaped_start = shaped;
                 }
+                let forced = stop.filter(|&piece| piece > cut.piece as usize);
                 let (line, stop) = self.break_line(
-                    inline, &atomics, cut, room, lead, false, width, &mut fit, &pending, None,
+                    inline, &atomics, cut, room, lead, false, width, &mut fit, &pending, forced,
                 );
                 if let Some((float, before)) = stop {
                     pending[float] = false;
@@ -3534,6 +3571,7 @@ impl Layout<'_> {
                     placed.right - placed.left,
                     placed.height,
                 ]);
+                inline.starts.push(cut.piece);
             }
             top = slot[1] + placed.height;
             arranged.height = top;

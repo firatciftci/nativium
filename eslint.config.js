@@ -139,6 +139,8 @@ export default antfu(
       "tools/oracle/test/**",
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
+      "packages/core/test/wasm-wpt.ts",
+      "packages/core/test/wasm-wpt.test.ts",
       "packages/core/test/cts.test.ts",
       "packages/cli/test/frameworks/release.ts",
     ],
@@ -159,7 +161,12 @@ export default antfu(
     },
   },
   {
-    files: ["packages/core/src/web/clone.ts", "packages/core/src/web/keys.ts"],
+    files: [
+      "packages/core/src/web/clone.ts",
+      "packages/core/src/web/keys.ts",
+      "packages/core/src/web/parts/wasm/runtime.ts",
+      "packages/core/src/web/parts/wasm/strings.ts",
+    ],
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
