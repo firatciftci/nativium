@@ -706,6 +706,11 @@ impl Core {
         if let Some(answer) = cssom::request(&parsed) {
             return answer.to_string();
         }
+        if parsed.get("op").and_then(serde_json::Value::as_str) == Some("pending")
+            && !self.may_snap()
+        {
+            return serde_json::Value::Null.to_string();
+        }
         self.update();
         let ops: Vec<serde_json::Value> = match parsed {
             serde_json::Value::Array(list) => list,
@@ -1066,6 +1071,15 @@ impl Core {
                 self.tree
                     .element(id)
                     .is_some_and(|element| style::uses_query_units(&element.style_attr))
+            })
+    }
+
+    fn may_snap(&self) -> bool {
+        self.styler.dependencies().snaps
+            || (0..self.tree.capacity() as NodeId).any(|id| {
+                self.tree
+                    .element(id)
+                    .is_some_and(|element| style::declares_snap_inline(&element.style_attr))
             })
     }
 

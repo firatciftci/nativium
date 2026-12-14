@@ -5348,6 +5348,15 @@ pub struct Dependencies {
     pub focus_within: bool,
     pub containers: bool,
     pub query_units: bool,
+    pub snaps: bool,
+}
+
+fn declares_snap(declaration: &Declaration) -> bool {
+    declaration.name == "scroll-snap-type"
+}
+
+pub fn declares_snap_inline(css: &str) -> bool {
+    css.contains("scroll-snap-type")
 }
 
 fn box_parent_display(lookup: &Lookup, id: NodeId, parent: &ComputedStyle) -> Display {
@@ -6320,6 +6329,12 @@ impl Styler {
         let mut dependencies = Dependencies::default();
         let mut invalidation = crate::invalidation::Map::default();
         for entry in &self.entries {
+            dependencies.snaps |= entry
+                .sheet
+                .keyframes
+                .iter()
+                .flat_map(|keyframes| keyframes.frames.iter())
+                .any(|(_, declarations)| declarations.iter().any(declares_snap));
             for rule in &entry.sheet.rules {
                 for selector in &rule.selectors {
                     invalidation.add(selector);
@@ -6329,6 +6344,7 @@ impl Styler {
                     .iter()
                     .any(|declaration| uses_query_units(&declaration.value));
                 dependencies.query_units |= query_units;
+                dependencies.snaps |= rule.declarations.iter().any(declares_snap);
                 dependencies.containers |= query_units || !rule.containers.is_empty();
                 for selector in &rule.selectors {
                     let text = selector.to_css_string();
