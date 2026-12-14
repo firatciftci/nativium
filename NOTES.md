@@ -2528,6 +2528,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.
 - `touch-action` doesn't support `pan-left`, `pan-right`, `pan-up`, and `pan-down`; since the core doesn't zoom, `pinch-zoom` changes nothing.
+- On devices, `scripts/webrtc/device.ts` runs each WPT file in the app's own realm, so an `<iframe src=".">` (as in the `sframe-transform` files) loads the dev app and makes the next file end in a harness error; those files stay out of the WebRTC subset until each one runs in a fresh frame.
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.
 - `<track>` subtitles, `textTracks`, `navigator.mediaSession`, and `preload="none"` aren't implemented, and on iOS a video ignores `object-position`.
