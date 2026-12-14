@@ -30,10 +30,14 @@ import {
   wptCases,
   wptDifferences,
 } from "#core-test/wasm-wpt";
+import { adbPath, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 const device = process.env.SN_DEVICE;
-const serial = process.env.ANDROID_SERIAL;
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 if (device == null || (serial == null && udid == null))
   throw new Error(
@@ -316,7 +320,7 @@ async function release(): Promise<number> {
 }
 
 function adb(...args: Array<string>): string {
-  return execFileSync("adb", ["-s", serial ?? "", ...args], {
+  return execFileSync(adbPath(), ["-s", serial ?? "", ...args], {
     encoding: "utf8",
   });
 }

@@ -1,67 +1,161 @@
 import type { ViteDevServer } from "vite";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { registerHooks } from "node:module";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { createServer } from "vite";
 import type { Controller } from "#core/dev/index";
+import { buildAndroid } from "#cli/android";
+import { bundleApp } from "#cli/build";
+import { buildIos } from "#cli/ios";
 import { nativeApi } from "#vite/integration";
+import { notePackage, ownerOf, pinPackages } from "#vite/pinned";
+import { adbPath, emulator, adb as guardedAdb } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Platform = "ios" | "android";
 type Route = { href: string; total: number; longest: number };
+type Rest = { dropped: number; hz: number; engineHz?: number };
 type Report = {
   app: string;
   failures: Array<string>;
   coldStart: number | null;
   memoryPeak: number | null;
-  restDropped: number | null;
+  rest: Rest | null;
   route: Route | null;
 };
 type Session = { controller: Controller; target: string };
 
 const { values: options, positionals } = parseArgs({
   allowPositionals: true,
-  options: { route: { type: "string", default: "a[href]" } },
+  options: {
+    route: { type: "string", default: "a[href]" },
+    origin: { type: "string" },
+  },
 });
 const [platformArgument = "", ...picked] = positionals;
 if (platformArgument !== "ios" && platformArgument !== "android")
   throw new Error(
-    "usage: pnpm verify:device ios|android [app name or folder...] [--route <link selector>]",
+    "usage: pnpm verify:device ios|android [app name or folder...] [--route <link selector>] [--origin <url>]",
   );
 const platform: Platform = platformArgument;
 const repo = path.resolve(import.meta.dirname, "..");
-const CLI = path.join(repo, "packages/cli/src/cli.ts");
 const TEAM = process.env.NATIVIUM_TEAM ?? "55PN4MC8Q6";
 const APPS = ["counter", "todo", "feed", "corpus"];
 const PORT = platform === "ios" ? 5395 : 5396;
 const simulator = process.env.SN_SIMULATOR_UDID;
 const sdk =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const adbPath = path.join(sdk, "platform-tools", "adb");
+const isInRepo = (file: string): boolean =>
+  file.startsWith(`${repo}${path.sep}`);
+const farm = mkdtempSync(path.join(tmpdir(), "verify-device-packages-"));
+process.on("exit", () => {
+  rmSync(farm, { recursive: true, force: true });
+});
+mkdirSync(path.join(farm, "node_modules", "@nativium"), { recursive: true });
+writeFileSync(path.join(farm, "package.json"), "{}");
+const folders = ["packages", "hosts"].flatMap((group) =>
+  readdirSync(path.join(repo, group)).map((folder) =>
+    path.join(repo, group, folder),
+  ),
+);
+for (const folder of folders) {
+  const manifest = path.join(folder, "package.json");
+  if (!existsSync(manifest)) continue;
+  const { name = "" } = JSON.parse(readFileSync(manifest, "utf8")) as {
+    name?: string;
+  };
+  if (name.startsWith("@nativium/"))
+    symlinkSync(folder, path.join(farm, "node_modules", name));
+}
+const pin = pinPackages(farm);
+const farmURL = pathToFileURL(path.join(farm, "index.js")).href;
+function exportTargets(target: unknown): Array<string> {
+  if (typeof target === "string") return [target];
+  if (target == null || typeof target !== "object") return [];
+  return Object.values(target).flatMap((value) => exportTargets(value));
+}
+
+function bareSpecifier(file: string): string | null {
+  const owner = ownerOf(path.dirname(file));
+  if (
+    owner == null ||
+    !owner.name.startsWith("@nativium/") ||
+    isInRepo(owner.root)
+  )
+    return null;
+  const relative = `./${path.relative(owner.root, file).split(path.sep).join("/")}`;
+  const { exports } = JSON.parse(
+    readFileSync(path.join(owner.root, "package.json"), "utf8"),
+  ) as { exports?: unknown };
+  const entries: Array<[string, unknown]> =
+    typeof exports === "string"
+      ? [[".", exports]]
+      : Object.entries(exports ?? {});
+  for (const [key, target] of entries)
+    for (const leaf of exportTargets(target)) {
+      if (leaf === relative) return `${owner.name}${key.slice(1)}`;
+      const [before = "", after = ""] = leaf.split("*", 2);
+      if (
+        leaf.includes("*") &&
+        relative.startsWith(before) &&
+        relative.endsWith(after)
+      )
+        return `${owner.name}${key
+          .slice(1)
+          .split("*")
+          .join(
+            relative.slice(before.length, relative.length - after.length),
+          )}`;
+    }
+  return owner.name;
+}
+
+registerHooks({
+  resolve(specifier, context, next) {
+    const isOutside =
+      context.parentURL?.startsWith("file:") === true &&
+      !isInRepo(fileURLToPath(context.parentURL));
+    const resolved = next(
+      specifier,
+      isOutside && specifier.startsWith("@nativium/")
+        ? { ...context, parentURL: farmURL }
+        : context,
+    );
+    if (!resolved.url.startsWith("file:")) return resolved;
+    const bare = bareSpecifier(fileURLToPath(resolved.url));
+    const pinned =
+      bare == null ? resolved : next(bare, { ...context, parentURL: farmURL });
+    notePackage(fileURLToPath(pinned.url));
+    return pinned;
+  },
+});
 
 function say(line: string): void {
   process.stdout.write(`${line}\n`);
 }
 
-function run(command: string, args: Array<string>, cwd = repo): string {
+function run(command: string, args: Array<string>): string {
   return execFileSync(command, args, {
-    cwd,
+    cwd: repo,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 64 * 1024 * 1024,
   });
-}
-
-function find(folder: string, pattern: RegExp): string {
-  const entries = readdirSync(folder, { recursive: true, withFileTypes: true });
-  for (const entry of entries)
-    if (pattern.test(entry.name))
-      return path.join(entry.parentPath, entry.name);
-  throw new Error(`no ${String(pattern)} in ${folder}`);
 }
 
 function plist(app: string, key: string): string {
@@ -137,21 +231,21 @@ function androidSerial(): string {
   const leased = process.env.ANDROID_SERIAL;
   if (leased != null) {
     say(`Android device: ${leased}`);
-    return leased;
+    return emulator(leased);
   }
   say(
     "On the Android phone, turn on USB debugging and accept the Allow USB debugging prompt.",
   );
-  const serial = physicalAndroid(run(adbPath, ["devices", "-l"]));
+  const serial = physicalAndroid(run(adbPath(), ["devices", "-l"]));
   say(`Android phone: ${serial}`);
-  return serial;
+  return emulator(serial);
 }
 
 const device =
   platform === "android" ? androidSerial() : (simulator ?? iphone());
 const isPhone = platform === "ios" && simulator == null;
 const adb = (...args: Array<string>): string =>
-  run(adbPath, ["-s", device, ...args]);
+  guardedAdb(device, args, { cwd: repo, stdio: ["ignore", "pipe", "inherit"] });
 
 function hostAddress(): string {
   if (!isPhone) return "localhost";
@@ -163,46 +257,45 @@ function hostAddress(): string {
   throw new Error("this Mac has no network address the iPhone can reach");
 }
 
-function build(root: string): string {
-  if (platform === "android") {
-    run(process.execPath, [CLI, "build", "android", "--driver"], root);
-    return find(path.join(root, "dist/android"), /\.apk$/);
-  }
-  if (simulator != null) {
-    run(
-      process.execPath,
-      [CLI, "build", "ios", "--simulator", "--driver"],
-      root,
+async function build(root: string): Promise<string> {
+  process.chdir(root);
+  try {
+    const app = await bundleApp(root, {
+      hasDriver: true,
+      ...(options.origin != null && { origin: options.origin }),
+    });
+    if (platform === "android") return buildAndroid(app)[0] ?? "";
+    const [built = ""] = await buildIos(app, {
+      simulator: simulator != null,
+      team: undefined,
+    });
+    if (simulator != null) return built;
+    const project = path.join(root, ".nativium/ios");
+    run("xcodebuild", [
+      "-project",
+      path.join(project, `${app.product}.xcodeproj`),
+      "-scheme",
+      app.product,
+      "-configuration",
+      "Release",
+      "-derivedDataPath",
+      path.join(project, "build"),
+      "-destination",
+      "generic/platform=iOS",
+      "-allowProvisioningUpdates",
+      `DEVELOPMENT_TEAM=${TEAM}`,
+      "CODE_SIGN_STYLE=Automatic",
+      "-quiet",
+      "build",
+    ]);
+    return path.join(
+      project,
+      "build/Build/Products/Release-iphoneos",
+      `${app.product}.app`,
     );
-    return find(path.join(root, "dist/ios"), /\.app$/);
+  } finally {
+    process.chdir(repo);
   }
-  run(process.execPath, [CLI, "build", "ios", "--driver"], root);
-  const project = path.join(root, ".nativium/ios");
-  const name = readdirSync(project).find((file) => file.endsWith(".xcodeproj"));
-  if (name == null) throw new Error("the iOS project is missing");
-  const product = name.slice(0, -".xcodeproj".length);
-  run("xcodebuild", [
-    "-project",
-    path.join(project, name),
-    "-scheme",
-    product,
-    "-configuration",
-    "Release",
-    "-derivedDataPath",
-    path.join(project, "signed"),
-    "-destination",
-    "generic/platform=iOS",
-    "-allowProvisioningUpdates",
-    `DEVELOPMENT_TEAM=${TEAM}`,
-    "CODE_SIGN_STYLE=Automatic",
-    "-quiet",
-    "build",
-  ]);
-  return path.join(
-    project,
-    "signed/Build/Products/Release-iphoneos",
-    `${product}.app`,
-  );
 }
 
 function install(app: string): string {
@@ -431,38 +524,67 @@ function checkCorpus(server: string, failures: Array<string>): void {
   say(`  ${lines.at(-1) ?? "the corpus printed nothing"}`);
 }
 
-function missedVsyncs(framestats: string): number {
+function displayInterval(): number {
+  const rate = /mActiveRenderFrameRate=([\d.]+)/.exec(
+    adb("shell", "dumpsys", "display"),
+  )?.[1];
+  if (rate == null) throw new Error("dumpsys display printed no frame rate");
+  return 1000 / Number(rate);
+}
+
+function missedVsyncs(framestats: string): Rest {
   const lines = framestats.split("\n");
   const start = lines.findIndex((line) => line.startsWith("---PROFILEDATA---"));
   if (start === -1) throw new Error("dumpsys gfxinfo printed no frame data");
   const header = (lines[start + 1] ?? "").split(",");
   const flags = header.indexOf("Flags");
   const vsync = header.indexOf("IntendedVsync");
-  const times: Array<number> = [];
+  const interval = header.indexOf("FrameInterval");
+  const fallback = displayInterval();
+  const frames: Array<{ time: number; interval: number }> = [];
   const rows = lines.slice(start + 2);
   for (const line of rows) {
     if (line.startsWith("---PROFILEDATA---")) break;
     const cells = line.split(",").map(Number);
-    if (cells.length >= header.length - 1 && cells[flags] === 0)
-      times.push((cells[vsync] ?? 0) / 1e6);
+    if (cells.length < header.length - 1 || cells[flags] !== 0) continue;
+    const reported = (cells[interval] ?? 0) / 1e6;
+    frames.push({
+      time: (cells[vsync] ?? 0) / 1e6,
+      interval: reported > 0 ? reported : fallback,
+    });
   }
-  let missed = 0;
-  for (const [index, time] of times.entries()) {
-    const gap = time - (times[index - 1] ?? time);
-    if (gap > 25) missed += Math.round(gap / 16.67) - 1;
+  let dropped = 0;
+  for (const [index, frame] of frames.entries()) {
+    const gap = frame.time - (frames[index - 1]?.time ?? frame.time);
+    if (gap > frame.interval * 1.5)
+      dropped += Math.round(gap / frame.interval) - 1;
   }
-  return missed;
+  const intervals = frames
+    .map((frame) => frame.interval)
+    .toSorted((a, b) => a - b);
+  const typical = intervals[Math.floor(intervals.length / 2)] ?? fallback;
+  return { dropped, hz: Math.round(1000 / typical) };
 }
 
-async function droppedAtRest(session: Session, id: string): Promise<number> {
+async function droppedAtRest(session: Session, id: string): Promise<Rest> {
   await delay(5000);
   if (platform === "ios") {
     const frames = (await session.controller.drive(
       "frames",
       ["html", "0", "5000"],
       session.target,
-    )) as { droppedFrames: number };
-    return frames.droppedFrames;
+    )) as {
+      droppedFrames: number;
+      frameBudgetMilliseconds: number;
+      animationFrameRateMaximum?: number;
+    };
+    return {
+      dropped: frames.droppedFrames,
+      hz: Math.round(1000 / frames.frameBudgetMilliseconds),
+      ...(frames.animationFrameRateMaximum != null && {
+        engineHz: frames.animationFrameRateMaximum,
+      }),
+    };
   }
   adb("shell", "dumpsys", "gfxinfo", id, "reset");
   await delay(5000);
@@ -508,7 +630,8 @@ async function startHub(
         strictPort: true,
       },
     });
-    const origin = nativeApi(server.config.plugins)?.app.origin;
+    const origin =
+      options.origin ?? nativeApi(server.config.plugins)?.app.origin;
     const url = origin == null ? null : new URL(origin);
     const isLocal =
       url != null &&
@@ -555,6 +678,17 @@ async function runChecks(
   return session;
 }
 
+function foreignPackages(): Array<string> {
+  const roots = [...pin.seen].toSorted(([a], [b]) => a.localeCompare(b));
+  const foreign: Array<string> = [];
+  for (const [name, root] of roots) {
+    say(`  ${name}: ${root}`);
+    if (!isInRepo(root))
+      foreign.push(`${name} resolved to ${root}, outside ${repo}`);
+  }
+  return foreign;
+}
+
 async function verify(app: string): Promise<Report> {
   const root = app.includes("/")
     ? path.resolve(process.env.INIT_CWD ?? process.cwd(), app)
@@ -566,13 +700,14 @@ async function verify(app: string): Promise<Report> {
     failures,
     coldStart: null,
     memoryPeak: null,
-    restDropped: null,
+    rest: null,
     route: null,
   };
   say(`== ${name}`);
+  pin.seen.clear();
   let id: string;
   try {
-    id = install(build(root));
+    id = install(await build(root));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     failures.push(
@@ -591,6 +726,12 @@ async function verify(app: string): Promise<Report> {
     return report;
   }
   const { server, port } = hubServer;
+  failures.push(...foreignPackages());
+  if (failures.length > 0) {
+    stopApp(id);
+    await server.close();
+    return report;
+  }
   const hub = `http://${hostAddress()}:${port}/`;
   let session: Session | null = null;
   try {
@@ -600,7 +741,7 @@ async function verify(app: string): Promise<Report> {
     const painted = await paintedAt(session);
     report.coldStart =
       reported ?? (painted == null ? null : Math.round(painted - launched));
-    report.restDropped = await droppedAtRest(session, id);
+    report.rest = await droppedAtRest(session, id);
 
     session = await runChecks(name, session, failures, hub, async () => {
       launch(id, hub);
@@ -641,7 +782,10 @@ function summary(report: Report): Array<string> {
     report.memoryPeak == null
       ? "?"
       : `${Math.round(report.memoryPeak / 1_048_576)} MB`;
-  const rest = report.restDropped == null ? "?" : String(report.restDropped);
+  const rest =
+    report.rest == null
+      ? "?"
+      : `${report.rest.dropped} at ${report.rest.hz} Hz${report.rest.engineHz == null ? "" : ` (engine frames up to ${report.rest.engineHz} Hz)`}`;
   const route =
     report.route == null
       ? "no link to follow"

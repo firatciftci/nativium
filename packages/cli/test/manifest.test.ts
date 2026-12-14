@@ -80,6 +80,16 @@ it("writes the manifest's settings into the iOS project", () => {
   });
 });
 
+it("lets an iPhone app animate at a ProMotion display's full rate", () => {
+  const target = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  }).targets[app.product];
+  expect(target?.info.properties.CADisableMinimumFrameDurationOnPhone).toBe(
+    true,
+  );
+});
+
 it("writes the manifest's settings into the Android project", () => {
   const overlay = manifestOverlay(app, androidProject(app));
   expect(overlay).toContain('android:autoVerify="true"');

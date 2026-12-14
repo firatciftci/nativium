@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: ProMotion runs Core Animation at the display's rate and rAF at 60 Hz
+
+- iOS apps now set `CADisableMinimumFrameDurationOnPhone`. Without it, Core Animation never runs faster than 60 Hz on an iPhone, which capped the animations the host plays and native scrolling, while Safari and a native app run them at the display's rate (120 Hz on ProMotion).
+- `requestAnimationFrame` follows Safari, which delivers rendering updates near 60 Hz on iPhone. The engine's frame link and the canvas link both ask for exactly 60 Hz (`preferredFrameRateRange` of 60, 60, 60), so JavaScript and the core tick at 60 Hz while Core Animation stays free. The `frames` driver command reports the range the engine's link asked for as `animationFrameRateMaximum`. The frame probe reports the display's frame budget.
+- Android doesn't cap anything, because Chrome runs rAF at the display's rate (90 Hz on a Pixel 6a).
+- Prior art checked: WebKit's `UnifiedWebPreferences.yaml` on main (https://github.com/WebKit/WebKit/blob/main/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml) sets `PreferPageRenderingUpdatesNear60FPSEnabled` to `default: true` and sets it to false only on `PLATFORM(VISION)`. Its description reads: "Prefer page rendering updates near 60 frames per second rather than using the display's refresh rate". Apple's "Optimizing iPhone and iPad apps to support ProMotion displays" (https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) says that without the key, Core Animation won't use refresh rates above 60 Hz.
+
 ### 2026-12-14: Android animations stay on the UI thread, and long tasks get shorter
 
 - On Android, the core ticks every animation on the UI thread, which also runs JavaScript, so a long task stops every animation until it ends. Chrome on Android keeps `transform`, `opacity`, and `filter` animations running on its compositor thread.
@@ -18,6 +25,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `pnpm corpus <chromium|headless|ios|android> [routes...]` (`scripts/corpus.ts`) always runs Chromium first, emulating a phone, and then the lane you name. The device lanes run under `heavy.ts --device`, so the lease names the simulator or emulator. Results go to `apps/corpus/.nativium/corpus/<lane>.json`. The corpus isn't part of `pnpm fast` or the merge gate; it runs at rung checkpoints and before a release.
 - The corpus found five bugs, all fixed: Because `NodeIterator` skipped the pre-removing steps, DOMPurify missed nodes that it had unwrapped. The offset geometry included transforms, and `offsetParent` was always the body. Because `depthRange` and `clearDepth` never reached the GL context, MapLibre's opaque fills didn't draw. The headless host never loaded the `@font-face` faces that text used. `drive type` entered a whole string into an editor in one task, where a keyboard takes one task per key.
 - On 2026-12-14, 34 of 36 routes passed headless, 33 on sn-shared, and 31 on sn-android-2. hls.js needs `MediaSource` and howler.js needs `AudioContext` (both on the media track). pdf.js calls `Uint8Array.fromBase64`, `toBase64`, `toHex`, and `Map.prototype.getOrInsertComputed`, which Hermes lacks. On sn-android-2, Floating UI places a box at 158.00003 where Chromium places it at 158, because `getBoundingClientRect` doesn't snap to Chromium's 1/64 px layout unit.
+
+### 2026-12-14: memory in the notification service extension
+
+- On the owner's iPhone, the notification service extension peaked at 28.8 MB while it handled the push check's image push, above the 24 MB limit iOS sets for these extensions. On sn-shared we measured the same code inside the app (through the driver's `-nativiumServicePush` probe, sampling `phys_footprint` every millisecond): a push without an image added 9.0 MB, and the push with the check's 2400 by 1000 PNG added 19.2 MB. The extra 10 MB came from ImageIO, which decoded the whole picture to scale it down to Blink's 1800 by 900 limit and then encoded the result again as PNG.
+- iOS now attaches a JPEG, PNG, or GIF file as it is, without decoding it, when it has one frame and is at most 10 MB (the attachment limit). The system scales the picture to fit the notification, which makes the result look the same as a scaled copy would. Other formats, such as WebP, and animated images still become a PNG of their first frame, which is also what Chrome on Android shows. Pictures over 1,000,000 pixels are left out of that conversion, as if they had failed to load. The extension now downloads a picture into a file instead of into memory.
+- Workers now map bundled bytecode instead of copying it. The worker platform's `fetch` returns a `jsi::Buffer`, which iOS hands to Hermes as the mapped file. Before, the 845 KB worker runtime was held twice while it loaded.
+- The Hermes runtime of a page-less service worker on iOS (`WorkerPlatform.isMemoryLimited`) starts with a 4 MB heap and allocates in the old generation from the start, which saves about 1 MB.
+- Result on sn-shared: every push now adds 5.7 to 6.5 MB, with or without an image. The image push went from 19.2 MB to 6.0 MB, so on the iPhone we expect about 15.5 MB in place of 28.8 MB. Most of what remains (about 5 MB) is the setup of the worker's global scope; Hermes reports 2.7 to 4.2 MB of JavaScript heap right after the worker runtime loads. `pnpm push:check ios` now fails above 20 MB, with the iPhone number still to be confirmed.
+- Swift's runtime check stopped the app because the driver's in-app probe called its content handler, which was isolated to the main actor, from the worker thread. The handler is now `@Sendable`.
 
 ### 2026-12-14: SharedWorker
 

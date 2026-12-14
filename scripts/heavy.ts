@@ -12,6 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { adb, adbPath, avdSerial, devices } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Holder = { pid: number; budget: number; protocol: number };
@@ -315,20 +316,11 @@ function emulatorSerial(name: string): string | null {
     sdk == null ? "emulator" : path.join(sdk, "emulator", "emulator");
   if (!output(emulator, ["-list-avds"]).split(/\s+/).includes(name))
     return null;
-  const ports: Array<number> = [];
-  for (const line of output("adb", ["devices"]).split("\n")) {
-    const port = /^emulator-(\d+)\s/.exec(line)?.[1];
-    if (port == null) continue;
-    const serial = `emulator-${port}`;
-    const [avd] = output("adb", ["-s", serial, "emu", "avd", "name"]).split(
-      /\s+/,
-      1,
-    );
-    if (avd === name) return serial;
-    ports.push(Number(port));
-  }
+  const running = avdSerial(name);
+  if (running != null) return running;
+  const serials = devices();
   for (let port = 5584; port <= 5682; port += 2)
-    if (!ports.includes(port)) return `emulator-${port}`;
+    if (!serials.includes(`emulator-${port}`)) return `emulator-${port}`;
   throw new Error("heavy: every emulator port from 5584 to 5682 is taken");
 }
 
@@ -359,7 +351,7 @@ const STALE_APP = /^package:((?:dev\.nativium|com\.example)\.\S+)$/gm;
 
 function isBooted(serial: string): boolean {
   return (
-    output("adb", [
+    output(adbPath(), [
       "-s",
       serial,
       "shell",
@@ -370,16 +362,9 @@ function isBooted(serial: string): boolean {
 }
 
 function stopStaleApps(serial: string): void {
-  const listed = output("adb", [
-    "-s",
-    serial,
-    "shell",
-    "pm",
-    "list",
-    "packages",
-  ]);
+  const listed = adb(serial, ["shell", "pm", "list", "packages"]);
   for (const [, id = ""] of listed.matchAll(STALE_APP))
-    output("adb", ["-s", serial, "shell", "am", "force-stop", id]);
+    adb(serial, ["shell", "am", "force-stop", id]);
 }
 
 async function bootRemote(name: string, serial: string): Promise<void> {
