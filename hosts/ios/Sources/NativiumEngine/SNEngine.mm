@@ -798,6 +798,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                           if (strong == nil) return;
                           NSMutableDictionary<NSString *, NSNumber *> *values = [result mutableCopy];
                           values[@"memoryBytes"] = @(footprint());
+                          if (strong->_link != nil) {
+                            values[@"animationFrameRateMaximum"] = @(strong->_link.preferredFrameRateRange.maximum);
+                          }
                           enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
                         }];
     return jsi::Value::undefined();
@@ -1123,6 +1126,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     SNFrameTarget *target = [SNFrameTarget new];
     target.engine = self;
     _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   }
   _link.paused = NO;

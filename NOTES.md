@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: ProMotion runs Core Animation at the display's rate and rAF at 60 Hz
+
+- iOS apps now set `CADisableMinimumFrameDurationOnPhone`. Without it, Core Animation never runs faster than 60 Hz on an iPhone, which capped the animations the host plays and native scrolling, while Safari and a native app run them at the display's rate (120 Hz on ProMotion).
+- `requestAnimationFrame` follows Safari, which delivers rendering updates near 60 Hz on iPhone. The engine's frame link and the canvas link both ask for exactly 60 Hz (`preferredFrameRateRange` of 60, 60, 60), so JavaScript and the core tick at 60 Hz while Core Animation stays free. The `frames` driver command reports the range the engine's link asked for as `animationFrameRateMaximum`. The frame probe reports the display's frame budget.
+- Android doesn't cap anything, because Chrome runs rAF at the display's rate (90 Hz on a Pixel 6a).
+- Prior art checked: WebKit's `UnifiedWebPreferences.yaml` on main (https://github.com/WebKit/WebKit/blob/main/Source/WTF/Scripts/Preferences/UnifiedWebPreferences.yaml) sets `PreferPageRenderingUpdatesNear60FPSEnabled` to `default: true` and sets it to false only on `PLATFORM(VISION)`. Its description reads: "Prefer page rendering updates near 60 frames per second rather than using the display's refresh rate". Apple's "Optimizing iPhone and iPad apps to support ProMotion displays" (https://developer.apple.com/documentation/quartzcore/optimizing-iphone-and-ipad-apps-to-support-promotion-displays) says that without the key, Core Animation won't use refresh rates above 60 Hz.
+
 ### 2026-12-14: Android animations stay on the UI thread, and long tasks get shorter
 
 - On Android, the core ticks every animation on the UI thread, which also runs JavaScript, so a long task stops every animation until it ends. Chrome on Android keeps `transform`, `opacity`, and `filter` animations running on its compositor thread.
