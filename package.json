@@ -42,7 +42,8 @@
     "capture-platform": "node scripts/capture-platform.ts",
     "device-paint": "node scripts/device-paint.ts",
     "device-text": "node scripts/device-text.ts",
-    "frameworks-device": "node scripts/frameworks-device.ts"
+    "frameworks-device": "node scripts/frameworks-device.ts",
+    "corpus": "node scripts/heavy.ts --mem=4000 node scripts/corpus.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"
@@ -99,6 +100,7 @@
     "#cli/*": "./packages/cli/src/*.ts",
     "#core/*": "./packages/core/src/*.ts",
     "#core-test/*": "./packages/core/test/*.ts",
+    "#corpus/*": "./apps/corpus/src/*.ts",
     "#oracle/*": "./tools/oracle/src/*.ts",
     "#vite/*": "./packages/vite/src/*.ts"
   }
