@@ -456,11 +456,12 @@ These properties are not supported:
 | `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `scroll-marker-group` | `after`, `before`, `none`                     |               |
 | `scroll-target-group` | `auto`, `none`                                |               |
+| `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
 | `text-overflow`       | `clip`, `ellipsis`                            | `<string>`    |
 
 These properties are not supported:
 
-`overflow-clip-margin`, `scroll-axis-lock`, `scroll-behavior`, `scrollbar-gutter`
+`overflow-clip-margin`, `scroll-axis-lock`, `scroll-behavior`
 
 ## CSS Overscroll Behavior
 
