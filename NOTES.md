@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: BigInt and detached buffer errors use V8's words
+
+- Hermes patch `0048` makes these errors use V8's messages. A value that can't become a BigInt throws `Cannot convert 1 to a BigInt` (a SyntaxError for a string, a TypeError otherwise), and `BigInt(1.5)` throws `The number 1.5 cannot be converted to a BigInt because it is not an integer`. Mixing a BigInt with a number in arithmetic throws `Cannot mix BigInt and other types, use explicit conversions`, and converting a BigInt to a number throws `Cannot convert a BigInt value to a number`.
+- A method or getter of a typed array (or `DataView`) on a detached or out-of-bounds buffer throws `Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer` (or `get DataView.prototype.byteLength`). Hermes takes the method's name from the running built-in, so the call sites don't pass it. Constructing a typed array on a detached buffer throws `Cannot perform Construct on a detached ArrayBuffer`.
+- A probe of 28 cases matches Chromium.
+
 ### 2026-12-14: Canonical numeric keys on typed arrays
 
 - V8 treats a key of a typed array that is a canonical numeric string but not an array index (`"-0"`, `"1.5"`, `"-1"`, `"Infinity"`, `"NaN"`, or the number `1.5`) as an integer index that is never valid. Reading it gives `undefined` without looking at the prototype, `in` gives `false`, and `delete` gives `true`. A write converts the value and stores nothing, and defining it throws `TypeError: Invalid typed array index`. Hermes stored such keys as ordinary properties (upstream T125334872).
@@ -2785,7 +2791,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
 
-- Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
 - In the dev server, Vite's module runner awaits each import before it starts the next, so with top-level `await` a sibling import runs after the async module finishes (slow start, slow end, sibling), while Chromium and release builds run it as soon as the async module suspends (slow start, sibling, slow end).
