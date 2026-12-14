@@ -83,7 +83,6 @@
     "selector::playing",
     "selector::seeking",
     "selector::stalled",
-    "selector::target",
     "selector::visited",
     "selector::volume-locked",
     "selector::xr-overlay"

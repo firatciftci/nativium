@@ -13,6 +13,19 @@
     <div class="box fixed-child"><div class="pinned"></div></div>
   </div>
   <div class="cell"><div class="box ems">ems</div></div>
+  <div class="cell">
+    <div class="box lifted"><div class="raised"></div></div>
+    <div class="over"></div>
+  </div>
+  <div class="cell">
+    <div class="box lifted"><div class="sunk"></div></div>
+  </div>
+  <div class="cell">
+    <div class="box lifted">
+      <div class="nested"><div class="raised"></div></div>
+    </div>
+    <div class="over"></div>
+  </div>
 </div>
 
 <style>
@@ -90,6 +103,43 @@
     width: 40px;
     height: 40px;
     background: rgb(200 0 0);
+  }
+  .lifted {
+    clip: rect(6px, 60px, 44px, 8px);
+  }
+  .raised {
+    position: absolute;
+    left: 20px;
+    top: 16px;
+    width: 60px;
+    height: 40px;
+    background: rgb(0 160 0);
+    z-index: 2;
+  }
+  .over {
+    position: absolute;
+    left: 30px;
+    top: 26px;
+    width: 50px;
+    height: 40px;
+    background: rgb(200 0 0);
+    z-index: 1;
+  }
+  .sunk {
+    position: absolute;
+    left: 20px;
+    top: 16px;
+    width: 60px;
+    height: 40px;
+    background: rgb(160 0 160);
+    z-index: -1;
+  }
+  .nested {
+    position: relative;
+    width: 30px;
+    height: 20px;
+    overflow: hidden;
+    background: rgb(255 255 0);
   }
   .ems {
     font-size: 10px;
