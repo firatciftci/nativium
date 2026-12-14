@@ -31,6 +31,7 @@ const native = binding as {
 };
 
 const FRAME = 1000 / 60;
+const hostListeners = new WeakSet<object>();
 const DYNAMIC_IMPORT = /\bimport\s*\(/;
 const EVENTS = 2;
 
@@ -539,9 +540,15 @@ export class HeadlessHost {
     this.realms.add(ContextPromise);
     run.onRejection = (reason, promise) => {
       if (promise instanceof ContextPromise) report(reason);
-      else if (!this.realms.has((promise as Promise<unknown>).constructor))
+      else if (
+        !this.realms.has((promise as Promise<unknown>).constructor) &&
+        process
+          .listeners("unhandledRejection")
+          .every((listener) => hostListeners.has(listener))
+      )
         throw reason;
     };
+    hostListeners.add(run.onRejection);
     process.on("unhandledRejection", run.onRejection);
     run.host = host;
     run.context = context;

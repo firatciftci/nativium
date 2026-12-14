@@ -288,8 +288,9 @@ final class Scroller: UIScrollView {
     bouncesHorizontally = overscroll.x != 2
     bouncesVertically = overscroll.y != 2
     alwaysBounceVertical = vertical && overscroll.y != 2
-    showsHorizontalScrollIndicator = horizontal
-    showsVerticalScrollIndicator = vertical
+    let shown = axes & 4 == 0
+    showsHorizontalScrollIndicator = horizontal && shown
+    showsVerticalScrollIndicator = vertical && shown
     if !isTracking, !isDecelerating {
       let clamped = clamp(contentOffset)
       if clamped != contentOffset { contentOffset = clamped }
@@ -456,12 +457,17 @@ final class NodeView: UIView {
   func shape(_ proxy: ClipProxy) {
     guard let host = proxy.superview else { return }
     let clip = scroller ?? clipper ?? self
-    let frame = clip.convert(clip.bounds, to: host)
+    var frame = clip.convert(clip.bounds, to: host)
+    var radii = shrink(borderRadii, by: inset)
+    if let rect = clipPath?.boundingBoxOfPath {
+      let css = convert(rect, to: host)
+      frame = clip === self ? css : frame.intersection(css)
+      radii = radii.map { _ in .zero }
+    }
     if proxy.frame != frame { proxy.frame = frame }
-    let origin = clip.convert(clip.bounds.origin, to: contentView)
+    let origin = host.convert(frame.origin, to: contentView)
     let shift = CGPoint(x: -origin.x, y: -origin.y)
     if proxy.content.frame.origin != shift { proxy.content.frame.origin = shift }
-    let radii = shrink(borderRadii, by: inset)
     guard proxy.size != frame.size || proxy.radii != radii else { return }
     proxy.size = frame.size
     proxy.radii = radii

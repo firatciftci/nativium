@@ -42,8 +42,8 @@ export default {
       ignoreUnresolved: [/^\$app\//],
     },
     "apps/corpus": {
-      entry: ["src/routes/*.ts"],
-      ignoreDependencies: ["@tiptap/pm"],
+      entry: ["src/routes/*.ts", "public/sw.js"],
+      ignoreDependencies: ["@nativium/core"],
     },
     "apps/lab": {
       ignoreDependencies: ["@nativium/ui"],

@@ -95,6 +95,12 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
     horizontal.setOnScrollChangeListener { _, _, _, _, _ -> if (!silent) onScroll(this) }
   }
 
+  fun scrollbars(axes: Int) {
+    val shown = axes and NO_SCROLLBARS == 0
+    isVerticalScrollBarEnabled = shown
+    horizontal.isHorizontalScrollBarEnabled = shown
+  }
+
   fun overscroll(x: Int, y: Int) {
     overScrollMode = if (y == NONE) OVER_SCROLL_NEVER else OVER_SCROLL_IF_CONTENT_SCROLLS
     horizontal.overScrollMode = if (x == NONE) OVER_SCROLL_NEVER else OVER_SCROLL_IF_CONTENT_SCROLLS
@@ -261,5 +267,6 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
   private companion object {
     const val AUTO = 0
     const val NONE = 2
+    const val NO_SCROLLBARS = 4
   }
 }
