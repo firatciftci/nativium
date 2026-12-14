@@ -128,8 +128,29 @@ function probeMp3(bytes: Uint8Array, view: DataView): Probe | null {
   };
 }
 
+function probeWav(bytes: Uint8Array, view: DataView): Probe | null {
+  let byteRate = 0;
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const size = view.getUint32(at + 4, true);
+    if (isMatch(bytes, ascii("fmt "), at) && at + 16 <= bytes.length)
+      byteRate = view.getUint32(at + 16, true);
+    if (isMatch(bytes, ascii("data"), at))
+      return byteRate === 0
+        ? null
+        : {
+            duration: Math.min(size, bytes.length - at - 8) / byteRate,
+            width: 0,
+            height: 0,
+          };
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
 function probeMedia(bytes: Uint8Array): Probe | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (isMatch(bytes, ascii("RIFF"), 0) && isMatch(bytes, ascii("WAVE"), 8))
+    return probeWav(bytes, view);
   if (find(bytes.subarray(0, 64), ascii("ftyp")) >= 0)
     return probeMp4(bytes, view);
   if (

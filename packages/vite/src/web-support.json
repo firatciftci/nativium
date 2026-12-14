@@ -2,8 +2,6 @@
   "unsupported": [
     "at-rule:@counter-style",
     "at-rule:@function",
-    "at-rule:@import",
-    "at-rule:@scope",
     "attribute:audio controlslist",
     "attribute:video controlslist",
     "container-feature:scrollable",

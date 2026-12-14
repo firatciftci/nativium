@@ -2379,6 +2379,7 @@ struct Host {
     nativium::installTracks(rt, bridge, units);
     nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
     nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
+    nativium::installUnit(rt, bridge, "audio", "libnativium_audio.so", units);
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);
@@ -2815,6 +2816,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
                                                                       jstring languages) {
   auto* host = new Host();
   env->GetJavaVM(&host->vm);
+  nativium::unitJavaVM() = host->vm;
   const char* chars = env->GetStringUTFChars(name, nullptr);
   host->name = chars;
   env->ReleaseStringUTFChars(name, chars);

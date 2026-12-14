@@ -168,9 +168,11 @@ function compileError(
 }
 
 function runScript(source: string, url: string, global: object | null): void {
-  const analysis = DYNAMIC_IMPORT.test(source)
-    ? loadScriptTools()?.analyze(source)
-    : null;
+  const analysis =
+    nativeHost()?.setDynamicImportCallback == null &&
+    DYNAMIC_IMPORT.test(source)
+      ? loadScriptTools()?.analyze(source)
+      : null;
   evaluator(global)(
     analysis == null ? source : withImports(source, analysis.imports),
     url,

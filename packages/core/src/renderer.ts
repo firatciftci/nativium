@@ -3307,6 +3307,7 @@ export class SNElement extends SNNode {
         y: x.top ?? slots(scroller).scrollPosition.y,
       },
       { kind: "end", x: x.left != null, y: x.top != null },
+      x.behavior,
     );
   }
 
@@ -3317,7 +3318,10 @@ export class SNElement extends SNNode {
     this.scrollTo(x, y);
   }
 
-  scrollBy(x: number | { left?: number; top?: number } = {}, y = 0): void {
+  scrollBy(
+    x: number | { left?: number; top?: number; behavior?: string } = {},
+    y = 0,
+  ): void {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
     const scroller = scrollerOf(this);
     if (scroller == null) return;
@@ -3328,6 +3332,7 @@ export class SNElement extends SNNode {
       scroller,
       { x: left + dx, y: top + dy },
       { kind: "displacement", dx, dy },
+      typeof x === "number" ? undefined : x.behavior,
     );
   }
 
@@ -3340,11 +3345,14 @@ export class SNElement extends SNNode {
           behavior?: string;
         } = true,
   ): void {
-    const { block = "start", inline = "nearest" } =
-      typeof options === "boolean"
-        ? { block: options ? "start" : "end" }
-        : options;
-    revealIn(this, block, inline, null);
+    const {
+      block = "start",
+      inline = "nearest",
+      behavior,
+    } = typeof options === "boolean"
+      ? { block: options ? "start" : "end" }
+      : options;
+    revealIn(this, block, inline, null, behavior);
   }
 
   focus({ preventScroll = false }: { preventScroll?: boolean } = {}): void {
@@ -6213,10 +6221,103 @@ function clientSize(element: SNElement): [width: number, height: number] {
   ];
 }
 
+type Smooth = {
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  start: number | null;
+  duration: number;
+  landing: Landing | null;
+};
+
+const smoothScrolls = new Map<SNElement, Smooth>();
+
+const SMOOTH_CURVE = [0.42, 0, 0.58, 1] as const;
+const SMOOTH_MAX_SECONDS = 0.7;
+
+function isSmooth(scroller: SNElement, behavior: string | undefined): boolean {
+  if (behavior === "smooth") return true;
+  if (behavior === "instant") return false;
+  return computedOf(scroller, "scroll-behavior") === "smooth";
+}
+
+function bezier(a: number, b: number, t: number): number {
+  return 3 * a * (1 - t) * (1 - t) * t + 3 * b * (1 - t) * t * t + t * t * t;
+}
+
+function easeInOut(progress: number): number {
+  const [x1, y1, x2, y2] = SMOOTH_CURVE;
+  let low = 0;
+  let high = 1;
+  let t = progress;
+  for (let step = 0; step < 32; step++) {
+    const x = bezier(x1, x2, t);
+    if (Math.abs(x - progress) < 1e-7) break;
+    if (x < progress) low = t;
+    else high = t;
+    t = (low + high) / 2;
+  }
+  return bezier(y1, y2, t);
+}
+
+function smoothDuration(
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+): number {
+  const delta =
+    Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y)) * deviceScale();
+  return Math.min(Math.sqrt(delta) / 60, SMOOTH_MAX_SECONDS) * 1000;
+}
+
+function moveScroller(
+  scroller: SNElement,
+  position: { x: number; y: number },
+): void {
+  slots(scroller).scrollPosition = position;
+  nativeHost()?.scrollTo?.(slots(scroller).nodeId, position.x, position.y);
+}
+
+function stepSmoothScrolls(): void {
+  const now = performance.now();
+  for (const [scroller, smooth] of smoothScrolls) {
+    smooth.start ??= now;
+    const progress =
+      smooth.duration <= 0
+        ? 1
+        : Math.min(1, (now - smooth.start) / smooth.duration);
+    const eased = easeInOut(progress);
+    const at = frames.index;
+    const position =
+      progress >= 1
+        ? smooth.to
+        : {
+            x: devicePixel(
+              smooth.from.x + (smooth.to.x - smooth.from.x) * eased,
+            ),
+            y: devicePixel(
+              smooth.from.y + (smooth.to.y - smooth.from.y) * eased,
+            ),
+          };
+    const { x, y } = slots(scroller).scrollPosition;
+    if (position.x !== x || position.y !== y) {
+      moveScroller(scroller, position);
+      queueScroll(scroller, "scroll", at);
+    }
+    if (progress < 1) continue;
+    smoothScrolls.delete(scroller);
+    if (smooth.landing != null) {
+      snapChanging(scroller, smooth.landing, at);
+      snapChange(scroller, smooth.landing, at);
+    }
+    queueScroll(scroller, "scrollend", at);
+  }
+  if (smoothScrolls.size > 0) inNextFrame(stepSmoothScrolls);
+}
+
 function scrollWith(
   scroller: SNElement,
   target: { x: number; y: number },
   request: SnapRequest,
+  behavior?: string,
 ): void {
   const from = request.kind === "end" ? target : slots(scroller).scrollPosition;
   const landing = askCore({
@@ -6256,12 +6357,28 @@ function scrollWith(
       ),
     ),
   };
-  const isMoving =
-    position.x !== slots(scroller).scrollPosition.x ||
-    position.y !== slots(scroller).scrollPosition.y;
+  const current = slots(scroller).scrollPosition;
+  if (isSmooth(scroller, behavior)) {
+    const running = smoothScrolls.get(scroller);
+    if (running?.to.x === position.x && running.to.y === position.y) return;
+    if (position.x === current.x && position.y === current.y) {
+      smoothScrolls.delete(scroller);
+      return;
+    }
+    if (smoothScrolls.size === 0) inNextFrame(stepSmoothScrolls);
+    smoothScrolls.set(scroller, {
+      from: current,
+      to: position,
+      start: null,
+      duration: smoothDuration(current, position),
+      landing,
+    });
+    return;
+  }
+  smoothScrolls.delete(scroller);
+  const isMoving = position.x !== current.x || position.y !== current.y;
   if (!isMoving) return;
-  slots(scroller).scrollPosition = position;
-  nativeHost()?.scrollTo?.(slots(scroller).nodeId, position.x, position.y);
+  moveScroller(scroller, position);
   const at = frames.index + 1 + frames.lag;
   if (landing != null) snapChanging(scroller, landing, at);
   queueScroll(scroller, "scroll", at);
@@ -6470,9 +6587,15 @@ function scrollTargeted(
   dx: number,
   dy: number,
   isFocus = false,
+  behavior?: string,
 ): void {
   const { scrollLeft, scrollTop } = scroller;
-  if (dx !== 0 || dy !== 0) scroller.scrollTo(scrollLeft + dx, scrollTop + dy);
+  if (dx !== 0 || dy !== 0)
+    scroller.scrollTo({
+      left: scrollLeft + dx,
+      top: scrollTop + dy,
+      ...(behavior != null && { behavior }),
+    });
   if (
     isFocus ||
     scroller.scrollLeft !== scrollLeft ||
@@ -6490,6 +6613,7 @@ function revealIn(
   block: ScrollAlignment,
   inline: ScrollAlignment,
   limit: SNElement | null,
+  behavior?: string,
 ): void {
   const margin = SIDES.map((side) =>
     lengthOf(computedOf(element, `scroll-margin-${side}`), 0),
@@ -6497,7 +6621,7 @@ function revealIn(
   for (const [scroller, port] of scrollports(element)) {
     const box = element.getBoundingClientRect();
     const [dx, dy] = alignTo(scroller, port, box, margin, block, inline);
-    scrollTargeted(scroller, element, dx, dy);
+    scrollTargeted(scroller, element, dx, dy, false, behavior);
     if (scroller === limit) return;
   }
 }
@@ -11539,6 +11663,7 @@ export function hostScrolled(id: number, x: number, y: number): void {
     Math.max(1.5, Number(Reflect.get(globalThis, "devicePixelRatio")) || 1);
   if (Math.abs(from.x - x) >= pixel || Math.abs(from.y - y) >= pixel) {
     userScrolled();
+    smoothScrolls.delete(element);
     beginFrame();
     const start = gestures.get(element) ?? from;
     gestures.set(element, start);

@@ -888,6 +888,11 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     if (dda != nullptr && count >= 1 && args[0].isObject()) dda->setIsHTMLDDA(args[0].getObject(rt));
     return jsi::Value::undefined();
   }));
+  host.setProperty(rt, "setOpaque", detail::hostFunction(rt, "setOpaque", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto *objects = jsi::castInterface<facebook::hermes::IHermesOpaqueObjects>(&rt);
+    if (objects != nullptr && count >= 1 && args[0].isObject()) objects->setOpaque(args[0].getObject(rt));
+    return jsi::Value::undefined();
+  }));
   if (auto *indices = jsi::castInterface<facebook::hermes::IHermesGlobalIndices>(&rt)) {
     host.setProperty(rt, "setGlobalIndexHandler", detail::hostFunction(rt, "setGlobalIndexHandler", 2, [indices](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 2 || !args[0].isObject() || !args[1].isObject() || !args[1].getObject(rt).isFunction(rt)) throw jsi::JSError(rt, "setGlobalIndexHandler needs a global object and a function");

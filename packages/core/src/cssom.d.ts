@@ -56,6 +56,14 @@ declare module "@acemir/cssom" {
 
   export class CSSLayerStatementRule extends CSSRule {}
 
+  export class CSSImportRule extends CSSRule {
+    readonly href: string;
+    readonly media: MediaList;
+    readonly layerName: string | null;
+    readonly supportsText: string | null;
+    readonly styleSheet: CSSStyleSheet | null;
+  }
+
   export class CSSPositionTryRule extends CSSRule {}
 
   export class CSSStyleSheet extends StyleSheet {

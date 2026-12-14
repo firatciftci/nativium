@@ -44,6 +44,11 @@
   kind: environment guard
   reason: Needs the WPT checkout that pnpm wasm:wpt makes in ~/.cache/nativium/wpt-src, or SN_WPT.
   track: wasm
+- file: packages/core/test/wasm-wpt.test.ts
+  match: gc/exported-object.tentative.any.js
+  kind: known difference
+  reason: Node V8 can't make a proxy refuse private fields, so headless WebAssembly GC objects accept them; the Hermes hosts match Chromium.
+  track: hermes
 - file: packages/core/test/wasm-wpt.ts
   match: esm-integration
   kind: dropped WPT file
@@ -54,11 +59,6 @@
   kind: dropped WPT file
   reason: Fetches IDL files, which the WPT runner doesn't serve.
   track: wasm
-- file: scripts/wasm-device.ts
-  match: gc/exported-object.tentative.any.js
-  kind: known difference
-  reason: Needs private fields on GC objects, which wait on a hook in our Hermes; Hermes adds them to the proxy that stands for the object.
-  track: hermes
 
 - file: packages/core/test/webgl-chromium.test.ts
   match: describe.skipIf(!hasAngle)
@@ -180,6 +180,11 @@
   kind: ignored
   reason: A release-mode frame cost measurement, run by hand.
   track: perf
+- file: scripts/device-paint.ts
+  match: .paged
+  kind: tolerance
+  reason: "On Android, probe 15 (::column::scroll-marker) compares against Chromium while Chrome on the device is older than 159. Chrome 145 marks the last column marker current after the :target probe's fragment navigation, though the scroller's scrollLeft stays 0. Without the navigation it marks the first, as Chromium 159 and the core do."
+  track: css
 - file: scripts/device-paint.ts
   match: "#sn-paint .vmarks .lr li"
   kind: tolerance
@@ -308,3 +313,95 @@
   kind: fixture filter
   reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
   track: css
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Checked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Unchecked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio one" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio two" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Input switch" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details, Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details" value="▸ Closed details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details, Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details" value="▾ Open details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: square
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: sawtooth
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: triangle
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: curve
+  kind: tolerance
+  reason: A setValueCurveAtTime curve that ends between two sample frames ends one frame early in the Web Audio engine, so the last frame inside the curve reads its final value where Chromium still interpolates (2.3e-4 in the probe). Every other offline render compares within 1e-4.
+  track: media
+
+- file: scripts/corpus.ts
+  match: d3
+  kind: upstream
+  reason: "In a release build the d3 route fails identically in the web production build: d3 7.9.2 declares sideEffects false, so Rolldown, Rollup, webpack, and esbuild all drop its re-export of d3-transition, and selection.transition is undefined. https://github.com/d3/d3/issues/4151"
+  track: corpus

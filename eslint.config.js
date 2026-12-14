@@ -151,6 +151,7 @@ export default antfu(
       "packages/core/test/webrtc-wpt.test.ts",
       "packages/core/test/cts.test.ts",
       "packages/cli/test/frameworks/release.ts",
+      "vitest.config.ts",
     ],
     rules: { "node/no-process-env": "off" },
   },
@@ -287,6 +288,7 @@ export default antfu(
       "packages/core/test/fixtures/url-probes.ts",
       "packages/core/test/fixtures/webrtc-probes.ts",
       "packages/core/test/fixtures/wasm-probes.ts",
+      "packages/core/test/fixtures/webaudio-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",

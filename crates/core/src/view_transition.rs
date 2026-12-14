@@ -1105,7 +1105,7 @@ impl Core {
 
 fn transition_sheet(transition: &Transition) -> String {
     let mut out = String::new();
-    let scope = format!(":-sn-transition-scope({})", transition.scope);
+    let scope = format!(":-sn-node({})", transition.scope);
     let suffix = keyframes_suffix(transition.scope);
     let captures = &transition.captures;
     for capture in captures {
