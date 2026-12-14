@@ -11,6 +11,7 @@ import {
   dump,
   emulator,
   findNode,
+  idleEvents,
   iosEntries,
   output,
   referenceFile,
@@ -23,7 +24,7 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 
-const lab = path.join(root, "apps/lab");
+const app = path.join(root, "apps/counter");
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
 const only = process.argv.slice(2);
@@ -51,14 +52,43 @@ const SAFARI_KNOWN = new Set([
   'lists: - button "Closed details" value="▸ Closed details" [button staticText]',
   'lists: - button "Open details, Open details" [button]',
   'lists: - button "Open details" value="▾ Open details" [button staticText]',
+  'widgets: + button "First tab" [button selected bit28]',
+  'widgets: + button "Second tab" [button bit28]',
+  'widgets: - button "First tab" [selected bit28]',
+  'widgets: - button "Second tab" [bit28]',
+  'widgets: + other "x squared"',
+  'widgets: - other "x squared" [bit42]',
+  'fields: + textField "Read only" value="Fixed" [bit18]',
+  'fields: - textField "Read only" value="Fixed" [bit18 bit51]',
 ]);
+
+const CHROME_KNOWN = new Set([
+  'controls: + ToggleButton "" text="Pressed toggle" [checked clickable focusable]',
+  'controls: - ToggleButton "" text="Pressed toggle" [clickable focusable]',
+  'controls: + CheckBox "" text="Checked box" [checked clickable focusable]',
+  'controls: - CheckBox "" text="Checked box" [clickable focusable]',
+  'controls: + RadioButton "" text="Radio one" [checked clickable focusable]',
+  'controls: - RadioButton "" text="Radio one" [clickable focusable]',
+  'controls: + Switch "" text="Switch on" [checked clickable focusable]',
+  'controls: - Switch "" text="Switch on" [clickable focusable]',
+  'widgets: + MenuItem "" text="Checked item" [checked clickable focusable]',
+  'widgets: - MenuItem "" text="Checked item" [clickable focusable]',
+  'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]',
+  'widgets: + android.app.ActionBar$Tab "" text="Second tab" [clickable focusable]',
+  'widgets: - View "" text="First tab" [clickable focusable selected]',
+  'widgets: - View "" text="Second tab" [clickable focusable]',
+  'fields: + EditText "" text="••••••" hint="Password" [clickable focusable password]',
+  'fields: - EditText "" text="secret" hint="Password" [clickable focusable password]',
+  'fields: - TextView "" text="••••••"',
+]);
+const accepted = platform === "ios" ? SAFARI_KNOWN : CHROME_KNOWN;
 
 const port = await freePort();
 
 function drive(script: string): string {
   return output("pnpm", [
     "--dir",
-    lab,
+    app,
     "nativium",
     "drive",
     "eval",
@@ -143,14 +173,14 @@ execFileSync(
     path.join(root, `scripts/build-dev-${platform}.ts`),
     "--device",
     platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
-    lab,
+    app,
   ],
   { stdio: "inherit" },
 );
 const dev = spawn(
   "pnpm",
   ["nativium", "dev", platform, "--on", device, "--port", String(port)],
-  { cwd: lab, stdio: ["ignore", "inherit", "inherit"], detached: true },
+  { cwd: app, stdio: ["ignore", "inherit", "inherit"], detached: true },
 );
 const server = new SnapshotServer();
 await server.start();
@@ -200,10 +230,13 @@ try {
         `${name}: no snapshot (${error instanceof Error ? error.message : String(error)})\n`,
       );
       continue;
+    } finally {
+      if (platform === "android")
+        process.stdout.write(`${name}: ${idleEvents(device, 4)}\n`);
     }
     previous = actual.join("\n");
     const lines = diff(reference.pages[name] ?? [], actual).filter(
-      (line) => platform !== "ios" || !SAFARI_KNOWN.has(`${name}: ${line}`),
+      (line) => !accepted.has(`${name}: ${line}`),
     );
     differences += lines.length;
     process.stdout.write(

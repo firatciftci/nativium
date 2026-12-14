@@ -370,6 +370,28 @@ export async function dump(
   );
 }
 
+export function idleEvents(serial: string, seconds: number): string {
+  const counts = new Map<string, number>();
+  const log = adb(
+    serial,
+    "shell",
+    `timeout ${seconds} uiautomator events 2>&1; true`,
+  );
+  for (const match of log.matchAll(
+    /EventType: (\w+);.*?ClassName: ([\w.$]+)/g,
+  )) {
+    const key = `${match[1] ?? ""} ${match[2] ?? ""}`;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let total = 0;
+  const kinds: Array<string> = [];
+  for (const [key, count] of counts) {
+    total += count;
+    kinds.push(`${count} ${key}`);
+  }
+  return `${total} events in ${seconds} s${kinds.length === 0 ? "" : ` (${kinds.join(", ")})`}`;
+}
+
 export function findNode(
   node: Snapshot,
   isMatch: (node: Snapshot) => boolean,

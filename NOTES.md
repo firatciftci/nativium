@@ -15,6 +15,15 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Not yet: `AudioWorklet`, `ScriptProcessorNode`, and the media element and media stream nodes.
 - Prior art checked: react-native-audio-api 1.0.2 (Software Mansion, MIT), which builds its own C++ graph and is tied to React Native, and node-web-audio-api 2.3.0 (BSD-3-Clause), the Node binding of the same Rust crate.
 
+### 2026-12-14: TalkBack events follow Chrome, and Maestro drives the todo app
+
+- On Android, the Views that draw elements no longer report their own layout or scrolling to accessibility services. Before this change, an indeterminate `<progress>` laid out the View that draws its moving bar every 125 ms, and Android turned each layout into a window content change. The lab app's ranges page sent 28 of them in 4 seconds, while Chrome sent none, so uiautomator never went idle and TalkBack would have refreshed its view of the page without pause. Only a node's real text field or embedded view still reports for itself.
+- The provider sends the events that Chrome's `WebContentsAccessibilityImpl` sends. Content changes and scroll events are throttled to one per node every 100 ms, as Chrome's `AccessibilityEventDispatcher` does. A scroll sends `TYPE_VIEW_SCROLLED` from the scroller's virtual node. When a presented node only moves, the provider sends one content change, as Chrome does for location changes. `pnpm device-a11y` and `pnpm capture-a11y` count the events that each page sends while it is idle.
+- `pnpm device-a11y` shows the accessibility pages in the counter app, not the lab app. The lab app imports Tailwind. On a device, its preflight still applied after the script removed every `<style>` element, so lists lost their markers and images their inline whitespace. Because the counter's styles are scoped to its own components, each page renders with only the user-agent stylesheet, as it does in the Chrome and Safari captures.
+- Every presented node is visible to the user, as in Chrome. An offscreen node carries the `AccessibilityNodeInfo.offscreen` extra with its bounds clipped to the view. TalkBack can then reach content below the fold. Zero-size elements, such as an empty ARIA slider, stay in the tree.
+- Prior art checked: Chromium's `WebContentsAccessibilityImpl.java`, `AccessibilityEventDispatcher.java`, `AccessibilityNodeInfoBuilder.java`, `browser_accessibility_android.cc`, and `browser_accessibility_manager_android.cc` on main.
+- `pnpm maestro-todo` runs `apps/todo/maestro/todo.yaml`, a Maestro flow that adds, checks, and deletes a todo by its labels, its text, and its checked state, under `node scripts/heavy.ts --device=<name>`. It passed on sn-shared and sn-android with Maestro 2.13.0, the official release from https://github.com/mobile-dev-inc/maestro/releases (Apache 2.0, a development tool that the repo doesn't ship). Maestro runs on Java 21. Set `MAESTRO` to the `maestro` launcher if it isn't on the path.
+
 ### 2026-12-14: VoiceOver gets Safari's traits and containers
 
 - The accessibility tree is now checked against Safari on iOS and Chrome on Android, as well as desktop Chromium. `pnpm device-a11y` compares the lab app on a device with what `pnpm capture-a11y` records for each browser on the pages in `tools/oracle/src/a11y-pages.ts`.
@@ -2770,6 +2779,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
 - On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
 - On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
