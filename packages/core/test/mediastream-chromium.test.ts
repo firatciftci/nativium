@@ -1,13 +1,17 @@
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
+import { canvasRun } from "#headless-canvas";
 import { headlessTracks, trackBinding } from "#headless-tracks";
+import { connectCanvas } from "#web/canvas-commands";
 import * as mediastream from "#web/parts/mediastream";
-import { playback, streams } from "./fixtures/mediastream-probes.ts";
+import { capture, playback, streams } from "./fixtures/mediastream-probes.ts";
 
 installWindow();
 Reflect.set(globalThis, "__nativium", { tracks: headlessTracks });
+connectCanvas(canvasRun);
 for (const name of [
+  "CanvasCaptureMediaStreamTrack",
   "MediaStream",
   "MediaStreamTrack",
   "MediaStreamTrackEvent",
@@ -71,6 +75,10 @@ async function framedSource(): Promise<MediaStreamTrack> {
 }
 
 describe("mediaStream against Chromium", () => {
+  it("captures a canvas as Chromium does", async () => {
+    expect(await capture()).toEqual(await page.evaluate(capture));
+  });
+
   it("plays a stream in a video element as Chromium does", async () => {
     const expected = await page.evaluate(playback);
     Reflect.set(globalThis, "makeTrack", framedSource);

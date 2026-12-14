@@ -1,15 +1,20 @@
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
+import { canvasRun } from "#headless-canvas";
 import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks, trackBinding } from "#headless-tracks";
+import { connectCanvas } from "#web/canvas-commands";
 import * as mediastream from "#web/parts/mediastream";
 import * as webrtc from "#web/parts/webrtc";
 import {
+  acceptCanvas,
   acceptVideo,
   playVideo,
   receiveVideo,
+  sendCanvas,
   sendVideo,
+  stopCanvas,
   stopVideo,
   transceivers,
 } from "./fixtures/webrtc-probes.ts";
@@ -19,6 +24,7 @@ Reflect.set(globalThis, "__nativium", {
   webrtc: headlessWebRTC,
   tracks: headlessTracks,
 });
+connectCanvas(canvasRun);
 const parts = Object.entries({ ...webrtc, ...mediastream });
 for (const [name, value] of parts)
   if (/^[A-Z]/.test(name)) Reflect.set(globalThis, name, value);
@@ -190,6 +196,21 @@ describe.runIf(headlessWebRTC() != null)(
         size: [80, 60],
         state: [4, false, Infinity],
         isRed: true,
+        isBlue: false,
+      });
+    }, 30_000);
+
+    it("sends a captured canvas to a Chromium peer", async () => {
+      const sent = await sendCanvas();
+      await acceptCanvas(await page.evaluate(receiveVideo, sent));
+      const played = await page.evaluate(playVideo);
+      await stopCanvas();
+      expect(played).toEqual({
+        events: ["loadedmetadata", "playing"],
+        size: [80, 60],
+        state: [4, false, Infinity],
+        isRed: false,
+        isBlue: true,
       });
     }, 30_000);
   },

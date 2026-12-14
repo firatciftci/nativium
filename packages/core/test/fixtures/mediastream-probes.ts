@@ -202,3 +202,61 @@ export async function playback(): Promise<unknown> {
     updates: updates > 0,
   };
 }
+
+export async function capture(): Promise<unknown> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 32;
+  const context = canvas.getContext("2d");
+  const stream = canvas.captureStream(10);
+  const [track] = stream.getVideoTracks();
+  if (track == null || context == null) return "no track";
+  const label = track.label;
+  const named = (value: object): unknown =>
+    JSON.parse(JSON.stringify(value).replaceAll(label, "label"));
+  const describe = (): unknown => [
+    track.kind,
+    track.muted,
+    track.readyState,
+    track.enabled,
+    track.contentHint,
+    named(track.getSettings()),
+    track.getConstraints(),
+    named(track.getCapabilities()),
+  ];
+  const first = describe();
+  const facts = [
+    label.length,
+    Object.prototype.toString.call(track),
+    (track as unknown as { canvas: unknown }).canvas === canvas,
+    typeof (track as unknown as { requestFrame: unknown }).requestFrame,
+    stream.getTracks().length,
+    stream.active,
+  ];
+  const events: Array<string> = [];
+  for (const type of ["mute", "unmute", "ended"])
+    track.addEventListener(type, () => events.push(type));
+  context.fillStyle = "rgb(0 200 0)";
+  context.fillRect(0, 0, 64, 32);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  canvas.width = 32;
+  const resized = named(track.getSettings());
+  const clone = track.clone();
+  const cloned = [
+    Object.prototype.toString.call(clone),
+    (clone as unknown as { canvas: unknown }).canvas === canvas,
+    clone.label === label,
+  ];
+  clone.stop();
+  let error = "";
+  try {
+    canvas.captureStream(-1);
+  } catch (error_) {
+    error = `${(error_ as Error).name}: ${(error_ as Error).message}`;
+  }
+  const fallback = canvas.captureStream().getVideoTracks()[0];
+  const unlimited = fallback?.getSettings().frameRate;
+  fallback?.stop();
+  track.stop();
+  return { first, facts, events, resized, cloned, error, unlimited };
+}

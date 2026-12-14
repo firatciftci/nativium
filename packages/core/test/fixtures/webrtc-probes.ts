@@ -441,12 +441,14 @@ export async function playVideo(): Promise<unknown> {
   canvas.width = 80;
   canvas.height = 60;
   let isRed = false;
+  let isBlue = false;
   try {
     const context = canvas.getContext("2d");
     context?.drawImage(video, 0, 0, 80, 60);
     const [red = 0, green = 0, blue = 0] =
       context?.getImageData(40, 30, 1, 1).data ?? [];
     isRed = red > 150 && green < 100 && blue < 100;
+    isBlue = blue > 150 && red < 100 && green < 100;
   } catch {
     isRed = false;
   }
@@ -455,8 +457,49 @@ export async function playVideo(): Promise<unknown> {
     size: [video.videoWidth, video.videoHeight],
     state: [video.readyState, video.paused, video.duration],
     isRed,
+    isBlue,
   };
   video.remove();
   pc.close();
   return result;
+}
+
+export async function sendCanvas(): Promise<string> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  const context = canvas.getContext("2d");
+  const timer = setInterval(() => {
+    if (context == null) return;
+    context.fillStyle = "rgb(30 30 220)";
+    context.fillRect(0, 0, 80, 60);
+  }, 33);
+  const pc = new RTCPeerConnection();
+  pc.addTrack(canvas.captureStream(30).getVideoTracks()[0]!);
+  Reflect.set(globalThis, "capturing", { pc, timer });
+  const done = new Promise<void>((resolve) => {
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    };
+  });
+  await pc.setLocalDescription();
+  await done;
+  return pc.localDescription?.sdp ?? "";
+}
+
+export async function acceptCanvas(remote: string): Promise<void> {
+  const { pc } = Reflect.get(globalThis, "capturing") as {
+    pc: RTCPeerConnection;
+  };
+  await pc.setRemoteDescription({ type: "answer", sdp: remote });
+}
+
+export async function stopCanvas(): Promise<void> {
+  const { pc, timer } = Reflect.get(globalThis, "capturing") as {
+    pc: RTCPeerConnection;
+    timer: number;
+  };
+  clearInterval(timer);
+  for (const sender of pc.getSenders()) sender.track?.stop();
+  pc.close();
 }

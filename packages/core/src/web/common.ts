@@ -178,6 +178,7 @@ defineFrom("webgpu", [
 
 if (native?.tracks != null)
   defineFrom("mediastream", [
+    "CanvasCaptureMediaStreamTrack",
     "MediaStream",
     "MediaStreamTrack",
     "MediaStreamTrackEvent",

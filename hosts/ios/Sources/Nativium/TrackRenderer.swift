@@ -96,10 +96,10 @@ final class TrackRenderer: @unchecked Sendable {
   private static let conversion: vImage_YpCbCrToARGB? = {
     var range = vImage_YpCbCrPixelRange(
       Yp_bias: 16, CbCr_bias: 128, YpRangeMax: 235, CbCrRangeMax: 240, YpMax: 235, YpMin: 16, CbCrMax: 240, CbCrMin: 16)
+    var matrix = vImage_YpCbCrToARGBMatrix(Yp: 1, Cr_R: 1.402, Cr_G: -0.7141363, Cb_G: -0.3441363, Cb_B: 1.772)
     var info = vImage_YpCbCrToARGB()
     let status = vImageConvert_YpCbCrToARGB_GenerateConversion(
-      kvImage_YpCbCrToARGBMatrix_ITU_R_601_4, &range, &info, kvImage420Yp8_Cb8_Cr8, kvImageARGB8888,
-      vImage_Flags(kvImageNoFlags))
+      &matrix, &range, &info, kvImage420Yp8_Cb8_Cr8, kvImageARGB8888, vImage_Flags(kvImageNoFlags))
     return status == kvImageNoError ? info : nil
   }()
 

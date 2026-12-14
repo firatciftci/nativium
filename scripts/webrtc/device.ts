@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
 import {
+  acceptCanvas,
   acceptVideo,
   answer,
   exchange,
@@ -16,7 +17,9 @@ import {
   pairs,
   playVideo,
   receiveVideo,
+  sendCanvas,
   sendVideo,
+  stopCanvas,
   stopVideo,
   transceivers,
   validation,
@@ -228,12 +231,29 @@ try {
       size: [80, 60],
       state: [4, false, null],
       isRed: true,
+      isBlue: false,
     });
     if (!isPlayed)
       process.stdout.write(
         `video playback\n  ours ${JSON.stringify(played)}\n`,
       );
     results.push(["video playback", isPlayed]);
+    const captured = call(sendCanvas) as string;
+    call(acceptCanvas, await peer.page.evaluate(receiveVideo, captured));
+    const shown = await peer.page.evaluate(playVideo);
+    call(stopCanvas);
+    const isCaptured = isDeepStrictEqual(shown, {
+      events: ["loadedmetadata", "playing"],
+      size: [80, 60],
+      state: [4, false, Infinity],
+      isRed: false,
+      isBlue: true,
+    });
+    if (!isCaptured)
+      process.stdout.write(
+        `canvas capture\n  chromium ${JSON.stringify(shown)}\n`,
+      );
+    results.push(["canvas capture", isCaptured]);
   } finally {
     await reference.close();
     if (peer !== reference) await peer.close();
