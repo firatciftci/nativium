@@ -410,6 +410,60 @@ function notificationEvents(): Record<
   };
 }
 
+function syncTag(owner: string, args: Array<unknown>): string {
+  if (args.length < 2) throw missingArguments(owner, 2, args.length);
+  const init = args[1];
+  const tag: unknown =
+    init == null ? undefined : Reflect.get(new Object(init), "tag");
+  if (tag === undefined)
+    throw new TypeError(
+      `Failed to construct '${owner}': Failed to read the 'tag' property from '${owner}Init': Required member is undefined.`,
+    );
+  return String(tag);
+}
+
+const syncSlots = slotted<{ tag: string; isLastChance: boolean }>();
+
+export class SyncEvent extends ExtendableEvent {
+  constructor(
+    ...args: [
+      type: string,
+      init: EventInit & { tag: string; lastChance?: boolean },
+    ]
+  ) {
+    const tag = syncTag("SyncEvent", args);
+    super(...args);
+    syncSlots.slots.set(this, {
+      tag,
+      isLastChance: Boolean(args[1].lastChance),
+    });
+  }
+
+  get tag(): string {
+    return syncSlots.slot(this).tag;
+  }
+
+  get lastChance(): boolean {
+    return syncSlots.slot(this).isLastChance;
+  }
+}
+idl(SyncEvent);
+
+const periodicSlots = slotted<{ tag: string }>();
+
+export class PeriodicSyncEvent extends ExtendableEvent {
+  constructor(...args: [type: string, init: EventInit & { tag: string }]) {
+    const tag = syncTag("PeriodicSyncEvent", args);
+    super(...args);
+    periodicSlots.slots.set(this, { tag });
+  }
+
+  get tag(): string {
+    return periodicSlots.slot(this).tag;
+  }
+}
+idl(PeriodicSyncEvent);
+
 type PushEventInit = EventInit & { data?: unknown };
 
 const pushSlots = slotted<{ data: PushMessageData | null }>();
@@ -667,6 +721,21 @@ export function serviceScope({
       permissionState: async () =>
         call("pushPermission") as Promise<PermissionState>,
     },
+    sync: {
+      register: async (target, tag) => {
+        await call("syncRegister", target, tag);
+      },
+      tags: async (target) =>
+        call("syncTags", target) as Promise<Array<string>>,
+      registerPeriodic: async (target, tag, minInterval) => {
+        await call("periodicSyncRegister", target, tag, minInterval);
+      },
+      periodicTags: async (target) =>
+        call("periodicSyncTags", target) as Promise<Array<string>>,
+      unregisterPeriodic: async (target, tag) => {
+        await call("periodicSyncUnregister", target, tag);
+      },
+    },
   });
   const registration = realm.registration(info);
   const serviceWorker = realm.worker(worker);
@@ -766,6 +835,13 @@ export function serviceEvents(): Record<
     install: () => new InstallEvent("install"),
     activate: () => new ExtendableEvent("activate"),
     push: (init) => new PushEvent("push", { data: init.data ?? undefined }),
+    sync: (init) =>
+      new SyncEvent("sync", {
+        tag: String(init.tag),
+        lastChance: init.lastChance === true,
+      }),
+    periodicsync: (init) =>
+      new PeriodicSyncEvent("periodicsync", { tag: String(init.tag) }),
     ...notificationEvents(),
   };
 }
@@ -778,8 +854,10 @@ export const serviceScopeInterfaces = {
   FetchEvent,
   InstallEvent,
   NotificationEvent,
+  PeriodicSyncEvent,
   PushEvent,
   PushMessageData,
   PushSubscriptionChangeEvent,
+  SyncEvent,
   WindowClient,
 };

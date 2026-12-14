@@ -113,6 +113,7 @@ const RECORD: Omit<NotificationRecord, "id" | "scope"> = {
   body: "from the worker",
   tag: "greeting",
   icon: "",
+  image: "",
   badge: "",
   vibrate: [],
   timestamp: 1,

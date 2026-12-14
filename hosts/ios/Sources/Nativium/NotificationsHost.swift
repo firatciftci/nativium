@@ -110,15 +110,21 @@ final class NotificationsHost: SnNotificationsSpec {
   }
 
   func show(request: NotificationRequest) async throws {
+    let icon = await local(request.icon)
+    let image = await local(request.image)
     let content = await NotificationContents.content(
       NotificationDraft(
         id: request.id, key: request.key, title: request.title, body: request.body, isSilent: request.isSilent,
-        requiresInteraction: request.requiresInteraction,
-        buttons: request.buttons.map { .init(action: $0.action, title: $0.title) }, showAt: request.showAt,
-        record: request.record))
+        icon: icon, image: image, buttons: request.buttons.map { .init(action: $0.action, title: $0.title) },
+        showAt: request.showAt, record: request.record),
+      load: { try? await Downloads.shared.data($0) })
     let delay = (request.showAt - Date().timeIntervalSince1970 * 1000) / 1000
     let trigger = delay > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false) : nil
     try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: request.key, content: content, trigger: trigger))
+  }
+
+  @MainActor private func local(_ text: String) -> String {
+    URL(string: text).flatMap { nativeView?.bundled($0) }?.absoluteString ?? text
   }
 
   func displayed() async -> [ShownNotification] {

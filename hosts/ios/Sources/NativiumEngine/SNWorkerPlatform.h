@@ -6,5 +6,5 @@
 
 #include <memory>
 
-std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL, NSString *files,
+std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *_Nonnull baseURL, NSString *_Nonnull files,
                                                                id<SNEngineDelegate> _Nullable delegate);

@@ -117,6 +117,7 @@ async function compare(isGranted: boolean): Promise<void> {
     channel: "chromium",
     args: [
       "--enable-experimental-web-platform-features",
+      "--enable-blink-features=NotificationContentImage",
       "--disable-blink-features=NotificationConstructor",
     ],
   });
@@ -134,6 +135,105 @@ async function compare(isGranted: boolean): Promise<void> {
     await app.destroy();
   }
 }
+
+const MEDIA = [
+  {
+    tag: "m",
+    icon: "icon.png",
+    image: "/image.png",
+    badge: "https://example.com/badge.png",
+    vibrate: [20_000, 0, 30, 40, ...ones(120)],
+    requireInteraction: true,
+  },
+  { tag: "v", vibrate: 7 },
+  { tag: "e", icon: "", image: "http://[", vibrate: [] },
+];
+
+function ones(count: number): Array<number> {
+  const list: Array<number> = [];
+  for (let index = 0; index < count; index++) list.push(1);
+  return list;
+}
+
+type Shown = {
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: ReadonlyArray<number>;
+  requireInteraction: boolean;
+};
+
+function attributes(found: Shown): unknown {
+  return [
+    found.icon,
+    found.image,
+    found.badge,
+    found.vibrate,
+    Object.isFrozen(found.vibrate),
+    found.requireInteraction,
+  ];
+}
+
+it("reads icon, image, badge, vibrate, and requireInteraction as Chrome on Android does", async () => {
+  const browser = await chromium.launch({
+    channel: "chromium",
+    args: ["--enable-blink-features=NotificationContentImage"],
+  });
+  const page = await browser.newPage();
+  await page.goto(`${origin}/`);
+  const expected = await page.evaluate(
+    (list) =>
+      list.map((options): Array<unknown> => {
+        const found = new Notification("x", options);
+        return [
+          found.icon,
+          Reflect.get(found, "image") as unknown,
+          Reflect.get(found, "badge") as unknown,
+          Reflect.get(found, "vibrate") as unknown,
+          Object.isFrozen(Reflect.get(found, "vibrate")),
+          found.requireInteraction,
+        ];
+      }),
+    MEDIA,
+  );
+  await browser.close();
+  const app = render(Counter, { url: `${origin}/` });
+  app.permissions.set("notifications", "granted");
+  try {
+    const registration = await navigator.serviceWorker.register("/sw.js");
+    await navigator.serviceWorker.ready;
+    const actual: Array<unknown> = [];
+    for (const options of MEDIA) {
+      await registration.showNotification("x", options);
+      const [found] = await registration.getNotifications({ tag: options.tag });
+      actual.push(attributes(found as unknown as Shown));
+    }
+    expect(actual).toEqual(expected);
+    await registration.showNotification("x", {
+      ...MEDIA[0],
+      actions: [{ action: "a", title: "A", icon: "a.png" }],
+    } as unknown as NotificationOptions);
+    const shown = app.notifications.shown.find((item) =>
+      item.key.endsWith("#m"),
+    );
+    expect([
+      shown?.icon,
+      shown?.image,
+      shown?.badge,
+      shown?.vibrate,
+      shown?.buttons,
+    ]).toEqual([
+      `${origin}/icon.png`,
+      `${origin}/image.png`,
+      "https://example.com/badge.png",
+      [10_000, 0, 30, 40, ...ones(95)],
+      [{ action: "a", title: "A", icon: `${origin}/a.png` }],
+    ]);
+    await registration.unregister();
+  } finally {
+    await app.destroy();
+  }
+}, 30_000);
 
 it("checks notification options and permission as Chrome on Android does", async () => {
   await compare(false);
@@ -196,8 +296,8 @@ it("shows, lists, replaces, and closes notifications and fires notification even
       (shown) => shown.title === "fourth",
     );
     expect(fourth?.buttons).toEqual([
-      { action: "open", title: "Open" },
-      { action: "close", title: "Close" },
+      { action: "open", title: "Open", icon: "" },
+      { action: "close", title: "Close", icon: "" },
     ]);
     const message = async (): Promise<unknown> =>
       new Promise((resolve) => {

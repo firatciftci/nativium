@@ -4,6 +4,7 @@ import { defineModule } from "#native/module";
 export interface NotificationButton {
   action: string;
   title: string;
+  icon: string;
 }
 
 export interface NotificationRequest {
@@ -13,7 +14,10 @@ export interface NotificationRequest {
   body: string;
   isSilent: boolean;
   isRenotify: boolean;
-  requiresInteraction: boolean;
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: Array<number>;
   buttons: Array<NotificationButton>;
   timestamp: number;
   showAt: number;
