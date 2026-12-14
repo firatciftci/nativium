@@ -16,14 +16,21 @@ import {
 } from "./csp.ts";
 import { define } from "./define.ts";
 import {
+  CustomEvent,
   dispatch,
   DOMException,
+  Event,
   EVENT_OWNER,
   EventTarget,
+  handlerTarget,
   hasListeners,
+  PromiseRejectionEvent,
+  trust,
   uncaughtEvent,
 } from "./events.ts";
+import { isTrustworthy } from "./fetch.ts";
 import { FileReaderSync } from "./file-reader.ts";
+import { FileList } from "./form-data.ts";
 import { exposeInterfaces, idl, illegal } from "./idl.ts";
 import {
   installCrossOriginIsolated,
@@ -52,6 +59,7 @@ import {
   linkModule,
 } from "./modules.ts";
 import { part } from "./parts.ts";
+import { rejectionTracker, trackRejections } from "./rejections.ts";
 import { relayEvent } from "./relay.ts";
 import { localService } from "./service-worker-local.ts";
 import { serviceObjects } from "./service-worker-objects.ts";
@@ -68,6 +76,11 @@ import {
 } from "./user-agent.ts";
 import { installWebAssembly } from "./wasm-global.ts";
 import { native, settings } from "./worker-host.ts";
+import {
+  shapeWorkerScope,
+  workerLocation,
+  WorkerLocation,
+} from "./worker-members.ts";
 import {
   receiveStorage,
   shutdownStorage,
@@ -91,6 +104,7 @@ const { service } = settings;
 const GlobalScope =
   service == null ? DedicatedWorkerGlobalScope : ServiceWorkerGlobalScope;
 const scope = new GlobalScope();
+handlerTarget(globalThis, scope);
 const href = new URL(settings.url);
 const state = {
   isClosing: false,
@@ -115,12 +129,6 @@ function reportError(error: unknown): void {
   state.isReporting = true;
   try {
     dispatch(scope, event);
-    const onerror = handler("onerror");
-    if (
-      onerror?.call(globalThis, message, filename, lineno, colno, error) ===
-      true
-    )
-      event.preventDefault();
     if (service == null && !event.defaultPrevented)
       post(settings.port, ERROR, { message, filename, lineno, colno }, "");
   } finally {
@@ -218,9 +226,12 @@ function evaluated(isOk: boolean): void {
   sendService(["evaluated", isOk, hasFetch]);
 }
 
-const languages = Object.freeze(
-  settings.languages.length > 0 ? [...settings.languages] : ["en-US"],
-);
+const reachable = {
+  languages: Object.freeze(
+    settings.languages.length > 0 ? [...settings.languages] : ["en-US"],
+  ),
+  onLine: settings.onLine ?? true,
+};
 
 Object.setPrototypeOf(globalThis, GlobalScope.prototype);
 
@@ -307,21 +318,7 @@ define(
   service == null ? "DedicatedWorkerGlobalScope" : "ServiceWorkerGlobalScope",
   GlobalScope,
 );
-define(
-  "location",
-  Object.freeze({
-    href: href.href,
-    origin: href.origin,
-    protocol: href.protocol,
-    host: href.host,
-    hostname: href.hostname,
-    port: href.port,
-    pathname: href.pathname,
-    search: href.search,
-    hash: href.hash,
-    toString: () => href.href,
-  }),
-);
+define("location", workerLocation(href));
 const { identity } = settings;
 const WORKER_NAVIGATOR = Symbol("WorkerNavigator");
 const navigators = new WeakSet<object>();
@@ -333,26 +330,27 @@ class WorkerNavigator {
   }
 }
 
-const workerNavigatorFields = Object.entries({
-  userAgent: identity?.userAgent ?? "",
-  appVersion: identity?.appVersion ?? "",
-  appCodeName: "Mozilla",
-  appName: "Netscape",
-  product: "Gecko",
-  platform: identity?.platform ?? "",
-  language: languages[0],
-  languages,
-  onLine: true,
-  hardwareConcurrency: native.hardwareConcurrency ?? 1,
-  locks: lockManager,
-  ...(identity?.hints != null && {
-    userAgentData: navigatorUAData(identity.hints),
-  }),
-});
-for (const [key, value] of workerNavigatorFields) {
+const workerNavigatorReaders: Record<string, () => unknown> = {
+  userAgent: () => identity?.userAgent ?? "",
+  appVersion: () => identity?.appVersion ?? "",
+  appCodeName: () => "Mozilla",
+  appName: () => "Netscape",
+  product: () => "Gecko",
+  platform: () => identity?.platform ?? "",
+  language: () => reachable.languages[0],
+  languages: () => reachable.languages,
+  onLine: () => reachable.onLine,
+  hardwareConcurrency: () => native.hardwareConcurrency ?? 1,
+  locks: () => lockManager,
+};
+if (identity?.hints != null) {
+  const data = navigatorUAData(identity.hints);
+  workerNavigatorReaders.userAgentData = () => data;
+}
+for (const [key, read] of Object.entries(workerNavigatorReaders)) {
   const get = function (this: object): unknown {
     if (!navigators.has(this)) throw illegal();
-    return value;
+    return read();
   };
   Object.defineProperty(get, "name", { value: `get ${key}` });
   Object.defineProperty(WorkerNavigator.prototype, key, {
@@ -386,10 +384,28 @@ if (identity?.hints != null) define("NavigatorUAData", NavigatorUAData);
 define("WorkerNavigator", WorkerNavigator);
 define("navigator", new WorkerNavigator(WORKER_NAVIGATOR));
 
+function changed(kind: unknown, value: unknown): void {
+  let type: string;
+  if (kind === "languages" && Array.isArray(value) && value.length > 0) {
+    reachable.languages = Object.freeze(value.map(String));
+    type = "languagechange";
+  } else if (kind === "online") {
+    reachable.onLine = value === true;
+    type = reachable.onLine ? "online" : "offline";
+  } else return;
+  const event = new Event(type);
+  trust(event);
+  dispatch(scope, event);
+}
+
 function network(event: Array<unknown>): void {
   const [op, id, ...rest] = event;
   const target = Number(id);
   switch (op) {
+    case "system": {
+      changed(rest[0], rest[1]);
+      break;
+    }
     case "responded": {
       const [status, statusText, url, headers] = rest;
       native.responded?.(
@@ -457,16 +473,30 @@ function receiveService(data: ArrayBuffer | null, ports: Array<number>): void {
   if (opened != null) services.scope?.receive(opened);
 }
 
-function receive(data: ArrayBuffer | null, ports: Array<number>): void {
-  const event = deliver(scope, data, ports);
-  const onmessage = handler(`on${event.type}`);
-  try {
-    onmessage?.call(globalThis, event);
-  } catch (error) {
-    reportError(error);
-  }
+function isSecure(): boolean {
+  const origin = URL.parse(href.origin);
+  return origin == null || href.protocol === "file:" || isTrustworthy(origin);
 }
 
+function receive(data: ArrayBuffer | null, ports: Array<number>): void {
+  deliver(scope, data, ports);
+}
+
+define("WorkerLocation", WorkerLocation);
+define("CustomEvent", CustomEvent);
+define("PromiseRejectionEvent", PromiseRejectionEvent);
+define("FileList", FileList);
+shapeWorkerScope(
+  WorkerGlobalScope.prototype,
+  { self: globalThis, origin: href.origin, isSecureContext: isSecure() },
+  service == null ? { name: settings.name, report: reportError } : null,
+);
+trackRejections(
+  rejectionTracker((event) => {
+    trust(event);
+    dispatch(scope, event);
+  }),
+);
 exposeInterfaces();
 let isLoaded = true;
 state.isEvaluating = true;

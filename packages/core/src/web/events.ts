@@ -612,19 +612,18 @@ export function isHandlerProperty(target: object, name: string): boolean {
 export function handlerAccessor(
   name: string,
   context: string,
+  owner?: object,
 ): PropertyDescriptor {
   const get = function (this: object): unknown {
-    return getHandler(this, name, context);
+    return getHandler(owner ?? this, name, context);
   };
+  const set = function (this: object, value: unknown): void {
+    setHandler(owner ?? this, name, value);
+  };
+  Object.defineProperty(get, "name", { value: `get ${name}` });
+  Object.defineProperty(set, "name", { value: `set ${name}` });
   handlerGetters.add(get);
-  return {
-    get,
-    set(this: object, value: unknown) {
-      setHandler(this, name, value);
-    },
-    enumerable: true,
-    configurable: true,
-  };
+  return { get, set, enumerable: true, configurable: true };
 }
 
 export function withEventHandlers(
@@ -751,6 +750,8 @@ export class EventTarget {
     return !slot.isCanceled;
   }
 }
+
+idl(EventTarget);
 
 type Step = {
   item: EventTarget;

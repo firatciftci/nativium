@@ -472,6 +472,16 @@ type WorkerSlot = {
 };
 
 const workers = slotted<WorkerSlot>();
+const running = new Set<WorkerSlot>();
+
+export function tellWorkers(
+  kind: "languages" | "online",
+  value: unknown,
+): void {
+  for (const slot of running)
+    if (slot.port != null)
+      post(slot.port, NETWORK, ["system", 0, kind, value], "");
+}
 
 function proxy(worker: Worker, slot: WorkerSlot, local: number): number {
   const known = slot.requests.get(local);
@@ -634,6 +644,7 @@ export class Worker extends EventTarget {
     const [mine = 0, theirs = 0] = native.portChannel?.() ?? [];
     const slot: WorkerSlot = { port: mine, id: 0, requests: new Map() };
     workers.slots.set(this, slot);
+    running.add(slot);
     listen(mine, (kind, data, ports) => {
       receiveFromWorker(this, kind, data, ports);
     });
@@ -645,6 +656,7 @@ export class Worker extends EventTarget {
       port: theirs,
       runtime: runtimeURL(),
       languages: navigator?.languages ?? [],
+      onLine: navigator?.onLine ?? true,
       intl: native.intl === true,
       identity: currentIdentity(),
       platform: native.platform ?? "",
@@ -680,6 +692,7 @@ export class Worker extends EventTarget {
     receivers.delete(slot.port);
     native.portClose?.(slot.port);
     slot.port = null;
+    running.delete(slot);
     for (const id of slot.requests.values()) {
       if (!proxied.delete(id)) continue;
       native.cancelRequest?.(id);

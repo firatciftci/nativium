@@ -114,6 +114,7 @@ import {
   installMediaSession,
   mediaSessionInterfaces,
 } from "#web/media-session";
+import { tellWorkers } from "#web/messaging";
 import { part } from "#web/parts";
 import {
   installWindowPerformance,
@@ -319,6 +320,7 @@ function updateNavigator(changes: Record<string, unknown>, type: string): void {
 
 System.on("online", (isOnline) => {
   updateNavigator({ onLine: isOnline }, isOnline ? "online" : "offline");
+  tellWorkers("online", isOnline);
 });
 
 System.on("languages", (list) => {
@@ -327,6 +329,7 @@ System.on("languages", (list) => {
     { language: list[0], languages: Object.freeze([...list]) },
     "languagechange",
   );
+  tellWorkers("languages", [...list]);
 });
 
 System.on("scaled", (scale) => {

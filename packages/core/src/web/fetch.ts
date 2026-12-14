@@ -1340,7 +1340,10 @@ function lastPolicy(header: string | null): string {
 const REFERRER_LIMIT = 4096;
 const LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
 
-function isTrustworthy(url: URL): boolean {
+export function isTrustworthy(url: {
+  protocol: string;
+  hostname: string;
+}): boolean {
   if (url.protocol === "https:" || url.protocol === "wss:") return true;
   const host = url.hostname;
   return (

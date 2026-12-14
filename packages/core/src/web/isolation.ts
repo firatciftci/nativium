@@ -13,9 +13,17 @@ export function setCrossOriginIsolated(isIsolated: boolean): void {
   else Reflect.deleteProperty(globalThis, "SharedArrayBuffer");
 }
 
+function isIsolatedNow(): boolean {
+  return state.isIsolated;
+}
+
+Object.defineProperty(isIsolatedNow, "name", {
+  value: "get crossOriginIsolated",
+});
+
 export function installCrossOriginIsolated(target: object = globalThis): void {
   Object.defineProperty(target, "crossOriginIsolated", {
-    get: () => state.isIsolated,
+    get: isIsolatedNow,
     enumerable: true,
     configurable: true,
   });

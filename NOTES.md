@@ -4,6 +4,18 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-13: a worker's global scope in Chromium's shape
+
+- A dedicated worker's global scope now has the shape Chromium gives it (`packages/core/src/web/worker-members.ts`). The members of `WorkerGlobalScope` live on `WorkerGlobalScope.prototype`: methods are data properties with Chromium's lengths, `origin`, `performance`, and `scheduler` are replaceable accessors, the other attributes are getters, and `onerror`, `onlanguagechange`, `onrejectionhandled`, and `onunhandledrejection` are event handler attributes. The members of `DedicatedWorkerGlobalScope` (`name`, `postMessage`, `close`, `onmessage`, `onmessageerror`, `requestAnimationFrame`, and `cancelAnimationFrame`) stay on the global itself. `addEventListener` and the other `EventTarget` methods come from `EventTarget.prototype`, whose members are now enumerable as in Chromium.
+- The worker's runtime defines its globals as own properties first and moves them into this shape once at startup, so that the modules both windows and workers load don't need two code paths.
+- New in workers: `isSecureContext`, `origin`, `WorkerLocation` (which `location` is now an instance of), `requestAnimationFrame` and `cancelAnimationFrame`, `CustomEvent`, `PromiseRejectionEvent`, and `FileList`. Handlers set through `onmessage` and `onerror` are now event listeners, so they run in order with the listeners that `addEventListener` adds.
+- Workers fire `unhandledrejection` and `rejectionhandled` through Hermes's rejection tracker, as windows do; the tracker moved to `packages/core/src/web/rejections.ts`. The headless worker feeds it from Node's `unhandledRejection` and `rejectionHandled` events.
+- When the system languages or the network state change, the page tells each running worker, which updates `navigator.languages` and `navigator.onLine` and fires `languagechange`, `online`, or `offline`, as Chromium does.
+- A worker's `requestAnimationFrame` batches the callbacks that are waiting and runs them on 60 Hz frame boundaries with one timestamp. Chromium passes the display frame's start time, which can come before the worker's time origin.
+- `EventSource.prototype` has the `CONNECTING`, `OPEN`, and `CLOSED` constants.
+- In the headless host's Node vm context, an accessor that is an own property of the global gets the context's sandbox object as `this`, not the global. The own event handler attributes of a worker's scope therefore keep the global as their owner. A bare assignment to a global whose accessor is on the prototype (`self = 1` or `onerror = 5`) also leaves an own data property in headless. Because Hermes ignores it, as Chromium does, the device probes check those two cases, which the headless test doesn't.
+- `worker-scope-chromium.test.ts` compares the shape and the behavior with Chromium in a blob worker. The probe also matches Chromium on sn-shared and sn-android-2.
+
 ### 2026-12-13: requestIdleCallback
 
 - `requestIdleCallback()`, `cancelIdleCallback()`, and `IdleDeadline` follow Chromium (`packages/core/src/dom/idle.ts`). An idle period starts in a task after the callbacks are requested. If the page has an animation frame callback waiting, the period waits until a task after that frame and lasts one frame (16.7 ms). Otherwise, it lasts 50 ms. Each callback runs in turn with its microtasks before the next one, and a callback that is requested during a period waits for the next period. A callback whose `timeout` has passed runs with `didTimeout` set and no time left. An error that a callback throws goes to `reportError()` without stopping the others.

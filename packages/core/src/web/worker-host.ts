@@ -12,6 +12,7 @@ export type WorkerSettings = {
   runtime: string;
   port: number;
   languages: Array<string>;
+  onLine?: boolean;
   intl: boolean;
   identity: BrowserIdentity | null;
   platform: string;
