@@ -22,13 +22,24 @@ type Item = {
   secure: boolean;
   value: string;
 };
-type Deleted = Omit<Item, "expires" | "value" | "sameSite"> & {
+type Deleted = {
+  domain: string | null;
+  name: string;
+  partitioned: boolean;
+  path: string;
   sameSite?: SameSite;
+  secure: boolean;
 };
 type Listed = Partial<Item>;
 type Known = { item: Item; sameSite: SameSite | null };
-type Slot = { url: () => string; known: Map<string, Known> | null };
-type Change = { changed: Array<Item>; deleted: Array<Deleted> };
+export type Snapshot = Map<string, Known>;
+export type CookieAccess = {
+  list: (url: string) => string | Promise<string>;
+  write: (url: string, line: string) => void | Promise<void>;
+  isWorker: boolean;
+};
+type Slot = { url: () => string; known: Snapshot | null; access: CookieAccess };
+export type CookieChange = { changed: Array<Item>; deleted: Array<Deleted> };
 
 const INTERNAL = Symbol("cookie store");
 const SAME_SITE = new Set<string>(["strict", "lax", "none"]);
@@ -38,6 +49,14 @@ const MAX_SIZE = 4096;
 const EXPIRED = "Thu, 01 Jan 1970 00:00:00 GMT";
 const stores = slotted<Slot>();
 const watched = new WeakMap<Host, CookieStore>();
+export const cookieHooks: { notify: (() => void) | null } = { notify: null };
+const WINDOW: CookieAccess = {
+  list: (url) => nativeHost()?.cookieList?.(url) ?? "[]",
+  write: (url, line) => {
+    nativeHost()?.setCookie?.(url, line);
+  },
+  isWorker: false,
+};
 
 function failure(method: string): string {
   return `Failed to execute '${method}' on 'CookieStore': `;
@@ -115,6 +134,8 @@ function checkedDomain(
   where: string,
 ): string | null {
   if (domain == null) return null;
+  if (domain === url.hostname && /^\[|^[\d.]+$|^[^.]+$/u.test(domain))
+    return null;
   if (domain.startsWith("."))
     throw new TypeError(`${where}Cookie domain cannot start with "."`);
   if (
@@ -172,7 +193,9 @@ function checkHostPrefix(
     );
 }
 
-function key(item: Pick<Item, "name" | "domain" | "path">): string {
+export function cookieKey(
+  item: Pick<Item, "name" | "domain" | "path">,
+): string {
   return `${item.name}\0${item.domain ?? ""}\0${item.path}`;
 }
 
@@ -207,24 +230,29 @@ function knownOf(listed: Listed): Known {
   };
 }
 
-function readAll(slot: Slot): Array<Known> {
-  const listed = nativeHost()?.cookieList?.(slot.url()) ?? "[]";
+function parsed(listed: string): Array<Known> {
   const all = (JSON.parse(listed) as Array<Listed>).map((entry) =>
     knownOf(entry),
   );
   return all.toSorted((a, b) => b.item.path.length - a.item.path.length);
 }
 
+export function snapshotAt(url: string): Snapshot {
+  const next: Snapshot = new Map();
+  const entries = parsed(String(WINDOW.list(url)));
+  for (const entry of entries) next.set(cookieKey(entry.item), entry);
+  return next;
+}
+
 function deletedOf({ item, sameSite }: Known): Deleted {
-  const deleted: Deleted = {
+  return {
     domain: item.domain,
     name: item.name,
     partitioned: item.partitioned,
     path: item.path,
+    ...(sameSite != null && { sameSite }),
+    secure: item.secure,
   };
-  if (sameSite != null) deleted.sameSite = sameSite;
-  deleted.secure = item.secure;
-  return deleted;
 }
 
 function isSame(a: Item, b: Item): boolean {
@@ -236,11 +264,11 @@ function isSame(a: Item, b: Item): boolean {
   );
 }
 
-function refresh(slot: Slot, touched: string | null): Change {
-  const next = new Map<string, Known>();
-  for (const entry of readAll(slot)) next.set(key(entry.item), entry);
-  const known = slot.known ?? next;
-  slot.known = next;
+export function changeBetween(
+  known: Snapshot,
+  next: Snapshot,
+  touched: string | null,
+): CookieChange {
   const changed: Array<Item> = [];
   const deleted: Array<Deleted> = [];
   for (const [name, { item }] of next) {
@@ -257,7 +285,11 @@ async function announce(
   store: CookieStore,
   touched: string | null,
 ): Promise<void> {
-  const { changed, deleted } = refresh(stores.slot(store), touched);
+  const slot = stores.slot(store);
+  const next = snapshotAt(slot.url());
+  const { changed, deleted } = changeBetween(slot.known ?? next, next, touched);
+  slot.known = next;
+  cookieHooks.notify?.();
   return new Promise((resolve) => {
     setTimeout(() => {
       if (changed.length > 0 || deleted.length > 0) {
@@ -270,12 +302,10 @@ async function announce(
   });
 }
 
-function write(slot: Slot, line: string): void {
-  nativeHost()?.setCookie?.(slot.url(), line);
-}
-
-function filtered(slot: Slot, name: string | null): Array<Item> {
-  const items = readAll(slot).map((entry) => entry.item);
+async function filtered(slot: Slot, name: string | null): Promise<Array<Item>> {
+  const items = parsed(await slot.access.list(slot.url())).map(
+    (entry) => entry.item,
+  );
   return name == null ? items : items.filter((item) => item.name === name);
 }
 
@@ -295,6 +325,8 @@ function query(
   const url = options.url === undefined ? null : usv(options.url);
   if (method === "get" && name == null && url == null)
     throw new TypeError(`${where}CookieStoreGetOptions must not be empty`);
+  if (url != null && slot.access.isWorker)
+    throw new TypeError(`${where}URL must be within Service Worker scope`);
   if (url != null) {
     const own = documentURL(slot);
     const target = URL.parse(url, own.href);
@@ -309,18 +341,19 @@ function query(
 export class CookieStore extends EventTarget {
   declare onchange: ((event: Event) => void) | null;
 
-  constructor(token?: symbol, url?: () => string) {
+  constructor(token?: symbol, url?: () => string, access?: CookieAccess) {
     super();
-    if (token !== INTERNAL || url == null)
+    if (token !== INTERNAL || url == null || access == null)
       throw new TypeError(
         "Failed to construct 'CookieStore': Illegal constructor",
       );
-    stores.slots.set(this, { url, known: null });
+    stores.slots.set(this, { url, known: null, access });
   }
 
   async get(...args: Array<unknown>): Promise<Item | null> {
     const { slot, name } = query(this, "get", args);
-    return filtered(slot, name)[0] ?? null;
+    const [first] = await filtered(slot, name);
+    return first ?? null;
   }
 
   async getAll(...args: Array<unknown>): Promise<Array<Item>> {
@@ -357,11 +390,12 @@ export class CookieStore extends EventTarget {
     checkHostPrefix(name, domain, path, where);
     const lifetime =
       expires == null ? "" : `; Expires=${new Date(expires).toUTCString()}`;
-    write(
-      slot,
+    await slot.access.write(
+      slot.url(),
       `${name}=${value}${lifetime}; ${attributes(url, domain, path, sameSite)}`,
     );
-    return announce(this, key({ name, domain, path }));
+    if (!slot.access.isWorker)
+      await announce(this, cookieKey({ name, domain, path }));
   }
 
   async delete(...args: Array<unknown>): Promise<void> {
@@ -384,11 +418,11 @@ export class CookieStore extends EventTarget {
     const pathOption = options.path === undefined ? "/" : usv(options.path);
     const domain = checkedDomain(domainOption, url, where);
     const path = checkedPath(pathOption, url, where);
-    write(
-      slot,
+    await slot.access.write(
+      slot.url(),
       `${name}=; Expires=${EXPIRED}; ${attributes(url, domain, path, "strict")}`,
     );
-    return announce(this, null);
+    if (!slot.access.isWorker) await announce(this, null);
   }
 }
 
@@ -451,13 +485,14 @@ function listItem(value: unknown, where: string): Listed {
   return item;
 }
 
-function cookieList(
+export function cookieList(
   value: unknown,
   name: string,
   where: string,
+  type = "CookieChangeEventInit",
 ): ReadonlyArray<Listed> {
   if (value === undefined) return Object.freeze([]);
-  const reading = `${where}Failed to read the '${name}' property from 'CookieChangeEventInit': `;
+  const reading = `${where}Failed to read the '${name}' property from '${type}': `;
   if (
     !isObject(value) ||
     typeof Reflect.get(value, Symbol.iterator) !== "function"
@@ -504,7 +539,20 @@ Object.defineProperty(CookieChangeEvent, "length", { value: 1 });
 export function cookiesChanged(): void {
   const host = nativeHost();
   const store = host == null ? null : watched.get(host);
-  if (store != null) void announce(store, null);
+  if (store == null) cookieHooks.notify?.();
+  else void announce(store, null);
+}
+
+export function writeCookie(url: string, line: string): void {
+  void WINDOW.write(url, line);
+  cookiesChanged();
+}
+
+export function createCookieStore(
+  url: () => string,
+  access: CookieAccess,
+): CookieStore {
+  return new CookieStore(INTERNAL, url, access);
 }
 
 export function installCookieStore(url: () => string): {
@@ -516,9 +564,9 @@ export function installCookieStore(url: () => string): {
     globals: { CookieStore, CookieChangeEvent },
     cookieStore: () => {
       if (made.store != null) return made.store;
-      const store = new CookieStore(INTERNAL, url);
+      const store = new CookieStore(INTERNAL, url, WINDOW);
       made.store = store;
-      refresh(stores.slot(store), null);
+      stores.slot(store).known = snapshotAt(url());
       const host = nativeHost();
       if (host != null) watched.set(host, store);
       return store;

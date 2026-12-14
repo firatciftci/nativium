@@ -58,7 +58,7 @@ internal class Cookies(context: Context) : CookieJar {
         item(parts.first())
           .put("path", attributes["path"] ?: "/")
           .put("secure", "secure" in attributes)
-          .put("domain", attributes["domain"]?.removePrefix(".") ?: JSONObject.NULL)
+          .put("domain", attributes["domain"]?.takeIf { it.startsWith('.') }?.drop(1) ?: JSONObject.NULL)
           .put("expires", attributes["expires"]?.let(::expiry) ?: JSONObject.NULL)
       attributes["samesite"]?.lowercase()?.takeIf { it in SAME_SITE }?.let { entry.put("sameSite", it) }
       items.put(entry)

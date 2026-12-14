@@ -109,7 +109,9 @@ export async function transfer(
 export function cookieList(jar: CookieJar, url: string): string {
   return JSON.stringify(
     jar.getCookiesSync(url, { http: false }).map((cookie) => {
-      const expires = cookie.expiryTime(cookie.creation ?? undefined);
+      const expires = cookie.expiryTime(
+        cookie.creation instanceof Date ? cookie.creation : undefined,
+      );
       return {
         domain: cookie.hostOnly === true ? null : cookie.domain,
         expires: expires != null && Number.isFinite(expires) ? expires : null,

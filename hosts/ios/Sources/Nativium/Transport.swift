@@ -118,14 +118,23 @@ final class Transport: NSObject, URLSessionDataDelegate {
     return request
   }
 
+  private static func scriptCookies(for url: String) -> Array<HTTPCookie> {
+    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return [] }
+    let created = HTTPCookiePropertyKey("Created")
+    return cookies.filter { !$0.isHTTPOnly }.enumerated().sorted { a, b in
+      if a.element.path.count != b.element.path.count { return a.element.path.count > b.element.path.count }
+      let first = a.element.properties?[created] as? Double ?? 0
+      let second = b.element.properties?[created] as? Double ?? 0
+      return first != second ? first < second : a.offset < b.offset
+    }.map(\.element)
+  }
+
   static func cookie(for url: String) -> String {
-    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return "" }
-    return cookies.filter { !$0.isHTTPOnly }.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+    scriptCookies(for: url).map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
   }
 
   static func cookieList(for url: String) -> String {
-    guard let target = URL(string: url), let cookies = HTTPCookieStorage.shared.cookies(for: target) else { return "[]" }
-    let items: Array<Dictionary<String, Any>> = cookies.filter { !$0.isHTTPOnly }.map { cookie in
+    let items: Array<Dictionary<String, Any>> = scriptCookies(for: url).map { cookie in
       var item: Dictionary<String, Any> = [
         "name": cookie.name, "value": cookie.value, "path": cookie.path, "secure": cookie.isSecure,
         "domain": cookie.domain.hasPrefix(".") ? String(cookie.domain.dropFirst()) : NSNull(),
