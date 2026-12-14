@@ -43,6 +43,7 @@ import {
 } from "./convert.ts";
 import {
   closeTransceivers,
+  connectCapabilities,
   dtmfToneChanged,
   readDirection,
   readKind,
@@ -165,6 +166,23 @@ async function requestStats(
       .call(OP.getStats);
   });
 }
+
+function rtpCall(wire: Wire, op: number, prefix: string): Reader {
+  if (wire.call(op) !== 0) return wire.result();
+  const error = readError(wire.result());
+  const name =
+    error.type === 2
+      ? "NotSupportedError"
+      : (ERROR_NAMES[error.type] ?? "OperationError");
+  if (name === "RangeError") throw new RangeError(`${prefix}${error.message}`);
+  throw new DOMException(`${prefix}${error.message}`, name);
+}
+
+connectCapabilities((isSender, kind) => {
+  const wire = host().flag(isSender).string(kind);
+  wire.call(OP.capabilities);
+  return wire.result();
+});
 
 function readError(reader: Reader): NativeError {
   return {
@@ -754,7 +772,44 @@ export class RTCSctpTransport extends EventTarget {
 withEventHandlers(RTCSctpTransport, ["statechange"]);
 idl(RTCSctpTransport);
 
+const diagnostics: { session: string | null } = { session: null };
+
+function diagnosticError(method: string, message: string): DOMException {
+  return new DOMException(
+    `Failed to execute '${method}' on 'RTCPeerConnection': ${message}`,
+    "InvalidStateError",
+  );
+}
+
 export class RTCPeerConnection extends EventTarget {
+  static startDiagnosticLogging(): string {
+    if (diagnostics.session != null)
+      throw diagnosticError(
+        "startDiagnosticLogging",
+        "A diagnostic logging session is already active.",
+      );
+    diagnostics.session = crypto.randomUUID();
+    return diagnostics.session;
+  }
+
+  static stopDiagnosticLogging(): undefined {
+    if (diagnostics.session == null)
+      throw diagnosticError(
+        "stopDiagnosticLogging",
+        "No active diagnostic logging session.",
+      );
+    diagnostics.session = null;
+  }
+
+  static cancelDiagnosticLogging(): undefined {
+    if (diagnostics.session == null)
+      throw diagnosticError(
+        "cancelDiagnosticLogging",
+        "No active diagnostic logging session.",
+      );
+    diagnostics.session = null;
+  }
+
   static async generateCertificate(
     ...args: Array<unknown>
   ): Promise<RTCCertificate> {
@@ -866,6 +921,8 @@ export class RTCPeerConnection extends EventTarget {
               .number(duration)
               .number(gap)
               .call(OP.insertDtmf) === 1,
+          rtp: (transceiver, op, fill, prefix) =>
+            rtpCall(fill(host().number(id).number(transceiver)), op, prefix),
         },
       },
     });

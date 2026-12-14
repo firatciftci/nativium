@@ -991,3 +991,177 @@ export async function transports(): Promise<unknown> {
   );
   return log;
 }
+
+export async function rtpExtras(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const attempt = (make: () => unknown): unknown => {
+    try {
+      const value = make();
+      return ["ok", value === undefined ? "undefined" : value];
+    } catch (error) {
+      return [(error as Error).name, (error as Error).message];
+    }
+  };
+  type Transceiver = RTCRtpTransceiver & {
+    stopped: boolean;
+    getHeaderExtensionsToNegotiate: () => Array<unknown>;
+    getNegotiatedHeaderExtensions: () => Array<unknown>;
+    setHeaderExtensionsToNegotiate: (...args: Array<unknown>) => void;
+    setCodecPreferences: (...args: Array<unknown>) => void;
+  };
+  type Receiver = Omit<RTCRtpReceiver, "jitterBufferTarget"> & {
+    jitterBufferTarget: unknown;
+    playoutDelayHint: unknown;
+    rtcpTransport: unknown;
+  };
+  type Statics = {
+    getCapabilities: (
+      ...args: Array<unknown>
+    ) => {
+      codecs: Array<{ mimeType: string }>;
+      headerExtensions: Array<unknown>;
+    } | null;
+  };
+  type Diagnostics = Record<
+    | "startDiagnosticLogging"
+    | "stopDiagnosticLogging"
+    | "cancelDiagnosticLogging",
+    () => unknown
+  >;
+  const sender = RTCRtpSender as unknown as Statics;
+  const receiverClass = RTCRtpReceiver as unknown as Statics;
+  const diagnostics = RTCPeerConnection as unknown as Diagnostics;
+  log.push([
+    attempt(() => diagnostics.stopDiagnosticLogging()),
+    attempt(() => typeof diagnostics.startDiagnosticLogging()),
+    attempt(() => diagnostics.startDiagnosticLogging()),
+    attempt(() => diagnostics.stopDiagnosticLogging()),
+    attempt(() => diagnostics.cancelDiagnosticLogging()),
+  ]);
+  const audio = sender.getCapabilities("audio");
+  log.push([
+    audio,
+    receiverClass.getCapabilities("audio"),
+    sender.getCapabilities("dummy"),
+    attempt(() => sender.getCapabilities()),
+    attempt(() => receiverClass.getCapabilities()),
+    sender.getCapabilities("video")?.headerExtensions,
+    receiverClass.getCapabilities("video")?.headerExtensions.length,
+    Object.keys(sender.getCapabilities("video")?.codecs[0] ?? {}),
+  ]);
+  const pc = new RTCPeerConnection();
+  const transceiver = pc.addTransceiver("audio") as Transceiver;
+  const receiver = transceiver.receiver as Receiver;
+  log.push([
+    (transceiver.sender as RTCRtpSender & { rtcpTransport: unknown })
+      .rtcpTransport,
+    receiver.rtcpTransport,
+    receiver.jitterBufferTarget,
+    attempt(() => {
+      receiver.jitterBufferTarget = 5000;
+    }),
+    attempt(() => {
+      receiver.jitterBufferTarget = 100.5;
+    }),
+    receiver.jitterBufferTarget,
+    attempt(() => {
+      receiver.jitterBufferTarget = "x";
+    }),
+    attempt(() => {
+      receiver.jitterBufferTarget = null;
+    }),
+    receiver.jitterBufferTarget,
+    attempt(() => {
+      receiver.playoutDelayHint = -1;
+    }),
+    attempt(() => {
+      receiver.playoutDelayHint = 0.5;
+    }),
+    receiver.playoutDelayHint,
+  ]);
+  const codecs = audio?.codecs ?? [];
+  const opus = codecs[0];
+  log.push([
+    attempt(() => transceiver.setCodecPreferences([])),
+    attempt(() => transceiver.setCodecPreferences([opus])),
+    attempt(() =>
+      transceiver.setCodecPreferences([
+        { mimeType: "audio/foo", clockRate: 8000 },
+      ]),
+    ),
+    attempt(() =>
+      transceiver.setCodecPreferences([{ mimeType: "foo", clockRate: 8000 }]),
+    ),
+    attempt(() =>
+      transceiver.setCodecPreferences([{ mimeType: "audio/opus" }]),
+    ),
+    attempt(() => transceiver.setCodecPreferences([{ clockRate: 1 }])),
+    attempt(() =>
+      transceiver.setCodecPreferences([
+        codecs.find((codec) => codec.mimeType === "audio/red"),
+      ]),
+    ),
+    attempt(() =>
+      transceiver.setCodecPreferences([{ ...opus, sdpFmtpLine: "a;b" }]),
+    ),
+    attempt(() => transceiver.setCodecPreferences("x")),
+    attempt(() => transceiver.setCodecPreferences([5])),
+    attempt(() => transceiver.setCodecPreferences()),
+  ]);
+  const extensions = transceiver.getHeaderExtensionsToNegotiate() as Array<{
+    direction: string;
+    uri: string;
+  }>;
+  log.push([
+    extensions,
+    transceiver.getNegotiatedHeaderExtensions(),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate(extensions)),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate([])),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate([
+        { uri: "", direction: "sendrecv" },
+      ]),
+    ),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate(
+        extensions.map((extension) => ({ ...extension, direction: "stopped" })),
+      ),
+    ),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate([{ uri: "x" }])),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate([
+        { uri: "u", direction: "bogus" },
+      ]),
+    ),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate([5])),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate("x")),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate()),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate(
+        extensions.map((extension, index) =>
+          index === 0 ? { ...extension, direction: "stopped" } : extension,
+        ),
+      ),
+    ),
+    transceiver.getHeaderExtensionsToNegotiate(),
+  ]);
+  const remote = new RTCPeerConnection();
+  await pc.setLocalDescription();
+  await remote.setRemoteDescription(pc.localDescription!);
+  await remote.setLocalDescription();
+  await pc.setRemoteDescription(remote.localDescription!);
+  log.push([
+    transceiver.getNegotiatedHeaderExtensions(),
+    pc.localDescription?.sdp.includes("ssrc-audio-level"),
+    transceiver.stopped,
+  ]);
+  transceiver.stop();
+  log.push([
+    transceiver.stopped,
+    attempt(() => transceiver.setCodecPreferences([])),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate(extensions)),
+  ]);
+  pc.close();
+  remote.close();
+  return log;
+}
