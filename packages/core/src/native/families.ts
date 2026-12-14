@@ -233,6 +233,14 @@ export const FAMILIES: Array<Family> = [
     units: { ios: "NativiumWebRTC", android: "webrtc" },
   },
   {
+    name: "audio",
+    globals: ["AudioContext", "OfflineAudioContext"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumAudio", android: "audio" },
+  },
+  {
     name: "wasm",
     globals: ["WebAssembly"],
     elements: [],

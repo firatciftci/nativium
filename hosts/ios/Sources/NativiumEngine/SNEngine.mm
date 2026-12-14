@@ -1039,6 +1039,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
   }
   nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
+  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units);
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

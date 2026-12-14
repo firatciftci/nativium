@@ -9,6 +9,7 @@ import {
   dump,
   emulator,
   findNode,
+  idleEvents,
   iosEntries,
   iosVersion,
   openSafari,
@@ -115,7 +116,7 @@ async function chrome(): Promise<void> {
       const top = await dump(serial, web);
       saveRaw("chrome", name, top);
       pages[name] = androidEntries(web(top) ?? top);
-      process.stdout.write(`chrome ${name}\n`);
+      process.stdout.write(`chrome ${name}: ${idleEvents(serial, 4)}\n`);
     }
   } finally {
     shell("am", "force-stop", CHROME);

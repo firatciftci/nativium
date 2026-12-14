@@ -36,6 +36,7 @@ import {
   keyboardChanged,
   viewportResized,
 } from "./dom/window.ts";
+import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
@@ -570,6 +571,7 @@ class Headless {
       webrtc: headlessWebRTC,
       tracks: headlessTracks,
       wasm: headlessWasm,
+      audio: headlessAudio,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),

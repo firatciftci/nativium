@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityEvent
 import android.widget.HorizontalScrollView
 import android.widget.OverScroller
 import android.widget.ScrollView
@@ -34,6 +35,8 @@ private fun View.flingDistance(start: Int, velocity: Int): Int {
 }
 
 private class Horizontal(context: Context) : HorizontalScrollView(context) {
+  override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
+
   override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
     allowsPan(event, true) && (canScrollHorizontally(1) || canScrollHorizontally(-1)) && super.onInterceptTouchEvent(event)
 
@@ -75,6 +78,8 @@ internal class ScrollBox(context: Context, var nodeId: Int, private val onScroll
       for (index in 0 until childCount) (getChildAt(index) as? NodeView)?.layoutFrame()
     }
   }
+
+  override fun sendAccessibilityEventUnchecked(event: AccessibilityEvent) = Unit
 
   private val horizontal = Horizontal(context)
   val content = Content(context)

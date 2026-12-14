@@ -362,3 +362,164 @@ it("presents a role with only text inside as one element when the screen reader 
     readerMismatches(root, { ...reader, collapsesText: false }),
   ).not.toEqual([]);
 });
+
+it("presents a list marker as its own element and keeps its item apart when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            children: [
+              { id: 4, role: "ListMarker", name: "• " },
+              { id: 5, role: "StaticText", kind: "text", name: "Bullet" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 4, kind: "none", label: "• ", frame: [0, 0, 0, 0], list: 2 },
+          {
+            id: 5,
+            kind: "text",
+            label: "Bullet",
+            frame: [0, 0, 0, 0],
+            list: 2,
+          },
+        ],
+        next: [4, 5],
+        previous: [5, 4],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
+  const app = render(Title);
+  document.body.innerHTML =
+    '<dialog><div tabindex="0">Card</div><button>Close</button></dialog>';
+  document.querySelector("dialog")?.showModal();
+  const actions = (role: string): Array<string> => {
+    for (const node of walk(app.a11y()))
+      if (node.role === role) return node.actions ?? [];
+    return [];
+  };
+  expect(actions("dialog")).toContain("focus");
+  expect(actions("dialog")).not.toContain("click");
+  expect(actions("button")).toContain("click");
+  expect(actions("generic")).toContain("click");
+});
+
+it("presents a list item as one element followed by its marker without the list suffix, as Safari on iOS does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            children: [
+              { id: 4, role: "ListMarker", name: "1. " },
+              { id: 5, role: "StaticText", kind: "text", name: "Number one" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 3,
+            kind: "none",
+            label: "Number one",
+            frame: [0, 0, 0, 0],
+            list: 2,
+          },
+          { id: 4, kind: "none", label: "1", frame: [0, 0, 0, 0], list: 2 },
+        ],
+        next: [3, 4],
+        previous: [4, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("joins a paragraph's text runs and a label's text into one element when the screen reader collapses text, as Chrome on Android does", () => {
+  const text = (id: number, name: string): AXNode => ({
+    id,
+    role: "StaticText",
+    kind: "text",
+    name,
+  });
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "paragraph",
+        name: "",
+        children: [text(3, "Split "), text(4, "across "), text(5, "spans")],
+      },
+      { id: 6, role: "LabelText", name: "", children: [text(7, "Label for")] },
+      { id: 8, role: "paragraph", name: "", children: [text(9, "Alone")] },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 2,
+            kind: "none",
+            label: "Split across spans",
+            frame: [0, 0, 0, 0],
+          },
+          { id: 6, kind: "none", label: "Label for", frame: [0, 0, 0, 0] },
+          { id: 9, kind: "text", label: "Alone", frame: [0, 0, 0, 0] },
+        ],
+        next: [2, 6, 9],
+        previous: [9, 6, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});

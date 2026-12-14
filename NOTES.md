@@ -4,6 +4,26 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Web Audio on web-audio-api-rs
+
+- `AudioContext`, `OfflineAudioContext`, `decodeAudioData()`, and the core nodes (gain, delay, biquad, IIR, oscillator, constant source, buffer source, stereo panner, panner, convolver, dynamics compressor, wave shaper, analyser, channel splitter, and channel merger) run on web-audio-api-rs 1.8.0 (https://crates.io/crates/web-audio-api, MIT) in `crates/audio`. The crate renders the graph on its own audio thread and plays it through cpal 0.18 (https://crates.io/crates/cpal, Apache-2.0), which uses Core Audio on iOS and AAudio on Android. The headless host renders without a device.
+- The crate decodes audio with Symphonia 0.6 (https://crates.io/crates/symphonia, MPL-2.0) and spatializes with hrtf 0.9 (MIT). Symphonia is a required dependency of the crate. We use it unmodified, the same way the core uses `cssparser` and `selectors` (both MPL-2.0).
+- The JavaScript side in `packages/core/src/web/parts/webaudio` does all argument checks and throws Chromium's error messages, because the crate panics on invalid input. A panic that gets past the checks becomes an error, not a crash. The unit is held by `NativiumAudio.framework` on iOS and by `libnativium_audio.so` on Android. Only apps that use Web Audio link the unit.
+- The crate can't set a wave shaper's curve twice, though Chromium allows it. Setting a new curve swaps in a new `WaveShaperNode` between two gain nodes that stay connected.
+- `packages/core/test/webaudio-chromium.test.ts` renders 13 offline graphs in Chromium and in the headless host and compares them sample by sample within 1e-4. Two differences remain. Square, sawtooth, and triangle oscillators are band-limited with polyBLEP, not Chromium's wavetables, so the test compares them by correlation and RMS level. A value curve that ends between two frames ends one frame early (2.3e-4).
+- `AudioContext` follows Chrome on Android's autoplay policy, as media elements do. A context created before the page has a user activation starts suspended, with `resume()` pending until there is one. After a user activation, `resume()` or starting a source node starts it, unless the page suspended it. Tests turn the policy off with the `autoplay` driver operation, which matches Chromium's `--autoplay-policy=no-user-gesture-required` and exists only in dev builds and builds with the driver. The corpus lanes use it after a check that a context starts suspended and resumes after a tap.
+- Not yet: `AudioWorklet`, `ScriptProcessorNode`, and the media element and media stream nodes.
+- Prior art checked: react-native-audio-api 1.0.2 (Software Mansion, MIT), which builds its own C++ graph and is tied to React Native, and node-web-audio-api 2.3.0 (BSD-3-Clause), the Node binding of the same Rust crate.
+
+### 2026-12-14: TalkBack events follow Chrome, and Maestro drives the todo app
+
+- On Android, the Views that draw elements no longer report their own layout or scrolling to accessibility services. Before this change, an indeterminate `<progress>` laid out the View that draws its moving bar every 125 ms, and Android turned each layout into a window content change. The lab app's ranges page sent 28 of them in 4 seconds, while Chrome sent none, so uiautomator never went idle and TalkBack would have refreshed its view of the page without pause. Only a node's real text field or embedded view still reports for itself.
+- The provider sends the events that Chrome's `WebContentsAccessibilityImpl` sends. Content changes and scroll events are throttled to one per node every 100 ms, as Chrome's `AccessibilityEventDispatcher` does. A scroll sends `TYPE_VIEW_SCROLLED` from the scroller's virtual node. When a presented node only moves, the provider sends one content change, as Chrome does for location changes. `pnpm device-a11y` and `pnpm capture-a11y` count the events that each page sends while it is idle.
+- `pnpm device-a11y` shows the accessibility pages in the counter app, not the lab app. The lab app imports Tailwind. On a device, its preflight still applied after the script removed every `<style>` element, so lists lost their markers and images their inline whitespace. Because the counter's styles are scoped to its own components, each page renders with only the user-agent stylesheet, as it does in the Chrome and Safari captures.
+- Every presented node is visible to the user, as in Chrome. An offscreen node carries the `AccessibilityNodeInfo.offscreen` extra with its bounds clipped to the view. TalkBack can then reach content below the fold. Zero-size elements, such as an empty ARIA slider, stay in the tree.
+- Prior art checked: Chromium's `WebContentsAccessibilityImpl.java`, `AccessibilityEventDispatcher.java`, `AccessibilityNodeInfoBuilder.java`, `browser_accessibility_android.cc`, and `browser_accessibility_manager_android.cc` on main.
+- `pnpm maestro-todo` runs `apps/todo/maestro/todo.yaml`, a Maestro flow that adds, checks, and deletes a todo by its labels, its text, and its checked state, under `node scripts/heavy.ts --device=<name>`. It passed on sn-shared and sn-android with Maestro 2.13.0, the official release from https://github.com/mobile-dev-inc/maestro/releases (Apache 2.0, a development tool that the repo doesn't ship). Maestro runs on Java 21. Set `MAESTRO` to the `maestro` launcher if it isn't on the path.
+
 ### 2026-12-14: VoiceOver gets Safari's traits and containers
 
 - The accessibility tree is now checked against Safari on iOS and Chrome on Android, as well as desktop Chromium. `pnpm device-a11y` compares the lab app on a device with what `pnpm capture-a11y` records for each browser on the pages in `tools/oracle/src/a11y-pages.ts`.
@@ -13,6 +33,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Landmarks, named groups, tables, grids, tab panels, dialogs, alerts, status, log, timer, and tooltips become accessibility containers. Their label is the name followed by the role description, as in Safari ("Primary, navigation", "content information", "Dialog title, web dialog"). The role descriptions come from WebCore's own localized strings (`Bundle(identifier: "com.apple.WebCore")`). Like Safari's, they follow the system language, with the English string as a fallback.
 - Static text is trimmed, with whitespace-only text left out. A heading's level is its value, and a field named only by its placeholder gets an empty label with the placeholder as its value. A number input is the real text field, so VoiceOver can edit it.
 - Against Safari 26.0 on sn-intl (iOS 26.0), the 13 pages went from 240 differences to 67. The text, landmarks, widgets, hidden, dialog, and live pages match.
+
+### 2026-12-14: Stack traces name unnamed functions as V8 does
+
+- V8 names a frame of a function without a name after the code that defined it: `o.inner.f` for `o.inner.f = function () {}`, `exports.foo`, `module.exports`, `o.inner.<computed>` for a computed key, `C.deep.x` (it drops `prototype` and `this`), and `w.q.r.w.q.s` for a chained assignment. A variable whose initializer holds the function in an array, a conditional, or a logical expression names it too (`Array.arr`). An anonymous class assigned to `o.K` gives its instances and its static methods the type `o.K` (`o.K.m`). Hermes printed `Object.f`, `Array.<anonymous>`, `Function.s`, or an internal `?anon_0_` label.
+- Patch `0044` has the compiler infer these names and follow V8's `FuncNameInferrer` for functions and classes that have no name of their own. Only stack traces and `CallSite` read the names in the debug info. `Function.prototype.name` and every other observable value stay as the spec says. The debug info header gains a count, so the bytecode version goes from 103 to 104 and every host needs the new Hermes build. The lit test `stack-inferred-names.js` matches Chromium on 71 frames.
+- Method lookup for the ` [as m]` suffix skips array index keys, as V8 does.
+- Under lazy compilation, Hermes infers no names, because each lazily compiled function gets its own debug info. Because Nativium compiles app code ahead of time, this affects only large `eval` code.
 
 ### 2026-12-14: Hermes throws on private fields in WebAssembly GC objects
 
@@ -2772,6 +2799,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
 - On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
 - On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
@@ -2783,7 +2811,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - `getClientRects()` on a collapsed range in text with preserved newlines returns the end of the first line for every offset after the first newline, while Chromium returns the caret's own line and x.
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
-- Because Hermes uses only the property name, the frame reads `Object.f`, while V8 names an anonymous function that is assigned to a member by its full path (`o.inner.f`).
 
 - Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).

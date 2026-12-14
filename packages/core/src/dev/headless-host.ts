@@ -6,6 +6,7 @@ import vm from "node:vm";
 import type { NativeCore } from "#headless-internals";
 import type { Host, HostEnv, HostStorage } from "#host";
 import { binding } from "#binding";
+import { headlessAudio } from "#headless-audio";
 import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
@@ -332,6 +333,7 @@ export class HeadlessHost {
       webgpu: headlessWebGPU,
       webrtc: headlessWebRTC,
       tracks: headlessTracks,
+      audio: headlessAudio,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(run.page != null && { url: run.page }),
