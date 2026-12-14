@@ -2,4 +2,5 @@
 <resources>
   <string name="nativium_notifications">Notifications</string>
   <string name="nativium_silent_notifications">Silent notifications</string>
+  <string name="nativium_downloads">Downloads</string>
 </resources>

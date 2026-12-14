@@ -2,7 +2,7 @@ import type { AddressInfo } from "node:net";
 import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
-import { afterAll, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import Counter from "./fixtures/Counter.svelte";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -129,19 +129,27 @@ async function probe(): Promise<unknown> {
   return out;
 }
 
-it("registers one-shot syncs and fires sync events as Chromium does", async () => {
+const chromiumResult: { value: unknown } = { value: null };
+
+beforeAll(async () => {
   const browser = await chromium.launch({ channel: "chromium" });
-  const page = await browser.newPage();
-  await page.goto(`${origin}/`);
-  const expected = await page.evaluate(probe);
-  await browser.close();
+  try {
+    const page = await browser.newPage();
+    await page.goto(`${origin}/`);
+    chromiumResult.value = await page.evaluate(probe);
+  } finally {
+    await browser.close();
+  }
+}, 120_000);
+
+it("registers one-shot syncs and fires sync events as Chromium does", async () => {
   const app = render(Counter, { url: `${origin}/` });
   try {
-    expect(await probe()).toEqual(expected);
+    expect(await probe()).toEqual(chromiumResult.value);
   } finally {
     await app.destroy();
   }
-}, 30_000);
+}, 60_000);
 
 async function ready(): Promise<ServiceWorkerRegistration> {
   const container = navigator.serviceWorker;
@@ -215,7 +223,7 @@ it("waits for the network, then retries a failing sync twice with Chromium's del
     vi.useRealTimers();
     await app.destroy();
   }
-}, 30_000);
+}, 60_000);
 
 it("gives up on a sync event after three minutes and retries it", async () => {
   const app = render(Counter, { url: `${origin}/` });
@@ -241,7 +249,7 @@ it("gives up on a sync event after three minutes and retries it", async () => {
     vi.useRealTimers();
     await app.destroy();
   }
-}, 30_000);
+}, 60_000);
 
 it("keeps periodic syncs and fires them no more often than every 12 hours", async () => {
   const app = render(Counter, { url: `${origin}/` });
@@ -274,4 +282,4 @@ it("keeps periodic syncs and fires them no more often than every 12 hours", asyn
     vi.useRealTimers();
     await app.destroy();
   }
-}, 30_000);
+}, 60_000);

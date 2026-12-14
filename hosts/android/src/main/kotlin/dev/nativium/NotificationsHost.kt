@@ -291,6 +291,7 @@ internal object NotificationPoster {
     val intent =
       (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent())
         .setPackage(context.packageName)
+        .setAction(NotificationResponses.ID)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         .putExtra(NotificationResponses.ID, request.id)
         .putExtra(NotificationResponses.ACTION, action)

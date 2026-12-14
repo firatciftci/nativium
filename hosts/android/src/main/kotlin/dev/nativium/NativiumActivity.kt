@@ -40,6 +40,7 @@ public open class NativiumActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     NotificationResponses.take(this, intent)
+    BackgroundFetches.take(intent)
     if (isFullscreenApp) hideSystemBars()
     Restoration.begin(this, savedInstanceState)
     load(target(intent))
@@ -53,6 +54,7 @@ public open class NativiumActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     NotificationResponses.take(this, intent)
+    BackgroundFetches.take(intent)
     target(intent)?.let(::load)
   }
 

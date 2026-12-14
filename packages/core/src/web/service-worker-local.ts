@@ -145,6 +145,9 @@ const CALLS: Record<
   pushPermission: () => "granted",
   syncTags: () => [],
   periodicSyncTags: () => [],
+  backgroundFetchGet: () => null,
+  backgroundFetchIds: () => [],
+  backgroundFetchAbort: () => false,
 };
 
 async function finishPush(local: LocalService): Promise<void> {
