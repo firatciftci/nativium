@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Invalid array lengths
+
+- `new Array(-1)`, `Array(1.5)`, and `[].length = -1` throw `RangeError: Invalid array length` as in V8, where Hermes wrote `invalid array length`. The Array constructor leaves no frame of its own in the stack trace, as in Chromium (Hermes patch `0049`). The test in patch 0029 that expected an `at new Array (<anonymous>)` frame was wrong, since Chromium shows none for any call shape.
+- `test/hermes/array-length-error.js` compares the messages and frames with Chromium.
+
 ### 2026-12-14: BigInt and detached buffer errors use V8's words
 
 - Hermes patch `0048` makes these errors use V8's messages. A value that can't become a BigInt throws `Cannot convert 1 to a BigInt` (a SyntaxError for a string, a TypeError otherwise), and `BigInt(1.5)` throws `The number 1.5 cannot be converted to a BigInt because it is not an integer`. Mixing a BigInt with a number in arithmetic throws `Cannot mix BigInt and other types, use explicit conversions`, and converting a BigInt to a number throws `Cannot convert a BigInt value to a number`.
