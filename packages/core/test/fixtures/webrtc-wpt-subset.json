@@ -21,7 +21,6 @@
   "webrtc/RTCRtpReceiver-track-settings.tentative.html",
   "webrtc/RollbackEvents.https.html",
   "webrtc/getstats.html",
-  "webrtc/no-media-call.html",
   "webrtc/promises-call.html",
   "webrtc/recvonly-transceiver-can-become-sendrecv.https.html",
   "webrtc/toJSON.html"

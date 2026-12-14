@@ -55,7 +55,11 @@ export function webrtcBundle(name: string): string {
       scripts.push(readFileSync(resolve(file, source), "utf8"));
   }
   const [harness = "", ...rest] = scripts;
+  const markup = html
+    .replaceAll(/<(script|title)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replaceAll(/<!doctype[^>]*>|<\/?(?:html|head|body|meta)[^>]*>/gi, "");
   return `(async () => {
+document.body.innerHTML = ${JSON.stringify(markup)};
 ${harness}
 setup({ explicit_done: true, output: false, explicit_timeout: true });
 const __finished = new Promise((resolve) => {
