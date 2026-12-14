@@ -43,7 +43,8 @@
     "device-paint": "node scripts/device-paint.ts",
     "device-text": "node scripts/device-text.ts",
     "frameworks-device": "node scripts/frameworks-device.ts",
-    "corpus": "node scripts/heavy.ts --mem=4000 node scripts/corpus.ts"
+    "corpus": "node scripts/heavy.ts --mem=4000 node scripts/corpus.ts",
+    "verify:device": "node scripts/heavy.ts --mem=6000 node scripts/verify-device.ts"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm exec lint-staged"

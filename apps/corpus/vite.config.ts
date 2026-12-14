@@ -47,5 +47,11 @@ function servers(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [nativium({ app: { name: "Corpus" } }), servers()],
+  plugins: [
+    nativium({
+      app: { name: "Corpus" },
+      permissions: { geolocation: "The map can center on where you are." },
+    }),
+    servers(),
+  ],
 });

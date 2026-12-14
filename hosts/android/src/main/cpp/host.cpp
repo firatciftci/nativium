@@ -1873,6 +1873,15 @@ struct Host {
     bridge.setProperty(rt, "stats", hostFunction("stats", 0, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
       SnStats stats = sn_core_stats(core);
       jsi::Object out(rt);
+      if (FILE* status = std::fopen("/proc/self/status", "r")) {
+        char line[256];
+        while (std::fgets(line, sizeof line, status) != nullptr) {
+          long kilobytes = 0;
+          if (std::sscanf(line, "VmRSS: %ld kB", &kilobytes) == 1) out.setProperty(rt, "memoryBytes", kilobytes * 1024.0);
+          if (std::sscanf(line, "VmHWM: %ld kB", &kilobytes) == 1) out.setProperty(rt, "memoryPeakBytes", kilobytes * 1024.0);
+        }
+        std::fclose(status);
+      }
       out.setProperty(rt, "restyled", static_cast<double>(stats.restyled));
       out.setProperty(rt, "built", static_cast<double>(stats.built));
       out.setProperty(rt, "laidOut", static_cast<double>(stats.laid_out));
