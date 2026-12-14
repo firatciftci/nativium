@@ -25,6 +25,7 @@
     "gpu:khronos": "node scripts/heavy.ts --mem=12000 node scripts/gpu/khronos.ts",
     "hermes": "node scripts/heavy.ts --mem=8000 node scripts/hermes.ts",
     "size": "node scripts/heavy.ts node scripts/size.ts",
+    "wasm:size": "node scripts/heavy.ts node scripts/wasm-size.ts",
     "checkpoint": "node scripts/checkpoint.ts",
     "test": "pnpm run build:node && pnpm --filter kit exec svelte-kit sync && node scripts/heavy.ts --mem=14000 vitest run",
     "lint": "eslint .",

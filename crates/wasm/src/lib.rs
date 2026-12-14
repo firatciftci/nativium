@@ -485,6 +485,53 @@ impl Context {
         job
     }
 
+    pub fn array_length(&mut self, handle: u32) -> f64 {
+        let Some(Object::Any(owned, _)) = self.object(handle) else {
+            return -1.0;
+        };
+        let mut store = RootScope::new(store!(self));
+        let array = owned.to_rooted(&mut store).as_array(&store).ok().flatten();
+        array
+            .and_then(|array| array.len(&store).ok())
+            .map_or(-1.0, f64::from)
+    }
+
+    pub fn array_copy(
+        &mut self,
+        handle: u32,
+        start: u32,
+        count: u32,
+        base: u32,
+        is_write: bool,
+    ) -> bool {
+        let scratch = self.scratch.as_mut_ptr().cast::<u16>();
+        let Some(Object::Any(owned, _)) = self.object(handle) else {
+            return false;
+        };
+        let mut store = RootScope::new(store!(self));
+        let Some(array) = owned.to_rooted(&mut store).as_array(&store).ok().flatten() else {
+            return false;
+        };
+        for index in 0..count {
+            let code = unsafe { scratch.add(base as usize * 4 + index as usize) };
+            let done = if is_write {
+                array.set(
+                    &mut store,
+                    start + index,
+                    Val::I32(i32::from(unsafe { *code })),
+                )
+            } else {
+                array.get(&mut store, start + index).map(|value| {
+                    unsafe { *code = value.unwrap_i32() as u16 };
+                })
+            };
+            if done.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn compile_poll(&mut self, job: u64) -> i64 {
         let finished = {
             let Ok(mut compiling) = COMPILING.lock() else {

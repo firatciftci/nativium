@@ -5,6 +5,14 @@ export type WasmHost = {
   compile: (bytes: Uint8Array) => number;
   compileStart: (bytes: Uint8Array) => number;
   compilePoll: (job: number) => number;
+  arrayLength: (handle: number) => number;
+  arrayCopy: (
+    handle: number,
+    start: number,
+    count: number,
+    base: number,
+    isWrite: boolean,
+  ) => boolean;
   describe: (module: number) => boolean;
   instantiate: (module: number, base: number) => boolean;
   funcType: (func: number) => boolean;
