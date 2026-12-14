@@ -4,6 +4,16 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Hermes throws on private fields in WebAssembly GC objects
+
+- V8 throws `TypeError: WebAssembly objects are opaque` when code adds a private field, method, or accessor to a WebAssembly GC object. `#x in` returns false for such an object. Hermes added private elements to the proxy itself, the stand-in that Nativium uses for each GC object.
+- Patch `0042` adds `IHermesOpaqueObjects::setOpaque`, which the shared host has as `setOpaque`. For each GC object it creates, the WebAssembly runtime calls it, and Hermes then throws V8's error when code adds a private element to that object. The mark is an internal property. Hermes looks for it only when a private element is added to a proxy or a host object. Now `wasm/jsapi/gc/exported-object.tentative.any.js` matches Chromium on both devices, as does the lit test `opaque-private-elements.js`.
+
+### 2026-12-14: Object.isFrozen and Object.isSealed on a proxy
+
+- `Object.isFrozen` and `Object.isSealed` read the frozen and sealed flags of the proxy object itself, which Hermes never sets, so for a proxy over a frozen object they returned false. Patch `0043` makes a proxy follow TestIntegrityLevel: It calls the `isExtensible` trap, then `ownKeys`, then `getOwnPropertyDescriptor` for each key until one fails, in V8's order.
+- The `ownKeys` invariant checks compared the target's index keys with the trap's string keys. Because Hermes lists index keys as numbers, `Reflect.ownKeys` threw for a proxy over a frozen or non-extensible array. The checks now compare the keys as strings. The lit test `proxy-integrity-level.js` matches Chromium, and a revoked proxy throws V8's message, which names the trap (`Cannot perform 'get' on a proxy that has been revoked`).
+
 ### 2026-12-14: Uint8Array base64 and hex, and Map and WeakMap getOrInsert, in Hermes
 
 - pdf.js calls `Uint8Array.fromBase64`, `toBase64`, `toHex`, and `Map.prototype.getOrInsertComputed`, which Chrome ships and Hermes lacked, so its corpus route failed on both devices. Because a polyfill would have shipped in every app and kept the wrong `length`, `name`, and property order, patch `0041` adds them to Hermes instead: `Uint8Array.fromBase64` and `fromHex`, `Uint8Array.prototype.toBase64`, `setFromBase64`, `toHex`, and `setFromHex`. It also adds `getOrInsert` and `getOrInsertComputed` on `Map.prototype` and `WeakMap.prototype`.
@@ -2697,6 +2707,8 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
+- On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
 - On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
 - In `packages/cli/test/web.test.ts`, the web device's verify fixture page has an empty body.
 - The web device fails to start when the dev server restarts during its first `goto`.
