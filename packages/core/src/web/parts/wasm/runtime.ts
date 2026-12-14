@@ -135,6 +135,11 @@ export class Runtime {
     if (known != null) return known;
     const object = new Proxy(opaqueTarget, opaqueHandler);
     opaque.add(object);
+    (
+      Reflect.get(globalThis, "__nativium") as
+        | { setOpaque?: (object: object) => void }
+        | undefined
+    )?.setOpaque?.(object);
     const entry = { handle, object: new WeakRef(object) };
     this.#gcObjects.set(handle, entry);
     this.#gcHandles.set(object, handle);

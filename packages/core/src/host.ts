@@ -289,6 +289,7 @@ export type Host = Backend & {
       | undefined,
   ) => boolean;
   setIsHTMLDDA?: (object: object) => void;
+  setOpaque?: (object: object) => void;
   setGlobalIndexHandler?: (
     global: object,
     canApply: (
