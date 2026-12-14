@@ -71,6 +71,7 @@ private let measure: SnMeasure = { context, text, font in
   ) {
     stores = [Storage(origin: origin), Storage(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
+    BackgroundSync.pages += 1
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
@@ -175,6 +176,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   isolated deinit {
+    BackgroundSync.pages -= 1
     modules.reset()
     transport.invalidate()
     engine = nil
@@ -713,6 +715,7 @@ private let measure: SnMeasure = { context, text, font in
 
   @objc private func didEnterBackground() {
     flushStorage()
+    BackgroundSync.schedule()
     engine?.visibility(true)
     Restoration.save()
   }

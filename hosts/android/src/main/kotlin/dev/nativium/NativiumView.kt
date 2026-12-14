@@ -91,6 +91,7 @@ public class NativiumView @JvmOverloads public constructor(
   init {
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
+    LivePages.opened()
   }
 
   internal val overlays = Overlays(this)
@@ -251,6 +252,7 @@ public class NativiumView @JvmOverloads public constructor(
     nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
+    LivePages.closed(context)
   }
 
   private fun prepare() {

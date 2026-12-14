@@ -147,6 +147,24 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "background-sync",
+    globals: ["SyncManager", "PeriodicSyncManager"],
+    members: ["sync", "periodicSync"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: {
+        backgroundModes: ["fetch"],
+        info: { BGTaskSchedulerPermittedIdentifiers: ["dev.nativium.sync"] },
+      },
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECEIVE_BOOT_COMPLETED"],
+        },
+      },
+    },
+  },
+  {
     name: "media",
     globals: ["Audio"],
     elements: ["video", "audio"],
