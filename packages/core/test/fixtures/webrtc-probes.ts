@@ -363,3 +363,334 @@ export async function transceivers(): Promise<unknown> {
   other.close();
   return results;
 }
+
+export async function sendVideo(): Promise<string> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  const context = canvas.getContext("2d");
+  const timer = setInterval(() => {
+    if (context == null) return;
+    context.fillStyle = "rgb(220 30 30)";
+    context.fillRect(0, 0, 80, 60);
+  }, 33);
+  const peer = new RTCPeerConnection();
+  peer.addTrack(canvas.captureStream(30).getVideoTracks()[0]!);
+  Reflect.set(globalThis, "sending", { peer, timer });
+  const done = new Promise<void>((resolve) => {
+    peer.onicegatheringstatechange = () => {
+      if (peer.iceGatheringState === "complete") resolve();
+    };
+  });
+  await peer.setLocalDescription();
+  await done;
+  return peer.localDescription?.sdp ?? "";
+}
+
+export async function acceptVideo(remote: string): Promise<void> {
+  const { peer } = Reflect.get(globalThis, "sending") as {
+    peer: RTCPeerConnection;
+  };
+  await peer.setRemoteDescription({ type: "answer", sdp: remote });
+}
+
+export async function stopVideo(): Promise<void> {
+  const { peer, timer } = Reflect.get(globalThis, "sending") as {
+    peer: RTCPeerConnection;
+    timer: number;
+  };
+  clearInterval(timer);
+  peer.close();
+}
+
+export async function receiveVideo(remote: string): Promise<string> {
+  const pc = new RTCPeerConnection();
+  const received = new Promise<MediaStreamTrack>((resolve) => {
+    pc.ontrack = (event) => resolve(event.track);
+  });
+  Reflect.set(globalThis, "watching", { pc, received });
+  const done = new Promise<void>((resolve) => {
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    };
+  });
+  await pc.setRemoteDescription({ type: "offer", sdp: remote });
+  await pc.setLocalDescription();
+  await done;
+  return pc.localDescription?.sdp ?? "";
+}
+
+export async function playVideo(): Promise<unknown> {
+  const { pc, received } = Reflect.get(globalThis, "watching") as {
+    pc: RTCPeerConnection;
+    received: Promise<MediaStreamTrack>;
+  };
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.style.width = "160px";
+  video.style.height = "120px";
+  document.body.append(video);
+  const events: Array<string> = [];
+  for (const type of ["loadedmetadata", "playing"])
+    video.addEventListener(type, () => events.push(type), { once: true });
+  video.srcObject = new MediaStream([await received]);
+  await video.play();
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  let isRed = false;
+  let isBlue = false;
+  try {
+    const context = canvas.getContext("2d");
+    context?.drawImage(video, 0, 0, 80, 60);
+    const [red = 0, green = 0, blue = 0] =
+      context?.getImageData(40, 30, 1, 1).data ?? [];
+    isRed = red > 150 && green < 100 && blue < 100;
+    isBlue = blue > 150 && red < 100 && green < 100;
+  } catch {
+    isRed = false;
+  }
+  const result = {
+    events,
+    size: [video.videoWidth, video.videoHeight],
+    state: [video.readyState, video.paused, video.duration],
+    isRed,
+    isBlue,
+  };
+  video.remove();
+  pc.close();
+  return result;
+}
+
+export async function sendCanvas(): Promise<string> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 80;
+  canvas.height = 60;
+  const context = canvas.getContext("2d");
+  const timer = setInterval(() => {
+    if (context == null) return;
+    context.fillStyle = "rgb(30 30 220)";
+    context.fillRect(0, 0, 80, 60);
+  }, 33);
+  const pc = new RTCPeerConnection();
+  pc.addTrack(canvas.captureStream(30).getVideoTracks()[0]!);
+  Reflect.set(globalThis, "capturing", { pc, timer });
+  const done = new Promise<void>((resolve) => {
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    };
+  });
+  await pc.setLocalDescription();
+  await done;
+  return pc.localDescription?.sdp ?? "";
+}
+
+export async function acceptCanvas(remote: string): Promise<void> {
+  const { pc } = Reflect.get(globalThis, "capturing") as {
+    pc: RTCPeerConnection;
+  };
+  await pc.setRemoteDescription({ type: "answer", sdp: remote });
+}
+
+export async function stopCanvas(): Promise<void> {
+  const { pc, timer } = Reflect.get(globalThis, "capturing") as {
+    pc: RTCPeerConnection;
+    timer: number;
+  };
+  clearInterval(timer);
+  for (const sender of pc.getSenders()) sender.track?.stop();
+  pc.close();
+}
+
+export async function stats(): Promise<unknown> {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  const channel = a.createDataChannel("probe", { protocol: "p" });
+  const transceiver = a.addTransceiver("audio");
+  const opened = new Promise<void>((resolve) => {
+    channel.onopen = () => resolve();
+  });
+  const received = new Promise<void>((resolve) => {
+    b.ondatachannel = (event) => {
+      event.channel.onmessage = () => resolve();
+    };
+  });
+  const errors: Array<string> = [];
+  const failure = async (run: () => Promise<unknown>): Promise<void> => {
+    try {
+      await run();
+      errors.push("resolved");
+    } catch (error) {
+      const found = error as Error;
+      errors.push(`${found.name}: ${found.message}`);
+    }
+  };
+  const fresh = await a.getStats();
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription as RTCSessionDescriptionInit);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription as RTCSessionDescriptionInit);
+  await opened;
+  channel.send("hello");
+  await received;
+  const report = await a.getStats();
+  const shapes: Record<string, Array<string>> = {};
+  let isKeyed = true;
+  let isRecent = true;
+  report.forEach((value: Record<string, unknown>, key: string) => {
+    const type = String(value.type);
+    shapes[type] = [
+      ...new Set([...(shapes[type] ?? []), ...Object.keys(value)]),
+    ].sort();
+    if (value.id !== key) isKeyed = false;
+    if (Math.abs(Number(value.timestamp) - Date.now()) > 10_000)
+      isRecent = false;
+  });
+  let data: Record<string, unknown> | undefined;
+  for (const value of report.values() as Iterable<Record<string, unknown>>)
+    if (value.type === "data-channel") data = value;
+  const track = transceiver.receiver.track;
+  const byTrack = await a.getStats(track);
+  const bySender = await transceiver.sender.getStats();
+  const byReceiver = await transceiver.receiver.getStats();
+  const types = (found: RTCStatsReport): Array<string> =>
+    [
+      ...new Set(
+        Array.from(
+          found.values() as Iterable<Record<string, unknown>>,
+          (value) => String(value.type),
+        ),
+      ),
+    ].sort();
+  const other = b.getReceivers()[0]?.track;
+  await failure(async () => a.getStats(other));
+  await failure(async () => a.getStats(42 as unknown as MediaStreamTrack));
+  await failure(async () => a.getStats(null));
+  const proto = Object.getPrototypeOf(report) as object;
+  const result = {
+    fresh: types(fresh),
+    types: Object.keys(shapes).sort(),
+    shapes: Object.fromEntries(
+      ["data-channel", "peer-connection", "transport", "candidate-pair"].map(
+        (type) => [type, shapes[type]],
+      ),
+    ),
+    data: [
+      data?.label,
+      data?.protocol,
+      data?.state,
+      data?.messagesSent,
+      data?.bytesSent,
+      data?.dataChannelIdentifier,
+    ],
+    isKeyed,
+    isRecent,
+    byTrack: types(byTrack),
+    bySender: types(bySender),
+    byReceiver: types(byReceiver),
+    errors,
+    api: [
+      Object.prototype.toString.call(report),
+      typeof RTCStatsReport,
+      report instanceof RTCStatsReport,
+      Object.getOwnPropertyNames(proto).sort().join(","),
+      typeof report.size,
+      report.has(String(data?.id)),
+    ],
+  };
+  a.close();
+  b.close();
+  await failure(async () => a.getStats());
+  return result;
+}
+
+export async function dtmf(): Promise<unknown> {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  const audio = a.addTransceiver("audio");
+  const video = a.addTransceiver("video");
+  const sender = audio.sender.dtmf;
+  const errors: Array<string> = [];
+  const attempt = (run: () => unknown): void => {
+    try {
+      run();
+      errors.push("ok");
+    } catch (error) {
+      const found = error as Error;
+      errors.push(`${found.name}: ${found.message}`);
+    }
+  };
+  const before = [
+    sender != null,
+    audio.sender.dtmf === sender,
+    video.sender.dtmf,
+    sender?.canInsertDTMF,
+    sender?.toneBuffer,
+  ];
+  attempt(() => sender?.insertDTMF("1"));
+  const connected = new Promise<void>((resolve) => {
+    a.onconnectionstatechange = () => {
+      if (a.connectionState === "connected") resolve();
+    };
+  });
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription as RTCSessionDescriptionInit);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription as RTCSessionDescriptionInit);
+  await connected;
+  const tones: Array<string> = [];
+  const finished = new Promise<void>((resolve) => {
+    if (sender == null) {
+      resolve();
+      return;
+    }
+    sender.ontonechange = (event) => {
+      tones.push(`${event.tone}|${sender.toneBuffer}`);
+      if (event.tone === "") resolve();
+    };
+  });
+  const after: Array<unknown> = [sender?.canInsertDTMF];
+  attempt(() => sender?.insertDTMF("1x"));
+  attempt(() =>
+    Reflect.apply(
+      Reflect.get(sender ?? {}, "insertDTMF") as () => void,
+      sender,
+      [],
+    ),
+  );
+  attempt(() => sender?.insertDTMF("1a,#", 10, 10));
+  after.push(sender?.toneBuffer);
+  await finished;
+  const made = new RTCDTMFToneChangeEvent("tonechange");
+  const given = new RTCDTMFToneChangeEvent("x", { tone: "5" });
+  attempt(() => Reflect.construct(RTCDTMFToneChangeEvent, []));
+  const result = {
+    before,
+    after,
+    tones,
+    errors,
+    events: [made.tone, given.tone, given.type, made.bubbles],
+    tags: [
+      Object.prototype.toString.call(sender),
+      Object.prototype.toString.call(made),
+      typeof RTCDTMFSender,
+    ],
+  };
+  a.close();
+  b.close();
+  return result;
+}

@@ -1,17 +1,34 @@
 import { chromium } from "playwright-core";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
+import { canvasRun } from "#headless-canvas";
 import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks, trackBinding } from "#headless-tracks";
+import { connectCanvas } from "#web/canvas-commands";
+import { grantActivation } from "#web/events";
 import * as mediastream from "#web/parts/mediastream";
 import * as webrtc from "#web/parts/webrtc";
-import { transceivers } from "./fixtures/webrtc-probes.ts";
+import { outputLevel } from "#web/parts/webrtc/api";
+import {
+  acceptCanvas,
+  acceptVideo,
+  dtmf,
+  playVideo,
+  receiveVideo,
+  sendCanvas,
+  sendVideo,
+  stats,
+  stopCanvas,
+  stopVideo,
+  transceivers,
+} from "./fixtures/webrtc-probes.ts";
 
 installWindow();
 Reflect.set(globalThis, "__nativium", {
   webrtc: headlessWebRTC,
   tracks: headlessTracks,
 });
+connectCanvas(canvasRun);
 const parts = Object.entries({ ...webrtc, ...mediastream });
 for (const [name, value] of parts)
   if (/^[A-Z]/.test(name)) Reflect.set(globalThis, name, value);
@@ -48,6 +65,16 @@ describe.runIf(headlessWebRTC() != null)(
     it("manages transceivers like Chromium", async () => {
       const expected = await page.evaluate(transceivers);
       expect(await transceivers()).toEqual(expected);
+    }, 30_000);
+
+    it("sends DTMF like Chromium", async () => {
+      const expected = await page.evaluate(dtmf);
+      expect(await dtmf()).toEqual(expected);
+    }, 30_000);
+
+    it("reports stats like Chromium", async () => {
+      const expected = await page.evaluate(stats);
+      expect(await stats()).toEqual(expected);
     }, 30_000);
 
     it("sends video to a Chromium peer", async () => {
@@ -171,6 +198,105 @@ describe.runIf(headlessWebRTC() != null)(
       expect(events).toEqual(["track video true", "unmute false"]);
       expect(frames).toBeGreaterThan(3);
       expect([settings.width, settings.height]).toEqual([80, 60]);
+    }, 30_000);
+
+    it("plays received video in a video element", async () => {
+      const sent = await page.evaluate(sendVideo);
+      await page.evaluate(acceptVideo, await receiveVideo(sent));
+      const played = (await playVideo()) as Record<string, unknown>;
+      await page.evaluate(stopVideo);
+      expect({ ...played, isRed: true }).toEqual({
+        events: ["loadedmetadata", "playing"],
+        size: [80, 60],
+        state: [4, false, Infinity],
+        isRed: true,
+        isBlue: false,
+      });
+    }, 30_000);
+
+    it("plays remote audio only through a media element", async () => {
+      const sdp = await page.evaluate(async () => {
+        const context = new AudioContext();
+        await context.resume();
+        const oscillator = context.createOscillator();
+        const destination = context.createMediaStreamDestination();
+        oscillator.connect(destination);
+        oscillator.start();
+        const peer = new RTCPeerConnection();
+        peer.addTrack(destination.stream.getAudioTracks()[0]!);
+        Reflect.set(globalThis, "tone", { peer, context });
+        await peer.setLocalDescription();
+        await new Promise<void>((resolve) => {
+          if (peer.iceGatheringState === "complete") resolve();
+          peer.onicegatheringstatechange = () => {
+            if (peer.iceGatheringState === "complete") resolve();
+          };
+        });
+        return peer.localDescription?.sdp ?? "";
+      });
+      const pc = new RTCPeerConnection();
+      const received = new Promise<MediaStreamTrack>((resolve) => {
+        pc.ontrack = (event) => resolve(event.track);
+      });
+      await pc.setRemoteDescription({ type: "offer", sdp });
+      await pc.setLocalDescription();
+      const answer = await gathered(pc);
+      await page.evaluate(async (remote) => {
+        const { peer } = Reflect.get(globalThis, "tone") as {
+          peer: RTCPeerConnection;
+        };
+        await peer.setRemoteDescription({ type: "answer", sdp: remote });
+      }, answer);
+      const track = await received;
+      const settle = async (): Promise<void> =>
+        new Promise((resolve) => setTimeout(resolve, 800));
+      await settle();
+      const silent = outputLevel();
+      const audio = document.createElement("audio");
+      audio.srcObject = new MediaStream([track]);
+      grantActivation();
+      await audio.play();
+      await settle();
+      const playing = outputLevel();
+      audio.muted = true;
+      await settle();
+      const muted = outputLevel();
+      audio.muted = false;
+      await settle();
+      const resumed = outputLevel();
+      audio.pause();
+      await settle();
+      const paused = outputLevel();
+      await page.evaluate(async () => {
+        const { peer, context } = Reflect.get(globalThis, "tone") as {
+          peer: RTCPeerConnection;
+          context: AudioContext;
+        };
+        peer.close();
+        await context.close();
+      });
+      pc.close();
+      expect([silent, playing > 0.01, muted, resumed > 0.01, paused]).toEqual([
+        0,
+        true,
+        0,
+        true,
+        0,
+      ]);
+    }, 30_000);
+
+    it("sends a captured canvas to a Chromium peer", async () => {
+      const sent = await sendCanvas();
+      await acceptCanvas(await page.evaluate(receiveVideo, sent));
+      const played = await page.evaluate(playVideo);
+      await stopCanvas();
+      expect(played).toEqual({
+        events: ["loadedmetadata", "playing"],
+        size: [80, 60],
+        state: [4, false, Infinity],
+        isRed: false,
+        isBlue: true,
+      });
     }, 30_000);
   },
 );

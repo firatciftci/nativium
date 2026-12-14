@@ -1,15 +1,19 @@
 #include "engine.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <deque>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <map>
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "api/audio_codecs/builtin_audio_decoder_factory.h"
@@ -20,7 +24,10 @@
 #include "api/jsep.h"
 #include "api/peer_connection_interface.h"
 #include "api/dtls_transport_interface.h"
+#include "api/dtmf_sender_interface.h"
 #include "api/sctp_transport_interface.h"
+#include "api/stats/rtc_stats_collector_callback.h"
+#include "api/stats/rtc_stats_report.h"
 #include "api/units/time_delta.h"
 #include "api/video/i420_buffer.h"
 #include "api/video/video_broadcaster.h"
@@ -62,6 +69,11 @@ enum Op : uint32_t {
   kSetDirection = 19,
   kStopTransceiver = 20,
   kTransceivers = 21,
+  kSetVolume = 22,
+  kOutputLevel = 23,
+  kGetStats = 24,
+  kCanInsertDtmf = 25,
+  kInsertDtmf = 26,
 };
 
 enum Event : uint32_t {
@@ -80,6 +92,7 @@ enum Event : uint32_t {
   kChannelSendFailed = 13,
   kSctpState = 14,
   kDtlsState = 15,
+  kDtmfTone = 16,
 };
 
 class Reader {
@@ -827,6 +840,24 @@ std::unique_ptr<Outgoing> outgoing(uint32_t hostTrack) {
   return entry;
 }
 
+std::atomic<int> audible{0};
+
+class DtmfObserver : public webrtc::DtmfSenderObserverInterface {
+ public:
+  DtmfObserver(uint32_t peer, uint32_t transceiver) : peer_(peer), transceiver_(transceiver) {}
+  ~DtmfObserver() override = default;
+
+  void OnToneChange(const std::string &tone, const std::string &) override {
+    Writer writer;
+    writer.number(kDtmfTone).number(peer_).number(transceiver_).string(tone);
+    queue().push(writer);
+  }
+
+ private:
+  uint32_t peer_;
+  uint32_t transceiver_;
+};
+
 struct Transceiver {
   uint32_t id = 0;
   webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver;
@@ -835,8 +866,15 @@ struct Transceiver {
   std::unique_ptr<IncomingVideo> video;
   std::unique_ptr<IncomingAudio> audio;
   std::unique_ptr<Outgoing> sending;
+  std::unique_ptr<DtmfObserver> dtmf;
+  double volume = 0;
 
   ~Transceiver() {
+    if (dtmf != nullptr) {
+      webrtc::scoped_refptr<webrtc::DtmfSenderInterface> sender = transceiver->sender()->GetDtmfSender();
+      if (sender != nullptr) sender->UnregisterObserver();
+    }
+    if (volume > 0 && audible.fetch_sub(1) == 1) setSpeakerOpen(false);
     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> remote = transceiver->receiver()->track();
     if (video != nullptr) static_cast<webrtc::VideoTrackInterface *>(remote.get())->RemoveSink(video.get());
     if (audio != nullptr) static_cast<webrtc::AudioTrackInterface *>(remote.get())->RemoveSink(audio.get());
@@ -872,6 +910,10 @@ std::shared_ptr<Transceiver> adopt(Peer &peer, webrtc::scoped_refptr<webrtc::Rtp
   entry->id = nextHandle++;
   entry->transceiver = std::move(transceiver);
   peer.transceivers.push_back(entry);
+  if (webrtc::scoped_refptr<webrtc::DtmfSenderInterface> dtmf = entry->transceiver->sender()->GetDtmfSender()) {
+    entry->dtmf = std::make_unique<DtmfObserver>(peer.id, entry->id);
+    dtmf->RegisterObserver(entry->dtmf.get());
+  }
   const SnMediaTracks *table = hostTracks.load();
   if (table == nullptr) return entry;
   bool isVideo = entry->transceiver->media_type() == webrtc::MediaType::VIDEO;
@@ -884,7 +926,9 @@ std::shared_ptr<Transceiver> adopt(Peer &peer, webrtc::scoped_refptr<webrtc::Rtp
     static_cast<webrtc::VideoTrackInterface *>(remote.get())->AddOrUpdateSink(entry->video.get(), webrtc::VideoSinkWants());
   } else {
     entry->audio = std::make_unique<IncomingAudio>(entry->source);
-    static_cast<webrtc::AudioTrackInterface *>(remote.get())->AddSink(entry->audio.get());
+    auto *audioTrack = static_cast<webrtc::AudioTrackInterface *>(remote.get());
+    audioTrack->AddSink(entry->audio.get());
+    audioTrack->GetSource()->SetVolume(0);
   }
   return entry;
 }
@@ -992,6 +1036,13 @@ double changeTransceiver(Peer &peer, uint32_t op, Reader &reader, void *out, siz
     error = entry->transceiver->SetDirectionWithError(parseDirection(reader.string()));
   } else if (op == kStopTransceiver) {
     error = entry->transceiver->StopStandard();
+  } else if (op == kSetVolume && entry->audio != nullptr) {
+    double volume = std::clamp(reader.number(), 0.0, 10.0);
+    webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> remote = entry->transceiver->receiver()->track();
+    static_cast<webrtc::AudioTrackInterface *>(remote.get())->GetSource()->SetVolume(volume);
+    if (entry->volume == 0 && volume > 0 && audible.fetch_add(1) == 0) setSpeakerOpen(true);
+    if (entry->volume > 0 && volume == 0 && audible.fetch_sub(1) == 1) setSpeakerOpen(false);
+    entry->volume = volume;
   }
   return finish(peer, writer, error, entry->id, out, size);
 }
@@ -1025,6 +1076,96 @@ class DescriptionObserver : public webrtc::CreateSessionDescriptionObserver {
  private:
   uint32_t request_;
 };
+
+struct WriteValue {
+  Writer &writer;
+
+  void item(bool value) { writer.flag(value); }
+  void item(const std::string &value) { writer.string(value); }
+  template <typename T>
+  void item(const T &value) {
+    writer.number(static_cast<double>(value));
+  }
+
+  template <typename T>
+  int tag() {
+    if constexpr (std::is_same_v<T, bool>) return 0;
+    if constexpr (std::is_same_v<T, std::string>) return 2;
+    return 1;
+  }
+
+  template <typename T>
+  void operator()(const std::optional<std::vector<T>> *attribute) {
+    writer.number(3 + tag<T>()).number(static_cast<double>(attribute->value().size()));
+    for (const T &value : attribute->value()) item(value);
+  }
+
+  template <typename T>
+  void operator()(const std::optional<std::map<std::string, T>> *attribute) {
+    writer.number(6).number(static_cast<double>(attribute->value().size()));
+    for (const auto &[key, value] : attribute->value()) {
+      writer.string(key);
+      item(value);
+    }
+  }
+
+  template <typename T>
+  void operator()(const std::optional<T> *attribute) {
+    writer.number(tag<T>());
+    item(attribute->value());
+  }
+};
+
+class StatsObserver : public webrtc::RTCStatsCollectorCallback {
+ public:
+  explicit StatsObserver(uint32_t request) : request_(request) {}
+
+  void OnStatsDelivered(const webrtc::scoped_refptr<const webrtc::RTCStatsReport> &report) override {
+    Writer writer;
+    writer.number(kResult).number(request_).flag(true).number(static_cast<double>(report->size()));
+    for (const webrtc::RTCStats &stats : *report) {
+      std::vector<webrtc::Attribute> attributes = stats.Attributes();
+      writer.string(stats.type()).string(stats.id()).number(stats.timestamp().us() / 1000.0);
+      writer.number(static_cast<double>(std::count_if(attributes.begin(), attributes.end(),
+                                                      [](const webrtc::Attribute &attribute) { return attribute.has_value(); })));
+      for (const webrtc::Attribute &attribute : attributes) {
+        if (!attribute.has_value()) continue;
+        writer.string(attribute.name());
+        std::visit(WriteValue{writer}, attribute.as_variant());
+      }
+    }
+    queue().push(writer);
+  }
+
+ private:
+  uint32_t request_;
+};
+
+double dtmf(Peer &peer, uint32_t op, Reader &reader) {
+  std::shared_ptr<Transceiver> entry = findTransceiver(peer, static_cast<uint32_t>(reader.number()));
+  if (entry == nullptr) return 0;
+  webrtc::scoped_refptr<webrtc::DtmfSenderInterface> sender = entry->transceiver->sender()->GetDtmfSender();
+  if (sender == nullptr) return 0;
+  if (op == kCanInsertDtmf) return sender->CanInsertDtmf() ? 1 : 0;
+  std::string tones = reader.string();
+  int duration = reader.integer();
+  int gap = reader.integer();
+  return sender->InsertDtmf(tones, duration, gap) ? 1 : 0;
+}
+
+double getStats(Peer &peer, Reader &reader) {
+  uint32_t request = static_cast<uint32_t>(reader.number());
+  int selector = reader.integer();
+  std::shared_ptr<Transceiver> entry = selector == 0 ? nullptr : findTransceiver(peer, static_cast<uint32_t>(reader.number()));
+  auto observer = webrtc::make_ref_counted<StatsObserver>(request);
+  if (entry == nullptr)
+    peer.pc->GetStats(observer.get());
+  else if (selector == 1)
+    peer.pc->GetStats(entry->transceiver->sender(), observer);
+  else
+    peer.pc->GetStats(entry->transceiver->receiver(), observer);
+  return 1;
+}
 
 void completeSet(uint32_t request, const std::weak_ptr<Peer> &weak, const webrtc::RTCError &error) {
   Writer writer;
@@ -1090,6 +1231,7 @@ size_t fail(Writer &writer, const webrtc::RTCError &error, void *out, size_t siz
 
 double createPeer(Reader &reader, void *out, size_t size) {
   webrtc::PeerConnectionInterface::RTCConfiguration config;
+  config.set_stats_timestamp_with_environment_clock(false);
   readConfiguration(reader, config);
   auto peer = std::make_shared<Peer>();
   peer->id = nextHandle++;
@@ -1218,6 +1360,7 @@ double send(Channel &channel, Reader &reader, const void *data, size_t length) {
 
 double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data, size_t length) {
   if (op == kCreatePeer) return createPeer(reader, out, size);
+  if (op == kOutputLevel) return speakerLevel();
   if (op == kSend || op == kCloseChannel || op == kChannelInfo) {
     std::shared_ptr<Channel> channel = engine().channel(static_cast<uint32_t>(reader.number()));
     if (channel == nullptr) return 0;
@@ -1256,12 +1399,16 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     case kCreateChannel: return createChannel(*peer, reader, out, size);
     case kSetConfiguration: return setConfiguration(*peer, reader, out, size);
     case kRestartIce: peer->pc->RestartIce(); return 1;
+    case kGetStats: return getStats(*peer, reader);
+    case kCanInsertDtmf:
+    case kInsertDtmf: return dtmf(*peer, op, reader);
     case kAddTrack: return addTrack(*peer, reader, out, size);
     case kAddTransceiver: return addTransceiver(*peer, reader, out, size);
     case kRemoveTrack:
     case kReplaceTrack:
     case kSetDirection:
-    case kStopTransceiver: return changeTransceiver(*peer, op, reader, out, size);
+    case kStopTransceiver:
+    case kSetVolume: return changeTransceiver(*peer, op, reader, out, size);
     case kTransceivers: {
       Writer writer;
       writeTransceivers(writer, *peer);

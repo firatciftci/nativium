@@ -28,6 +28,8 @@ export type TrackHost = {
   settings: (track: number) => TrackSettings;
   observe: (track: number, callback: (event: number) => void) => number;
   unobserve: (track: number, observer: number) => void;
+  captureCanvas?: (frameRate: number) => [number, number];
+  pushCanvas?: (source: number, canvas: number) => boolean;
 };
 
 export type TrackInit = {
@@ -35,6 +37,8 @@ export type TrackInit = {
   label?: string;
   settings?: () => Record<string, unknown>;
   capabilities?: () => Record<string, unknown>;
+  cloned?: (copy: MediaStreamTrack) => void;
+  output?: (volume: number) => void;
 };
 
 const TOKEN = Symbol("mediastream");
@@ -66,6 +70,7 @@ type StreamSlot = {
 };
 
 const trackSlots = new WeakMap<object, TrackSlot>();
+const outputs = new WeakMap<object, Map<object, number>>();
 const streamSlots = new WeakMap<object, StreamSlot>();
 const released = new FinalizationRegistry<number>((id) => {
   tracks().release(id);
@@ -135,6 +140,25 @@ export function trackFromHost(
   init: TrackInit = {},
 ): MediaStreamTrack {
   return new MediaStreamTrack(TOKEN, id, init);
+}
+
+export function setOutput(
+  track: MediaStreamTrack,
+  owner: object,
+  volume: number,
+): void {
+  const { init } = trackSlot(track);
+  if (init.output == null) return;
+  const owners = outputs.get(track) ?? new Map<object, number>();
+  outputs.set(track, owners);
+  const before = [...owners.values()];
+  if (volume > 0) owners.set(owner, volume);
+  else owners.delete(owner);
+  let total = 0;
+  for (const value of owners.values()) total += value;
+  let previous = 0;
+  for (const value of before) previous += value;
+  if (total !== previous) init.output(total);
 }
 
 export function hostTrack(track: MediaStreamTrack): number {
@@ -256,11 +280,12 @@ export class MediaStreamTrack extends EventTarget {
 
   clone(): MediaStreamTrack {
     const slot = trackSlot(this);
-    const copy = new MediaStreamTrack(
-      TOKEN,
-      tracks().clone(slot.id),
-      slot.init,
-    );
+    const copy = Reflect.construct(
+      MediaStreamTrack,
+      [TOKEN, tracks().clone(slot.id), slot.init],
+      this.constructor,
+    ) as MediaStreamTrack;
+    slot.init.cloned?.(copy);
     const copied = trackSlot(copy);
     copied.enabled = slot.enabled;
     copied.muted = slot.muted;
@@ -456,3 +481,113 @@ export class MediaStreamTrackEvent extends Event {
   }
 }
 idl(MediaStreamTrackEvent);
+
+type Capture = {
+  canvas: object;
+  source: number;
+  isRequested: boolean;
+  width: number;
+  height: number;
+};
+
+const captures = new WeakMap<object, Capture>();
+
+function captureOf(track: unknown): Capture {
+  const found = captures.get(track as object);
+  if (found == null) throw new TypeError("Illegal invocation");
+  return found;
+}
+
+function randomLabel(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(64));
+  let text = "";
+  for (const byte of bytes) text += String.fromCodePoint(byte);
+  return btoa(text);
+}
+
+export class CanvasCaptureMediaStreamTrack extends MediaStreamTrack {
+  get canvas(): object {
+    return captureOf(this).canvas;
+  }
+
+  requestFrame(): void {
+    captureOf(this).isRequested = true;
+  }
+}
+idl(CanvasCaptureMediaStreamTrack);
+
+export function captureCanvas(
+  canvas: object,
+  size: () => { width: number; height: number },
+  surface: () => number,
+  requested?: unknown,
+): MediaStream {
+  const frameRate = requested === undefined ? undefined : Number(requested);
+  if (frameRate != null && !Number.isFinite(frameRate))
+    throw new TypeError(
+      "Failed to execute 'captureStream' on 'HTMLCanvasElement': The provided double value is non-finite.",
+    );
+  if (frameRate != null && frameRate < 0)
+    throw new DOMException(
+      "Failed to execute 'captureStream' on 'HTMLCanvasElement': Given frame rate is not supported.",
+      "NotSupportedError",
+    );
+  const host = tracks();
+  if (host.captureCanvas == null || host.pushCanvas == null)
+    throw new DOMException(
+      "Failed to execute 'captureStream' on 'HTMLCanvasElement': Canvas capture is unavailable.",
+      "NotSupportedError",
+    );
+  const { pushCanvas } = host;
+  const rate = frameRate ?? 60;
+  const [source, id] = host.captureCanvas(rate);
+  const label = randomLabel();
+  const capture: Capture = { canvas, source, isRequested: false, ...size() };
+  const init: TrackInit = {
+    label,
+    settings: () => {
+      const { width, height } = capture;
+      return {
+        aspectRatio: width / height,
+        deviceId: label,
+        frameRate: rate,
+        height,
+        resizeMode: "none",
+        width,
+      };
+    },
+    capabilities: () => {
+      const { width, height } = capture;
+      return {
+        aspectRatio: { max: width, min: 1 / height },
+        deviceId: label,
+        facingMode: [],
+        frameRate: { max: rate, min: 0 },
+        height: { max: height, min: 1 },
+        resizeMode: ["none", "crop-and-scale"],
+        width: { max: width, min: 1 },
+      };
+    },
+    cloned: (copy) => captures.set(copy, capture),
+  };
+  const track = new CanvasCaptureMediaStreamTrack(TOKEN, id, init);
+  captures.set(track, capture);
+  const ref = new WeakRef(track);
+  let last = -Infinity;
+  const tick = (now: number): void => {
+    const live = ref.deref();
+    if (live == null || live.readyState === "ended") return;
+    const isDue =
+      frameRate == null || (rate > 0 && now - last >= 1000 / rate - 1);
+    if (isDue || capture.isRequested) {
+      capture.isRequested = false;
+      if (pushCanvas(source, surface())) {
+        last = now;
+        Object.assign(capture, size());
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return new MediaStream([track]);
+}

@@ -1,5 +1,7 @@
 -keep class dev.nativium.NativeHost { *; }
 -keep class dev.nativium.CanvasBridge { *; }
+-keep class dev.nativium.TrackBridge { *; }
+-keep class dev.nativium.TrackSurface { void resized(int, int); }
 -keep,allowobfuscation @interface com.facebook.proguard.annotations.DoNotStrip
 -keep,allowobfuscation @interface com.facebook.jni.annotations.DoNotStrip
 -keep @com.facebook.proguard.annotations.DoNotStrip class *

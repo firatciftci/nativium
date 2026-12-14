@@ -22,6 +22,7 @@ import type {
   RTCRtpTransceiver,
   TransceiverSet,
 } from "./rtp.ts";
+import type { RTCStatsReport } from "./stats.ts";
 import type { Reader, WebRTCHost } from "./wire.ts";
 import {
   dictionary,
@@ -33,6 +34,7 @@ import {
 } from "./convert.ts";
 import {
   closeTransceivers,
+  dtmfToneChanged,
   readDirection,
   readKind,
   RTCRtpSender,
@@ -42,6 +44,7 @@ import {
   transceiverId,
   transceiverOf,
 } from "./rtp.ts";
+import { emptyStats, readStats } from "./stats.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
 const TOKEN = Symbol("webrtc");
@@ -103,6 +106,10 @@ const registry = new FinalizationRegistry<number>((id) =>
   engine.wire?.host.webrtcRelease(id),
 );
 
+export function outputLevel(): number {
+  return host().call(OP.outputLevel);
+}
+
 function host(): Wire {
   if (engine.wire != null) return engine.wire;
   const native = (globalThis as typeof globalThis & { __nativium?: Host })
@@ -122,6 +129,25 @@ function request(pending: Pending): number {
   engine.nextRequest += 1;
   requests.set(id, pending);
   return id;
+}
+
+async function requestStats(
+  peer: number,
+  selector: 0 | 1 | 2,
+  transceiver: number,
+): Promise<RTCStatsReport> {
+  return new Promise((resolve) => {
+    const id = request({
+      resolve: (reader) => resolve(readStats(reader)),
+      reject: () => resolve(emptyStats()),
+    });
+    host()
+      .number(peer)
+      .number(id)
+      .number(selector)
+      .number(transceiver)
+      .call(OP.getStats);
+  });
 }
 
 function readError(reader: Reader): NativeError {
@@ -612,6 +638,10 @@ function peerEvent(
       fire(slot.sctp, new Event("statechange"));
       return;
     }
+    case EVENT.dtmfTone: {
+      dtmfToneChanged(slot.rtp, reader.number(), reader.string());
+      return;
+    }
     case EVENT.dtlsState: {
       if (slot.sctp == null) return;
       const dtls = sctpSlot(slot.sctp).transport;
@@ -759,6 +789,24 @@ export class RTCPeerConnection extends EventTarget {
               .number(transceiver)
               .number(track == null ? 0 : hostTrack(track))
               .call(OP.replaceTrack),
+          output: (transceiver, volume) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .number(volume)
+              .call(OP.setVolume),
+          stats: async (transceiver, selector) =>
+            requestStats(id, selector, transceiver),
+          canInsertDtmf: (transceiver) =>
+            host().number(id).number(transceiver).call(OP.canInsertDtmf) === 1,
+          insertDtmf: (transceiver, tone, duration, gap) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .string(tone)
+              .number(duration)
+              .number(gap)
+              .call(OP.insertDtmf) === 1,
         },
       },
     });
@@ -1082,6 +1130,28 @@ export class RTCPeerConnection extends EventTarget {
     const slot = peerSlot(this);
     if (slot.isClosed) return;
     host().number(slot.id).call(OP.restartIce);
+  }
+
+  async getStats(selector: unknown = null): Promise<RTCStatsReport> {
+    const slot = peerSlot(this);
+    if (selector == null) return requestStats(slot.id, 0, 0);
+    if (!(selector instanceof MediaStreamTrack))
+      throw new TypeError(
+        "Failed to execute 'getStats' on 'RTCPeerConnection': parameter 1 is not of type 'MediaStreamTrack'.",
+      );
+    const matches: Array<[1 | 2, RTCRtpTransceiver]> = [];
+    for (const transceiver of slot.rtp.list) {
+      if (transceiver.sender.track === selector) matches.push([1, transceiver]);
+      if (transceiver.receiver.track === selector)
+        matches.push([2, transceiver]);
+    }
+    const [match] = matches;
+    if (match == null || matches.length > 1)
+      throw new DOMException(
+        "Failed to execute 'getStats' on 'RTCPeerConnection': There is no sender or receiver for the track.",
+        "InvalidAccessError",
+      );
+    return requestStats(slot.id, match[0], transceiverId(match[1]));
   }
 
   getConfiguration(): Dict {

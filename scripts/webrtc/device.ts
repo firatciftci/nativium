@@ -8,11 +8,21 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
 import {
+  acceptCanvas,
+  acceptVideo,
   answer,
+  dtmf,
   exchange,
   loopback,
   offer,
   pairs,
+  playVideo,
+  receiveVideo,
+  sendCanvas,
+  sendVideo,
+  stats,
+  stopCanvas,
+  stopVideo,
   transceivers,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
@@ -196,6 +206,8 @@ try {
       ["loopback", loopback],
       ["validation", validation],
       ["transceivers", transceivers],
+      ["stats", stats],
+      ["dtmf", dtmf],
     ] as Array<[string, () => Promise<unknown>]>) {
       const ours = call(probe);
       const theirs = await reference.page.evaluate(probe);
@@ -214,6 +226,38 @@ try {
         `chromium peer\n  ours ${JSON.stringify(echoed)}\n  chromium ${JSON.stringify(await peer.page.evaluate(pairs))}\n`,
       );
     results.push(["chromium peer", isEchoed]);
+    const sent = await peer.page.evaluate(sendVideo);
+    await peer.page.evaluate(acceptVideo, call(receiveVideo, sent) as string);
+    const played = call(playVideo);
+    await peer.page.evaluate(stopVideo);
+    const isPlayed = isDeepStrictEqual(played, {
+      events: ["loadedmetadata", "playing"],
+      size: [80, 60],
+      state: [4, false, null],
+      isRed: true,
+      isBlue: false,
+    });
+    if (!isPlayed)
+      process.stdout.write(
+        `video playback\n  ours ${JSON.stringify(played)}\n`,
+      );
+    results.push(["video playback", isPlayed]);
+    const captured = call(sendCanvas) as string;
+    call(acceptCanvas, await peer.page.evaluate(receiveVideo, captured));
+    const shown = await peer.page.evaluate(playVideo);
+    call(stopCanvas);
+    const isCaptured = isDeepStrictEqual(shown, {
+      events: ["loadedmetadata", "playing"],
+      size: [80, 60],
+      state: [4, false, Infinity],
+      isRed: false,
+      isBlue: true,
+    });
+    if (!isCaptured)
+      process.stdout.write(
+        `canvas capture\n  chromium ${JSON.stringify(shown)}\n`,
+      );
+    results.push(["canvas capture", isCaptured]);
   } finally {
     await reference.close();
     if (peer !== reference) await peer.close();

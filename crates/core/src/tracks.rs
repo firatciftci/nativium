@@ -1,6 +1,8 @@
 use rustc_hash::FxHashMap as HashMap;
 use std::ffi::c_void;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, RwLock};
+
+static DELIVERY: RwLock<()> = RwLock::new(());
 
 pub const KIND_AUDIO: u32 = 0;
 pub const KIND_VIDEO: u32 = 1;
@@ -101,6 +103,7 @@ struct Source {
     ended: bool,
     settings: SnTrackSettings,
     tracks: Vec<u32>,
+    version: u64,
 }
 
 struct Track {
@@ -194,6 +197,7 @@ pub extern "C" fn sn_source_create(kind: u32, control: SnTrackSource) -> u32 {
             ended: false,
             settings: NO_SETTINGS,
             tracks: Vec::new(),
+            version: 0,
         },
     );
     id
@@ -210,6 +214,7 @@ pub unsafe extern "C" fn sn_source_push_video(source: u32, frame: *const SnVideo
         handle: std::ptr::null_mut(),
         ..frame
     };
+    let _delivering = DELIVERY.read();
     let sinks = registry().sinks(source);
     for (enabled, sink) in sinks {
         if let Some(video) = sink.video {
@@ -222,6 +227,7 @@ pub unsafe extern "C" fn sn_source_push_video(source: u32, frame: *const SnVideo
 /// `frame` must point to a valid frame whose samples stay readable for the call.
 pub unsafe extern "C" fn sn_source_push_audio(source: u32, frame: *const SnAudioFrame) {
     let frame = unsafe { *frame };
+    let _delivering = DELIVERY.read();
     let (sinks, silence) = {
         let mut registry = registry();
         let count = (frame.frames * frame.channels) as usize;
@@ -376,9 +382,12 @@ pub extern "C" fn sn_track_release(track: u32) {
         (control, found.sinks, released)
     };
     stop_source(control);
-    for (_, sink) in sinks {
-        if let Some(release) = sink.release {
-            release(sink.context);
+    {
+        let _releasing = DELIVERY.write();
+        for (_, sink) in sinks {
+            if let Some(release) = sink.release {
+                release(sink.context);
+            }
         }
     }
     if let Some(control) = released
@@ -461,11 +470,67 @@ pub extern "C" fn sn_track_remove_sink(track: u32, sink: u32) {
         found.sinks.retain(|(id, _)| *id != sink);
         removed
     };
+    let _releasing = DELIVERY.write();
     for sink in removed {
         if let Some(release) = sink.release {
             release(sink.context);
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_canvas_capture(frame_rate: f64) -> u32 {
+    let source = sn_source_create(
+        KIND_VIDEO,
+        SnTrackSource {
+            context: std::ptr::null_mut(),
+            stop: None,
+            release: None,
+        },
+    );
+    if let Some(found) = registry().sources.get_mut(&source) {
+        found.settings.frame_rate = frame_rate;
+    }
+    source
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_canvas_capture_push(source: u32, canvas: u32, timestamp_us: i64) -> bool {
+    let Some(info) = crate::canvas::info(canvas).filter(|info| info.width > 0 && info.height > 0)
+    else {
+        return false;
+    };
+    {
+        let mut registry = registry();
+        let Some(found) = registry.sources.get_mut(&source) else {
+            return false;
+        };
+        if found.ended || found.version == info.version {
+            return false;
+        }
+        found.version = info.version;
+        found.settings.width = info.width;
+        found.settings.height = info.height;
+    }
+    let mut pixels = vec![0u8; info.width as usize * info.height as usize * 4];
+    if crate::canvas::read(canvas, &mut pixels).is_none() {
+        return false;
+    }
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let frame = SnVideoFrame {
+        format: FORMAT_BGRA,
+        width: info.width,
+        height: info.height,
+        rotation: 0,
+        timestamp_us,
+        planes: [pixels.as_ptr(), std::ptr::null(), std::ptr::null()],
+        strides: [info.width as i32 * 4, 0, 0],
+        handle: std::ptr::null_mut(),
+    };
+    unsafe { sn_source_push_video(source, &frame) };
+    true
 }
 
 pub static TRACKS: SnMediaTracks = SnMediaTracks {
