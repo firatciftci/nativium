@@ -21,6 +21,7 @@ NS_SWIFT_SENDABLE
                            host:(id<SNServiceWorkerHost>)host;
 - (void)terminate;
 + (double)footprint;
++ (double)peakFootprint;
 @end
 
 NS_ASSUME_NONNULL_END

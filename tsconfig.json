@@ -25,6 +25,7 @@
     "packages/create/template/*.tsx",
     "tools/*/src",
     "tools/*/test",
+    "tools/*/*.ts",
     "apps/*/src",
     "apps/*/*.ts",
     "documentation/docs/*/examples",

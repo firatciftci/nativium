@@ -17,6 +17,7 @@
     "dev-app:ios": "node scripts/heavy.ts node scripts/build-dev-ios.ts",
     "dev-app:android": "node scripts/heavy.ts node scripts/build-dev-android.ts",
     "compile-hosts": "node scripts/heavy.ts node scripts/compile-hosts.ts",
+    "push:check": "node tools/push-check/check.ts",
     "gpu:angle": "node scripts/heavy.ts node scripts/gpu/build-angle.ts",
     "webrtc:build": "node scripts/heavy.ts --mem=8000 node scripts/webrtc/build.ts",
     "gpu:dawn": "node scripts/heavy.ts --mem=10000 node scripts/gpu/build-dawn.ts",
