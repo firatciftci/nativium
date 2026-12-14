@@ -53,7 +53,7 @@ describe("incremental updates", () => {
       expect(item.matches("body > .item")).toBe(true);
     }
     expect(internals(app).core.stats().restyled).toBe(0);
-    expect(document.querySelector<HTMLElement>(".item")?.offsetWidth).toBe(
+    expect(document.body.lastElementChild?.clientWidth).toBe(
       document.body.clientWidth,
     );
     expect(internals(app).core.stats().restyled).toBeGreaterThanOrEqual(20);
