@@ -66,6 +66,22 @@ private const val CUSTOM_ACTION_BASE = 0x00f0_0000
 private val LISTS = setOf("list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup")
 private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", "tablist", "radiogroup", "menu", "menubar", "tree")
 private val ITEMS = setOf("listitem", "row", "treeitem")
+private val PLAIN_ROLES = setOf("generic", "paragraph", "LabelText", "StaticText", "RootWebArea", "LayoutTable", "LayoutTableRow", "LayoutTableCell", "Unknown", "none")
+private val LANDMARK_ROLES = setOf("banner", "navigation", "main", "complementary", "contentinfo", "region", "form", "search")
+private val UNCOLLAPSED_ROLES = setOf("tabpanel", "tablist", "listbox")
+private val ROLE_CLASSES = mapOf(
+  "list" to "android.widget.ListView",
+  "listbox" to "android.widget.ListView",
+  "DescriptionList" to "android.widget.ListView",
+  "grid" to "android.widget.GridView",
+  "table" to "android.widget.GridView",
+  "treegrid" to "android.widget.GridView",
+  "tablist" to "android.view.ViewGroup",
+  "navigation" to "com.google.android.material.navigation.NavigationView",
+  "search" to "android.widget.SearchView",
+  "dialog" to "android.app.AlertDialog",
+  "alertdialog" to "android.app.AlertDialog",
+)
 
 private class Item {
   var role = 0
@@ -358,7 +374,18 @@ internal class Accessibility(
   }
 
   private fun isGroup(item: Item): Boolean =
-    item.role in collections || item.role in listItems || item.actions and SCROLLS != 0
+    item.role in collections || item.role in listItems || item.actions and SCROLLS != 0 || item.kind == 0 && (item.label.isNotEmpty() || roleName(item.role) in ROLE_CLASSES)
+
+  private fun isCheckable(item: Item): Boolean =
+    item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0
+
+  private fun collapsedText(item: Item): String? {
+    if (item.kind != 0 || item.children.isEmpty()) return null
+    val role = roleName(item.role)
+    if (role in UNCOLLAPSED_ROLES || item.label.isEmpty() && role in PLAIN_ROLES) return null
+    val texts = item.children.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }
+    return item.label.ifEmpty { texts.joinToString("") { it.label } }
+  }
 
   private fun layout(surface: Int): Layout {
     catchUp()
@@ -369,7 +396,7 @@ internal class Accessibility(
       val item = items[id] ?: return
       if (item.flags and SURFACE != 0 && id != start) return
       val owner = if (item.actions and SHOW_CONTEXT_MENU != 0 || item.customActions.isNotEmpty()) id else inherited
-      if (item.kind != 0) {
+      if (item.kind != 0 || collapsedText(item) != null) {
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
@@ -441,6 +468,7 @@ internal class Accessibility(
     }
     return JSONObject()
       .put("active", isActive)
+      .put("collapsesText", true)
       .put("title", root.accessibilityPaneTitle?.toString() ?: "")
       .put("containers", containers)
       .toString()
@@ -611,23 +639,34 @@ internal class Accessibility(
 
     private fun className(item: Item): String =
       when (item.kind) {
-        TEXT, HEADING, LINK -> "android.widget.TextView"
-        BUTTON, OPTION, MENU_ITEM -> "android.widget.Button"
+        TEXT, HEADING -> "android.widget.TextView"
+        LINK, OPTION -> "android.view.View"
+        MENU_ITEM -> "android.view.MenuItem"
+        BUTTON ->
+          when {
+            item.toggled != 0 -> "android.widget.ToggleButton"
+            roleName(item.role) == "DisclosureTriangle" -> "android.view.View"
+            else -> "android.widget.Button"
+          }
         IMAGE -> "android.widget.ImageView"
-        CHECKBOX -> "android.widget.CheckBox"
-        RADIO -> "android.widget.RadioButton"
+        CHECKBOX -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.CheckBox"
+        RADIO -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.RadioButton"
         SWITCH -> "android.widget.Switch"
         TEXT_FIELD, SEARCH_FIELD -> "android.widget.EditText"
         ADJUSTABLE -> "android.widget.SeekBar"
         PROGRESS -> "android.widget.ProgressBar"
         POPUP_BUTTON -> "android.widget.Spinner"
         TAB -> "android.app.ActionBar\$Tab"
-        else ->
+        else -> {
+          val role = roleName(item.role)
           when {
-            item.role in collections -> if (roleName(item.role) in setOf("grid", "table", "treegrid")) "android.widget.GridView" else "android.widget.ListView"
+            collapsedText(item) != null -> if (role in PLAIN_ROLES) "android.widget.TextView" else "android.view.View"
+            role in ROLE_CLASSES -> ROLE_CLASSES.getValue(role)
             item.actions and SCROLLS != 0 -> "android.widget.ScrollView"
-            else -> "android.view.ViewGroup"
+            role in PLAIN_ROLES -> "android.view.ViewGroup"
+            else -> "android.view.View"
           }
+        }
       }
 
     @Suppress("DEPRECATION")
@@ -637,35 +676,43 @@ internal class Accessibility(
       info.isEnabled = enabled
       when (item.kind) {
         IMAGE -> info.contentDescription = item.label
-        LINK -> info.text = SpannableString(item.label).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        LINK -> info.contentDescription = SpannableString(item.label).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         TEXT_FIELD, SEARCH_FIELD -> {
           info.text = item.value
           info.hintText = item.placeholder
           info.isEditable = true
           info.contentDescription = item.label
         }
-        0 -> {}
+        0 -> (collapsedText(item) ?: item.label.takeUnless { roleName(item.role) in LANDMARK_ROLES })?.takeIf { it.isNotEmpty() }?.let { info.text = it }
         else -> if (item.label.isNotEmpty()) info.text = item.label
       }
       if (item.description.isNotEmpty() && item.kind != TEXT_FIELD) info.hintText = item.description
       if (item.kind == HEADING) info.isHeading = true
-      if (item.kind != 0) info.isScreenReaderFocusable = true
+      if (item.kind != 0 || collapsedText(item) != null) info.isScreenReaderFocusable = true
       info.isImportantForAccessibility = true
       val value = item.value.takeIf { it.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD }
       if (value != null && item.kind != ADJUSTABLE && item.kind != PROGRESS) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription = value else info.text = "${item.label}, $value"
       }
-      if (item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0) {
-        info.isCheckable = true
-        info.isChecked = item.toggled == 2
+      if (isCheckable(item)) {
+        if (Build.VERSION.SDK_INT >= 36) {
+          info.setChecked(
+            when (item.toggled) {
+              2 -> AccessibilityNodeInfo.CHECKED_STATE_TRUE
+              3 -> AccessibilityNodeInfo.CHECKED_STATE_PARTIAL
+              else -> AccessibilityNodeInfo.CHECKED_STATE_FALSE
+            },
+          )
+        } else {
+          info.isCheckable = true
+          info.isChecked = item.toggled == 2
+        }
       }
       info.isSelected = item.selected == 2
       if (item.actions and FOCUS != 0) info.isFocusable = true
       if (focus == id) info.isFocused = true
-      if (enabled && item.actions and CLICK != 0) {
-        info.isClickable = true
-        info.addAction(AccessibilityAction.ACTION_CLICK)
-      }
+      if (item.actions and CLICK != 0 || !enabled && item.kind == BUTTON) info.isClickable = true
+      if (enabled && item.actions and CLICK != 0) info.addAction(AccessibilityAction.ACTION_CLICK)
       val owner = items[layout(surface).owners[id] ?: id] ?: item
       if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
         info.isLongClickable = true
@@ -788,15 +835,15 @@ internal class Accessibility(
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)
-        val label = (if (item.kind == IMAGE || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
+        val label = (if (item.kind == IMAGE || item.kind == LINK || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
         out.put("label", label)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription?.let { out.put("value", it.toString()) }
         info.rangeInfo?.let { range ->
           val current = range.current
           out.put("value", if (current % 1f == 0f) current.toLong().toString() else current.toString())
         }
-        if (info.isCheckable) {
-          val checked = if (item.toggled == 3) "mixed" else info.isChecked.toString()
+        if (isCheckable(item)) {
+          val checked = if (item.toggled == 3) "mixed" else (item.toggled == 2).toString()
           out.put("checked", checked)
         }
         if (info.isSelected) out.put("selected", true)
