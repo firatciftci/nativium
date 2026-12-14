@@ -308,3 +308,69 @@
   kind: fixture filter
   reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
   track: css
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Checked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Unchecked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio one" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio two" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Input switch" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details, Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details" value="▸ Closed details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details, Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details" value="▾ Open details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y

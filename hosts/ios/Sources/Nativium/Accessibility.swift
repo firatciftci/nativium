@@ -47,7 +47,6 @@ private enum Kind: UInt8 {
 }
 
 private let flagDisabled: UInt32 = 1
-private let flagReadOnly: UInt32 = 1 << 1
 private let flagModal: UInt32 = 1 << 4
 private let flagSurface: UInt32 = 1 << 8
 private let actionScrollDown: UInt32 = 1 << 11
@@ -76,10 +75,7 @@ private func webKitString(_ key: String) -> String {
 }
 private let traitTextEntry = UIAccessibilityTraits(rawValue: 1 << 18)
 private let traitRadio = UIAccessibilityTraits(rawValue: 1 << 20)
-private let traitTab = UIAccessibilityTraits(rawValue: 1 << 28)
 private let traitPopUp = UIAccessibilityTraits(rawValue: 1 << 40)
-private let traitReadOnly = UIAccessibilityTraits(rawValue: 1 << 51)
-private let traitMath = UIAccessibilityTraits(rawValue: 1 << 42)
 private let traitMenuItem = UIAccessibilityTraits(rawValue: 1 << 52)
 private let showMenuName = Bundle(for: UIView.self).localizedString(forKey: "Show Menu", value: "Show Menu", table: nil)
 
@@ -280,7 +276,7 @@ final class AXElement: UIAccessibilityElement {
         case .popupButton: traitPopUp
         case .menuItem: traitMenuItem
         case .option: []
-        case .tab: traitTab
+        case .tab: .button
         case .link: .link
         case .heading: .header
         case .image: .image
@@ -290,7 +286,7 @@ final class AXElement: UIAccessibilityElement {
         case .searchField: [.searchField, traitTextEntry]
         case .adjustable: .adjustable
         case .progress: []
-        case .none: isSeparator ? .notEnabled : model.roleName(item.role) == "math" ? traitMath : []
+        case .none: isSeparator ? .notEnabled : []
         case .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
@@ -624,10 +620,6 @@ final class Accessibility {
         field.accessibilityLabel = item.label
         if kind == .searchField, !field.accessibilityTraits.contains(.searchField) {
           field.accessibilityTraits = field.accessibilityTraits.union(.searchField)
-        }
-        let isReadOnly = item.flags & flagReadOnly != 0
-        if field.accessibilityTraits.contains(traitReadOnly) != isReadOnly {
-          field.accessibilityTraits = field.accessibilityTraits.symmetricDifference(traitReadOnly)
         }
         field.accessibilityHint = item.description.isEmpty ? nil : item.description
         field.accessibilityCustomActions = customActions(owner == 0 ? id : owner)
