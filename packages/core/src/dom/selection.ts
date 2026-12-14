@@ -63,7 +63,9 @@ export const selectionHooks: {
     direction: string,
     granularity: string,
   ) => void;
+  documents: () => Array<object>;
 } = {
+  documents: () => [],
   profile: () => "android",
   modify: () => {},
   text: (range) => range.toString(),

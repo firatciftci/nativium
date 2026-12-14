@@ -11,7 +11,7 @@ import {
   storageOwner,
 } from "#web/storage";
 import { frameWindowOf } from "./frame-context.ts";
-import { childFrames } from "./frame.ts";
+import { documentTree } from "./frame.ts";
 import { windowTarget } from "./window-target.ts";
 
 type Area = "localStorage" | "sessionStorage";
@@ -24,14 +24,6 @@ type Change = {
   url: string;
   origin: string;
 };
-
-function documentsOf(owner: SNDocument, found: Array<SNDocument>): void {
-  found.push(owner);
-  for (const frame of childFrames(owner)) {
-    const inner = Reflect.get(frame, "contentDocument") as SNDocument | null;
-    if (inner != null) documentsOf(inner, found);
-  }
-}
 
 function mainArea(area: Area): Storage {
   const found: unknown = Reflect.get(globalThis, area);
@@ -49,9 +41,7 @@ function originOf(owner: SNDocument): string {
 }
 
 function fire(change: Change, writer: SNDocument | null): void {
-  const found: Array<SNDocument> = [];
-  documentsOf(document, found);
-  for (const owner of found) {
+  for (const owner of documentTree()) {
     const view = owner === document ? windowTarget : frameWindowOf(owner);
     if (view == null || owner === writer || originOf(owner) !== change.origin)
       continue;
