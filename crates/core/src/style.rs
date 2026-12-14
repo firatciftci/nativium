@@ -1358,6 +1358,11 @@ impl ComputedStyle {
         }
     }
 
+    pub fn clip_rect(&self) -> Option<[Option<f32>; 4]> {
+        self.clip
+            .filter(|_| matches!(self.position, Position::Absolute | Position::Fixed))
+    }
+
     pub fn used_line_height(&self, normal: f32) -> f32 {
         let whole = |px: f32| {
             if crate::device::whole_lines() {

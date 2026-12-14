@@ -295,7 +295,9 @@ impl Core {
                 && paint.will_change.split(", ").any(creates_stacking));
         let clips = node.id != BODY
             && node.id != HTML
-            && (container::clips(style) || style.overflow_y != Overflow::Visible);
+            && (container::clips(style)
+                || style.overflow_y != Overflow::Visible
+                || style.clip_rect().is_some());
         let captured = self.transition_hides(node.id);
         let grouped = clips
             || captured
@@ -323,8 +325,6 @@ impl Core {
             || paint.isolate
             || style.svg.clip_path.is_some()
             || style.svg.clip_shape.is_some()
-            || style.clip.is_some()
-                && matches!(style.position, Position::Absolute | Position::Fixed)
             || style.svg.mask.as_ref().is_some_and(|mask| mask.is_active())
             || paint.perspective.is_some()
             || preserves
@@ -507,6 +507,7 @@ impl Core {
         let mut reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
         let mut contents: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut absolutes: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut fixeds: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut roots3: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut flow_roots: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut flow_reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
@@ -551,7 +552,7 @@ impl Core {
             };
             let mut chain = parent.and_then(|parent| match self.position_of(node) {
                 Position::Absolute => absolutes[local(parent)],
-                Position::Fixed => None,
+                Position::Fixed => fixeds[local(parent)],
                 _ => contents[local(parent)],
             });
             let content = if layer.stacking {
@@ -570,6 +571,18 @@ impl Core {
                 content
             } else {
                 parent.and_then(|parent| absolutes[local(parent)])
+            };
+            let fixed = if layer.stacking {
+                None
+            } else if node.id == node.node
+                && node.paint == Paint::Box
+                && self
+                    .style(node.node)
+                    .is_some_and(|style| style.clip_rect().is_some())
+            {
+                Some(index)
+            } else {
+                parent.and_then(|parent| fixeds[local(parent)])
             };
             let participant = self.participates(index, &layers, start);
             let root3 = participant.map(|parent| roots3[local(parent)].unwrap_or(parent));
@@ -806,6 +819,7 @@ impl Core {
             reaches.push(reach);
             contents.push(content);
             absolutes.push(absolute);
+            fixeds.push(fixed);
             roots3.push(root3);
             planes.push(matrix.filter(|_| layer.layered));
             spaces.push(full);

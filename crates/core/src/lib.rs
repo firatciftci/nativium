@@ -3520,12 +3520,7 @@ impl Core {
                 continue;
             };
             let svg = &style.svg;
-            let rect = style.clip.filter(|_| {
-                matches!(
-                    style.position,
-                    style::Position::Absolute | style::Position::Fixed
-                )
-            });
+            let rect = style.clip_rect();
             if svg.clip_path.is_none() && svg.clip_shape.is_none() && rect.is_none() {
                 continue;
             }
@@ -6852,7 +6847,19 @@ impl Core {
 
     fn clips_node(&self, node: &RenderNode, style: &ComputedStyle, probe: [f32; 4]) -> bool {
         let (width, height) = (node.frame.width, node.frame.height);
-        Self::clips_local(style, probe, width, height)
+        let clipped = style.clip_rect().is_some_and(|[top, right, bottom, left]| {
+            !Self::overlaps(
+                probe,
+                [
+                    left.unwrap_or(0.0),
+                    top.unwrap_or(0.0),
+                    right.unwrap_or(width),
+                    bottom.unwrap_or(height),
+                ],
+            )
+        });
+        clipped
+            || Self::clips_local(style, probe, width, height)
             || self.clips_content(node.id)
                 && (style.overflow_x != Overflow::Visible || style.overflow_y != Overflow::Visible)
                 && !Self::overlaps(
