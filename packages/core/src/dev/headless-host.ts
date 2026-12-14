@@ -10,12 +10,13 @@ import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
-import { headlessGL, headlessWebGPU } from "#headless-gl";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
+import { headlessTracks } from "#headless-tracks";
 import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
@@ -252,6 +253,8 @@ export class HeadlessHost {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(this.page != null && { url: this.page }),
@@ -336,9 +339,14 @@ export class HeadlessHost {
       query: (scope, selector) => core.query(scope, selector),
       matches: (id, selector, scope) => core.matches(id, selector, scope),
       mediaMatches: (query, scope) => core.mediaMatches(query, scope),
-      beginPrint: () => {
+      beginPrint: (scope) => {
         const margin = 96 / 2.54;
-        core.beginPrint(816, 1056, [margin, margin, margin, margin]);
+        core.beginPrint(
+          816,
+          1056,
+          [margin, margin, margin, margin],
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
       },
       endPrint: () => {
         core.endPrint();

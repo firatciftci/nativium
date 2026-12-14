@@ -155,6 +155,33 @@ export const FAMILIES: Array<Family> = [
     units: { ios: "NativiumGPU", android: "gpu" },
   },
   {
+    name: "webrtc",
+    globals: [
+      "RTCPeerConnection",
+      "RTCSessionDescription",
+      "RTCIceCandidate",
+      "RTCDataChannel",
+      "RTCRtpSender",
+      "RTCRtpReceiver",
+      "RTCRtpTransceiver",
+      "RTCTrackEvent",
+    ],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.CHANGE_NETWORK_STATE",
+          ],
+        },
+      },
+    },
+    units: { ios: "NativiumWebRTC", android: "webrtc" },
+  },
+  {
     name: "wasm",
     globals: ["WebAssembly"],
     elements: [],

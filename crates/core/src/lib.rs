@@ -51,6 +51,7 @@ pub mod text;
 pub mod theme;
 pub mod timeline;
 pub mod timing;
+pub mod tracks;
 pub mod tree;
 pub mod typography;
 pub mod values;
@@ -487,6 +488,7 @@ pub struct Core {
     a11y: a11y::Accessibility,
     animation: animation::Engine,
     screen: Option<Env>,
+    print_scope: Option<(NodeId, Env)>,
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
@@ -583,6 +585,7 @@ impl Core {
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
             screen: None,
+            print_scope: None,
             exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
@@ -1189,6 +1192,9 @@ impl Core {
                 },
             );
         }
+        if let Some((root, env)) = self.print_scope {
+            envs.insert(root, env);
+        }
         if envs == self.frame_envs {
             return false;
         }
@@ -1316,7 +1322,15 @@ impl Core {
 
     fn attribute_restyle(&mut self, id: NodeId, name: &str, before: &[String]) {
         let map = self.styler.invalidation();
-        let mut scope = map.attribute(name).unwrap_or_default();
+        let mut scope = invalidation::Scope::default();
+        let mut targets = invalidation::Targets::default();
+        let mut add = |found: Option<(invalidation::Scope, &invalidation::Targets)>| {
+            if let Some((found, found_targets)) = found {
+                scope.merge(found);
+                targets.merge(found_targets);
+            }
+        };
+        add(map.attribute(name));
         let after = self.keys(id, name);
         let lookup = |key: &str| match name {
             "class" => map.class(key),
@@ -1324,19 +1338,19 @@ impl Core {
             _ => None,
         };
         for key in before.iter().filter(|key| !after.contains(key)) {
-            scope.merge(lookup(key).unwrap_or_default());
+            add(lookup(key));
         }
         for key in after.iter().filter(|key| !before.contains(key)) {
-            scope.merge(lookup(key).unwrap_or_default());
+            add(lookup(key));
         }
-        self.invalidate(
-            id,
+        if scope.descendants && (targets.whole || self.tree.mode_of(id) == style::Mode::Quirks) {
+            self.invalidate(id, RESTYLE_SUBTREE);
+        } else {
+            self.invalidate(id, RESTYLE_SELF);
             if scope.descendants {
-                RESTYLE_SUBTREE
-            } else {
-                RESTYLE_SELF
-            },
-        );
+                self.invalidate_targets(id, &targets);
+            }
+        }
         if scope.children && !scope.descendants {
             let children: Vec<NodeId> = self.tree.element_children(id).collect();
             for child in children {
@@ -1354,6 +1368,31 @@ impl Core {
         }
         for sibling in siblings {
             self.invalidate(sibling, bits);
+        }
+    }
+
+    fn invalidate_targets(&mut self, id: NodeId, targets: &invalidation::Targets) {
+        let mut stack: Vec<NodeId> = self.tree.element_children(id).collect();
+        while let Some(node) = stack.pop() {
+            let Some(element) = self.tree.element(node) else {
+                continue;
+            };
+            if targets.subtree.matches(element) {
+                self.invalidate(node, RESTYLE_SUBTREE);
+                continue;
+            }
+            let own = targets.own.matches(element);
+            let parent = targets.children.matches(element);
+            let children: Vec<NodeId> = self.tree.element_children(node).collect();
+            if own {
+                self.invalidate(node, RESTYLE_SELF);
+            }
+            if parent {
+                for &child in &children {
+                    self.invalidate(child, RESTYLE_SELF);
+                }
+            }
+            stack.extend(children);
         }
     }
 
@@ -2040,9 +2079,19 @@ impl Core {
             None::<Rc<style::ChangedVars>>,
             main_rem,
             op::NONE,
+            None::<style::Independent>,
         )];
-        while let Some((id, forced, reset, parent_hidden, surface, inherited, rem, frame)) =
-            stack.pop()
+        while let Some((
+            id,
+            forced,
+            reset,
+            parent_hidden,
+            surface,
+            inherited,
+            rem,
+            frame,
+            independent,
+        )) = stack.pop()
         {
             let is_root = id == HTML || self.tree.is_document_root(id);
             let frame = match self.tree.node(id).parent {
@@ -2079,20 +2128,31 @@ impl Core {
                     None => needs_compute = true,
                 }
             }
-            if needs_compute || flags & RESTYLE_ANIMATION != 0 {
-                self.layout.stats.restyled += 1;
+            let mut inherited_only = None;
+            let mut independent_children = None;
+            if let Some(change) = independent.filter(|_| !needs_compute) {
+                match self.inherit_independent(id, change) {
+                    Some(Some(style)) => inherited_only = Some(style),
+                    Some(None) => {}
+                    None => needs_compute = true,
+                }
+            }
+            if needs_compute || flags & RESTYLE_ANIMATION != 0 || inherited_only.is_some() {
+                if inherited_only.is_none() {
+                    self.layout.stats.restyled += 1;
+                }
                 let parent = self.tree.node(id).parent.filter(|_| !is_root);
                 let parent_style = match parent {
                     Some(parent) => self.styles[parent].as_ref().expect("parent styled"),
                     None => &initial,
                 };
-                let resampled = if needs_compute {
+                let resampled = if needs_compute || inherited_only.is_some() {
                     None
                 } else {
                     self.animation.resample(id, parent_style)
                 };
                 let is_resample = resampled.is_some();
-                let style = match resampled {
+                let style = match inherited_only.take().or(resampled) {
                     Some(style) => style,
                     None => {
                         let env = if frame != op::NONE {
@@ -2265,8 +2325,10 @@ impl Core {
                             } else if force_children {
                                 force_children = true;
                             } else {
+                                let independent = style::Independent::between(previous, &style);
+                                let normalized = independent.map(|change| change.applied(previous));
                                 match style::VarsChange::between(
-                                    previous,
+                                    normalized.as_ref().unwrap_or(previous),
                                     &style,
                                     &initial,
                                     self.styler.registered(),
@@ -2283,6 +2345,7 @@ impl Core {
                                         changed_vars = Some(change);
                                     }
                                 }
+                                independent_children = independent.filter(|_| !force_children);
                             }
                         }
                         self.changes.styles.push(id);
@@ -2377,6 +2440,7 @@ impl Core {
             } else if force_children
                 || reset_children
                 || changed_vars.is_some()
+                || independent_children.is_some()
                 || flags & RESTYLE_DESCENDANTS != 0
             {
                 let rem = if is_root {
@@ -2396,12 +2460,31 @@ impl Core {
                         changed_vars.clone(),
                         rem,
                         frame,
+                        independent_children,
                     )
                 }));
             }
         }
         self.number();
         self.sync_letters(main_rem, &initial);
+    }
+
+    fn inherit_independent(
+        &self,
+        id: NodeId,
+        change: style::Independent,
+    ) -> Option<Option<ComputedStyle>> {
+        let element = self.tree.element(id)?;
+        let previous = self.styles[id].as_ref()?;
+        if matches!(&*element.tag, "input" | "textarea")
+            || previous.explicit_inherit
+            || self.animation.has_base(id)
+            || previous.motion.may_animate_independent()
+        {
+            return None;
+        }
+        let mut style = previous.clone();
+        Some(change.inherit(&mut style).then_some(style))
     }
 
     fn inherit_vars(
@@ -4784,7 +4867,8 @@ impl Core {
         }
     }
 
-    pub fn begin_print(&mut self, paper: page::Paper) -> page::Pages {
+    pub fn begin_print(&mut self, paper: page::Paper, scope: Option<NodeId>) {
+        let scope = scope.filter(|&root| self.tree.is_frame_root(root));
         let screen = *self.screen.get_or_insert(self.env);
         let [width, height] = page::PageBox {
             size: paper.size,
@@ -4796,35 +4880,101 @@ impl Core {
             dark: false,
             width,
             height,
+            mode: scope.map_or(screen.mode, |root| self.tree.document_mode(root)),
             ..screen
         };
-        self.restyle_quietly(env);
-        let (em, rtl) = self
-            .style(HTML)
+        self.restyle_for_print(scope, env);
+        let html = scope.map_or(Some(HTML), |root| self.tree.document_element(root));
+        let (em, rtl) = html
+            .and_then(|html| self.style(html))
             .map_or((16.0, false), |style| (style.font_size, style.rtl));
-        let at = |index: usize| {
-            self.styler
-                .page_box(&env, &page::Context { index, rtl }, paper, em)
-        };
-        let pages = page::Pages {
-            first: at(0),
-            odd: at(1),
-            even: at(2),
-        };
-        [env.width, env.height] = pages.first.content();
+        let mut names: Vec<Option<Rc<str>>> = vec![None];
+        for (rule, _) in self.styler.page_rules(&env, scope) {
+            for name in rule
+                .selectors
+                .iter()
+                .filter_map(|selector| selector.name.as_deref())
+            {
+                if !names.iter().any(|known| known.as_deref() == Some(name)) {
+                    names.push(Some(Rc::from(name)));
+                }
+            }
+        }
+        let named = names
+            .into_iter()
+            .map(|name| {
+                let boxes = [0, 1, 2].map(|index| {
+                    let context = page::Context {
+                        index,
+                        rtl,
+                        name: name.as_deref(),
+                    };
+                    self.styler.page_box(&env, &context, paper, em, scope)
+                });
+                (name, boxes)
+            })
+            .collect();
+        let pages = page::Pages { named };
+        [env.width, env.height] = pages.at(0, None).content();
         self.layout.pages = Some(pages);
-        self.restyle_quietly(env);
-        pages
+        self.layout.page_scope = scope.and_then(|root| self.tree.host_of(root));
+        self.restyle_for_print(scope, env);
+    }
+
+    fn restyle_for_print(&mut self, scope: Option<NodeId>, env: Env) {
+        match scope {
+            None => self.restyle_quietly(env),
+            Some(root) => {
+                self.print_scope = Some((root, env));
+                if let Some(host) = self.tree.host_of(root) {
+                    self.layout.invalidate(&self.tree, host);
+                }
+                self.dirty = true;
+                self.animation.quiet = true;
+                self.update();
+                self.animation.quiet = false;
+            }
+        }
+    }
+
+    pub fn prints(&self, id: NodeId) -> bool {
+        let Some((root, _)) = self.print_scope else {
+            return self.env.print;
+        };
+        let mut scope = self.tree.scope_of(id);
+        while let Some(at) = scope {
+            if at == root {
+                return true;
+            }
+            scope = self
+                .tree
+                .host_of(at)
+                .and_then(|host| self.tree.scope_of(host));
+        }
+        false
+    }
+
+    pub fn print_root(&self) -> Option<(NodeId, [f32; 2])> {
+        let host = self.layout.page_scope?;
+        let node = self.render.iter().find(|node| node.id == host)?;
+        let style = self.style(host)?;
+        Some((
+            host,
+            [
+                -style.border(3) - node.padding[3],
+                -style.border(0) - node.padding[0],
+            ],
+        ))
     }
 
     pub fn page_geometry(&self) -> Vec<[f32; 7]> {
-        let Some(pages) = self.layout.pages else {
+        let Some(pages) = &self.layout.pages else {
             return Vec::new();
         };
         let mut top = 0.0;
         (0..self.layout.page_count)
             .map(|index| {
-                let page = pages.at(index);
+                let page = pages.at(index, self.layout.page_name(index));
                 let [mt, mr, mb, ml] = page.margins;
                 let entry = [top, page.size[0], page.size[1], mt, mr, mb, ml];
                 top += page.size[1];
@@ -4837,14 +4987,61 @@ impl Core {
         self.layout.page_repeats()
     }
 
+    pub fn page_margins(&self) -> Vec<page::Margin> {
+        let geometry = self.page_geometry();
+        let scope = self.print_scope.map(|(root, _)| root);
+        let env = self.print_scope.map_or(self.env, |(_, env)| env);
+        let html = scope.map_or(Some(HTML), |root| self.tree.document_element(root));
+        let Some(root) = html.and_then(|html| self.style(html)) else {
+            return Vec::new();
+        };
+        let initial = ComputedStyle::initial(&env);
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem: root.font_size,
+            rlh: self.rlh,
+            viewport: [env.width, env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let total = geometry.len();
+        let mut out = Vec::new();
+        for (index, [_, width, height, mt, mr, mb, ml]) in geometry.into_iter().enumerate() {
+            let context = page::Context {
+                index,
+                rtl: root.rtl,
+                name: self.layout.page_name(index),
+            };
+            let boxes = self
+                .styler
+                .margin_boxes(&lookup, &env, &context, scope, root, &initial);
+            out.extend(page::place_margins(
+                boxes,
+                index,
+                total,
+                [width, height],
+                [mt, mr, mb, ml],
+                self.measurer.as_ref(),
+            ));
+        }
+        out
+    }
+
     pub fn page_count(&self) -> usize {
         self.layout.page_count
     }
 
     pub fn end_print(&mut self) {
         if let Some(screen) = self.screen.take() {
-            self.layout.pages = None;
-            self.layout.page_count = 0;
+            self.layout.end_pages();
+            if let Some(host) = self
+                .print_scope
+                .take()
+                .and_then(|(root, _)| self.tree.host_of(root))
+            {
+                self.layout.invalidate(&self.tree, host);
+            }
             self.restyle_quietly(screen);
         }
     }

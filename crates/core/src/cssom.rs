@@ -1058,6 +1058,7 @@ enum Kind {
     Font,
     Grid,
     WhiteSpace,
+    PageBreak,
     Variant,
 }
 
@@ -1538,6 +1539,9 @@ static SHORTHANDS: &[Shorthand] = &[
     sh!("gap", Pair, ["row-gap", "column-gap"], [], [0, 1]),
     sh!("grid-gap", Pair, ["row-gap", "column-gap"], [], [0, 1]),
     sh!("overflow", Pair, ["overflow-x", "overflow-y"], [], [0, 1]),
+    sh!("page-break-after", PageBreak, ["break-after"], [], [0]),
+    sh!("page-break-before", PageBreak, ["break-before"], [], [0]),
+    sh!("page-break-inside", PageBreak, ["break-inside"], [], [0]),
     sh!(
         "overscroll-behavior",
         Pair,
@@ -1978,6 +1982,12 @@ fn expand(shorthand: &Shorthand, value: &str) -> Option<Vec<(String, String)>> {
             .into_iter()
             .map(|(longhand, value)| longhand_value(&longhand, &value))
             .collect::<Option<_>>()?,
+        Kind::PageBreak => vec![match lower.as_str() {
+            "auto" | "avoid" => lower.clone(),
+            "always" if shorthand.name != "page-break-inside" => "page".to_owned(),
+            "left" | "right" if shorthand.name != "page-break-inside" => lower.clone(),
+            _ => return None,
+        }],
         Kind::WhiteSpace => {
             let pair = match lower.as_str() {
                 "normal" => ("collapse", "wrap"),
@@ -2746,6 +2756,12 @@ fn serialize_shorthand(shorthand: &Shorthand, values: &[&str]) -> Option<String>
             };
             crate::variant::shorthand(shorthand.name, &read)?.filter(|text| !text.is_empty())
         }
+        Kind::PageBreak => match values[0] {
+            "page" if shorthand.name != "page-break-inside" => Some("always".to_owned()),
+            "left" | "right" if shorthand.name != "page-break-inside" => Some(values[0].to_owned()),
+            "auto" | "avoid" => Some(values[0].to_owned()),
+            _ => None,
+        },
         Kind::WhiteSpace => Some(
             match (values[0], values[1]) {
                 ("collapse", "wrap") => "normal",
@@ -2780,7 +2796,9 @@ fn shorthand_value(items: &[Item], shorthand: &Shorthand) -> Option<(String, boo
 
 fn candidates(longhand: &str) -> impl Iterator<Item = &'static Shorthand> + '_ {
     SHORTHANDS.iter().filter(move |shorthand| {
-        shorthand.longhands.contains(&longhand) && shorthand.name != "grid-gap"
+        shorthand.longhands.contains(&longhand)
+            && shorthand.name != "grid-gap"
+            && !matches!(shorthand.kind, Kind::PageBreak)
     })
 }
 

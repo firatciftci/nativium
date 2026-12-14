@@ -64,7 +64,6 @@ pub struct Sheet {
 pub struct PageSelector {
     pub name: Option<String>,
     pub first: bool,
-    pub blank: bool,
     pub left: bool,
     pub right: bool,
 }
@@ -72,7 +71,7 @@ pub struct PageSelector {
 impl PageSelector {
     pub fn specificity(&self) -> u32 {
         (u32::from(self.name.is_some()) << 16)
-            + ((u32::from(self.first) + u32::from(self.blank)) << 8)
+            + (u32::from(self.first) << 8)
             + u32::from(self.left)
             + u32::from(self.right)
     }
@@ -83,6 +82,95 @@ pub struct PageRule {
     pub selectors: Vec<PageSelector>,
     pub media: Vec<String>,
     pub declarations: Vec<Declaration>,
+    pub margins: Vec<(&'static str, Vec<Declaration>)>,
+}
+
+pub const MARGIN_BOXES: [&str; 16] = [
+    "top-left-corner",
+    "top-left",
+    "top-center",
+    "top-right",
+    "top-right-corner",
+    "right-top",
+    "right-middle",
+    "right-bottom",
+    "bottom-right-corner",
+    "bottom-right",
+    "bottom-center",
+    "bottom-left",
+    "bottom-left-corner",
+    "left-bottom",
+    "left-middle",
+    "left-top",
+];
+
+enum PageItem {
+    Declaration(Declaration),
+    Margin(&'static str, Vec<Declaration>),
+}
+
+struct PageBody;
+
+impl<'i> DeclarationParser<'i> for PageBody {
+    type Declaration = PageItem;
+    type Error = ();
+
+    fn parse_value(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i>,
+        start: &ParserState,
+    ) -> Result<PageItem, Fail<'i>> {
+        Declarations
+            .parse_value(name, input, start)
+            .map(PageItem::Declaration)
+    }
+}
+
+impl<'i> AtRuleParser<'i> for PageBody {
+    type Prelude = &'static str;
+    type AtRule = PageItem;
+    type Error = ();
+
+    fn parse_prelude(
+        &mut self,
+        name: CowRcStr<'i>,
+        input: &mut Parser<'i>,
+    ) -> Result<&'static str, Fail<'i>> {
+        input
+            .expect_exhausted()
+            .map_err(|_| ParseError::custom(()))?;
+        MARGIN_BOXES
+            .iter()
+            .find(|known| name.eq_ignore_ascii_case(known))
+            .copied()
+            .ok_or_else(|| ParseError::custom(()))
+    }
+
+    fn parse_block(
+        &mut self,
+        prelude: &'static str,
+        _start: &ParserState,
+        input: &mut Parser<'i>,
+    ) -> Result<PageItem, Fail<'i>> {
+        Ok(PageItem::Margin(prelude, parse_declarations(input)))
+    }
+}
+
+impl<'i> QualifiedRuleParser<'i> for PageBody {
+    type Prelude = ();
+    type QualifiedRule = PageItem;
+    type Error = ();
+}
+
+impl<'i> RuleBodyItemParser<'i, PageItem, ()> for PageBody {
+    fn parse_declarations(&self) -> bool {
+        true
+    }
+
+    fn parse_qualified(&self) -> bool {
+        false
+    }
 }
 
 fn page_selector<'i>(input: &mut Parser<'i>) -> Result<PageSelector, Fail<'i>> {
@@ -96,7 +184,6 @@ fn page_selector<'i>(input: &mut Parser<'i>) -> Result<PageSelector, Fail<'i>> {
         let ident = input.expect_ident()?.to_ascii_lowercase();
         let slot = match ident.as_str() {
             "first" => &mut selector.first,
-            "blank" => &mut selector.blank,
             "left" => &mut selector.left,
             "right" => &mut selector.right,
             _ => return Err(ParseError::custom(())),
@@ -854,11 +941,19 @@ impl<'i> AtRuleParser<'i> for SheetParser<'_> {
                 self.sheet.keyframes.push(keyframes);
             }
             Prelude::Page(selectors) => {
-                let declarations = parse_declarations(input);
+                let mut declarations = Vec::new();
+                let mut margins = Vec::new();
+                for item in RuleBodyParser::new(input, &mut PageBody).filter_map(Result::ok) {
+                    match item {
+                        PageItem::Declaration(declaration) => declarations.push(declaration),
+                        PageItem::Margin(name, block) => margins.push((name, block)),
+                    }
+                }
                 self.sheet.pages.push(PageRule {
                     selectors,
                     media: self.media.clone(),
                     declarations,
+                    margins,
                 });
             }
             Prelude::Supports(false) | Prelude::Skip | Prelude::Namespace(..) => {}

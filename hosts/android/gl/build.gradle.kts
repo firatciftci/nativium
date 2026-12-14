@@ -17,7 +17,7 @@ val angleTargets = mapOf("arm64-v8a" to "android-arm64", "x86_64" to "android-x6
 android {
   namespace = "dev.nativium.gl"
   compileSdk = 37
-  ndkVersion = "29.0.14206865"
+  ndkVersion = "30.0.16248370"
 
   defaultConfig {
     minSdk = 28
