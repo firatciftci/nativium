@@ -247,6 +247,19 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     out: FloatArray,
   ) = view.typesetter.measure(text, family, size, weight, italic, letterSpacing, numeric, features, out)
 
+  fun carets(
+    text: String,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    numeric: Int,
+    features: String,
+    rtl: Boolean,
+    out: FloatArray,
+  ) = view.typesetter.carets(text, family, size, weight, italic, letterSpacing, numeric, features, rtl, out)
+
   fun render(
     frame: IntArray,
     count: Int,

@@ -11,6 +11,12 @@ private let measure: SnMeasure = { context, text, font in
   return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee)
 }
 
+private let carets: SnCarets = { context, text, font, rtl, out, count in
+  guard let context, let font, let out else { return }
+  Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue()
+    .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
@@ -76,7 +82,7 @@ private let measure: SnMeasure = { context, text, font in
     self.url = url ?? baseURL
     self.files = files
     fonts = FontLoader(base: baseURL)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
@@ -229,7 +235,7 @@ private let measure: SnMeasure = { context, text, font in
     modules.reset()
     engine = nil
     sn_core_free(core)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()

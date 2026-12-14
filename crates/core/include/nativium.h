@@ -79,6 +79,13 @@ typedef struct {
 
 typedef SnMeasured (*SnMeasure)(void *context, SnStr text, const SnFont *font);
 
+typedef void (*SnCarets)(void *context,
+                         SnStr text,
+                         const SnFont *font,
+                         bool rtl,
+                         float *out,
+                         size_t count);
+
 typedef struct {
   float width;
   float height;
@@ -569,7 +576,7 @@ SnClip sn_core_clip(SnCore *core, uint32_t id);
 
 SnMask sn_core_mask(SnCore *core, uint32_t id);
 
-SnCore *sn_core_new(void *context, SnMeasure measure);
+SnCore *sn_core_new(void *context, SnMeasure measure, SnCarets carets);
 
 void sn_core_free(SnCore *core);
 

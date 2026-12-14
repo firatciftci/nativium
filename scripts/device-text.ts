@@ -6,6 +6,8 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
+import type { TextStructure } from "./text-structure.ts";
+import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Result = {
   dpr: number;
@@ -13,6 +15,7 @@ type Result = {
   lines: Array<number>;
   trims: Array<[number, number, number]>;
   fits: Array<Array<number>>;
+  structure: Array<TextStructure>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -139,6 +142,28 @@ FITS.push(
   ["font: 32px/1 FitSerif; font-variant: small-caps", "ß"],
 );
 
+const PROSE =
+  "The <b>quick</b> brown fox, jumping over 12 lazy dogs, didn't stop: it ran <i>far</i> away.";
+const STRUCTURES: Array<[string, string]> = [];
+for (const family of ["sans-serif", "serif", "monospace", "system-ui"])
+  for (const [size, width] of [
+    [15, 150],
+    [17, 230],
+    [20, 330],
+  ] as const)
+    STRUCTURES.push([
+      `font: ${size}px/1.4 ${family}; width: ${width}px`,
+      PROSE,
+    ]);
+STRUCTURES.push(
+  ["font: 17px sans-serif; width: 160px", "abc مرحبا بالعالم def ghi"],
+  ["font: 16px/24px sans-serif; width: 200px; text-align: justify", PROSE],
+  [
+    "font: 16px sans-serif; width: 120px; overflow-wrap: anywhere",
+    "Supercalifragilisticexpialidocious words",
+  ],
+);
+
 const sizes: Array<number> = [];
 for (let eighth = 64; eighth <= 192; eighth++) sizes.push(eighth / 8);
 sizes.push(9.3, 11.7, 13.3, 14.7, 15.1, 17.25, 19.9, 21.13, 12.34, 16.66);
@@ -168,6 +193,13 @@ const SETUP = `((base) => {
       box.innerHTML = html + "<i></i>";
       host.append(box);
     }
+  }
+  for (const [style, html] of ${JSON.stringify(STRUCTURES)}) {
+    const box = document.createElement("div");
+    box.className = "sn-structure";
+    box.setAttribute("style", style + "; margin-bottom: 4px");
+    box.innerHTML = html;
+    host.append(box);
   }
   for (const [style, text] of ${JSON.stringify(FITS)}) {
     const box = document.createElement("div");
@@ -206,8 +238,9 @@ const MEASURE = `(() => {
     }
   }
   const lines = boxes.map((box) => Math.round(box.getBoundingClientRect().height / parseFloat(box.style.fontSize)));
+  const structure = JSON.parse(${measureStructure(".sn-structure")});
   host.remove();
-  return JSON.stringify({ dpr: devicePixelRatio, widths, lines, trims, fits });
+  return JSON.stringify({ dpr: devicePixelRatio, widths, lines, trims, fits, structure });
 })()`;
 
 function output(command: string, args: Array<string>): string {
@@ -372,7 +405,7 @@ function chromiumVersion(): string {
   return version;
 }
 
-async function oracleFits(dpr: number): Promise<Array<Array<number>>> {
+async function oracle(dpr: number): Promise<Result> {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({
@@ -384,7 +417,7 @@ async function oracleFits(dpr: number): Promise<Array<Array<number>>> {
     await page.evaluate(`${SETUP}(${JSON.stringify(base)})`);
     await page.evaluate("document.fonts.ready");
     await delay(1000);
-    return (JSON.parse(await page.evaluate<string>(MEASURE)) as Result).fits;
+    return JSON.parse(await page.evaluate<string>(MEASURE)) as Result;
   } finally {
     await browser.close();
   }
@@ -508,7 +541,9 @@ try {
     output(adb, ["-s", serial ?? "", "reverse", `tcp:${port}`, `tcp:${port}`]);
   if (platform === "ios") {
     expected = await safari();
-    expected.fits = await oracleFits(expected.dpr);
+    const emulated = await oracle(expected.dpr);
+    expected.fits = emulated.fits;
+    expected.structure = emulated.structure;
     fitBrowser =
       "Chromium on the Mac (an approximation: Safari has no text-fit)";
   } else {
@@ -590,11 +625,19 @@ for (const [at, [style, text]] of FITS.entries()) {
       `${style} "${text}": ${fitBrowser} ${browserBox.join(" ")}, native ${nativeBox.join(" ")} (box height, then each line's left, top, width, and height in 1/64 device px)`,
     );
 }
+const structureBrowser = platform === "ios" ? "Chromium" : browser;
+for (const [at, [style]] of STRUCTURES.entries()) {
+  const mine = actual.structure[at];
+  const theirs = expected.structure[at];
+  if (mine == null || theirs == null) continue;
+  const found = compareStructure([mine], [theirs], 1, structureBrowser);
+  for (const line of found) differences.push(`${style}: ${line}`);
+}
 if (approximate.length > 0)
   process.stdout.write(
     `${approximate.join("\n")}\n${approximate.length} text-fit boxes differ from ${fitBrowser}, which only approximates the device\n`,
   );
 process.stdout.write(
-  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, and ${FITS.length} text-fit boxes at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
+  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, ${FITS.length} text-fit boxes, and ${STRUCTURES.length} paragraph structures at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
 );
 process.exitCode = differences.length > 0 ? 1 : 0;

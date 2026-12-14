@@ -113,6 +113,24 @@ final class TextEngine {
       used: built.map { used($0, fallback: resolved) } ?? (0, 0))
   }
 
+  func carets(_ text: SnStr, _ font: SnFont, _ rtl: Bool, _ out: UnsafeMutableBufferPointer<Float>) {
+    let string = String(text)
+    let style = TextStyle(font)
+    let shaped = attributed(string, style: style)
+    let built = CTLineCreateWithAttributedString(shaped)
+    let width = CTLineGetTypographicBounds(built, nil, nil, nil)
+    let units = Array(string.utf16)
+    for index in 0..<min(out.count, units.count + 1) {
+      if shaped.length == units.count {
+        let x = CTLineGetOffsetForStringIndex(built, index, nil)
+        out[index] = Float(rtl ? width - x : x)
+      } else if index > 0 {
+        let prefix = String(decoding: units[0..<index], as: UTF16.self)
+        out[index] = Float(CTLineGetTypographicBounds(line(prefix, style: style), nil, nil, nil))
+      }
+    }
+  }
+
   private static let adjustedFamilies: Set<String> = ["Times", "Helvetica", "Courier"]
 
   private func metrics(_ font: CTFont) -> (CGFloat, CGFloat, CGFloat) {
