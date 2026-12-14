@@ -288,7 +288,7 @@ export function createWebAssembly(
   const LinkError = defineError("LinkError");
   const RuntimeError = defineError("RuntimeError");
   const SuspendError = defineError("SuspendError");
-  const runtime = new Runtime(factory, RuntimeError, SuspendError);
+  const runtime = new Runtime(factory, RuntimeError, SuspendError, !isWindow);
   const { host } = runtime;
   const { internal } = factory;
   const forward = (name: string): Callable | null =>

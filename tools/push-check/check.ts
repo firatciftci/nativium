@@ -399,6 +399,8 @@ async function ios(): Promise<void> {
       "-o",
       `device process attach -n ${executable}`,
       "-o",
+      "process interrupt",
+      "-o",
       'expr -l objc -O -- (void)[[BGTaskScheduler sharedScheduler] _simulateLaunchForTaskWithIdentifier:@"dev.nativium.sync"]',
       "-o",
       "process detach",

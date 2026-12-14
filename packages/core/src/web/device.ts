@@ -8,6 +8,11 @@ import {
   withEventHandlers,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import {
+  NetworkInformation,
+  networkInformation,
+  updateNetwork,
+} from "./network-information.ts";
 import { sanitizedVibration } from "./vibration.ts";
 
 const INTERNAL = Symbol("device");
@@ -310,92 +315,30 @@ function getBattery(): PromiseLike<BatteryManager> {
   return battery.promise;
 }
 
-type Connection = {
-  type: string;
-  effectiveType: string;
-  rtt: number;
-  downlink: number;
-  downlinkMax: number;
-  saveData: boolean;
+const network: { info: NetworkInformation | null; isShared: boolean } = {
+  info: null,
+  isShared: false,
 };
-
-function connectionOf(reading: NetworkReading): Connection {
-  const rtt = Math.min(3000, Math.round(reading.rtt / 25) * 25);
-  const kbps = Math.round((reading.downlink * 1000) / 25) * 25;
-  return {
-    type: reading.type,
-    effectiveType:
-      reading.rtt >= 2010
-        ? "slow-2g"
-        : reading.rtt >= 1420
-          ? "2g"
-          : reading.rtt >= 272
-            ? "3g"
-            : "4g",
-    rtt,
-    downlink: Math.min(10, kbps / 1000),
-    downlinkMax: reading.downlinkMax,
-    saveData: reading.saveData,
-  };
-}
-
-const connections = slotted<Connection>();
-
-export class NetworkInformation extends EventTarget {
-  declare onchange: ((event: Event) => void) | null;
-  declare ontypechange: ((event: Event) => void) | null;
-
-  constructor(token?: symbol, reading?: NetworkReading) {
-    super();
-    if (token !== INTERNAL || reading == null)
-      throw illegal("NetworkInformation");
-    connections.slots.set(this, connectionOf(reading));
-  }
-
-  get type(): string {
-    return connections.slot(this).type;
-  }
-
-  get effectiveType(): string {
-    return connections.slot(this).effectiveType;
-  }
-
-  get rtt(): number {
-    return connections.slot(this).rtt;
-  }
-
-  get downlink(): number {
-    return connections.slot(this).downlink;
-  }
-
-  get downlinkMax(): number {
-    return connections.slot(this).downlinkMax;
-  }
-
-  get saveData(): boolean {
-    return connections.slot(this).saveData;
-  }
-}
-
-withEventHandlers(NetworkInformation, ["change", "typechange"]);
-idl(NetworkInformation);
-
-const network: { info: NetworkInformation | null } = { info: null };
 
 function connection(): NetworkInformation {
   if (network.info != null) return network.info;
-  const info = new NetworkInformation(INTERNAL, Device.network());
+  const info = networkInformation(Device.network());
   network.info = info;
   Device.on("networkChanged", (reading) => {
-    const state = connections.slot(info);
-    const next = connectionOf(reading);
-    if (JSON.stringify(next) === JSON.stringify(state)) return;
-    const isTypeChanged = next.type !== state.type;
-    Object.assign(state, next);
-    info.dispatchEvent(new Event("change"));
-    if (isTypeChanged) info.dispatchEvent(new Event("typechange"));
+    updateNetwork(info, reading);
   });
   return info;
+}
+
+export function workerDevice(tell: (reading: NetworkReading) => void): {
+  network: NetworkReading | null;
+} {
+  if (!Device.supported) return { network: null };
+  if (!network.isShared) {
+    network.isShared = true;
+    Device.on("networkChanged", tell);
+  }
+  return { network: Device.network() };
 }
 
 function badgeError(message: string): TypeError {

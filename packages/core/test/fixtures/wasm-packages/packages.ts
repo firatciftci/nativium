@@ -8,6 +8,7 @@ import { createHighlighterCore } from "shiki/core";
 import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 import initSqlJs from "sql.js";
 import sqlWasm from "sql.js/dist/sql-wasm.wasm?url";
+import { ATOMICS_MODULE, atomicsProbe } from "./atomics.ts";
 
 export type Load = (url: string) => Promise<ArrayBuffer>;
 
@@ -128,4 +129,13 @@ export const PACKAGES: Record<string, (load: Load) => Promise<unknown>> = {
       same: decoded.data.every((value, index) => value === pixels[index]),
     };
   },
+};
+
+export const ISOLATED: Record<string, (load: Load) => Promise<unknown>> = {
+  threads: async () =>
+    atomicsProbe({
+      atomics: [...atob(ATOMICS_MODULE)].map(
+        (char) => char.codePointAt(0) ?? 0,
+      ),
+    }),
 };

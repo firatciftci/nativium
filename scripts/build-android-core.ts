@@ -21,6 +21,7 @@ if (outDir == null || hermesVersion == null || abis.length === 0) {
   );
 }
 const library = `lib${crate.replaceAll("-", "_")}.a`;
+const profile = crate === "nativium-wasm" ? "release" : "mobile";
 
 const TRIPLES: Record<string, string> = {
   "arm64-v8a": "aarch64-linux-android",
@@ -58,7 +59,7 @@ for (const [index, abi] of built) {
   );
   execFileSync(
     "cargo",
-    ["build", "-p", crate, "--release", "--target", triple],
+    ["build", "-p", crate, "--profile", profile, "--target", triple],
     {
       cwd: root,
       stdio: "inherit",
@@ -75,7 +76,7 @@ for (const [index, abi] of built) {
   );
   mkdirSync(path.join(outDir, abi), { recursive: true });
   copyFileSync(
-    path.join(root, "target", triple, "release", library),
+    path.join(root, "target", triple, profile, library),
     path.join(outDir, abi, library),
   );
 }

@@ -105,10 +105,14 @@ export class Runtime {
     factory: WasmFactory,
     runtimeError: ErrorType,
     suspendError: ErrorType,
+    canBlock: boolean,
   ) {
     this.#runtimeError = runtimeError;
     this.#suspendError = suspendError;
-    this.host = factory.create((index, base) => this.#dispatch(index, base));
+    this.host = factory.create(
+      (index, base) => this.#dispatch(index, base),
+      canBlock,
+    );
     const scratch = this.host.scratch();
     this.#f64 = new Float64Array(scratch);
     this.#f32 = new Float32Array(scratch);

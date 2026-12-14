@@ -8,7 +8,7 @@ import {
   IDBOpenDBRequest,
   IDBRequest,
   IDBTransaction,
-} from "fake-indexeddb";
+} from "#vendor/fake-indexeddb/index.js";
 import type { IDBErrorCode } from "./idb-errors.ts";
 import { forStorage } from "./clone.ts";
 import { DOMException } from "./events.ts";
@@ -344,20 +344,20 @@ function guardRequest(): void {
         },
     );
   }
-  wrapAccessor(
-    prototype,
-    "error",
-    "set",
-    (original) =>
-      function (this: unknown, value: unknown): void {
-        const request = new Object(this);
-        const error = requestError(request, value);
-        const transaction = field(request, "transaction");
-        if (error instanceof Error && transaction instanceof IDBTransaction)
-          failures.set(transaction, error);
-        Reflect.apply(original, this, [error]);
-      },
-  );
+  const errors = new WeakMap<object, unknown>();
+  Object.defineProperty(prototype, "_error", {
+    configurable: true,
+    get(this: object): unknown {
+      return errors.get(this);
+    },
+    set(this: object, value: unknown): void {
+      const error = requestError(this, value);
+      const transaction = field(this, "transaction");
+      if (error instanceof Error && transaction instanceof IDBTransaction)
+        failures.set(transaction, error);
+      errors.set(this, error);
+    },
+  });
 }
 
 function trackOpen(): void {

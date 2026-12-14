@@ -121,6 +121,16 @@ class Session {
 
   private result(value: unknown, owner: IDBTransaction): Array<unknown> {
     const { IDBCursor, IDBCursorWithValue } = this.engine.indexedDB;
+    const list: Array<unknown> = Array.isArray(value) ? value : [];
+    if (Object.prototype.toString.call(list[0]) === "[object IDBRecord]")
+      return [
+        "records",
+        list.map((record) =>
+          ["key", "primaryKey", "value"].map(
+            (name): unknown => Reflect.get(new Object(record), name) as unknown,
+          ),
+        ),
+      ];
     if (!(value instanceof IDBCursor)) return ["value", value];
     const handle = this.handleOf(value);
     this.owners.set(handle, owner);

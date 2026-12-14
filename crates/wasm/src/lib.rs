@@ -6,6 +6,7 @@ mod legacy;
 pub mod linear;
 mod messages;
 mod native;
+mod waiters;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -143,17 +144,10 @@ fn shared_data(memory: &SharedMemory) -> *mut u8 {
     memory.data().as_ptr() as *mut u8
 }
 
-fn grow_shared(memory: &SharedMemory, delta: u64) -> wasmtime::Result<u64> {
-    let old = memory.grow(delta)?;
-    #[cfg(target_os = "ios")]
-    linear::tracked_grow(shared_data(memory), memory.data_size());
-    Ok(old)
-}
-
 pub fn shared_resize(memory: &SharedMemory, length: u64) -> bool {
     match pages(memory.data_size() as u64, length) {
         Some(0) => true,
-        Some(delta) => grow_shared(memory, delta).is_ok(),
+        Some(delta) => memory.grow(delta).is_ok(),
         None => false,
     }
 }
@@ -853,12 +847,15 @@ impl Context {
                     Some(Object::Global(global)) => Extern::Global(global),
                     Some(Object::Tag(tag)) => Extern::Tag(tag),
                     _ if realm(value) != target && self.crosses(value) => {
-                        let is_func = matches!(
-                            self.realms[realm(value)].store.data().object(value),
-                            Some(Object::Func(_))
-                        );
+                        let (is_func, shared) =
+                            match self.realms[realm(value)].store.data().object(value) {
+                                Some(Object::SharedMemory(memory)) => (false, Some(memory.clone())),
+                                object => (matches!(object, Some(Object::Func(_))), None),
+                            };
                         let mut store = store!(self);
-                        if is_func {
+                        if let Some(memory) = shared {
+                            Extern::SharedMemory(memory)
+                        } else if is_func {
                             match bridge(&mut store, value) {
                                 Ok(func) => Extern::Func(func),
                                 Err(error) => {
@@ -1052,6 +1049,7 @@ impl Context {
         let state = self.realms[realm(value)].store.data();
         match state.object(value) {
             Some(Object::Func(_)) => true,
+            Some(Object::SharedMemory(_)) => cfg!(target_os = "ios"),
             Some(Object::Tag(tag)) => state
                 .js_tag
                 .is_some_and(|js| Tag::eq(tag, &js, &self.realms[realm(value)].store)),
@@ -1073,7 +1071,12 @@ impl Context {
                 self.text = "Maximum call stack size exceeded".into();
                 return STATUS_STACK;
             }
-            self.text = messages::trap(*trap).into();
+            self.text = if waiters::take_forbidden() {
+                "Atomics.wait cannot be called in this context"
+            } else {
+                messages::trap(*trap)
+            }
+            .into();
             return STATUS_TRAP;
         }
         self.text = messages::link_error(&error);
@@ -1125,13 +1128,12 @@ impl Context {
             .min(initial)
             .max(Some(maximum))
             .build()?;
-        let memory = SharedMemory::new(engine::engine(), ty)?;
-        linear::track(
-            shared_data(&memory),
-            (maximum as usize).saturating_mul(linear::PAGE),
-            memory.data_size(),
-        );
-        Ok(memory)
+        let engine = if native::linked() {
+            native::engine()
+        } else {
+            engine::engine()
+        };
+        SharedMemory::new(engine, ty)
     }
 
     #[cfg(not(target_os = "ios"))]
@@ -1234,9 +1236,7 @@ impl Context {
             Some(Object::Memory(memory)) => memory
                 .grow(store!(self), delta)
                 .map_or(-1, |old| old as i64),
-            Some(Object::SharedMemory(memory)) => {
-                grow_shared(&memory, delta).map_or(-1, |old| old as i64)
-            }
+            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
             _ => -1,
         }
     }

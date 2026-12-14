@@ -1,4 +1,5 @@
 import type { Host } from "#host";
+import { watchPermissions } from "#native/permissions";
 import type { Sharing } from "./clone.ts";
 import {
   deserialize,
@@ -8,6 +9,7 @@ import {
   transferList,
 } from "./clone.ts";
 import { isAllowedURL, policyState, serializedPolicies } from "./csp.ts";
+import { workerDevice } from "./device.ts";
 import {
   dispatch,
   DOMException,
@@ -22,14 +24,17 @@ import {
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
+import { notificationPermission } from "./notifications.ts";
+import { permissionAnswer } from "./permissions.ts";
 import { whenActivated } from "./prerender.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
 import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
-import { currentIdentity } from "./user-agent.ts";
+import { currentIdentity, deviceMemory } from "./user-agent.ts";
 
 export const SERVICE_WORKER = Symbol("service-worker");
+export const SHARED_WORKER = Symbol("shared-worker");
 
 type Receiver = (
   kind: number,
@@ -48,6 +53,7 @@ type WorkerOptions = {
     worker: unknown;
     permission: NotificationPermission;
   };
+  [SHARED_WORKER]?: string;
 };
 type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
@@ -62,6 +68,7 @@ export const STORAGE = 4;
 const DISENTANGLED = 5;
 export const LOCKS = 6;
 export const SERVICE = 7;
+export const CONNECT = 8;
 
 type ServiceReceiver = (opened: {
   data: unknown;
@@ -314,7 +321,7 @@ setSharedHooks({
 
 const channels = slotted<{ port1: MessagePort; port2: MessagePort }>();
 
-class MessageChannel {
+export class MessageChannel {
   constructor() {
     const [first = 0, second = 0] = host().portChannel?.() ?? [];
     channels.slots.set(this, {
@@ -451,6 +458,25 @@ function checkOrigin(href: string, prefix: string): void {
   );
 }
 
+export function workerScriptURL(
+  url: unknown,
+  name: string,
+  prefix: string,
+): string {
+  const href = scriptURL(
+    trustedString(
+      "TrustedScriptURL",
+      url,
+      String(url),
+      `${name} constructor`,
+      prefix,
+    ),
+    prefix,
+  );
+  checkOrigin(href, prefix);
+  return href;
+}
+
 export function setRuntimeURL(url: string): void {
   state.runtime = url;
 }
@@ -472,6 +498,20 @@ type WorkerSlot = {
 };
 
 const workers = slotted<WorkerSlot>();
+const running = new Set<WorkerSlot>();
+const sharedClosers = new WeakMap<object, () => void>();
+watchPermissions((key) => {
+  tellWorkers("permissions", [key, notificationPermission()]);
+});
+
+export function tellWorkers(
+  kind: "languages" | "network" | "online" | "permissions",
+  value: unknown,
+): void {
+  for (const slot of running)
+    if (slot.port != null)
+      post(slot.port, NETWORK, ["system", 0, kind, value], "");
+}
 
 function proxy(worker: Worker, slot: WorkerSlot, local: number): number {
   const known = slot.requests.get(local);
@@ -480,6 +520,15 @@ function proxy(worker: Worker, slot: WorkerSlot, local: number): number {
   slot.requests.set(local, state.nextProxy);
   proxied.set(state.nextProxy, { worker, local });
   return state.nextProxy;
+}
+
+async function answerPermission(
+  worker: Worker,
+  local: unknown,
+  descriptor: unknown,
+): Promise<void> {
+  const answer = await permissionAnswer(descriptor);
+  workerNetwork(worker, ["permission", local, ...answer]);
 }
 
 function forward(worker: Worker, request: Array<unknown>): void {
@@ -497,6 +546,10 @@ function forward(worker: Worker, request: Array<unknown>): void {
         (body as ArrayBuffer | null) ?? null,
         hasCredentials === true,
       );
+      break;
+    }
+    case "permission": {
+      void answerPermission(worker, local, rest[0]);
       break;
     }
     case "cancel": {
@@ -539,20 +592,52 @@ function receiveFromWorker(
     state.storage?.receive(worker, opened.data as Array<unknown>);
   } else if (kind === LOCKS && Array.isArray(opened?.data)) {
     state.locks?.receive(worker, opened.data as Array<unknown>);
-  } else if (kind === FAILED) {
-    dispatch(worker, new Event("error", { cancelable: true }));
-  } else if (kind === ERROR) {
-    const detail = (opened?.data ?? {}) as Record<string, unknown>;
-    const event = new ErrorEvent("error", {
-      cancelable: true,
-      message: String(detail.message ?? ""),
-      filename: String(detail.filename ?? ""),
-      lineno: Number(detail.lineno ?? 0),
-      colno: Number(detail.colno ?? 0),
-    });
-    dispatch(worker, event);
-    if (!event.defaultPrevented) logError(event.message);
-  }
+  } else
+    switch (kind) {
+      case CONNECT: {
+        sharedClosers.get(worker)?.();
+
+        break;
+      }
+      case FAILED: {
+        dispatch(worker, new Event("error", { cancelable: true }));
+
+        break;
+      }
+      case ERROR: {
+        reportWorkerError(
+          worker,
+          (opened?.data ?? {}) as Record<string, unknown>,
+        );
+
+        break;
+      }
+      // No default
+    }
+}
+
+function reportWorkerError(
+  worker: Worker,
+  detail: Record<string, unknown>,
+): void {
+  const event = new ErrorEvent("error", {
+    cancelable: true,
+    message: String(detail.message ?? ""),
+    filename: String(detail.filename ?? ""),
+    lineno: Number(detail.lineno ?? 0),
+    colno: Number(detail.colno ?? 0),
+  });
+  dispatch(worker, event);
+  if (!event.defaultPrevented) logError(event.message);
+}
+
+export function connectShared(worker: Worker, port: MessagePort): void {
+  const { port: id } = workers.slot(worker);
+  if (id != null) post(id, CONNECT, null, "", [port]);
+}
+
+export function whenSharedCloses(worker: Worker, closed: () => void): void {
+  sharedClosers.set(worker, closed);
 }
 
 export function workerStorage(worker: Worker, message: Array<unknown>): void {
@@ -603,17 +688,8 @@ export class Worker extends EventTarget {
       throw new TypeError(
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
-    const href = scriptURL(
-      trustedString(
-        "TrustedScriptURL",
-        url,
-        String(url),
-        "Worker constructor",
-        prefix,
-      ),
-      prefix,
-    );
-    checkOrigin(href, prefix);
+    const shared = options[SHARED_WORKER];
+    const href = shared ?? workerScriptURL(url, "Worker", prefix);
     const policies = policyState.current();
     if (!isAllowedURL(policies, "worker-src", href)) {
       workers.slots.set(this, { port: null, id: 0, requests: new Map() });
@@ -634,6 +710,7 @@ export class Worker extends EventTarget {
     const [mine = 0, theirs = 0] = native.portChannel?.() ?? [];
     const slot: WorkerSlot = { port: mine, id: 0, requests: new Map() };
     workers.slots.set(this, slot);
+    running.add(slot);
     listen(mine, (kind, data, ports) => {
       receiveFromWorker(this, kind, data, ports);
     });
@@ -645,6 +722,7 @@ export class Worker extends EventTarget {
       port: theirs,
       runtime: runtimeURL(),
       languages: navigator?.languages ?? [],
+      onLine: navigator?.onLine ?? true,
       intl: native.intl === true,
       identity: currentIdentity(),
       platform: native.platform ?? "",
@@ -654,6 +732,13 @@ export class Worker extends EventTarget {
         : policyState.response,
       responsePolicies: policyState.response,
       service: options[SERVICE_WORKER],
+      shared: shared != null,
+      ...workerDevice((reading) => {
+        tellWorkers("network", reading);
+      }),
+      hardwareConcurrency: native.hardwareConcurrency ?? 1,
+      notificationPermission: notificationPermission(),
+      deviceMemory: deviceMemory(native.physicalMemory),
     });
     whenActivated(() => {
       if (slot.port != null)
@@ -680,6 +765,7 @@ export class Worker extends EventTarget {
     receivers.delete(slot.port);
     native.portClose?.(slot.port);
     slot.port = null;
+    running.delete(slot);
     for (const id of slot.requests.values()) {
       if (!proxied.delete(id)) continue;
       native.cancelRequest?.(id);

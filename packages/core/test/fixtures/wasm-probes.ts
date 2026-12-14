@@ -1,4 +1,5 @@
 import wabtInit from "wabt";
+import { atomicsProbe } from "./wasm-packages/atomics.ts";
 
 export type Modules = Record<string, Array<number>>;
 export type Scenario = (modules: Modules) => Promise<unknown>;
@@ -6,6 +7,15 @@ export type Entry = { title: string; run: Scenario; isolation: Array<boolean> };
 
 const MODULES: Record<string, string> = {
   add: `(module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))`,
+  atomics: `(module
+    (import "env" "memory" (memory 1 1 shared))
+    (func (export "wait") (param i32 i32 i64) (result i32)
+      local.get 0 local.get 1 local.get 2 memory.atomic.wait32)
+    (func (export "wait64") (param i32 i64 i64) (result i32)
+      local.get 0 local.get 1 local.get 2 memory.atomic.wait64)
+    (func (export "notify") (param i32 i32) (result i32)
+      local.get 0 local.get 1 memory.atomic.notify)
+  )`,
   full: `(module
     (import "env" "log" (func $log (param i32)))
     (import "env" "g" (global $g i32))
@@ -223,6 +233,7 @@ export async function assemble(): Promise<Modules> {
           .parseWat(`${name}.wat`, text, {
             annotations: true,
             exceptions: true,
+            threads: true,
           })
           .toBinary({}).buffer,
       ],
@@ -1562,5 +1573,11 @@ export const SCENARIOS: Record<string, Entry> = {
       worker.terminate();
       return [answer, Atomics.load(new Int32Array(memory.buffer), 1)];
     },
+  },
+  atomics: {
+    title:
+      "wakes WebAssembly and JavaScript waiters across workers like Chromium",
+    isolation: [true],
+    run: atomicsProbe,
   },
 };
