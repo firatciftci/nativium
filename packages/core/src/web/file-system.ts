@@ -1,4 +1,5 @@
 import type { WritableStream } from "web-streams-polyfill";
+import { nativeHost } from "#connection";
 import type { FileEntry } from "./file-system.native.ts";
 import { StorageManager } from "./data-store.ts";
 import { define } from "./define.ts";
@@ -22,6 +23,7 @@ type Writing = {
   swap: string;
   target: Entry;
   isDone: boolean;
+  host: ReturnType<typeof nativeHost>;
 };
 
 const TOKEN = Symbol("FileSystem");
@@ -110,7 +112,9 @@ const accessHandles = slotted<{
   isClosed: boolean;
 }>();
 const writings = slotted<Writing>();
-const released = new FinalizationRegistry<Writing>(discard);
+const released = new FinalizationRegistry<Writing>((writing) => {
+  if (writing.host === nativeHost()) discard(writing);
+});
 
 function failure(method: string, owner: string): string {
   return `Failed to execute '${method}' on '${owner}': `;
@@ -355,6 +359,7 @@ export class FileSystemFileHandle extends FileSystemHandle {
         swap,
         target: { ...entry, names: [...entry.names] },
         isDone: false,
+        host: nativeHost(),
       };
       return createWritableStream(writing, mode);
     } catch (error) {

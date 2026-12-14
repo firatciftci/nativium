@@ -1,6 +1,7 @@
 import type { HostStorage } from "#host";
 import { nativeHost } from "#connection";
 import type { RequestWire, UIOptions } from "./background-fetch-objects.ts";
+import type { CookieSubscription } from "./cookie-subscriptions.ts";
 import type { Request } from "./fetch.ts";
 import type { MessagePort } from "./messaging.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
@@ -22,6 +23,14 @@ import {
   startBackgroundFetch,
   updateBackgroundFetchUI,
 } from "./background-fetch.ts";
+import { writeCookie } from "./cookie-store.ts";
+import {
+  cookieSubscriptions,
+  forgetCookieSubscriptions,
+  listenToCookies,
+  subscribeCookies,
+  unsubscribeCookies,
+} from "./cookie-subscriptions.ts";
 import {
   dispatch,
   DOMException,
@@ -413,6 +422,7 @@ function forget(registration: Registration): void {
   forgetNotifications(registration.scope);
   forgetPush(registration.scope);
   forgetSync(registration.scope);
+  forgetCookieSubscriptions(registration.scope);
   forgetBackgroundFetch(registration.scope);
   realm().forget(registration.scope);
   persist();
@@ -506,6 +516,17 @@ const CALLS: Record<
   syncRegister: async (_version, scope, tag) =>
     registerSync(String(scope), String(tag)),
   syncTags: async (_version, scope) => syncTags(String(scope)),
+  cookieSubscribe: async (_version, scope, list) =>
+    subscribeCookies(String(scope), list as Array<CookieSubscription>),
+  cookieSubscriptions: async (_version, scope) =>
+    cookieSubscriptions(String(scope)),
+  cookieUnsubscribe: async (_version, scope, list) =>
+    unsubscribeCookies(String(scope), list as Array<CookieSubscription>),
+  cookieList: (_version, url) =>
+    nativeHost()?.cookieList?.(String(url)) ?? "[]",
+  cookieWrite: (_version, url, line) => {
+    writeCookie(String(url), String(line));
+  },
   periodicSyncRegister: async (_version, scope, tag, minInterval) =>
     registerPeriodicSync(String(scope), String(tag), Number(minInterval)),
   periodicSyncTags: async (_version, scope) => periodicSyncTags(String(scope)),
@@ -841,6 +862,11 @@ function realm(): ServiceRealm {
       periodicTags: periodicSyncTags,
       unregisterPeriodic: unregisterPeriodicSync,
     },
+    cookies: {
+      subscribe: subscribeCookies,
+      subscriptions: cookieSubscriptions,
+      unsubscribe: unsubscribeCookies,
+    },
     backgroundFetch: {
       fetch: async (scope, id, requests: Array<RequestWire>, options) =>
         startBackgroundFetch(scope, id, requests, options),
@@ -1123,6 +1149,13 @@ export function installServiceWorkers(): Record<string, unknown> {
       response.isClosed ? "notificationclose" : "notificationclick",
       { record, action: response.action },
     );
+  });
+  listenToCookies(async (scope, change) => {
+    container();
+    const version = registry.get(scope)?.active;
+    return version == null
+      ? null
+      : isFired(version, "cookiechange", { ...change });
   });
   listenToSync(async (scope, type, init) => {
     container();

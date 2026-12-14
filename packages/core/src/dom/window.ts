@@ -50,6 +50,7 @@ import Clipboard from "#web/clipboard.native";
 import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
+import { installCookieStore } from "#web/cookie-store";
 import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
 import {
@@ -995,18 +996,26 @@ export function installWindow(): void {
   define("location", location);
   define("SharedWorker", SharedWorker);
   define("history", history);
-  Object.defineProperty(globalThis, "navigation", {
-    get: () => navigation,
-    set: (value: unknown) => {
-      Object.defineProperty(globalThis, "navigation", {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
+  const cookies = installCookieStore(() => document.URL);
+  Object.defineProperties(globalThis, {
+    cookieStore: {
+      get: cookies.cookieStore,
+      enumerable: true,
+      configurable: true,
     },
-    enumerable: true,
-    configurable: true,
+    navigation: {
+      get: () => navigation,
+      set: (value: unknown) => {
+        Object.defineProperty(globalThis, "navigation", {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      },
+      enumerable: true,
+      configurable: true,
+    },
   });
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
@@ -1180,6 +1189,7 @@ export function installWindow(): void {
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,
+    ...cookies.globals,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);

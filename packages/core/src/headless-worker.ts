@@ -7,12 +7,13 @@ import vm from "node:vm";
 import {
   moveMessagePortToContext,
   receiveMessageOnPort,
+  threadId,
   workerData,
 } from "node:worker_threads";
 import type { Host } from "./host.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
-import { fileSystemStub } from "./headless-file-system.ts";
+import { fileSystemStub, workerOwner } from "./headless-file-system.ts";
 import { headlessWebGPU } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
@@ -94,7 +95,7 @@ const host: Host = {
   webgpu: headlessWebGPU,
   wasm: headlessWasm,
   requestSync,
-  natives: webNatives({ "sn.fs": fileSystemStub() }),
+  natives: webNatives({ "sn.fs": fileSystemStub(workerOwner(threadId)) }),
   scriptTools: {
     analyze: analyzeScript,
     transformModule,
