@@ -165,6 +165,12 @@ const results = await Promise.all([
     },
   ]),
   didPass({
+    name: "exclusions",
+    command: "node",
+    args: ["scripts/exclusions.ts"],
+    summary: (output) => output.trim(),
+  }),
+  didPass({
     name: "gl glue",
     command: "node",
     args: ["scripts/gpu/generate-gl.ts", "--check"],
