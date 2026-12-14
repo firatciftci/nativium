@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: VoiceOver gets Safari's traits and containers
+
+- The accessibility tree is now checked against Safari on iOS and Chrome on Android, as well as desktop Chromium. `pnpm device-a11y` compares the lab app on a device with what `pnpm capture-a11y` records for each browser on the pages in `tools/oracle/src/a11y-pages.ts`.
+- Safari marks radios, tabs, menu items, popup buttons, text entry, read-only fields, and math with trait bits that UIKit doesn't name: 1 << 18 (text entry), 1 << 20 (radio), 1 << 28 (tab), 1 << 40 (popup), 1 << 42 (math), 1 << 51 (read-only), and 1 << 52 (menu item). The iOS host sets the same bits, because VoiceOver announces roles from them ("radio button", "tab", "pop-up button"). The public traits alone would make all of these plain buttons.
+- Landmarks, named groups, tables, grids, tab panels, dialogs, alerts, status, log, timer, and tooltips become accessibility containers. Their label is the name followed by the role description, as in Safari ("Primary, navigation", "content information", "Dialog title, web dialog"). The role descriptions come from WebCore's own localized strings (`Bundle(identifier: "com.apple.WebCore")`). Like Safari's, they follow the system language, with the English string as a fallback.
+- Static text is trimmed, with whitespace-only text left out. A heading's level is its value, and a field named only by its placeholder gets an empty label with the placeholder as its value. A number input is the real text field, so VoiceOver can edit it.
+- Against Safari 26.0 on sn-intl (iOS 26.0), the 13 pages went from 240 differences to 67. The text, landmarks, widgets, hidden, dialog, and live pages match.
+
 ### 2026-12-14: ProMotion runs Core Animation at the display's rate and rAF at 60 Hz
 
 - iOS apps now set `CADisableMinimumFrameDurationOnPhone`. Without it, Core Animation never runs faster than 60 Hz on an iPhone, which capped the animations the host plays and native scrolling, while Safari and a native app run them at the display's rate (120 Hz on ProMotion).

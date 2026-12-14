@@ -487,6 +487,7 @@ export type ReaderElement = {
 export type ReaderTree = {
   active: boolean;
   title?: string;
+  trimsText?: boolean;
   containers: Array<{
     surface: number;
     elements: Array<ReaderElement>;
@@ -514,16 +515,21 @@ function actionCount(node: AXNode): number {
   );
 }
 
+function presentedName(node: AXNode, isTrimmed: boolean): string {
+  const name = node.name ?? "";
+  return isTrimmed && node.kind === "text" ? name.trim() : name;
+}
+
 function presented(
   node: AXNode,
   surface: number,
-  context: { list: number | undefined; actions: number },
+  context: { list: number | undefined; actions: number; trims: boolean },
   out: Map<number, Array<Presented>>,
 ): void {
   const own = node.surface === true ? node.id : surface;
   const actions = actionCount(node) || context.actions;
   if (node.kind != null && node.kind !== "none" && node.kind !== "embedded") {
-    if (node.kind !== "text" || (node.name ?? "") !== "") {
+    if (node.kind !== "text" || presentedName(node, context.trims) !== "") {
       const entries = out.get(own) ?? [];
       entries.push({ node, list: context.list, actions });
       out.set(own, entries);
@@ -537,7 +543,8 @@ function presented(
         ? node.id
         : context.list;
   const children = node.children ?? [];
-  for (const child of children) presented(child, own, { list, actions }, out);
+  for (const child of children)
+    presented(child, own, { list, actions, trims: context.trims }, out);
 }
 
 function describeNode(node: AXNode): string {
@@ -581,7 +588,8 @@ export function readerMismatches(
   reader: ReaderTree,
 ): Array<string> {
   const expected = new Map<number, Array<Presented>>();
-  presented(root, 0, { list: undefined, actions: 0 }, expected);
+  const isTrims = reader.trimsText === true;
+  presented(root, 0, { list: undefined, actions: 0, trims: isTrims }, expected);
   const problems = titleMismatches(root, reader);
   for (const container of reader.containers) {
     const wanted = expected.get(container.surface) ?? [];
@@ -601,7 +609,7 @@ export function readerMismatches(
       const checked = node.checked ?? node.pressed;
       for (const [field, want, have] of [
         ["kind", node.kind, element.kind],
-        ["label", node.name ?? "", element.label],
+        ["label", presentedName(node, isTrims), element.label],
         ["checked", checked, element.checked],
         ["selected", node.selected === true, element.selected === true],
         ["disabled", node.disabled === true, element.disabled === true],
