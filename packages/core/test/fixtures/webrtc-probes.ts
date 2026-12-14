@@ -611,3 +611,86 @@ export async function stats(): Promise<unknown> {
   await failure(async () => a.getStats());
   return result;
 }
+
+export async function dtmf(): Promise<unknown> {
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  const audio = a.addTransceiver("audio");
+  const video = a.addTransceiver("video");
+  const sender = audio.sender.dtmf;
+  const errors: Array<string> = [];
+  const attempt = (run: () => unknown): void => {
+    try {
+      run();
+      errors.push("ok");
+    } catch (error) {
+      const found = error as Error;
+      errors.push(`${found.name}: ${found.message}`);
+    }
+  };
+  const before = [
+    sender != null,
+    audio.sender.dtmf === sender,
+    video.sender.dtmf,
+    sender?.canInsertDTMF,
+    sender?.toneBuffer,
+  ];
+  attempt(() => sender?.insertDTMF("1"));
+  const connected = new Promise<void>((resolve) => {
+    a.onconnectionstatechange = () => {
+      if (a.connectionState === "connected") resolve();
+    };
+  });
+  await a.setLocalDescription();
+  await b.setRemoteDescription(a.localDescription as RTCSessionDescriptionInit);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription as RTCSessionDescriptionInit);
+  await connected;
+  const tones: Array<string> = [];
+  const finished = new Promise<void>((resolve) => {
+    if (sender == null) {
+      resolve();
+      return;
+    }
+    sender.ontonechange = (event) => {
+      tones.push(`${event.tone}|${sender.toneBuffer}`);
+      if (event.tone === "") resolve();
+    };
+  });
+  const after: Array<unknown> = [sender?.canInsertDTMF];
+  attempt(() => sender?.insertDTMF("1x"));
+  attempt(() =>
+    Reflect.apply(
+      Reflect.get(sender ?? {}, "insertDTMF") as () => void,
+      sender,
+      [],
+    ),
+  );
+  attempt(() => sender?.insertDTMF("1a,#", 10, 10));
+  after.push(sender?.toneBuffer);
+  await finished;
+  const made = new RTCDTMFToneChangeEvent("tonechange");
+  const given = new RTCDTMFToneChangeEvent("x", { tone: "5" });
+  attempt(() => Reflect.construct(RTCDTMFToneChangeEvent, []));
+  const result = {
+    before,
+    after,
+    tones,
+    errors,
+    events: [made.tone, given.tone, given.type, made.bubbles],
+    tags: [
+      Object.prototype.toString.call(sender),
+      Object.prototype.toString.call(made),
+      typeof RTCDTMFSender,
+    ],
+  };
+  a.close();
+  b.close();
+  return result;
+}

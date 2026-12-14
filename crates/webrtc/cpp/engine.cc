@@ -24,6 +24,7 @@
 #include "api/jsep.h"
 #include "api/peer_connection_interface.h"
 #include "api/dtls_transport_interface.h"
+#include "api/dtmf_sender_interface.h"
 #include "api/sctp_transport_interface.h"
 #include "api/stats/rtc_stats_collector_callback.h"
 #include "api/stats/rtc_stats_report.h"
@@ -71,6 +72,8 @@ enum Op : uint32_t {
   kSetVolume = 22,
   kOutputLevel = 23,
   kGetStats = 24,
+  kCanInsertDtmf = 25,
+  kInsertDtmf = 26,
 };
 
 enum Event : uint32_t {
@@ -89,6 +92,7 @@ enum Event : uint32_t {
   kChannelSendFailed = 13,
   kSctpState = 14,
   kDtlsState = 15,
+  kDtmfTone = 16,
 };
 
 class Reader {
@@ -838,6 +842,22 @@ std::unique_ptr<Outgoing> outgoing(uint32_t hostTrack) {
 
 std::atomic<int> audible{0};
 
+class DtmfObserver : public webrtc::DtmfSenderObserverInterface {
+ public:
+  DtmfObserver(uint32_t peer, uint32_t transceiver) : peer_(peer), transceiver_(transceiver) {}
+  ~DtmfObserver() override = default;
+
+  void OnToneChange(const std::string &tone, const std::string &) override {
+    Writer writer;
+    writer.number(kDtmfTone).number(peer_).number(transceiver_).string(tone);
+    queue().push(writer);
+  }
+
+ private:
+  uint32_t peer_;
+  uint32_t transceiver_;
+};
+
 struct Transceiver {
   uint32_t id = 0;
   webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver;
@@ -846,9 +866,14 @@ struct Transceiver {
   std::unique_ptr<IncomingVideo> video;
   std::unique_ptr<IncomingAudio> audio;
   std::unique_ptr<Outgoing> sending;
+  std::unique_ptr<DtmfObserver> dtmf;
   double volume = 0;
 
   ~Transceiver() {
+    if (dtmf != nullptr) {
+      webrtc::scoped_refptr<webrtc::DtmfSenderInterface> sender = transceiver->sender()->GetDtmfSender();
+      if (sender != nullptr) sender->UnregisterObserver();
+    }
     if (volume > 0 && audible.fetch_sub(1) == 1) setSpeakerOpen(false);
     webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> remote = transceiver->receiver()->track();
     if (video != nullptr) static_cast<webrtc::VideoTrackInterface *>(remote.get())->RemoveSink(video.get());
@@ -885,6 +910,10 @@ std::shared_ptr<Transceiver> adopt(Peer &peer, webrtc::scoped_refptr<webrtc::Rtp
   entry->id = nextHandle++;
   entry->transceiver = std::move(transceiver);
   peer.transceivers.push_back(entry);
+  if (webrtc::scoped_refptr<webrtc::DtmfSenderInterface> dtmf = entry->transceiver->sender()->GetDtmfSender()) {
+    entry->dtmf = std::make_unique<DtmfObserver>(peer.id, entry->id);
+    dtmf->RegisterObserver(entry->dtmf.get());
+  }
   const SnMediaTracks *table = hostTracks.load();
   if (table == nullptr) return entry;
   bool isVideo = entry->transceiver->media_type() == webrtc::MediaType::VIDEO;
@@ -1111,6 +1140,18 @@ class StatsObserver : public webrtc::RTCStatsCollectorCallback {
  private:
   uint32_t request_;
 };
+
+double dtmf(Peer &peer, uint32_t op, Reader &reader) {
+  std::shared_ptr<Transceiver> entry = findTransceiver(peer, static_cast<uint32_t>(reader.number()));
+  if (entry == nullptr) return 0;
+  webrtc::scoped_refptr<webrtc::DtmfSenderInterface> sender = entry->transceiver->sender()->GetDtmfSender();
+  if (sender == nullptr) return 0;
+  if (op == kCanInsertDtmf) return sender->CanInsertDtmf() ? 1 : 0;
+  std::string tones = reader.string();
+  int duration = reader.integer();
+  int gap = reader.integer();
+  return sender->InsertDtmf(tones, duration, gap) ? 1 : 0;
+}
 
 double getStats(Peer &peer, Reader &reader) {
   uint32_t request = static_cast<uint32_t>(reader.number());
@@ -1359,6 +1400,8 @@ double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data
     case kSetConfiguration: return setConfiguration(*peer, reader, out, size);
     case kRestartIce: peer->pc->RestartIce(); return 1;
     case kGetStats: return getStats(*peer, reader);
+    case kCanInsertDtmf:
+    case kInsertDtmf: return dtmf(*peer, op, reader);
     case kAddTrack: return addTrack(*peer, reader, out, size);
     case kAddTransceiver: return addTransceiver(*peer, reader, out, size);
     case kRemoveTrack:

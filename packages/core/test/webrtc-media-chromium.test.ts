@@ -12,6 +12,7 @@ import { outputLevel } from "#web/parts/webrtc/api";
 import {
   acceptCanvas,
   acceptVideo,
+  dtmf,
   playVideo,
   receiveVideo,
   sendCanvas,
@@ -64,6 +65,11 @@ describe.runIf(headlessWebRTC() != null)(
     it("manages transceivers like Chromium", async () => {
       const expected = await page.evaluate(transceivers);
       expect(await transceivers()).toEqual(expected);
+    }, 30_000);
+
+    it("sends DTMF like Chromium", async () => {
+      const expected = await page.evaluate(dtmf);
+      expect(await dtmf()).toEqual(expected);
     }, 30_000);
 
     it("reports stats like Chromium", async () => {

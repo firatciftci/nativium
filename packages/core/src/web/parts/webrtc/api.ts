@@ -34,6 +34,7 @@ import {
 } from "./convert.ts";
 import {
   closeTransceivers,
+  dtmfToneChanged,
   readDirection,
   readKind,
   RTCRtpSender,
@@ -637,6 +638,10 @@ function peerEvent(
       fire(slot.sctp, new Event("statechange"));
       return;
     }
+    case EVENT.dtmfTone: {
+      dtmfToneChanged(slot.rtp, reader.number(), reader.string());
+      return;
+    }
     case EVENT.dtlsState: {
       if (slot.sctp == null) return;
       const dtls = sctpSlot(slot.sctp).transport;
@@ -792,6 +797,16 @@ export class RTCPeerConnection extends EventTarget {
               .call(OP.setVolume),
           stats: async (transceiver, selector) =>
             requestStats(id, selector, transceiver),
+          canInsertDtmf: (transceiver) =>
+            host().number(id).number(transceiver).call(OP.canInsertDtmf) === 1,
+          insertDtmf: (transceiver, tone, duration, gap) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .string(tone)
+              .number(duration)
+              .number(gap)
+              .call(OP.insertDtmf) === 1,
         },
       },
     });

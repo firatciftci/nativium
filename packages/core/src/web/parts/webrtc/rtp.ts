@@ -15,9 +15,11 @@ import {
   removeRemoteTrack,
   trackFromHost,
 } from "#web/parts/mediastream";
+import type { RTCDTMFSender } from "./dtmf.ts";
 import type { RTCStatsReport } from "./stats.ts";
 import type { Reader } from "./wire.ts";
 import { dictionary, enumValue, member } from "./convert.ts";
+import { createDtmf, tonePlayed } from "./dtmf.ts";
 import { emptyStats } from "./stats.ts";
 
 const TOKEN = Symbol("rtp");
@@ -32,6 +34,13 @@ export type TransceiverControl = {
   replace: (id: number, track: MediaStreamTrack | null) => void;
   output: (id: number, volume: number) => void;
   stats: (id: number, selector: 1 | 2) => Promise<RTCStatsReport>;
+  canInsertDtmf: (id: number) => boolean;
+  insertDtmf: (
+    id: number,
+    tone: string,
+    duration: number,
+    gap: number,
+  ) => boolean;
 };
 
 type TransceiverSlot = {
@@ -50,6 +59,8 @@ type TransceiverSlot = {
 };
 
 type SenderSlot = {
+  kind: string;
+  dtmf: RTCDTMFSender | null;
   track: MediaStreamTrack | null;
   streams: Array<string>;
   transceiver: TransceiverSlot | null;
@@ -77,7 +88,13 @@ export class RTCRtpSender {
       throw new TypeError(
         "Failed to construct 'RTCRtpSender': Illegal constructor",
       );
-    senderSlots.set(this, { track: null, streams: [], transceiver: null });
+    senderSlots.set(this, {
+      kind,
+      dtmf: null,
+      track: null,
+      streams: [],
+      transceiver: null,
+    });
   }
 
   get track(): MediaStreamTrack | null {
@@ -87,6 +104,18 @@ export class RTCRtpSender {
   get transport(): null {
     slotOf(senderSlots, this);
     return null;
+  }
+
+  get dtmf(): RTCDTMFSender | null {
+    const slot = slotOf(senderSlots, this);
+    const owner = slot.transceiver;
+    if (owner == null || slot.kind !== "audio") return null;
+    slot.dtmf ??= createDtmf({
+      canInsert: () => owner.control.canInsertDtmf(owner.id),
+      insert: (tone, duration, gap) =>
+        owner.control.insertDtmf(owner.id, tone, duration, gap),
+    });
+    return slot.dtmf;
   }
 
   async getStats(): Promise<RTCStatsReport> {
@@ -350,6 +379,16 @@ export function transceiverOf(
   return (
     set.list.find((item) => slotOf(transceiverSlots, item).id === id) ?? null
   );
+}
+
+export function dtmfToneChanged(
+  set: TransceiverSet,
+  id: number,
+  tone: string,
+): void {
+  const found = transceiverOf(set, id);
+  const dtmf = found == null ? null : slotOf(senderSlots, found.sender).dtmf;
+  if (dtmf != null) tonePlayed(dtmf, tone);
 }
 
 export function transceiverId(transceiver: RTCRtpTransceiver): number {

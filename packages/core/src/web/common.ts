@@ -186,6 +186,8 @@ if (native?.tracks != null)
 
 if (native?.webrtc != null)
   defineFrom("webrtc", [
+    "RTCDTMFSender",
+    "RTCDTMFToneChangeEvent",
     "RTCDataChannel",
     "RTCDataChannelEvent",
     "RTCDtlsTransport",
