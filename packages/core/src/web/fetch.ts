@@ -279,9 +279,10 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
 }
 
 function isStream(value: unknown): value is ReadableStream<Uint8Array> {
-  return (
-    isPartLoaded("streams") && value instanceof part("streams").ReadableStream
-  );
+  if (!isPartLoaded("streams")) return false;
+  if (value instanceof part("streams").ReadableStream) return true;
+  const global = Reflect.get(globalThis, "ReadableStream") as unknown;
+  return typeof global === "function" && value instanceof global;
 }
 
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {

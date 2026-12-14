@@ -93,7 +93,11 @@ export class Blob {
 
   stream(): ReadableStream<Uint8Array> {
     const { bytes } = blobs.slot(this);
-    return new (part("streams").ReadableStream)({
+    const Stream =
+      (Reflect.get(globalThis, "ReadableStream") as
+        | typeof ReadableStream
+        | undefined) ?? part("streams").ReadableStream;
+    return new Stream({
       start(controller) {
         if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
         controller.close();
