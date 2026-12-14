@@ -45,7 +45,7 @@ const SETUP = `(() => {
   style.textContent = \`
     #sn-sel { position: absolute; left: 0; top: 0; width: 900px; height: 2400px; background: white; z-index: 2147483647; font: 20px/40px sans-serif; color: rgb(0 0 0); }
     #sn-sel ::selection { background: rgb(0 0 255); color: rgb(0 0 100); }
-    #sn-marker { position: fixed; left: 0; top: max(24px, env(safe-area-inset-top)); width: 12px; height: 12px; background: rgb(255 0 255); z-index: 2147483647; }
+    #sn-marker { position: fixed; left: 0; top: 24px; width: 12px; height: 12px; background: rgb(255 0 255); z-index: 2147483647; }
     #sn-sel p { margin: 0; padding: 0 0 0 20px; white-space: nowrap; }
     #sn-box { margin: 0 0 0 20px; width: 260px; height: 170px; overflow: auto; scrollbar-width: none; white-space: nowrap; border: 0; }
     #sn-box::-webkit-scrollbar { display: none; }
@@ -68,6 +68,13 @@ const SELECT = `(() => {
   selection.removeAllRanges();
   selection.addRange(range);
   return "selected";
+})()`;
+const WORD = `(() => {
+  const range = document.createRange();
+  range.setStart(document.getElementById("sn-text").firstChild, 7);
+  range.setEnd(document.getElementById("sn-text").firstChild, 12);
+  const r = range.getBoundingClientRect();
+  return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
 })()`;
 const MEASURE = `JSON.stringify((() => {
   const box = (r) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
@@ -424,14 +431,16 @@ async function native(): Promise<Array<Capture>> {
     }
     drive(
       devPort,
-      "scroll",
-      "html",
-      String(-(at.page[0] ?? 0)),
-      String(-(at.page[1] ?? 0)),
+      "eval",
+      `${scrolling({ name: "reset", page: [0, 0], box: [0, 0] })}; document.getSelection().removeAllRanges()`,
     );
     await delay(800);
-    drive(devPort, "longpress", "#sn-text");
-    await delay(1200);
+    const word = JSON.parse(drive(devPort, "eval", WORD)) as Array<number>;
+    drive(devPort, "drag", ...[...word, ...word, 900].map(String));
+    await delay(1500);
+    process.stdout.write(
+      `long press selected ${drive(devPort, "eval", "document.getSelection().toString()")}\n`,
+    );
     writeFileSync(
       path.join(tmpdir(), `device-selection-${platform}-handles-0.png`),
       screen(),

@@ -145,42 +145,20 @@ export interface Headless {
   ime(op: string, detail?: Record<string, unknown>): unknown;
   textMenu(action: string): void;
   textSelection(): {
-    pieces: Array<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      background: string | null;
-      color: string;
-      fragment: number;
-      left: number;
-      top: number;
-      baseline: number;
-      text: string;
-    }>;
+    pieces: Array<{ x: number; y: number; width: number; height: number }>;
     handles: [[number, number, number], [number, number, number]] | null;
     menu: Array<string> | null;
     text: string;
     caret?: [number, number, number, number, string];
   } | null;
-  selectionPaint(): Array<
-    | {
-        kind: "background";
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-        color: string | null;
-      }
-    | {
-        kind: "text";
-        text: string;
-        x: number;
-        baseline: number;
-        clip: [number, number, number, number];
-        color: string;
-      }
-  >;
+  selectionPaint(): Array<{
+    kind: "background" | "text";
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    color: string;
+  }>;
   copied(): { text: string; html: string } | null;
   setClipboard(items: Record<string, string | Uint8Array>): void;
   denyPaste(isDenied: boolean): void;
