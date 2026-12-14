@@ -23,10 +23,22 @@ class FDBIndex {
   constructor(objectStore, rawIndex) {
     this._rawIndex = rawIndex;
     this._name = rawIndex.name;
-    this.objectStore = objectStore;
-    this.keyPath = getKeyPath(rawIndex.keyPath);
-    this.multiEntry = rawIndex.multiEntry;
-    this.unique = rawIndex.unique;
+    this._objectStore = objectStore;
+    this._keyPath = getKeyPath(rawIndex.keyPath);
+    this._multiEntry = rawIndex.multiEntry;
+    this._unique = rawIndex.unique;
+  }
+  get objectStore() {
+    return this._objectStore;
+  }
+  get keyPath() {
+    return this._keyPath;
+  }
+  get multiEntry() {
+    return this._multiEntry;
+  }
+  get unique() {
+    return this._unique;
   }
   get name() {
     return this._name;
@@ -59,7 +71,7 @@ class FDBIndex {
     this.objectStore._indexesCache.set(name, this);
     this.objectStore._rawObjectStore.rawIndexes.delete(oldName);
     this.objectStore._rawObjectStore.rawIndexes.set(name, this._rawIndex);
-    this.objectStore.indexNames = new FakeDOMStringList(...Array.from(this.objectStore._rawObjectStore.rawIndexes.keys()).filter(indexName => {
+    this.objectStore._indexNames = new FakeDOMStringList(...Array.from(this.objectStore._rawObjectStore.rawIndexes.keys()).filter(indexName => {
       const index = this.objectStore._rawObjectStore.rawIndexes.get(indexName);
       return index && !index.deleted;
     }).sort());
@@ -73,7 +85,7 @@ class FDBIndex {
         this.objectStore._indexesCache.set(oldName, this);
         this.objectStore._rawObjectStore.rawIndexes.delete(name);
         this.objectStore._rawObjectStore.rawIndexes.set(oldName, this._rawIndex);
-        this.objectStore.indexNames = new FakeDOMStringList(...oldIndexNames);
+        this.objectStore._indexNames = new FakeDOMStringList(...oldIndexNames);
       });
     }
   }
@@ -88,8 +100,8 @@ class FDBIndex {
       range = FDBKeyRange.only(valueToKey(range));
     }
     const request = new FDBRequest();
-    request.source = this;
-    request.transaction = this.objectStore.transaction;
+    request._source = this;
+    request._transaction = this.objectStore.transaction;
     const cursor = new FDBCursorWithValue(this, range, direction, request);
     return this.objectStore.transaction._execRequestAsync({
       operation: cursor._iterate.bind(cursor),
@@ -108,8 +120,8 @@ class FDBIndex {
       range = FDBKeyRange.only(valueToKey(range));
     }
     const request = new FDBRequest();
-    request.source = this;
-    request.transaction = this.objectStore.transaction;
+    request._source = this;
+    request._transaction = this.objectStore.transaction;
     const cursor = new FDBCursor(this, range, direction, request, true);
     return this.objectStore.transaction._execRequestAsync({
       operation: cursor._iterate.bind(cursor),

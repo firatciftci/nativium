@@ -64,10 +64,22 @@ class FDBObjectStore {
   constructor(transaction, rawObjectStore) {
     this._rawObjectStore = rawObjectStore;
     this._name = rawObjectStore.name;
-    this.keyPath = getKeyPath(rawObjectStore.keyPath);
-    this.autoIncrement = rawObjectStore.autoIncrement;
-    this.transaction = transaction;
-    this.indexNames = new FakeDOMStringList(...Array.from(rawObjectStore.rawIndexes.keys()).sort());
+    this._keyPath = getKeyPath(rawObjectStore.keyPath);
+    this._autoIncrement = rawObjectStore.autoIncrement;
+    this._transaction = transaction;
+    this._indexNames = new FakeDOMStringList(...Array.from(rawObjectStore.rawIndexes.keys()).sort());
+  }
+  get keyPath() {
+    return this._keyPath;
+  }
+  get autoIncrement() {
+    return this._autoIncrement;
+  }
+  get transaction() {
+    return this._transaction;
+  }
+  get indexNames() {
+    return this._indexNames;
   }
   get name() {
     return this._name;
@@ -95,7 +107,7 @@ class FDBObjectStore {
     this.transaction._objectStoresCache.set(name, this);
     this._rawObjectStore.rawDatabase.rawObjectStores.delete(oldName);
     this._rawObjectStore.rawDatabase.rawObjectStores.set(name, this._rawObjectStore);
-    transaction.db.objectStoreNames = new FakeDOMStringList(...Array.from(this._rawObjectStore.rawDatabase.rawObjectStores.keys()).filter(objectStoreName => {
+    transaction.db._objectStoreNames = new FakeDOMStringList(...Array.from(this._rawObjectStore.rawDatabase.rawObjectStores.keys()).filter(objectStoreName => {
       const objectStore = this._rawObjectStore.rawDatabase.rawObjectStores.get(objectStoreName);
       return objectStore && !objectStore.deleted;
     }).sort());
@@ -103,7 +115,7 @@ class FDBObjectStore {
     const oldTransactionObjectStoreNames = [...transaction.objectStoreNames];
     this.transaction._scope.delete(oldName);
     transaction._scope.add(name);
-    transaction.objectStoreNames = new FakeDOMStringList(...Array.from(transaction._scope).sort());
+    transaction._objectStoreNames = new FakeDOMStringList(...Array.from(transaction._scope).sort());
 
     // https://www.w3.org/TR/IndexedDB/#abort-an-upgrade-transaction - "If handle’s object store was not newly created during transaction, set handle’s name to its object store’s name."
     if (!this.transaction._createdObjectStores.has(this._rawObjectStore)) {
@@ -114,9 +126,9 @@ class FDBObjectStore {
         this.transaction._objectStoresCache.set(oldName, this);
         this._rawObjectStore.rawDatabase.rawObjectStores.delete(name);
         this._rawObjectStore.rawDatabase.rawObjectStores.set(oldName, this._rawObjectStore);
-        transaction.db.objectStoreNames = new FakeDOMStringList(...oldObjectStoreNames);
+        transaction.db._objectStoreNames = new FakeDOMStringList(...oldObjectStoreNames);
         transaction._scope = oldScope;
-        transaction.objectStoreNames = new FakeDOMStringList(...oldTransactionObjectStoreNames);
+        transaction._objectStoreNames = new FakeDOMStringList(...oldTransactionObjectStoreNames);
       });
     }
   }
@@ -249,8 +261,8 @@ class FDBObjectStore {
       range = FDBKeyRange.only(valueToKey(range));
     }
     const request = new FDBRequest();
-    request.source = this;
-    request.transaction = this.transaction;
+    request._source = this;
+    request._transaction = this.transaction;
     const cursor = new FDBCursorWithValue(this, range, direction, request);
     return this.transaction._execRequestAsync({
       operation: cursor._iterate.bind(cursor),
@@ -267,8 +279,8 @@ class FDBObjectStore {
       range = FDBKeyRange.only(valueToKey(range));
     }
     const request = new FDBRequest();
-    request.source = this;
-    request.transaction = this.transaction;
+    request._source = this;
+    request._transaction = this.transaction;
     const cursor = new FDBCursor(this, range, direction, request, true);
     return this.transaction._execRequestAsync({
       operation: cursor._iterate.bind(cursor),
@@ -315,7 +327,7 @@ class FDBObjectStore {
 
     this.transaction._rollbackLog.push(() => {
       index.deleted = true;
-      this.indexNames = new FakeDOMStringList(...indexNames);
+      this._indexNames = new FakeDOMStringList(...indexNames);
       this._rawObjectStore.rawIndexes.delete(index.name);
     });
     return new FDBIndex(this, index);
@@ -359,7 +371,7 @@ class FDBObjectStore {
       this.indexNames._push(rawIndex.name);
       this.indexNames._sort();
     });
-    this.indexNames = new FakeDOMStringList(...Array.from(this.indexNames).filter(indexName => {
+    this._indexNames = new FakeDOMStringList(...Array.from(this.indexNames).filter(indexName => {
       return indexName !== name;
     }));
     rawIndex.deleted = true; // Not sure if this is supposed to happen synchronously

@@ -31,13 +31,50 @@ class FDBDatabase extends FakeEventTarget {
   _closePending = false;
   _closed = false;
   _runningVersionchangeTransaction = false;
+  _onabort = null;
+  _onclose = null;
+  _onerror = null;
+  _onversionchange = null;
   constructor(rawDatabase) {
     super();
     this._rawDatabase = rawDatabase;
     this._rawDatabase.connections.push(this);
-    this.name = rawDatabase.name;
-    this.version = rawDatabase.version;
-    this.objectStoreNames = new FakeDOMStringList(...Array.from(rawDatabase.rawObjectStores.keys()).sort());
+    this._name = rawDatabase.name;
+    this._version = rawDatabase.version;
+    this._objectStoreNames = new FakeDOMStringList(...Array.from(rawDatabase.rawObjectStores.keys()).sort());
+  }
+  get name() {
+    return this._name;
+  }
+  get version() {
+    return this._version;
+  }
+  get objectStoreNames() {
+    return this._objectStoreNames;
+  }
+  get onabort() {
+    return this._onabort;
+  }
+  set onabort(value) {
+    this._onabort = typeof value === "object" || typeof value === "function" ? value : null;
+  }
+  get onclose() {
+    return this._onclose;
+  }
+  set onclose(value) {
+    this._onclose = typeof value === "object" || typeof value === "function" ? value : null;
+  }
+  get onerror() {
+    return this._onerror;
+  }
+  set onerror(value) {
+    this._onerror = typeof value === "object" || typeof value === "function" ? value : null;
+  }
+  get onversionchange() {
+    return this._onversionchange;
+  }
+  set onversionchange(value) {
+    this._onversionchange = typeof value === "object" || typeof value === "function" ? value : null;
   }
 
   // http://w3c.github.io/IndexedDB/#dom-idbdatabase-createobjectstore
@@ -67,11 +104,11 @@ class FDBDatabase extends FakeEventTarget {
     transaction._scope.add(name);
     transaction._createdObjectStores.add(rawObjectStore);
     this._rawDatabase.rawObjectStores.set(name, rawObjectStore);
-    transaction.objectStoreNames = new FakeDOMStringList(...this.objectStoreNames);
+    transaction._objectStoreNames = new FakeDOMStringList(...this.objectStoreNames);
     transaction._rollbackLog.push(() => {
       rawObjectStore.deleted = true;
-      this.objectStoreNames = new FakeDOMStringList(...objectStoreNames);
-      transaction.objectStoreNames = new FakeDOMStringList(...transactionObjectStoreNames);
+      this._objectStoreNames = new FakeDOMStringList(...objectStoreNames);
+      transaction._objectStoreNames = new FakeDOMStringList(...transactionObjectStoreNames);
       transaction._scope.delete(rawObjectStore.name);
       this._rawDatabase.rawObjectStores.delete(rawObjectStore.name);
     });
@@ -93,17 +130,17 @@ class FDBDatabase extends FakeEventTarget {
 
     // Remove store from this’s object store set.
     // This method synchronously modifies the objectStoreNames property on the IDBDatabase instance on which it was called.
-    this.objectStoreNames = new FakeDOMStringList(...Array.from(this.objectStoreNames).filter(objectStoreName => {
+    this._objectStoreNames = new FakeDOMStringList(...Array.from(this.objectStoreNames).filter(objectStoreName => {
       return objectStoreName !== name;
     }));
-    transaction.objectStoreNames = new FakeDOMStringList(...this.objectStoreNames);
+    transaction._objectStoreNames = new FakeDOMStringList(...this.objectStoreNames);
 
     // If there is an object store handle associated with store and transaction, remove all entries from its index set.
     const objectStore = transaction._objectStoresCache.get(name);
     let prevIndexNames;
     if (objectStore) {
       prevIndexNames = [...objectStore.indexNames];
-      objectStore.indexNames = new FakeDOMStringList();
+      objectStore._indexNames = new FakeDOMStringList();
     }
     transaction._rollbackLog.push(() => {
       store.deleted = false;
@@ -112,7 +149,7 @@ class FDBDatabase extends FakeEventTarget {
       transaction.objectStoreNames._push(store.name);
       this.objectStoreNames._sort();
       if (objectStore && prevIndexNames) {
-        objectStore.indexNames = new FakeDOMStringList(...prevIndexNames);
+        objectStore._indexNames = new FakeDOMStringList(...prevIndexNames);
       }
     });
 

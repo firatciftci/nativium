@@ -23,6 +23,7 @@ export default antfu(
       "packages/core/test/fixtures/navigation/**",
       "packages/core/test/fixtures/idle/**",
       "packages/core/test/fixtures/worker-scope/**",
+      "packages/core/test/fixtures/indexeddb/**",
       "packages/core/test/fixtures/csp/**",
       "packages/svelte/test/fixtures/golden/**",
       "frameworks/**",

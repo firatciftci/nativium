@@ -69,32 +69,17 @@ class FDBCursor {
   get source() {
     return this._source;
   }
-  set source(val) {
-    /* For babel */
-  }
   get request() {
     return this._request;
-  }
-  set request(val) {
-    /* For babel */
   }
   get direction() {
     return this._direction;
   }
-  set direction(val) {
-    /* For babel */
-  }
   get key() {
     return this._key;
   }
-  set key(val) {
-    /* For babel */
-  }
   get primaryKey() {
     return this._primaryKey;
-  }
-  set primaryKey(val) {
-    /* For babel */
   }
 
   // https://w3c.github.io/IndexedDB/#iterate-a-cursor
@@ -244,7 +229,7 @@ class FDBCursor {
       // "this instanceof FDBCursorWithValue" would be better and not require (this as any), but causes runtime
       // error due to circular dependency.
       if (!this._keyOnly && this.toString() === "[object IDBCursorWithValue]") {
-        this.value = undefined;
+        this._value = undefined;
       }
       result = null;
     } else {
@@ -256,7 +241,7 @@ class FDBCursor {
       if (sourceIsObjectStore) {
         this._primaryKey = structuredClone(foundRecord.key);
         if (!this._keyOnly && this.toString() === "[object IDBCursorWithValue]") {
-          this.value = structuredClone(foundRecord.value);
+          this._value = structuredClone(foundRecord.value);
         }
       } else {
         this._primaryKey = structuredClone(foundRecord.value);
@@ -266,7 +251,7 @@ class FDBCursor {
             throw new Error("This should never happen");
           }
           const value = this.source.objectStore._rawObjectStore.getValue(foundRecord.value);
-          this.value = structuredClone(value);
+          this._value = structuredClone(value);
         }
       }
       this._gotValue = true;
@@ -296,7 +281,7 @@ class FDBCursor {
     if (!(this.source instanceof FDBObjectStore) && this.source._rawIndex.deleted) {
       throw new InvalidStateError();
     }
-    if (!this._gotValue || !Object.hasOwn(this, "value")) {
+    if (!this._gotValue || !Object.hasOwn(this, "_value")) {
       throw new InvalidStateError();
     }
     const clone = cloneValueForInsertion(value, transaction);
@@ -341,7 +326,7 @@ class FDBCursor {
       throw new InvalidStateError();
     }
     if (this._request) {
-      this._request.readyState = "pending";
+      this._request._readyState = "pending";
     }
     transaction._execRequestAsync({
       operation: () => {
@@ -386,7 +371,7 @@ class FDBCursor {
       }
     }
     if (this._request) {
-      this._request.readyState = "pending";
+      this._request._readyState = "pending";
     }
     transaction._execRequestAsync({
       operation: this._iterate.bind(this, key),
@@ -433,7 +418,7 @@ class FDBCursor {
       }
     }
     if (this._request) {
-      this._request.readyState = "pending";
+      this._request._readyState = "pending";
     }
     transaction._execRequestAsync({
       operation: this._iterate.bind(this, key, primaryKey),
@@ -458,7 +443,7 @@ class FDBCursor {
     if (!(this.source instanceof FDBObjectStore) && this.source._rawIndex.deleted) {
       throw new InvalidStateError();
     }
-    if (!this._gotValue || !Object.hasOwn(this, "value")) {
+    if (!this._gotValue || !Object.hasOwn(this, "_value")) {
       throw new InvalidStateError();
     }
     return transaction._execRequestAsync({

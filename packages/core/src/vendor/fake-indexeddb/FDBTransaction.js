@@ -13,10 +13,10 @@ class FDBTransaction extends FakeEventTarget {
   _rollbackLog = [];
   _objectStoresCache = new Map();
   _openRequest = null;
-  error = null;
-  onabort = null;
-  oncomplete = null;
-  onerror = null;
+  _error = null;
+  _onabort = null;
+  _oncomplete = null;
+  _onerror = null;
   _prioritizedListeners = new Map();
   _requests = [];
   _createdIndexes = new Set();
@@ -24,10 +24,10 @@ class FDBTransaction extends FakeEventTarget {
   constructor(storeNames, mode, durability, db) {
     super();
     this._scope = new Set(storeNames);
-    this.mode = mode;
-    this.durability = durability;
-    this.db = db;
-    this.objectStoreNames = new FakeDOMStringList(...Array.from(this._scope).sort());
+    this._mode = mode;
+    this._durability = durability;
+    this._db = db;
+    this._objectStoreNames = new FakeDOMStringList(...Array.from(this._scope).sort());
     for (const type of prioritizedListenerTypes) {
       // Attach prioritized (internal) listeners before any external listeners are attached.
       // This ensures that these listeners run with the same timing regardless of whether
@@ -37,6 +37,39 @@ class FDBTransaction extends FakeEventTarget {
       });
     }
   }
+  get error() {
+    return this._error;
+  }
+  get mode() {
+    return this._mode;
+  }
+  get durability() {
+    return this._durability;
+  }
+  get db() {
+    return this._db;
+  }
+  get objectStoreNames() {
+    return this._objectStoreNames;
+  }
+  get onabort() {
+    return this._onabort;
+  }
+  set onabort(value) {
+    this._onabort = typeof value === "object" || typeof value === "function" ? value : null;
+  }
+  get oncomplete() {
+    return this._oncomplete;
+  }
+  set oncomplete(value) {
+    this._oncomplete = typeof value === "object" || typeof value === "function" ? value : null;
+  }
+  get onerror() {
+    return this._onerror;
+  }
+  set onerror(value) {
+    this._onerror = typeof value === "object" || typeof value === "function" ? value : null;
+  }
 
   // https://w3c.github.io/IndexedDB/#abort-transaction
   _abort(errName) {
@@ -45,7 +78,7 @@ class FDBTransaction extends FakeEventTarget {
     }
     if (errName !== null) {
       const e = new DOMException(undefined, errName);
-      this.error = e;
+      this._error = e;
     }
 
     // Should this directly remove from _requests?
@@ -53,7 +86,7 @@ class FDBTransaction extends FakeEventTarget {
       request
     } of this._requests) {
       if (request.readyState !== "done") {
-        request.readyState = "done"; // This will cancel execution of this request's operation
+        request._readyState = "done"; // This will cancel execution of this request's operation
         if (request.source) {
           // https://w3c.github.io/IndexedDB/#ref-for-list-iterate%E2%91%A2
           // For each request of transaction’s request list, abort the steps to asynchronously
@@ -61,9 +94,9 @@ class FDBTransaction extends FakeEventTarget {
           // database task to run these steps:
           queueTask(() => {
             // Set request’s result to undefined.
-            request.result = undefined;
+            request._result = undefined;
             // Set request’s error to a newly created "AbortError" DOMException.
-            request.error = new AbortError();
+            request._error = new AbortError();
 
             // Fire an event named error at request with its bubbles and cancelable attributes initialized
             // to true.
@@ -106,9 +139,9 @@ class FDBTransaction extends FakeEventTarget {
         // Let request be the open request associated with transaction.
         const request = this._openRequest;
         // Set request’s transaction to null.
-        request.transaction = null;
+        request._transaction = null;
         // Set request’s result to undefined.
-        request.result = undefined;
+        request._result = undefined;
       }
     });
     this._markFinished();
@@ -155,8 +188,8 @@ class FDBTransaction extends FakeEventTarget {
         request = new FDBRequest();
       } else {
         request = new FDBRequest();
-        request.source = source;
-        request.transaction = source.transaction;
+        request._source = source;
+        request._transaction = source.transaction;
       }
     }
     this._requests.push({
@@ -191,9 +224,9 @@ class FDBTransaction extends FakeEventTarget {
         let event;
         try {
           const result = operation();
-          request.readyState = "done";
-          request.result = result;
-          request.error = undefined;
+          request._readyState = "done";
+          request._result = result;
+          request._error = undefined;
 
           // http://www.w3.org/TR/2015/REC-IndexedDB-20150108/#dfn-fire-a-success-event
           if (this._state === "inactive") {
@@ -204,9 +237,9 @@ class FDBTransaction extends FakeEventTarget {
             cancelable: false
           });
         } catch (err) {
-          request.readyState = "done";
-          request.result = undefined;
-          request.error = err;
+          request._readyState = "done";
+          request._result = undefined;
+          request._error = err;
 
           // http://www.w3.org/TR/2015/REC-IndexedDB-20150108/#dfn-fire-an-error-event
           if (this._state === "inactive") {

@@ -37,10 +37,22 @@ class FDBKeyRange {
     return new FDBKeyRange(lower, upper, lowerOpen, upperOpen);
   }
   constructor(lower, upper, lowerOpen, upperOpen) {
-    this.lower = lower;
-    this.upper = upper;
-    this.lowerOpen = lowerOpen;
-    this.upperOpen = upperOpen;
+    this._lower = lower;
+    this._upper = upper;
+    this._lowerOpen = lowerOpen;
+    this._upperOpen = upperOpen;
+  }
+  get lower() {
+    return this._lower;
+  }
+  get upper() {
+    return this._upper;
+  }
+  get lowerOpen() {
+    return this._lowerOpen;
+  }
+  get upperOpen() {
+    return this._upperOpen;
   }
 
   // https://w3c.github.io/IndexedDB/#dom-idbkeyrange-includes

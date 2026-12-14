@@ -17,10 +17,10 @@ const invokeEventListeners = (event, obj) => {
     }
   };
 
-  // The callback might cause obj.listeners to mutate as we traverse it.
+  // The callback might cause obj._listeners to mutate as we traverse it.
   // Take a copy of the array so that nothing sneaks in and we don't lose
   // our place.
-  for (const listener of obj.listeners.slice()) {
+  for (const listener of obj._listeners.slice()) {
     if (event.type !== listener.type || stopped(event, listener)) {
       continue;
     }
@@ -59,13 +59,13 @@ const invokeEventListeners = (event, obj) => {
   }
 };
 class FakeEventTarget {
-  listeners = [];
+  _listeners = [];
 
   // These will be overridden in individual subclasses and made not readonly
 
   addEventListener(type, callback, options) {
     const capture = !!(typeof options === "object" && options ? options.capture : options);
-    this.listeners.push({
+    this._listeners.push({
       callback,
       capture,
       type
@@ -73,10 +73,10 @@ class FakeEventTarget {
   }
   removeEventListener(type, callback, options) {
     const capture = !!(typeof options === "object" && options ? options.capture : options);
-    const i = this.listeners.findIndex(listener => {
+    const i = this._listeners.findIndex(listener => {
       return listener.type === type && listener.callback === callback && listener.capture === capture;
     });
-    this.listeners.splice(i, 1);
+    this._listeners.splice(i, 1);
   }
 
   // http://www.w3.org/TR/dom/#dispatching-events

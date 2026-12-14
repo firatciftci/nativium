@@ -159,7 +159,7 @@ const runVersionchangeTransaction = (connection, version, request, cb) => {
       // Set the version of database to version. This change is considered part of the transaction, and so if the
       // transaction is aborted, this change is reverted.
       connection._rawDatabase.version = version;
-      connection.version = version;
+      connection._version = version;
 
       // Get rid of this setImmediate?
       const transaction = connection._createTransaction(Array.from(connection.objectStoreNames), "versionchange", "default");
@@ -169,14 +169,14 @@ const runVersionchangeTransaction = (connection, version, request, cb) => {
 
       // https://w3c.github.io/IndexedDB/#upgrade-a-database
       // Set request’s result to connection.
-      request.result = connection;
+      request._result = connection;
       // Set request’s done flag to true.
-      request.readyState = "done";
+      request._readyState = "done";
       // Set request’s transaction to transaction.
-      request.transaction = transaction;
+      request._transaction = transaction;
       transaction._rollbackLog.push(() => {
         connection._rawDatabase.version = oldVersion;
-        connection.version = oldVersion;
+        connection._version = oldVersion;
       });
 
       // Set transaction’s state to active.
@@ -225,7 +225,7 @@ const runVersionchangeTransaction = (connection, version, request, cb) => {
         connection._oldVersion = undefined;
         queueTask(() => {
           // Reset transaction in a tick after onabort (upgrade-transaction-lifecycle-user-aborted.any)
-          request.transaction = null;
+          request._transaction = null;
           cb(new AbortError());
         });
       });
@@ -235,7 +235,7 @@ const runVersionchangeTransaction = (connection, version, request, cb) => {
         // Let other complete event handlers run before continuing
         queueTask(() => {
           // Reset transaction in a tick after oncomplete (upgrade-transaction-lifecycle-committed.any.js)
-          request.transaction = null;
+          request._transaction = null;
           if (connection._closePending) {
             cb(new AbortError());
           } else {
@@ -315,12 +315,12 @@ class FDBFactory {
   deleteDatabase(name) {
     validateRequiredArguments(arguments.length, 1, "IDBFactory.deleteDatabase");
     const request = new FDBOpenDBRequest();
-    request.source = null;
+    request._source = null;
     queueTask(() => {
       deleteDatabase(this._databases, this._connectionQueues, name, request, (err, oldVersion) => {
         if (err) {
-          request.error = new DOMException(err.message, err.name);
-          request.readyState = "done";
+          request._error = new DOMException(err.message, err.name);
+          request._readyState = "done";
           const event = new FakeEvent("error", {
             bubbles: true,
             cancelable: true
@@ -329,8 +329,8 @@ class FDBFactory {
           request.dispatchEvent(event);
           return;
         }
-        request.result = undefined;
-        request.readyState = "done";
+        request._result = undefined;
+        request._readyState = "done";
         const event2 = new FDBVersionChangeEvent("success", {
           newVersion: null,
           oldVersion
@@ -353,13 +353,13 @@ class FDBFactory {
       throw new TypeError("Database version cannot be 0");
     }
     const request = new FDBOpenDBRequest();
-    request.source = null;
+    request._source = null;
     queueTask(() => {
       openDatabase(this._databases, this._connectionQueues, name, version, request, (err, connection) => {
         if (err) {
-          request.result = undefined;
-          request.readyState = "done";
-          request.error = new DOMException(err.message, err.name);
+          request._result = undefined;
+          request._readyState = "done";
+          request._error = new DOMException(err.message, err.name);
           const event = new FakeEvent("error", {
             bubbles: true,
             cancelable: true
@@ -368,8 +368,8 @@ class FDBFactory {
           request.dispatchEvent(event);
           return;
         }
-        request.result = connection;
-        request.readyState = "done";
+        request._result = connection;
+        request._readyState = "done";
         const event2 = new FakeEvent("success");
         event2.eventPath = [];
         request.dispatchEvent(event2);
