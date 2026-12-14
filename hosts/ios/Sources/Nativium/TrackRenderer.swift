@@ -80,16 +80,14 @@ final class TrackRenderer: @unchecked Sendable {
     size = next
     last = buffer
     lock.unlock()
+    let renderer = layer.sampleBufferRenderer
+    if renderer.status == .failed { renderer.flush() }
+    renderer.enqueue(sample)
+    guard isResized else { return }
     DispatchQueue.main.async { [weak self] in
       guard let self, self.track != 0 else { return }
-      if isResized {
-        self.rotation = angle
-        self.onSize(next)
-      }
-      if self.layer.sampleBufferRenderer.status == .failed {
-        self.layer.sampleBufferRenderer.flush()
-      }
-      self.layer.sampleBufferRenderer.enqueue(sample)
+      self.rotation = angle
+      self.onSize(next)
     }
   }
 
