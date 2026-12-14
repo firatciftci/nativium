@@ -821,7 +821,7 @@ export const SCENARIOS: Record<string, Entry> = {
       type Wrap = (
         value: unknown,
       ) => (...args: Array<number>) => Promise<number>;
-      type SuspendingType = new (value: unknown) => object;
+      type SuspendingType = new (value: unknown) => WebAssembly.ImportValue;
       const promising = Reflect.get(WebAssembly, "promising") as Wrap;
       const Suspending = Reflect.get(
         WebAssembly,
