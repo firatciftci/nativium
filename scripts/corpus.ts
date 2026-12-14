@@ -3,7 +3,6 @@ import { DEV_APP } from "nativium/internal/hosts";
 import { sourceStamp } from "nativium/internal/stamp";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -11,6 +10,7 @@ import { chromium } from "playwright-core";
 import type { Controller, Device } from "#core/dev/index";
 import type { Result } from "#corpus/probe";
 import { phone, PHONE_ARGS } from "#oracle/phone";
+import { adb, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Lane = "chromium" | "headless" | "ios" | "android";
@@ -224,7 +224,6 @@ function deviceStamp(
   platform: "ios" | "android",
   udid: string,
   serial: string,
-  adb: string,
 ): string {
   try {
     if (platform === "ios") {
@@ -245,11 +244,7 @@ function deviceStamp(
         { encoding: "utf8" },
       ).trim();
     }
-    const dump = execFileSync(
-      adb,
-      ["-s", serial, "shell", "dumpsys", "package", DEV_APP],
-      { encoding: "utf8" },
-    );
+    const dump = adb(serial, ["shell", "dumpsys", "package", DEV_APP]);
     return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
   } catch {
     return "";
@@ -269,10 +264,8 @@ async function onDevice(
     throw new Error(
       "run this lane under heavy.ts with --device, so that SN_DEVICE and SN_SIMULATOR_UDID or ANDROID_SERIAL name the device",
     );
-  const sdk =
-    process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-  const adb = path.join(sdk, "platform-tools", "adb");
-  if (deviceStamp(platform, udid, serial, adb) !== sourceStamp(platform))
+  if (platform === "android") emulator(serial);
+  if (deviceStamp(platform, udid, serial) !== sourceStamp(platform))
     execFileSync(
       process.execPath,
       [
@@ -292,8 +285,7 @@ async function onDevice(
   } finally {
     await stop(server.child);
     if (platform === "ios") simctl(["terminate", udid, DEV_APP]);
-    else
-      execFileSync(adb, ["-s", serial, "shell", "am", "force-stop", DEV_APP]);
+    else adb(serial, ["shell", "am", "force-stop", DEV_APP]);
   }
 }
 

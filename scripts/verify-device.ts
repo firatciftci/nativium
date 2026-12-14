@@ -25,6 +25,7 @@ import { bundleApp } from "#cli/build";
 import { buildIos } from "#cli/ios";
 import { nativeApi } from "#vite/integration";
 import { notePackage, ownerOf, pinPackages } from "#vite/pinned";
+import { adbPath, emulator, adb as guardedAdb } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Platform = "ios" | "android";
@@ -60,7 +61,6 @@ const PORT = platform === "ios" ? 5395 : 5396;
 const simulator = process.env.SN_SIMULATOR_UDID;
 const sdk =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const adbPath = path.join(sdk, "platform-tools", "adb");
 const isInRepo = (file: string): boolean =>
   file.startsWith(`${repo}${path.sep}`);
 const farm = mkdtempSync(path.join(tmpdir(), "verify-device-packages-"));
@@ -232,21 +232,21 @@ function androidSerial(): string {
   const leased = process.env.ANDROID_SERIAL;
   if (leased != null) {
     say(`Android device: ${leased}`);
-    return leased;
+    return emulator(leased);
   }
   say(
     "On the Android phone, turn on USB debugging and accept the Allow USB debugging prompt.",
   );
-  const serial = physicalAndroid(run(adbPath, ["devices", "-l"]));
+  const serial = physicalAndroid(run(adbPath(), ["devices", "-l"]));
   say(`Android phone: ${serial}`);
-  return serial;
+  return emulator(serial);
 }
 
 const device =
   platform === "android" ? androidSerial() : (simulator ?? iphone());
 const isPhone = platform === "ios" && simulator == null;
 const adb = (...args: Array<string>): string =>
-  run(adbPath, ["-s", device, ...args]);
+  guardedAdb(device, args, { cwd: repo, stdio: ["ignore", "pipe", "inherit"] });
 
 function hostAddress(): string {
   if (!isPhone) return "localhost";

@@ -1,0 +1,17 @@
+---
+import { Counter } from "../components/Counter";
+
+const items = ["Item 1", "Item 2"];
+---
+
+<html lang="en">
+  <head>
+    <title>Astro</title>
+  </head>
+  <body>
+    <h1>Astro</h1>
+    <Counter client:load />
+    <ul>{items.map((item) => <li>{item}</li>)}</ul>
+    <a class="about" href="/about">About</a>
+  </body>
+</html>
