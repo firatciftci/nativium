@@ -504,7 +504,9 @@ public class NativiumView @JvmOverloads public constructor(
     if (!drawn && views.size > 3) {
       drawn = true
       Choreographer.getInstance().postFrameCallback {
-        post { Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms") }
+        Handler(Looper.getMainLooper()).postAtFrontOfQueue {
+          Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms")
+        }
       }
     }
     if (accessibility.isActive && !refreshPosted) {
