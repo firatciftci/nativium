@@ -140,6 +140,7 @@ export type Device = {
   platform: Platform;
   app?: string;
   id?: string;
+  isPrerendering?: boolean;
 };
 
 export type Log = { level: string; text: string; time: number };
@@ -166,7 +167,8 @@ export type Message =
   | { channel: "result"; id: number; value: unknown }
   | { channel: "result"; id: number; error: string }
   | { channel: "log"; device?: string; log: Log }
-  | { channel: "family"; name: string };
+  | { channel: "family"; name: string }
+  | { channel: "activated" };
 
 export function isOp(name: string): name is Op {
   return Object.hasOwn(OPERATIONS, name);

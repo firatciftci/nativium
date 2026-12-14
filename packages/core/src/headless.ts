@@ -4,6 +4,7 @@ import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
@@ -323,6 +324,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 
 function forbidMainThreadWait(): void {
@@ -443,6 +445,7 @@ class Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
   readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
@@ -465,6 +468,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      prerendering,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -501,6 +505,7 @@ class Headless {
       });
     const host: Host = {
       ...(url != null && { url }),
+      ...(prerendering === true && { prerendering }),
       profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
@@ -599,6 +604,7 @@ class Headless {
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
     this.notifications = web.notifications;
+    this.backgroundFetch = web.backgroundFetch;
     this.push = web.push;
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
@@ -1095,6 +1101,11 @@ class Headless {
     }
   }
 
+  activate(): void {
+    this.host.activate?.();
+    this.settle();
+  }
+
   setHidden(isHidden: boolean): void {
     this.host.visibility?.(isHidden);
     this.settle();
@@ -1305,6 +1316,10 @@ export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
 } from "./headless-audio-session.ts";
+export type {
+  HeadlessBackgroundFetch,
+  HeadlessBackgroundFetchJob,
+} from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {

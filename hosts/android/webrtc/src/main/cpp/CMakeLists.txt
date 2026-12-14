@@ -40,4 +40,4 @@ target_compile_options(nativium_webrtc PRIVATE -O2 -fexceptions -fno-rtti -fvisi
 target_link_options(nativium_webrtc PRIVATE -Wl,--gc-sections -Wl,--exclude-libs,ALL)
 target_link_libraries(nativium_webrtc jsi
   ${SN_WEBRTC_CACHE}/libwebrtc.a ${SN_WEBRTC_CACHE}/libwebrtc_extras.a
-  android dl log OpenSLES)
+  android dl log OpenSLES aaudio)

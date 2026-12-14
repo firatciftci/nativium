@@ -17,6 +17,9 @@ private let measure: SnMeasure = { context, text, font in
 {
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
+  public var onPrerender: ((URL) -> Void)?
+  public var onCancelPrerender: ((URL) -> Void)?
+  public private(set) var isPrerendering = false
   let baseURL: URL?
   let files: URL?
   public private(set) var url: URL?
@@ -66,8 +69,9 @@ private let measure: SnMeasure = { context, text, font in
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache", isShared: true)]
+    stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
+    BackgroundSync.pages += 1
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
@@ -172,6 +176,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   isolated deinit {
+    BackgroundSync.pages -= 1
     modules.reset()
     transport.invalidate()
     engine = nil
@@ -185,7 +190,19 @@ private let measure: SnMeasure = { context, text, font in
       files: files?.path ?? "", delegate: self)
     transport.engine = engine
     modules.attach(engine)
+    if isPrerendering { engine.markPrerendering() }
     return engine
+  }
+
+  public func prerender() {
+    isPrerendering = true
+    engine?.markPrerendering()
+  }
+
+  public func activate() {
+    guard isPrerendering else { return }
+    isPrerendering = false
+    engine?.activate()
   }
 
   nonisolated func bundled(_ url: URL) -> URL? {
@@ -698,6 +715,7 @@ private let measure: SnMeasure = { context, text, font in
 
   @objc private func didEnterBackground() {
     flushStorage()
+    BackgroundSync.schedule()
     engine?.visibility(true)
     Restoration.save()
   }
@@ -1256,14 +1274,29 @@ private let measure: SnMeasure = { context, text, font in
     engineReload(url.absoluteString)
   }
 
+  private func sameOrigin(_ url: String) -> URL? {
+    guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
+      baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
+    else { return nil }
+    return next
+  }
+
   public func engineReload(_ url: String?) {
     if let url {
-      guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
-        baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
-      else { return }
+      guard let next = sameOrigin(url) else { return }
       self.url = next
     }
     DispatchQueue.main.async { [weak self] in self?.onReload?() }
+  }
+
+  public func enginePrerender(_ url: String) {
+    guard let next = sameOrigin(url) else { return }
+    DispatchQueue.main.async { [weak self] in self?.onPrerender?(next) }
+  }
+
+  public func engineCancelPrerender(_ url: String) {
+    guard let next = sameOrigin(url) else { return }
+    DispatchQueue.main.async { [weak self] in self?.onCancelPrerender?(next) }
   }
 
   public func engineCookie(_ url: String) -> String {
@@ -1350,6 +1383,10 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineStorageSet(_ key: String, value: String?, scope: Int) {
     stores[scope].set(key, value: value)
+  }
+
+  public func engineStorageVersion(_ scope: Int) -> Double {
+    stores[scope].version
   }
 
   public func engineStorageClear(_ scope: Int) {

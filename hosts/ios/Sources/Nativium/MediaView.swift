@@ -19,6 +19,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private let screen = AVPlayerViewController()
   private let posterView = UIImageView()
   private let cueOverlay = CueOverlay()
+  private let stream = TrackRenderer()
+  private var streamSize = CGSize.zero
   private let bar = UIStackView()
   private let toggle = UIButton(type: .system)
   private let slider = UISlider()
@@ -78,6 +80,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     didSet {
       let gravity: AVLayerVideoGravity = fit == "fill" ? .resize : fit == "cover" ? .resizeAspectFill : .resizeAspect
       screen.videoGravity = gravity
+      stream.layer.videoGravity = gravity
       posterView.contentMode = fit == "fill" ? .scaleToFill : fit == "cover" ? .scaleAspectFill : .scaleAspectFit
       setNeedsLayout()
     }
@@ -89,11 +92,13 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    screen.view.frame = fittedVideo()
+    let fitted = fittedVideo()
+    screen.view.frame = fitted
+    stream.place(in: fitted)
   }
 
   private func fittedVideo() -> CGRect {
-    let size = player.currentItem?.presentationSize ?? .zero
+    let size = stream.isAttached ? streamSize : player.currentItem?.presentationSize ?? .zero
     guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
     let contain = min(bounds.width / size.width, bounds.height / size.height)
     let scale: CGFloat
@@ -124,6 +129,11 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     screen.view.backgroundColor = .clear
     screen.view.frame = bounds
     addSubview(screen.view)
+    layer.addSublayer(stream.layer)
+    stream.onSize = { [weak self] size in
+      self?.streamSize = size
+      self?.setNeedsLayout()
+    }
     posterView.frame = bounds
     posterView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     posterView.contentMode = .scaleAspectFit
@@ -240,6 +250,11 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     if changed.contains(.fit) { fit = props.fit }
     if changed.contains(.position) { position = props.position }
     if changed.contains(.src) { load(props.src) }
+    if changed.contains(.track) {
+      streamSize = .zero
+      stream.attach(UInt32(truncatingIfNeeded: props.track))
+      setNeedsLayout()
+    }
     if changed.contains(.playing) { wantsPlaying = props.playing }
     if changed.contains(.cues) { cueOverlay.cues = props.cues }
   }
@@ -325,6 +340,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   }
 
   private func apply() {
+    if wantsPlaying, source.isEmpty { AudioSessionPolicy.activate(video: kind == "video") }
     guard hasMetadata else { return }
     if wantsPlaying {
       AudioSessionPolicy.activate(video: kind == "video")
@@ -414,12 +430,17 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
 
   func frame(previous: Int) -> MediaFrame? {
     let id = UInt32(previous)
-    guard let output, let item = player.currentItem else { return nil }
-    let time = item.currentTime()
-    if output.hasNewPixelBuffer(forItemTime: time), let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) {
-      lastBuffer = buffer
+    if stream.isAttached {
+      lastBuffer = stream.latest
+    } else if let output, let item = player.currentItem {
+      let time = item.currentTime()
+      if output.hasNewPixelBuffer(forItemTime: time),
+        let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
+      {
+        lastBuffer = buffer
+      }
     }
-    guard let buffer = lastBuffer else { return nil }
+    guard let buffer = lastBuffer, CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
     CVPixelBufferLockBaseAddress(buffer, .readOnly)
     defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
     guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
@@ -525,6 +546,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   }
 
   func close() {
+    stream.detach()
     posterTask?.cancel()
     presented?.dismiss(animated: false)
     player.pause()

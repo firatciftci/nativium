@@ -19,7 +19,15 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 
-internal class Network(shared: OkHttpClient, private val host: () -> NativeHost) {
+internal interface NetworkSink {
+  fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>)
+
+  fun received(id: Int, chunk: ByteArray)
+
+  fun completed(id: Int, error: String?)
+}
+
+internal class Network(shared: OkHttpClient, private val host: () -> NetworkSink) {
   private val client = shared.newBuilder().followRedirects(false).followSslRedirects(false).build()
   private val anonymous = client.newBuilder().cookieJar(CookieJar.NO_COOKIES).build()
   private val main = Handler(Looper.getMainLooper())

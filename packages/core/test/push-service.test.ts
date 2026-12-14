@@ -67,12 +67,13 @@ type Host = {
     key: string;
   }>;
   budget: string | null;
+  sync: string | null;
   finished: Promise<void>;
 };
 
 function install(): Host {
   const { promise, resolve } = Promise.withResolvers<void>();
-  const host: Host = { shown: [], budget: null, finished: promise };
+  const host: Host = { shown: [], budget: null, sync: null, finished: promise };
   Reflect.set(globalThis, "__nativium", {
     serviceHost: {
       show: (request: string, done: (error: string | null) => void) => {
@@ -90,9 +91,11 @@ function install(): Host {
         const closed = new Set(JSON.parse(keys) as Array<string>);
         host.shown = host.shown.filter((item) => !closed.has(item.key));
       },
-      budget: () => host.budget,
-      saveBudget: (budget: string) => {
-        host.budget = budget;
+      load: (key: string) =>
+        key === "nativium:push-budget" ? host.budget : host.sync,
+      save: (key: string, value: string | null) => {
+        if (key === "nativium:push-budget") host.budget = value;
+        else host.sync = value;
       },
       finish: () => {
         resolve();
@@ -113,6 +116,7 @@ const RECORD: Omit<NotificationRecord, "id" | "scope"> = {
   body: "from the worker",
   tag: "greeting",
   icon: "",
+  image: "",
   badge: "",
   vibrate: [],
   timestamp: 1,
@@ -128,6 +132,7 @@ it("runs a push in the service extension and shows the worker's notification", a
   const host = install();
   const { stored, encrypt } = await subscription();
   const service = localService({
+    kind: "push",
     origin: "https://example.com",
     subscription: stored,
     payload: encrypt("hello there"),
@@ -201,6 +206,7 @@ it("shows Chrome's generic notification when a push shows nothing and the budget
     chunks: [{ amount: 1, expires: Date.now() + HOUR }],
   });
   const service = localService({
+    kind: "push",
     origin: "https://example.com:8443",
     subscription: stored,
     payload: "",
@@ -237,6 +243,7 @@ it("lets a silent push through while budget is left", async () => {
   const host = install();
   const { stored } = await subscription();
   const service = localService({
+    kind: "push",
     origin: "https://example.com",
     subscription: stored,
     payload: "",
@@ -249,4 +256,53 @@ it("lets a silent push through while budget is left", async () => {
   expect(JSON.parse(host.budget ?? "{}")).toMatchObject({
     chunks: [{ amount: 46 }],
   });
+});
+
+it("runs the due syncs of one scope on a wake and keeps Chromium's retry", async () => {
+  const host = install();
+  const now = Date.now();
+  host.sync = JSON.stringify({
+    oneShot: [
+      { scope: SCOPE, tag: "ok", attempts: 0, next: 0 },
+      { scope: SCOPE, tag: "failing", attempts: 0, next: 0 },
+      { scope: SCOPE, tag: "later", attempts: 1, next: now + HOUR },
+      {
+        scope: "https://other.example/",
+        tag: "elsewhere",
+        attempts: 0,
+        next: 0,
+      },
+    ],
+    periodic: [{ scope: SCOPE, tag: "news", minInterval: 0, next: now - 1 }],
+  });
+  const service = localService({
+    kind: "wake",
+    origin: "https://example.com",
+    scope: SCOPE,
+  });
+  const received: Array<Array<unknown>> = [];
+  service.attach(({ data }) => {
+    received.push(data as Array<unknown>);
+  });
+  service.send(["evaluated", true, false]);
+  await expect.poll(() => received.length).toBe(3);
+  for (const [, id, , init] of received)
+    service.send(["done", id, (init as { tag: string }).tag !== "failing"]);
+  await host.finished;
+  expect(received.map(([op, , type, init]) => [op, type, init])).toEqual([
+    ["event", "sync", { tag: "ok", lastChance: false }],
+    ["event", "sync", { tag: "failing", lastChance: false }],
+    ["event", "periodicsync", { tag: "news" }],
+  ]);
+  const stored = JSON.parse(host.sync) as {
+    oneShot: Array<{ tag: string; attempts: number; next: number }>;
+    periodic: Array<{ tag: string; next: number }>;
+  };
+  expect(stored.oneShot.map(({ tag, attempts }) => [tag, attempts])).toEqual([
+    ["failing", 1],
+    ["later", 1],
+    ["elsewhere", 0],
+  ]);
+  expect(stored.oneShot[0]!.next - now).toBeGreaterThanOrEqual(5 * 60 * 1000);
+  expect(stored.periodic[0]!.next - now).toBeGreaterThanOrEqual(12 * HOUR);
 });

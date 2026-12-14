@@ -233,44 +233,157 @@ index 0000000000000000000000000000000000000000..f51d40454dc8988d226b5e5680fb2048
 +//.CommonJS
 +exports.CSSPositionTryRule = CSSOM.CSSPositionTryRule;
 +///CommonJS
+diff --git a/lib/CSSViewTransitionRule.js b/lib/CSSViewTransitionRule.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..5ceed746bda74113a5ca87f07604a7113555a3fa
+--- /dev/null
++++ b/lib/CSSViewTransitionRule.js
+@@ -0,0 +1,95 @@
++//.CommonJS
++var CSSOM = {
++	CSSRule: require("./CSSRule").CSSRule
++};
++///CommonJS
++
++
++/**
++ * @constructor
++ * @see https://drafts.csswg.org/css-view-transitions-2/#cssviewtransitionrule
++ */
++CSSOM.CSSViewTransitionRule = function CSSViewTransitionRule() {
++	CSSOM.CSSRule.call(this);
++	this.__navigation = "";
++	this.__typesText = "";
++	this.__typesList = Object.freeze([]);
++};
++
++CSSOM.CSSViewTransitionRule.prototype = Object.create(CSSOM.CSSRule.prototype);
++CSSOM.CSSViewTransitionRule.prototype.constructor = CSSOM.CSSViewTransitionRule;
++
++Object.setPrototypeOf(CSSOM.CSSViewTransitionRule, CSSOM.CSSRule);
++
++Object.defineProperty(CSSOM.CSSViewTransitionRule.prototype, "type", {
++	value: 0,
++	writable: false
++});
++
++Object.defineProperty(CSSOM.CSSViewTransitionRule.prototype, "navigation", {
++	get: function() {
++		return this.__navigation;
++	}
++});
++
++Object.defineProperty(CSSOM.CSSViewTransitionRule.prototype, "types", {
++	get: function() {
++		return this.__typesList;
++	}
++});
++
++Object.defineProperty(CSSOM.CSSViewTransitionRule.prototype, "cssText", {
++	get: function() {
++		var text = "";
++		if (this.__navigation) {
++			text += " navigation: " + this.__navigation + ";";
++		}
++		if (this.__typesText) {
++			text += " types: " + this.__typesText + ";";
++		}
++		return "@view-transition {" + text + " }";
++	}
++});
++
++var wideKeywords = ["initial", "inherit", "unset", "revert", "revert-layer", "revert-rule", "default"];
++var identRegExp = /^-?(?:[a-zA-Z_\u0080-￿]|\\.)(?:[a-zA-Z0-9_\-\u0080-￿]|\\.)*$|^--(?:[a-zA-Z0-9_\-\u0080-￿]|\\.)*$/;
++
++function parseViewTransition(rule, block) {
++	var declarations = block.replace(/\/\*[\s\S]*?\*\//g, "").split(";");
++	for (var index = 0; index < declarations.length; index++) {
++		var declaration = declarations[index];
++		var colon = declaration.indexOf(":");
++		if (colon === -1) {
++			continue;
++		}
++		var name = declaration.slice(0, colon).trim().toLowerCase();
++		var value = declaration.slice(colon + 1).trim();
++		if (name === "navigation") {
++			var keyword = value.toLowerCase();
++			if (keyword === "auto" || keyword === "none") {
++				rule.__navigation = keyword;
++			}
++		} else if (name === "types") {
++			var parts = value.split(/\s+/).filter(Boolean);
++			if (parts.length === 1 && parts[0].toLowerCase() === "none") {
++				rule.__typesText = "none";
++				rule.__typesList = Object.freeze([]);
++				continue;
++			}
++			var valid = parts.length > 0 && parts.every(function(part) {
++				var lower = part.toLowerCase();
++				return identRegExp.test(part) && lower !== "none" && lower.indexOf("-ua-") !== 0 && wideKeywords.indexOf(lower) === -1;
++			});
++			if (valid) {
++				rule.__typesText = parts.join(" ");
++				rule.__typesList = Object.freeze(parts.slice());
++			}
++		}
++	}
++};
++
++
++//.CommonJS
++exports.CSSViewTransitionRule = CSSOM.CSSViewTransitionRule;
++exports.parseViewTransition = parseViewTransition;
++///CommonJS
 diff --git a/lib/index.js b/lib/index.js
-index 2423e9934409a0c609a0f2d3e31b9e3a9013861a..f4b0f184113901e1ca453ce07c9cff8c52a334c5 100644
+index 2423e9934409a0c609a0f2d3e31b9e3a9013861a..a1b627e84f6bfa69e0860a66f5e9340e3e134ffa 100644
 --- a/lib/index.js
 +++ b/lib/index.js
-@@ -24,6 +24,8 @@ exports.CSSNestedDeclarations = require('./CSSNestedDeclarations').CSSNestedDecl
+@@ -24,6 +24,9 @@ exports.CSSNestedDeclarations = require('./CSSNestedDeclarations').CSSNestedDecl
  exports.CSSGroupingRule = require('./CSSGroupingRule').CSSGroupingRule;
  exports.CSSCounterStyleRule = require('./CSSCounterStyleRule').CSSCounterStyleRule;
  exports.CSSPropertyRule = require('./CSSPropertyRule').CSSPropertyRule;
 +exports.CSSPositionTryRule = require('./CSSPositionTryRule').CSSPositionTryRule;
++exports.CSSViewTransitionRule = require('./CSSViewTransitionRule').CSSViewTransitionRule;
 +exports.CSSMarginRule = require('./CSSMarginRule').CSSMarginRule;
  exports.CSSConditionRule = require('./CSSConditionRule').CSSConditionRule;
  exports.CSSStyleRule = require('./CSSStyleRule').CSSStyleRule;
  exports.MediaList = require('./MediaList').MediaList;
 diff --git a/lib/parse.js b/lib/parse.js
-index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab873f295ec 100644
+index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..3ea49f5ab4cddf284df32c6f5e4b7b9a19773c76 100644
 --- a/lib/parse.js
 +++ b/lib/parse.js
-@@ -54,6 +54,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -54,6 +54,8 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  		"containerBlock": true,
  		"conditionBlock": true,
  		"counterStyleBlock": true,
 +		"positionTryBlock": true,
++		"viewTransitionBlock": true,
  		"propertyBlock": true,
  		'documentRule-begin': true,
  		"scopeBlock": true,
-@@ -105,7 +106,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -105,7 +107,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  	var ancestorRules = [];
  	var prevScope;
  
 -	var name, priority = "", styleRule, mediaRule, containerRule, counterStyleRule, propertyRule, supportsRule, importRule, fontFaceRule, keyframesRule, documentRule, hostRule, startingStyleRule, scopeRule, pageRule, layerBlockRule, layerStatementRule, nestedSelectorRule, namespaceRule;
-+	var name, priority = "", styleRule, mediaRule, containerRule, counterStyleRule, positionTryRule, propertyRule, supportsRule, importRule, fontFaceRule, keyframesRule, documentRule, hostRule, startingStyleRule, scopeRule, pageRule, layerBlockRule, layerStatementRule, nestedSelectorRule, namespaceRule;
++	var name, priority = "", styleRule, mediaRule, containerRule, counterStyleRule, positionTryRule, viewTransitionRule, propertyRule, supportsRule, importRule, fontFaceRule, keyframesRule, documentRule, hostRule, startingStyleRule, scopeRule, pageRule, layerBlockRule, layerStatementRule, nestedSelectorRule, namespaceRule;
  
  	// Track defined namespace prefixes for validation
  	var definedNamespacePrefixes = {};
-@@ -2434,6 +2435,16 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -2434,6 +2436,26 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  						i += "counter-style".length;
  					}, cannotBeNested);
  					break;
++				} else if (token.startsWith("@view-transition", i)) {
++					buffer = "";
++					validateAtRule("@view-transition", function () {
++						state = "viewTransitionBlock";
++						viewTransitionRule = new CSSOM.CSSViewTransitionRule();
++						viewTransitionRule.__starts = i;
++						viewTransitionRule.__valid = false;
++						i += "view-transition".length;
++					});
++					break;
 +				} else if (token.startsWith("@position-try", i)) {
 +					buffer = "";
 +					var cannotBeNested = !canAtRuleBeNested();
@@ -284,10 +397,18 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab8
  				} else if (token.startsWith("@property", i)) {
  					buffer = "";
  					// @property can be nested only inside CSSScopeRule or CSSConditionRule
-@@ -2658,6 +2669,18 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -2658,6 +2680,26 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  						styleRule = counterStyleRule;
  					}
  					buffer = "";
++				} else if (state === "viewTransitionBlock") {
++					viewTransitionRule.__valid = buffer.trim().replace(newlineRemovalRegExp, "") === "";
++					if (parentRule) {
++						viewTransitionRule.__parentRule = parentRule;
++					}
++					viewTransitionRule.__parentStyleSheet = styleSheet;
++					styleRule = viewTransitionRule;
++					buffer = "";
 +				} else if (state === "positionTryBlock") {
 +					var positionTryName = buffer.trim().replace(newlineRemovalRegExp, "");
 +					if (positionTryName.startsWith("--") && !whitespaceAndDotRegExp.test(positionTryName)) {
@@ -303,7 +424,7 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab8
  				} else if (state === "propertyBlock") {
  					var propertyName = buffer.trim().replace(newlineRemovalRegExp, "");
  					// Validate: name must start with -- (custom property)
-@@ -2819,6 +2842,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -2819,6 +2861,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  						(styleRule.constructor.name === "CSSPageRule" && parentRule === styleRule)) {
  						// Skip the nested block
  						var ruleClosingMatch = token.slice(i).match(forwardRuleClosingBraceRegExp);
@@ -319,10 +440,28 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab8
  						if (ruleClosingMatch) {
  							i += ruleClosingMatch.index + ruleClosingMatch[0].length - 1;
  							buffer = "";
-@@ -3074,6 +3106,15 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -3074,6 +3125,33 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  					state = "before-selector";
  					break;
  				}
++				if (state === "viewTransitionBlock") {
++					if (viewTransitionRule.__valid) {
++						require("./CSSViewTransitionRule").parseViewTransition(viewTransitionRule, buffer);
++						viewTransitionRule.__ends = i + 1;
++						if (viewTransitionRule.__parentRule) {
++							viewTransitionRule.__parentRule.cssRules.push(viewTransitionRule);
++						} else {
++							topScope.cssRules.push(viewTransitionRule);
++						}
++					}
++					if (viewTransitionRule.__parentRule) {
++						currentScope = viewTransitionRule.__parentRule;
++					}
++					styleRule = null;
++					buffer = "";
++					state = "before-selector";
++					break;
++				}
 +				if (state === "positionTryBlock") {
 +					if (positionTryRule.__parentRule) {
 +						currentScope = positionTryRule.__parentRule;
@@ -335,7 +474,7 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab8
  				if (state === "propertyBlock") {
  					// Only process if name was set (valid)
  					if (propertyRule.__name) {
-@@ -3134,7 +3175,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
+@@ -3134,7 +3212,7 @@ CSSOM.parse = function parse(token, opts, errorHandler) {
  							}
  						}
  						buffer = "";
@@ -344,11 +483,12 @@ index cc80fd8d4ea48ea49c95014a31ce85c4a5ac3182..9bda05b34a1600aff1f503e7a5ebfab8
  							state = "keyframeRule-begin";
  						} else {
  							state = "before-selector";
-@@ -3393,6 +3434,8 @@ CSSOM.CSSGroupingRule = require("./CSSGroupingRule").CSSGroupingRule;
+@@ -3393,6 +3471,9 @@ CSSOM.CSSGroupingRule = require("./CSSGroupingRule").CSSGroupingRule;
  CSSOM.CSSMediaRule = require("./CSSMediaRule").CSSMediaRule;
  CSSOM.CSSCounterStyleRule = require("./CSSCounterStyleRule").CSSCounterStyleRule;
  CSSOM.CSSPropertyRule = require("./CSSPropertyRule").CSSPropertyRule;
 +CSSOM.CSSPositionTryRule = require("./CSSPositionTryRule").CSSPositionTryRule;
++CSSOM.CSSViewTransitionRule = require("./CSSViewTransitionRule").CSSViewTransitionRule;
 +CSSOM.CSSMarginRule = require("./CSSMarginRule").CSSMarginRule;
  CSSOM.CSSContainerRule = require("./CSSContainerRule").CSSContainerRule;
  CSSOM.CSSConditionRule = require("./CSSConditionRule").CSSConditionRule;

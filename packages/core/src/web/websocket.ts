@@ -9,6 +9,7 @@ import {
 } from "./events.ts";
 import { Blob, blobBytes, bytesOfView, isBufferSource } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
+import { whenActivated } from "./prerender.ts";
 import Sockets from "./sockets.native.ts";
 
 const CONNECTING = 0;
@@ -139,7 +140,9 @@ export class WebSocket extends EventTarget {
       return;
     }
     sockets.set(slot.id, slot);
-    host()?.open(slot.id, slot.url, list);
+    whenActivated(() => {
+      if (slot.readyState === CONNECTING) host()?.open(slot.id, slot.url, list);
+    });
   }
 
   get url(): string {

@@ -882,6 +882,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                      settle(unretained);
                      return nativeCall(unretained, rt, args, count);
                    }));
+  host.setProperty(rt, "nativeCallDirect",
+                   function("nativeCallDirect", 1, [unretained](jsi::Runtime &rt, const jsi::Value &,
+                                                                 const jsi::Value *args, size_t count) {
+                     return nativeCall(unretained, rt, args, count);
+                   }));
   method(host, "nativeScratch", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     engine->_scratch = std::make_shared<Scratch>(static_cast<size_t>(args[0].asNumber()));
     return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));
@@ -892,12 +897,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
     return jsi::Value(base);
   });
-  method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    if (engine->_nativeObserve != nullptr)
-      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
-                             args[2].asNumber());
-    return jsi::Value::undefined();
-  });
+  for (const char *name : {"nativeObserve", "nativeObserveDirect"})
+    method(host, name, 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+      if (engine->_nativeObserve != nullptr)
+        engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
+                               args[2].asNumber());
+      return jsi::Value::undefined();
+    });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeControl == nullptr) return jsi::Value(0);
     return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
@@ -930,6 +936,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "reload", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t count) {
     [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
+    return jsi::Value::undefined();
+  });
+  method(host, "prerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate enginePrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "cancelPrerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineCancelPrerender:string(rt, args[0])];
     return jsi::Value::undefined();
   });
   method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -990,6 +1004,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     method(store, "clear", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
       [engine->_delegate engineStorageClear:scope];
       return jsi::Value::undefined();
+    });
+    method(store, "version", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+      return jsi::Value([engine->_delegate engineStorageVersion:scope]);
     });
     host.setProperty(rt, stores[scope], store);
   }
@@ -1308,6 +1325,15 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)visibility:(BOOL)hidden {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+}
+
+- (void)markPrerendering {
+  jsi::Runtime &rt = *_runtime;
+  rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+}
+
+- (void)activate {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {

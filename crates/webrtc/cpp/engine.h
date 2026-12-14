@@ -13,5 +13,7 @@ namespace nativium::webrtc_unit {
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> audioDevice(const webrtc::Environment &env);
 std::unique_ptr<webrtc::VideoEncoderFactory> videoEncoders();
 std::unique_ptr<webrtc::VideoDecoderFactory> videoDecoders();
+void setSpeakerOpen(bool isOpen);
+double speakerLevel();
 
 }

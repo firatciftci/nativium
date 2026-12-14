@@ -17,9 +17,10 @@ public interface PushProvider {
 public object PushDeliveries {
   private val main = Handler(Looper.getMainLooper())
   private val queue = mutableListOf<PushDelivery>()
-  private var listener: ((PushDelivery) -> Unit)? = null
+  @Volatile private var listener: ((PushDelivery) -> Unit)? = null
 
-  public fun deliver(subscription: String, payload: String) {
+  public fun deliver(context: Context, subscription: String, payload: String) {
+    if (listener == null && ServiceWorkers.push(context.applicationContext, subscription, payload)) return
     val delivery = PushDelivery(id = UUID.randomUUID().toString(), subscription = subscription, payload = payload)
     main.post {
       val current = listener

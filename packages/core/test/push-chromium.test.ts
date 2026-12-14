@@ -1,11 +1,15 @@
+import type { Buffer } from "node:buffer";
 import type { AddressInfo } from "node:net";
+import { sendNotification } from "@nativium/push";
 import { render } from "@nativium/svelte/headless";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createHttp2Server } from "node:http2";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import Counter from "./fixtures/Counter.svelte";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -148,17 +152,29 @@ async function probe(key: string): Promise<unknown> {
   return out;
 }
 
+const chromiumResults = new Map<boolean, unknown>();
+
+beforeAll(async () => {
+  for (const isGranted of [false, true]) {
+    const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
+    const context = await chromium.launchPersistentContext(profile, {
+      channel: "chromium",
+    });
+    try {
+      if (isGranted)
+        await context.grantPermissions(["notifications"], { origin });
+      const page = await context.newPage();
+      await page.goto(`${origin}/`);
+      chromiumResults.set(isGranted, await page.evaluate(probe, KEY));
+    } finally {
+      await context.close();
+      rmSync(profile, { recursive: true, force: true });
+    }
+  }
+}, 180_000);
+
 async function compare(isGranted: boolean): Promise<void> {
-  const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: "chromium",
-  });
-  if (isGranted) await context.grantPermissions(["notifications"], { origin });
-  const page = await context.newPage();
-  await page.goto(`${origin}/`);
-  const expected = await page.evaluate(probe, KEY);
-  await context.close();
-  rmSync(profile, { recursive: true, force: true });
+  const expected = chromiumResults.get(isGranted);
   const app = render(Counter, { url: `${origin}/` });
   if (isGranted) app.permissions.set("notifications", "granted");
   try {
@@ -171,7 +187,7 @@ async function compare(isGranted: boolean): Promise<void> {
 it("checks push subscriptions and push events as Chrome on Android does", async () => {
   await compare(false);
   await compare(true);
-}, 60_000);
+}, 30_000);
 
 it("subscribes, delivers encrypted pushes to the worker, and unsubscribes", async () => {
   const app = render(Counter, { url: `${origin}/` });
@@ -287,3 +303,74 @@ it("shows Chrome's generic notification when a hidden app's pushes run out of bu
     await app.destroy();
   }
 }, 30_000);
+
+it("receives a push that @nativium/push sends to an apns: endpoint", async () => {
+  const app = render(Counter, { url: `${origin}/` });
+  app.permissions.set("notifications", "granted");
+  const apns = createHttp2Server();
+  apns.on("request", (request, response) => {
+    let text = "";
+    request.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+    });
+    request.on("end", () => {
+      const { nativium } = JSON.parse(text) as {
+        nativium: { subscription: string; payload: string };
+      };
+      response.writeHead(200);
+      response.end();
+      void app.push.deliver(nativium.subscription, nativium.payload);
+    });
+  });
+  await new Promise<void>((resolve) => {
+    apns.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const container = navigator.serviceWorker;
+    const registration = await container.register("/sw.js");
+    await container.ready;
+    await new Promise<void>((resolve) => {
+      if (container.controller != null) resolve();
+      else
+        container.addEventListener("controllerchange", () => {
+          resolve();
+        });
+    });
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: KEY,
+    });
+    const json = subscription.toJSON();
+    const pushed: Array<unknown> = [];
+    container.addEventListener("message", (event) => {
+      pushed.push(event.data);
+    });
+    const id = new URL(json.endpoint ?? "").searchParams.get("subscription");
+    await sendNotification(
+      {
+        endpoint: `apns:token?topic=dev.example&subscription=${id}`,
+        keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" },
+      },
+      "sent from a server",
+      {
+        apns: {
+          keyId: "KEY1234567",
+          teamId: "TEAM123456",
+          privateKey: generateKeyPairSync("ec", {
+            namedCurve: "prime256v1",
+          }).privateKey.export({ format: "pem", type: "pkcs8" }),
+          origin: `http://127.0.0.1:${(apns.address() as AddressInfo).port}`,
+        },
+      },
+    );
+    await expect
+      .poll(() => pushed)
+      .toEqual([
+        ["push", "PushEvent", ["PushMessageData", "sent from a server"]],
+      ]);
+    await registration.unregister();
+  } finally {
+    apns.close();
+    await app.destroy();
+  }
+});

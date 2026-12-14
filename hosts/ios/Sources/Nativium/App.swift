@@ -10,6 +10,7 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
     _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     NotificationResponses.shared.install()
+    BackgroundSync.register()
     return true
   }
 
@@ -28,6 +29,13 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
   ) {
     PushRegistration.shared.received(userInfo, completion: completionHandler)
+  }
+
+  open func application(
+    _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    BackgroundFetches.shared.resume(completion: completionHandler)
   }
 
   open func application(
@@ -123,7 +131,7 @@ public final class NativiumViewController: NativiumHostController {
   private let origin: URL
   private let server: URL?
   private var script: Data?
-  private var hub: HubSession?
+  private var hub: HubSessions?
   private let web: WebAppLaunch
   private let launch: URL?
 
@@ -158,26 +166,31 @@ public final class NativiumViewController: NativiumHostController {
     fatalError("init(coder:) is not supported")
   }
 
+  private func makeView(_ url: URL?) -> NativiumView {
+    NativiumView(
+      origin: origin.absoluteString, baseURL: URL(string: "/", relativeTo: origin)!.absoluteURL, url: url,
+      files: files)
+  }
+
   override public func loadView() {
-    let base = URL(string: "/", relativeTo: origin)!.absoluteURL
-    let view = NativiumView(
-      origin: origin.absoluteString, baseURL: base, url: launch ?? web.start, files: files)
+    let view = makeView(launch ?? web.start)
     self.view = view
     if let server {
       let file = files.appending(path: "main.hbc")
-      let hub = HubSession(server: server, view: view) { _ in
+      let hub = HubSessions(server: server, controller: self, make: makeView) { _ in
         (try Data(contentsOf: file, options: .alwaysMapped), "main.js")
       }
       self.hub = hub
-      hub.start()
+      hub.start(view)
       if let push = UserDefaults.standard.string(forKey: "nativiumServicePush") { ServiceProbe.run(push) }
       return
     }
-    view.onReload = { [weak view, weak self] in
-      guard let view, let self else { return }
+    let prerenders = Prerenders(controller: self, make: makeView) { [weak self] view in
       view.reset()
-      run(view)
+      self?.run(view)
     }
+    self.prerenders = prerenders
+    prerenders.attach(view)
     run(view)
   }
 

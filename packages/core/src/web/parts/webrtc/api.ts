@@ -16,23 +16,32 @@ import {
   MediaStream,
   MediaStreamTrack,
 } from "#web/parts/mediastream";
+import type { RTCCertificate } from "./certificate.ts";
 import type { Dict } from "./convert.ts";
 import type {
   RTCRtpReceiver,
   RTCRtpTransceiver,
   TransceiverSet,
 } from "./rtp.ts";
+import type { RTCStatsReport } from "./stats.ts";
 import type { Reader, WebRTCHost } from "./wire.ts";
+import {
+  certificateHandle,
+  keyRequest,
+  wrapCertificate,
+} from "./certificate.ts";
 import {
   dictionary,
   enforceRange,
   enumValue,
   long,
   member,
+  sequence,
   stringSequence,
 } from "./convert.ts";
 import {
   closeTransceivers,
+  dtmfToneChanged,
   readDirection,
   readKind,
   RTCRtpSender,
@@ -42,6 +51,7 @@ import {
   transceiverId,
   transceiverOf,
 } from "./rtp.ts";
+import { emptyStats, readStats } from "./stats.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
 const TOKEN = Symbol("webrtc");
@@ -103,6 +113,10 @@ const registry = new FinalizationRegistry<number>((id) =>
   engine.wire?.host.webrtcRelease(id),
 );
 
+export function outputLevel(): number {
+  return host().call(OP.outputLevel);
+}
+
 function host(): Wire {
   if (engine.wire != null) return engine.wire;
   const native = (globalThis as typeof globalThis & { __nativium?: Host })
@@ -122,6 +136,25 @@ function request(pending: Pending): number {
   engine.nextRequest += 1;
   requests.set(id, pending);
   return id;
+}
+
+async function requestStats(
+  peer: number,
+  selector: 0 | 1 | 2,
+  transceiver: number,
+): Promise<RTCStatsReport> {
+  return new Promise((resolve) => {
+    const id = request({
+      resolve: (reader) => resolve(readStats(reader)),
+      reject: () => resolve(emptyStats()),
+    });
+    host()
+      .number(peer)
+      .number(id)
+      .number(selector)
+      .number(transceiver)
+      .call(OP.getStats);
+  });
 }
 
 function readError(reader: Reader): NativeError {
@@ -158,8 +191,13 @@ function readDescription(reader: Reader): Description {
   return { type: reader.string() as SdpType, sdp: reader.string() };
 }
 
+const described = new WeakMap<object, RTCSessionDescription>();
+
 function describe(found: Description): RTCSessionDescription | null {
-  return found == null ? null : new RTCSessionDescription(found);
+  if (found == null) return null;
+  const known = described.get(found) ?? new RTCSessionDescription(found);
+  described.set(found, known);
+  return known;
 }
 
 function deliver(): void {
@@ -211,6 +249,7 @@ type ChannelState = "connecting" | "open" | "closing" | "closed";
 
 type Configuration = {
   bundlePolicy: (typeof BUNDLE_POLICIES)[number];
+  certificates: Array<NonNullable<ReturnType<typeof certificateHandle>>>;
   encodedInsertableStreams: boolean;
   iceCandidatePoolSize: number;
   iceServers: Array<{
@@ -246,11 +285,18 @@ function parseConfiguration(value: unknown, prefix: string): Configuration {
           "RTCBundlePolicy",
           member("RTCConfiguration", "bundlePolicy", prefix),
         );
-  if (dict.certificates !== undefined)
-    stringSequence(
-      dict.certificates,
-      member("RTCConfiguration", "certificates", prefix),
-    );
+  const certificates: Configuration["certificates"] = [];
+  if (dict.certificates !== undefined) {
+    const where = member("RTCConfiguration", "certificates", prefix);
+    for (const value of sequence(dict.certificates, where)) {
+      const handle = certificateHandle(value);
+      if (handle == null)
+        throw new TypeError(
+          `${where}Failed to convert value to 'RTCCertificate'.`,
+        );
+      certificates.push(handle);
+    }
+  }
   const isEncodedInsertableStreams = Boolean(dict.encodedInsertableStreams);
   const iceCandidatePoolSize =
     dict.iceCandidatePoolSize === undefined
@@ -344,6 +390,7 @@ function parseConfiguration(value: unknown, prefix: string): Configuration {
   }
   return {
     bundlePolicy,
+    certificates,
     encodedInsertableStreams: isEncodedInsertableStreams,
     iceCandidatePoolSize,
     iceServers,
@@ -612,6 +659,10 @@ function peerEvent(
       fire(slot.sctp, new Event("statechange"));
       return;
     }
+    case EVENT.dtmfTone: {
+      dtmfToneChanged(slot.rtp, reader.number(), reader.string());
+      return;
+    }
     case EVENT.dtlsState: {
       if (slot.sctp == null) return;
       const dtls = sctpSlot(slot.sctp).transport;
@@ -712,12 +763,54 @@ withEventHandlers(RTCSctpTransport, ["statechange"]);
 idl(RTCSctpTransport);
 
 export class RTCPeerConnection extends EventTarget {
+  static async generateCertificate(
+    ...args: Array<unknown>
+  ): Promise<RTCCertificate> {
+    if (args.length === 0)
+      throw missingArguments("RTCPeerConnection", 1, 0, "generateCertificate");
+    const { isRsa, modulus, expires } = keyRequest(args[0]);
+    return new Promise((resolve, reject) => {
+      const id = request({
+        resolve: (reader) => {
+          const handle = {
+            id: reader.number(),
+            expires: reader.number(),
+            fingerprint: { algorithm: reader.string(), value: reader.string() },
+          };
+          registry.register(handle, handle.id);
+          resolve(wrapCertificate(handle));
+        },
+        reject: (reader) => {
+          reject(
+            new DOMException(
+              `Failed to execute 'generateCertificate' on 'RTCPeerConnection': ${readError(reader).message}`,
+              "OperationError",
+            ),
+          );
+        },
+      });
+      host()
+        .number(id)
+        .flag(isRsa)
+        .number(modulus)
+        .number(expires)
+        .call(OP.generateCertificate);
+    });
+  }
+
   constructor(configuration?: unknown) {
     super();
     const prefix = "Failed to construct 'RTCPeerConnection': ";
     const config = parseConfiguration(configuration, prefix);
+    if (config.certificates.some((handle) => handle.expires <= Date.now()))
+      throw new DOMException(
+        `${prefix}Expired certificate(s).`,
+        "InvalidAccessError",
+      );
     const target = host();
-    writeConfiguration(target.number(0), config);
+    writeConfiguration(target, config);
+    target.number(config.certificates.length);
+    for (const handle of config.certificates) target.number(handle.id);
     const id = target.call(OP.createPeer);
     if (id === 0)
       throw new DOMException(
@@ -759,6 +852,24 @@ export class RTCPeerConnection extends EventTarget {
               .number(transceiver)
               .number(track == null ? 0 : hostTrack(track))
               .call(OP.replaceTrack),
+          output: (transceiver, volume) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .number(volume)
+              .call(OP.setVolume),
+          stats: async (transceiver, selector) =>
+            requestStats(id, selector, transceiver),
+          canInsertDtmf: (transceiver) =>
+            host().number(id).number(transceiver).call(OP.canInsertDtmf) === 1,
+          insertDtmf: (transceiver, tone, duration, gap) =>
+            host()
+              .number(id)
+              .number(transceiver)
+              .string(tone)
+              .number(duration)
+              .number(gap)
+              .call(OP.insertDtmf) === 1,
         },
       },
     });
@@ -904,6 +1015,14 @@ export class RTCPeerConnection extends EventTarget {
     if (slot.signalingState === "closed")
       throw new DOMException(
         `Failed to execute 'createOffer' on 'RTCPeerConnection': ${CLOSED_MESSAGE}`,
+        "InvalidStateError",
+      );
+    if (
+      slot.signalingState !== "stable" &&
+      slot.signalingState !== "have-local-offer"
+    )
+      throw new DOMException(
+        "Failed to execute 'createOffer' on 'RTCPeerConnection': PeerConnection cannot create an offer in a state other than stable or have-local-offer.",
         "InvalidStateError",
       );
     const options = dictionary(
@@ -1084,11 +1203,35 @@ export class RTCPeerConnection extends EventTarget {
     host().number(slot.id).call(OP.restartIce);
   }
 
+  async getStats(selector: unknown = null): Promise<RTCStatsReport> {
+    const slot = peerSlot(this);
+    if (selector == null) return requestStats(slot.id, 0, 0);
+    if (!(selector instanceof MediaStreamTrack))
+      throw new TypeError(
+        "Failed to execute 'getStats' on 'RTCPeerConnection': parameter 1 is not of type 'MediaStreamTrack'.",
+      );
+    const matches: Array<[1 | 2, RTCRtpTransceiver]> = [];
+    for (const transceiver of slot.rtp.list) {
+      if (transceiver.sender.track === selector) matches.push([1, transceiver]);
+      if (transceiver.receiver.track === selector)
+        matches.push([2, transceiver]);
+    }
+    const [match] = matches;
+    if (match == null || matches.length > 1)
+      throw new DOMException(
+        "Failed to execute 'getStats' on 'RTCPeerConnection': There is no sender or receiver for the track.",
+        "InvalidAccessError",
+      );
+    return requestStats(slot.id, match[0], transceiverId(match[1]));
+  }
+
   getConfiguration(): Dict {
     const { configuration } = peerSlot(this);
     return {
       bundlePolicy: configuration.bundlePolicy,
-      certificates: [],
+      certificates: configuration.certificates.map((handle) =>
+        wrapCertificate(handle),
+      ),
       encodedInsertableStreams: configuration.encodedInsertableStreams,
       iceCandidatePoolSize: configuration.iceCandidatePoolSize,
       iceServers: configuration.iceServers.map((server) => ({
@@ -1111,9 +1254,14 @@ export class RTCPeerConnection extends EventTarget {
     const prefix =
       "Failed to execute 'setConfiguration' on 'RTCPeerConnection': ";
     const config = parseConfiguration(configuration, prefix);
+    const { certificates } = slot.configuration;
     if (
       config.encodedInsertableStreams !==
-      slot.configuration.encodedInsertableStreams
+        slot.configuration.encodedInsertableStreams ||
+      config.certificates.length !== certificates.length ||
+      config.certificates.some(
+        (handle, index) => handle !== certificates[index],
+      )
     )
       throw new DOMException(
         `${prefix}Attempted to modify the PeerConnection's configuration in an unsupported way.`,
@@ -1480,43 +1628,91 @@ function candidateSlot(self: object): CandidateFields {
   return found;
 }
 
+const UINT32 = 4_294_967_295;
+
+function integer(text: string, min: number, max: number): number | null {
+  if (!/^-?\d+$/.test(text)) return null;
+  const value = Number(text);
+  return value >= min && value <= max ? value : null;
+}
+
+function candidateHost(text: string): string {
+  if (!text.includes(":") || text.startsWith("[")) return text;
+  try {
+    return new URL(`http://[${text}]/`).hostname;
+  } catch {
+    return text;
+  }
+}
+
 function parseCandidate(fields: CandidateFields): void {
-  const text = fields.candidate.startsWith("a=")
-    ? fields.candidate.slice(2)
-    : fields.candidate;
-  if (!text.startsWith("candidate:")) return;
-  const parts = text.slice("candidate:".length).trim().split(/\s+/);
+  const newline = fields.candidate.indexOf("\n");
+  if (newline !== -1 && newline !== fields.candidate.length - 1) return;
+  let line =
+    newline === -1 ? fields.candidate : fields.candidate.slice(0, newline);
+  if (line.length > 2 && line.startsWith("a=")) line = line.slice(2);
+  if (line.endsWith("\r")) line = line.slice(0, -1);
+  const colon = line.indexOf(":");
+  if (colon === -1 || line.slice(0, colon) !== "candidate") return;
+  const parts = line.slice(colon + 1).split(" ");
   if (parts.length < 8 || parts[6] !== "typ") return;
-  const [foundation, component, protocol, priority, address, port, , type] =
-    parts;
-  const types = ["host", "srflx", "prflx", "relay"];
-  const lower = protocol?.toLowerCase();
+  const [foundation = "", componentText = "", transport = ""] = parts;
+  const component = integer(componentText, -2_147_483_648, 2_147_483_647);
+  const priority = integer(parts[3] ?? "", 0, UINT32);
+  const port = integer(parts[5] ?? "", 0, 65_535);
+  const protocol = transport.toLowerCase();
+  const isTcp = ["tcp", "ssltcp", "tls"].includes(protocol);
+  const type = parts[7] ?? "";
   if (
-    type == null ||
-    !types.includes(type) ||
-    (lower !== "udp" && lower !== "tcp")
+    component == null ||
+    priority == null ||
+    port == null ||
+    (protocol !== "udp" && !isTcp) ||
+    !["host", "srflx", "prflx", "relay"].includes(type)
   )
     return;
-  fields.foundation = foundation ?? null;
-  fields.component =
-    component === "1" ? "rtp" : component === "2" ? "rtcp" : null;
-  fields.priority = Number(priority);
-  fields.address = address ?? null;
-  fields.protocol = lower;
-  fields.port = Number(port);
-  fields.type = type as CandidateFields["type"];
-  for (let index = 8; index + 1 < parts.length; index += 2) {
+  let index = 8;
+  let relatedAddress: string | null = null;
+  let relatedPort: number | null = null;
+  if (parts.length >= index + 2 && parts[index] === "raddr") {
+    relatedAddress = candidateHost(parts[index + 1] ?? "");
+    relatedPort = 0;
+    index += 2;
+  }
+  if (parts.length >= index + 2 && parts[index] === "rport") {
+    const value = integer(parts[index + 1] ?? "", 0, 65_535);
+    if (value == null) return;
+    relatedAddress ??= "";
+    relatedPort = value;
+    index += 2;
+  }
+  let tcpType: string | null = isTcp ? "passive" : null;
+  if (parts.length >= index + 2 && parts[index] === "tcptype") {
+    tcpType = parts[index + 1] ?? "";
+    if (!isTcp || !["active", "passive", "so"].includes(tcpType)) return;
+    index += 2;
+  }
+  for (; index + 1 < parts.length; index += 2) {
     const key = parts[index];
     const value = parts[index + 1] ?? "";
-    if (key === "raddr") fields.relatedAddress = value;
-    else if (key === "rport") fields.relatedPort = Number(value);
-    else if (
-      key === "tcptype" &&
-      lower === "tcp" &&
-      ["active", "passive", "so"].includes(value)
+    if (
+      (key === "generation" && integer(value, 0, UINT32) == null) ||
+      ((key === "network-id" || key === "network-cost") &&
+        integer(value, 0, 65_535) == null) ||
+      (key === "fingerprint" && value.split(";").length !== 2)
     )
-      fields.tcpType = value as CandidateFields["tcpType"];
+      return;
   }
+  fields.foundation = foundation;
+  fields.component = component === 1 ? "rtp" : component === 2 ? "rtcp" : null;
+  fields.priority = priority;
+  fields.address = candidateHost(parts[4] ?? "");
+  fields.protocol = protocol === "udp" || protocol === "tcp" ? protocol : null;
+  fields.port = port;
+  fields.type = type as CandidateFields["type"];
+  fields.tcpType = tcpType as CandidateFields["tcpType"];
+  fields.relatedAddress = relatedAddress;
+  fields.relatedPort = relatedPort;
 }
 
 export class RTCIceCandidate {

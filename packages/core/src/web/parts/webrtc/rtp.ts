@@ -15,8 +15,12 @@ import {
   removeRemoteTrack,
   trackFromHost,
 } from "#web/parts/mediastream";
+import type { RTCDTMFSender } from "./dtmf.ts";
+import type { RTCStatsReport } from "./stats.ts";
 import type { Reader } from "./wire.ts";
 import { dictionary, enumValue, member } from "./convert.ts";
+import { createDtmf, tonePlayed } from "./dtmf.ts";
+import { emptyStats } from "./stats.ts";
 
 const TOKEN = Symbol("rtp");
 
@@ -28,6 +32,15 @@ export type TransceiverControl = {
   setDirection: (id: number, direction: Direction) => void;
   stop: (id: number) => void;
   replace: (id: number, track: MediaStreamTrack | null) => void;
+  output: (id: number, volume: number) => void;
+  stats: (id: number, selector: 1 | 2) => Promise<RTCStatsReport>;
+  canInsertDtmf: (id: number) => boolean;
+  insertDtmf: (
+    id: number,
+    tone: string,
+    duration: number,
+    gap: number,
+  ) => boolean;
 };
 
 type TransceiverSlot = {
@@ -46,6 +59,8 @@ type TransceiverSlot = {
 };
 
 type SenderSlot = {
+  kind: string;
+  dtmf: RTCDTMFSender | null;
   track: MediaStreamTrack | null;
   streams: Array<string>;
   transceiver: TransceiverSlot | null;
@@ -54,6 +69,7 @@ type SenderSlot = {
 const transceiverSlots = new WeakMap<object, TransceiverSlot>();
 const senderSlots = new WeakMap<object, SenderSlot>();
 const receiverTracks = new WeakMap<object, MediaStreamTrack>();
+const receiverOwners = new WeakMap<object, TransceiverSlot>();
 
 function slotOf<T>(map: WeakMap<object, T>, self: object): T {
   const found = map.get(self);
@@ -72,7 +88,13 @@ export class RTCRtpSender {
       throw new TypeError(
         "Failed to construct 'RTCRtpSender': Illegal constructor",
       );
-    senderSlots.set(this, { track: null, streams: [], transceiver: null });
+    senderSlots.set(this, {
+      kind,
+      dtmf: null,
+      track: null,
+      streams: [],
+      transceiver: null,
+    });
   }
 
   get track(): MediaStreamTrack | null {
@@ -82,6 +104,23 @@ export class RTCRtpSender {
   get transport(): null {
     slotOf(senderSlots, this);
     return null;
+  }
+
+  get dtmf(): RTCDTMFSender | null {
+    const slot = slotOf(senderSlots, this);
+    const owner = slot.transceiver;
+    if (owner == null || slot.kind !== "audio") return null;
+    slot.dtmf ??= createDtmf({
+      canInsert: () => owner.control.canInsertDtmf(owner.id),
+      insert: (tone, duration, gap) =>
+        owner.control.insertDtmf(owner.id, tone, duration, gap),
+    });
+    return slot.dtmf;
+  }
+
+  async getStats(): Promise<RTCStatsReport> {
+    const owner = slotOf(senderSlots, this).transceiver;
+    return owner == null ? emptyStats() : owner.control.stats(owner.id, 1);
   }
 
   async replaceTrack(withTrack: unknown): Promise<undefined> {
@@ -160,6 +199,12 @@ export class RTCRtpReceiver {
   get transport(): null {
     slotOf(receiverTracks, this);
     return null;
+  }
+
+  async getStats(): Promise<RTCStatsReport> {
+    slotOf(receiverTracks, this);
+    const owner = receiverOwners.get(this);
+    return owner == null ? emptyStats() : owner.control.stats(owner.id, 2);
   }
 
   getContributingSources(): Array<unknown> {
@@ -336,6 +381,16 @@ export function transceiverOf(
   );
 }
 
+export function dtmfToneChanged(
+  set: TransceiverSet,
+  id: number,
+  tone: string,
+): void {
+  const found = transceiverOf(set, id);
+  const dtmf = found == null ? null : slotOf(senderSlots, found.sender).dtmf;
+  if (dtmf != null) tonePlayed(dtmf, tone);
+}
+
 export function transceiverId(transceiver: RTCRtpTransceiver): number {
   return slotOf(transceiverSlots, transceiver).id;
 }
@@ -378,7 +433,12 @@ function adopt(
   const sender = new RTCRtpSender(TOKEN, kind);
   const receiver = new RTCRtpReceiver(
     TOKEN,
-    trackFromHost(track, { id: trackId }),
+    trackFromHost(
+      track,
+      kind === "audio"
+        ? { id: trackId, output: (volume) => set.control.output(id, volume) }
+        : { id: trackId },
+    ),
   );
   const slot: TransceiverSlot = {
     id,
@@ -396,6 +456,7 @@ function adopt(
   };
   transceiverSlots.set(transceiver, slot);
   slotOf(senderSlots, sender).transceiver = slot;
+  receiverOwners.set(receiver, slot);
   set.list.push(transceiver);
   return transceiver;
 }

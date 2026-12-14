@@ -34,6 +34,12 @@ export const OP = {
   setDirection: 19,
   stopTransceiver: 20,
   transceivers: 21,
+  setVolume: 22,
+  outputLevel: 23,
+  getStats: 24,
+  canInsertDtmf: 25,
+  insertDtmf: 26,
+  generateCertificate: 27,
 } as const;
 
 export const EVENT = {
@@ -52,6 +58,7 @@ export const EVENT = {
   channelSendFailed: 13,
   sctpState: 14,
   dtlsState: 15,
+  dtmfTone: 16,
 } as const;
 
 const encoder = new TextEncoder();

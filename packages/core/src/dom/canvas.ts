@@ -30,6 +30,7 @@ import { commands, OP } from "#web/canvas-commands";
 import CanvasView from "#web/canvas.native";
 import { internalFetch } from "#web/csp";
 import { DOMException } from "#web/events";
+import { captureCanvas } from "#web/parts/mediastream";
 
 type Decoded = {
   src: string;
@@ -353,6 +354,21 @@ export function installCanvas(): void {
         setTimeout(() => {
           callback(blob as Blob | null);
         }, 0);
+      },
+    },
+    captureStream: {
+      configurable: true,
+      value(this: SNElement, frameRate?: unknown): object {
+        const canvas = canvasOf(this);
+        return captureCanvas(
+          this,
+          () => ({
+            width: canvas.surface.width,
+            height: canvas.surface.height,
+          }),
+          () => canvas.surface.source().id,
+          frameRate,
+        );
       },
     },
     transferControlToOffscreen: {

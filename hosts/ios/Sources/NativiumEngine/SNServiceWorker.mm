@@ -119,11 +119,11 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     [owner serviceClose:text(rt, args[0])];
     return jsi::Value::undefined();
   }));
-  service.setProperty(rt, "budget", hostFunction(rt, "budget", 0, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
-    return jsText(rt, [owner serviceBudget]);
+  service.setProperty(rt, "load", hostFunction(rt, "load", 1, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    return jsText(rt, [owner serviceLoad:text(rt, args[0])]);
   }));
-  service.setProperty(rt, "saveBudget", hostFunction(rt, "saveBudget", 1, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
-    [owner serviceSaveBudget:text(rt, args[0])];
+  service.setProperty(rt, "save", hostFunction(rt, "save", 2, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    [owner serviceSave:text(rt, args[0]) value:args[1].isString() ? text(rt, args[1]) : nil];
     return jsi::Value::undefined();
   }));
   service.setProperty(rt, "finish", hostFunction(rt, "finish", 0, [owner](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {

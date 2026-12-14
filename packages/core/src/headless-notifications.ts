@@ -5,8 +5,11 @@ export type HeadlessNotification = {
   body: string;
   isSilent: boolean;
   isRenotify: boolean;
-  requiresInteraction: boolean;
-  buttons: Array<{ action: string; title: string }>;
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: Array<number>;
+  buttons: Array<{ action: string; title: string; icon: string }>;
   timestamp: number;
   showAt: number;
   record: string;

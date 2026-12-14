@@ -71,6 +71,7 @@ export interface Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
   readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
@@ -125,6 +126,7 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  activate(): void;
   setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
@@ -598,8 +600,11 @@ export type HeadlessNotification = {
   body: string;
   isSilent: boolean;
   isRenotify: boolean;
-  requiresInteraction: boolean;
-  buttons: Array<{ action: string; title: string }>;
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: Array<number>;
+  buttons: Array<{ action: string; title: string; icon: string }>;
   timestamp: number;
   showAt: number;
   record: string;
@@ -624,6 +629,45 @@ export interface HeadlessNotifications {
   dismiss(id: string): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetch
+
+`app.backgroundFetch` stands in for the system's download service in a headless test. When a page calls `registration.backgroundFetch.fetch()`, the requests download one after another with Node's `fetch`, and the page and the service worker get the same progress and events that they get on a device. `jobs` lists the background fetches the app still keeps, with the title and icon the system shows for each. `click(key)` taps a fetch's download notification, which sends the service worker a `backgroundfetchclick` event.
+
+<!-- generated: headless-HeadlessBackgroundFetch -->
+
+```ts
+export interface HeadlessBackgroundFetch {
+  readonly jobs: Array<HeadlessBackgroundFetchJob>;
+  click(key: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetchJob
+
+As the system sees it, one background fetch has its `key`, the `title` and `icon` that its notification shows (a worker's `updateUI()` changes them), its `downloadTotal`, and its requests.
+
+<!-- generated: headless-HeadlessBackgroundFetchJob -->
+
+```ts
+export type HeadlessBackgroundFetchJob = {
+  key: string;
+  title: string;
+  icon: string;
+  downloadTotal: number;
+  requests: Array<{
+    url: string;
+    method: string;
+    headers: Array<Array<string>>;
+    body: ArrayBuffer | null;
+  }>;
+};
 ```
 
 <!-- end generated -->
@@ -766,7 +810,7 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views.
+The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views. `prerendering` starts the app as a prerendered page that stays hidden until the test calls `activate()` on the harness, the same way a navigation to the page would.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -784,6 +828,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 ```
 

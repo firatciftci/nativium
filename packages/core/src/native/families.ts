@@ -122,6 +122,49 @@ export const FAMILIES: Array<Family> = [
     units: { android: "push" },
   },
   {
+    name: "background-fetch",
+    globals: ["BackgroundFetchManager", "BackgroundFetchRegistration"],
+    members: ["backgroundFetch"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+          ],
+          services: [
+            {
+              name: "dev.nativium.BackgroundFetchService",
+              exported: false,
+              foregroundServiceType: "dataSync",
+            },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "background-sync",
+    globals: ["SyncManager", "PeriodicSyncManager"],
+    members: ["sync", "periodicSync"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: {
+        backgroundModes: ["fetch"],
+        info: { BGTaskSchedulerPermittedIdentifiers: ["dev.nativium.sync"] },
+      },
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECEIVE_BOOT_COMPLETED"],
+        },
+      },
+    },
+  },
+  {
     name: "media",
     globals: ["Audio"],
     elements: ["video", "audio"],

@@ -8,6 +8,7 @@ import { missingArguments, report } from "./events.ts";
 import { installGeolocationElement } from "./geolocation-element.ts";
 import Native from "./geolocation.native.ts";
 import { idl, slotted } from "./idl.ts";
+import { whenActivated } from "./prerender.ts";
 
 const INTERNAL = Symbol("geolocation");
 const MAX_UNSIGNED_LONG = 0xff_ff_ff_ff;
@@ -509,7 +510,9 @@ export class Geolocation {
     geolocations.slot(this);
     const notifier = notifierOf(args, "getCurrentPosition");
     state.oneShots.add(notifier);
-    startRequest(notifier);
+    whenActivated(() => {
+      if (state.oneShots.has(notifier)) startRequest(notifier);
+    });
   }
 
   watchPosition(...args: Array<unknown>): number {
@@ -518,7 +521,9 @@ export class Geolocation {
     const id = state.nextId;
     state.nextId = id >= 0x7f_ff_ff_ff ? 1 : id + 1;
     state.watchers.set(id, notifier);
-    startRequest(notifier);
+    whenActivated(() => {
+      if (state.watchers.get(id) === notifier) startRequest(notifier);
+    });
     return id;
   }
 

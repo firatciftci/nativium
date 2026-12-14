@@ -65,6 +65,7 @@ pub enum Feature {
     Class(String),
     Id(String),
     Attribute(String),
+    Tag(String),
 }
 
 #[derive(Clone, Default, Debug)]
@@ -72,6 +73,7 @@ pub struct Features {
     classes: FxHashSet<String>,
     ids: FxHashSet<String>,
     attributes: FxHashSet<String>,
+    tags: FxHashSet<String>,
 }
 
 impl Features {
@@ -80,6 +82,7 @@ impl Features {
             Feature::Class(name) => self.classes.insert(name.clone()),
             Feature::Id(name) => self.ids.insert(name.clone()),
             Feature::Attribute(name) => self.attributes.insert(name.to_ascii_lowercase()),
+            Feature::Tag(name) => self.tags.insert(name.to_ascii_lowercase()),
         };
     }
 
@@ -87,6 +90,7 @@ impl Features {
         self.classes.extend(other.classes.iter().cloned());
         self.ids.extend(other.ids.iter().cloned());
         self.attributes.extend(other.attributes.iter().cloned());
+        self.tags.extend(other.tags.iter().cloned());
     }
 
     pub fn matches(&self, element: &crate::tree::Element) -> bool {
@@ -103,6 +107,9 @@ impl Features {
                     .attrs
                     .iter()
                     .any(|(key, _)| self.attributes.contains(&key.to_ascii_lowercase())))
+            || (!self.tags.is_empty()
+                && (self.tags.contains(element.tag.as_str())
+                    || self.tags.contains(&element.tag.to_ascii_lowercase())))
     }
 }
 
@@ -173,6 +180,7 @@ pub struct Map {
     classes: FxHashMap<String, Entry>,
     ids: FxHashMap<String, Entry>,
     attributes: FxHashMap<String, Entry>,
+    pseudos: FxHashMap<String, Entry>,
 }
 
 #[derive(Clone, Copy)]
@@ -180,11 +188,24 @@ enum Key {
     Class,
     Id,
     Attribute,
+    Pseudo,
 }
 
 struct Compounds {
     features: Vec<Vec<Feature>>,
     is_child: bool,
+}
+
+fn pseudo_name(pseudo: &crate::select::PseudoClass) -> Option<&'static str> {
+    use crate::select::PseudoClass;
+    match pseudo {
+        PseudoClass::Hover => Some("hover"),
+        PseudoClass::Active => Some("active"),
+        PseudoClass::Focus => Some("focus"),
+        PseudoClass::FocusVisible => Some("focus-visible"),
+        PseudoClass::FocusWithin => Some("focus-within"),
+        _ => None,
+    }
 }
 
 fn compounds(selector: &Selector<Impl>) -> Option<Compounds> {
@@ -206,6 +227,7 @@ fn compounds(selector: &Selector<Impl>) -> Option<Compounds> {
             }
             Component::Class(name) => Feature::Class(name.0.to_string()),
             Component::ID(name) => Feature::Id(name.0.to_string()),
+            Component::LocalName(name) => Feature::Tag(name.lower_name.0.to_string()),
             Component::AttributeInNoNamespaceExists { local_name, .. }
             | Component::AttributeInNoNamespace { local_name, .. } => {
                 Feature::Attribute(local_name.0.to_string())
@@ -343,6 +365,11 @@ impl Map {
                         self.walk(inner, &outer, whole);
                     }
                 }
+                Component::NonTSPseudoClass(pseudo) => {
+                    if let Some(name) = pseudo_name(pseudo) {
+                        note(self, Key::Pseudo, name, &path);
+                    }
+                }
                 _ => {}
             }
         }
@@ -353,6 +380,7 @@ impl Map {
             Key::Class => &mut self.classes,
             Key::Id => &mut self.ids,
             Key::Attribute => &mut self.attributes,
+            Key::Pseudo => &mut self.pseudos,
         };
         let scope = if is_nth {
             Scope::EVERYTHING
@@ -382,6 +410,12 @@ impl Map {
 
     pub fn attribute(&self, name: &str) -> Option<(Scope, &Targets)> {
         self.attributes
+            .get(name)
+            .map(|entry| (entry.scope, &entry.targets))
+    }
+
+    pub fn pseudo(&self, name: &str) -> Option<(Scope, &Targets)> {
+        self.pseudos
             .get(name)
             .map(|entry| (entry.scope, &entry.targets))
     }

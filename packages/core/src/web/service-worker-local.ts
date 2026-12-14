@@ -17,25 +17,30 @@ import {
   storedRecord,
 } from "./notification-objects.ts";
 import { decryptPush, enforceUserVisible } from "./push-objects.ts";
+import { runDueSyncs, SYNC_KEY } from "./sync.ts";
 
-export type LocalService = {
-  origin: string;
-  subscription: StoredSubscription;
-  payload: string;
-};
+export type LocalService =
+  | {
+      kind: "push";
+      origin: string;
+      subscription: StoredSubscription;
+      payload: string;
+    }
+  | { kind: "wake"; origin: string; scope: string };
 
 type ServiceHost = {
   show: (request: string, done: (error: string | null) => void) => void;
   shown: (done: (list: string) => void) => void;
   close: (keys: string) => void;
-  budget: () => string | null;
-  saveBudget: (budget: string) => void;
+  load: (key: string) => string | null;
+  save: (key: string, value: string | null) => void;
   finish: () => void;
 };
 
 type Receive = (opened: { data: unknown; ports: Array<never> }) => void;
 
 const PUSH_EVENT = 1;
+const BUDGET_KEY = "nativium:push-budget";
 
 function serviceHost(): ServiceHost {
   return (
@@ -70,11 +75,11 @@ const visibility: VisibilityHost = {
     return (JSON.parse(list) as Array<ShownNotification>).length;
   },
   loadBudget: () => {
-    const text = serviceHost().budget();
+    const text = serviceHost().load(BUDGET_KEY);
     return text == null ? null : (JSON.parse(text) as PushBudget);
   },
   saveBudget: (budget) => {
-    serviceHost().saveBudget(JSON.stringify(budget));
+    serviceHost().save(BUDGET_KEY, JSON.stringify(budget));
   },
   show: async (request) => show(JSON.stringify(request)),
   close: (key) => {
@@ -135,27 +140,35 @@ const CALLS: Record<
       "AbortError",
     );
   },
-  pushSubscription: ({ subscription }) => ({
-    endpoint: subscription.endpoint,
-    applicationServerKey: fromBase64(subscription.key),
-    p256dh: fromBase64(subscription.p256dh),
-    auth: fromBase64(subscription.auth),
-  }),
+  pushSubscription: (local) =>
+    local.kind === "push"
+      ? {
+          endpoint: local.subscription.endpoint,
+          applicationServerKey: fromBase64(local.subscription.key),
+          p256dh: fromBase64(local.subscription.p256dh),
+          auth: fromBase64(local.subscription.auth),
+        }
+      : null,
   pushUnsubscribe: () => false,
   pushPermission: () => "granted",
+  syncTags: () => [],
+  periodicSyncTags: () => [],
+  backgroundFetchGet: () => null,
+  backgroundFetchIds: () => [],
+  backgroundFetchAbort: () => false,
 };
 
-async function finishPush(local: LocalService): Promise<void> {
+async function finishPush(
+  local: Extract<LocalService, { kind: "push" }>,
+): Promise<void> {
   try {
     await enforceUserVisible(
       visibility,
       local.subscription.scope,
       local.origin,
     );
-  } catch {
-  } finally {
-    serviceHost().finish();
-  }
+  } catch {}
+  serviceHost().finish();
 }
 
 function failureOf(error: unknown): CallFailure {
@@ -172,8 +185,31 @@ export function localService(local: LocalService): {
   const reply = (data: Array<unknown>): void => {
     channel.receive?.({ data, ports: [] });
   };
-  const push = async (): Promise<void> => {
+  const events = new Map<number, (isOk: boolean) => void>();
+  const counter = { next: PUSH_EVENT };
+  const isFired = async (
+    _scope: string,
+    type: string,
+    init: Record<string, unknown>,
+  ): Promise<boolean> =>
+    new Promise((resolve) => {
+      counter.next += 1;
+      const id = counter.next;
+      events.set(id, resolve);
+      reply(["event", id, type, init]);
+    });
+  const start = async (): Promise<void> => {
     try {
+      if (local.kind === "wake") {
+        await runDueSyncs(local.scope, isFired, {
+          load: () => serviceHost().load(SYNC_KEY),
+          save: (stored) => {
+            serviceHost().save(SYNC_KEY, stored);
+          },
+        });
+        serviceHost().finish();
+        return;
+      }
       const data =
         local.payload === ""
           ? null
@@ -186,26 +222,37 @@ export function localService(local: LocalService): {
   const send = (value: unknown): void => {
     if (!Array.isArray(value)) return;
     const [op, ...rest] = value as Array<unknown>;
-    if (op === "evaluated") {
-      if (rest[0] === true) void push();
-      else serviceHost().finish();
-    } else if (op === "done" && rest[0] === PUSH_EVENT) {
-      void finishPush(local);
-    } else if (op === "call") {
-      const [id, method, ...args] = rest;
-      void (async () => {
-        try {
-          const run = CALLS[String(method)];
-          reply([
-            "result",
-            id,
-            true,
-            run == null ? null : await run(local, ...args),
-          ]);
-        } catch (error) {
-          reply(["result", id, false, failureOf(error)]);
-        }
-      })();
+    switch (op) {
+      case "evaluated": {
+        if (rest[0] === true) void start();
+        else serviceHost().finish();
+        break;
+      }
+      case "done": {
+        const [id, isOk] = rest;
+        if (id === PUSH_EVENT && local.kind === "push") void finishPush(local);
+        events.get(Number(id))?.(isOk === true);
+        events.delete(Number(id));
+        break;
+      }
+      case "call": {
+        const [id, method, ...args] = rest;
+        void (async () => {
+          try {
+            const run = CALLS[String(method)];
+            reply([
+              "result",
+              id,
+              true,
+              run == null ? null : await run(local, ...args),
+            ]);
+          } catch (error) {
+            reply(["result", id, false, failureOf(error)]);
+          }
+        })();
+        break;
+      }
+      default:
     }
   };
   return {

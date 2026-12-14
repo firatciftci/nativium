@@ -155,6 +155,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val snapshotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
   var scroll: ScrollBox? = null
     private set
@@ -1096,18 +1097,17 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
     val density = root.density
     canvas.save()
-    clipContent(canvas, w, h)
+    if (imageKey?.startsWith(SNAPSHOT_SCHEME) != true) clipContent(canvas, w, h)
     val left = imageRect[0] * density
     val top = imageRect[1] * density
     val right = left + imageRect[2] * density
     val bottom = top + imageRect[3] * density
-    val target =
-      if (imageKey?.startsWith(SNAPSHOT_SCHEME) == true) {
-        RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
-      } else {
-        RectF(left, top, right, bottom)
-      }
-    canvas.drawBitmap(image, null, target, picture)
+    if (imageKey?.startsWith(SNAPSHOT_SCHEME) == true) {
+      val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
+      canvas.drawBitmap(image, null, target, snapshotPaint)
+    } else {
+      canvas.drawBitmap(image, null, RectF(left, top, right, bottom), picture)
+    }
     canvas.restore()
   }
 
