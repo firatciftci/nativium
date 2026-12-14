@@ -1628,43 +1628,91 @@ function candidateSlot(self: object): CandidateFields {
   return found;
 }
 
+const UINT32 = 4_294_967_295;
+
+function integer(text: string, min: number, max: number): number | null {
+  if (!/^-?\d+$/.test(text)) return null;
+  const value = Number(text);
+  return value >= min && value <= max ? value : null;
+}
+
+function candidateHost(text: string): string {
+  if (!text.includes(":") || text.startsWith("[")) return text;
+  try {
+    return new URL(`http://[${text}]/`).hostname;
+  } catch {
+    return text;
+  }
+}
+
 function parseCandidate(fields: CandidateFields): void {
-  const text = fields.candidate.startsWith("a=")
-    ? fields.candidate.slice(2)
-    : fields.candidate;
-  if (!text.startsWith("candidate:")) return;
-  const parts = text.slice("candidate:".length).trim().split(/\s+/);
+  const newline = fields.candidate.indexOf("\n");
+  if (newline !== -1 && newline !== fields.candidate.length - 1) return;
+  let line =
+    newline === -1 ? fields.candidate : fields.candidate.slice(0, newline);
+  if (line.length > 2 && line.startsWith("a=")) line = line.slice(2);
+  if (line.endsWith("\r")) line = line.slice(0, -1);
+  const colon = line.indexOf(":");
+  if (colon === -1 || line.slice(0, colon) !== "candidate") return;
+  const parts = line.slice(colon + 1).split(" ");
   if (parts.length < 8 || parts[6] !== "typ") return;
-  const [foundation, component, protocol, priority, address, port, , type] =
-    parts;
-  const types = ["host", "srflx", "prflx", "relay"];
-  const lower = protocol?.toLowerCase();
+  const [foundation = "", componentText = "", transport = ""] = parts;
+  const component = integer(componentText, -2_147_483_648, 2_147_483_647);
+  const priority = integer(parts[3] ?? "", 0, UINT32);
+  const port = integer(parts[5] ?? "", 0, 65_535);
+  const protocol = transport.toLowerCase();
+  const isTcp = ["tcp", "ssltcp", "tls"].includes(protocol);
+  const type = parts[7] ?? "";
   if (
-    type == null ||
-    !types.includes(type) ||
-    (lower !== "udp" && lower !== "tcp")
+    component == null ||
+    priority == null ||
+    port == null ||
+    (protocol !== "udp" && !isTcp) ||
+    !["host", "srflx", "prflx", "relay"].includes(type)
   )
     return;
-  fields.foundation = foundation ?? null;
-  fields.component =
-    component === "1" ? "rtp" : component === "2" ? "rtcp" : null;
-  fields.priority = Number(priority);
-  fields.address = address ?? null;
-  fields.protocol = lower;
-  fields.port = Number(port);
-  fields.type = type as CandidateFields["type"];
-  for (let index = 8; index + 1 < parts.length; index += 2) {
+  let index = 8;
+  let relatedAddress: string | null = null;
+  let relatedPort: number | null = null;
+  if (parts.length >= index + 2 && parts[index] === "raddr") {
+    relatedAddress = candidateHost(parts[index + 1] ?? "");
+    relatedPort = 0;
+    index += 2;
+  }
+  if (parts.length >= index + 2 && parts[index] === "rport") {
+    const value = integer(parts[index + 1] ?? "", 0, 65_535);
+    if (value == null) return;
+    relatedAddress ??= "";
+    relatedPort = value;
+    index += 2;
+  }
+  let tcpType: string | null = isTcp ? "passive" : null;
+  if (parts.length >= index + 2 && parts[index] === "tcptype") {
+    tcpType = parts[index + 1] ?? "";
+    if (!isTcp || !["active", "passive", "so"].includes(tcpType)) return;
+    index += 2;
+  }
+  for (; index + 1 < parts.length; index += 2) {
     const key = parts[index];
     const value = parts[index + 1] ?? "";
-    if (key === "raddr") fields.relatedAddress = value;
-    else if (key === "rport") fields.relatedPort = Number(value);
-    else if (
-      key === "tcptype" &&
-      lower === "tcp" &&
-      ["active", "passive", "so"].includes(value)
+    if (
+      (key === "generation" && integer(value, 0, UINT32) == null) ||
+      ((key === "network-id" || key === "network-cost") &&
+        integer(value, 0, 65_535) == null) ||
+      (key === "fingerprint" && value.split(";").length !== 2)
     )
-      fields.tcpType = value as CandidateFields["tcpType"];
+      return;
   }
+  fields.foundation = foundation;
+  fields.component = component === 1 ? "rtp" : component === 2 ? "rtcp" : null;
+  fields.priority = priority;
+  fields.address = candidateHost(parts[4] ?? "");
+  fields.protocol = protocol === "udp" || protocol === "tcp" ? protocol : null;
+  fields.port = port;
+  fields.type = type as CandidateFields["type"];
+  fields.tcpType = tcpType as CandidateFields["tcpType"];
+  fields.relatedAddress = relatedAddress;
+  fields.relatedPort = relatedPort;
 }
 
 export class RTCIceCandidate {
