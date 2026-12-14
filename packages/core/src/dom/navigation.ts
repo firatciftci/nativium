@@ -1954,7 +1954,7 @@ function navigateTo(
     !owner.isTop &&
     !owner.host.isInitial() &&
     !owner.host.isLoaded() &&
-    link?.isUser !== true;
+    link == null;
   const type =
     options.handling === "auto"
       ? isLoading || url.href === current.href || owner.host.isInitial()
@@ -2182,7 +2182,7 @@ function addEntry(
       : URL.parse(String(url), owner.host.document().baseURI);
   if (next?.origin !== current.origin)
     throw new DOMException(
-      `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${current.origin}' and URL '${current.href}'.`,
+      `${prefix}A history state object with URL '${next?.href ?? String(url)}' cannot be created in a document with origin '${(current.protocol === "about:" ? topSession().current.url : current).origin}' and URL '${current.href}'.`,
       "SecurityError",
     );
   const classic = deserialize(bytes, []);

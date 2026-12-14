@@ -5035,6 +5035,10 @@ export function hitElements(x: number, y: number): Array<SNElement> {
   return found;
 }
 
+export function isLocalURL(url: string): boolean {
+  return /^about:(?:blank|srcdoc)(?:[?#]|$)/.test(url);
+}
+
 function baseURL(): string {
   return nativeHost()?.url ?? nativeHost()?.baseURL ?? "about:blank";
 }
@@ -5044,8 +5048,7 @@ const bases = watchElements("base");
 export function documentBaseURI(owner = roots().document): string {
   const host = frameHosts.get(owner);
   const address =
-    host != null &&
-    (owner.URL === "about:srcdoc" || owner.URL === "about:blank")
+    host != null && isLocalURL(owner.URL)
       ? documentBaseURI(ownerOf(host))
       : owner.URL;
   let first: SNElement | null = null;

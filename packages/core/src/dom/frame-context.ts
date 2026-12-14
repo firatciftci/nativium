@@ -602,7 +602,9 @@ export class FrameContext {
         new PageTransitionEvent("pageshow", { persisted: false }),
         true,
       );
-      this.isComplete = true;
+      setTimeout(() => {
+        if (this.document === next) this.isComplete = true;
+      }, 0);
     });
   }
 
