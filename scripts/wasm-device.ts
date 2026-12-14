@@ -198,11 +198,15 @@ async function packages(label: string, server: ChildProcess): Promise<number> {
   let failures = 0;
   const page = await webPage(browser);
   try {
-    await connect(FIXTURE, false, server);
+    await connect(FIXTURE, true, server);
     const names = await page.evaluate(
       () => Reflect.get(globalThis, "wasmPackageNames") as Array<string>,
     );
     for (const name of names) {
+      if (platform === "ios" && label === "" && name === "threads") {
+        say("threads skipped: Pulley has no shared memory");
+        continue;
+      }
       const code = settled(`globalThis.wasmPackages(${JSON.stringify(name)})`);
       const expected: unknown = await page.evaluate(code);
       const started = Date.now();

@@ -125,8 +125,13 @@ impl SharedMemory {
     pub fn atomic_notify(&self, addr_index: u64, count: u32) -> Result<u32, Trap> {
         let ptr = validate_atomic_addr(&self.0.def.0, addr_index, 4, 4)?;
         log::trace!("memory.atomic.notify(addr={addr_index:#x}, count={count})");
+        let hooked = ATOMICS_HOOKS
+            .get()
+            .and_then(|hooks| (hooks.notify)(ptr, count))
+            .unwrap_or(0)
+            .min(count);
         let ptr = unsafe { &*ptr };
-        Ok(self.0.spot.notify(ptr, count))
+        Ok(hooked + self.0.spot.notify(ptr, count - hooked))
     }
 
     /// Implementation of `memory.atomic.wait32` for this shared memory.
@@ -140,6 +145,12 @@ impl SharedMemory {
         log::trace!(
             "memory.atomic.wait32(addr={addr_index:#x}, expected={expected}, timeout={timeout:?})"
         );
+        if let Some(result) = ATOMICS_HOOKS
+            .get()
+            .and_then(|hooks| (hooks.wait)(addr, expected.into(), false, timeout))
+        {
+            return result;
+        }
 
         // SAFETY: `addr_index` was validated by `validate_atomic_addr` above.
         assert!(std::mem::size_of::<AtomicU32>() == 4);
@@ -172,6 +183,12 @@ impl SharedMemory {
         log::trace!(
             "memory.atomic.wait64(addr={addr_index:#x}, expected={expected}, timeout={timeout:?})"
         );
+        if let Some(result) = ATOMICS_HOOKS
+            .get()
+            .and_then(|hooks| (hooks.wait)(addr, expected, true, timeout))
+        {
+            return result;
+        }
 
         // SAFETY: `addr_index` was validated by `validate_atomic_addr` above.
         assert!(std::mem::size_of::<AtomicU64>() == 8);
@@ -201,6 +218,30 @@ impl SharedMemory {
     pub(crate) fn wasm_accessible(&self) -> Range<usize> {
         self.0.memory.read().unwrap().wasm_accessible()
     }
+}
+
+/// Functions that put the waiters of `memory.atomic.wait32`,
+/// `memory.atomic.wait64`, and `memory.atomic.notify` in an embedder's own
+/// waiter list, such as the one a JavaScript engine keeps for `Atomics`.
+pub struct AtomicsHooks {
+    /// Wait at `address`, which holds `expected` (64 bits wide if `is64`, else
+    /// 32), for at most `timeout`. `None` falls back to Wasmtime's own list.
+    pub wait: fn(
+        address: *mut u8,
+        expected: u64,
+        is64: bool,
+        timeout: Option<Duration>,
+    ) -> Option<Result<WaitResult, Trap>>,
+    /// Wake up to `count` waiters at `address` and return how many woke.
+    /// Wasmtime's own list then wakes up to the rest.
+    pub notify: fn(address: *mut u8, count: u32) -> Option<u32>,
+}
+
+static ATOMICS_HOOKS: std::sync::OnceLock<AtomicsHooks> = std::sync::OnceLock::new();
+
+/// Install the process's [`AtomicsHooks`]. Only the first call has an effect.
+pub fn set_atomics_hooks(hooks: AtomicsHooks) {
+    let _ = ATOMICS_HOOKS.set(hooks);
 }
 
 thread_local! {

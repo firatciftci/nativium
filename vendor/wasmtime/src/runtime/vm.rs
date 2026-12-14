@@ -109,6 +109,8 @@ pub use crate::runtime::vm::instance::{
     PoolConcurrencyLimitError, PoolingAllocatorMetrics, PoolingInstanceAllocator,
 };
 pub use crate::runtime::vm::interpreter::*;
+#[cfg(feature = "threads")]
+pub use crate::runtime::vm::memory::{AtomicsHooks, set_atomics_hooks};
 pub use crate::runtime::vm::memory::{Memory, SharedMemory};
 pub use crate::runtime::vm::mmap_vec::MmapVec;
 pub use crate::runtime::vm::provenance::*;

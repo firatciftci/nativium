@@ -31,8 +31,15 @@ fn maximum(value: f64) -> Option<u64> {
 pub unsafe extern "C" fn sn_wasm_new(
     callback: Option<ImportCallback>,
     user: *mut c_void,
+    can_block: bool,
 ) -> *mut Context {
+    crate::waiters::install(can_block);
     Box::into_raw(Context::new(callback, user))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sn_wasm_set_waiters(wait: crate::waiters::Wait, notify: crate::waiters::Notify) {
+    crate::waiters::set_waiters(wait, notify);
 }
 
 /// # Safety
