@@ -1,7 +1,9 @@
+import type { Browser, Page } from "playwright-core";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { chromium } from "playwright-core";
 
 export const WEBRTC_WPT_ROOT =
   process.env.SN_WEBRTC_WPT ??
@@ -69,4 +71,22 @@ return Promise.race([
   new Promise((resolve) => setTimeout(() => resolve({ status: "timeout", tests: [] }), ${TIMEOUT})),
 ]);
 })()`;
+}
+
+export async function webrtcChromium(
+  args: Array<string>,
+  context: Parameters<Browser["newPage"]>[0],
+): Promise<{ page: Page; browser: Browser }> {
+  const browser = await chromium.launch({
+    args: [...args, "--disable-features=WebRtcHideLocalIpsWithMdns"],
+  });
+  const page = await browser.newPage(context);
+  await page.route("https://localhost/", async (route) =>
+    route.fulfill({
+      body: "<!doctype html><html><body></body></html>",
+      contentType: "text/html",
+    }),
+  );
+  await page.goto("https://localhost/");
+  return { page, browser };
 }

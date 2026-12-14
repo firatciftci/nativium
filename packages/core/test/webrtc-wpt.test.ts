@@ -1,14 +1,15 @@
 import { appendFileSync } from "node:fs";
 import process from "node:process";
 import vm from "node:vm";
-import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { canvasRun } from "#headless-canvas";
 import { headlessWebRTC } from "#headless-gl";
 import { headlessTracks } from "#headless-tracks";
 import { connectCanvas } from "#web/canvas-commands";
-import { DOMException } from "#web/events";
+import { ConstructedDOMException } from "#web/events";
+import { FileReader } from "#web/file-reader";
+import { Blob, File } from "#web/form-data";
 import * as mediastream from "#web/parts/mediastream";
 import * as webrtc from "#web/parts/webrtc";
 import type { WptResult } from "./wasm-wpt.ts";
@@ -18,6 +19,7 @@ import {
   WEBRTC_SUBSET,
   webrtcBundle,
   webrtcCases,
+  webrtcChromium,
 } from "./webrtc-wpt.ts";
 
 installWindow();
@@ -26,8 +28,14 @@ Reflect.set(globalThis, "__nativium", {
   tracks: headlessTracks,
 });
 connectCanvas(canvasRun);
-Reflect.set(globalThis, "DOMException", DOMException);
-const globals = Object.entries({ ...webrtc, ...mediastream });
+const globals = Object.entries({
+  DOMException: ConstructedDOMException,
+  Blob,
+  File,
+  FileReader,
+  ...webrtc,
+  ...mediastream,
+});
 for (const [name, value] of globals)
   if (/^[A-Z]/.test(name)) Reflect.set(globalThis, name, value);
 
@@ -39,22 +47,11 @@ const cases = isReady
       name.includes(only),
     )
   : ["(no checkout; run pnpm webrtc:wpt)"];
-const { args, context: PHONE } = inject("phone");
-const server = await chromium.launchServer({
-  args: [...args, "--disable-features=WebRtcHideLocalIpsWithMdns"],
-});
-const browser = await chromium.connect(server.wsEndpoint());
-const page = await browser.newPage(PHONE);
-await page.route("https://localhost/", async (route) =>
-  route.fulfill({
-    body: "<!doctype html><html><body></body></html>",
-    contentType: "text/html",
-  }),
-);
-await page.goto("https://localhost/");
+const { args, context } = inject("phone");
+const { page, browser } = await webrtcChromium(args, context);
 
 afterAll(async () => {
-  await server.kill();
+  await browser.close();
 });
 
 it.skipIf(!isReady).for(cases)(
