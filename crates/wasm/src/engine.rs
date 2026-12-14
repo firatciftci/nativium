@@ -135,15 +135,25 @@ fn translated(engine: &Engine, bytes: &[u8], error: wasmtime::Error) -> wasmtime
 }
 
 pub fn validate(bytes: &[u8]) -> wasmtime::Result<()> {
-    Module::validate(engine(), bytes).or_else(|error| {
+    let engine = if cfg!(target_os = "ios") {
+        crate::native::engine()
+    } else {
+        engine()
+    };
+    Module::validate(engine, bytes).or_else(|error| {
         crate::legacy::translate(bytes).map_or(Err(error), |translated| {
-            Module::validate(engine(), &translated)
+            Module::validate(engine, &translated)
         })
     })
 }
 
 pub fn compile(bytes: &[u8]) -> wasmtime::Result<Module> {
     if let Some(module) = bundled().and_then(|directory| load(engine(), directory, bytes)) {
+        return Ok(module);
+    }
+    if cfg!(target_os = "ios")
+        && let Some(module) = crate::native::module(bytes)
+    {
         return Ok(module);
     }
     Module::new(engine(), bytes).or_else(|error| translated(engine(), bytes, error))
