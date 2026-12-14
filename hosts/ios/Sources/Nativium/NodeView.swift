@@ -925,6 +925,15 @@ final class NodeView: UIView {
 
   var shownLayer: CALayer { filterLayer ?? layer }
 
+  var isSnapshotted: Bool { filterLayer != nil || !pieceLayers.isEmpty }
+
+  var backdropArea: CGRect {
+    let reach = Effecter.reach(backdropSteps).rounded(.up)
+    return bounds.insetBy(dx: -reach, dy: -reach)
+  }
+
+  static var isTicking: Bool { clock != nil }
+
   func clearPieces() {
     pieces = []
     clipPath = nil
