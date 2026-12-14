@@ -399,6 +399,31 @@
   kind: tolerance
   reason: A setValueCurveAtTime curve that ends between two sample frames ends one frame early in the Web Audio engine, so the last frame inside the curve reads its final value where Chromium still interpolates (2.3e-4 in the probe). Every other offline render compares within 1e-4.
   track: media
+- file: packages/core/test/mse-chromium.test.ts
+  match: canConstructInDedicatedWorker
+  kind: fixture filter
+  reason: MediaSource doesn't run in dedicated workers yet (MediaSourceHandle), so MediaSource.canConstructInDedicatedWorker is false where Chromium returns true. The surface test leaves that line out until the media track adds worker MSE.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source webm
+  kind: fixture filter
+  reason: Media Source Extensions accept fragmented MP4 only, so decodingInfo reports WebM for media-source as unsupported where Chromium supports it. The test leaves that line out until SourceBuffer parses WebM.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source mp3
+  kind: fixture filter
+  reason: Media Source Extensions accept fragmented MP4 only, so decodingInfo reports MP3 for media-source as unsupported where Chromium supports it. The test leaves that line out until SourceBuffer parses MPEG audio.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: key system
+  kind: fixture filter
+  reason: There is no Encrypted Media Extensions support, so a decodingInfo request with a keySystemConfiguration answers unsupported where Chromium grants Clear Key access.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source hevc
+  kind: fixture filter
+  reason: Chrome on Android reports HEVC as supported when the phone has a hardware HEVC decoder, and the hosts decode HEVC in hardware, so decodingInfo answers supported. The Chromium build that the tests drive has no HEVC decoder and answers unsupported.
+  track: media
 
 - file: scripts/device-a11y.ts
   match: 'controls: + ToggleButton "" text="Pressed toggle" [checked clickable focusable]'

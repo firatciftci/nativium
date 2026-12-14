@@ -2,6 +2,7 @@ import "./early-globals.ts";
 import * as capture from "./parts/capture.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as mediastream from "./parts/mediastream.ts";
+import * as mse from "./parts/mse.ts";
 import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
@@ -16,6 +17,7 @@ const PARTS = {
   capture,
   eventsource,
   mediastream,
+  mse,
   streams,
   subtle,
   timing,
