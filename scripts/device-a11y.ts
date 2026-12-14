@@ -1,0 +1,193 @@
+import { execFileSync, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
+import { a11yPages } from "#oracle/a11y-pages";
+import type { Reference, Snapshot } from "./a11y-snapshot.ts";
+import {
+  androidEntries,
+  dump,
+  emulator,
+  findNode,
+  iosEntries,
+  output,
+  referenceFile,
+  root,
+  runningDevApp,
+  saveRaw,
+  simulator,
+  SnapshotServer,
+  startRunner,
+  stopRunner,
+} from "./a11y-snapshot.ts";
+
+const lab = path.join(root, "apps/lab");
+const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
+const device = platform === "ios" ? simulator() : emulator();
+const only = process.argv.slice(2);
+const names = Object.keys(a11yPages).filter(
+  (name) => only.length === 0 || only.includes(name),
+);
+
+async function freePort(): Promise<number> {
+  const probe = createServer();
+  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+  const bound = probe.address();
+  probe.close();
+  return typeof bound === "object" && bound != null ? bound.port : 0;
+}
+
+const port = await freePort();
+
+function drive(script: string): string {
+  return output("pnpm", [
+    "--dir",
+    lab,
+    "nativium",
+    "drive",
+    "eval",
+    "--on",
+    platform,
+    "--port",
+    String(port),
+    "--",
+    script,
+  ]);
+}
+
+function show(name: string): string {
+  const page = a11yPages[name];
+  if (page == null) throw new Error(`unknown page ${name}`);
+  return `(() => {
+  for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sheet.remove();
+  document.documentElement.lang = "en";
+  document.title = ${JSON.stringify(name)};
+  document.body.innerHTML = ${JSON.stringify(page.html)};
+  ${page.setup ?? ""}
+  return "shown";
+})()`;
+}
+
+function diff(expected: Array<string>, actual: Array<string>): Array<string> {
+  const rows = expected.length + 1;
+  const columns = actual.length + 1;
+  const table: Array<number> = [];
+  for (let index = 0; index < rows * columns; index++) table.push(0);
+  for (let row = expected.length - 1; row >= 0; row--)
+    for (let column = actual.length - 1; column >= 0; column--)
+      table[row * columns + column] =
+        expected[row] === actual[column]
+          ? (table[(row + 1) * columns + column + 1] ?? 0) + 1
+          : Math.max(
+              table[(row + 1) * columns + column] ?? 0,
+              table[row * columns + column + 1] ?? 0,
+            );
+  const out: Array<string> = [];
+  let row = 0;
+  let column = 0;
+  while (row < expected.length || column < actual.length) {
+    if (
+      row < expected.length &&
+      column < actual.length &&
+      expected[row] === actual[column]
+    ) {
+      row++;
+      column++;
+    } else if (
+      column < actual.length &&
+      (row === expected.length ||
+        (table[row * columns + column + 1] ?? 0) >=
+          (table[(row + 1) * columns + column] ?? 0))
+    ) {
+      out.push(`+ ${actual[column] ?? ""}`);
+      column++;
+    } else {
+      out.push(`- ${expected[row] ?? ""}`);
+      row++;
+    }
+  }
+  return out;
+}
+
+function content(top: Snapshot): Snapshot | null {
+  return findNode(
+    top,
+    platform === "ios"
+      ? (node) => node.type === "window"
+      : (node) => node.identifier === "android:id/content",
+  );
+}
+
+const reference = JSON.parse(
+  readFileSync(referenceFile(platform), "utf8"),
+) as Reference;
+execFileSync(
+  "node",
+  [
+    path.join(root, `scripts/build-dev-${platform}.ts`),
+    "--device",
+    platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
+    lab,
+  ],
+  { stdio: "inherit" },
+);
+const dev = spawn(
+  "pnpm",
+  ["nativium", "dev", platform, "--on", device, "--port", String(port)],
+  { cwd: lab, stdio: ["ignore", "inherit", "inherit"], detached: true },
+);
+const server = new SnapshotServer();
+await server.start();
+const runner = platform === "ios" ? startRunner(device, server) : null;
+let differences = 0;
+try {
+  const deadline = Date.now() + 600_000;
+  for (;;) {
+    await delay(3000);
+    if (dev.exitCode != null) throw new Error("the dev server exited");
+    try {
+      drive("1");
+      break;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+  }
+  let previous = "";
+  for (const name of names) {
+    drive(show(name));
+    let top: Snapshot | undefined;
+    let actual: Array<string> = [];
+    for (
+      let attempt = 0;
+      attempt < 10 && (top == null || actual.join("\n") === previous);
+      attempt++
+    ) {
+      await delay(1500);
+      top =
+        platform === "ios"
+          ? await server.snapshot(runningDevApp(device), `${name}-${attempt}`)
+          : await dump(device, content);
+      const found = content(top) ?? top;
+      actual = platform === "ios" ? iosEntries(found) : androidEntries(found);
+    }
+    previous = actual.join("\n");
+    if (top != null) saveRaw(`nativium-${platform}`, name, top);
+    const lines = diff(reference.pages[name] ?? [], actual);
+    differences += lines.length;
+    process.stdout.write(
+      `${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+    );
+  }
+} finally {
+  if (runner != null) await stopRunner(runner, server);
+  server.close();
+  try {
+    if (dev.pid != null) process.kill(-dev.pid);
+  } catch {}
+}
+process.stdout.write(
+  `${names.length} pages against ${reference.browser} on ${reference.os}, ${differences} differences\n`,
+);
+process.exitCode = differences > 0 ? 1 : 0;
