@@ -59,6 +59,31 @@
   kind: dropped WPT file
   reason: Fetches IDL files, which the WPT runner doesn't serve.
   track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/js-promise-integration.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/notraps.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/rejects.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: scripts/wasm-device.ts
+  match: atomics
+  kind: known difference
+  reason: On iOS, Pulley runs modules compiled at run time (every module in the dev app) and rejects threads, as upstream Wasmtime does, so the dev passes expect the CompileError; the release pass compiles the module ahead of time and matches Chromium.
+  track: wasm
+- file: scripts/wasm-device.ts
+  match: threads
+  kind: known difference
+  reason: On iOS, Pulley runs modules compiled at run time (every module in the dev app) and rejects threads, as upstream Wasmtime does, so the dev passes expect the CompileError; the release pass compiles the module ahead of time and matches Chromium.
+  track: wasm
 
 - file: packages/core/test/webgl-chromium.test.ts
   match: describe.skipIf(!hasAngle)

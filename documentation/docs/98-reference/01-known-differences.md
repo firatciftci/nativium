@@ -44,4 +44,5 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 
 ## WebAssembly
 
-- on iOS, in an app that bundles a WebAssembly module, a module compiled at run time (one the app downloads or generates) can't import a shared `WebAssembly.Memory` that JavaScript created, and instantiating it throws a `LinkError`. Bundle that module too, so that the build compiles it ahead of time, or create the shared memory in the module group that's compiled at run time.
+- JavaScript Promise Integration (JSPI) isn't there: `WebAssembly.Suspending`, `WebAssembly.promising`, and `WebAssembly.SuspendError` don't exist, as in Safari on iOS, so code that checks for them falls back as it does in Safari. Builds that use Asyncify instead (Emscripten and wa-sqlite, for example) work, as does Pyodide without its JSPI features.
+- on iOS, a module compiled at run time (one the app downloads or generates) can't use threads or shared memory, because the interpreter that runs it doesn't support them. Compiling a module that has a shared memory or atomic instructions throws a `CompileError`. Bundle the module so the build compiles it ahead of time.
