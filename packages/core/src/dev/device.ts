@@ -1,5 +1,6 @@
 import { host } from "#host";
 import { FAMILY_REPORTER } from "#native/linked";
+import { beforeActivation, isPrerendering } from "#web/prerender";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
 import { setDevState } from "./state.ts";
@@ -187,6 +188,10 @@ export function listen(receive: (message: Message) => void): void {
       platform,
       name: native.name ?? platform,
       ...(native.app != null && { app: native.app }),
+      ...(isPrerendering() && { isPrerendering: true }),
     },
+  });
+  beforeActivation(() => {
+    send({ channel: "activated" });
   });
 }

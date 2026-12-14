@@ -17,6 +17,9 @@ private let measure: SnMeasure = { context, text, font in
 {
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
+  public var onPrerender: ((URL) -> Void)?
+  public var onCancelPrerender: ((URL) -> Void)?
+  public private(set) var isPrerendering = false
   let baseURL: URL?
   let files: URL?
   public private(set) var url: URL?
@@ -187,7 +190,19 @@ private let measure: SnMeasure = { context, text, font in
       files: files?.path ?? "", delegate: self)
     transport.engine = engine
     modules.attach(engine)
+    if isPrerendering { engine.markPrerendering() }
     return engine
+  }
+
+  public func prerender() {
+    isPrerendering = true
+    engine?.markPrerendering()
+  }
+
+  public func activate() {
+    guard isPrerendering else { return }
+    isPrerendering = false
+    engine?.activate()
   }
 
   nonisolated func bundled(_ url: URL) -> URL? {
@@ -694,7 +709,7 @@ private let measure: SnMeasure = { context, text, font in
     }
   }
 
-  @objc private func flushStorage() {
+  @objc func flushStorage() {
     for store in stores { store.flush() }
   }
 
@@ -1259,14 +1274,29 @@ private let measure: SnMeasure = { context, text, font in
     engineReload(url.absoluteString)
   }
 
+  private func sameOrigin(_ url: String) -> URL? {
+    guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
+      baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
+    else { return nil }
+    return next
+  }
+
   public func engineReload(_ url: String?) {
     if let url {
-      guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
-        baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
-      else { return }
+      guard let next = sameOrigin(url) else { return }
       self.url = next
     }
     DispatchQueue.main.async { [weak self] in self?.onReload?() }
+  }
+
+  public func enginePrerender(_ url: String) {
+    guard let next = sameOrigin(url) else { return }
+    DispatchQueue.main.async { [weak self] in self?.onPrerender?(next) }
+  }
+
+  public func engineCancelPrerender(_ url: String) {
+    guard let next = sameOrigin(url) else { return }
+    DispatchQueue.main.async { [weak self] in self?.onCancelPrerender?(next) }
   }
 
   public func engineCookie(_ url: String) -> String {

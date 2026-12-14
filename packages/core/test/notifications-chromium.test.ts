@@ -1,8 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
-import { chromium } from "playwright-core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
+import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.svelte";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -47,8 +47,23 @@ await new Promise<void>((resolve) => {
 });
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-afterAll(() => {
+const androidBrowser = await sharedChromium({
+  channel: "chromium",
+  args: [
+    "--enable-experimental-web-platform-features",
+    "--enable-blink-features=NotificationContentImage",
+    "--disable-blink-features=NotificationConstructor",
+  ],
+});
+const imageBrowser = await sharedChromium({
+  channel: "chromium",
+  args: ["--enable-blink-features=NotificationContentImage"],
+});
+
+afterAll(async () => {
   server.close();
+  await androidBrowser.close();
+  await imageBrowser.close();
 });
 
 async function probe(): Promise<unknown> {
@@ -112,6 +127,22 @@ async function probe(): Promise<unknown> {
   return out;
 }
 
+async function compare(isGranted: boolean): Promise<void> {
+  const context = await androidBrowser.newContext();
+  if (isGranted) await context.grantPermissions(["notifications"], { origin });
+  const page = await context.newPage();
+  await page.goto(`${origin}/`);
+  const expected = await page.evaluate(probe);
+  await context.close();
+  const app = render(Counter, { url: `${origin}/` });
+  if (isGranted) app.permissions.set("notifications", "granted");
+  try {
+    expect(await probe()).toEqual(expected);
+  } finally {
+    await app.destroy();
+  }
+}
+
 const MEDIA = [
   {
     tag: "m",
@@ -125,72 +156,10 @@ const MEDIA = [
   { tag: "e", icon: "", image: "http://[", vibrate: [] },
 ];
 
-const chromiumResults = new Map<string, unknown>();
-
-beforeAll(async () => {
-  const media = await chromium.launch({
-    channel: "chromium",
-    args: ["--enable-blink-features=NotificationContentImage"],
-  });
-  try {
-    const page = await media.newPage();
-    await page.goto(`${origin}/`);
-    chromiumResults.set("media", await page.evaluate(readMedia, MEDIA));
-  } finally {
-    await media.close();
-  }
-  const browser = await chromium.launch({
-    channel: "chromium",
-    args: [
-      "--enable-experimental-web-platform-features",
-      "--enable-blink-features=NotificationContentImage",
-      "--disable-blink-features=NotificationConstructor",
-    ],
-  });
-  try {
-    for (const isGranted of [false, true]) {
-      const context = await browser.newContext();
-      if (isGranted)
-        await context.grantPermissions(["notifications"], { origin });
-      const page = await context.newPage();
-      await page.goto(`${origin}/`);
-      chromiumResults.set(String(isGranted), await page.evaluate(probe));
-      await context.close();
-    }
-  } finally {
-    await browser.close();
-  }
-}, 180_000);
-
-async function compare(isGranted: boolean): Promise<void> {
-  const expected = chromiumResults.get(String(isGranted));
-  const app = render(Counter, { url: `${origin}/` });
-  if (isGranted) app.permissions.set("notifications", "granted");
-  try {
-    expect(await probe()).toEqual(expected);
-  } finally {
-    await app.destroy();
-  }
-}
-
 function ones(count: number): Array<number> {
   const list: Array<number> = [];
   for (let index = 0; index < count; index++) list.push(1);
   return list;
-}
-
-function readMedia(list: typeof MEDIA): Array<unknown> {
-  return list.map((options): Array<unknown> => {
-    const found = new Notification("x", options);
-    return [
-      found.icon,
-      Reflect.get(found, "image") as unknown,
-      Reflect.get(found, "badge") as unknown,
-      Reflect.get(found, "vibrate") as unknown,
-      Object.isFrozen(Reflect.get(found, "vibrate")),
-      found.requireInteraction,
-    ];
-  });
 }
 
 type Shown = {
@@ -213,7 +182,25 @@ function attributes(found: Shown): unknown {
 }
 
 it("reads icon, image, badge, vibrate, and requireInteraction as Chrome on Android does", async () => {
-  const expected = chromiumResults.get("media");
+  const context = await imageBrowser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${origin}/`);
+  const expected = await page.evaluate(
+    (list) =>
+      list.map((options): Array<unknown> => {
+        const found = new Notification("x", options);
+        return [
+          found.icon,
+          Reflect.get(found, "image") as unknown,
+          Reflect.get(found, "badge") as unknown,
+          Reflect.get(found, "vibrate") as unknown,
+          Object.isFrozen(Reflect.get(found, "vibrate")),
+          found.requireInteraction,
+        ];
+      }),
+    MEDIA,
+  );
+  await context.close();
   const app = render(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {

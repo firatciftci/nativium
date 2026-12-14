@@ -1,8 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
-import { chromium } from "playwright-core";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
+import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.svelte";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -44,8 +44,11 @@ await new Promise<void>((resolve) => {
 });
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-afterAll(() => {
+const browser = await sharedChromium({ channel: "chromium" });
+
+afterAll(async () => {
   server.close();
+  await browser.close();
 });
 
 async function probe(): Promise<unknown> {
@@ -129,27 +132,19 @@ async function probe(): Promise<unknown> {
   return out;
 }
 
-const chromiumResult: { value: unknown } = { value: null };
-
-beforeAll(async () => {
-  const browser = await chromium.launch({ channel: "chromium" });
-  try {
-    const page = await browser.newPage();
-    await page.goto(`${origin}/`);
-    chromiumResult.value = await page.evaluate(probe);
-  } finally {
-    await browser.close();
-  }
-}, 120_000);
-
 it("registers one-shot syncs and fires sync events as Chromium does", async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(`${origin}/`);
+  const expected = await page.evaluate(probe);
+  await context.close();
   const app = render(Counter, { url: `${origin}/` });
   try {
-    expect(await probe()).toEqual(chromiumResult.value);
+    expect(await probe()).toEqual(expected);
   } finally {
     await app.destroy();
   }
-}, 60_000);
+}, 30_000);
 
 async function ready(): Promise<ServiceWorkerRegistration> {
   const container = navigator.serviceWorker;
@@ -223,7 +218,7 @@ it("waits for the network, then retries a failing sync twice with Chromium's del
     vi.useRealTimers();
     await app.destroy();
   }
-}, 60_000);
+}, 30_000);
 
 it("gives up on a sync event after three minutes and retries it", async () => {
   const app = render(Counter, { url: `${origin}/` });
@@ -249,7 +244,7 @@ it("gives up on a sync event after three minutes and retries it", async () => {
     vi.useRealTimers();
     await app.destroy();
   }
-}, 60_000);
+}, 30_000);
 
 it("keeps periodic syncs and fires them no more often than every 12 hours", async () => {
   const app = render(Counter, { url: `${origin}/` });
@@ -282,4 +277,4 @@ it("keeps periodic syncs and fires them no more often than every 12 hours", asyn
     vi.useRealTimers();
     await app.destroy();
   }
-}, 60_000);
+}, 30_000);

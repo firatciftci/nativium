@@ -1,6 +1,7 @@
 mod describe;
 mod engine;
 mod ffi;
+mod legacy;
 #[cfg(unix)]
 pub mod linear;
 mod messages;
@@ -9,14 +10,16 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use wasmtime::CallOutcome;
 use wasmtime::{
     AnyRef, AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
     ExternType, Func, FuncType, Global, GlobalType, HeapTopType, HeapType, I31, Instance, Memory,
     MemoryType, Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
-    SharedMemory, Store, StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap,
-    Val, ValType,
+    SharedMemory, Store, StoreContextMut, SuspendedCall, Table, TableType, Tag, TagType,
+    ThrownException, Trap, Val, ValType,
 };
 
+pub use engine::{PRECOMPILED, key, precompile};
 pub use ffi::*;
 
 pub const STATUS_OK: u32 = 0;
@@ -27,6 +30,7 @@ pub const STATUS_STACK: u32 = 4;
 pub const STATUS_TYPE: u32 = 5;
 pub const STATUS_EXCEPTION: u32 = 6;
 pub const STATUS_JS: u32 = 7;
+pub const STATUS_SUSPENDED: u32 = 8;
 
 pub const SLOTS: usize = 8192;
 pub const EPOCH_SLOT: usize = 0;
@@ -112,6 +116,8 @@ struct State {
     externs: HashMap<String, u32>,
     active: *mut *mut c_void,
     js_tag: Option<Tag>,
+    resumed: Option<(u32, u32)>,
+    request: Option<(u32, u32)>,
 }
 
 unsafe impl Send for State {}
@@ -368,6 +374,7 @@ pub struct Context {
     scratch: Box<[u64]>,
     text: String,
     active: *mut c_void,
+    suspended: Vec<Option<SuspendedCall>>,
 }
 
 impl Context {
@@ -385,6 +392,8 @@ impl Context {
             externs: HashMap::new(),
             active: std::ptr::null_mut(),
             js_tag: None,
+            resumed: None,
+            request: None,
         };
         let mut store = Store::new(engine::engine(), state);
         store.limiter(|state| state);
@@ -393,6 +402,7 @@ impl Context {
             scratch,
             text: String::new(),
             active: std::ptr::null_mut(),
+            suspended: Vec::new(),
         });
         let active: *mut *mut c_void = &mut context.active;
         context.store.data_mut().active = active;
@@ -643,11 +653,19 @@ impl Context {
     }
 
     pub fn invoke(&mut self, handle: u32, base: u32) -> u32 {
+        self.call(handle, base, false)
+    }
+
+    pub fn invoke_suspendable(&mut self, handle: u32, base: u32) -> u32 {
+        self.call(handle, base, true)
+    }
+
+    fn call(&mut self, handle: u32, base: u32, suspendable: bool) -> u32 {
         let Some(Object::Func(func)) = self.object(handle) else {
             self.text = "not a function".into();
             return STATUS_ERROR;
         };
-        let outcome = {
+        let step = {
             let mut store = RootScope::new(store!(self));
             let ty = func.ty(&store);
             let width = ty.params().len().max(ty.results().len()) as u32;
@@ -665,25 +683,82 @@ impl Context {
                     }
                 }
             }
-            let mut results = vec![Val::I32(0); ty.results().len()];
             let previous = store.as_context().data().top;
             store.as_context_mut().data_mut().top = base + width;
-            let outcome = func.call(&mut store, &params, &mut results);
+            let outcome = if suspendable {
+                func.call_suspendable(&mut store, &params)
+            } else {
+                let mut results = vec![Val::I32(0); ty.results().len()];
+                func.call(&mut store, &params, &mut results)
+                    .map(|()| CallOutcome::Finished(results))
+            };
             store.as_context_mut().data_mut().top = previous;
-            outcome.map(|()| {
-                for (index, result) in results.iter().enumerate() {
-                    match write_val(&mut store, result) {
-                        Ok(bits) => self.scratch[base as usize + index] = bits,
-                        Err(error) => {
-                            self.text = error.to_string();
-                            return STATUS_ERROR;
-                        }
-                    }
-                }
-                STATUS_OK
-            })
+            outcome.and_then(|outcome| step(&mut store, &mut self.scratch, outcome, base))
         };
-        outcome.unwrap_or_else(|error| self.status(error, base))
+        self.drive(step, base)
+    }
+
+    pub fn resume(&mut self, id: u32, status: u32, base: u32, width: u32) -> u32 {
+        let Some(call) = self.suspended.get_mut(id as usize).and_then(Option::take) else {
+            self.text = "not a suspended call".into();
+            return STATUS_ERROR;
+        };
+        if (base + width) as usize >= SLOTS {
+            self.text = "Maximum call stack size exceeded".into();
+            return STATUS_STACK;
+        }
+        let step = self.proceed(call, status, base, base);
+        self.drive(step, base)
+    }
+
+    fn proceed(
+        &mut self,
+        call: SuspendedCall,
+        status: u32,
+        at: u32,
+        base: u32,
+    ) -> wasmtime::Result<Step> {
+        let mut store = RootScope::new(store!(self));
+        let mut context = store.as_context_mut();
+        let state = context.data_mut();
+        let previous = state.top;
+        state.resumed = Some((status, at));
+        let outcome = call.resume(&mut store);
+        store.as_context_mut().data_mut().top = previous;
+        outcome.and_then(|outcome| step(&mut store, &mut self.scratch, outcome, base))
+    }
+
+    fn drive(&mut self, mut step: wasmtime::Result<Step>, base: u32) -> u32 {
+        loop {
+            let (call, import, at) = match step {
+                Ok(Step::Done(status)) => return status,
+                Ok(Step::Request(call, import, at)) => (call, import, at),
+                Err(error) => return self.status(error, base),
+            };
+            let (callback, user) = {
+                let store = store!(self);
+                (store.data().callback, store.data().user)
+            };
+            let status = match callback {
+                Some(callback) => unsafe { callback(user, import, at) },
+                None => STATUS_THROWN,
+            };
+            if status == STATUS_SUSPENDED {
+                let id = match self.suspended.iter().position(Option::is_none) {
+                    Some(id) => {
+                        self.suspended[id] = Some(call);
+                        id
+                    }
+                    None => {
+                        self.suspended.push(Some(call));
+                        self.suspended.len() - 1
+                    }
+                };
+                self.scratch[base as usize] = id as u64;
+                return STATUS_SUSPENDED;
+            }
+            step = self.proceed(call, status, at, base);
+        }
     }
 
     fn status(&mut self, error: Error, base: u32) -> u32 {
@@ -1203,6 +1278,36 @@ fn throw_value(caller: &mut Caller<'_, State>, status: u32, bits: u64) -> wasmti
     caller.as_context_mut().throw(exception)
 }
 
+enum Step {
+    Done(u32),
+    Request(SuspendedCall, u32, u32),
+}
+
+fn step(
+    mut store: impl AsContextMut<Data = State>,
+    scratch: &mut [u64],
+    outcome: CallOutcome,
+    base: u32,
+) -> wasmtime::Result<Step> {
+    match outcome {
+        CallOutcome::Finished(results) => {
+            for (index, result) in results.iter().enumerate() {
+                scratch[base as usize + index] = write_val(&mut store, result)?;
+            }
+            Ok(Step::Done(STATUS_OK))
+        }
+        CallOutcome::Suspended(call) => {
+            let (import, at) = store
+                .as_context_mut()
+                .data_mut()
+                .request
+                .take()
+                .ok_or_else(|| Error::msg("a suspended call made no request"))?;
+            Ok(Step::Request(call, import, at))
+        }
+    }
+}
+
 fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) -> Func {
     let results_types: Vec<ValType> = ty.results().collect();
     Func::new(store, ty, move |mut caller, params, results| {
@@ -1215,16 +1320,27 @@ fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) 
             let bits = write_val(&mut caller, param)?;
             caller.data().set_slot(base + index as u32, bits);
         }
-        let state = caller.data_mut();
-        state.top = base + width;
-        let (callback, user, active) = (state.callback, state.user, state.active);
-        let previous = unsafe { *active };
-        unsafe { *active = (&raw mut caller).cast() };
-        let status = match callback {
-            Some(callback) => unsafe { callback(user, import, base) },
-            None => STATUS_THROWN,
+        caller.data_mut().top = base + width;
+        let (status, base) = if caller.can_suspend() {
+            caller.data_mut().request = Some((import, base));
+            caller.suspend()?;
+            caller
+                .data_mut()
+                .resumed
+                .take()
+                .unwrap_or((STATUS_THROWN, base))
+        } else {
+            let state = caller.data_mut();
+            let (callback, user, active) = (state.callback, state.user, state.active);
+            let previous = unsafe { *active };
+            unsafe { *active = (&raw mut caller).cast() };
+            let status = match callback {
+                Some(callback) => unsafe { callback(user, import, base) },
+                None => STATUS_THROWN,
+            };
+            unsafe { *active = previous };
+            (status, base)
         };
-        unsafe { *active = previous };
         caller.data_mut().top = base;
         if status != STATUS_OK {
             let bits = caller.data().slot(base);

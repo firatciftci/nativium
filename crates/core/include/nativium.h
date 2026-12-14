@@ -832,6 +832,10 @@ SnPageMargins sn_core_page_margins(SnCore *core);
 
 void sn_core_end_print(SnCore *core);
 
+uint32_t sn_canvas_capture(double frame_rate);
+
+bool sn_canvas_capture_push(uint32_t source, uint32_t canvas, int64_t timestamp_us);
+
 const SnMediaTracks *sn_media_tracks(void);
 
 #ifdef __cplusplus

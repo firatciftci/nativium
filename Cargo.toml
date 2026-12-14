@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/core", "crates/crypto", "crates/gl", "crates/gpu", "crates/gpu-node", "crates/layer", "crates/node", "crates/wasm"]
-exclude = ["vendor/taffy"]
+exclude = ["vendor/taffy", "vendor/wasmtime"]
 
 [workspace.package]
 edition = "2024"
@@ -21,3 +21,4 @@ debug = false
 
 [patch.crates-io]
 taffy = { path = "vendor/taffy" }
+wasmtime = { path = "vendor/wasmtime" }

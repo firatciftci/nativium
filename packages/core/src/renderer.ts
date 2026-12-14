@@ -124,6 +124,7 @@ import {
   writeClipboard,
 } from "./web/clipboard.ts";
 import { internalFetch } from "./web/csp.ts";
+import Device from "./web/device.native.ts";
 import Editor from "./web/editor.native.ts";
 import {
   accelerator,
@@ -174,6 +175,7 @@ import Forms from "./web/forms.native.ts";
 import { DOMRect, rectList } from "./web/geometry.ts";
 import { finishImage, startImage } from "./web/performance.ts";
 import { imageLoaded, userScrolled } from "./web/rendering.ts";
+import Storage from "./web/storage.native.ts";
 import System from "./web/system.native.ts";
 import { trustedString } from "./web/trusted-types.ts";
 
@@ -646,6 +648,7 @@ class Bridge {
   private strings: Array<string> = [];
   private backend: Backend | null = null;
   private isScheduled = false;
+  private isUnsettled = false;
   private base: string | null = null;
   private isBaseSynced = false;
   private title: string | null = null;
@@ -741,7 +744,7 @@ class Bridge {
     this.emit(OP.removeSheet, id);
   }
 
-  flush(isScheduled = false): void {
+  flush(isScheduled = false, isQuery = false): void {
     syncValidity();
     for (const listener of flushStarting) listener();
     this.isScheduled = false;
@@ -767,6 +770,10 @@ class Bridge {
       };
       for (const listener of this.flushListeners) listener(flushed);
       for (const listener of layoutListeners) listener();
+      this.isUnsettled = true;
+    }
+    if (!isQuery && this.isUnsettled) {
+      this.isUnsettled = false;
       settle(isScheduled);
       resnap(isScheduled);
     }
@@ -800,7 +807,8 @@ export function connect(backend: Host): void {
     slots(roots().head).nodeId,
     slots(roots().body).nodeId,
   );
-  for (const module of [Editor, Files, Forms, System]) void module.supported;
+  for (const module of [Device, Editor, Files, Forms, Storage, System])
+    void module.supported;
 }
 
 export function nextNodeId(): number {
@@ -7991,7 +7999,7 @@ export function queryAll(
 ): Array<SNElement> {
   const host = nativeHost();
   if (host?.query == null) throw new Error("querying needs a connected host");
-  bridge.flush();
+  bridge.flush(false, true);
   const ids = host.query(slots(scope).nodeId, selector);
   if (ids == null) throw invalidSelector(method, owner, selector);
   const found: Array<SNElement> = [];
@@ -8011,7 +8019,7 @@ export function doesMatch(
 ): boolean {
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
-  bridge.flush();
+  bridge.flush(false, true);
   const isMatch = host.matches(
     slots(element).nodeId,
     selector,

@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::{Result, Uint8Array, Uint32Array, Unknown};
+use napi::bindgen_prelude::{Buffer, Result, Uint8Array, Uint32Array, Unknown};
 use napi::{Env, JsValue, sys};
 use napi_derive::napi;
 use nativium_wasm::{Context, STATUS_THROWN};
@@ -248,6 +248,16 @@ impl WasmContext {
     }
 
     #[napi]
+    pub fn invoke_suspendable(&self, env: Env, func: u32, base: u32) -> u32 {
+        self.inner(&env).invoke_suspendable(func, base)
+    }
+
+    #[napi]
+    pub fn resume(&self, env: Env, call: u32, status: u32, base: u32, width: u32) -> u32 {
+        self.inner(&env).resume(call, status, base, width)
+    }
+
+    #[napi]
     pub fn release(&self, env: Env, handle: u32) {
         self.inner(&env).release(handle);
     }
@@ -444,4 +454,23 @@ impl WasmContext {
     pub fn table_grow(&self, env: Env, table: u32, delta: f64, base: u32) -> f64 {
         self.inner(&env).table_grow(table, delta as u64, base) as f64
     }
+}
+
+#[napi(object)]
+pub struct WasmPrecompiled {
+    pub key: String,
+    pub code: Buffer,
+}
+
+#[napi]
+pub fn wasm_precompile(bytes: Uint8Array) -> Option<WasmPrecompiled> {
+    let code = nativium_wasm::precompile(&bytes).ok()?;
+    Some(WasmPrecompiled {
+        key: format!(
+            "{}.{}",
+            nativium_wasm::key(&bytes),
+            nativium_wasm::PRECOMPILED
+        ),
+        code: code.into(),
+    })
 }

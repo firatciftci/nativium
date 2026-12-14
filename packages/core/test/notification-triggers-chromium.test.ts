@@ -1,8 +1,8 @@
 import type { AddressInfo } from "node:net";
 import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
-import { chromium } from "playwright-core";
 import { afterAll, expect, it } from "vitest";
+import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.svelte";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -33,8 +33,17 @@ await new Promise<void>((resolve) => {
 });
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-afterAll(() => {
+const browser = await sharedChromium({
+  channel: "chromium",
+  args: [
+    "--enable-experimental-web-platform-features",
+    "--disable-blink-features=NotificationConstructor",
+  ],
+});
+
+afterAll(async () => {
   server.close();
+  await browser.close();
 });
 
 async function probe(): Promise<unknown> {
@@ -154,19 +163,12 @@ async function probe(): Promise<unknown> {
 }
 
 it("schedules notifications with TimestampTrigger as Chromium does", async () => {
-  const browser = await chromium.launch({
-    channel: "chromium",
-    args: [
-      "--enable-experimental-web-platform-features",
-      "--disable-blink-features=NotificationConstructor",
-    ],
-  });
   const context = await browser.newContext();
   await context.grantPermissions(["notifications"], { origin });
   const page = await context.newPage();
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe);
-  await browser.close();
+  await context.close();
   const app = render(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {

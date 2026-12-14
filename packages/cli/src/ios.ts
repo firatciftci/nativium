@@ -14,6 +14,7 @@ import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
+import { precompileWasm } from "./wasm.ts";
 
 const OPTIONAL_UNITS = new Set([
   "NativiumGPU",
@@ -649,6 +650,8 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, "app"), "ios");
+  if (app.linked.families.includes("wasm"))
+    precompileWasm(app.bundle, path.join(project, "app"));
   write(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",

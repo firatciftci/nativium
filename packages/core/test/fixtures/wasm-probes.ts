@@ -52,6 +52,128 @@ const MODULES: Record<string, string> = {
     (func (export "passThrough") call $call)
     (func (export "trap") unreachable)
   )`,
+  legacy: `(module
+    (import "env" "call" (func $call))
+    (tag $e (export "e") (param i32))
+    (func $thrower (param i32) local.get 0 throw $e)
+    (func (export "caught") (param i32) (result i32)
+      try (result i32)
+        local.get 0
+        call $thrower
+        i32.const 0
+      catch $e
+        i32.const 1
+        i32.add
+      end)
+    (func (export "delegated") (result i32)
+      try (result i32)
+        block
+          try
+            i32.const 5
+            call $thrower
+          delegate 1
+        end
+        i32.const 0
+      catch $e
+      end)
+    (func (export "outward")
+      try
+        i32.const 9
+        call $thrower
+      delegate 0)
+    (func (export "rethrown") (result i32)
+      try (result i32)
+        try
+          i32.const 7
+          call $thrower
+        catch_all
+          try
+            call $call
+          catch_all
+          end
+          rethrow 0
+        end
+        i32.const 0
+      catch $e
+      end)
+    (func (export "js") (result i32)
+      try (result i32)
+        call $call
+        i32.const 0
+      catch_all
+        i32.const 1
+      end)
+    (func (export "jsRethrown")
+      try
+        call $call
+      catch_all
+        rethrow 0
+      end)
+    (func (export "params") (param i32) (result i32)
+      local.get 0
+      try (param i32) (result i32)
+        call $thrower
+        i32.const 0
+      catch $e
+        i32.const 100
+        i32.add
+      catch_all
+        i32.const -1
+      end)
+    (func (export "branch") (param i32) (result i32)
+      block $out (result i32)
+        try (result i32)
+          i32.const 3
+          local.get 0
+          br_if $out
+          drop
+          i32.const 4
+          call $thrower
+          i32.const 0
+        catch $e
+          i32.const 2
+          br $out
+        end
+      end)
+  )`,
+  jspi: `(module
+    (import "env" "next" (func $next (param i32) (result i32)))
+    (import "env" "plain" (func $plain (result i32)))
+    (import "env" "outer" (func $outer (param i32) (result i32)))
+    (global $g (export "g") (mut i32) (i32.const 0))
+    (func (export "loop") (param i32) (result i32)
+      (local $i i32)
+      block $done
+        loop $again
+          local.get $i
+          local.get 0
+          i32.ge_s
+          br_if $done
+          global.get $g
+          local.get $i
+          call $next
+          i32.add
+          global.set $g
+          local.get $i
+          i32.const 1
+          i32.add
+          local.set $i
+          br $again
+        end
+      end
+      global.get $g)
+    (func (export "inner") (param i32) (result i32)
+      local.get 0
+      call $next
+      i32.const 1000
+      i32.add)
+    (func (export "top") (param i32) (result i32)
+      local.get 0
+      call $outer
+      i32.const 1
+      i32.add)
+    (func (export "reenter") (result i32) call $plain)
+  )`,
 };
 export async function assemble(): Promise<Modules> {
   const wabt = await wabtInit();
@@ -641,6 +763,130 @@ export const SCENARIOS: Record<string, Entry> = {
           ),
         ],
       };
+    },
+  },
+  legacy: {
+    title: "runs the legacy exception-handling instructions like Chromium",
+    isolation: [false],
+    run: async ({ legacy }) => {
+      const bytes = new Uint8Array(legacy ?? []);
+      const thrown = new Error("from js");
+      let isThrowing = true;
+      const { instance } = await WebAssembly.instantiate(bytes, {
+        env: {
+          call: () => {
+            if (isThrowing) throw thrown;
+          },
+        },
+      });
+      const exports = instance.exports as Record<
+        string,
+        (...args: Array<number>) => number
+      >;
+      const call = (name: string, ...args: Array<number>): unknown => {
+        try {
+          return exports[name]?.(...args);
+        } catch (error) {
+          if (error === thrown) return "same error";
+          return error instanceof WebAssembly.Exception
+            ? [
+                "exception",
+                error.is(instance.exports.e as WebAssembly.Tag),
+                error.getArg(instance.exports.e as WebAssembly.Tag, 0),
+              ]
+            : String(error);
+        }
+      };
+      const results: Record<string, unknown> = {
+        validate: WebAssembly.validate(bytes),
+        caught: call("caught", 41),
+        delegated: call("delegated"),
+        outward: call("outward"),
+        rethrown: call("rethrown"),
+        js: call("js"),
+        jsRethrown: call("jsRethrown"),
+        params: call("params", 8),
+        branchOut: call("branch", 1),
+        branchCaught: call("branch", 0),
+      };
+      isThrowing = false;
+      results.quiet = call("js");
+      return results;
+    },
+  },
+  jspi: {
+    title: "suspends and resumes WebAssembly with JSPI like Chromium",
+    isolation: [false],
+    run: async ({ jspi }) => {
+      type Wrap = (
+        value: unknown,
+      ) => (...args: Array<number>) => Promise<number>;
+      type SuspendingType = new (value: unknown) => WebAssembly.ImportValue;
+      const promising = Reflect.get(WebAssembly, "promising") as Wrap;
+      const Suspending = Reflect.get(
+        WebAssembly,
+        "Suspending",
+      ) as SuspendingType;
+      const rejected = new Error("rejected");
+      const order: Array<string> = [];
+      const exports: Record<string, unknown> = {};
+      const settle = async (run: () => Promise<unknown>): Promise<unknown> => {
+        try {
+          return await run();
+        } catch (error) {
+          return error === rejected
+            ? "same error"
+            : [(error as Error).name, (error as Error).message !== ""];
+        }
+      };
+      const next = new Suspending(async (value: number) => {
+        order.push(`next ${value}`);
+        if (value < 0) throw rejected;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return value * 2;
+      });
+      const outer = new Suspending(async (value: number) =>
+        promising(exports.inner)(value + 1),
+      );
+      const plain = (): unknown =>
+        (exports.inner as (value: number) => number)(1);
+      const { instance } = await WebAssembly.instantiate(
+        new Uint8Array(jspi ?? []),
+        { env: { next, plain, outer } },
+      );
+      Object.assign(exports, instance.exports);
+      const g = instance.exports.g as WebAssembly.Global;
+      const loop = promising(instance.exports.loop);
+      const first = loop(3);
+      const during = g.value as number;
+      order.push("after call");
+      const results: Record<string, unknown> = {
+        promise: Object.prototype.toString.call(first),
+        loop: await first,
+        during,
+        concurrent: await Promise.all([loop(2), loop(2)]),
+        sandwich: await settle(async () => promising(instance.exports.top)(4)),
+        rejected: await settle(async () =>
+          promising(instance.exports.inner)(-1),
+        ),
+        unwrapped: await settle(async () =>
+          (instance.exports.inner as (value: number) => number)(1),
+        ),
+        reentered: await settle(async () =>
+          promising(instance.exports.reenter)(),
+        ),
+        notExported: await settle(async () => promising(() => 1)()),
+        notFunction: await settle(async () => promising({})()),
+        notNew: await settle(async () =>
+          (Suspending as unknown as () => object)(),
+        ),
+        tag: Object.prototype.toString.call(new Suspending(() => 1)),
+        lengths: [Suspending.length, promising.length, loop.length],
+        errorType: typeof Reflect.get(WebAssembly, "SuspendError"),
+        order,
+        final: g.value,
+      };
+      return results;
     },
   },
   streaming: {

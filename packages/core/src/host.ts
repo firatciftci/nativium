@@ -51,6 +51,10 @@ export type Host = Backend & {
   name?: string;
   app?: string;
   reload?: (url?: string) => void;
+  prerendering?: boolean;
+  activate?: () => void;
+  prerender?: (url: string) => void;
+  cancelPrerender?: (url: string) => void;
   url?: string;
   languages?: Array<string>;
   dateFormats?: () => string;
@@ -189,9 +193,11 @@ export type Host = Backend & {
   ) => string;
   nativeEvent?: (handle: number, type: string, detail: string) => string;
   nativeCall?: (id: number, ...args: Array<unknown>) => unknown;
+  nativeCallDirect?: (id: number, ...args: Array<unknown>) => unknown;
   nativeModule?: (name: string, hash: string) => number;
   nativeScratch?: (size: number) => ArrayBuffer;
   nativeObserve?: (id: number, isActive: boolean, object: number) => void;
+  nativeObserveDirect?: (id: number, isActive: boolean, object: number) => void;
   nativeSettle?: (
     call: number,
     isOk: boolean,

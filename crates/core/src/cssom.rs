@@ -896,7 +896,7 @@ const ALPHA: [&str; 6] = [
     "shape-image-threshold",
 ];
 
-const CASED: [&str; 26] = [
+const CASED: [&str; 27] = [
     "animation-name",
     "grid-area",
     "grid-row",
@@ -911,6 +911,7 @@ const CASED: [&str; 26] = [
     "container-name",
     "view-transition-name",
     "view-transition-class",
+    "view-transition-group",
     "anchor-name",
     "anchor-scope",
     "position-anchor",

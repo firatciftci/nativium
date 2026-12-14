@@ -1,5 +1,5 @@
 #[cfg(feature = "wasm")]
-mod wasm;
+pub mod wasm;
 
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
@@ -1120,6 +1120,20 @@ pub mod tracks {
     #[napi]
     pub fn track_create(source: u32) -> u32 {
         core::sn_track_create(source)
+    }
+
+    #[napi]
+    pub fn track_capture_canvas(frame_rate: f64) -> Vec<u32> {
+        let source = core::sn_canvas_capture(frame_rate);
+        vec![source, core::sn_track_create(source)]
+    }
+
+    #[napi]
+    pub fn track_push_canvas(source: u32, canvas: u32) -> bool {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_micros() as i64);
+        core::sn_canvas_capture_push(source, canvas, now)
     }
 
     #[napi]

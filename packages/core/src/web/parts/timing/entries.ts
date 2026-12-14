@@ -8,6 +8,7 @@ import { deserialize, serializeMessage } from "#web/clone";
 import { DOMException } from "#web/events";
 import { idl, illegal } from "#web/idl";
 import { clock, currentTime, navigationTiming } from "#web/performance";
+import { activationStart } from "#web/prerender";
 
 type Table<R> = Record<string, (record: R) => unknown>;
 type Metric = { name: string; duration: number; description: string };
@@ -542,7 +543,7 @@ accessors(PerformanceNavigationTiming, navigationOf, {
     return confidence;
   },
   criticalCHRestart: () => 0,
-  activationStart: () => 0,
+  activationStart: () => activationStart(),
   notRestoredReasons: () => null,
 });
 

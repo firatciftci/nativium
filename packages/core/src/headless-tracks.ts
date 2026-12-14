@@ -20,6 +20,8 @@ export const trackBinding = binding as {
   trackCountFrames: (track: number) => number;
   trackFrames: (key: number) => [number, number];
   trackStoppedSources: () => Array<number>;
+  trackCaptureCanvas: (frameRate: number) => [number, number];
+  trackPushCanvas: (source: number, canvas: number) => boolean;
 };
 
 export const headlessTracks: TrackHost = {
@@ -32,4 +34,6 @@ export const headlessTracks: TrackHost = {
   settings: trackBinding.trackSettings,
   observe: trackBinding.trackObserve,
   unobserve: trackBinding.trackUnobserve,
+  captureCanvas: trackBinding.trackCaptureCanvas,
+  pushCanvas: trackBinding.trackPushCanvas,
 };

@@ -1145,7 +1145,13 @@ fn node_of(
         scroll_origin: node.origin,
         image: image.map_or(SnStr::EMPTY, SnStr::of),
         image_rect: if image.is_some() {
-            image_rect(intrinsic, node, style)
+            let mut rect = image_rect(intrinsic, node, style);
+            if let Some(snapped) = element.and_then(|element| element.attr("snapped")) {
+                for (slot, factor) in [2, 3].into_iter().zip(snapped.split(' ')) {
+                    rect[slot] *= factor.parse::<f32>().unwrap_or(1.0);
+                }
+            }
+            rect
         } else {
             [0.0; 4]
         },

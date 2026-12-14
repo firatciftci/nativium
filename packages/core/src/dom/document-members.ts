@@ -29,6 +29,7 @@ import {
   writeAttribute,
 } from "#renderer";
 import { DOMException } from "#web/events";
+import { isPrerendering } from "#web/prerender";
 import { trustedString } from "#web/trusted-types";
 import type { HTMLCollection } from "./lists.ts";
 import { wasDiscarded } from "./discarded.ts";
@@ -502,7 +503,7 @@ function documentDescriptors(): PropertyDescriptorMap {
     wasDiscarded: getter(
       (self: SNDocument) => self === document && wasDiscarded(),
     ),
-    prerendering: getter(() => false),
+    prerendering: getter(() => isPrerendering()),
     customElementRegistry: getter((self: SNDocument) =>
       isSecondary(self) ? null : registry(),
     ),

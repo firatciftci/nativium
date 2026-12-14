@@ -19,6 +19,7 @@ import {
 } from "./events.ts";
 import { DOMMatrix } from "./geometry.ts";
 import { idl, slotted } from "./idl.ts";
+import { activated } from "./prerender.ts";
 import Sensors from "./sensors.native.ts";
 
 const INTERNAL = Symbol("sensors");
@@ -308,6 +309,7 @@ function failSensor(
 async function activate(sensor: Sensor): Promise<void> {
   const slot = sensors.slot(sensor);
   const { generation } = slot;
+  await activated();
   const isPermitted = await isAllowed(slot.kind);
   if (slot.generation !== generation || slot.phase !== "activating") return;
   if (!isPermitted) {

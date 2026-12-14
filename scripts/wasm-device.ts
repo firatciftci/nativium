@@ -1,12 +1,25 @@
 import type { ChildProcess } from "node:child_process";
+import { DEV_APP } from "nativium/internal/hosts";
+import { Buffer } from "node:buffer";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
-import { webPage } from "#core-test/fixtures/wasm-packages/web";
+import {
+  TYPES,
+  webFiles,
+  webPage,
+} from "#core-test/fixtures/wasm-packages/web";
 import { assemble, SCENARIOS } from "#core-test/fixtures/wasm-probes";
 import { simctl } from "./simctl.ts";
 
@@ -21,6 +34,7 @@ const platform = serial == null ? "ios" : "android";
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
 const PORT = 5397;
+const FIXTURE = path.join(root, "packages/core/test/fixtures/wasm-packages");
 const modules = await assemble();
 const HEADERS = {
   "Cross-Origin-Opener-Policy": "same-origin",
@@ -64,10 +78,13 @@ function drive(app: string, code: string): unknown {
   return JSON.parse(output) as unknown;
 }
 
-async function startServer(app: string): Promise<ChildProcess> {
+async function startServer(
+  app: string,
+  args = [platform, "--on", device ?? ""],
+): Promise<ChildProcess> {
   const child = spawn(
     process.execPath,
-    [CLI, "dev", platform, "--on", device ?? "", "--port", String(PORT)],
+    [CLI, "dev", ...args, "--port", String(PORT)],
     { cwd: app, stdio: ["ignore", "pipe", "pipe"] },
   );
   const output: Array<string> = [];
@@ -165,22 +182,23 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
       say(`  actual   ${JSON.stringify(actual)}`);
     }
   } finally {
-    if (server.exitCode == null) {
-      server.kill("SIGINT");
-      await new Promise((resolve) => server.once("exit", resolve));
-    }
+    await stop(server);
     await page.close();
   }
   return failures;
 }
 
-async function packages(): Promise<number> {
+async function stop(server: ChildProcess): Promise<void> {
+  if (server.exitCode != null) return;
+  server.kill("SIGINT");
+  await new Promise((resolve) => server.once("exit", resolve));
+}
+
+async function packages(label: string, server: ChildProcess): Promise<number> {
   let failures = 0;
-  const app = path.join(root, "packages/core/test/fixtures/wasm-packages");
   const page = await webPage(browser);
-  const server = await startServer(app);
   try {
-    await connect(app, false, server);
+    await connect(FIXTURE, false, server);
     const names = await page.evaluate(
       () => Reflect.get(globalThis, "wasmPackageNames") as Array<string>,
     );
@@ -190,28 +208,109 @@ async function packages(): Promise<number> {
       const started = Date.now();
       let actual: unknown;
       try {
-        actual = drive(app, code);
+        actual = drive(FIXTURE, code);
       } catch (error) {
         actual = String(error);
       }
       const took = `${Date.now() - started} ms`;
       if (isDeepStrictEqual(actual, expected)) {
-        say(`${name} ok (${took})`);
+        say(`${label}${name} ok (${took})`);
         continue;
       }
       failures += 1;
-      say(`${name} FAILED (${took})`);
+      say(`${label}${name} FAILED (${took})`);
       say(`  expected ${JSON.stringify(expected)}`);
       say(`  actual   ${JSON.stringify(actual)}`);
     }
+    say(
+      `${label}bench ${JSON.stringify(drive(FIXTURE, settled("globalThis.wasmBench()")))}`,
+    );
   } finally {
-    if (server.exitCode == null) {
-      server.kill("SIGINT");
-      await new Promise((resolve) => server.once("exit", resolve));
-    }
+    await stop(server);
     await page.close();
   }
   return failures;
+}
+
+function releaseApp(): string {
+  const dist = path.join(FIXTURE, "dist/ios");
+  if (!existsSync(dist))
+    execFileSync(
+      process.execPath,
+      [CLI, "build", "ios", "--simulator", "--driver"],
+      { cwd: FIXTURE, stdio: "inherit" },
+    );
+  const entries = readdirSync(dist, { recursive: true, withFileTypes: true });
+  const app = entries.find((entry) => entry.name.endsWith(".app"));
+  if (app == null) throw new Error(`no .app in ${dist}`);
+  return path.join(app.parentPath, app.name);
+}
+
+async function release(): Promise<number> {
+  const bundle = releaseApp();
+  const id = execFileSync(
+    "plutil",
+    ["-extract", "CFBundleIdentifier", "raw", path.join(bundle, "Info.plist")],
+    { encoding: "utf8" },
+  ).trim();
+  try {
+    simctl(["terminate", udid ?? "", DEV_APP]);
+  } catch {}
+  simctl(["install", udid ?? "", bundle]);
+  const server = await startServer(FIXTURE, []);
+  simctl([
+    "launch",
+    "--terminate-running-process",
+    udid ?? "",
+    id,
+    "-nativiumServer",
+    `http://localhost:${PORT}/`,
+  ]);
+  try {
+    return await packages("release ", server);
+  } finally {
+    simctl(["terminate", udid ?? "", id]);
+    simctl(["uninstall", udid ?? "", id]);
+  }
+}
+
+async function safari(): Promise<void> {
+  const files = await webFiles();
+  const { promise: result, resolve: report } = Promise.withResolvers<string>();
+  const server = createServer((request, response) => {
+    const { pathname } = new URL(request.url ?? "/", "http://localhost");
+    if (request.method === "POST") {
+      const chunks: Array<Uint8Array> = [];
+      request.on("data", (chunk: Uint8Array) => {
+        chunks.push(chunk);
+      });
+      request.on("end", () => {
+        report(Buffer.concat(chunks).toString());
+        response.end();
+      });
+      return;
+    }
+    const name = pathname === "/" ? "/index.html" : pathname;
+    const body = files.get(name);
+    response.writeHead(body == null ? 404 : 200, {
+      "Content-Type": TYPES[path.extname(name)] ?? "application/octet-stream",
+    });
+    response.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(PORT + 2, resolve));
+  try {
+    simctl(["openurl", udid ?? "", `http://localhost:${PORT + 2}/?bench`]);
+    const timeout = async (): Promise<string> => {
+      await delay(300_000);
+      return "timed out";
+    };
+    say(`safari bench ${await Promise.race([result, timeout()])}`);
+  } finally {
+    server.close();
+    try {
+      simctl(["terminate", udid ?? "", "com.apple.mobilesafari"]);
+    } catch {}
+  }
 }
 
 const isolated = isolatedApp();
@@ -219,7 +318,9 @@ try {
   const failures =
     (await pass(path.join(root, "apps/counter"), false)) +
     (await pass(isolated, true)) +
-    (await packages());
+    (await packages("", await startServer(FIXTURE))) +
+    (platform === "ios" ? await release() : 0);
+  if (platform === "ios") await safari();
   process.exitCode = failures > 0 ? 1 : 0;
 } finally {
   rmSync(isolated, { recursive: true, force: true });
