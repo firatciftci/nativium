@@ -33,6 +33,7 @@ export type HostStorage = {
   load: () => string;
   set: (key: string, value: string | null) => void;
   clear: () => void;
+  version?: () => number;
 };
 
 export type KeyHandle = { readonly __brand?: "KeyHandle" };

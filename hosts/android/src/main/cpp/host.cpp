@@ -1034,6 +1034,7 @@ struct Host {
   jmethodID storageLoad;
   jmethodID storageSet;
   jmethodID storageClear;
+  jmethodID storageVersion;
   jmethodID request;
   jmethodID cancelRequest;
   jmethodID fontFaces;
@@ -2301,6 +2302,12 @@ struct Host {
         call(rt, storageClear, scope);
         return jsi::Value::undefined();
       }));
+      store.setProperty(rt, "version", hostFunction("version", 0, [this, scope](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) {
+        JNIEnv* e = env();
+        jdouble version = e->CallDoubleMethod(owner, storageVersion, scope);
+        check(rt, e);
+        return jsi::Value(version);
+      }));
       bridge.setProperty(rt, stores[scope], store);
     }
     workers->install(rt, bridge);
@@ -2772,6 +2779,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->storageLoad = env->GetMethodID(type, "storageLoad", "(I)Ljava/lang/String;");
   host->storageSet = env->GetMethodID(type, "storageSet", "(Ljava/lang/String;Ljava/lang/String;I)V");
   host->storageClear = env->GetMethodID(type, "storageClear", "(I)V");
+  host->storageVersion = env->GetMethodID(type, "storageVersion", "(I)D");
   host->fontFaces = env->GetMethodID(type, "fontFaces", "([Ljava/lang/String;)V");
   host->loadFont = env->GetMethodID(type, "loadFont", "(I)V");
   host->overlay = env->GetMethodID(type, "overlay",

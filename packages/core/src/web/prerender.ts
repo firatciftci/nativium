@@ -2,7 +2,6 @@ import type { Host } from "#host";
 import { nativeHost } from "#connection";
 
 type Activation = {
-  reload: () => void;
   visible: () => void;
   changed: () => void;
   focus: () => void;
@@ -76,7 +75,7 @@ export async function activated(): Promise<void> {
 export function installPrerender(
   host: Host,
   now: () => number,
-  { reload, visible, changed, focus }: Activation,
+  { visible, changed, focus }: Activation,
 ): void {
   if (!isPrerendering()) return;
   abandon.run = () => {
@@ -85,7 +84,6 @@ export function installPrerender(
   host.activate = () => {
     if (state.isPrerendering !== true) return;
     state.activationStart = now();
-    reload();
     for (const run of state.before.splice(0)) run();
     visible();
     state.isPrerendering = false;

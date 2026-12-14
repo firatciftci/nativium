@@ -535,6 +535,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun storageClear(scope: Int) = stores[scope].clear()
 
+  internal fun storageVersion(scope: Int): Double = stores[scope].version
+
   internal fun createScroll(id: Int) = ScrollBox(context, id, ::scrolled)
 
   internal fun forgetScroll(box: ScrollBox) {

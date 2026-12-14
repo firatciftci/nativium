@@ -31,6 +31,8 @@ internal class Storage private constructor(context: Context, scope: String) {
     }
   private val writer: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "nativium-storage") }
   private var pending = ArrayList<Write>()
+  var version = 0.0
+    private set
 
   init {
     writer.execute { helper.readableDatabase }
@@ -56,6 +58,7 @@ internal class Storage private constructor(context: Context, scope: String) {
   }
 
   private fun enqueue(write: Write) {
+    version++
     val isFirst =
       synchronized(this) {
         pending.add(write)
