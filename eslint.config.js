@@ -141,6 +141,8 @@ export default antfu(
       "packages/core/test/khronos.test.ts",
       "packages/core/test/wasm-wpt.ts",
       "packages/core/test/wasm-wpt.test.ts",
+      "packages/core/test/webrtc-wpt.ts",
+      "packages/core/test/webrtc-wpt.test.ts",
       "packages/core/test/cts.test.ts",
       "packages/cli/test/frameworks/release.ts",
     ],

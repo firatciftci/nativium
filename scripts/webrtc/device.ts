@@ -7,6 +7,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
+import type { WptResult } from "../../packages/core/test/wasm-wpt.ts";
 import {
   acceptCanvas,
   acceptVideo,
@@ -27,6 +28,11 @@ import {
   transceivers,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
+import { wptDifferences } from "../../packages/core/test/wasm-wpt.ts";
+import {
+  WEBRTC_SUBSET,
+  webrtcBundle,
+} from "../../packages/core/test/webrtc-wpt.ts";
 
 const serial = process.env.ANDROID_SERIAL;
 const device = process.env.SN_DEVICE;
@@ -198,6 +204,18 @@ try {
   const reference = await desktopChromium();
   const peer = platform === "ios" ? reference : await androidChrome();
   try {
+    let matched = 0;
+    for (const name of WEBRTC_SUBSET) {
+      const bundle = webrtcBundle(name);
+      const theirs = await reference.page.evaluate<WptResult>(bundle);
+      const differences = wptDifferences(drive(bundle) as WptResult, theirs);
+      if (differences.length === 0) matched += 1;
+      else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
+    }
+    results.push([
+      `wpt ${matched}/${WEBRTC_SUBSET.length}`,
+      matched === WEBRTC_SUBSET.length,
+    ]);
     const browsers = new Set([reference, peer]);
     for (const { page } of browsers)
       await page.evaluate(async () => {
