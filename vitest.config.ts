@@ -1,4 +1,5 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import process from "node:process";
 import { defineConfig } from "vitest/config";
 import { nativium } from "./packages/vite/src/index.ts";
 
@@ -19,6 +20,7 @@ export default defineConfig({
       "packages/cli/test/frameworks/release.ts",
     ],
     setupFiles: ["scripts/test-watchdog.ts"],
+    maxWorkers: process.env.NATIVIUM_TEST_WORKERS,
     css: { include: [/@awesome\.me\/webawesome/] },
     include: [
       "packages/*/test/**/*.test.ts",
