@@ -2,6 +2,7 @@ import type { Buffer } from "node:buffer";
 import { execFile, spawn } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -241,12 +242,12 @@ it("forwards SIGTERM to the child and keeps the lease until the child exits", as
       "the lease to name the child",
     );
     await until(
-      () => readFileSync(marks, "utf8").includes("up"),
+      () => existsSync(marks) && readFileSync(marks, "utf8").includes("up"),
       "the child to start",
     );
     holder.kill("SIGTERM");
     await until(
-      () => readFileSync(marks, "utf8").includes("term"),
+      () => existsSync(marks) && readFileSync(marks, "utf8").includes("term"),
       "the child to get SIGTERM",
     );
     expect(leaseFields(lease)).toHaveLength(4);
