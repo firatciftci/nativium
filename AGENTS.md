@@ -60,5 +60,5 @@ Work is ordered by a ladder of real apps, each running on iOS, Android, the web,
 - **No:** coverage thresholds, budgets, landing scripts, scheduled suites, or bisect bots. A benchmark runs only to decide an architecture question.
 - **Bugs outside the current rung** get one line in NOTES.md, not a fix.
 - **Commands written into the repo** (scripts, docs) use pnpm.
-- **Machines:** local first, headless, off the owner's screens. Simulators are named `sn-<purpose>`; never touch simulator `BB65CACA-741F-47F2-AA9C-F809ABB1FCE8`.
+- **Machines:** local first, headless, off the owner's screens. Simulators are named `sn-<purpose>`: `sn-ios` and `sn-ios-2` on the latest iOS, `sn-ios-26` on the minimum.
 - **Public text** never mentions the proof app by name or any private project.
