@@ -248,6 +248,7 @@ pub const OUTLINE_STYLES: [&str; 10] = [
 const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
 const SCROLLBAR_GUTTER: [&str; 3] = ["auto", "stable", "stable both-edges"];
 const SCROLLBAR_WIDTH: [&str; 3] = ["auto", "thin", "none"];
+const SCROLL_BEHAVIOR: [&str; 2] = ["auto", "smooth"];
 const RESIZE: [&str; 6] = ["none", "both", "horizontal", "vertical", "block", "inline"];
 pub const BLEND_MODES: [&str; 18] = [
     "normal",
@@ -298,6 +299,7 @@ pub struct Paint {
     pub resize: u8,
     pub scrollbar_gutter: u8,
     pub scrollbar_width: u8,
+    pub smooth_scroll: bool,
     pub isolate: bool,
     pub animated: bool,
     pub preserve_3d: bool,
@@ -338,6 +340,7 @@ impl Default for Paint {
             resize: 0,
             scrollbar_gutter: 0,
             scrollbar_width: 0,
+            smooth_scroll: false,
             isolate: false,
             animated: false,
             preserve_3d: false,
@@ -1097,6 +1100,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "resize"
             | "scrollbar-gutter"
             | "scrollbar-width"
+            | "scroll-behavior"
             | "isolation"
             | "transform-style"
             | "backface-visibility"
@@ -1283,6 +1287,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "resize" => keyword(&RESIZE, if value == "auto" { "both" } else { value })
             .map(|resize| paint.resize = resize)
             .is_some(),
+        "scroll-behavior" => keyword(&SCROLL_BEHAVIOR, &value.to_ascii_lowercase())
+            .map(|behavior| paint.smooth_scroll = behavior == 1)
+            .is_some(),
         "scrollbar-width" => keyword(&SCROLLBAR_WIDTH, &value.to_ascii_lowercase())
             .map(|width| paint.scrollbar_width = width)
             .is_some(),
@@ -1363,6 +1370,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "resize" => paint.resize = from.resize,
         "scrollbar-gutter" => paint.scrollbar_gutter = from.scrollbar_gutter,
         "scrollbar-width" => paint.scrollbar_width = from.scrollbar_width,
+        "scroll-behavior" => paint.smooth_scroll = from.smooth_scroll,
         "isolation" => paint.isolate = from.isolate,
         "transform-style" => paint.preserve_3d = from.preserve_3d,
         "backface-visibility" => paint.backface_hidden = from.backface_hidden,
@@ -1840,6 +1848,7 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "resize" => RESIZE[usize::from(paint.resize)].to_owned(),
         "scrollbar-gutter" => SCROLLBAR_GUTTER[usize::from(paint.scrollbar_gutter)].to_owned(),
         "scrollbar-width" => SCROLLBAR_WIDTH[usize::from(paint.scrollbar_width)].to_owned(),
+        "scroll-behavior" => SCROLL_BEHAVIOR[usize::from(paint.smooth_scroll)].to_owned(),
         "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
         "transform-style" => if paint.preserve_3d {
             "preserve-3d"

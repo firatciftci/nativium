@@ -455,6 +455,7 @@ These properties are not supported:
 | `overflow-inline`     | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-x`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
 | `overflow-y`          | `auto`, `clip`, `hidden`, `scroll`, `visible` |               |
+| `scroll-behavior`     | `auto`, `smooth`                              |               |
 | `scroll-marker-group` | `after`, `before`, `none`                     |               |
 | `scroll-target-group` | `auto`, `none`                                |               |
 | `scrollbar-gutter`    | `auto`, `both-edges`, `stable`                |               |
@@ -462,7 +463,7 @@ These properties are not supported:
 
 These properties are not supported:
 
-`overflow-clip-margin`, `scroll-axis-lock`, `scroll-behavior`
+`overflow-clip-margin`, `scroll-axis-lock`
 
 ## CSS Overscroll Behavior
 
