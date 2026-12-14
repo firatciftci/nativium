@@ -6,6 +6,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
+import { webPage } from "#core-test/fixtures/wasm-packages/web";
 import { assemble, SCENARIOS } from "#core-test/fixtures/wasm-probes";
 import { simctl } from "./simctl.ts";
 
@@ -44,6 +45,10 @@ function isolatedApp(): string {
 
 function probe(code: string): string {
   return `Promise.resolve((${code})(${JSON.stringify(modules)})).then((value) => JSON.parse(JSON.stringify(value ?? null, (_, item) => (typeof item === "bigint" ? \`\${item}n\` : item))))`;
+}
+
+function settled(code: string): string {
+  return `Promise.resolve(${code}).then((value) => JSON.parse(JSON.stringify(value ?? null)))`;
 }
 
 function say(line: string): void {
@@ -169,11 +174,52 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
   return failures;
 }
 
+async function packages(): Promise<number> {
+  let failures = 0;
+  const app = path.join(root, "packages/core/test/fixtures/wasm-packages");
+  const page = await webPage(browser);
+  const server = await startServer(app);
+  try {
+    await connect(app, false, server);
+    const names = await page.evaluate(
+      () => Reflect.get(globalThis, "wasmPackageNames") as Array<string>,
+    );
+    for (const name of names) {
+      const code = settled(`globalThis.wasmPackages(${JSON.stringify(name)})`);
+      const expected: unknown = await page.evaluate(code);
+      const started = Date.now();
+      let actual: unknown;
+      try {
+        actual = drive(app, code);
+      } catch (error) {
+        actual = String(error);
+      }
+      const took = `${Date.now() - started} ms`;
+      if (isDeepStrictEqual(actual, expected)) {
+        say(`${name} ok (${took})`);
+        continue;
+      }
+      failures += 1;
+      say(`${name} FAILED (${took})`);
+      say(`  expected ${JSON.stringify(expected)}`);
+      say(`  actual   ${JSON.stringify(actual)}`);
+    }
+  } finally {
+    if (server.exitCode == null) {
+      server.kill("SIGINT");
+      await new Promise((resolve) => server.once("exit", resolve));
+    }
+    await page.close();
+  }
+  return failures;
+}
+
 const isolated = isolatedApp();
 try {
   const failures =
     (await pass(path.join(root, "apps/counter"), false)) +
-    (await pass(isolated, true));
+    (await pass(isolated, true)) +
+    (await packages());
   process.exitCode = failures > 0 ? 1 : 0;
 } finally {
   rmSync(isolated, { recursive: true, force: true });

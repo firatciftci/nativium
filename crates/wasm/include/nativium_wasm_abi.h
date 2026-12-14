@@ -18,6 +18,8 @@ bool sn_wasm_validate(SnWasmContext *context, const uint8_t *data, size_t len);
 uint32_t sn_wasm_compile(SnWasmContext *context, const uint8_t *data, size_t len);
 double sn_wasm_compile_start(SnWasmContext *context, const uint8_t *data, size_t len);
 double sn_wasm_compile_poll(SnWasmContext *context, double job);
+double sn_wasm_array_length(SnWasmContext *context, uint32_t handle);
+bool sn_wasm_array_copy(SnWasmContext *context, uint32_t handle, uint32_t start, uint32_t count, uint32_t base, bool is_write);
 bool sn_wasm_describe(SnWasmContext *context, uint32_t module);
 bool sn_wasm_instantiate(SnWasmContext *context, uint32_t module, uint32_t base);
 bool sn_wasm_func_type(SnWasmContext *context, uint32_t func);

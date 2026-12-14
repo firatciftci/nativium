@@ -204,6 +204,25 @@ impl WasmContext {
     }
 
     #[napi]
+    pub fn array_length(&self, env: Env, handle: u32) -> f64 {
+        self.inner(&env).array_length(handle)
+    }
+
+    #[napi]
+    pub fn array_copy(
+        &self,
+        env: Env,
+        handle: u32,
+        start: u32,
+        count: u32,
+        base: u32,
+        is_write: bool,
+    ) -> bool {
+        self.inner(&env)
+            .array_copy(handle, start, count, base, is_write)
+    }
+
+    #[napi]
     pub fn compile_poll(&self, env: Env, job: f64) -> f64 {
         self.inner(&env).compile_poll(job as u64) as f64
     }

@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -60,6 +66,29 @@ function abiSizes(apk: string): Record<string, number> {
   );
 }
 
+function wasmtimeFiles(directory: string): Array<[string, number]> {
+  const found: Array<[string, number]> = [];
+  const entries = readdirSync(directory, { recursive: true });
+  for (const entry of entries) {
+    const file = path.join(directory, String(entry));
+    if (statSync(file).isDirectory()) continue;
+    const bytes = readFileSync(file);
+    if (bytes.includes("wasmtime"))
+      found.push([path.relative(directory, file), bytes.length]);
+  }
+  return found;
+}
+
+function apkWasmtimeFiles(apk: string): Array<[string, number]> {
+  const directory = mkdtempSync(path.join(tmpdir(), "nativium-apk-"));
+  try {
+    execFileSync("unzip", ["-q", apk, "lib/*", "-d", directory]);
+    return wasmtimeFiles(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 for (const platform of ["ios", "android"])
   execFileSync("node", [cli, "build", platform], {
     cwd: app,
@@ -89,3 +118,13 @@ const width = Math.max(...rows.map(([label]) => label.length));
 process.stdout.write(`\n${path.relative(root, app)}\n`);
 for (const [label, bytes] of rows)
   process.stdout.write(`${label.padEnd(width)}  ${megabytes(bytes)}\n`);
+const carriers = [
+  ["iOS app", wasmtimeFiles(ios)],
+  ["Android APK", apkWasmtimeFiles(apk)],
+] as const;
+for (const [label, files] of carriers) {
+  const list = files.map(([file, bytes]) => `${file} (${megabytes(bytes)})`);
+  process.stdout.write(
+    `WebAssembly in the ${label}: ${list.length === 0 ? "none" : list.join(", ")}\n`,
+  );
+}

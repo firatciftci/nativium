@@ -1,0 +1,44 @@
+import { render } from "@nativium/svelte/headless";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "playwright-core";
+import { afterAll, expect, it } from "vitest";
+import Counter from "./fixtures/Counter.svelte";
+import { PACKAGES } from "./fixtures/wasm-packages/packages.ts";
+import { webPage } from "./fixtures/wasm-packages/web.ts";
+
+const root = path.resolve(import.meta.dirname, "../../..");
+const browser = await chromium.launch();
+const page = await webPage(browser);
+
+afterAll(async () => {
+  await browser.close();
+});
+
+async function load(url: string): Promise<ArrayBuffer> {
+  const file = url.startsWith("/@fs/") ? url.slice(4) : path.join(root, url);
+  const bytes = await readFile(file);
+  return bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  );
+}
+
+for (const [name, run] of Object.entries(PACKAGES))
+  it(`runs ${name} as in Chromium`, { timeout: 300_000 }, async () => {
+    const expected: unknown = await page.evaluate(
+      async (key) =>
+        (
+          Reflect.get(globalThis, "wasmPackages") as (
+            name: string,
+          ) => Promise<unknown>
+        )(key),
+      name,
+    );
+    const app = render(Counter);
+    try {
+      expect(await run(load)).toEqual(expected);
+    } finally {
+      await app.destroy();
+    }
+  });

@@ -368,11 +368,23 @@ export const SCENARIOS: Record<string, Entry> = {
         "LinkError",
         "RuntimeError",
       ];
+      const descriptor = Object.getOwnPropertyDescriptor(
+        globalThis,
+        "WebAssembly",
+      );
       const W = WebAssembly as unknown as Record<
         string,
         { prototype: object; length: number; name: string }
       >;
       return {
+        global: [
+          descriptor?.value === WebAssembly,
+          descriptor?.writable,
+          descriptor?.enumerable,
+          descriptor?.configurable,
+          Object.prototype.toString.call(WebAssembly),
+          Object.getPrototypeOf(WebAssembly) === Object.prototype,
+        ],
         namespace: describe(WebAssembly),
         interfaces: names.map((name) => {
           const type = W[name];
@@ -932,6 +944,137 @@ export const SCENARIOS: Record<string, Entry> = {
         freeze: settle(() => Object.freeze(struct)),
         json: JSON.stringify([struct]),
         tag: Object.prototype.toString.call(struct),
+      };
+    },
+  },
+  strings: {
+    title: "runs the JS string builtins and string constants like Chromium",
+    isolation: [false],
+    run: async () => {
+      const settle = (run: () => unknown): unknown => {
+        try {
+          return ["ok", run()];
+        } catch (error) {
+          return error instanceof Error
+            ? [error.constructor.name, error.message]
+            : ["thrown"];
+        }
+      };
+      const text = (value: string): Array<number> => [
+        value.length,
+        ...[...value].map((character) => character.codePointAt(0) ?? 0),
+      ];
+      const vector = (items: Array<Array<number>>): Array<number> => [
+        items.length,
+        ...items.flat(),
+      ];
+      const section = (
+        id: number,
+        items: Array<Array<number>>,
+      ): Array<number> => {
+        const body = vector(items);
+        const size: Array<number> = [];
+        for (let rest = body.length; ; rest >>>= 7) {
+          size.push(rest < 128 ? rest : (rest & 127) | 128);
+          if (rest < 128) break;
+        }
+        return [id, ...size, ...body];
+      };
+      const builtin = (name: string, type: number): Array<number> => [
+        ...text("wasm:js-string"),
+        ...text(name),
+        0,
+        type,
+      ];
+      const exported = (
+        name: string,
+        kind: number,
+        index: number,
+      ): Array<number> => [...text(name), kind, index];
+      const bytes = new Uint8Array([
+        0,
+        97,
+        115,
+        109,
+        1,
+        0,
+        0,
+        0,
+        ...section(1, [
+          [96, 1, 111, 1, 100, 111],
+          [96, 2, 111, 127, 1, 127],
+          [96, 1, 111, 1, 127],
+          [94, 119, 1],
+          [96, 3, 99, 3, 127, 127, 1, 100, 111],
+          [96, 3, 111, 99, 3, 127, 1, 127],
+          [96, 1, 127, 1, 100, 3],
+        ]),
+        ...section(2, [
+          builtin("cast", 0),
+          builtin("charCodeAt", 1),
+          builtin("length", 2),
+          builtin("fromCharCodeArray", 4),
+          builtin("intoCharCodeArray", 5),
+          [...text("'"), ...text("hello"), 3, 100, 111, 0],
+        ]),
+        ...section(3, [[6]]),
+        ...section(7, [
+          exported("cast", 0, 0),
+          exported("charCodeAt", 0, 1),
+          exported("length", 0, 2),
+          exported("fromArray", 0, 3),
+          exported("intoArray", 0, 4),
+          exported("makeArray", 0, 5),
+          exported("hello", 3, 0),
+        ]),
+        ...section(10, [[7, 0, 32, 0, 251, 7, 3, 11]]),
+      ]);
+      const options = { builtins: ["js-string"], importedStringConstants: "'" };
+      const module = new WebAssembly.Module(bytes, options);
+      const exports = new WebAssembly.Instance(module).exports as Record<
+        string,
+        (...args: Array<unknown>) => unknown
+      >;
+      const call = (name: string, ...args: Array<unknown>): unknown =>
+        settle(() => exports[name]?.(...args));
+      const array = exports.makeArray?.(4);
+      return {
+        imports: WebAssembly.Module.imports(module),
+        plainImports: WebAssembly.Module.imports(new WebAssembly.Module(bytes))
+          .length,
+        validate: [
+          WebAssembly.validate(bytes, options),
+          WebAssembly.validate(bytes, { builtins: ["js-string"] }),
+        ],
+        hello: (exports.hello as unknown as WebAssembly.Global)
+          .value as unknown,
+        cast: [call("cast", "x"), call("cast", 5), call("cast", null)],
+        charCodeAt: [call("charCodeAt", "ab", 1), call("charCodeAt", "ab", 2)],
+        length: call("length", "héllo"),
+        into: call("intoArray", "wasm", array, 0),
+        from: [
+          call("fromArray", array, 0, 4),
+          call("fromArray", array, 2, 4),
+          call("fromArray", array, 3, 2),
+          call("fromArray", array, 2, 5),
+          call("fromArray", null, 0, 0),
+        ],
+        intoTooLong: call("intoArray", "wasm!", array, 0),
+        cloned: settle(() => {
+          const copy = structuredClone(module);
+          const cast = new WebAssembly.Instance(copy).exports.cast as (
+            value: unknown,
+          ) => unknown;
+          return [WebAssembly.Module.imports(copy).length, cast("y")];
+        }),
+        catchable: settle(() => {
+          try {
+            exports.cast?.(1);
+          } catch (error) {
+            return error instanceof WebAssembly.RuntimeError;
+          }
+          return false;
+        }),
       };
     },
   },
