@@ -9,7 +9,7 @@ import { createServer as createHttp2Server } from "node:http2";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 import Counter from "./fixtures/Counter.svelte";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
@@ -50,9 +50,16 @@ await new Promise<void>((resolve) => {
 });
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-afterAll(() => {
-  server.close();
+const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
+const persistent = await chromium.launchPersistentContext(profile, {
+  channel: "chromium",
 });
+
+afterAll(async () => {
+  server.close();
+  await persistent.close();
+  rmSync(profile, { recursive: true, force: true });
+}, 60_000);
 
 const KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
@@ -152,29 +159,14 @@ async function probe(key: string): Promise<unknown> {
   return out;
 }
 
-const chromiumResults = new Map<boolean, unknown>();
-
-beforeAll(async () => {
-  for (const isGranted of [false, true]) {
-    const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
-    const context = await chromium.launchPersistentContext(profile, {
-      channel: "chromium",
-    });
-    try {
-      if (isGranted)
-        await context.grantPermissions(["notifications"], { origin });
-      const page = await context.newPage();
-      await page.goto(`${origin}/`);
-      chromiumResults.set(isGranted, await page.evaluate(probe, KEY));
-    } finally {
-      await context.close();
-      rmSync(profile, { recursive: true, force: true });
-    }
-  }
-}, 180_000);
-
 async function compare(isGranted: boolean): Promise<void> {
-  const expected = chromiumResults.get(isGranted);
+  await persistent.clearPermissions();
+  if (isGranted)
+    await persistent.grantPermissions(["notifications"], { origin });
+  const page = await persistent.newPage();
+  await page.goto(`${origin}/`);
+  const expected = await page.evaluate(probe, KEY);
+  await page.close();
   const app = render(Counter, { url: `${origin}/` });
   if (isGranted) app.permissions.set("notifications", "granted");
   try {
