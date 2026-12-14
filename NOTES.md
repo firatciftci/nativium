@@ -4,6 +4,41 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Change array by copy
+
+- Hermes patch `0050` adds `Array.prototype.toSorted` and the typed array `toReversed`, `toSorted`, and `with`, so the globals no longer load their core-js modules. The typed array methods make a new array of the same type, without `Symbol.species`, as the spec says. `sort` and `toSorted` throw V8's TypeError when the comparison function is neither a function nor `undefined`.
+- test262 passes the 74 tests that were skipped for these methods, and `test/hermes/change-array-by-copy.js` compares 24 cases with Chromium.
+
+### 2026-12-14: Invalid array lengths
+
+- `new Array(-1)`, `Array(1.5)`, and `[].length = -1` throw `RangeError: Invalid array length` as in V8, where Hermes wrote `invalid array length`. The Array constructor leaves no frame of its own in the stack trace, as in Chromium (Hermes patch `0049`). The test in patch 0029 that expected an `at new Array (<anonymous>)` frame was wrong, since Chromium shows none for any call shape.
+- `test/hermes/array-length-error.js` compares the messages and frames with Chromium.
+
+### 2026-12-14: BigInt and detached buffer errors use V8's words
+
+- Hermes patch `0048` makes these errors use V8's messages. A value that can't become a BigInt throws `Cannot convert 1 to a BigInt` (a SyntaxError for a string, a TypeError otherwise), and `BigInt(1.5)` throws `The number 1.5 cannot be converted to a BigInt because it is not an integer`. Mixing a BigInt with a number in arithmetic throws `Cannot mix BigInt and other types, use explicit conversions`, and converting a BigInt to a number throws `Cannot convert a BigInt value to a number`.
+- A method or getter of a typed array (or `DataView`) on a detached or out-of-bounds buffer throws `Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer` (or `get DataView.prototype.byteLength`). Hermes takes the method's name from the running built-in, so the call sites don't pass it. Constructing a typed array on a detached buffer throws `Cannot perform Construct on a detached ArrayBuffer`.
+- A probe of 28 cases matches Chromium.
+
+### 2026-12-14: Canonical numeric keys on typed arrays
+
+- V8 treats a key of a typed array that is a canonical numeric string but not an array index (`"-0"`, `"1.5"`, `"-1"`, `"Infinity"`, `"NaN"`, or the number `1.5`) as an integer index that is never valid. Reading it gives `undefined` without looking at the prototype, `in` gives `false`, and `delete` gives `true`. A write converts the value and stores nothing, and defining it throws `TypeError: Invalid typed array index`. Hermes stored such keys as ordinary properties (upstream T125334872).
+- Hermes patch `0047` checks the key in the slow paths of property access when the receiver is a typed array. The property cache never finds such a key, because a typed array never gets one as an own property. A test on the key's first character keeps names like `length` fast.
+- 42 test262 tests come off Hermes's skiplist and pass.
+
+### 2026-12-14: An async function's frame is its body
+
+- Hermes runs an async function as an outer function that hands an inner generator to `spawnAsync`, which resumes it with `Generator.prototype.next`. Its stack traces showed every piece of that: `at Generator.next (<anonymous>)`, `at spawn (<anonymous>)`, the outer function at the function's first line, and the promise job at the bottom. V8 shows only the body.
+- Hermes patch `0046` leaves out the outer function (a function whose kind is `Async`), the internal frames it calls, natives that internal code calls, and an internal frame with no JavaScript caller (a promise job). `Error.stackTraceLimit` now counts only the frames that show, as V8 does, where Hermes counted the hidden ones too and cut traces short.
+- In `test/hermes/stack-async-frames.js`, Hermes compares async functions called synchronously, async methods, async arrows, and the limit with Chromium. The `at async` frames that V8 adds after an `await` are deferred (see Deferred bugs).
+
+### 2026-12-14: Eval frames say where the code came from
+
+- V8 puts an eval or `new Function` frame at the place that evaluated it: `at eval (eval at f (app.js:5:25), <anonymous>:1:1)`, where `f` is the function that called eval and `<anonymous>:1:1` is the position in the evaluated source. When eval code calls eval again, V8 nests the origin: `eval at <anonymous> (eval at m (app.js:15:25))`. Eval code with a `//# sourceURL` (which Vite's module runner appends to every module) prints that URL as its location instead. Code that it evaluates names only the URL as its origin (`eval at drive (http://localhost:5173/src/drive.ts)`). V8 names the top level of eval code, the function that `new Function` makes, and any other unnamed function in eval code as `eval`. Hermes printed `at eval (:1:1)` and `at anonymous (:3:8)`.
+- When it runs eval code, Hermes patch `0045` records the origin from the innermost JavaScript frame and prints it ahead of the eval code's own location. If the caller has no debug info, the origin uses the `address at` form, so that a source map can symbolicate it. The bytecode format doesn't change.
+- Because the dev server's module runner runs each module through `new AsyncFunction`, an unnamed function in a dev build is named `eval` on devices, the same way V8 names it when that module runner runs in Chromium. Release builds load bytecode and aren't affected.
+- Hermes's `test/hermes/stack-eval-frames.js` checks thirteen cases against Chromium. On devices, `csp.ts` now reads an eval frame as `<anonymous>` with an empty file, as the headless host already did.
+
 ### 2026-12-14: Web Audio on web-audio-api-rs
 
 - `AudioContext`, `OfflineAudioContext`, `decodeAudioData()`, and the core nodes (gain, delay, biquad, IIR, oscillator, constant source, buffer source, stereo panner, panner, convolver, dynamics compressor, wave shaper, analyser, channel splitter, and channel merger) run on web-audio-api-rs 1.8.0 (https://crates.io/crates/web-audio-api, MIT) in `crates/audio`. The crate renders the graph on its own audio thread and plays it through cpal 0.18 (https://crates.io/crates/cpal, Apache-2.0), which uses Core Audio on iOS and AAudio on Android. The headless host renders without a device.
@@ -2756,7 +2791,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Hosts load images with Nuke 14.0.0 on iOS and Coil 3.6.3 on Android, which shares the app's OkHttp client. Both decode off the main thread, downsample to the view size, and keep a disk cache. Prior art checked: Expo Image (SDWebImage and Glide) and React Native core (its own loader and Fresco).
 - `fetch`, `Headers`, `Request`, `Response`, and `AbortController` run in JS over a small host transport. JS calls `request` and `cancelRequest`, which the host answers with `responded`, `received`, and `completed`. The hosts (URLSession on iOS, OkHttp 5.5.1 on Android) use their HTTP caches and don't follow redirects, because the runtime does (see the 2026-12-10 CORS entry). Cookies live in `HTTPCookieStorage.shared` on iOS and in `android.webkit.CookieManager` on Android. A request whose credentials flag is false goes without them (see the 2026-12-10 entry on fetch credentials). Our own code parses `URL` (see the 2026-12-10 entry on the URL parser) and serializes `structuredClone` (see the IndexedDB entry). Prior art checked: React Native's `fetch` (whatwg-fetch over XHR) and `expo/fetch`.
 - `IntersectionObserver` runs in JS. It checks its targets after every flush and every scroll report, using the core's rects (viewport coordinates with scroll applied), clipped by ancestors that hide overflow. It supports `root`, `rootMargin` in px and percent, and `threshold` lists.
-- Since Hermes V1 lacks `Array.prototype.toSorted`, `Array.fromAsync`, and the typed array `toSorted`, `toReversed`, and `with`, the globals load those core-js modules.
+- Since Hermes V1 lacks `Array.fromAsync`, the globals load that core-js module.
 - On iOS, CoreText draws characters such as ↩ with Apple Color Emoji, while WebKit draws them as text. The iOS text engine adds U+FE0E after an emoji whose default presentation is text, unless a selector, a skin tone, or a zero-width joiner already follows it, or a joiner comes before it.
 - The `frames` driver op scrolls a container over a distance and duration on the display link (CADisplayLink, Choreographer, or `requestAnimationFrame`), and reports long and dropped frames. Scrolling the feed 5,000 px in 3 s dropped no frames on the iOS simulator or in Chromium. Since the Android emulator draws with SwiftShader, its numbers mostly measure CPU rasterization. The emulator dropped one frame when freshly booted and 20 to 30 when busy, all reported as slow draw commands, while our scroll work stayed under 4 ms a frame.
 - Because the oracle stubs `fetch` on both sides, app pages render their loading state. The headless harness takes an `images` option that gives each `src` a natural size, loads images as it settles, and resets the root scroll for each render.
@@ -2810,6 +2845,10 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- On Karger, `packages/core/test/file-system-chromium.test.ts` sometimes ends with an unhandled `InvalidStateError: the file was already closed` after its worker probe passes, which fails `pnpm fast` even though every test passed. It happened in two of three runs on 2026-12-14.
+- An object whose prototype is a typed array gets its own property when a canonical numeric key such as `"-1"` is written to it, where V8 stops at the typed array's [[Set]] and stores nothing, because Hermes patch `0047` checks only the receiver. Two test262 tests stay skipped.
+- `Reflect.set` with an out-of-bounds integer key on a typed array and a different receiver doesn't follow the spec's TypedArraySetElement steps in Hermes. Seven test262 tests stay skipped.
+- Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
 - On native, `document.querySelectorAll("style")` and `document.styleSheets` don't list CSS that a module imports, because that CSS reaches the core through `addStyle` without a DOM node. On the web, Vite adds a `<style>` or `<link>` element for the same import.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
 - On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
@@ -2823,7 +2862,6 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Because Hermes has no async stack traces, its stacks stop at the first await, while V8 adds an `at async` frame for each async function that awaits the current one (`at async Foo.outer`).
 - V8 names a frame in `eval` code `eval` and adds where the code came from (`eval at f (app.js:3:7)`), while Hermes prints those frames like any other.
 
-- Converting a value that isn't a BigInt to one (as `Atomics.add` does on a `BigInt64Array`) throws Hermes's `invalid argument to BigInt()` instead of Chromium's `Cannot convert 1 to a BigInt`.
 - A focused `<body>` in a `designMode` document draws a focus ring both in the app's document and in a frame, while Chromium computes `outline-style: none` for it (a focused `contenteditable` element keeps its `auto` ring in both).
 
 - In the dev server, Vite's module runner awaits each import before it starts the next, so with top-level `await` a sibling import runs after the async module finishes (slow start, slow end, sibling), while Chromium and release builds run it as soon as the async module suspends (slow start, sibling, slow end).
