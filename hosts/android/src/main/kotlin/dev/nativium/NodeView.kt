@@ -9,6 +9,7 @@ import android.graphics.MaskFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
@@ -189,6 +190,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   fun recycle() {
     flags = 0
+    clip = null
     blend = 0
     applyEffects(Effects.NONE)
     piecesKey = 0
@@ -959,7 +961,15 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     canvas.drawTableEdges(effects.edges, effects.holes, density, fill)
     bitmap?.let { drawImage(canvas, it, w, h) }
     svg?.let { drawSvg(canvas, it, w, h) }
-    text?.let { drawText(canvas, it, shadows = true) }
+    text?.let {
+      val shift = clip?.takeIf { flags and CLIPS != 0 && scroll == null }
+      if (shift == null) return@let drawText(canvas, it, shadows = true)
+      val count = canvas.save()
+      clipPadding(canvas)
+      canvas.translate(-shift.x, -shift.y)
+      drawText(canvas, it, shadows = true)
+      canvas.restoreToCount(count)
+    }
   }
 
   private fun drawBox(canvas: Canvas, w: Float, h: Float) {
@@ -1216,11 +1226,20 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     canvas.drawOval(RectF(w * 0.2f, h * 0.2f, w * 0.8f, h * 0.8f), fill)
   }
 
+  private var clip: PointF? = null
+
+  fun clipOffset(offset: PointF?) {
+    if (clip == offset) return
+    clip = offset
+    invalidate()
+  }
+
   override fun dispatchDraw(canvas: Canvas) {
     val clips = flags and CLIPS != 0 && scroll == null
     if (clips) {
       canvas.save()
       clipPadding(canvas)
+      clip?.let { canvas.translate(-it.x, -it.y) }
     }
     super.dispatchDraw(canvas)
     if (clips) canvas.restore()

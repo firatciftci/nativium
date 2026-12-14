@@ -363,6 +363,9 @@ final class NodeView: UIView {
   private(set) var control: (any TextControl)?
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
+  var clipOffset = CGPoint.zero {
+    didSet { if let clipper, scroller == nil, clipper.bounds.origin != clipOffset { clipper.bounds.origin = clipOffset } }
+  }
   private(set) var embedded: UIView?
   private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
@@ -652,6 +655,7 @@ final class NodeView: UIView {
         clip.isUserInteractionEnabled = false
         addSubview(clip)
         clipper = clip
+        clip.bounds.origin = clipOffset
       }
       inset =
         node.clipContent
