@@ -579,7 +579,15 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
     let id = hit(at: point, surface: noNode)
     guard id != noNode else { return true }
-    return sn_core_touch_action(core, id) & (abs(delta.x) > abs(delta.y) ? 1 : 2) != 0
+    let needed: UInt8 =
+      switch (abs(delta.x) > abs(delta.y), delta.x > 0, delta.y > 0) {
+      case _ where delta == .zero: 15
+      case (true, true, _): 1
+      case (true, false, _): 2
+      case (false, _, true): 4
+      case (false, _, false): 8
+      }
+    return sn_core_touch_action(core, id) & needed != 0
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {

@@ -134,6 +134,9 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     nativeLayerTile(raw, width, height, ratio)
 
+  fun borderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray =
+    nativeBorderImagePieces(raw, width, height)
+
   fun decodeFont(data: ByteArray): ByteArray = if (handle == 0L) ByteArray(0) else nativeDecodeFont(handle, data)
 
   fun fontCoverage(data: ByteArray): IntArray? = if (handle == 0L) null else nativeFontCoverage(handle, data)
@@ -491,6 +494,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeTextPaint(handle: Long, id: Int): FloatArray
 
   private external fun nativeLayerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray
+
+  private external fun nativeBorderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray
   private external fun nativeDecodeFont(handle: Long, data: ByteArray): ByteArray
 
   private external fun nativeFontCoverage(handle: Long, data: ByteArray): IntArray?

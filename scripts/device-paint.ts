@@ -21,6 +21,8 @@ type Shot = {
   lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
   hit?: string;
+  panned?: [number, number];
+  typed?: [number, number, number];
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -135,6 +137,10 @@ details.marks[open] { anchor-name: --opened; }
 .scoped b { height: 4px; margin: 0; }
 @scope (.scoped) to (.stop) { b { background: rgb(30 200 60); } }
 .scoped .stop b { background: rgb(40 40 40); }
+.g > .imaged { position: absolute; top: 0; left: 238px; width: 42px; height: 30px; padding: 0; border: 0; }
+.imaged i { position: absolute; left: 1px; top: 1px; width: 12px; height: 8px; border: 4px solid rgb(40 40 40); border-image: linear-gradient(90deg, rgb(200 30 30) 50%, rgb(30 60 200) 50%) 8 fill / 1 / 1px stretch; }
+.imaged u { position: absolute; left: 24px; top: 2px; width: 8px; height: 10px; border: 4px solid rgb(40 40 40); border-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAIAAABvrngfAAAAOUlEQVR4nG3IMREAIBADwYigTo2ICEMEwk4ODmD4+jM3KVbY2Ca/4KCGTjVrCNRSPXfrbq2MldHQA3ehK63fIpy0AAAAAElFTkSuQmCC") 2 / 4px / 0 round space; }
+.imaged s { position: absolute; left: 2px; top: 22px; width: 30px; height: 2px; border: 3px solid rgb(40 40 40); border-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAYAAAAGCAIAAABvrngfAAAAOUlEQVR4nG3IMREAIBADwYigTo2ICEMEwk4ODmD4+jM3KVbY2Ca/4KCGTjVrCNRSPXfrbq2MldHQA3ehK63fIpy0AAAAAElFTkSuQmCC") 2 fill repeat; }
 .g > .imported { position: absolute; top: 0; left: 120px; width: 30px; height: 12px; padding: 0; border: 0; background: rgb(200 30 30); }
 .g > .smoothed { position: absolute; top: 0; left: 284px; width: 30px; height: 12px; padding: 0; border: 0; overflow: auto; scrollbar-width: none; scroll-behavior: smooth; }
 .smoothed b { height: 12px; margin: 0; background: rgb(200 30 30); }
@@ -184,7 +190,11 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe imported"></div>
 <div class="probe shut" id="sn-hidden"><b></b><b></b></div>
 <div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
-</div>`;
+<div class="probe imaged"><i></i><u></u><s></s></div>
+</div>
+<div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
+<input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
+<span id="sn-field-text" style="position: fixed; left: 0; top: 0; opacity: 0; font: 16px sans-serif">hello</span>`;
 const SETUP = `(() => {
   document.body.style.margin = "0";
   const host = document.createElement("div");
@@ -554,7 +564,11 @@ async function oracle(
   }
 }
 
-function drive(devPort: number, script: string, op = "eval"): string {
+function drive(
+  devPort: number,
+  script: string | Array<string>,
+  op = "eval",
+): string {
   return output("pnpm", [
     "--dir",
     lab,
@@ -566,7 +580,7 @@ function drive(devPort: number, script: string, op = "eval"): string {
     "--port",
     String(devPort),
     "--",
-    script,
+    ...(typeof script === "string" ? [script] : script),
   ]);
 }
 
@@ -645,7 +659,48 @@ async function native(): Promise<Shot> {
     const hit = JSON.parse(
       drive(devPort, 'String(globalThis.snHit ?? "nothing")'),
     ) as string;
-    return { ...measured, png, hit };
+    const [x, y] = JSON.parse(
+      JSON.parse(
+        drive(
+          devPort,
+          'JSON.stringify((({ left, top, width }) => [Math.round(left + width / 2), Math.round(top)])(document.getElementById("sn-pan").getBoundingClientRect()))',
+        ),
+      ) as string,
+    ) as [number, number];
+    const scrolled = (): number =>
+      Number(
+        JSON.parse(
+          drive(devPort, 'String(document.getElementById("sn-pan").scrollTop)'),
+        ),
+      );
+    const panned: [number, number] = [0, 0];
+    const drags: Array<[number, number]> = [
+      [100, 20],
+      [20, 100],
+    ];
+    for (const [index, [from, to]] of drags.entries()) {
+      drive(devPort, [x, y + from, x, y + to, 300].map(String), "drag");
+      await delay(1500);
+      panned[index] = scrolled();
+    }
+    const width = (id: string): number =>
+      Number(
+        JSON.parse(
+          drive(
+            devPort,
+            `String(document.getElementById("${id}").getBoundingClientRect().width)`,
+          ),
+        ),
+      );
+    const empty = width("sn-field");
+    drive(devPort, ["#sn-field", "hello"], "type");
+    await delay(500);
+    const typed: [number, number, number] = [
+      empty,
+      width("sn-field"),
+      width("sn-field-text"),
+    ];
+    return { ...measured, png, hit, panned, typed };
   } finally {
     try {
       if (dev.pid != null) process.kill(-dev.pid);
@@ -744,9 +799,21 @@ try {
   process.stdout.write(
     `a tap on the scrolled overflow: hidden box hit ${actual.hit}\n`,
   );
+  const [up, down] = actual.panned ?? [0, 0];
+  process.stdout.write(
+    `touch-action: pan-down scrolled to ${up} on an upward drag and to ${down} on the downward drag after it\n`,
+  );
+  const isGated = up > 0 && down === up;
+  const [empty, grown, text] = actual.typed ?? [0, 0, 0];
+  process.stdout.write(
+    `field-sizing: content grew from ${empty} to ${grown} for typed text ${text} wide\n`,
+  );
+  const isSized = Math.abs(grown - (empty - 1 + text)) <= 1;
   if (
-    lines.some((line) => !line.includes(": 0 wrong")) ||
-    actual.hit !== "the second child"
+    !isGated ||
+    !isSized ||
+    actual.hit !== "the second child" ||
+    lines.some((line) => !line.includes(": 0 wrong"))
   )
     process.exitCode = 1;
 } finally {

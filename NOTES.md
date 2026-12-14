@@ -151,6 +151,26 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Chromium gives idle callbacks the lowest priority, so a timer that is due always runs first. Because timers in Nativium have no priorities, the period checks each callback's timeout itself before it runs the callback.
 - `idle-chromium.test.ts` checks these against Chromium: the shape, the errors, the order (relative to timers, frames, and microtasks), the timeouts, and the thrown errors.
 
+### 2026-12-14: field-sizing
+
+- Nativium sizes a text input or textarea to its text when `field-sizing: content` is set, instead of `size`, `cols`, and `rows`. The text is the live value, which the DOM already mirrors into the core as the `value` attribute (a textarea without one falls back to its child text), or the placeholder when the value is empty. The width is the widest line, rounded up to a layout unit, and never less than 1px, as Chromium measures it. A textarea gets one row per line. When the core knows the width, it wraps the text greedily at spaces and breaks a word that doesn't fit onto a line of its own. `pre-wrap` with `overflow-wrap: break-word` does the same for simple text.
+- A menu-list `<select>` sizes to the selected option, not the widest one.
+- The hosts need no change, because typing updates the value attribute in the same event. The native field takes its frame from the core. `scripts/device-paint.ts` types into an empty field and checks that it grows by the width of the typed text.
+
+### 2026-12-14: directional touch-action
+
+- The core parses `pan-left`, `pan-right`, `pan-up`, and `pan-down` with the grammar Chromium uses: one value from each of the x and y groups, plus `pinch-zoom`. It computes them as one bit per direction, so `pan-x` is the left and right bits together. The computed value names `pan-x` or `pan-y` when both bits of a group are set, the way Chromium does.
+- The direction is the finger's, as in Chromium's `TouchActionFilter`: a finger moving right needs `pan-left`, and a finger moving down needs `pan-up`. The hosts decide once per gesture, from its first movement past the touch slop, and then let the pan continue both ways along that axis. On iOS, the scroll views check the pan's translation in `gestureRecognizerShouldBegin`. On Android, each scroll view asks the root view, which tracks where the touch went down, before it intercepts or handles a move.
+- `scripts/device-paint.ts` drags a hidden `pan-down` scroller up and then down to check that only the first drag scrolls it.
+
+### 2026-12-14: border-image
+
+- The core parses `border-image`, `-webkit-border-image`, and the five longhands into one value on the paint style. Computed values follow Chromium: slice numbers round to integers, but percentages don't, and `fill` comes last. When the source is `none`, the computed shorthand is just `none`. The prefixed shorthand adds `fill` to any slice it sets, while the `border` shorthand resets all five longhands.
+- The core works out the nine pieces itself (`sn_border_image_pieces`), the way it works out background tiles. The host passes in the image's natural size and gets back, for each piece, the source rect, the destination rect, the tile size, the first tile, and the step between tiles. The repeat rules follow CSS Backgrounds 3: `repeat` centers the tiles, `round` resizes them to a whole number, and `space` spreads whole tiles with equal gaps. When not even one tile fits, the piece draws nothing.
+- Piece edges land on device pixels the way Blink's `NinePieceImageGrid` places them. The core snaps the border image area from the box's true position (for boxes with a border image, it keeps the subpixel offset) and floors each edge width in device pixels. When two opposite widths fill the area exactly, the top or left width rounds and the other takes the rest. Tiles inside a piece keep their fractional positions.
+- A gradient source has no natural size, so the host renders it at the size of the border image area. `auto` widths fall back to the border widths. Because the image replaces the border styles only once it has loaded, a box shows its normal borders while a `url()` source loads or after it fails.
+- `border-image-outset` paints outside the border box: iOS draws the image on its own sublayer, and Android draws it outside the view's bounds, which its parents don't clip. The reference painter draws no CSS image layers, which is why it only leaves out the border styles for a gradient source.
+
 ### 2026-12-14: @scope
 
 - The core parses `@scope (<start>) to (<end>)` into a scope stack on each rule, the same way it tracks `@media` and `@layer`. A selector in a scoped rule that uses neither `:scope` nor `&` gets `:where(:scope)` and a descendant combinator in front, which means it matches descendants of the scoping root but not the root itself, as Chromium does. `&` becomes `:where(:scope)`, which has no specificity, while `:scope` counts as a pseudo-class. The end selectors get the same treatment, so `to (.stop)` never limits the root itself. An invalid start or end drops the whole rule.
@@ -2819,7 +2839,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - An absolutely positioned element with `display: contents` gets a box in the core, while Chromium keeps it as `contents` and lays its children out in flow.
 - When a point lands on the part of a block beside a float that the float doesn't cover, hit testing returns the parent instead of the block, while Chromium hits the block across its full width.
 - Writing to an index of `classList` or `attributes` defines an own property, where Chromium throws in strict mode and ignores the write in sloppy mode.
-- `touch-action` doesn't support `pan-left`, `pan-right`, `pan-up`, and `pan-down`; since the core doesn't zoom, `pinch-zoom` changes nothing.
+- Since the core doesn't zoom, `touch-action: pinch-zoom` changes nothing.
 - On devices, `scripts/webrtc/device.ts` runs each WPT file in the app's own realm, so an `<iframe src=".">` (as in the `sframe-transform` files) loads the dev app and makes the next file end in a harness error; those files stay out of the WebRTC subset until each one runs in a fresh frame.
 - If the first draw of an `<img>` happens before its bytes are decoded, it draws nothing, because the canvas decodes images itself instead of sharing the host's decoded image.
 - `alpha: false`, `fontStretch`, and `fontVariantCaps` on a canvas context are stored but don't change the drawing. On Android, `toDataURL("image/jpeg", 1)` keeps 4:2:0 chroma subsampling, while Chrome switches to 4:4:4 at that quality.
