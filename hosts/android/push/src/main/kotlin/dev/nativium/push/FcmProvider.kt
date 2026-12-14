@@ -44,6 +44,6 @@ public class NativiumMessagingService : FirebaseMessagingService() {
   }
 
   override fun onMessageReceived(message: RemoteMessage) {
-    PushDeliveries.deliver(message.data["subscription"] ?: "", message.data["payload"] ?: "")
+    PushDeliveries.deliver(applicationContext, message.data["subscription"] ?: "", message.data["payload"] ?: "")
   }
 }

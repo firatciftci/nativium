@@ -10,6 +10,7 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
     _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     NotificationResponses.shared.install()
+    BackgroundSync.register()
     return true
   }
 

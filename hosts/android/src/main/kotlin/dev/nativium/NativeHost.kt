@@ -14,7 +14,7 @@ import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import java.nio.ByteBuffer
 
-internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink {
+internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(14)
@@ -215,13 +215,13 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
 
-  fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>) {
+  override fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>) {
     if (handle != 0L) nativeResponded(handle, id, status, statusText, url, headers)
   }
 
-  fun received(id: Int, chunk: ByteArray) { if (handle != 0L) nativeReceived(handle, id, chunk) }
+  override fun received(id: Int, chunk: ByteArray) { if (handle != 0L) nativeReceived(handle, id, chunk) }
 
-  fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
+  override fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
 
   fun destroy() {
     modules.reset()
@@ -522,6 +522,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
       System.loadLibrary("hermesvm")
       System.loadLibrary("nativium")
     }
+
+    fun load() = Unit
 
     private val deviceName: String by lazy {
       val avd =
