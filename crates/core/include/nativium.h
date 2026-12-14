@@ -326,7 +326,9 @@ typedef struct {
 typedef struct {
   uint8_t kind;
   float x;
+  float y;
   float width;
+  float height;
   SnColor color;
 } SnTextSpan;
 
@@ -837,6 +839,13 @@ uint32_t sn_canvas_capture(double frame_rate);
 bool sn_canvas_capture_push(uint32_t source, uint32_t canvas, int64_t timestamp_us);
 
 const SnMediaTracks *sn_media_tracks(void);
+
+uint32_t sn_fake_capture(uint32_t kind,
+                         uint32_t width,
+                         uint32_t height,
+                         double frame_rate,
+                         uint32_t sample_rate,
+                         uint32_t channels);
 
 #ifdef __cplusplus
 }  // extern "C"

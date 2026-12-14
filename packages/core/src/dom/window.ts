@@ -117,6 +117,7 @@ import {
 } from "#web/media-session";
 import { tellWorkers } from "#web/messaging";
 import { part } from "#web/parts";
+import { installMediaDevices } from "#web/parts/capture";
 import {
   installWindowPerformance,
   rawTime,
@@ -1032,6 +1033,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installMediaDevices()),
     ...Object.getOwnPropertyDescriptors(installCredentials()),
     ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),

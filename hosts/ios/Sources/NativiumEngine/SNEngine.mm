@@ -1017,6 +1017,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
   nativium::installTracks(rt, host, _units);
   nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  if (nativium::unitCacheDirectory().empty()) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
+  }
   nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
   global.setProperty(rt, "__nativium", host);
 

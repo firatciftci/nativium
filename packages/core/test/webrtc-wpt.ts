@@ -8,12 +8,12 @@ import { chromium } from "playwright-core";
 export const WEBRTC_WPT_ROOT =
   process.env.SN_WEBRTC_WPT ??
   path.join(os.homedir(), ".cache/nativium/wpt-src/wpt-webrtc");
-export const WEBRTC_WPT_FOLDERS = [
+const CASE_FOLDERS = [
   "webrtc",
   "webrtc-encoded-transform",
-  "resources",
-  "common",
+  "mediacapture-streams",
 ];
+export const WEBRTC_WPT_FOLDERS = [...CASE_FOLDERS, "resources", "common"];
 export const WEBRTC_SUBSET: Array<string> = JSON.parse(
   readFileSync(
     path.join(import.meta.dirname, "fixtures/webrtc-wpt-subset.json"),
@@ -28,7 +28,7 @@ export function hasWebRTCWpt(): boolean {
 
 export function webrtcCases(): Array<string> {
   const names: Array<string> = [];
-  for (const folder of ["webrtc", "webrtc-encoded-transform"]) {
+  for (const folder of CASE_FOLDERS) {
     const files = readdirSync(path.join(WEBRTC_WPT_ROOT, folder));
     for (const name of files)
       if (name.endsWith(".html") && !name.includes("worker"))
@@ -94,6 +94,11 @@ export async function webrtcPage(
 
 export async function webrtcBrowser(args: Array<string>): Promise<Browser> {
   return chromium.launch({
-    args: [...args, "--disable-features=WebRtcHideLocalIpsWithMdns"],
+    args: [
+      ...args,
+      "--disable-features=WebRtcHideLocalIpsWithMdns",
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
+    ],
   });
 }

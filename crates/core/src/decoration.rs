@@ -60,7 +60,9 @@ pub struct TextPaint {
 pub struct HighlightSpan {
     pub kind: u8,
     pub x: f32,
+    pub y: f32,
     pub width: f32,
+    pub height: f32,
     pub color: Rgba,
 }
 

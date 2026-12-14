@@ -53,11 +53,13 @@ internal class TextDecor(val key: Long, values: FloatArray) {
     }
     strokeWidth = reader.float()
     strokeColor = reader.color()
-    highlights = List(reader.int()) { TextSpan(reader.int() == 1, reader.float(), reader.float(), reader.color()) }
+    highlights = List(reader.int()) {
+      TextSpan(reader.int() == 1, reader.float(), reader.float(), reader.float(), reader.float(), reader.color())
+    }
   }
 }
 
-internal class TextSpan(val isText: Boolean, val x: Float, val width: Float, val color: Int)
+internal class TextSpan(val isText: Boolean, val x: Float, val y: Float, val width: Float, val height: Float, val color: Int)
 
 internal class InkLine(val path: Path, val color: Int, val overText: Boolean)
 
@@ -122,6 +124,9 @@ internal class TextLayout(
       markPaint = chosen
       val metrics = chosen.fontMetrics
       for (x in marks) bounds.union(x, markBaseline + metrics.ascent, x + markWidth, markBaseline + metrics.descent)
+    }
+    for (span in decor.highlights) {
+      if (!span.isText) bounds.union(span.x * d, span.y * d, (span.x + span.width) * d, (span.y + span.height) * d)
     }
     if (decor.strokeWidth > 0f) bounds.inset(-decor.strokeWidth * d / 2f, -decor.strokeWidth * d / 2f)
     var reach = edge(bounds)

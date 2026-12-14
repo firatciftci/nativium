@@ -2517,7 +2517,6 @@ impl Config {
                 // safely implement loads/stores in the face of shared memory.
                 // Stack switching is not implemented, either.
                 if self.compiler_target().is_pulley() {
-                    unsupported |= WasmFeatures::THREADS;
                     unsupported |= WasmFeatures::STACK_SWITCHING;
                 }
 

@@ -10,6 +10,7 @@ import { connectCanvas } from "#web/canvas-commands";
 import { ConstructedDOMException } from "#web/events";
 import { FileReader } from "#web/file-reader";
 import { Blob, File } from "#web/form-data";
+import * as capture from "#web/parts/capture";
 import * as mediastream from "#web/parts/mediastream";
 import * as webrtc from "#web/parts/webrtc";
 import type { WptResult } from "./wasm-wpt.ts";
@@ -36,6 +37,7 @@ const globals = Object.entries({
   FileReader,
   ...webrtc,
   ...mediastream,
+  ...capture,
 });
 for (const [name, value] of globals)
   if (/^[A-Z]/.test(name)) Reflect.set(globalThis, name, value);
