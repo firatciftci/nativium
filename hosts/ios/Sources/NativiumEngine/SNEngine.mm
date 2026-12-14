@@ -17,6 +17,7 @@
 #include <jsi/jsi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
 #include <string>
@@ -152,13 +153,18 @@ std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
   return std::vector<uint8_t>(start, start + data.length);
 }
 
-std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+std::shared_ptr<const facebook::jsi::Buffer> bufferOf(NSData *_Nullable data) {
+  return data == nil ? nullptr : std::make_shared<DataBuffer>(data);
+}
+
+std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
   @autoreleasepool {
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
-    if (url == nil) return std::nullopt;
-    if (NSString *file = bundledFile(url, base, files)) return bytesOf([NSData dataWithContentsOfFile:file]);
-    if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
-    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
+    if (url == nil) return nullptr;
+    if (NSString *file = bundledFile(url, base, files))
+      return bufferOf([NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil]);
+    if (url.isFileURL) return bufferOf([NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil]);
+    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return nullptr;
     __block NSData *body = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSURLSessionDataTask *task = [NSURLSession.sharedSession
@@ -170,7 +176,7 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
         }];
     [task resume];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    return bytesOf(body);
+    return bufferOf(body);
   }
 }
 
@@ -321,6 +327,7 @@ static void wakePorts(void *context) {
   std::vector<uint32_t> _pendingScrollEnd;
   std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
   CADisplayLink *_link;
+  uint64_t _dueGeneration;
   double _frameLag;
   bool _following;
   int _depth;
@@ -383,6 +390,7 @@ static bool enter(SNEngine *engine, Body &&body) {
   bool ok = true;
   bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
+  if (isTask && engine->_core != nullptr && (engine->_link == nil || engine->_link.paused)) sn_core_observe(engine->_core, start);
   engine->_depth++;
   attempt(rt, [&] { body(rt); }, ok);
   if (engine->_depth > 1) {
@@ -1158,8 +1166,22 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
   if (!frames.empty()) enter(self, [&](jsi::Runtime &rt) { callHost(rt, "frameEnd"); });
-  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core))
+  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core)) {
     link.paused = YES;
+    [self wakeWhenDue];
+  }
+}
+
+- (void)wakeWhenDue {
+  double due = sn_core_next_due(_core);
+  if (!std::isfinite(due)) return;
+  uint64_t generation = ++_dueGeneration;
+  double delay = std::max(0.0, due + 1 - CACurrentMediaTime() * 1000);
+  __weak SNEngine *weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(delay * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+    SNEngine *strong = weak;
+    if (strong != nil && strong->_dueGeneration == generation) [strong wake];
+  });
 }
 
 - (void)advance:(double)now scrolled:(BOOL)scrolled {

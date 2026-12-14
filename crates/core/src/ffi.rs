@@ -779,7 +779,7 @@ pub unsafe extern "C" fn sn_core_clip(core: *mut SnCore, id: u32) -> SnClip {
         clip_levels,
         ..
     } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     clip_paths.clear();
     clip_levels.clear();
     let shift = frames.subpixels.get(&id).copied().unwrap_or_default();
@@ -824,7 +824,7 @@ pub struct SnMask {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_mask(core: *mut SnCore, id: u32) -> SnMask {
     let core = unsafe { &mut (*core).core };
-    core.update();
+    core.frame_update();
     core.svg_mask(id).map_or(
         SnMask {
             alpha: std::ptr::null(),
@@ -2129,6 +2129,24 @@ pub unsafe extern "C" fn sn_core_frame(core: *mut SnCore, start: f64, end: f64) 
 }
 
 /// # Safety
+/// `core` must be live. Returns the host time, in milliseconds, at which an animation the host
+/// plays reaches its next event, or infinity when none will.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_next_due(core: *mut SnCore) -> f64 {
+    let core = unsafe { &*core };
+    core.core.next_due().unwrap_or(f64::INFINITY)
+}
+
+/// # Safety
+/// `core` must be live. Moves the animation clock to the host time `now`, in milliseconds,
+/// without ticking, so reads see the animations the host plays where they are.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_observe(core: *mut SnCore, now: f64) {
+    let core = unsafe { &mut *core };
+    core.core.observe(now);
+}
+
+/// # Safety
 /// `core` must be live.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_animating(core: *mut SnCore) -> bool {
@@ -2585,7 +2603,7 @@ pub(crate) struct TextBuffers {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_text_paint(core: *mut SnCore, id: u32) -> SnTextPaint {
     let SnCore { core, text, .. } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     let paint = core
         .render_position(id)
         .and_then(|position| crate::decoration::text_paint(core, position))
@@ -3262,7 +3280,7 @@ pub unsafe extern "C" fn sn_core_svg(core: *mut SnCore, id: u32) -> SnSvg {
         svg_stops,
         ..
     } = unsafe { &mut *core };
-    core.update();
+    core.frame_update();
     let key = core.svg_key(id);
     if let Some((list, commands, origin)) = core.run_drawing(id) {
         return export_svg(

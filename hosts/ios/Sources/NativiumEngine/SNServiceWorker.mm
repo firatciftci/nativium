@@ -160,6 +160,7 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     sn_ports_channel(_root->id, ports);
     auto platform = SNMakeWorkerPlatform(baseURL, files, nil);
     platform->native = nullptr;
+    platform->isMemoryLimited = true;
     NSURLSession *session = _session;
     platform->extend = [host, session](jsi::Runtime &rt, jsi::Object &object, std::shared_ptr<nativium::WorkerPort> port) {
       install(rt, object, std::move(port), host, session);
