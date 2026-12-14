@@ -294,6 +294,7 @@ export function appManifest(shell: Shell): string {
       ? ""
       : '\n      <meta-data\n        android:name="android.app.shortcuts"\n        android:resource="@xml/shortcuts" />';
   const metadata = [
+    ...(shell.driver ? ['    <profileable android:shell="true" />'] : []),
     `    <meta-data\n      android:name="dev.nativium.origin"\n      android:value="${escapeXml(shell.origin ?? "")}" />`,
     ...(shell.driver
       ? [
