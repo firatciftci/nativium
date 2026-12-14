@@ -39,6 +39,7 @@ NS_SWIFT_SENDABLE
 typedef struct {
   void *_Nullable (*_Nonnull open)(SNWorkerLink *link);
   void (*_Nonnull close)(void *context);
+  void (*_Nonnull release)(void *context);
   double (*_Nonnull bind)(void *context, const char *name, const char *hash);
   SNNativeCall call;
   SNNativeObserve observe;

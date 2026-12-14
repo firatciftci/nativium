@@ -1566,6 +1566,8 @@ class SwiftWorkerNative final : public nativium::WorkerNative {
 
   double control(jsi::Runtime &, double target, int op) override { return natives_.control(context_, target, op); }
 
+  void release() override { natives_.release(context_); }
+
   void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
     scratch_ = data;
     scratchSize_ = size;

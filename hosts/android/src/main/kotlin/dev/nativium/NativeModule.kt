@@ -409,6 +409,8 @@ public abstract class NativeModule(
 
   internal open fun detach() {}
 
+  internal open fun release() {}
+
   public abstract val nativeSignatures: Array<String>
 
   @Keep
@@ -533,6 +535,10 @@ internal class NativeModules(
   }
 
   fun moduleOf(name: String): NativeModule? = modules[name]
+
+  fun release() {
+    for (module in synchronized(modules) { modules.values.toList() }) module.release()
+  }
 
   fun emit(id: Int, data: ByteArray?, target: Double): ByteArray? = host.emitSpec(id, data, target)
 

@@ -756,6 +756,16 @@ class AndroidWorkerNative final : public nativium::WorkerNative {
 
   jlong handle() const { return reinterpret_cast<jlong>(port_); }
 
+  void release() override {
+    JNIEnv* e = env();
+    if (link_ == nullptr || e == nullptr) return;
+    jclass type = e->GetObjectClass(link_->owner());
+    jmethodID release = e->GetMethodID(type, "release", "()V");
+    e->DeleteLocalRef(type);
+    e->CallVoidMethod(link_->owner(), release);
+    if (e->ExceptionCheck()) e->ExceptionClear();
+  }
+
   void open(JNIEnv* e, jobject natives) { link_ = std::make_unique<NativeLink>(e, natives, nativeObserve); }
 
   jsi::Value bind(jsi::Runtime& rt, const jsi::Value* args) override { return link_->bind(rt, env(), args); }
