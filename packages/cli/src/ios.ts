@@ -14,6 +14,7 @@ import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
+import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 
 const OPTIONAL_UNITS = new Set([
   "NativiumGPU",
@@ -399,6 +400,14 @@ function swiftPackages(packages: Array<SwiftPackage>): IosProject["packages"] {
   return out;
 }
 
+function wasmSources(
+  project: string,
+): Array<{ path: string; buildPhase: string }> {
+  return existsSync(path.join(project, "wasm", "code.s"))
+    ? [{ path: "wasm/code.s", buildPhase: "sources" }]
+    : [];
+}
+
 export function iosProject(
   shell: Shell,
   ios: Host,
@@ -464,6 +473,7 @@ export function iosProject(
             : [
                 "Sources",
                 { path: "app", type: "folder", buildPhase: "resources" },
+                ...wasmSources(project),
               ]),
         ],
         dependencies: [
@@ -649,6 +659,14 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, "app"), "ios");
+  if (app.linked.families.includes("wasm")) {
+    precompileWasm(app.bundle, path.join(project, "app"));
+    embedNativeWasm(
+      app.bundle,
+      project,
+      simulator ? "aarch64-apple-ios-sim" : "aarch64-apple-ios",
+    );
+  }
   write(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",

@@ -22,6 +22,7 @@ import {
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { isCrossOriginIsolated } from "./isolation.ts";
+import { whenActivated } from "./prerender.ts";
 import { RUNTIME_PATH } from "./runtime-path.ts";
 import Sockets from "./sockets.native.ts";
 import { trustedString } from "./trusted-types.ts";
@@ -98,6 +99,21 @@ const collected = new FinalizationRegistry<number>((id) => {
   receivers.delete(id);
   state.host?.portClose?.(id);
 });
+
+export function joinGroup(
+  name: string,
+  receive: (value: unknown) => void,
+): ((value: unknown) => void) | null {
+  const id = state.host?.portJoin?.(name) ?? 0;
+  if (id === 0) return null;
+  listen(id, (kind, data, ports) => {
+    const opened = kind === MESSAGE ? open(data, ports) : null;
+    if (opened != null) receive(opened.data);
+  });
+  return (value) => {
+    post(id, MESSAGE, value, "");
+  };
+}
 
 export function serveStorage(handler: RelayHandler): void {
   state.storage = handler;
@@ -330,10 +346,13 @@ export class BroadcastChannel extends EventTarget {
         "Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.",
       );
     const named = String(name);
-    const id = host().portJoin?.(named) ?? 0;
+    const id = host().portJoin?.(`channel ${named}`) ?? 0;
     broadcasts.slots.set(this, { id, name: named });
     listen(id, (kind, data, ports) => {
-      if (kind === MESSAGE) deliver(this, data, ports);
+      if (kind !== MESSAGE) return;
+      whenActivated(() => {
+        if (broadcasts.slot(this).id != null) deliver(this, data, ports);
+      });
     });
   }
 
@@ -619,26 +638,27 @@ export class Worker extends EventTarget {
       receiveFromWorker(this, kind, data, ports);
     });
     const navigator = globalThis.navigator as Navigator | undefined;
-    slot.id = native.workerStart(
-      theirs,
-      JSON.stringify({
-        url: href,
-        name: options.name ?? "",
-        type,
-        port: theirs,
-        runtime: runtimeURL(),
-        languages: navigator?.languages ?? [],
-        intl: native.intl === true,
-        identity: currentIdentity(),
-        platform: native.platform ?? "",
-        crossOriginIsolated: isCrossOriginIsolated(),
-        policies: /^(?:blob|data):/u.test(href)
-          ? serializedPolicies(policies)
-          : policyState.response,
-        responsePolicies: policyState.response,
-        service: options[SERVICE_WORKER],
-      }),
-    );
+    const config = JSON.stringify({
+      url: href,
+      name: options.name ?? "",
+      type,
+      port: theirs,
+      runtime: runtimeURL(),
+      languages: navigator?.languages ?? [],
+      intl: native.intl === true,
+      identity: currentIdentity(),
+      platform: native.platform ?? "",
+      crossOriginIsolated: isCrossOriginIsolated(),
+      policies: /^(?:blob|data):/u.test(href)
+        ? serializedPolicies(policies)
+        : policyState.response,
+      responsePolicies: policyState.response,
+      service: options[SERVICE_WORKER],
+    });
+    whenActivated(() => {
+      if (slot.port != null)
+        slot.id = native.workerStart?.(theirs, config) ?? 0;
+    });
   }
 
   postMessage(message: unknown, options?: unknown): void {

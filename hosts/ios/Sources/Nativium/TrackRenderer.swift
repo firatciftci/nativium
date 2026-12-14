@@ -67,7 +67,7 @@ final class TrackRenderer: @unchecked Sendable {
     size = .zero
     last = nil
     lock.unlock()
-    layer.sampleBufferRenderer.flush(removingDisplayedImage: true) {}
+    renderer.flush(removingDisplayedImage: true) {}
   }
 
   private func render(_ frame: SnVideoFrame) {

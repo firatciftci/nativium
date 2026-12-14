@@ -938,6 +938,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
     return jsi::Value::undefined();
   });
+  method(host, "prerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate enginePrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "cancelPrerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineCancelPrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
   method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
   });
@@ -996,6 +1004,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     method(store, "clear", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
       [engine->_delegate engineStorageClear:scope];
       return jsi::Value::undefined();
+    });
+    method(store, "version", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+      return jsi::Value([engine->_delegate engineStorageVersion:scope]);
     });
     host.setProperty(rt, stores[scope], store);
   }
@@ -1314,6 +1325,15 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)visibility:(BOOL)hidden {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+}
+
+- (void)markPrerendering {
+  jsi::Runtime &rt = *_runtime;
+  rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+}
+
+- (void)activate {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {

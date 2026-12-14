@@ -5,6 +5,7 @@ import { headlessWebRTC } from "#headless-gl";
 import * as webrtc from "#web/parts/webrtc";
 import {
   answer,
+  certificates,
   exchange,
   loopback,
   offer,
@@ -39,6 +40,11 @@ describe.runIf(isAvailable)("webRTC against Chromium", () => {
   it("validates arguments with Chromium's errors", async () => {
     const expected = await page.evaluate(validation);
     expect(await validation()).toEqual(expected);
+  }, 30_000);
+
+  it("generates and uses certificates as Chromium does", async () => {
+    const expected = await page.evaluate(certificates);
+    expect(await certificates()).toEqual(expected);
   }, 30_000);
 
   it("talks to a Chromium peer", async () => {

@@ -8,6 +8,10 @@
     <receiver
       android:name="dev.nativium.NotificationTriggerReceiver"
       android:exported="false" />
+    <service
+      android:name="dev.nativium.SyncJobService"
+      android:exported="true"
+      android:permission="android.permission.BIND_JOB_SERVICE" />
     <provider
       android:name="dev.nativium.ClipboardProvider"
       android:authorities="${applicationId}.nativium.clipboard"

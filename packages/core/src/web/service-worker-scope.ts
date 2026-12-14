@@ -1,3 +1,8 @@
+import type {
+  BackgroundFetchBackend,
+  BackgroundFetchInfo,
+  ResponseWire,
+} from "./background-fetch-objects.ts";
 import type { EventTarget } from "./events.ts";
 import type { MessagePort } from "./messaging.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
@@ -7,6 +12,13 @@ import type {
   VersionInfo,
   WorkerState,
 } from "./service-worker-objects.ts";
+import {
+  applyBackgroundFetch,
+  BackgroundFetchRegistration,
+  closeRecords,
+  registrationOf,
+  uiOptionsOf,
+} from "./background-fetch-objects.ts";
 import { transferList } from "./clone.ts";
 import {
   dispatch,
@@ -512,6 +524,93 @@ export class PushSubscriptionChangeEvent extends ExtendableEvent {
 }
 idl(PushSubscriptionChangeEvent);
 
+const backgroundFetchKeys = new WeakMap<BackgroundFetchRegistration, string>();
+
+const backgroundFetchSlots = slotted<{
+  registration: BackgroundFetchRegistration;
+  isCalled: boolean;
+  backend: BackgroundFetchBackend | null;
+}>();
+
+export class BackgroundFetchEvent extends ExtendableEvent {
+  constructor(...args: Array<unknown>) {
+    const name =
+      new.target === BackgroundFetchUpdateUIEvent
+        ? "BackgroundFetchUpdateUIEvent"
+        : "BackgroundFetchEvent";
+    if (args.length < 2) throw missingArguments(name, 2, args.length);
+    const init = args[1];
+    const registration: unknown =
+      init == null ? undefined : Reflect.get(new Object(init), "registration");
+    const prefix = `Failed to construct '${name}': Failed to read the 'registration' property from 'BackgroundFetchEventInit': `;
+    if (registration === undefined)
+      throw new TypeError(`${prefix}Required member is undefined.`);
+    if (!(registration instanceof BackgroundFetchRegistration))
+      throw new TypeError(
+        `${prefix}Failed to convert value to 'BackgroundFetchRegistration'.`,
+      );
+    super(String(args[0]), init as EventInit);
+    backgroundFetchSlots.slots.set(this, {
+      registration,
+      isCalled: false,
+      backend: null,
+    });
+  }
+
+  get registration(): BackgroundFetchRegistration {
+    return backgroundFetchSlots.slot(this).registration;
+  }
+}
+idl(BackgroundFetchEvent);
+
+export class BackgroundFetchUpdateUIEvent extends BackgroundFetchEvent {
+  async updateUI(options: unknown = {}): Promise<void> {
+    const slot = backgroundFetchSlots.slot(this);
+    const prefix =
+      "Failed to execute 'updateUI' on 'BackgroundFetchUpdateUIEvent': ";
+    const extended = extendable.of(this);
+    if (!extended.isActive && extended.promises.size === 0)
+      throw new DOMException(
+        `${prefix}ExtendableEvent is no longer active.`,
+        "InvalidStateError",
+      );
+    if (slot.isCalled)
+      throw new DOMException(
+        `${prefix}updateUI may only be called once.`,
+        "InvalidStateError",
+      );
+    slot.isCalled = true;
+    const ui = uiOptionsOf(options, "BackgroundFetchUIOptions", prefix);
+    const key = backgroundFetchKeys.get(slot.registration);
+    if (key != null && slot.backend != null)
+      await slot.backend.updateUI(key, ui);
+  }
+}
+idl(BackgroundFetchUpdateUIEvent);
+
+function backgroundFetchEvents(
+  backend: BackgroundFetchBackend,
+): Record<string, (init: Record<string, unknown>) => Event> {
+  const make =
+    (type: string, isUpdatable: boolean) =>
+    (init: Record<string, unknown>): Event => {
+      const info = init.registration as BackgroundFetchInfo;
+      const registration = registrationOf(info, backend);
+      backgroundFetchKeys.set(registration, info.key);
+      const event = isUpdatable
+        ? new BackgroundFetchUpdateUIEvent(type, { registration })
+        : new BackgroundFetchEvent(type, { registration });
+      backgroundFetchSlots.slot(event).backend = backend;
+      return event;
+    };
+  return {
+    backgroundfetchsuccess: make("backgroundfetchsuccess", true),
+    backgroundfetchfail: make("backgroundfetchfail", true),
+    backgroundfetchabort: make("backgroundfetchabort", false),
+    backgroundfetchclick: make("backgroundfetchclick", false),
+  };
+}
+
 const clientSlots = slotted<ClientInfo>();
 
 export class Client {
@@ -690,6 +789,26 @@ export function serviceScope({
       void call("closeNotification", id);
     },
   });
+  const backgroundFetch: BackgroundFetchBackend = {
+    fetch: async () => {
+      throw new TypeError("Background fetch is unavailable in workers.");
+    },
+    get: async (target, id) =>
+      call(
+        "backgroundFetchGet",
+        target,
+        id,
+      ) as Promise<BackgroundFetchInfo | null>,
+    ids: async (target) =>
+      call("backgroundFetchIds", target) as Promise<Array<string>>,
+    abort: async (key) => call("backgroundFetchAbort", key) as Promise<boolean>,
+    response: async (key, index) =>
+      call("backgroundFetchResponse", key, index) as Promise<ResponseWire>,
+    updateUI: async (key, options) => {
+      await call("backgroundFetchUpdateUI", key, options);
+    },
+  };
+  const allEvents = { ...events, ...backgroundFetchEvents(backgroundFetch) };
   const realm = new ServiceRealm({
     postMessage: (worker, message, transfer, prefix) => {
       send(["postWorker", worker, message], prefix, transfer);
@@ -721,6 +840,8 @@ export function serviceScope({
       permissionState: async () =>
         call("pushPermission") as Promise<PermissionState>,
     },
+    backgroundFetch,
+    isWorker: true,
     sync: {
       register: async (target, tag) => {
         await call("syncRegister", target, tag);
@@ -769,6 +890,10 @@ export function serviceScope({
         realm.setState(Number(rest[0]), rest[1] as WorkerState);
         break;
       }
+      case "backgroundFetch": {
+        applyBackgroundFetch(rest[0] as BackgroundFetchInfo);
+        break;
+      }
       case "updatefound": {
         realm.updateFound(String(rest[0]));
         break;
@@ -797,7 +922,7 @@ export function serviceScope({
       }
       case "event": {
         const [eventId, type, init] = rest;
-        const make = events[String(type)];
+        const make = allEvents[String(type)];
         const event =
           make == null
             ? new ExtendableEvent(String(type))
@@ -808,6 +933,8 @@ export function serviceScope({
             event as ExtendableEvent,
             reportError,
           );
+          if (event instanceof BackgroundFetchEvent)
+            closeRecords(event.registration);
           send(["done", eventId, outcome === "fulfilled"]);
         })();
         break;
@@ -847,6 +974,8 @@ export function serviceEvents(): Record<
 }
 
 export const serviceScopeInterfaces = {
+  BackgroundFetchEvent,
+  BackgroundFetchUpdateUIEvent,
   Client,
   Clients,
   ExtendableEvent,

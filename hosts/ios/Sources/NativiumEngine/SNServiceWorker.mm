@@ -119,11 +119,11 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
     [owner serviceClose:text(rt, args[0])];
     return jsi::Value::undefined();
   }));
-  service.setProperty(rt, "budget", hostFunction(rt, "budget", 0, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
-    return jsText(rt, [owner serviceBudget]);
+  service.setProperty(rt, "load", hostFunction(rt, "load", 1, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    return jsText(rt, [owner serviceLoad:text(rt, args[0])]);
   }));
-  service.setProperty(rt, "saveBudget", hostFunction(rt, "saveBudget", 1, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
-    [owner serviceSaveBudget:text(rt, args[0])];
+  service.setProperty(rt, "save", hostFunction(rt, "save", 2, [owner](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
+    [owner serviceSave:text(rt, args[0]) value:args[1].isString() ? text(rt, args[1]) : nil];
     return jsi::Value::undefined();
   }));
   service.setProperty(rt, "finish", hostFunction(rt, "finish", 0, [owner](jsi::Runtime &, const jsi::Value &, const jsi::Value *, size_t) {
@@ -196,6 +196,13 @@ void install(jsi::Runtime &rt, jsi::Object &host, std::shared_ptr<nativium::Work
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
   if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
   return static_cast<double>(info.phys_footprint);
+}
+
++ (double)peakFootprint {
+  task_vm_info_data_t info;
+  mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+  return static_cast<double>(info.ledger_phys_footprint_peak);
 }
 
 @end

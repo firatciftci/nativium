@@ -15,6 +15,7 @@ import {
 } from "./wasm/convert.ts";
 import { createExceptions } from "./wasm/exceptions.ts";
 import { CREATE, detach, IMPORT_JS, STATUS } from "./wasm/host.ts";
+import { createJspi } from "./wasm/jspi.ts";
 import { Runtime } from "./wasm/runtime.ts";
 import { STRING_BUILTINS, stringBuiltins } from "./wasm/strings.ts";
 
@@ -28,7 +29,11 @@ type ExternType =
   | { kind: "table"; type: Limits & { element: string } }
   | { kind: "global"; type: GlobalType }
   | { kind: "tag"; type: FuncType };
-type ImportEntry = ExternType & { module: string; name: string };
+type ImportEntry = ExternType & {
+  module: string;
+  name: string;
+  offset?: number;
+};
 type ExportEntry = ExternType & { name: string; index?: number };
 type Description = {
   imports: Array<ImportEntry>;
@@ -189,6 +194,10 @@ function compileOptions(value: unknown): CompileOptions {
   };
 }
 
+function at(entry: ImportEntry): string {
+  return entry.offset == null ? "" : ` @+${entry.offset}`;
+}
+
 function provision(
   description: Description,
   options: CompileOptions,
@@ -202,13 +211,13 @@ function provision(
       return entry.kind === "function" &&
         JSON.stringify(entry.type) === JSON.stringify(builtin)
         ? true
-        : `Imported builtin function "${STRING_MODULE}" "${entry.name}" has incorrect signature`;
+        : `Imported builtin function "${STRING_MODULE}" "${entry.name}" has incorrect signature${at(entry)}`;
     if (entry.module !== options.constants) return false;
     return entry.kind === "global" &&
       !entry.type.mutable &&
       EXTERN_TYPES.has(entry.type.value)
       ? true
-      : `String constant import #${index} "${entry.name}" must be an immutable global subtyping externref`;
+      : `String constant import #${index} "${entry.name}" must be an immutable global subtyping externref${at(entry)}`;
   });
 }
 
@@ -278,7 +287,8 @@ export function createWebAssembly(
   const CompileError = defineError("CompileError");
   const LinkError = defineError("LinkError");
   const RuntimeError = defineError("RuntimeError");
-  const runtime = new Runtime(factory, RuntimeError);
+  const SuspendError = defineError("SuspendError");
+  const runtime = new Runtime(factory, RuntimeError, SuspendError);
   const { host } = runtime;
   const { internal } = factory;
   const forward = (name: string): Callable | null =>
@@ -737,6 +747,7 @@ export function createWebAssembly(
   }
 
   const { RawTag, RawException, jsTag } = createExceptions(runtime);
+  const { RawSuspending, suspending, promising } = createJspi(runtime);
 
   const importGlobal = (entry: ImportEntry, value: unknown): number => {
     const handle = RawGlobal.handle(value);
@@ -762,6 +773,12 @@ export function createWebAssembly(
     (entry: ImportEntry, value: unknown) => [number, number] | string
   > = {
     function: (entry, value) => {
+      const suspended = suspending(value);
+      if (suspended != null)
+        return [
+          IMPORT_JS,
+          runtime.importFunction(suspended, entry.type as FuncType, true),
+        ];
       if (typeof value !== "function")
         return "function import requires a callable";
       const handle = runtime.functionHandle(value);
@@ -1069,6 +1086,9 @@ export function createWebAssembly(
 
   const namespace = {};
   defineMethods(namespace, {
+    promising(func: unknown): unknown {
+      return promising(func);
+    },
     async compile(source: unknown, ...rest: Array<unknown>): Promise<unknown> {
       const native = forward("compile");
       if (native != null) return native(source, ...rest);
@@ -1148,9 +1168,11 @@ export function createWebAssembly(
     Global: expose(RawGlobal, "Global"),
     Tag: expose(RawTag, "Tag"),
     Exception: expose(RawException, "Exception", 2),
+    Suspending: expose(RawSuspending, "Suspending"),
     CompileError,
     LinkError,
     RuntimeError,
+    SuspendError,
   };
   for (const [name, value] of Object.entries(members))
     Object.defineProperty(namespace, name, {

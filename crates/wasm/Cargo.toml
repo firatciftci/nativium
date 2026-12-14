@@ -8,7 +8,10 @@ version.workspace = true
 crate-type = ["rlib", "staticlib"]
 
 [dependencies]
-wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "pulley", "gc", "gc-drc", "std", "threads"] }
+sha2 = "0.10"
+wasm-encoder = { version = "0.263", default-features = false, features = ["std", "wasmparser"] }
+wasmparser = { version = "0.263", default-features = false, features = ["std", "validate", "features", "simd"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = ["runtime", "cranelift", "pulley", "gc", "gc-drc", "std", "threads", "async"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

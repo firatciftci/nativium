@@ -6,6 +6,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <optional>
 #include <map>
 #include <span>
@@ -36,6 +37,8 @@
 #include "nativium.h"
 #include "pc/video_track_source.h"
 #include "rtc_base/crypto_random.h"
+#include "rtc_base/rtc_certificate_generator.h"
+#include "rtc_base/ssl_fingerprint.h"
 #include "rtc_base/time_utils.h"
 #include "nativium_webrtc_abi.h"
 #include "p2p/base/basic_packet_socket_factory.h"
@@ -74,6 +77,7 @@ enum Op : uint32_t {
   kGetStats = 24,
   kCanInsertDtmf = 25,
   kInsertDtmf = 26,
+  kGenerateCertificate = 27,
 };
 
 enum Event : uint32_t {
@@ -721,7 +725,21 @@ class Engine {
         channel = std::move(foundChannel->second);
         channels_.erase(foundChannel);
       }
+      certificates_.erase(id);
     }
+  }
+
+  uint32_t addCertificate(webrtc::scoped_refptr<webrtc::RTCCertificate> certificate) {
+    uint32_t id = nextHandle++;
+    std::lock_guard<std::mutex> lock(mutex_);
+    certificates_[id] = std::move(certificate);
+    return id;
+  }
+
+  webrtc::scoped_refptr<webrtc::RTCCertificate> certificate(uint32_t id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto found = certificates_.find(id);
+    return found == certificates_.end() ? nullptr : found->second;
   }
 
   std::unique_ptr<webrtc::PortAllocator> allocator() {
@@ -747,6 +765,7 @@ class Engine {
   std::mutex mutex_;
   std::unordered_map<uint32_t, std::shared_ptr<Peer>> peers_;
   std::unordered_map<uint32_t, std::shared_ptr<Channel>> channels_;
+  std::unordered_map<uint32_t, webrtc::scoped_refptr<webrtc::RTCCertificate>> certificates_;
 };
 
 Engine *instance = nullptr;
@@ -1233,6 +1252,10 @@ double createPeer(Reader &reader, void *out, size_t size) {
   webrtc::PeerConnectionInterface::RTCConfiguration config;
   config.set_stats_timestamp_with_environment_clock(false);
   readConfiguration(reader, config);
+  int certificates = reader.integer();
+  for (int i = 0; i < certificates; i++)
+    if (webrtc::scoped_refptr<webrtc::RTCCertificate> found = engine().certificate(static_cast<uint32_t>(reader.number())))
+      config.certificates.push_back(found);
   auto peer = std::make_shared<Peer>();
   peer->id = nextHandle++;
   peer->observer = std::make_unique<PeerObserver>(peer->id);
@@ -1358,8 +1381,36 @@ double send(Channel &channel, Reader &reader, const void *data, size_t length) {
   return 1;
 }
 
+double generateCertificate(Reader &reader) {
+  uint32_t request = static_cast<uint32_t>(reader.number());
+  bool isRsa = reader.flag();
+  int modulus = reader.integer();
+  double expires = reader.number();
+  std::thread([request, isRsa, modulus, expires] {
+    webrtc::KeyParams params = isRsa ? webrtc::KeyParams::RSA(modulus, webrtc::kRsaDefaultExponent) : webrtc::KeyParams::ECDSA(webrtc::EC_NIST_P256);
+    std::optional<uint64_t> lifetime;
+    if (expires >= 0) lifetime = static_cast<uint64_t>(expires);
+    webrtc::scoped_refptr<webrtc::RTCCertificate> certificate = webrtc::RTCCertificateGenerator::GenerateCertificate(params, lifetime);
+    Writer writer;
+    writer.number(kResult).number(request);
+    std::unique_ptr<webrtc::SSLFingerprint> fingerprint =
+        certificate != nullptr ? webrtc::SSLFingerprint::CreateFromCertificate(*certificate) : nullptr;
+    if (fingerprint == nullptr) {
+      writer.flag(false).error(webrtc::RTCError(webrtc::RTCErrorType::OPERATION_ERROR_WITH_DATA, "Failed to generate the certificate."));
+    } else {
+      std::string value = fingerprint->GetRfc4572Fingerprint();
+      std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      double expiry = static_cast<double>(certificate->Expires());
+      writer.flag(true).number(engine().addCertificate(certificate)).number(expiry).string(fingerprint->algorithm).string(value);
+    }
+    queue().push(writer);
+  }).detach();
+  return 1;
+}
+
 double run(uint32_t op, Reader &reader, void *out, size_t size, const void *data, size_t length) {
   if (op == kCreatePeer) return createPeer(reader, out, size);
+  if (op == kGenerateCertificate) return generateCertificate(reader);
   if (op == kOutputLevel) return speakerLevel();
   if (op == kSend || op == kCloseChannel || op == kChannelInfo) {
     std::shared_ptr<Channel> channel = engine().channel(static_cast<uint32_t>(reader.number()));

@@ -1,6 +1,7 @@
 import { nativeHost } from "@nativium/core/internal/renderer";
 import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
+import { platformProbes } from "#platform-probes";
 import {
   isolatedFixture,
   sharded,
@@ -26,12 +27,18 @@ type Tools = {
   measure: (range: Range) => unknown;
   text: (node: Node | null) => Text;
   name: (node: Node | null | undefined) => string;
+  walk: (
+    node: Node | null,
+    offset: number,
+    step: string,
+    count: number,
+  ) => Array<unknown>;
 };
 
 type Case = (document: Document, tools: Tools) => unknown;
 
 function tools(document: Document): Tools {
-  return {
+  const found: Tools = {
     pick: (id) => {
       const found = document.querySelector(`[data-id="${CSS.escape(id)}"]`);
       if (found == null) throw new Error(`no ${id}`);
@@ -54,7 +61,25 @@ function tools(document: Document): Tools {
         return `#text:${(node.textContent ?? "").slice(0, 6)}`;
       return (node as Element).localName;
     },
+    walk: (node, offset, step, count) => {
+      const selection = document.getSelection();
+      if (selection == null) return [];
+      if (node != null) selection.collapse(node, offset);
+      const [alter, direction, granularity] = step.split(" ", 3);
+      const states: Array<unknown> = [];
+      for (let index = 0; index < count; index++) {
+        selection.modify(alter, direction, granularity);
+        states.push([
+          found.name(selection.anchorNode),
+          selection.anchorOffset,
+          found.name(selection.focusNode),
+          selection.focusOffset,
+        ]);
+      }
+      return states;
+    },
   };
+  return found;
 }
 
 const RECTS: Record<string, Case> = {
@@ -286,6 +311,118 @@ group("selection styles and hit testing match Chromium", () => {
       expect(ours).toEqual(theirs);
     });
 });
+
+const MODIFY: Record<string, Case> = {
+  "characters across elements and collapsed spaces": (_, { pick, walk }) => [
+    ...walk(pick("mixed").firstChild, 0, "move forward character", 14),
+    ...walk(pick("spaces").firstChild, 0, "move forward character", 8),
+    ...walk(pick("spaces").firstChild, 3, "move backward character", 3),
+  ],
+  "words forward and backward": (_, { pick, walk }) => [
+    ...walk(pick("mixed").firstChild, 0, "move forward word", 8),
+    ...walk(pick("mixed").lastChild, 3, "move backward word", 8),
+  ],
+  "extending and moving a range": (document, { pick, walk }) => [
+    ...walk(pick("mixed").firstChild, 3, "extend forward word", 3),
+    ...walk(null, 0, "extend backward character", 2),
+    ...walk(null, 0, "move forward character", 1),
+    ...walk(pick("mixed").firstChild, 3, "extend backward word", 1),
+    ...walk(null, 0, "move backward word", 1),
+    document.getSelection()?.direction,
+  ],
+  "lines keep their x": (_, { pick, walk }) => [
+    ...walk(pick("wrap").firstChild, 8, "move forward line", 6),
+    ...walk(null, 0, "move backward line", 7),
+  ],
+  "line boundaries": (_, { pick, walk }) => [
+    ...walk(pick("wrap").firstChild, 8, "move forward lineboundary", 2),
+    ...walk(null, 0, "move backward lineboundary", 1),
+    ...walk(pick("wrap").firstChild, 20, "extend forward lineboundary", 1),
+    ...walk(pick("pre").firstChild, 2, "move forward lineboundary", 1),
+    ...walk(pick("pre").firstChild, 2, "move forward line", 2),
+  ],
+  "paragraphs and paragraph boundaries": (_, { pick, walk }) => [
+    ...walk(pick("mixed").firstChild, 4, "move forward paragraph", 4),
+    ...walk(null, 0, "move backward paragraph", 2),
+    ...walk(pick("second").firstChild, 3, "move forward paragraphboundary", 1),
+    ...walk(null, 0, "move backward paragraphboundary", 1),
+  ],
+  "sentences and document boundaries": (_, { pick, walk }) => [
+    ...walk(pick("mixed").firstChild, 4, "move forward sentenceboundary", 2),
+    ...walk(null, 0, "move backward sentence", 2),
+    ...walk(pick("second").firstChild, 3, "move backward documentboundary", 1),
+    ...walk(null, 0, "move forward documentboundary", 1),
+  ],
+  "left and right follow the paragraph direction": (_, { pick, walk }) => [
+    ...walk(pick("rtl").firstChild, 1, "move left character", 3),
+    ...walk(pick("rtl").firstChild, 1, "move right word", 2),
+    ...walk(pick("second").firstChild, 1, "move right character", 2),
+  ],
+  "a text field": (document, { pick }) => {
+    const field = pick("field") as HTMLInputElement;
+    field.focus();
+    field.setSelectionRange(2, 2);
+    const selection = document.getSelection();
+    const states: Array<unknown> = [];
+    for (const step of [
+      "move forward word",
+      "extend backward character",
+      "move backward word",
+      "extend forward lineboundary",
+      "move forward line",
+    ]) {
+      const [alter, direction, granularity] = step.split(" ", 3);
+      selection?.modify(alter, direction, granularity);
+      states.push([
+        field.selectionStart,
+        field.selectionEnd,
+        field.selectionDirection,
+      ]);
+    }
+    field.blur();
+    return states;
+  },
+  "arguments it ignores": (document, { pick, walk }) => {
+    walk(pick("second").firstChild, 2, "move forward character", 0);
+    const selection = document.getSelection();
+    selection?.modify();
+    selection?.modify("move", "forward");
+    selection?.modify("jump", "forward", "word");
+    selection?.modify("move", "up", "word");
+    selection?.modify("move", "forward", "letter");
+    const before = [selection?.focusOffset];
+    selection?.modify("EXTEND", "Forward", "Word");
+    selection?.removeAllRanges();
+    selection?.modify("move", "forward", "word");
+    return [...before, selection?.rangeCount];
+  },
+};
+
+group("Selection.modify matches Chromium", () => {
+  for (const [name, probe] of Object.entries(MODIFY))
+    test(name, async () => {
+      const ours = await headless(probe);
+      const theirs = await chromium(probe);
+      expect(ours).toEqual(theirs);
+    });
+});
+
+group(
+  "Selection.modify across paragraphs and soft wraps matches Chromium",
+  () => {
+    test("words, sentences, wraps, and a text field", async () => {
+      const source = platformProbes.selectionModify?.toString() ?? "";
+      await oracle.open(FIXTURE);
+      const theirs = await page.evaluate(`({ ${source} }).selectionModify({})`);
+      const component = await isolatedFixture(FIXTURE);
+      const app = render(component, { viewport: oracle.viewport });
+      app.settle();
+      const ours = await platformProbes.selectionModify?.({ edit: () => {} });
+      await app.destroy();
+      expect(ours).toEqual(theirs);
+    });
+  },
+);
 
 const DIFFERENT: Record<string, Case> = {
   "caret from point on a submit input": (document, { name }) => {

@@ -50,9 +50,16 @@ await new Promise<void>((resolve) => {
 });
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-afterAll(() => {
-  server.close();
+const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
+const persistent = await chromium.launchPersistentContext(profile, {
+  channel: "chromium",
 });
+
+afterAll(async () => {
+  server.close();
+  await persistent.close();
+  rmSync(profile, { recursive: true, force: true });
+}, 60_000);
 
 const KEY =
   "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U";
@@ -153,16 +160,13 @@ async function probe(key: string): Promise<unknown> {
 }
 
 async function compare(isGranted: boolean): Promise<void> {
-  const profile = mkdtempSync(path.join(tmpdir(), "nativium-push-"));
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: "chromium",
-  });
-  if (isGranted) await context.grantPermissions(["notifications"], { origin });
-  const page = await context.newPage();
+  await persistent.clearPermissions();
+  if (isGranted)
+    await persistent.grantPermissions(["notifications"], { origin });
+  const page = await persistent.newPage();
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe, KEY);
-  await context.close();
-  rmSync(profile, { recursive: true, force: true });
+  await page.close();
   const app = render(Counter, { url: `${origin}/` });
   if (isGranted) app.permissions.set("notifications", "granted");
   try {
@@ -175,7 +179,7 @@ async function compare(isGranted: boolean): Promise<void> {
 it("checks push subscriptions and push events as Chrome on Android does", async () => {
   await compare(false);
   await compare(true);
-}, 60_000);
+}, 30_000);
 
 it("subscribes, delivers encrypted pushes to the worker, and unsubscribes", async () => {
   const app = render(Counter, { url: `${origin}/` });

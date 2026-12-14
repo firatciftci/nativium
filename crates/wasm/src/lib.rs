@@ -1,22 +1,26 @@
 mod describe;
 mod engine;
 mod ffi;
+mod legacy;
 #[cfg(unix)]
 pub mod linear;
 mod messages;
+mod native;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use wasmtime::CallOutcome;
 use wasmtime::{
     AnyRef, AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
     ExternType, Func, FuncType, Global, GlobalType, HeapTopType, HeapType, I31, Instance, Memory,
     MemoryType, Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
-    SharedMemory, Store, StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap,
-    Val, ValType,
+    SharedMemory, Store, StoreContextMut, SuspendedCall, Table, TableType, Tag, TagType,
+    ThrownException, Trap, Val, ValType,
 };
 
+pub use engine::{IOS_DEVICE, IOS_SIMULATOR, PRECOMPILED, key, precompile, precompile_native};
 pub use ffi::*;
 
 pub const STATUS_OK: u32 = 0;
@@ -27,6 +31,7 @@ pub const STATUS_STACK: u32 = 4;
 pub const STATUS_TYPE: u32 = 5;
 pub const STATUS_EXCEPTION: u32 = 6;
 pub const STATUS_JS: u32 = 7;
+pub const STATUS_SUSPENDED: u32 = 8;
 
 pub const SLOTS: usize = 8192;
 pub const EPOCH_SLOT: usize = 0;
@@ -34,6 +39,12 @@ pub const STATUS_SLOT: usize = 1;
 pub const FIRST_SLOT: u32 = 2;
 
 pub const IMPORT_JS: u64 = 1;
+
+const REALM_BIT: u32 = 1 << 31;
+
+fn realm(handle: u32) -> usize {
+    usize::from(handle & REALM_BIT != 0)
+}
 
 pub type ImportCallback = unsafe extern "C" fn(user: *mut c_void, import: u32, base: u32) -> u32;
 
@@ -112,6 +123,13 @@ struct State {
     externs: HashMap<String, u32>,
     active: *mut *mut c_void,
     js_tag: Option<Tag>,
+    resumed: Option<(u32, u32)>,
+    request: Option<(u32, u32)>,
+    bit: u32,
+    context: *mut Context,
+    bridges: HashMap<u32, Func>,
+    mirror: Option<Tag>,
+    mirrored: HashMap<u32, u32>,
 }
 
 unsafe impl Send for State {}
@@ -163,12 +181,12 @@ impl ResourceLimiter for State {
 
 impl State {
     fn add(&mut self, object: Object) -> u32 {
-        if let Some(handle) = self.free.pop() {
-            self.objects[handle as usize] = Some(object);
-            return handle;
+        if let Some(index) = self.free.pop() {
+            self.objects[index as usize] = Some(object);
+            return index | self.bit;
         }
         self.objects.push(Some(object));
-        (self.objects.len() - 1) as u32
+        (self.objects.len() - 1) as u32 | self.bit
     }
 
     fn shared(&mut self, object: Object) -> u32 {
@@ -184,7 +202,12 @@ impl State {
     }
 
     fn object(&self, handle: u32) -> Option<&Object> {
-        self.objects.get(handle as usize).and_then(Option::as_ref)
+        if handle & REALM_BIT != self.bit {
+            return None;
+        }
+        self.objects
+            .get((handle & !REALM_BIT) as usize)
+            .and_then(Option::as_ref)
     }
 
     fn slot(&self, index: u32) -> u64 {
@@ -294,6 +317,158 @@ fn read_any(
     }
 }
 
+fn port(ty: &ValType) -> wasmtime::Result<ValType> {
+    describe::parse_val_type(&describe::val_type(ty))
+        .ok_or_else(|| Error::msg("a function with concrete reference types can't cross realms"))
+}
+
+fn peer(context: *mut Context, index: usize) -> wasmtime::Result<StoreContextMut<'static, State>> {
+    let context = unsafe { &mut *context };
+    let realm = context
+        .realms
+        .get_mut(index)
+        .ok_or_else(|| Error::msg("not a function"))?;
+    Ok(current(&mut realm.store, *realm.active))
+}
+
+enum Crossing {
+    Error(Error),
+    Js(u64),
+    Original(u32),
+    Foreign(u32),
+}
+
+fn mirrored(
+    mut store: impl AsContextMut<Data = State>,
+    tag: &Tag,
+    exception: &Rooted<ExnRef>,
+) -> Option<u32> {
+    let mirror = store.as_context().data().mirror?;
+    if !Tag::eq(tag, &mirror, &store) {
+        return None;
+    }
+    let raw = exception.to_raw(&mut store).ok()?;
+    store.as_context().data().mirrored.get(&raw).copied()
+}
+
+fn crossing(peer: &mut impl AsContextMut<Data = State>, error: Error) -> Crossing {
+    if !error.is::<ThrownException>() {
+        return Crossing::Error(error);
+    }
+    let mut store = RootScope::new(peer);
+    let Some(exception) = store.as_context_mut().take_pending_exception() else {
+        return Crossing::Error(Error::new(Thrown));
+    };
+    let Ok(tag) = exception.tag(&mut store) else {
+        return Crossing::Error(Error::new(Thrown));
+    };
+    let js_tag = store.as_context().data().js_tag;
+    if js_tag.is_some_and(|js_tag| Tag::eq(&tag, &js_tag, &store)) {
+        let id = match exception.field(&mut store, 0) {
+            Ok(Val::ExternRef(Some(reference))) => extern_id(&mut store, &reference).unwrap_or(0),
+            _ => 0,
+        };
+        return Crossing::Js(id);
+    }
+    if let Some(original) = mirrored(&mut store, &tag, &exception) {
+        return Crossing::Original(original);
+    }
+    Crossing::Foreign(exception_handle(&mut store, &exception))
+}
+
+fn mirror(caller: &mut Caller<'_, State>, handle: u32) -> wasmtime::Result<()> {
+    let ty = TagType::new(FuncType::new(caller.engine(), [], []));
+    let tag = match caller.data().mirror {
+        Some(tag) => tag,
+        None => {
+            let tag = Tag::new(&mut *caller, &ty)?;
+            caller.data_mut().mirror = Some(tag);
+            tag
+        }
+    };
+    let allocator = ExnRefPre::new(&mut *caller, ExnType::from_tag_type(&ty)?);
+    let exception = ExnRef::new(&mut *caller, &allocator, &tag, &[])?;
+    let raw = exception.to_raw(&mut *caller)?;
+    caller.data_mut().mirrored.insert(raw, handle);
+    caller.as_context_mut().throw(exception)
+}
+
+fn bridge(mut store: impl AsContextMut<Data = State>, handle: u32) -> wasmtime::Result<Func> {
+    if let Some(func) = store.as_context().data().bridges.get(&handle) {
+        return Ok(*func);
+    }
+    let context = store.as_context().data().context;
+    let other = realm(handle);
+    let (target, ty) = {
+        let peer = peer(context, other)?;
+        let Some(Object::Func(func)) = peer.data().object(handle) else {
+            return Err(Error::msg("not a function"));
+        };
+        (*func, func.ty(&peer))
+    };
+    let params = ty
+        .params()
+        .map(|ty| port(&ty))
+        .collect::<wasmtime::Result<Vec<_>>>()?;
+    let results = ty
+        .results()
+        .map(|ty| port(&ty))
+        .collect::<wasmtime::Result<Vec<_>>>()?;
+    let local = FuncType::new(store.as_context().engine(), params, results.clone());
+    let peer_params: Vec<ValType> = ty.params().collect();
+    let func = Func::new(&mut store, local, move |mut caller, params, out| {
+        let mut bits = Vec::with_capacity(params.len());
+        for param in params {
+            bits.push(write_val(&mut caller, param)?);
+        }
+        let top = caller.data().top;
+        let mut peer = peer(caller.data().context, other)?;
+        let previous = peer.data().top;
+        peer.data_mut().top = top;
+        let mut scope = RootScope::new(&mut peer);
+        let mut args = Vec::with_capacity(bits.len());
+        for (bits, ty) in bits.iter().zip(&peer_params) {
+            args.push(read_val(&mut scope, ty, *bits)?);
+        }
+        let mut values = vec![Val::I32(0); out.len()];
+        let outcome = target.call(&mut scope, &args, &mut values);
+        let written = outcome.map(|()| {
+            values
+                .iter()
+                .map(|value| write_val(&mut scope, value))
+                .collect::<wasmtime::Result<Vec<_>>>()
+        });
+        let written = match written {
+            Ok(written) => written,
+            Err(error) => {
+                let crossing = crossing(&mut scope, error);
+                drop(scope);
+                peer.data_mut().top = previous;
+                return match crossing {
+                    Crossing::Js(id) => throw_value(&mut caller, STATUS_JS, id),
+                    Crossing::Original(handle) => {
+                        throw_value(&mut caller, STATUS_EXCEPTION, u64::from(handle))
+                    }
+                    Crossing::Foreign(handle) => mirror(&mut caller, handle),
+                    Crossing::Error(error) => Err(error),
+                };
+            }
+        };
+        drop(scope);
+        peer.data_mut().top = previous;
+        for ((slot, bits), ty) in out.iter_mut().zip(written?).zip(&results) {
+            *slot = read_val(&mut caller, ty, bits)?;
+        }
+        Ok(())
+    });
+    let key = func.to_raw(&mut store) as usize;
+    let mut context = store.as_context_mut();
+    let state = context.data_mut();
+    state.bridges.insert(handle, func);
+    state.funcs.insert(key, handle);
+    Ok(func)
+}
+
 fn read_ref(
     mut store: impl AsContextMut<Data = State>,
     ty: &RefType,
@@ -328,6 +503,13 @@ fn read_ref(
                 }
                 Ref::Func(Some(*func))
             }
+            None if realm(id) != realm(store.as_context().data().bit) => {
+                let func = bridge(&mut store, id)?;
+                if let HeapType::ConcreteFunc(_) = ty.heap_type() {
+                    return Err(Error::msg(INCOMPATIBLE));
+                }
+                Ref::Func(Some(func))
+            }
             _ => return Err(Error::msg("not a function")),
         },
         _ => Ref::Any(None),
@@ -358,16 +540,33 @@ fn current(store: &mut Store<State>, active: *mut c_void) -> StoreContextMut<'_,
 }
 
 macro_rules! store {
-    ($self:ident) => {
-        current(&mut $self.store, $self.active)
-    };
+    ($self:ident) => {{
+        let realm = &mut $self.realms[$self.realm];
+        current(&mut realm.store, *realm.active)
+    }};
+}
+
+struct Realm {
+    store: Store<State>,
+    active: Box<*mut c_void>,
+}
+
+impl Realm {
+    fn new(engine: &wasmtime::Engine, mut state: State) -> Realm {
+        let mut active = Box::new(std::ptr::null_mut());
+        state.active = &mut *active;
+        let mut store = Store::new(engine, state);
+        store.limiter(|state| state);
+        Realm { store, active }
+    }
 }
 
 pub struct Context {
-    store: Store<State>,
+    realms: Vec<Realm>,
+    realm: usize,
     scratch: Box<[u64]>,
     text: String,
-    active: *mut c_void,
+    suspended: Vec<Option<(usize, SuspendedCall)>>,
 }
 
 impl Context {
@@ -385,18 +584,54 @@ impl Context {
             externs: HashMap::new(),
             active: std::ptr::null_mut(),
             js_tag: None,
+            resumed: None,
+            request: None,
+            bit: 0,
+            context: std::ptr::null_mut(),
+            bridges: HashMap::new(),
+            mirror: None,
+            mirrored: HashMap::new(),
         };
-        let mut store = Store::new(engine::engine(), state);
-        store.limiter(|state| state);
+        let mut realms = Vec::with_capacity(2);
+        realms.push(Realm::new(engine::engine(), state));
         let mut context = Box::new(Context {
-            store,
+            realms,
+            realm: 0,
             scratch,
             text: String::new(),
-            active: std::ptr::null_mut(),
+            suspended: Vec::new(),
         });
-        let active: *mut *mut c_void = &mut context.active;
-        context.store.data_mut().active = active;
+        let pointer: *mut Context = &mut *context;
+        context.realms[0].store.data_mut().context = pointer;
         context
+    }
+
+    fn native_realm(&mut self) {
+        if self.realms.len() > 1 {
+            return;
+        }
+        let first = self.realms[0].store.data();
+        let state = State {
+            scratch: first.scratch,
+            top: FIRST_SLOT,
+            callback: first.callback,
+            user: first.user,
+            released: first.released.clone(),
+            objects: vec![None],
+            free: Vec::new(),
+            funcs: HashMap::new(),
+            externs: HashMap::new(),
+            active: std::ptr::null_mut(),
+            js_tag: None,
+            resumed: None,
+            request: None,
+            bit: REALM_BIT,
+            context: first.context,
+            bridges: HashMap::new(),
+            mirror: None,
+            mirrored: HashMap::new(),
+        };
+        self.realms.push(Realm::new(native::engine(), state));
     }
 
     pub fn scratch(&mut self) -> &mut [u64] {
@@ -429,6 +664,7 @@ impl Context {
     }
 
     pub fn release(&mut self, handle: u32) {
+        self.realm = realm(handle);
         let mut store = store!(self);
         let state = store.data_mut();
         let key = match state.object(handle) {
@@ -438,11 +674,12 @@ impl Context {
         if let Some(key) = key {
             state.externs.remove(&key);
         }
-        state.objects[handle as usize] = None;
-        state.free.push(handle);
+        state.objects[(handle & !REALM_BIT) as usize] = None;
+        state.free.push(handle & !REALM_BIT);
     }
 
     pub fn released(&mut self) -> Vec<u32> {
+        self.realm = 0;
         store!(self)
             .data()
             .released
@@ -458,10 +695,12 @@ impl Context {
     }
 
     pub fn validate(&mut self, bytes: &[u8]) -> bool {
+        self.realm = 0;
         engine::validate(bytes).is_ok()
     }
 
     pub fn compile(&mut self, bytes: &[u8]) -> u32 {
+        self.realm = 0;
         match engine::compile(bytes) {
             Ok(module) => self.add(Object::Module(module, Arc::from(bytes))),
             Err(error) => self.fail(STATUS_ERROR, messages::compile_error(&error, bytes)),
@@ -469,6 +708,7 @@ impl Context {
     }
 
     pub fn compile_start(&mut self, bytes: &[u8]) -> u64 {
+        self.realm = 0;
         let job = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
         let bytes: Arc<[u8]> = Arc::from(bytes);
         if let Ok(mut compiling) = COMPILING.lock() {
@@ -486,6 +726,7 @@ impl Context {
     }
 
     pub fn array_length(&mut self, handle: u32) -> f64 {
+        self.realm = realm(handle);
         let Some(Object::Any(owned, _)) = self.object(handle) else {
             return -1.0;
         };
@@ -504,6 +745,7 @@ impl Context {
         base: u32,
         is_write: bool,
     ) -> bool {
+        self.realm = realm(handle);
         let scratch = self.scratch.as_mut_ptr().cast::<u16>();
         let Some(Object::Any(owned, _)) = self.object(handle) else {
             return false;
@@ -533,6 +775,7 @@ impl Context {
     }
 
     pub fn compile_poll(&mut self, job: u64) -> i64 {
+        self.realm = 0;
         let finished = {
             let Ok(mut compiling) = COMPILING.lock() else {
                 return i64::from(self.fail(STATUS_ERROR, "compile".into()));
@@ -554,6 +797,7 @@ impl Context {
     }
 
     pub fn describe(&mut self, handle: u32) -> bool {
+        self.realm = realm(handle);
         let Some(Object::Module(module, bytes)) = self.object(handle) else {
             return false;
         };
@@ -562,6 +806,7 @@ impl Context {
     }
 
     pub fn custom_sections(&mut self, handle: u32, name: &str) -> bool {
+        self.realm = realm(handle);
         let Some(Object::Module(_, bytes)) = self.object(handle) else {
             return false;
         };
@@ -570,13 +815,32 @@ impl Context {
     }
 
     pub fn instantiate(&mut self, handle: u32, base: u32) -> bool {
-        let Some(Object::Module(module, _)) = self.object(handle) else {
+        self.realm = realm(handle);
+        let Some(Object::Module(module, bytes)) = self.object(handle) else {
             return self.fail(STATUS_ERROR, "not a module".into()) != 0;
         };
+        let count = module.imports().len();
+        let pairs: Vec<(u64, u32)> = (0..count)
+            .map(|index| {
+                let at = base as usize + index * 2;
+                (self.scratch[at], self.scratch[at + 1] as u32)
+            })
+            .collect();
+        let is_native = pairs
+            .iter()
+            .all(|&(kind, value)| kind == IMPORT_JS || realm(value) == 1 || self.crosses(value));
+        let module = match is_native.then(|| native::module(&bytes)).flatten() {
+            Some(native) => {
+                self.native_realm();
+                self.realm = 1;
+                native
+            }
+            None => module,
+        };
+        let target = self.realm;
         let mut imports = Vec::new();
         for (index, import) in module.imports().enumerate() {
-            let kind = self.scratch[base as usize + index * 2];
-            let value = self.scratch[base as usize + index * 2 + 1] as u32;
+            let (kind, value) = pairs[index];
             let external = match (kind, import.ty()) {
                 (IMPORT_JS, ExternType::Func(ty)) => {
                     Extern::Func(host_func(store!(self), ty, value))
@@ -588,6 +852,31 @@ impl Context {
                     Some(Object::Table(table)) => Extern::Table(table),
                     Some(Object::Global(global)) => Extern::Global(global),
                     Some(Object::Tag(tag)) => Extern::Tag(tag),
+                    _ if realm(value) != target && self.crosses(value) => {
+                        let is_func = matches!(
+                            self.realms[realm(value)].store.data().object(value),
+                            Some(Object::Func(_))
+                        );
+                        let mut store = store!(self);
+                        if is_func {
+                            match bridge(&mut store, value) {
+                                Ok(func) => Extern::Func(func),
+                                Err(error) => {
+                                    return self.fail(STATUS_ERROR, error.to_string()) != 0;
+                                }
+                            }
+                        } else {
+                            match js_tag(&mut store) {
+                                Ok(tag) => Extern::Tag(tag),
+                                Err(error) => {
+                                    return self.fail(STATUS_ERROR, error.to_string()) != 0;
+                                }
+                            }
+                        }
+                    }
+                    _ if realm(value) != target => {
+                        return self.fail(STATUS_ERROR, format!("import #{index} belongs to a bundled module, which can't share it with a module compiled at run time")) != 0;
+                    }
                     _ => {
                         return self.fail(STATUS_ERROR, format!("import #{index} has no value"))
                             != 0;
@@ -601,6 +890,7 @@ impl Context {
         store.data_mut().top = base + imports.len() as u32 * 2;
         let instance = Instance::new(&mut store, &module, &imports);
         store.data_mut().top = previous;
+        self.realm = target;
         let instance = match instance {
             Ok(instance) => instance,
             Err(error) => {
@@ -635,6 +925,7 @@ impl Context {
     }
 
     pub fn func_type(&mut self, handle: u32) -> bool {
+        self.realm = realm(handle);
         let Some(Object::Func(func)) = self.object(handle) else {
             return false;
         };
@@ -643,11 +934,22 @@ impl Context {
     }
 
     pub fn invoke(&mut self, handle: u32, base: u32) -> u32 {
+        self.realm = realm(handle);
+        self.call(handle, base, false)
+    }
+
+    pub fn invoke_suspendable(&mut self, handle: u32, base: u32) -> u32 {
+        self.realm = realm(handle);
+        self.call(handle, base, true)
+    }
+
+    fn call(&mut self, handle: u32, base: u32, suspendable: bool) -> u32 {
+        let realm = self.realm;
         let Some(Object::Func(func)) = self.object(handle) else {
             self.text = "not a function".into();
             return STATUS_ERROR;
         };
-        let outcome = {
+        let step = {
             let mut store = RootScope::new(store!(self));
             let ty = func.ty(&store);
             let width = ty.params().len().max(ty.results().len()) as u32;
@@ -665,25 +967,96 @@ impl Context {
                     }
                 }
             }
-            let mut results = vec![Val::I32(0); ty.results().len()];
             let previous = store.as_context().data().top;
             store.as_context_mut().data_mut().top = base + width;
-            let outcome = func.call(&mut store, &params, &mut results);
+            let outcome = if suspendable {
+                func.call_suspendable(&mut store, &params)
+            } else {
+                let mut results = vec![Val::I32(0); ty.results().len()];
+                func.call(&mut store, &params, &mut results)
+                    .map(|()| CallOutcome::Finished(results))
+            };
             store.as_context_mut().data_mut().top = previous;
-            outcome.map(|()| {
-                for (index, result) in results.iter().enumerate() {
-                    match write_val(&mut store, result) {
-                        Ok(bits) => self.scratch[base as usize + index] = bits,
-                        Err(error) => {
-                            self.text = error.to_string();
-                            return STATUS_ERROR;
-                        }
-                    }
-                }
-                STATUS_OK
-            })
+            outcome.and_then(|outcome| step(&mut store, &mut self.scratch, outcome, base))
         };
-        outcome.unwrap_or_else(|error| self.status(error, base))
+        self.drive(step, base, realm)
+    }
+
+    pub fn resume(&mut self, id: u32, status: u32, base: u32, width: u32) -> u32 {
+        let Some((realm, call)) = self.suspended.get_mut(id as usize).and_then(Option::take) else {
+            self.text = "not a suspended call".into();
+            return STATUS_ERROR;
+        };
+        self.realm = realm;
+        if (base + width) as usize >= SLOTS {
+            self.text = "Maximum call stack size exceeded".into();
+            return STATUS_STACK;
+        }
+        let step = self.proceed(call, status, base, base);
+        self.drive(step, base, realm)
+    }
+
+    fn proceed(
+        &mut self,
+        call: SuspendedCall,
+        status: u32,
+        at: u32,
+        base: u32,
+    ) -> wasmtime::Result<Step> {
+        let mut store = RootScope::new(store!(self));
+        let mut context = store.as_context_mut();
+        let state = context.data_mut();
+        let previous = state.top;
+        state.resumed = Some((status, at));
+        let outcome = call.resume(&mut store);
+        store.as_context_mut().data_mut().top = previous;
+        outcome.and_then(|outcome| step(&mut store, &mut self.scratch, outcome, base))
+    }
+
+    fn drive(&mut self, mut step: wasmtime::Result<Step>, base: u32, realm: usize) -> u32 {
+        loop {
+            self.realm = realm;
+            let (call, import, at) = match step {
+                Ok(Step::Done(status)) => return status,
+                Ok(Step::Request(call, import, at)) => (call, import, at),
+                Err(error) => return self.status(error, base),
+            };
+            let (callback, user) = {
+                let store = store!(self);
+                (store.data().callback, store.data().user)
+            };
+            let status = match callback {
+                Some(callback) => unsafe { callback(user, import, at) },
+                None => STATUS_THROWN,
+            };
+            if status == STATUS_SUSPENDED {
+                let id = match self.suspended.iter().position(Option::is_none) {
+                    Some(id) => {
+                        self.suspended[id] = Some((realm, call));
+                        id
+                    }
+                    None => {
+                        self.suspended.push(Some((realm, call)));
+                        self.suspended.len() - 1
+                    }
+                };
+                self.scratch[base as usize] = id as u64;
+                return STATUS_SUSPENDED;
+            }
+            self.realm = realm;
+            step = self.proceed(call, status, at, base);
+        }
+    }
+
+    fn crosses(&self, value: u32) -> bool {
+        let state = self.realms[realm(value)].store.data();
+        match state.object(value) {
+            Some(Object::Func(_)) => true,
+            Some(Object::Tag(tag)) => state
+                .js_tag
+                .is_some_and(|js| Tag::eq(tag, &js, &self.realms[realm(value)].store)),
+            _ => false,
+        }
     }
 
     fn status(&mut self, error: Error, base: u32) -> u32 {
@@ -714,6 +1087,7 @@ impl Context {
         index64: bool,
         shared: bool,
     ) -> u32 {
+        self.realm = 0;
         if shared {
             let Some(maximum) = maximum else {
                 return self.fail(STATUS_TYPE, "maximum".into());
@@ -777,6 +1151,7 @@ impl Context {
     }
 
     pub fn memory_data(&mut self, handle: u32) -> (*mut u8, usize) {
+        self.realm = realm(handle);
         match self.object(handle) {
             Some(Object::Memory(memory)) => {
                 let store = store!(self);
@@ -791,6 +1166,7 @@ impl Context {
 
     #[cfg(unix)]
     pub fn memory_region(&mut self, handle: u32) -> Option<Arc<linear::Region>> {
+        self.realm = realm(handle);
         match self.object(handle) {
             Some(Object::Memory(memory)) => linear::region(memory.data_ptr(store!(self))),
             Some(Object::SharedMemory(memory)) => linear::region(shared_data(&memory)),
@@ -799,6 +1175,7 @@ impl Context {
     }
 
     pub fn memory_resize(&mut self, handle: u32, length: u64) -> bool {
+        self.realm = realm(handle);
         let (_, current) = self.memory_data(handle);
         match pages(current as u64, length) {
             Some(0) => true,
@@ -808,6 +1185,7 @@ impl Context {
     }
 
     pub fn memory_owner(&mut self, handle: u32) -> Option<SharedMemory> {
+        self.realm = realm(handle);
         match self.object(handle) {
             Some(Object::SharedMemory(memory)) => Some(memory),
             _ => None,
@@ -815,6 +1193,7 @@ impl Context {
     }
 
     pub fn share(&mut self, handle: u32) -> u64 {
+        self.realm = realm(handle);
         let object = match self.object(handle) {
             Some(Object::Module(module, bytes)) => Shared::Module(module, bytes),
             Some(Object::SharedMemory(memory)) => Shared::Memory(memory),
@@ -829,6 +1208,7 @@ impl Context {
     }
 
     pub fn adopt(&mut self, token: u64) -> u32 {
+        self.realm = 0;
         let object = REGISTRY
             .lock()
             .ok()
@@ -849,6 +1229,7 @@ impl Context {
     }
 
     pub fn memory_grow(&mut self, handle: u32, delta: u64) -> i64 {
+        self.realm = realm(handle);
         match self.object(handle) {
             Some(Object::Memory(memory)) => memory
                 .grow(store!(self), delta)
@@ -861,6 +1242,7 @@ impl Context {
     }
 
     pub fn memory_type(&mut self, handle: u32) -> bool {
+        self.realm = realm(handle);
         let ty = match self.object(handle) {
             Some(Object::Memory(memory)) => memory.ty(store!(self)),
             Some(Object::SharedMemory(memory)) => memory.ty(),
@@ -871,6 +1253,7 @@ impl Context {
     }
 
     pub fn global_new(&mut self, ty: &str, mutable: bool, base: u32) -> u32 {
+        self.realm = 0;
         let Some(value_type) = describe::parse_val_type(ty) else {
             return self.fail(STATUS_TYPE, "type".into());
         };
@@ -891,6 +1274,7 @@ impl Context {
     }
 
     pub fn global_type(&mut self, handle: u32) -> bool {
+        self.realm = realm(handle);
         let Some(Object::Global(global)) = self.object(handle) else {
             return false;
         };
@@ -912,6 +1296,7 @@ impl Context {
     }
 
     pub fn global_get(&mut self, handle: u32, base: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(Object::Global(global)) = self.object(handle) else {
             return STATUS_ERROR;
         };
@@ -920,6 +1305,7 @@ impl Context {
     }
 
     pub fn global_set(&mut self, handle: u32, base: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(Object::Global(global)) = self.object(handle) else {
             return STATUS_ERROR;
         };
@@ -944,6 +1330,7 @@ impl Context {
         index64: bool,
         base: u32,
     ) -> u32 {
+        self.realm = 0;
         let Some(ValType::Ref(element)) = describe::parse_val_type(element) else {
             return self.fail(STATUS_TYPE, "type".into());
         };
@@ -972,6 +1359,7 @@ impl Context {
     }
 
     pub fn table_type(&mut self, handle: u32) -> bool {
+        self.realm = realm(handle);
         let Some(table) = self.table(handle) else {
             return false;
         };
@@ -980,6 +1368,7 @@ impl Context {
     }
 
     pub fn table_size(&mut self, handle: u32) -> u64 {
+        self.realm = realm(handle);
         match self.table(handle) {
             Some(table) => table.size(store!(self)),
             None => 0,
@@ -987,6 +1376,7 @@ impl Context {
     }
 
     pub fn table_get(&mut self, handle: u32, index: u64, base: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(table) = self.table(handle) else {
             return STATUS_ERROR;
         };
@@ -997,6 +1387,7 @@ impl Context {
     }
 
     pub fn table_set(&mut self, handle: u32, index: u64, base: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(table) = self.table(handle) else {
             return STATUS_ERROR;
         };
@@ -1017,6 +1408,7 @@ impl Context {
     }
 
     pub fn table_grow(&mut self, handle: u32, delta: u64, base: u32) -> i64 {
+        self.realm = realm(handle);
         let Some(table) = self.table(handle) else {
             return -1;
         };
@@ -1050,6 +1442,11 @@ impl Context {
             };
             return (STATUS_JS, id);
         }
+        if let Some(tag) = tag
+            && let Some(original) = mirrored(&mut store, &tag, &exception)
+        {
+            return (STATUS_EXCEPTION, u64::from(original));
+        }
         (
             STATUS_EXCEPTION,
             u64::from(exception_handle(&mut store, &exception)),
@@ -1057,6 +1454,7 @@ impl Context {
     }
 
     pub fn js_tag(&mut self) -> u32 {
+        self.realm = 0;
         let mut store = store!(self);
         let tag = match store.data().js_tag {
             Some(tag) => tag,
@@ -1071,6 +1469,7 @@ impl Context {
     }
 
     pub fn tag_new(&mut self, params: &str) -> u32 {
+        self.realm = 0;
         let mut types = Vec::new();
         for name in params.split(',').filter(|name| !name.is_empty()) {
             let Some(ty) = describe::parse_val_type(name) else {
@@ -1087,6 +1486,7 @@ impl Context {
     }
 
     pub fn tag_type(&mut self, handle: u32) -> bool {
+        self.realm = realm(handle);
         let Some(Object::Tag(tag)) = self.object(handle) else {
             return false;
         };
@@ -1095,6 +1495,7 @@ impl Context {
     }
 
     pub fn exception_new(&mut self, handle: u32, base: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(Object::Tag(tag)) = self.object(handle) else {
             return self.fail(STATUS_ERROR, "not a tag".into());
         };
@@ -1107,6 +1508,7 @@ impl Context {
     }
 
     pub fn exception_tag(&mut self, handle: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(Object::Exception(exception, _)) = self.object(handle) else {
             return 0;
         };
@@ -1119,6 +1521,7 @@ impl Context {
     }
 
     pub fn exception_get(&mut self, handle: u32, index: u32, base: u32) -> u32 {
+        self.realm = realm(handle);
         let Some(Object::Exception(exception, _)) = self.object(handle) else {
             return STATUS_ERROR;
         };
@@ -1203,6 +1606,36 @@ fn throw_value(caller: &mut Caller<'_, State>, status: u32, bits: u64) -> wasmti
     caller.as_context_mut().throw(exception)
 }
 
+enum Step {
+    Done(u32),
+    Request(SuspendedCall, u32, u32),
+}
+
+fn step(
+    mut store: impl AsContextMut<Data = State>,
+    scratch: &mut [u64],
+    outcome: CallOutcome,
+    base: u32,
+) -> wasmtime::Result<Step> {
+    match outcome {
+        CallOutcome::Finished(results) => {
+            for (index, result) in results.iter().enumerate() {
+                scratch[base as usize + index] = write_val(&mut store, result)?;
+            }
+            Ok(Step::Done(STATUS_OK))
+        }
+        CallOutcome::Suspended(call) => {
+            let (import, at) = store
+                .as_context_mut()
+                .data_mut()
+                .request
+                .take()
+                .ok_or_else(|| Error::msg("a suspended call made no request"))?;
+            Ok(Step::Request(call, import, at))
+        }
+    }
+}
+
 fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) -> Func {
     let results_types: Vec<ValType> = ty.results().collect();
     Func::new(store, ty, move |mut caller, params, results| {
@@ -1215,16 +1648,27 @@ fn host_func(store: impl AsContextMut<Data = State>, ty: FuncType, import: u32) 
             let bits = write_val(&mut caller, param)?;
             caller.data().set_slot(base + index as u32, bits);
         }
-        let state = caller.data_mut();
-        state.top = base + width;
-        let (callback, user, active) = (state.callback, state.user, state.active);
-        let previous = unsafe { *active };
-        unsafe { *active = (&raw mut caller).cast() };
-        let status = match callback {
-            Some(callback) => unsafe { callback(user, import, base) },
-            None => STATUS_THROWN,
+        caller.data_mut().top = base + width;
+        let (status, base) = if caller.can_suspend() {
+            caller.data_mut().request = Some((import, base));
+            caller.suspend()?;
+            caller
+                .data_mut()
+                .resumed
+                .take()
+                .unwrap_or((STATUS_THROWN, base))
+        } else {
+            let state = caller.data_mut();
+            let (callback, user, active) = (state.callback, state.user, state.active);
+            let previous = unsafe { *active };
+            unsafe { *active = (&raw mut caller).cast() };
+            let status = match callback {
+                Some(callback) => unsafe { callback(user, import, base) },
+                None => STATUS_THROWN,
+            };
+            unsafe { *active = previous };
+            (status, base)
         };
-        unsafe { *active = previous };
         caller.data_mut().top = base;
         if status != STATUS_OK {
             let bits = caller.data().slot(base);

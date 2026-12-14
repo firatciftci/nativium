@@ -39,6 +39,7 @@ export const OP = {
   getStats: 24,
   canInsertDtmf: 25,
   insertDtmf: 26,
+  generateCertificate: 27,
 } as const;
 
 export const EVENT = {

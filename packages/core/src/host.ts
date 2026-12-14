@@ -33,6 +33,7 @@ export type HostStorage = {
   load: () => string;
   set: (key: string, value: string | null) => void;
   clear: () => void;
+  version?: () => number;
 };
 
 export type KeyHandle = { readonly __brand?: "KeyHandle" };
@@ -51,6 +52,10 @@ export type Host = Backend & {
   name?: string;
   app?: string;
   reload?: (url?: string) => void;
+  prerendering?: boolean;
+  activate?: () => void;
+  prerender?: (url: string) => void;
+  cancelPrerender?: (url: string) => void;
   url?: string;
   languages?: Array<string>;
   dateFormats?: () => string;

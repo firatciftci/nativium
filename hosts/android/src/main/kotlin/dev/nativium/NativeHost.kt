@@ -14,7 +14,7 @@ import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import java.nio.ByteBuffer
 
-internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink {
+internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(14)
@@ -196,6 +196,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun visibility(hidden: Boolean) { if (handle != 0L) nativeVisibility(handle, hidden) }
 
+  fun markPrerendering() { if (handle != 0L) nativeMarkPrerendering(handle) }
+
+  fun activate() { if (handle != 0L) nativeActivate(handle) }
+
   fun keyboard(inset: Float) { if (handle != 0L) nativeKeyboard(handle, inset) }
 
   fun scroll(id: Int, x: Float, y: Float) { if (handle != 0L) nativeScroll(handle, id, x, y) }
@@ -215,13 +219,13 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
 
-  fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>) {
+  override fun responded(id: Int, status: Int, statusText: String, url: String, headers: Array<String>) {
     if (handle != 0L) nativeResponded(handle, id, status, statusText, url, headers)
   }
 
-  fun received(id: Int, chunk: ByteArray) { if (handle != 0L) nativeReceived(handle, id, chunk) }
+  override fun received(id: Int, chunk: ByteArray) { if (handle != 0L) nativeReceived(handle, id, chunk) }
 
-  fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
+  override fun completed(id: Int, error: String?) { if (handle != 0L) nativeCompleted(handle, id, error) }
 
   fun destroy() {
     modules.reset()
@@ -325,6 +329,16 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     handler.post(reload)
   }
 
+  fun prerender(url: String) {
+    val target = view.sameOrigin(url) ?: return
+    handler.post { view.onPrerender?.invoke(target) }
+  }
+
+  fun cancelPrerender(url: String) {
+    val target = view.sameOrigin(url) ?: return
+    handler.post { view.onCancelPrerender?.invoke(target) }
+  }
+
   fun cookie(url: String): String = cookies.header(url)
 
   fun setCookie(url: String, cookie: String) = cookies.set(url, cookie)
@@ -385,6 +399,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   fun storageSet(key: String, value: String?, scope: Int) = view.storageSet(key, value, scope)
 
   fun storageClear(scope: Int) = view.storageClear(scope)
+
+  fun storageVersion(scope: Int): Double = view.storageVersion(scope)
 
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
   private external fun nativeSetEnv(
@@ -484,6 +500,10 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeAllowsLoad(handle: Long, directive: String, url: String): Boolean
   private external fun nativeVisibility(handle: Long, hidden: Boolean)
 
+  private external fun nativeMarkPrerendering(handle: Long)
+
+  private external fun nativeActivate(handle: Long)
+
   private external fun nativeKeyboard(handle: Long, inset: Float)
   private external fun nativeSwept(handle: Long, result: String)
   private external fun nativeShot(handle: Long, png: String)
@@ -522,6 +542,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
       System.loadLibrary("hermesvm")
       System.loadLibrary("nativium")
     }
+
+    fun load() = Unit
 
     private val deviceName: String by lazy {
       val avd =

@@ -16,6 +16,7 @@ import {
   ownerOf,
   pointArguments,
   reacting,
+  registryOf,
   removeNode,
   replaceAll,
   retarget,
@@ -29,6 +30,7 @@ import {
   writeAttribute,
 } from "#renderer";
 import { DOMException } from "#web/events";
+import { isPrerendering } from "#web/prerender";
 import { trustedString } from "#web/trusted-types";
 import type { HTMLCollection } from "./lists.ts";
 import { wasDiscarded } from "./discarded.ts";
@@ -502,7 +504,7 @@ function documentDescriptors(): PropertyDescriptorMap {
     wasDiscarded: getter(
       (self: SNDocument) => self === document && wasDiscarded(),
     ),
-    prerendering: getter(() => false),
+    prerendering: getter(() => isPrerendering()),
     customElementRegistry: getter((self: SNDocument) =>
       isSecondary(self) ? null : registry(),
     ),
@@ -781,7 +783,7 @@ function shadowDescriptors(): PropertyDescriptorMap {
     ),
     pictureInPictureElement: getter(() => null),
     pointerLockElement: getter(() => null),
-    customElementRegistry: getter(registry),
+    customElementRegistry: getter((self: SNShadowRoot) => registryOf(self)),
   };
 }
 

@@ -694,3 +694,148 @@ export async function dtmf(): Promise<unknown> {
   b.close();
   return result;
 }
+
+export async function certificates(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const attempt = async (label: string, run: () => unknown): Promise<void> => {
+    try {
+      const value = await run();
+      log.push([
+        label,
+        value instanceof RTCCertificate ? "certificate" : value,
+      ]);
+    } catch (error) {
+      const found = error as Error;
+      log.push([label, `${found.name}: ${found.message}`]);
+    }
+  };
+  const generate = async (algorithm: unknown): Promise<RTCCertificate> =>
+    RTCPeerConnection.generateCertificate(algorithm as AlgorithmIdentifier);
+  const ec = await generate({ name: "ECDSA", namedCurve: "P-256" });
+  const other = await generate({ name: "ecdsa", namedCurve: "P-256" });
+  const rsa = await generate({
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+  });
+  const short = await generate({
+    name: "ECDSA",
+    namedCurve: "P-256",
+    expires: 300,
+  });
+  const prints = ec.getFingerprints();
+  const [print] = prints;
+  log.push([
+    Object.prototype.toString.call(ec),
+    Math.round((ec.expires - Date.now()) / 86_400_000),
+    print?.algorithm,
+    /^(?:[\da-f]{2}:){31}[\da-f]{2}$/.test(print?.value ?? ""),
+    rsa.getFingerprints()[0]?.value?.length,
+    prints === ec.getFingerprints(),
+    short.expires - Date.now() <= 300,
+    Object.getOwnPropertyNames(Object.getPrototypeOf(ec)).sort().join(","),
+  ]);
+  const rsaWith = (
+    fields: Record<string, unknown>,
+  ): Record<string, unknown> => ({
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+    ...fields,
+  });
+  await attempt("string", async () => generate("ECDSA"));
+  await attempt("number", async () => generate(5));
+  await attempt("empty", async () => generate({}));
+  await attempt("unknown", async () => generate({ name: "foo" }));
+  await attempt("curve", async () =>
+    generate({ name: "ECDSA", namedCurve: "P-384" }),
+  );
+  await attempt("hmac", async () => generate({ name: "HMAC" }));
+  await attempt("aes", async () => generate({ name: "AES-GCM", length: 128 }));
+  await attempt("pss", async () => generate(rsaWith({ name: "RSA-PSS" })));
+  await attempt("exponent", async () =>
+    generate(rsaWith({ publicExponent: new Uint8Array([3]) })),
+  );
+  await attempt("small", async () => generate(rsaWith({ modulusLength: 512 })));
+  await attempt("hash", async () => generate(rsaWith({ hash: "SHA-1" })));
+  await attempt("negative", async () =>
+    generate({ name: "ECDSA", namedCurve: "P-256", expires: -5 }),
+  );
+  await attempt("text", async () =>
+    generate({ name: "ECDSA", namedCurve: "P-256", expires: "100" }),
+  );
+  await attempt("long", async () => {
+    const long = await generate({
+      name: "ECDSA",
+      namedCurve: "P-256",
+      expires: 1e15,
+    });
+    return Math.round((long.expires - Date.now()) / 86_400_000);
+  });
+  await attempt("missing", async () =>
+    Reflect.apply(
+      Reflect.get(RTCPeerConnection, "generateCertificate") as () => unknown,
+      RTCPeerConnection,
+      [],
+    ),
+  );
+  await attempt("construct", () => Reflect.construct(RTCCertificate, []));
+  const pc = new RTCPeerConnection({ certificates: [ec, other] });
+  const listed = pc.getConfiguration().certificates ?? [];
+  log.push([
+    listed.length,
+    listed[0] === ec,
+    listed[0]?.expires === ec.expires,
+    JSON.stringify(listed[0]?.getFingerprints()) ===
+      JSON.stringify(ec.getFingerprints()),
+  ]);
+  const set = async (label: string, config: RTCConfiguration): Promise<void> =>
+    attempt(label, () => {
+      pc.setConfiguration(config);
+      return "ok";
+    });
+  await set("same", { certificates: [ec, other] });
+  await set("wrapped", { certificates: listed });
+  await set("none", {});
+  await set("swapped", { certificates: [other, ec] });
+  await set("rsa", { certificates: [rsa] });
+  await attempt("plain", () => {
+    new RTCPeerConnection().setConfiguration({ certificates: [ec] });
+    return "ok";
+  });
+  await attempt("object", () => {
+    void new RTCPeerConnection({ certificates: [{} as RTCCertificate] });
+    return "ok";
+  });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await attempt("expired", () => {
+    void new RTCPeerConnection({ certificates: [short] });
+    return "ok";
+  });
+  pc.createDataChannel("x");
+  await pc.setLocalDescription();
+  const sdp = pc.localDescription?.sdp.toLowerCase() ?? "";
+  log.push([
+    sdp.includes(print?.value ?? "-"),
+    sdp.includes(other.getFingerprints()[0]?.value ?? "-"),
+  ]);
+  const relay = new RTCPeerConnection({ iceTransportPolicy: "relay" });
+  const candidates: Array<string> = [];
+  relay.onicecandidate = (event) => {
+    if (event.candidate != null) candidates.push(event.candidate.type ?? "");
+  };
+  const gathered = new Promise<void>((resolve) => {
+    relay.onicegatheringstatechange = () => {
+      if (relay.iceGatheringState === "complete") resolve();
+    };
+  });
+  relay.createDataChannel("x");
+  await relay.setLocalDescription();
+  await gathered;
+  log.push(["relay", candidates]);
+  pc.close();
+  relay.close();
+  return log;
+}

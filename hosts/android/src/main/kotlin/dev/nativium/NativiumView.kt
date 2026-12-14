@@ -91,6 +91,7 @@ public class NativiumView @JvmOverloads public constructor(
   init {
     CanvasBridge.typesetter = typesetter
     CanvasBridge.install()
+    LivePages.opened()
   }
 
   internal val overlays = Overlays(this)
@@ -161,6 +162,10 @@ public class NativiumView @JvmOverloads public constructor(
     private set
   public var onSend: ((String) -> Unit)? = null
   public var onReload: (() -> Unit)? = null
+  public var onPrerender: ((String) -> Unit)? = null
+  public var onCancelPrerender: ((String) -> Unit)? = null
+  public var isPrerendering: Boolean = false
+    private set
   public var preferredDark: Boolean? = null
   public var preferredFontScale: Float? = null
   public var preferredReducedMotion: Boolean? = null
@@ -247,6 +252,7 @@ public class NativiumView @JvmOverloads public constructor(
     nativeViews.clear()
     host.destroy()
     for (store in stores) store.flush()
+    LivePages.closed(context)
   }
 
   private fun prepare() {
@@ -436,12 +442,27 @@ public class NativiumView @JvmOverloads public constructor(
     updateEnv(viewportWidth, viewportHeight)
   }
 
-  internal fun navigate(next: String): Boolean {
+  internal fun sameOrigin(next: String): String? {
     val base = URI(baseURL)
-    val target = runCatching { base.resolve(next) }.getOrNull() ?: return false
-    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return false
-    url = target.toString()
+    val target = runCatching { base.resolve(next) }.getOrNull() ?: return null
+    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return null
+    return target.toString()
+  }
+
+  internal fun navigate(next: String): Boolean {
+    url = sameOrigin(next) ?: return false
     return true
+  }
+
+  public fun prerender() {
+    isPrerendering = true
+    host.markPrerendering()
+  }
+
+  public fun activate() {
+    if (!isPrerendering) return
+    isPrerendering = false
+    host.activate()
   }
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
@@ -515,6 +536,8 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun storageSet(key: String, value: String?, scope: Int) = stores[scope].set(key, value)
 
   internal fun storageClear(scope: Int) = stores[scope].clear()
+
+  internal fun storageVersion(scope: Int): Double = stores[scope].version
 
   internal fun createScroll(id: Int) = ScrollBox(context, id, ::scrolled)
 
