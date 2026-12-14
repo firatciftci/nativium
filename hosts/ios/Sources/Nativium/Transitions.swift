@@ -29,6 +29,7 @@ final class Transitions {
   private var images: Dictionary<String, CGImage> = [:]
   private var viewers: Dictionary<String, Weak> = [:]
   private var live: Array<Shot> = []
+  private var isChanged = false
 
   private final class Weak {
     weak var view: NodeView?
@@ -52,6 +53,7 @@ final class Transitions {
         opacity: request.opacity ?? 1)
       if request.live == true {
         live.append(shot)
+        isChanged = true
       } else {
         capture(shot, renderer: renderer)
       }
@@ -65,8 +67,13 @@ final class Transitions {
     }
   }
 
-  func refresh(renderer: Renderer) {
-    for shot in live { capture(shot, renderer: renderer) }
+  func contentChanged() {
+    isChanged = !live.isEmpty
+  }
+
+  func refresh(renderer: Renderer, stale: Set<UInt32>) {
+    for shot in live where isChanged || stale.contains(shot.id) { capture(shot, renderer: renderer) }
+    isChanged = false
   }
 
   private func capture(_ shot: Shot, renderer: Renderer) {

@@ -66,6 +66,7 @@ final class Renderer {
     self.root = root
     self.text = text
     images.backgroundLoaded = { [weak self] url in self?.loaded(url) }
+    images.displayed = { [weak self] in self?.transitions.contentChanged() }
   }
 
   func want(_ sources: String) {
@@ -85,6 +86,7 @@ final class Renderer {
   }
 
   private func loaded(_ url: URL) {
+    transitions.contentChanged()
     if let sources = masks.removeValue(forKey: url) {
       let waiting = sources.filter { !deliver($0, url) }
       if !waiting.isEmpty, !images.didFail(url) { masks[url] = waiting }

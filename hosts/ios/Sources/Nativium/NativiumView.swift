@@ -48,6 +48,7 @@ private let measure: SnMeasure = { context, text, font in
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
+  private var staleCaptures: Set<UInt32> = []
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
@@ -454,6 +455,8 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let stale = sn_core_stale_captures(core)
+    if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
     let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
@@ -836,7 +839,8 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineDidApply() {
     render()
-    renderer.transitions.refresh(renderer: renderer)
+    renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
+    staleCaptures.removeAll()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
       DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }

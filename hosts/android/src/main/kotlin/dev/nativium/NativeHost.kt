@@ -104,6 +104,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun pieces(id: Int): FloatArray = if (handle == 0L) FloatArray(0) else nativePieces(handle, id)
 
+  fun staleCaptures(): IntArray = if (handle == 0L) IntArray(0) else nativeStaleCaptures(handle)
+
   fun clip(id: Int): FloatArray = if (handle == 0L) FloatArray(1) else nativeClip(handle, id)
 
   fun mask(id: Int): ByteArray = if (handle == 0L) ByteArray(24) else nativeMask(handle, id)
@@ -436,6 +438,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeSvgPixels(handle: Long, id: Int): ByteArray
   private external fun nativeBackgroundColor(handle: Long, id: Int): Int
   private external fun nativePieces(handle: Long, id: Int): FloatArray
+  private external fun nativeStaleCaptures(handle: Long): IntArray
 
   private external fun nativeClip(handle: Long, id: Int): FloatArray
 

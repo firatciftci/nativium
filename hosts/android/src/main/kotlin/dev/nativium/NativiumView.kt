@@ -481,6 +481,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal fun pieces(id: Int): FloatArray = host.pieces(id)
 
+  internal fun staleCaptures(): IntArray = host.staleCaptures()
+
   internal fun clip(id: Int): FloatArray = host.clip(id)
 
   internal fun mask(id: Int): ByteArray = host.mask(id)
