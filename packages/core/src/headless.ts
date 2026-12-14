@@ -717,6 +717,7 @@ class Headless {
   }
 
   private loadCssImages(): boolean {
+    for (const index of this.core.wantedFonts()) void this.loadFont(index);
     let hasLoaded = false;
     for (const url of this.core.wantedImages()) this.pendingImages.add(url);
     for (const url of this.pendingImages) {

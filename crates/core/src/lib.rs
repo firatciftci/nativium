@@ -27,6 +27,7 @@ mod markup;
 pub mod mask;
 pub mod motion;
 pub mod multicol;
+mod offset;
 pub mod page;
 pub mod paint;
 pub mod palette;
@@ -59,6 +60,7 @@ pub mod variant;
 pub mod vars;
 pub mod vector;
 mod view_transition;
+mod web_fonts;
 
 use std::rc::Rc;
 
@@ -483,6 +485,7 @@ pub struct Core {
     html_filters: rustc_hash::FxHashMap<NodeId, HtmlFilter>,
     images: rustc_hash::FxHashMap<Rc<str>, Decoded>,
     wanted_images: Vec<Rc<str>>,
+    fonts_scanned: u64,
     image_generation: u64,
     drawing_generation: u64,
     font_swaps: u64,
@@ -582,6 +585,7 @@ impl Core {
             html_filters: rustc_hash::FxHashMap::default(),
             images: rustc_hash::FxHashMap::default(),
             wanted_images: Vec::new(),
+            fonts_scanned: 0,
             image_generation: 0,
             drawing_generation: 0,
             font_swaps: 0,
