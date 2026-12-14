@@ -26,6 +26,10 @@
     save();
   });
   addEventListener("pagereveal", (event) => {
+    setTimeout(() => {
+      if (step === 1) location.href = "/b";
+      else if (step === 2) location.href = "/c";
+    }, 100);
     const transition = event.viewTransition;
     events.push(
       `pagereveal ${transition != null} ${transition == null ? "" : [...transition.types].join("|")} ${document.activeViewTransition === transition}`,
@@ -37,7 +41,11 @@
       save();
     });
     void transition.ready.then(() => {
-      const animations = document.getAnimations();
+      const animations = document
+        .getAnimations()
+        .filter((animation) =>
+          animation.effect?.pseudoElement?.startsWith("::view-transition"),
+        );
       for (const animation of animations) {
         animation.pause();
         animation.currentTime = 0;
@@ -64,8 +72,4 @@
       save();
     });
   });
-  setTimeout(() => {
-    if (step === 1) location.href = "/b";
-    else if (step === 2) location.href = "/c";
-  }, 100);
 })();

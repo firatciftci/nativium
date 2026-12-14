@@ -1,6 +1,7 @@
 import type { Host } from "#host";
 import type { LinkNavigation, SNDocument, SNElement } from "#renderer";
 import type { FormData } from "#web/form-data";
+import { afterEntry } from "#dev/state";
 import {
   autofocusDelegate,
   blurFocus,
@@ -2586,10 +2587,12 @@ function reveal(): void {
     carry(null);
     holdIncoming(carried);
   }
-  unheldFrame(() => {
-    const viewTransition = incomingTransition(carried);
-    fireOnWindow(new PageRevealEvent("pagereveal", { viewTransition }));
-    revealTransition(viewTransition);
+  afterEntry(() => {
+    unheldFrame(() => {
+      const viewTransition = incomingTransition(carried);
+      fireOnWindow(new PageRevealEvent("pagereveal", { viewTransition }));
+      revealTransition(viewTransition);
+    });
   });
 }
 
