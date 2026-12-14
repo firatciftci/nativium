@@ -59,6 +59,29 @@ export function precompileWasm(bundle: string, target: string): Array<string> {
   return [...keys].toSorted((a, b) => a.localeCompare(b));
 }
 
+export function precompileAndroidWasm(bundle: string, target: string): void {
+  const precompile = Reflect.get(binding as object, "wasmPrecompileNative") as
+    | Precompile
+    | undefined;
+  if (precompile == null) return;
+  const keys = new Set<string>();
+  for (const bytes of modules(bundle)) {
+    const precompiled = precompile(bytes, "aarch64-linux-android");
+    if (precompiled == null || keys.has(precompiled.key)) continue;
+    keys.add(precompiled.key);
+    write(
+      path.join(
+        target,
+        "__nativium",
+        "precompiled",
+        "aarch64",
+        `${precompiled.key}.cwasm`,
+      ),
+      precompiled.code,
+    );
+  }
+}
+
 export function embedNativeWasm(
   bundle: string,
   project: string,

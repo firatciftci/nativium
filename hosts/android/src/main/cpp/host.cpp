@@ -2828,6 +2828,12 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetEnv(JNIEnv*, jobjec
                              static_cast<bool>(highContrast), {top, right, bottom, left}, scale});
 }
 
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeSetCacheDirectory(JNIEnv* env, jobject, jstring path) {
+  const char* chars = env->GetStringUTFChars(path, nullptr);
+  nativium::unitCacheDirectory() = chars;
+  env->ReleaseStringUTFChars(path, chars);
+}
+
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeRun(JNIEnv* env, jobject, jlong handle, jobject assets,
                                                                   jstring path) {
   Host* host = from(handle);

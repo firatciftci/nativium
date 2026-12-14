@@ -27,6 +27,7 @@ import {
   write,
 } from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
+import { precompileAndroidWasm } from "./wasm.ts";
 
 const ABIS =
   'providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")';
@@ -472,11 +473,10 @@ function buildAndroidApp(app: App): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".nativium", "android");
   generate(app, android, project);
-  stage(
-    app.bundle,
-    path.join(project, "app", "src", "main", "assets", "app"),
-    "android",
-  );
+  const assets = path.join(project, "app", "src", "main", "assets", "app");
+  stage(app.bundle, assets, "android");
+  if (app.linked.families.includes("wasm"))
+    precompileAndroidWasm(app.bundle, assets);
   gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);
   const outputs = path.join(project, "app", "build", "outputs");
   const out = path.join(app.root, "dist", "android");

@@ -19,6 +19,11 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private val timers = HashMap<Int, Runnable>()
   private val measured = FloatArray(14)
   private val cookies = Clients.cookies(view.context)
+
+  init {
+    nativeSetCacheDirectory(UnitCache.directory(view.context).path)
+  }
+
   private var handle = nativeCreate(measured, deviceName, baseURL, url, LocaleList.getDefault().toLanguageTags())
   private val modules = NativeModules(view, this)
 
@@ -402,6 +407,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun storageVersion(scope: Int): Double = view.storageVersion(scope)
 
+  private external fun nativeSetCacheDirectory(path: String)
   private external fun nativeCreate(measured: FloatArray, name: String, baseURL: String, url: String, languages: String): Long
   private external fun nativeSetEnv(
     handle: Long,
