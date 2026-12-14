@@ -1,4 +1,4 @@
-use napi::bindgen_prelude::{Result, Uint8Array, Uint32Array, Unknown};
+use napi::bindgen_prelude::{Buffer, Result, Uint8Array, Uint32Array, Unknown};
 use napi::{Env, JsValue, sys};
 use napi_derive::napi;
 use nativium_wasm::{Context, STATUS_THROWN};
@@ -196,6 +196,35 @@ impl WasmContext {
     #[napi]
     pub fn compile(&self, env: Env, bytes: Uint8Array) -> u32 {
         self.inner(&env).compile(&bytes)
+    }
+
+    #[napi]
+    pub fn compile_start(&self, env: Env, bytes: Uint8Array) -> f64 {
+        self.inner(&env).compile_start(&bytes) as f64
+    }
+
+    #[napi]
+    pub fn array_length(&self, env: Env, handle: u32) -> f64 {
+        self.inner(&env).array_length(handle)
+    }
+
+    #[napi]
+    pub fn array_copy(
+        &self,
+        env: Env,
+        handle: u32,
+        start: u32,
+        count: u32,
+        base: u32,
+        is_write: bool,
+    ) -> bool {
+        self.inner(&env)
+            .array_copy(handle, start, count, base, is_write)
+    }
+
+    #[napi]
+    pub fn compile_poll(&self, env: Env, job: f64) -> f64 {
+        self.inner(&env).compile_poll(job as u64) as f64
     }
 
     #[napi]
@@ -415,4 +444,23 @@ impl WasmContext {
     pub fn table_grow(&self, env: Env, table: u32, delta: f64, base: u32) -> f64 {
         self.inner(&env).table_grow(table, delta as u64, base) as f64
     }
+}
+
+#[napi(object)]
+pub struct WasmPrecompiled {
+    pub key: String,
+    pub code: Buffer,
+}
+
+#[napi]
+pub fn wasm_precompile(bytes: Uint8Array) -> Option<WasmPrecompiled> {
+    let code = nativium_wasm::precompile(&bytes).ok()?;
+    Some(WasmPrecompiled {
+        key: format!(
+            "{}.{}",
+            nativium_wasm::key(&bytes),
+            nativium_wasm::PRECOMPILED
+        ),
+        code: code.into(),
+    })
 }

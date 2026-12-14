@@ -105,11 +105,15 @@ struct PushJob {
 final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
   private let lock = NSLock()
   private let cache: SharedCache
+  private let origin: URL?
+  private let files: URL
   private var first: UNNotificationContent?
   private var finished: ((UNNotificationContent?) -> Void)?
 
-  init(cache: SharedCache, finished: @escaping (UNNotificationContent?) -> Void) {
-    self.cache = cache
+  init(job: PushJob, finished: @escaping (UNNotificationContent?) -> Void) {
+    cache = job.cache
+    origin = URL(string: job.baseURL)
+    files = URL(filePath: job.files)
     self.finished = finished
   }
 
@@ -119,7 +123,9 @@ final class ServiceBridge: NSObject, SNServiceWorkerHost, @unchecked Sendable {
     }
     Task {
       let center = UNUserNotificationCenter.current()
-      let content = await NotificationContents.content(draft)
+      let content = await NotificationContents.content(draft) { [origin, files] url in
+        await NotificationContents.download(NotificationContents.bundled(url, origin: origin, files: files) ?? url)
+      }
       let replaced = NotificationContents.identifiers(of: await center.deliveredNotifications(), keys: [draft.key])
       center.removeDeliveredNotifications(withIdentifiers: replaced)
       let isFirst = lock.withLock {
@@ -201,7 +207,7 @@ open class NativiumNotificationService: UNNotificationServiceExtension, @uncheck
   public func serve(_ userInfo: [AnyHashable: Any], contentHandler: @escaping (UNNotificationContent) -> Void) {
     guard userInfo["nativium"] != nil else { return contentHandler(UNNotificationContent()) }
     guard let job = PushJob(userInfo) else { return contentHandler(UNNotificationContent()) }
-    let bridge = ServiceBridge(cache: job.cache) { [weak self] content in
+    let bridge = ServiceBridge(job: job) { [weak self] content in
       DispatchQueue.main.async { self?.stop() }
       log.notice("push handled, footprint \(SNServiceWorker.footprint() / 1_048_576, privacy: .public) MB")
       contentHandler(content ?? UNNotificationContent())

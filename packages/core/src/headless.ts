@@ -37,7 +37,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
-import { headlessGL, headlessWebGPU } from "./headless-gl.ts";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -51,6 +51,7 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
+import { headlessTracks } from "./headless-tracks.ts";
 import { headlessWasm } from "./headless-wasm.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
@@ -322,6 +323,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 
 function forbidMainThreadWait(): void {
@@ -464,6 +466,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      prerendering,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -500,6 +503,7 @@ class Headless {
       });
     const host: Host = {
       ...(url != null && { url }),
+      ...(prerendering === true && { prerendering }),
       profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
@@ -574,6 +578,8 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
       wasm: headlessWasm,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
@@ -1090,6 +1096,11 @@ class Headless {
       this.internal.web.emit("sn.editor", "drag", { handle, x, y, phase });
       this.settle();
     }
+  }
+
+  activate(): void {
+    this.host.activate?.();
+    this.settle();
   }
 
   setHidden(isHidden: boolean): void {

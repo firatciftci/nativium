@@ -210,7 +210,8 @@ async function received(delivery: PushDelivery): Promise<void> {
 }
 
 export function listenToPush(deliver: Deliver): void {
-  if (state.deliver != null || !Native.supported) return;
+  state.subscriptions = null;
+  if (!Native.supported || state.deliver != null) return;
   state.deliver = deliver;
   Native.on("received", (delivery) => {
     void received(delivery);

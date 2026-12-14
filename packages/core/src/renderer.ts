@@ -646,6 +646,7 @@ class Bridge {
   private strings: Array<string> = [];
   private backend: Backend | null = null;
   private isScheduled = false;
+  private isUnsettled = false;
   private base: string | null = null;
   private isBaseSynced = false;
   private title: string | null = null;
@@ -741,7 +742,7 @@ class Bridge {
     this.emit(OP.removeSheet, id);
   }
 
-  flush(isScheduled = false): void {
+  flush(isScheduled = false, isQuery = false): void {
     syncValidity();
     for (const listener of flushStarting) listener();
     this.isScheduled = false;
@@ -767,6 +768,10 @@ class Bridge {
       };
       for (const listener of this.flushListeners) listener(flushed);
       for (const listener of layoutListeners) listener();
+      this.isUnsettled = true;
+    }
+    if (!isQuery && this.isUnsettled) {
+      this.isUnsettled = false;
       settle(isScheduled);
       resnap(isScheduled);
     }
@@ -7991,7 +7996,7 @@ export function queryAll(
 ): Array<SNElement> {
   const host = nativeHost();
   if (host?.query == null) throw new Error("querying needs a connected host");
-  bridge.flush();
+  bridge.flush(false, true);
   const ids = host.query(slots(scope).nodeId, selector);
   if (ids == null) throw invalidSelector(method, owner, selector);
   const found: Array<SNElement> = [];
@@ -8011,7 +8016,7 @@ export function doesMatch(
 ): boolean {
   const host = nativeHost();
   if (host?.matches == null) throw new Error("matching needs a connected host");
-  bridge.flush();
+  bridge.flush(false, true);
   const isMatch = host.matches(
     slots(element).nodeId,
     selector,

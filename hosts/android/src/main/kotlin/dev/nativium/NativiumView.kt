@@ -161,6 +161,10 @@ public class NativiumView @JvmOverloads public constructor(
     private set
   public var onSend: ((String) -> Unit)? = null
   public var onReload: (() -> Unit)? = null
+  public var onPrerender: ((String) -> Unit)? = null
+  public var onCancelPrerender: ((String) -> Unit)? = null
+  public var isPrerendering: Boolean = false
+    private set
   public var preferredDark: Boolean? = null
   public var preferredFontScale: Float? = null
   public var preferredReducedMotion: Boolean? = null
@@ -436,12 +440,27 @@ public class NativiumView @JvmOverloads public constructor(
     updateEnv(viewportWidth, viewportHeight)
   }
 
-  internal fun navigate(next: String): Boolean {
+  internal fun sameOrigin(next: String): String? {
     val base = URI(baseURL)
-    val target = runCatching { base.resolve(next) }.getOrNull() ?: return false
-    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return false
-    url = target.toString()
+    val target = runCatching { base.resolve(next) }.getOrNull() ?: return null
+    if (target.scheme != base.scheme || target.host != base.host || target.port != base.port) return null
+    return target.toString()
+  }
+
+  internal fun navigate(next: String): Boolean {
+    url = sameOrigin(next) ?: return false
     return true
+  }
+
+  public fun prerender() {
+    isPrerendering = true
+    host.markPrerendering()
+  }
+
+  public fun activate() {
+    if (!isPrerendering) return
+    isPrerendering = false
+    host.activate()
   }
 
   internal fun click(id: Int): Boolean = host.dispatch(id, "click")
@@ -545,7 +564,9 @@ public class NativiumView @JvmOverloads public constructor(
     if (!drawn && views.size > 3) {
       drawn = true
       Choreographer.getInstance().postFrameCallback {
-        post { Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms") }
+        Handler(Looper.getMainLooper()).postAtFrontOfQueue {
+          Log.i(TAG, "first frame ${SystemClock.uptimeMillis() - Process.getStartUptimeMillis()} ms")
+        }
       }
     }
     if (accessibility.isActive && !refreshPosted) {

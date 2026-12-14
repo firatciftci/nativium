@@ -425,7 +425,6 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
       await drive("eval", ['HTMLScriptElement.supports("speculationrules")']),
     ).toBe(true);
     const plain = count("/plain/__data.json");
-    const stream = count("/stream/__data.json");
     await drive("eval", [
       `(() => { const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prefetch: [{ urls: ["/plain", "https://example.com/"] }], prerender: [{ urls: ["/stream"] }] }); document.body.append(script); })()`,
     ]);
@@ -435,7 +434,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await until(async () => (await path()) === "/plain");
     await shows("button.add", "Add");
     expect(count("/plain/__data.json")).toBe(plain + 1);
-    expect(count("/stream/__data.json")).toBe(stream);
+    expect(count("/stream/__data.json prefetch")).toBe(0);
     await drive("eval", [
       `(() => { const link = document.createElement("a"); link.href = "/form"; link.className = "spec"; link.textContent = "Form"; link.dataset.sveltekitPreloadData = "off"; const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prefetch: [{ where: { selector_matches: ".spec" } }] }); document.body.append(link, script); })()`,
     ]);
@@ -445,6 +444,26 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
       `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __nativium.query(0, ".spec"); return __nativium.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
     ]);
     await until(async () => count("/form/__data.json prefetch") === 1);
+  });
+
+  it("prerenders a same-app page in a second engine and activates it on navigation", async () => {
+    await goto("/about");
+    const before = count("/plain/__data.json");
+    await drive("eval", [
+      `(() => { const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prerender: [{ urls: ["/plain"] }] }); document.body.append(script); })()`,
+    ]);
+    await until(async () => count("/plain/__data.json") === before + 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await drive("eval", ["document.prerendering"])).toBe(false);
+    await drive("eval", ['setTimeout(() => { location.href = "/plain"; }, 0)']);
+    await until(async () => (await path()) === "/plain");
+    await shows("button.add", "Add");
+    expect(
+      await drive("eval", [
+        'JSON.stringify([document.prerendering, document.visibilityState, performance.getEntriesByType("navigation")[0].activationStart > 0, navigation.activation.from?.url.endsWith("/about"), history.length > 1])',
+      ]),
+    ).toBe('[false,"visible",true,true,true]');
+    expect(count("/plain/__data.json")).toBe(before + 1);
   });
 
   it("preloads link data on touchstart", async () => {

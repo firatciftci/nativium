@@ -15,8 +15,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 
 public open class NativiumActivity : ComponentActivity() {
-  private var view: NativiumView? = null
-  private var socket: HubSocket? = null
+  private val sockets = HashMap<NativiumView, HubSocket>()
+  private val prerenders = Prerenders(this, ::create, NativiumView::run, ::discard, ::load)
   private val main = Handler(Looper.getMainLooper())
   private val metaData by lazy {
     packageManager.getApplicationInfo(packageName, PackageManager.GET_META_DATA).metaData
@@ -76,25 +76,23 @@ public open class NativiumActivity : ComponentActivity() {
 
   override fun onDestroy() {
     main.removeCallbacksAndMessages(null)
-    socket?.close()
-    socket = null
-    view?.destroy()
-    view = null
+    prerenders.cancelAll()
+    prerenders.active?.let(::discard)
+    prerenders.active = null
     super.onDestroy()
   }
 
-  private fun load(url: String?) {
-    val base = "$origin/"
-    val previous = view
-    val next = NativiumView(this, origin, base, url ?: start ?: base, FILES)
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    prerenders.cancelAll()
+  }
+
+  private fun create(url: String): NativiumView {
+    val previous = prerenders.active
+    val next = NativiumView(this, origin, "$origin/", url, FILES)
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
-    previous?.destroy()
-    setContentView(next)
-    view = next
-    next.onReload = { load(next.url) }
     server?.let { hub ->
-      socket?.close()
       val connection =
         HubSocket(
           Clients.http(this),
@@ -102,12 +100,28 @@ public open class NativiumActivity : ComponentActivity() {
           onMessage = next::receive,
           onDrop = { reason ->
             Log.w(TAG, "the hub at $hub is unreachable ($reason)")
-            main.postDelayed({ load(next.url) }, RETRY)
+            main.postDelayed({ if (next === prerenders.active) load(next.url) }, RETRY)
           },
         )
-      socket = connection
+      sockets[next] = connection
       next.onSend = connection::send
     }
+    return next
+  }
+
+  private fun discard(view: NativiumView) {
+    sockets.remove(view)?.close()
+    view.destroy()
+  }
+
+  private fun load(url: String?) {
+    prerenders.cancelAll()
+    val previous = prerenders.active
+    val next = create(url ?: start ?: "$origin/")
+    previous?.let(::discard)
+    setContentView(next)
+    prerenders.active = next
+    prerenders.attach(next)
     next.run()
   }
 

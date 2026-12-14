@@ -125,6 +125,7 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  activate(): void;
   setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
@@ -598,8 +599,11 @@ export type HeadlessNotification = {
   body: string;
   isSilent: boolean;
   isRenotify: boolean;
-  requiresInteraction: boolean;
-  buttons: Array<{ action: string; title: string }>;
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: Array<number>;
+  buttons: Array<{ action: string; title: string; icon: string }>;
   timestamp: number;
   showAt: number;
   record: string;
@@ -766,7 +770,7 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views.
+The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views. `prerendering` starts the app as a prerendered page that stays hidden until the test calls `activate()` on the harness, the same way a navigation to the page would.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -784,6 +788,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 ```
 

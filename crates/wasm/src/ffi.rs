@@ -91,6 +91,45 @@ pub unsafe extern "C" fn sn_wasm_describe(context: *mut Context, module: u32) ->
 }
 
 /// # Safety
+/// `data` points to `len` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_compile_start(
+    context: *mut Context,
+    data: *const u8,
+    len: usize,
+) -> f64 {
+    unsafe { self::context(context).compile_start(bytes(data, len)) as f64 }
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_array_length(context: *mut Context, handle: u32) -> f64 {
+    unsafe { self::context(context) }.array_length(handle)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_array_copy(
+    context: *mut Context,
+    handle: u32,
+    start: u32,
+    count: u32,
+    base: u32,
+    is_write: bool,
+) -> bool {
+    unsafe { self::context(context) }.array_copy(handle, start, count, base, is_write)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_compile_poll(context: *mut Context, job: f64) -> f64 {
+    unsafe { self::context(context) }.compile_poll(job as u64) as f64
+}
+
+/// # Safety
 /// `context` came from `sn_wasm_new`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_wasm_instantiate(

@@ -10,6 +10,7 @@
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_tracks.hpp>
 #include <NativiumCore/nativium_units.hpp>
 #include <NativiumCore/nativium_workers.hpp>
 #include <hermes/hermes.h>
@@ -285,6 +286,7 @@ constexpr uint32_t TickChanged = 4;
 @interface SNEngine ()
 - (void)tick:(CADisplayLink *)link;
 - (void)drainPorts;
+- (void)drainUnits;
 @end
 
 static void wakePorts(void *context) {
@@ -304,6 +306,7 @@ static void wakePorts(void *context) {
  @public
   SnCore *_core;
   __weak id<SNEngineDelegate> _delegate;
+  nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::unordered_map<uint32_t, Timer> _timers;
   uint32_t _nextTimer;
@@ -632,6 +635,12 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
     _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports);
+    __weak SNEngine *weak = self;
+    _units = new nativium::UnitQueue([weak] {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weak drainUnits];
+      });
+    });
     _runtime = nativium::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -643,6 +652,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _workers->terminateAll();
   sn_ports_detach(_ports);
   delete _portsWake;
+  _units->close();
   _frames.clear();
   _timers.clear();
   _runtime.reset();
@@ -659,6 +669,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   dispatch_async(dispatch_get_main_queue(), ^{
     [weak drainPorts];
   });
+}
+
+- (void)drainUnits {
+  _units->drain([self](auto &&body) { enter(self, body); });
 }
 
 - (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
@@ -918,6 +932,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
     return jsi::Value::undefined();
   });
+  method(host, "prerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate enginePrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "cancelPrerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineCancelPrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
   method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
   });
@@ -980,9 +1002,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
-  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
-  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
-  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm");
+  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL", _units);
+  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
+  nativium::installTracks(rt, host, _units);
+  nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
@@ -1292,6 +1316,15 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)visibility:(BOOL)hidden {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+}
+
+- (void)markPrerendering {
+  jsi::Runtime &rt = *_runtime;
+  rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+}
+
+- (void)activate {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {

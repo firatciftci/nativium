@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 #include <nativium.h>
+#include <nativium_tracks.hpp>
 #include <nativium_units.hpp>
 #include <nativium_workers.hpp>
 #include <android/looper.h>
@@ -1017,6 +1018,8 @@ struct Host {
   jmethodID prefer;
   jmethodID send;
   jmethodID reload;
+  jmethodID prerender;
+  jmethodID cancelPrerender;
   jmethodID cookie;
   jmethodID setCookie;
   jmethodID openURL;
@@ -1053,6 +1056,8 @@ struct Host {
   std::unique_ptr<facebook::hermes::HermesRuntime> runtime;
   ALooper* looper = nullptr;
   int portsFd = -1;
+  int unitsFd = -1;
+  nativium::UnitQueue* units = nullptr;
   uint32_t ports = 0;
   std::shared_ptr<BlockingFetch> fetches;
   std::unique_ptr<nativium::Workers> workers;
@@ -2181,6 +2186,14 @@ struct Host {
       if (next != nullptr) e->DeleteLocalRef(next);
       return jsi::Value::undefined();
     }));
+    for (auto [name, target] : {std::pair{"prerender", prerender}, std::pair{"cancelPrerender", cancelPrerender}})
+      bridge.setProperty(rt, name, hostFunction(name, 1, [this, target](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t) {
+        JNIEnv* e = env();
+        jstring url = javaString(e, args[0].asString(rt).utf16(rt));
+        call(rt, target, url);
+        e->DeleteLocalRef(url);
+        return jsi::Value::undefined();
+      }));
     bridge.setProperty(rt, "cookie", hostFunction("cookie", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2291,9 +2304,11 @@ struct Host {
       bridge.setProperty(rt, stores[scope], store);
     }
     workers->install(rt, bridge);
-    nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so");
-    nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so");
-    nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so");
+    nativium::installUnit(rt, bridge, "gl", "libnativium_gl.so", units);
+    nativium::installUnit(rt, bridge, "webgpu", "libnativium_gpu.so", units);
+    nativium::installTracks(rt, bridge, units);
+    nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
+    nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);
@@ -2584,6 +2599,15 @@ struct Host {
     enter([&] { callBridge("visibility", hidden); });
   }
 
+  void markPrerendering() {
+    jsi::Runtime& rt = *runtime;
+    rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+  }
+
+  void activate() {
+    enter([&] { callBridge("activate"); });
+  }
+
   void scrolled(uint32_t id, float x, float y) {
     enter([&] { callBridge("scrolled", static_cast<double>(id), static_cast<double>(x), static_cast<double>(y)); });
   }
@@ -2673,6 +2697,14 @@ void wakePorts(void* context) {
   eventfd_write(static_cast<Host*>(context)->portsFd, 1);
 }
 
+int drainUnits(int fd, int, void* data) {
+  eventfd_t value = 0;
+  eventfd_read(fd, &value);
+  auto* host = static_cast<Host*>(data);
+  host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime); }); });
+  return 1;
+}
+
 int drainPorts(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
@@ -2724,6 +2756,8 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->prefer = env->GetMethodID(type, "prefer", "(IFI)V");
   host->send = env->GetMethodID(type, "send", "(Ljava/lang/String;)V");
   host->reload = env->GetMethodID(type, "reload", "(Ljava/lang/String;)V");
+  host->prerender = env->GetMethodID(type, "prerender", "(Ljava/lang/String;)V");
+  host->cancelPrerender = env->GetMethodID(type, "cancelPrerender", "(Ljava/lang/String;)V");
   host->cookie = env->GetMethodID(type, "cookie", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
@@ -2760,6 +2794,9 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->portsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   ALooper_addFd(host->looper, host->portsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainPorts, host);
   host->ports = sn_ports_attach(wakePorts, host, 0);
+  host->unitsFd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  ALooper_addFd(host->looper, host->unitsFd, ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drainUnits, host);
+  host->units = new nativium::UnitQueue([fd = host->unitsFd] { eventfd_write(fd, 1); });
   host->fetches = std::make_shared<BlockingFetch>(env, owner);
   host->workers = std::make_unique<nativium::Workers>(workerPlatform(host->fetches), host->ports);
   host->runtime = nativium::makeRuntime();
@@ -2912,6 +2949,14 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeKeyboard(JNIEnv*, jobj
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeVisibility(JNIEnv*, jobject, jlong handle,
                                                                          jboolean hidden) {
   from(handle)->visibility(hidden);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeMarkPrerendering(JNIEnv*, jobject, jlong handle) {
+  from(handle)->markPrerendering();
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeActivate(JNIEnv*, jobject, jlong handle) {
+  from(handle)->activate();
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeScroll(JNIEnv*, jobject, jlong handle, jint id, jfloat x,
@@ -3341,6 +3386,9 @@ JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, j
   Host* host = from(handle);
   host->workers->terminateAll();
   sn_ports_detach(host->ports);
+  host->units->close();
+  ALooper_removeFd(host->looper, host->unitsFd);
+  close(host->unitsFd);
   ALooper_removeFd(host->looper, host->portsFd);
   ALooper_release(host->looper);
   close(host->portsFd);

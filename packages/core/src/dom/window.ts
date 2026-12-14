@@ -123,6 +123,12 @@ import {
   visibilityChanged,
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
+import {
+  gatePrerender,
+  installPrerender,
+  isPrerendering,
+  whenActivated,
+} from "#web/prerender";
 import { installRenderTiming, runScript } from "#web/rendering";
 import { installSensors, sensorsVisibility } from "#web/sensors";
 import {
@@ -130,7 +136,7 @@ import {
   serviceWorkerInterfaces,
 } from "#web/service-workers";
 import { installSharing } from "#web/share";
-import { hostDataStore, StorageEvent } from "#web/storage";
+import { hostDataStore, reloadStorages, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
 import {
   browserIdentity,
@@ -286,6 +292,11 @@ export function matchMediaIn(
 }
 
 const screenScale: { value: number | null } = { value: null };
+
+function readScale(): number | null {
+  screenScale.value ??= (System.supported && System.scale()) || null;
+  return screenScale.value;
+}
 const lastOrientation = { angle: 0 };
 export const WINDOW_EVENTS =
   "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
@@ -805,6 +816,79 @@ function paintLevel(): number {
     : 1;
 }
 
+function define(name: string, value: unknown): void {
+  markPlatform(name, value);
+  Object.defineProperty(globalThis, name, {
+    value,
+    writable: true,
+    configurable: true,
+  });
+}
+
+function beginFrame(
+  frame: (callback: FrameRequestCallback) => number,
+  callback: FrameRequestCallback,
+): number {
+  const handle = frame(function held(time) {
+    if (frameHold.isHeld) {
+      frameHold.moved.set(handle, frame(held));
+      return;
+    }
+    frameHold.moved.delete(handle);
+    const run = (): void => {
+      runScript("FrameRequestCallback", "user-callback", callback, [
+        relativeTime(time),
+      ]);
+    };
+    if (didBeginFrame()) queueMicrotask(run);
+    else run();
+  });
+  return handle;
+}
+
+function installFrameRequests(): void {
+  if (!("requestAnimationFrame" in globalThis)) {
+    define("requestAnimationFrame", (callback: (time: number) => void) =>
+      setTimeout(() => {
+        callback(rawTime());
+      }, 16),
+    );
+    define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
+      clearTimeout(handle);
+    });
+  }
+  const frame = requestAnimationFrame;
+  if (framed.has(frame)) return;
+  frameHold.request = frame;
+  const cancel = cancelAnimationFrame;
+  const waiting = new Map<number, () => void>();
+  const started = new Map<number, number>();
+  let next = 0x40_00_00_00;
+  const startingFrame = (callback: FrameRequestCallback): number => {
+    if (!isPrerendering()) return beginFrame(frame, callback);
+    next += 1;
+    const id = next;
+    waiting.set(
+      id,
+      whenActivated(() => {
+        waiting.delete(id);
+        started.set(id, beginFrame(frame, callback));
+      }),
+    );
+    return id;
+  };
+  framed.add(startingFrame);
+  define("requestAnimationFrame", startingFrame);
+  define("cancelAnimationFrame", (handle: number) => {
+    waiting.get(handle)?.();
+    waiting.delete(handle);
+    const native = started.get(handle) ?? handle;
+    started.delete(handle);
+    cancel(frameHold.moved.get(native) ?? native);
+    frameHold.moved.delete(native);
+  });
+}
+
 export function installWindow(): void {
   const host = nativeHost();
   installNavigation();
@@ -820,14 +904,6 @@ export function installWindow(): void {
   installPolicies();
   installScripts();
   installCrossOriginIsolated();
-  const define = (name: string, value: unknown): void => {
-    markPlatform(name, value);
-    Object.defineProperty(globalThis, name, {
-      value,
-      writable: true,
-      configurable: true,
-    });
-  };
   const getter = (name: string, get: () => unknown): void => {
     Object.defineProperty(globalThis, name, { get, configurable: true });
   };
@@ -942,54 +1018,15 @@ export function installWindow(): void {
   installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
+  readScale();
   Object.defineProperty(globalThis, "devicePixelRatio", {
-    get: () => {
-      screenScale.value ??= (System.supported && System.scale()) || null;
-      return screenScale.value ?? 1;
-    },
+    get: () => readScale() ?? 1,
     set: (value: unknown) => {
       define("devicePixelRatio", value);
     },
     configurable: true,
   });
-  if (!("requestAnimationFrame" in globalThis)) {
-    define("requestAnimationFrame", (callback: (time: number) => void) =>
-      setTimeout(() => {
-        callback(rawTime());
-      }, 16),
-    );
-    define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
-      clearTimeout(handle);
-    });
-  }
-  const frame = requestAnimationFrame;
-  if (!framed.has(frame)) {
-    frameHold.request = frame;
-    const cancel = cancelAnimationFrame;
-    const startingFrame = (callback: FrameRequestCallback): number => {
-      const handle = frame(function held(time) {
-        if (frameHold.isHeld) {
-          frameHold.moved.set(handle, frame(held));
-          return;
-        }
-        frameHold.moved.delete(handle);
-        const run = (): void => {
-          runScript("FrameRequestCallback", "user-callback", callback, [
-            relativeTime(time),
-          ]);
-        };
-        if (didBeginFrame()) queueMicrotask(run);
-        else run();
-      });
-      return handle;
-    };
-    framed.add(startingFrame);
-    define("requestAnimationFrame", startingFrame);
-    define("cancelAnimationFrame", (handle: number) => {
-      cancel(frameHold.moved.get(handle) ?? handle);
-      frameHold.moved.delete(handle);
-    });
-  }
+  installFrameRequests();
   const request = requestAnimationFrame;
   installWindowPerformance({
     request: (callback) => request(callback),
@@ -1028,7 +1065,8 @@ export function installWindow(): void {
   define("postMessage", postMessage);
   define("print", print);
   define("open", (url: string) => {
-    connected().openURL?.(new URL(url, location.href).href);
+    if (!isPrerendering())
+      connected().openURL?.(new URL(url, location.href).href);
     return null;
   });
   for (const [name, axis] of [
@@ -1110,24 +1148,34 @@ export function installWindow(): void {
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
   if (host == null) return;
+  installPrerender(host, () => relativeTime(rawTime()), {
+    reload: reloadStorages,
+    visible: () => {
+      setHidden(false);
+    },
+    changed: () => {
+      const event = new Event("prerenderingchange");
+      trust(event);
+      dispatch(document, event);
+    },
+    focus: () => {
+      fireOnWindow(new FocusEvent("focus"));
+    },
+  });
+  gatePrerender(globalThis);
+  if (isPrerendering()) {
+    slots(document).visibilityState = "hidden";
+    familiesVisibility(true);
+  }
   host.back = () => didRequestClose() || didNavigateBack();
   host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
+  if (!isPrerendering()) startVisible();
   host.visibility = (isHidden) => {
-    sensorsVisibility(isHidden);
-    gamepadVisibility(isHidden);
-    geolocationVisibility(isHidden);
-    if (isHidden) {
-      releaseWakeLocks();
-      persistPageState();
-    } else permissionsChanged(null);
-    slots(document).visibilityState = isHidden ? "hidden" : "visible";
-    visibilityChanged(isHidden ? "hidden" : "visible");
-    const event = new Event("visibilitychange", { bubbles: true });
-    trust(event);
-    dispatch(document, event);
+    if (isPrerendering()) return;
+    setHidden(isHidden);
     fireOnWindow(
       new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {
         persisted: true,
@@ -1136,6 +1184,32 @@ export function installWindow(): void {
   };
 }
 
+function startVisible(): void {
+  if (document.visibilityState === "visible") return;
+  familiesVisibility(false);
+  slots(document).visibilityState = "visible";
+}
+
+function familiesVisibility(isHidden: boolean): void {
+  sensorsVisibility(isHidden);
+  gamepadVisibility(isHidden);
+  geolocationVisibility(isHidden);
+}
+
+function setHidden(isHidden: boolean): void {
+  familiesVisibility(isHidden);
+  if (isHidden) {
+    releaseWakeLocks();
+    persistPageState();
+  } else permissionsChanged(null);
+  slots(document).visibilityState = isHidden ? "hidden" : "visible";
+  visibilityChanged(isHidden ? "hidden" : "visible");
+  const event = new Event("visibilitychange", { bubbles: true });
+  trust(event);
+  dispatch(document, event);
+}
+
 function print(): void {
+  if (isPrerendering()) return;
   printDocument(document);
 }

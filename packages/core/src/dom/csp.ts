@@ -20,6 +20,7 @@ import {
 } from "#web/csp";
 import { dispatch } from "#web/events";
 import { trustedString, trustedValueOf } from "#web/trusted-types";
+import { treeHooks } from "./lists.ts";
 import { incumbentGlobal } from "./realms.ts";
 import { nonceOf, setNonce } from "./svg-dom.ts";
 
@@ -28,6 +29,7 @@ const RESPONSE_POLICIES = [] as Array<DeclaredPolicy>;
 const lists = new WeakMap<SNDocument, PolicyList>();
 const metas = watchElements("meta");
 const applied = new WeakSet<SNElement>();
+const inserted = { metas: new Set<SNElement>(), isRescan: true };
 const state = { declared: DECLARED_POLICIES };
 
 function parentDocument(owner: SNDocument): SNDocument | null {
@@ -86,9 +88,15 @@ export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
 }
 
 function applyMeta(meta: SNElement): void {
-  if (applied.has(meta) || !meta.isConnected) return;
+  const parent = meta.parentNode;
+  if (
+    !(parent instanceof SNElement) ||
+    parent.localName !== "head" ||
+    applied.has(meta)
+  )
+    return;
   const owner = meta.ownerDocument;
-  if (owner?.head == null || meta.parentNode !== owner.head) return;
+  if (owner?.head == null || parent !== owner.head) return;
   const equiv = meta.getAttribute("http-equiv")?.toLowerCase();
   const content = meta.getAttribute("content");
   if (equiv !== "content-security-policy" || content == null) return;
@@ -174,8 +182,17 @@ export function installPolicies(): void {
   nativeHost()?.setCodeGenerationCallback?.(generatedCode);
   policyState.current = currentPolicies;
   policyState.response = RESPONSE_POLICIES;
+  treeHooks.attached.push((node) => {
+    if (!(node instanceof SNElement)) return;
+    if (node.localName === "meta") inserted.metas.add(node);
+    else if (node.localName === "head" || node.localName === "html")
+      inserted.isRescan = true;
+  });
   policyHooks.inserted = () => {
-    for (const meta of metas) applyMeta(meta);
+    const queued = inserted.isRescan ? metas : inserted.metas;
+    inserted.isRescan = false;
+    for (const meta of queued) applyMeta(meta);
+    inserted.metas.clear();
   };
   policyHooks.allowsURL = (element, directive, url) =>
     isAllowedURL(elementPolicies(element), directive, url);

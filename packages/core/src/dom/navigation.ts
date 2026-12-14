@@ -36,6 +36,7 @@ import {
 import { idl, slotted } from "#web/idl";
 import { fromCodeUnits } from "#web/keys";
 import { navigationTiming } from "#web/performance";
+import { beforeActivation, isPrerendering } from "#web/prerender";
 import { urlChanged } from "#web/rendering";
 import Storage from "#web/storage.native";
 import type { SavedFormState } from "./form-state.ts";
@@ -260,6 +261,8 @@ class SessionHistory {
     from: null,
   };
   pending: Activation | null = null;
+  isPrivate = false;
+  hasLeft = false;
   view: View;
   readonly host: NavigableHost;
   readonly isTop: boolean;
@@ -338,14 +341,16 @@ class SessionHistory {
   }
 
   load(url: URL): void {
+    this.hasLeft = false;
     this.document = 1;
     this.entries = [];
     this.index = 0;
     joint.steps = [];
     joint.step = 0;
-    const history = Storage.supported
-      ? Storage.session(SESSION_HISTORY).history
-      : undefined;
+    const history =
+      Storage.supported && !this.isPrivate
+        ? Storage.session(SESSION_HISTORY).history
+        : undefined;
     if (history != null) {
       const saved = deserialize(
         Uint8Array.from(atob(history), (unit) => unit.codePointAt(0) ?? 0),
@@ -391,7 +396,7 @@ class SessionHistory {
   }
 
   save(): void {
-    if (!this.isTop) return;
+    if (!this.isTop || this.isPrivate || this.hasLeft) return;
     const saved: Saved = {
       entries: this.entries.map((entry) => savedEntry(entry)),
       index: this.index,
@@ -1851,6 +1856,7 @@ function leave(
   commit();
   owner.save();
   owner.pending = null;
+  owner.hasLeft = true;
   owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
   connected().reload?.(url.href);
 }
@@ -2518,6 +2524,29 @@ export function persistPageState(): void {
 
 export function installNavigation(): void {
   wasDiscarded();
+  startSession(isPrerendering());
+  beforeActivation(() => {
+    startSession(false);
+  });
+  navigationHooks.navigate = (href, link) => {
+    const owner = navigableOf(link.source);
+    const url = new URL(href, owner.current.url);
+    if (url.protocol === "javascript:") runJavaScriptURL(url, link.source);
+    else
+      navigateTo(owner, url, {
+        handling: "auto",
+        link,
+        referrer: referrerOf(ownerOf(link.source)),
+      });
+  };
+  navigationHooks.focusChanged = () => {
+    for (const owner of [session, ...openFrames])
+      if (owner.view.ongoing != null) owner.view.isFocusChanged = true;
+  };
+}
+
+function startSession(isPrivate: boolean): void {
+  session.isPrivate = isPrivate;
   session.load(initialURL());
   const { type } = session.activation;
   const { scroll, scrollRestoration } = session.current;
@@ -2535,21 +2564,6 @@ export function installNavigation(): void {
     session.activation.from == null ? null : objectOf(session.activation.from),
     objectOf(session.current),
   );
-  navigationHooks.navigate = (href, link) => {
-    const owner = navigableOf(link.source);
-    const url = new URL(href, owner.current.url);
-    if (url.protocol === "javascript:") runJavaScriptURL(url, link.source);
-    else
-      navigateTo(owner, url, {
-        handling: "auto",
-        link,
-        referrer: referrerOf(ownerOf(link.source)),
-      });
-  };
-  navigationHooks.focusChanged = () => {
-    for (const owner of [session, ...openFrames])
-      if (owner.view.ongoing != null) owner.view.isFocusChanged = true;
-  };
 }
 
 function runJavaScriptURL(url: URL, source: SNElement): void {

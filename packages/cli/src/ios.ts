@@ -14,6 +14,13 @@ import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
+import { precompileWasm } from "./wasm.ts";
+
+const OPTIONAL_UNITS = new Set([
+  "NativiumGPU",
+  "NativiumWasm",
+  "NativiumWebRTC",
+]);
 
 async function prepare(ios: Host, shell: Shell): Promise<void> {
   if (ios.checkout != null) {
@@ -462,10 +469,19 @@ export function iosProject(
         ],
         dependencies: [
           { package: "Nativium" },
-          ...linked.units.ios.map((product) => ({
-            package: "Nativium",
-            product,
-          })),
+          ...linked.units.ios
+            .filter(
+              (product) =>
+                !OPTIONAL_UNITS.has(product) ||
+                existsSync(
+                  path.join(
+                    ios.directory,
+                    "Frameworks",
+                    `${product}.xcframework`,
+                  ),
+                ),
+            )
+            .map((product) => ({ package: "Nativium", product })),
           ...packages.flatMap((item) =>
             item.products.map((product) => ({
               package: packageName(item.url),
@@ -574,7 +590,7 @@ function generate(shell: Shell, ios: Host, project: string): void {
   if (linked.ios.pushService === true)
     write(
       path.join(service, "NotificationService.swift"),
-      "import NativiumServiceExtension\n\nfinal class NotificationService: NativiumNotificationService {}\n",
+      "import NativiumServiceExtension\n\nfinal class NotificationService: NativiumNotificationService, @unchecked Sendable {}\n",
     );
   const spec = iosProject(shell, ios, project, {
     modules,
@@ -634,6 +650,8 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, "app"), "ios");
+  if (app.linked.families.includes("wasm"))
+    precompileWasm(app.bundle, path.join(project, "app"));
   write(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",

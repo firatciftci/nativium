@@ -172,7 +172,7 @@ function responded(response: NotificationResponse): void {
 }
 
 export function listenToNotifications(respond: Respond): void {
-  if (state.respond != null || !Native.supported) return;
+  if (!Native.supported || state.respond != null) return;
   state.respond = respond;
   setNotificationBackend({
     permission: notificationPermission,

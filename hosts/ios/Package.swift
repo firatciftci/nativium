@@ -7,7 +7,7 @@ let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/
   ? ["libEGL", "libGLESv2"]
   : []
 
-let optional = ["NativiumGPU", "NativiumWasm"].filter {
+let optional = ["NativiumGPU", "NativiumWasm", "NativiumWebRTC"].filter {
   FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
 }
 

@@ -1,5 +1,6 @@
 import type { NotificationRecord } from "./notification-objects.ts";
 import type { PushBackend } from "./push-objects.ts";
+import type { SyncBackend } from "./sync-objects.ts";
 import { transferList } from "./clone.ts";
 import {
   dispatch,
@@ -25,6 +26,11 @@ import {
   PushSubscription,
   PushSubscriptionOptions,
 } from "./push-objects.ts";
+import {
+  createSyncManagers,
+  PeriodicSyncManager,
+  SyncManager,
+} from "./sync-objects.ts";
 
 export type WorkerState =
   | "parsed"
@@ -67,6 +73,7 @@ export type ServiceBackend = {
     isTriggered: boolean,
   ) => Promise<Array<NotificationRecord>>;
   push: PushBackend;
+  sync: SyncBackend;
 };
 
 const INTERNAL = Symbol("service-worker");
@@ -164,6 +171,8 @@ const registrations = slotted<{
   info: RegistrationInfo;
   preload: NavigationPreloadManager;
   push: PushManager;
+  sync: SyncManager;
+  periodicSync: PeriodicSyncManager;
 }>();
 
 export class ServiceWorkerRegistration extends EventTarget {
@@ -173,15 +182,14 @@ export class ServiceWorkerRegistration extends EventTarget {
     super();
     if (token !== INTERNAL || realm == null || info == null)
       throw constructError("ServiceWorkerRegistration");
+    const isActive = (): boolean =>
+      registrations.slot(this).info.active != null;
     registrations.slots.set(this, {
       realm,
       info,
       preload: new NavigationPreloadManager(INTERNAL, realm, info.scope),
-      push: createPushManager(
-        info.scope,
-        realm.backend.push,
-        () => registrations.slot(this).info.active != null,
-      ),
+      push: createPushManager(info.scope, realm.backend.push, isActive),
+      ...createSyncManagers(info.scope, realm.backend.sync, isActive),
     });
   }
 
@@ -206,6 +214,14 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   get pushManager(): PushManager {
     return registrations.slot(this).push;
+  }
+
+  get sync(): SyncManager {
+    return registrations.slot(this).sync;
+  }
+
+  get periodicSync(): PeriodicSyncManager {
+    return registrations.slot(this).periodicSync;
   }
 
   get scope(): string {
@@ -344,6 +360,8 @@ export function serviceObjects(): Record<string, unknown> {
     PushManager,
     PushSubscription,
     PushSubscriptionOptions,
+    SyncManager,
+    PeriodicSyncManager,
     TimestampTrigger,
   };
 }

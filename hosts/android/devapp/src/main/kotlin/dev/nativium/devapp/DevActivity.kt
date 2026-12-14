@@ -9,6 +9,7 @@ import dev.nativium.Clients
 import dev.nativium.DevApi
 import dev.nativium.HubSocket
 import dev.nativium.NativiumView
+import dev.nativium.Prerenders
 import java.io.IOException
 import okhttp3.Call
 import okhttp3.Callback
@@ -22,63 +23,92 @@ class DevActivity : ComponentActivity() {
   private val main = Handler(Looper.getMainLooper())
   private val http by lazy { Clients.http(this) }
   private lateinit var server: HttpUrl
-  private var view: NativiumView? = null
-  private var socket: HubSocket? = null
+  private val sockets = HashMap<NativiumView, HubSocket>()
+  private val prerenders = Prerenders(this, ::create, ::boot, ::discard, ::load)
   private var generation = 0
   private var failures = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     server = (intent.getStringExtra("nativiumServer") ?: "http://localhost:5173").toHttpUrl()
-    load()
+    load(null)
   }
 
   override fun onDestroy() {
     generation++
     main.removeCallbacksAndMessages(null)
-    socket?.close()
-    view?.destroy()
+    prerenders.cancelAll()
+    prerenders.active?.let(::discard)
     super.onDestroy()
   }
 
-  private fun load() {
-    val current = ++generation
-    main.removeCallbacksAndMessages(null)
-    socket?.close()
-    socket = null
+  override fun onTrimMemory(level: Int) {
+    super.onTrimMemory(level)
+    prerenders.cancelAll()
+  }
+
+  private fun fetch(done: (String?, String) -> Unit) {
     val request = Request.Builder().url(server.resolve(CLIENT_PATH)!!).build()
     http.newCall(request).enqueue(
       object : Callback {
-        override fun onFailure(call: Call, e: IOException) = onMain(current) { retry(e.toString()) }
+        override fun onFailure(call: Call, e: IOException) = done(null, e.toString())
 
         override fun onResponse(call: Call, response: Response) {
           val source = response.use { if (it.isSuccessful) it.body.string() else null }
-          onMain(current) { if (source == null) retry("the dev client returned ${response.code}") else start(current, source) }
+          done(source, "the dev client returned ${response.code}")
         }
       },
     )
   }
 
-  private fun start(current: Int, source: String) {
-    val previous = view
+  private fun load(url: String?) {
+    val current = ++generation
+    main.removeCallbacksAndMessages(null)
+    prerenders.cancelAll()
+    val target = url ?: prerenders.active?.url ?: server.toString()
+    fetch { source, reason ->
+      onMain(current) { if (source == null) retry(reason) else start(target, source) }
+    }
+  }
+
+  private fun create(url: String): NativiumView {
+    val current = generation
+    val previous = prerenders.active
     val origin = "${server.scheme}://${server.host}:${server.port}"
-    val next = NativiumView(this, origin, "$origin/", previous?.url ?: server.toString())
+    val next = NativiumView(this, origin, "$origin/", url)
     next.preferredDark = previous?.preferredDark
     next.preferredFontScale = previous?.preferredFontScale
-    previous?.destroy()
-    setContentView(next)
-    view = next
     val connection =
       HubSocket(
         http,
         server,
         onMessage = next::receive,
-        onDrop = { reason -> onMain(current) { retry(reason) } },
+        onDrop = { reason -> onMain(current) { if (next === prerenders.active) retry(reason) } },
         onOpen = { failures = 0 },
       )
-    socket = connection
+    sockets[next] = connection
     next.onSend = connection::send
-    next.onReload = ::load
+    return next
+  }
+
+  private fun discard(view: NativiumView) {
+    sockets.remove(view)?.close()
+    view.destroy()
+  }
+
+  private fun boot(view: NativiumView) {
+    fetch { source, _ ->
+      main.post { if (source != null && sockets.containsKey(view)) view.evaluate(source, server.resolve(CLIENT_PATH).toString()) }
+    }
+  }
+
+  private fun start(url: String, source: String) {
+    val previous = prerenders.active
+    val next = create(url)
+    previous?.let(::discard)
+    setContentView(next)
+    prerenders.active = next
+    prerenders.attach(next)
     next.evaluate(source, server.resolve(CLIENT_PATH).toString())
   }
 
@@ -86,10 +116,8 @@ class DevActivity : ComponentActivity() {
     val delay = (BACKOFF shl failures.coerceAtMost(4)).coerceAtMost(MAX_BACKOFF)
     failures++
     Log.w(TAG, "the dev server at $server is unreachable ($reason); retrying in $delay ms")
-    socket?.close()
-    socket = null
     generation++
-    main.postDelayed(::load, delay)
+    main.postDelayed({ load(null) }, delay)
   }
 
   private fun onMain(current: Int, body: () -> Unit) {

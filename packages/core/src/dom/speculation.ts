@@ -1,5 +1,6 @@
 import type { SNElement } from "#renderer";
 import type { Event } from "#web/events";
+import { nativeHost } from "#connection";
 import { document, onFlush } from "#renderer";
 import { setUserAgentHeader } from "#web/fetch";
 import { URLPattern } from "#web/parts/urlpattern/url-pattern";
@@ -13,6 +14,7 @@ type Rule = {
   eagerness: Eagerness;
   tag: string | null;
   policy: ReferrerPolicy;
+  isPrerender: boolean;
 };
 type Stored = {
   time: number;
@@ -64,6 +66,9 @@ const LINKS = "a[href], area[href]";
 
 const ruleSets = new Map<SNElement, Array<Rule>>();
 const started = new Map<string, Started>();
+const prerendered = new Map<string, Eagerness>();
+const PRERENDER_IMMEDIATE = 10;
+const PRERENDER_OTHERS = 2;
 const state: {
   target: Target | null;
   pointerY: number | null;
@@ -179,7 +184,14 @@ function parseRule(value: unknown, base: string, setTag: string | null): Rule {
   if (!isPolicy(policy))
     throw new TypeError("A rule has an invalid referrer policy.");
   if (source === "list")
-    return { urls: listURLs(value, base), where: null, eagerness, tag, policy };
+    return {
+      urls: listURLs(value, base),
+      where: null,
+      eagerness,
+      tag,
+      policy,
+      isPrerender: false,
+    };
   if (source === "document" && value.urls == null)
     return {
       urls: [],
@@ -187,6 +199,7 @@ function parseRule(value: unknown, base: string, setTag: string | null): Rule {
       eagerness,
       tag,
       policy,
+      isPrerender: false,
     };
   throw new TypeError("A rule must be a list rule or a document rule.");
 }
@@ -207,6 +220,8 @@ function rulesIn(
     try {
       const rule = parseRule(value, base, setTag);
       if (key === "prefetch") rules.push(rule);
+      else if (nativeHost()?.prerender != null)
+        rules.push({ ...rule, isPrerender: true });
     } catch (error) {
       console.warn(`A speculation rule was ignored: ${String(error)}`);
     }
@@ -243,6 +258,26 @@ function isEligible(href: string): boolean {
   return url.href !== current.href;
 }
 
+function cancelPrerender(href: string): void {
+  if (!prerendered.delete(href)) return;
+  nativeHost()?.cancelPrerender?.(href);
+}
+
+function prerender(href: string, eagerness: Eagerness): void {
+  if (prerendered.has(href) || !isEligible(href)) return;
+  const isImmediate = eagerness === "immediate";
+  const same = [...prerendered].filter(
+    ([, kind]) => (kind === "immediate") === isImmediate,
+  );
+  const limit = isImmediate ? PRERENDER_IMMEDIATE : PRERENDER_OTHERS;
+  if (same.length >= limit) {
+    if (isImmediate || same[0] == null) return;
+    cancelPrerender(same[0][0]);
+  }
+  prerendered.set(href, eagerness);
+  nativeHost()?.prerender?.(href);
+}
+
 function cancel(href: string): void {
   started.get(href)?.abort.abort();
   started.delete(href);
@@ -252,9 +287,13 @@ function cancel(href: string): void {
 
 function prefetch(
   href: string,
-  { eagerness, tag, policy }: Rule,
+  { eagerness, tag, policy, isPrerender }: Rule,
   link: Link | null = null,
 ): void {
+  if (isPrerender) {
+    prerender(href, eagerness);
+    return;
+  }
   const { target } = state;
   if (target == null || started.has(href) || !isEligible(href)) return;
   const same = [...started].filter(
@@ -294,15 +333,24 @@ function links(): Array<Link> {
   return [...document.querySelectorAll(LINKS)] as Array<Link>;
 }
 
-function ruleFor(link: Link, eagerness: Eagerness): Rule | null {
-  for (const rules of ruleSets.values())
-    for (const rule of rules)
-      if (
+function rulesFor(link: Link, eagerness: Eagerness): Array<Rule> {
+  return [...ruleSets.values()]
+    .flat()
+    .filter(
+      (rule) =>
         rule.eagerness === eagerness &&
-        (rule.where == null ? rule.urls.includes(link.href) : rule.where(link))
-      )
-        return rule;
-  return null;
+        (rule.where == null ? rule.urls.includes(link.href) : rule.where(link)),
+    );
+}
+
+function ruleFor(link: Link, eagerness: Eagerness): Rule | null {
+  return rulesFor(link, eagerness)[0] ?? null;
+}
+
+function didStart(link: Link, eagerness: Eagerness): boolean {
+  const rules = rulesFor(link, eagerness);
+  for (const rule of rules) prefetch(link.href, rule, link);
+  return rules.length > 0;
 }
 
 function isInViewport(link: Link): boolean {
@@ -353,16 +401,12 @@ function watchViewport(): void {
   for (const timer of state.timers) clearTimeout(timer);
   state.timers = [];
   later(50, () => {
-    for (const link of links()) {
-      const rule = ruleFor(link, "eager");
-      if (rule != null && isInViewport(link)) prefetch(link.href, rule, link);
-    }
+    for (const link of links()) if (isInViewport(link)) didStart(link, "eager");
   });
   later(500, () => {
     if (state.pointerY == null) return;
     const link = moderateTarget(state.pointerY);
-    const rule = link == null ? null : ruleFor(link, "moderate");
-    if (link != null && rule != null) prefetch(link.href, rule, link);
+    if (link != null) didStart(link, "moderate");
   });
 }
 
@@ -372,13 +416,8 @@ function pressed(event: Event): void {
   const target = event.target as SNElement | null;
   const link = target?.closest(LINKS) as Link | null | undefined;
   if (link == null) return;
-  for (const eagerness of ["eager", "moderate", "conservative"] as const) {
-    const rule = ruleFor(link, eagerness);
-    if (rule != null) {
-      prefetch(link.href, rule, link);
-      return;
-    }
-  }
+  for (const eagerness of ["eager", "moderate", "conservative"] as const)
+    if (didStart(link, eagerness)) return;
 }
 
 function startImmediate(rule: Rule, page: Array<Link>): void {
@@ -408,6 +447,8 @@ function update(): void {
     if (!script.isConnected) ruleSets.delete(script);
   const candidates = candidatesOf(links());
   for (const href of started.keys()) if (!candidates.has(href)) cancel(href);
+  for (const href of prerendered.keys())
+    if (!candidates.has(href)) cancelPrerender(href);
   const key = [...candidates].join(" ");
   if (key === state.candidates) return;
   state.candidates = key;
