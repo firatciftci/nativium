@@ -1359,10 +1359,21 @@ impl ComputedStyle {
     }
 
     pub fn used_line_height(&self, normal: f32) -> f32 {
+        let whole = |px: f32| {
+            if crate::device::whole_lines() {
+                (px + 1e-4).trunc()
+            } else {
+                px
+            }
+        };
         match self.line_height {
             LineHeight::Normal => normal,
+            LineHeight::Number(number) if crate::device::whole_lines() => {
+                let percent = (f64::from(number) * 100.0) as f32;
+                whole(self.font_size * percent / 100.0)
+            }
             LineHeight::Number(number) => number * self.font_size,
-            LineHeight::Px(px) => px,
+            LineHeight::Px(px) => whole(px),
         }
     }
 }

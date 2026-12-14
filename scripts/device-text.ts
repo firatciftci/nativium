@@ -16,6 +16,7 @@ type Result = {
   trims: Array<[number, number, number]>;
   fits: Array<Array<number>>;
   structure: Array<TextStructure>;
+  blocks: Array<Array<number>>;
 };
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -169,6 +170,29 @@ STRUCTURES.push(
   ],
 );
 
+const BLOCKS: Array<[string, string]> = [];
+for (const family of [
+  "sans-serif",
+  `"Times New Roman", serif`,
+  "monospace",
+  "system-ui",
+])
+  for (const size of [15, 17, 20])
+    for (const height of ["normal", "1.4", "20px"])
+      for (const count of [1, 2, 3])
+        BLOCKS.push([
+          `font: ${size}px/${height} ${family}`,
+          `${"Hxy<br>".repeat(count - 1)}Hxy`,
+        ]);
+const BLOCK_PARTS = [
+  "block height",
+  "block offsetHeight",
+  "inline-block line height",
+  "inline-block top",
+  "inline-block height",
+  "inline-block line top",
+];
+
 const sizes: Array<number> = [];
 for (let eighth = 64; eighth <= 192; eighth++) sizes.push(eighth / 8);
 sizes.push(9.3, 11.7, 13.3, 14.7, 15.1, 17.25, 19.9, 21.13, 12.34, 16.66);
@@ -198,6 +222,13 @@ const SETUP = `((base) => {
       box.innerHTML = html + "<i></i>";
       host.append(box);
     }
+  }
+  for (const [style, html] of ${JSON.stringify(BLOCKS)}) {
+    const box = document.createElement("div");
+    box.className = "sn-block";
+    box.setAttribute("style", style + "; margin-bottom: 4px");
+    box.innerHTML = html + '<div style="width: max-content">x<span style="display: inline-block">' + html + "</span>x</div>";
+    host.append(box);
   }
   for (const [style, html] of ${JSON.stringify(STRUCTURES)}) {
     const box = document.createElement("div");
@@ -244,8 +275,14 @@ const MEASURE = `(() => {
   }
   const lines = boxes.map((box) => Math.round(box.getBoundingClientRect().height / parseFloat(box.style.fontSize)));
   const structure = JSON.parse(${measureStructure(".sn-structure")});
+  const blocks = [...host.querySelectorAll(".sn-block")].map((box) => {
+    const row = box.lastElementChild;
+    const inline = row.querySelector("span");
+    const top = box.getBoundingClientRect().y;
+    return [box.getBoundingClientRect().height - row.getBoundingClientRect().height, box.offsetHeight - row.offsetHeight, row.getBoundingClientRect().height, inline.getBoundingClientRect().y - row.getBoundingClientRect().y, inline.getBoundingClientRect().height, row.getBoundingClientRect().y - top];
+  });
   host.remove();
-  return JSON.stringify({ dpr: devicePixelRatio, widths, lines, trims, fits, structure });
+  return JSON.stringify({ dpr: devicePixelRatio, widths, lines, trims, fits, structure, blocks });
 })()`;
 
 function output(command: string, args: Array<string>): string {
@@ -478,6 +515,12 @@ async function native(): Promise<Result> {
         if (Date.now() > deadline) throw error;
       }
     }
+    const loaded = Date.now() + 60_000;
+    while (
+      Date.now() < loaded &&
+      !drive(devPort, "document.fonts.status").includes("loaded")
+    )
+      await delay(1000);
     await delay(3000);
     return JSON.parse(JSON.parse(drive(devPort, MEASURE)) as string) as Result;
   } finally {
@@ -675,11 +718,25 @@ for (const [at, [style]] of STRUCTURES.entries()) {
   const found = compareStructure([mine], [reference], 1, structureBrowser);
   for (const line of found) differences.push(`${style}: ${line}`);
 }
+const blockBrowser = platform === "ios" ? "Safari" : browser;
+for (const [at, [style, html]] of BLOCKS.entries()) {
+  const mine = actual.blocks[at] ?? [];
+  const theirs = expected.blocks[at] ?? [];
+  const lineCount = html.split("<br>").length;
+  for (const [part, name] of BLOCK_PARTS.entries()) {
+    const got = mine[part] ?? NaN;
+    const want = theirs[part] ?? NaN;
+    if (Number.isNaN(got - want) || Math.abs(got - want) > 0.5)
+      differences.push(
+        `${style}, ${lineCount} lines, ${name}: native ${got.toFixed(2)}, ${blockBrowser} ${want.toFixed(2)}`,
+      );
+  }
+}
 if (approximate.length > 0)
   process.stdout.write(
     `${approximate.join("\n")}\n${approximate.length} text-fit boxes differ from ${fitBrowser}, which only approximates the device\n`,
   );
 process.stdout.write(
-  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, ${FITS.length} text-fit boxes, and ${STRUCTURES.length} paragraph structures at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
+  `${differences.join("\n")}\n${index} widths, ${index * 2} wraps, ${trims.length} trim boxes, ${FITS.length} text-fit boxes, and ${STRUCTURES.length} paragraph structures, ${BLOCKS.length} blocks at ${expected.dpr}x against ${browser} (text-fit against ${fitBrowser}), ${differences.length} differences\n`,
 );
 process.exitCode = differences.length > 0 ? 1 : 0;

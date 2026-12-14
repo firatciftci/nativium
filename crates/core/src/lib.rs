@@ -1052,7 +1052,7 @@ impl Core {
 
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
-        device::set_scale(env.scale);
+        device::set_env(&env);
         if old.scale != env.scale {
             self.drawings.clear();
             self.drawing_generation += 1;
@@ -2614,7 +2614,7 @@ impl Core {
     }
 
     pub fn update(&mut self) {
-        device::set_scale(self.env.scale);
+        device::set_env(&self.env);
         if std::mem::take(&mut self.fonts_reported) {
             self.update_font_gates();
         }
@@ -4536,7 +4536,7 @@ impl Core {
 
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
-        device::set_scale(self.env.scale);
+        device::set_env(&self.env);
         if let Some((pseudo, name)) = name.split_once(' ') {
             return self.boxless_pseudo_value(id, pseudo, name);
         }

@@ -131,15 +131,15 @@ final class TextEngine {
     }
   }
 
-  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica", "Courier"]
+  private static let adjustedFamilies: Set<String> = ["Times", "Helvetica"]
 
   private func metrics(_ font: CTFont) -> (CGFloat, CGFloat, CGFloat) {
-    var ascent = (CTFontGetAscent(font) * scale).rounded()
-    let descent = (CTFontGetDescent(font) * scale).rounded()
+    var ascent = CTFontGetAscent(font).rounded(.up)
+    let descent = CTFontGetDescent(font).rounded(.up)
     if Self.adjustedFamilies.contains(CTFontCopyFamilyName(font) as String) {
-      ascent += ((ascent + descent) * 0.15 + 0.5).rounded(.down)
+      ascent += ((ascent + descent) * 0.15).rounded(.up)
     }
-    return (ascent, descent, (CTFontGetLeading(font) * scale).rounded())
+    return (ascent * scale, descent * scale, CTFontGetLeading(font).rounded(.up) * scale)
   }
 
   private func used(_ line: CTLine, fallback: CTFont) -> (Float, Float) {
