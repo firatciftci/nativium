@@ -548,12 +548,45 @@ export function collapsedText(node: AXNode): string | undefined {
     : name;
 }
 
+function listItemText(node: AXNode): string | undefined {
+  if (node.role !== "listitem" || (node.kind ?? "none") !== "none")
+    return undefined;
+  const texts = (node.children ?? []).filter(
+    (child) => child.role !== "ListMarker",
+  );
+  if (texts.length === 0 || texts.some((child) => child.kind !== "text"))
+    return undefined;
+  return texts
+    .map((child) => (child.name ?? "").trim())
+    .filter((text) => text !== "")
+    .join(" ");
+}
+
+function markerText(name: string): string {
+  const trimmed = name.trim();
+  return trimmed.length > 1 && trimmed.endsWith(".")
+    ? trimmed.slice(0, -1)
+    : trimmed;
+}
+
+function withMarkers(item: AXNode): Array<AXNode> {
+  const markers = (item.children ?? []).filter(
+    (child) =>
+      child.role === "ListMarker" && markerText(child.name ?? "") !== "",
+  );
+  return [item, ...markers];
+}
+
 type Presentation = { isTrimmed: boolean; isCollapsed: boolean };
 
 function presentedName(node: AXNode, how: Presentation): string {
   const name = node.name ?? "";
   if (how.isCollapsed && (node.kind ?? "none") === "none")
     return collapsedText(node) ?? name;
+  if (how.isTrimmed && (node.kind ?? "none") === "none") {
+    if (node.role === "ListMarker") return markerText(name);
+    return listItemText(node) ?? name;
+  }
   return how.isTrimmed && node.kind === "text" ? name.trim() : name;
 }
 
@@ -565,6 +598,17 @@ function presented(
 ): void {
   const own = node.surface === true ? node.id : surface;
   const actions = actionCount(node) || context.actions;
+  if (context.how.isTrimmed && listItemText(node) != null) {
+    out.set(own, [
+      ...(out.get(own) ?? []),
+      ...withMarkers(node).map((shown) => ({
+        node: shown,
+        list: context.list,
+        actions,
+      })),
+    ]);
+    return;
+  }
   const isLeaf =
     (node.kind != null && node.kind !== "none" && node.kind !== "embedded") ||
     (context.how.isCollapsed && collapsedText(node) != null);

@@ -427,3 +427,52 @@ it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
   expect(actions("button")).toContain("click");
   expect(actions("generic")).toContain("click");
 });
+
+it("presents a list item as one element followed by its marker without the list suffix, as Safari on iOS does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            children: [
+              { id: 4, role: "ListMarker", name: "1. " },
+              { id: 5, role: "StaticText", kind: "text", name: "Number one" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          {
+            id: 3,
+            kind: "none",
+            label: "Number one",
+            frame: [0, 0, 0, 0],
+            list: 2,
+          },
+          { id: 4, kind: "none", label: "1", frame: [0, 0, 0, 0], list: 2 },
+        ],
+        next: [3, 4],
+        previous: [4, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
