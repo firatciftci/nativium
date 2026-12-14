@@ -2548,8 +2548,6 @@ impl<T: fmt::Debug> fmt::Debug for Store<T> {
 
 impl<T> Drop for Store<T> {
     fn drop(&mut self) {
-        #[cfg(all(feature = "async", feature = "std"))]
-        self.inner.dispose_suspended();
         self.run_manual_drop_routines();
 
         // For documentation on this `unsafe`, see `into_data`.

@@ -26,5 +26,3 @@ debug = false
 [patch.crates-io]
 taffy = { path = "vendor/taffy" }
 wasmtime = { path = "vendor/wasmtime" }
-pulley-interpreter = { path = "vendor/pulley-interpreter" }
-cranelift-codegen = { path = "vendor/cranelift-codegen" }
