@@ -1,3 +1,4 @@
+import { profile } from "#profile";
 import {
   activeElement,
   computedOf,
@@ -32,6 +33,8 @@ type Flow = {
   starts: Map<object, number>;
   ends: Map<object, number>;
   offsets: Map<SNText, Array<number>>;
+  spaced: Set<number>;
+  edges: Map<number, number>;
   root: SNElement;
 };
 
@@ -63,6 +66,8 @@ const ATOMS = new Set([
   "progress",
 ]);
 const SPACE = /^[\t\n\f\r ]$/u;
+const WORD_LIKE = /[\p{L}\p{N}]/u;
+const SPACED = new Set(["p", "h1", "h2", "h3", "h4", "h5", "h6"]);
 
 function asTree(node: object): TreeNode {
   return node as TreeNode;
@@ -71,6 +76,13 @@ function asTree(node: object): TreeNode {
 function isBlock(element: SNElement): boolean {
   const display = computedOf(element, "display");
   return !display.startsWith("inline") && display !== "contents";
+}
+
+function isSpaced(element: SNElement, tag: string): boolean {
+  if (!SPACED.has(tag)) return false;
+  const margin = Number(computedOf(element, "margin-bottom").replace("px", ""));
+  const size = Number(computedOf(element, "font-size").replace("px", ""));
+  return margin * 2 >= size;
 }
 
 function editingHost(node: object): SNElement | null {
@@ -103,6 +115,8 @@ class FlowBuilder {
       starts: new Map(),
       ends: new Map(),
       offsets: new Map(),
+      spaced: new Set(),
+      edges: new Map(),
       root,
     };
   }
@@ -150,8 +164,13 @@ class FlowBuilder {
     this.pending = null;
     this.collapsed = [];
     this.isLineStart = true;
-    const last = this.flow.kinds.at(-1);
-    if (last == null || last === "block") return;
+    const { edges, kinds, text } = this.flow;
+    const last = kinds.at(-1);
+    if (last == null) return;
+    if (last === "block") {
+      edges.set(text.length - 1, (edges.get(text.length - 1) ?? 1) + 1);
+      return;
+    }
     this.push("\n", kind, null, null, null);
   }
 
@@ -230,6 +249,8 @@ class FlowBuilder {
     if (isBlockLevel) this.separate("block");
     for (const child of nodesOf(node)) this.walk(child, node, isSkipped);
     if (isBlockLevel) this.separate("block");
+    if (isBlockLevel && isSpaced(node, tag))
+      this.flow.spaced.add(this.flow.text.length - 1);
     this.isRtl = isRtl;
   }
 
@@ -338,26 +359,34 @@ function isWordSegment(flow: Flow, start: number, end: number): boolean {
   return flow.text.slice(start, end).trim() !== "";
 }
 
-function nextWord(flow: Flow, index: number): number {
+function isWordLike(flow: Flow, start: number, end: number): boolean {
+  return WORD_LIKE.test(flow.text.slice(start, end));
+}
+
+function nextWord(flow: Flow, index: number, isWebKit: boolean): number {
   const breaks = wordBreaks(flow.text);
   for (let at = 1; at < breaks.length; at++) {
+    const start = breaks[at - 1] ?? 0;
     const end = breaks[at] ?? 0;
-    if (end > index && isWordSegment(flow, breaks[at - 1] ?? 0, end))
-      return end;
+    if (end <= index) continue;
+    const isStop = isWebKit
+      ? isWordLike(flow, start, end)
+      : isBreak(flow.kinds[start]) || isWordSegment(flow, start, end);
+    if (isStop) return end;
   }
   return flow.text.length;
 }
 
-function previousWord(flow: Flow, index: number): number {
+function previousWord(flow: Flow, index: number, isWebKit: boolean): number {
   const breaks = wordBreaks(flow.text);
   for (let at = breaks.length - 2; at >= 0; at--) {
     const start = breaks[at] ?? 0;
     if (start >= index) continue;
-    if (
-      isBreak(flow.kinds[start]) ||
-      isWordSegment(flow, start, breaks[at + 1] ?? 0)
-    )
-      return start;
+    const end = breaks[at + 1] ?? 0;
+    const isStop = isWebKit
+      ? isWordLike(flow, start, end)
+      : isBreak(flow.kinds[start]) || isWordSegment(flow, start, end);
+    if (isStop) return start;
   }
   return 0;
 }
@@ -373,8 +402,61 @@ function sentenceAround(flow: Flow, index: number): [number, number] {
   return [start, end];
 }
 
+function nextSentence(flow: Flow, index: number): number {
+  const end = sentenceAround(flow, index)[1];
+  if (end === index && isBreak(flow.kinds[index])) return index + 1;
+  return end;
+}
+
 function previousSentence(flow: Flow, index: number): number {
-  return sentenceAround(flow, Math.max(0, index - 1))[0];
+  const isParagraphStart = index > 0 && isBreak(flow.kinds[index - 1]);
+  return sentenceAround(
+    flow,
+    Math.max(0, index - (isParagraphStart ? 2 : 1)),
+  )[0];
+}
+
+function sentenceStart(flow: Flow, index: number): number {
+  if (index === paragraphStart(flow, index)) return index;
+  return sentenceAround(flow, index - 1)[0];
+}
+
+function sentenceBoundary(
+  flow: Flow,
+  index: number,
+  isForward: boolean,
+): number {
+  if (profile() === "ios")
+    return isForward
+      ? webkitSentence(flow, index, true)
+      : Math.max(
+          paragraphStart(flow, index),
+          webkitSentence(flow, index, false),
+        );
+  return isForward
+    ? sentenceAround(flow, index)[1]
+    : sentenceStart(flow, index);
+}
+
+function webkitSentence(flow: Flow, index: number, isForward: boolean): number {
+  const positions: Array<number> = [];
+  let text = "";
+  for (const [at, unit] of flow.text.split("").entries()) {
+    const isBlock = flow.kinds[at] === "block";
+    const isDoubled =
+      isBlock &&
+      (isForward ? flow.spaced.has(at) : (flow.edges.get(at) ?? 1) > 2);
+    positions.push(text.length + (isDoubled && isForward ? 1 : 0));
+    text += isDoubled ? `${unit}\n` : unit;
+  }
+  positions.push(text.length);
+  const from = positions[index] ?? text.length;
+  const breaks = breaksOf(text, "sentences");
+  const found = isForward
+    ? (breaks.find((at) => at > from) ?? text.length)
+    : (breaks.findLast((at) => at < from) ?? 0);
+  const mapped = positions.findIndex((at) => at >= found);
+  return mapped === -1 ? flow.text.length : mapped;
 }
 
 function isBreak(kind: Kind | undefined): boolean {
@@ -618,6 +700,7 @@ type Move = {
   isForward: boolean;
   granularity: Granularity;
   memory: number | null;
+  isVisual: boolean;
 };
 
 function stepTarget(
@@ -625,6 +708,7 @@ function stepTarget(
   focus: number,
   isForward: boolean,
   granularity: Granularity,
+  isVisual: boolean,
 ): number | null {
   switch (granularity) {
     case "character": {
@@ -633,11 +717,15 @@ function stepTarget(
         : previousGrapheme(flow, focus);
     }
     case "word": {
-      return isForward ? nextWord(flow, focus) : previousWord(flow, focus);
+      const isWebKit = profile() === "ios" && !isVisual;
+      return isForward
+        ? nextWord(flow, focus, isWebKit)
+        : previousWord(flow, focus, isWebKit);
     }
     case "sentence": {
+      if (profile() === "ios") return webkitSentence(flow, focus, isForward);
       return isForward
-        ? sentenceAround(flow, focus)[1]
+        ? nextSentence(flow, focus)
         : previousSentence(flow, focus);
     }
     default: {
@@ -655,9 +743,7 @@ function boundaryTarget(
 ): number {
   switch (granularity) {
     case "sentenceboundary": {
-      return isForward
-        ? sentenceAround(flow, from)[1]
-        : sentenceAround(flow, Math.max(0, from - 1))[0];
+      return sentenceBoundary(flow, from, isForward);
     }
     case "paragraphboundary": {
       return isForward ? paragraphEnd(flow, from) : paragraphStart(flow, from);
@@ -678,7 +764,7 @@ function target(
   flow: Flow,
   geometry: () => Geometry,
   [anchor, focus]: [number, number],
-  { isExtend, isForward, granularity, memory }: Move,
+  { isExtend, isForward, granularity, memory, isVisual }: Move,
 ): [number, number | null] {
   const start = Math.min(anchor, focus);
   const end = Math.max(anchor, focus);
@@ -686,7 +772,7 @@ function target(
   const from = isExtend ? focus : edge;
   if (granularity === "character" && !isExtend && start !== end)
     return [from, null];
-  const stepped = stepTarget(flow, focus, isForward, granularity);
+  const stepped = stepTarget(flow, focus, isForward, granularity, isVisual);
   if (stepped != null) return [stepped, null];
   if (granularity !== "line" && granularity !== "paragraph")
     return [boundaryTarget(flow, geometry, from, isForward, granularity), null];
@@ -711,6 +797,8 @@ function controlFlow(value: string, root: SNElement): Flow {
     starts: new Map(),
     ends: new Map(),
     offsets: new Map(),
+    spaced: new Set(),
+    edges: new Map(),
     root,
   };
   for (const unit of value) {
@@ -768,6 +856,25 @@ function modifyControl(control: SNElement, move: Move): number | null {
   return x;
 }
 
+function shownPoint(
+  flow: Flow,
+  geometry: () => Geometry,
+  index: number,
+): Point {
+  const isWrap =
+    profile() === "ios" &&
+    index > 1 &&
+    flow.kinds[index - 1] === "text" &&
+    flow.text[index - 1] === " " &&
+    flow.kinds[index - 2] === "text" &&
+    flow.kinds[index] === "text" &&
+    lineAt(geometry().lines, index) !== lineAt(geometry().lines, index - 2);
+  const last = flow.after[index - 2];
+  const next = flow.before[index];
+  if (!isWrap || last == null || next == null) return pointAt(flow, index);
+  return last[0] === next[0] ? next : last;
+}
+
 function modifyDocument(
   selection: Selection,
   [anchorNode, focusNode]: [TreeNode, TreeNode],
@@ -778,17 +885,21 @@ function modifyDocument(
   const flow = buildFlow(root, isContentEditable(root));
   const focus = indexOf(flow, [focusNode, selection.focusOffset]);
   const anchor = indexOf(flow, [anchorNode, selection.anchorOffset]);
-  const [index, x] = target(
-    flow,
-    () => {
-      const boxes = boxesOf(flow);
-      return { boxes, lines: linesOf(flow, boxes) };
-    },
-    [anchor, focus],
-    move,
-  );
-  const [node, offset] = pointAt(flow, index);
-  const isSame = node === focusNode && offset === selection.focusOffset;
+  let found: Geometry | null = null;
+  const geometry = (): Geometry => {
+    if (found != null) return found;
+    const boxes = boxesOf(flow);
+    found = { boxes, lines: linesOf(flow, boxes) };
+    return found;
+  };
+  let [index, x] = target(flow, geometry, [anchor, focus], move);
+  let [node, offset] = shownPoint(flow, geometry, index);
+  let isSame = node === focusNode && offset === selection.focusOffset;
+  if (isSame && index !== focus && move.granularity === "character") {
+    [index, x] = target(flow, geometry, [index, index], move);
+    [node, offset] = shownPoint(flow, geometry, index);
+    isSame = node === focusNode && offset === selection.focusOffset;
+  }
   if (move.isExtend) {
     if (!isSame) selection.extend(node, offset);
   } else if (!isSame || !selection.isCollapsed)
@@ -825,7 +936,13 @@ export function modifySelection(
     kept != null && isSameStamp(kept.stamp, stampOf(selection, control))
       ? kept.x
       : null;
-  const move: Move = { isExtend, isForward, granularity: unit, memory };
+  const move: Move = {
+    isExtend,
+    isForward,
+    granularity: unit,
+    memory,
+    isVisual: way === "left" || way === "right",
+  };
   const x =
     control == null
       ? modifyDocument(selection, [anchorNode, focusNode], move)

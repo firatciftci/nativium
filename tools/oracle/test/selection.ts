@@ -1,6 +1,7 @@
 import { nativeHost } from "@nativium/core/internal/renderer";
 import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, expect } from "vitest";
+import { platformProbes } from "#platform-probes";
 import {
   isolatedFixture,
   sharded,
@@ -405,6 +406,23 @@ group("Selection.modify matches Chromium", () => {
       expect(ours).toEqual(theirs);
     });
 });
+
+group(
+  "Selection.modify across paragraphs and soft wraps matches Chromium",
+  () => {
+    test("words, sentences, wraps, and a text field", async () => {
+      const source = platformProbes.selectionModify?.toString() ?? "";
+      await oracle.open(FIXTURE);
+      const theirs = await page.evaluate(`({ ${source} }).selectionModify({})`);
+      const component = await isolatedFixture(FIXTURE);
+      const app = render(component, { viewport: oracle.viewport });
+      app.settle();
+      const ours = await platformProbes.selectionModify?.({ edit: () => {} });
+      await app.destroy();
+      expect(ours).toEqual(theirs);
+    });
+  },
+);
 
 const DIFFERENT: Record<string, Case> = {
   "caret from point on a submit input": (document, { name }) => {
