@@ -5,6 +5,7 @@ const RP = "nativium.dev";
 type Status = {
   permission: NotificationPermission;
   subscription: PushSubscriptionJSON | null;
+  subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<unknown>;
   passkey: { created?: string; signedIn?: boolean; error?: string };
@@ -66,14 +67,19 @@ async function refresh(): Promise<void> {
 }
 
 async function allow(): Promise<void> {
-  status.permission = await Notification.requestPermission();
-  if (status.permission === "granted") {
-    const registration = await ready;
-    const subscription = await registration.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: KEY,
-    });
-    status.subscription = subscription.toJSON();
+  try {
+    status.permission = await Notification.requestPermission();
+    if (status.permission === "granted") {
+      const registration = await ready;
+      const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: KEY,
+      });
+      status.subscription = subscription.toJSON();
+      delete status.subscribeError;
+    }
+  } catch (error) {
+    status.subscribeError = failed(error);
   }
   render();
 }

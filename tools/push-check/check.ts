@@ -27,6 +27,7 @@ const ADB = path.join(SDK, "platform-tools/adb");
 type Status = {
   permission: string;
   subscription: PushSubscriptionJSON | null;
+  subscribeError?: string;
   notifications: Array<{ title: string; tag: string; hasImage: boolean }>;
   events: Array<Array<unknown>>;
   passkey: { created?: string; signedIn?: boolean; error?: string };
@@ -54,8 +55,16 @@ function run(
     stdio: options.isQuiet === true ? "pipe" : ["inherit", "pipe", "inherit"],
     env: { ...process.env, ANDROID_HOME: SDK },
   });
-  if (result.status !== 0)
-    throw new Error(`${command} ${args[0] ?? ""} failed: ${result.stderr}`);
+  if (result.status !== 0) {
+    const streams: Array<string | null> = [result.stderr, result.stdout];
+    const output = streams
+      .filter((text) => text != null)
+      .join("\n")
+      .trim();
+    throw new Error(
+      `${command} ${args[0] ?? ""} failed:\n${output.split("\n").slice(-40).join("\n")}`,
+    );
+  }
   return result.stdout;
 }
 
@@ -223,7 +232,7 @@ function phoneCache(udid: string): Map<string, string> {
         "--domain-identifier",
         GROUP,
         "--source",
-        "Nativium/Storage",
+        "Library/Nativium/Storage",
         "--destination",
         folder,
       ],
@@ -293,15 +302,19 @@ async function ios(): Promise<void> {
   await ask(
     'On the iPhone, tap "Allow notifications" in Push Check, then tap Allow. Press Enter here when you have.',
   );
-  const subscribed = await until(
-    () => phoneStatus(udid)?.subscription ?? null,
-    120,
-  );
+  const seen: { status: Status | null } = { status: null };
+  const subscribed = await until(() => {
+    seen.status = phoneStatus(udid);
+    return seen.status?.subscription ?? null;
+  }, 120);
   report(
     "subscribe",
     subscribed != null,
     subscribed == null
-      ? "no subscription arrived"
+      ? (seen.status?.subscribeError ??
+          (seen.status == null
+            ? "no status could be read from the phone"
+            : `no subscription arrived (permission ${seen.status.permission})`))
       : `${new URL(subscribed.endpoint).protocol} endpoint`,
   );
   if (subscribed == null) return;
