@@ -530,6 +530,13 @@ const PLAIN_ROLES = new Set([
 ]);
 const UNCOLLAPSED_ROLES = new Set(["tabpanel", "tablist", "listbox"]);
 
+function doesJoinText(node: AXNode): boolean {
+  return (
+    node.role === "LabelText" ||
+    (node.role === "paragraph" && (node.children ?? []).length > 1)
+  );
+}
+
 export function collapsedText(node: AXNode): string | undefined {
   const children = node.children ?? [];
   const name = node.name ?? "";
@@ -539,7 +546,7 @@ export function collapsedText(node: AXNode): string | undefined {
     (node.kind ?? "none") !== "none" ||
     children.length === 0 ||
     UNCOLLAPSED_ROLES.has(node.role) ||
-    (name === "" && PLAIN_ROLES.has(node.role)) ||
+    (name === "" && PLAIN_ROLES.has(node.role) && !doesJoinText(node)) ||
     children.some((child) => child.kind !== "text")
   )
     return undefined;

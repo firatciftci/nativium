@@ -402,18 +402,20 @@ internal class Accessibility(
     when (item.offset) {
       1 -> "subscript"
       2 -> "superscript"
-      else -> roleName(item.role)
+      else -> roleName(item.role).let { if (it == "StaticText" && item.kind == 0 && item.children.isNotEmpty()) "LabelText" else it }
     }
 
   private fun isCheckable(item: Item): Boolean =
     item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0
+
+  private fun doesJoinText(role: String, item: Item) = role == "LabelText" || role == "paragraph" && item.children.size > 1
 
   private fun collapsedText(item: Item): String? {
     if (item.kind != 0) return null
     val role = roleOf(item)
     if (role == "ListMarker") return item.label.ifEmpty { null }
     if (item.children.isEmpty()) return null
-    if (role in UNCOLLAPSED_ROLES || item.label.isEmpty() && role in PLAIN_ROLES) return null
+    if (role in UNCOLLAPSED_ROLES || item.label.isEmpty() && role in PLAIN_ROLES && !doesJoinText(role, item)) return null
     val texts = item.children.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }
     return item.label.ifEmpty { texts.joinToString("") { it.label } }
   }
@@ -739,7 +741,7 @@ internal class Accessibility(
         else -> {
           val role = roleOf(item)
           when {
-            collapsedText(item) != null -> if (role in PLAIN_ROLES) "android.widget.TextView" else "android.view.View"
+            collapsedText(item) != null -> if (role in PLAIN_ROLES && role != "LabelText") "android.widget.TextView" else "android.view.View"
             role in ROLE_CLASSES -> ROLE_CLASSES.getValue(role)
             item.actions and SCROLLS != 0 -> "android.widget.ScrollView"
             role in PLAIN_ROLES -> "android.view.ViewGroup"
