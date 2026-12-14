@@ -7,12 +7,12 @@ import {
   splitEntries,
 } from "./data-store.ts";
 import {
-  DOMException,
   domString,
   Event,
   family,
   missingArguments,
   nullableString,
+  QuotaExceededError,
   reinitialized,
 } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
@@ -35,22 +35,6 @@ export const storageHooks: {
 } = { changed: () => {} };
 
 const QUOTA = 5_000_000;
-
-export class QuotaExceededError extends DOMException {
-  constructor(message: string) {
-    super(message, "QuotaExceededError");
-  }
-
-  get quota(): number | null {
-    return null;
-  }
-
-  get requested(): number | null {
-    return null;
-  }
-}
-
-idl(QuotaExceededError);
 
 const STORAGE = Symbol("Storage");
 type Slot = {
