@@ -388,9 +388,43 @@ fn box_style(style: &ComputedStyle) -> Style {
             out.max_size = auto.max_size;
             out.margin = auto.margin;
         }
+        _ if style.is_legacy_box() => {
+            out.flex_direction = match (style.box_orient_vertical, style.box_reverse) {
+                (false, false) => taffy::FlexDirection::Row,
+                (false, true) => taffy::FlexDirection::RowReverse,
+                (true, false) => taffy::FlexDirection::Column,
+                (true, true) => taffy::FlexDirection::ColumnReverse,
+            };
+            out.flex_wrap = taffy::FlexWrap::NoWrap;
+            out.justify_content = match style.box_pack {
+                1 => taffy::JustifyContent::FLEX_END,
+                2 => taffy::JustifyContent::CENTER,
+                3 => taffy::JustifyContent::SPACE_BETWEEN,
+                _ => taffy::JustifyContent::FLEX_START,
+            };
+            out.align_items = match style.box_align {
+                1 => taffy::AlignItems::FLEX_START,
+                2 => taffy::AlignItems::FLEX_END,
+                3 => taffy::AlignItems::CENTER,
+                4 => taffy::AlignItems::BASELINE,
+                _ => taffy::AlignItems::STRETCH,
+            };
+        }
         _ => {}
     }
     out
+}
+
+fn legacy_item(flex: f32, out: &mut Style) {
+    let flex = flex.max(0.0);
+    out.flex_grow = flex;
+    out.flex_shrink = flex;
+    out.align_self = None;
+    for min in [&mut out.min_size.width, &mut out.min_size.height] {
+        if min.is_auto() {
+            *min = LengthPercentageAuto::length(0.0);
+        }
+    }
 }
 
 fn flow_style(style: &ComputedStyle) -> Style {
@@ -405,6 +439,7 @@ fn flow_style(style: &ComputedStyle) -> Style {
         display: match style.display {
             Display::None => TaffyDisplay::None,
             Display::Flex | Display::InlineFlex => TaffyDisplay::Flex,
+            _ if style.is_legacy_box() => TaffyDisplay::Flex,
             Display::Grid | Display::InlineGrid => TaffyDisplay::Grid,
             Display::InlineBlock
             | Display::WebkitBox
@@ -1229,6 +1264,7 @@ pub fn affects_layout(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.word_break != b.word_break
         || a.ellipsis != b.ellipsis
         || a.line_clamp != b.line_clamp
+        || a.box_flex != b.box_flex
         || a.box_orient_vertical != b.box_orient_vertical
         || a.numeric != b.numeric
         || a.font_features != b.font_features
@@ -1262,6 +1298,7 @@ pub fn changes_box(a: &ComputedStyle, b: &ComputedStyle) -> bool {
         || a.skipped != b.skipped
         || a.svg.writing_mode != b.svg.writing_mode
         || a.order != b.order
+        || a.box_ordinal_group != b.box_ordinal_group
 }
 
 pub struct Layout<'a> {
@@ -1516,6 +1553,15 @@ impl<'a> Layout<'a> {
         };
         let element = self.tree.element(id);
         let mut node_style = taffy_style(style);
+        if self
+            .tree
+            .node(id)
+            .parent
+            .and_then(|parent| self.style(parent))
+            .is_some_and(ComputedStyle::is_legacy_box)
+        {
+            legacy_item(style.box_flex, &mut node_style);
+        }
         if style.float != crate::style::Float::None || style.clear != crate::style::Float::None {
             let rtl = self
                 .tree
@@ -2547,6 +2593,23 @@ impl<'a> Layout<'a> {
                     .element
                     .and_then(|element| self.style(element))
                     .map_or(0, |style| style.order)
+            });
+            return None;
+        }
+        if style.is_legacy_box() {
+            let start = children.len();
+            self.blocks(id, entries, children, false);
+            for &child in &children[start..] {
+                let node = &mut self.state.boxes[child];
+                if node.element.is_none() {
+                    legacy_item(0.0, &mut node.style);
+                }
+            }
+            children[start..].sort_by_key(|&child| {
+                self.state.boxes[child]
+                    .element
+                    .and_then(|element| self.style(element))
+                    .map_or(1, |style| style.box_ordinal_group)
             });
             return None;
         }

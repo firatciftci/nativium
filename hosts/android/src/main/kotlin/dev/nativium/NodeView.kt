@@ -734,6 +734,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val fresh = scroll == null
     val box = scroll ?: root.createScroll(nodeId).also { scroll = it; addView(it, 0) }
     box.overscroll(overscroll and 0xff, overscroll shr 8)
+    box.scrollbars(scrollAxes)
     box.isTouchable = pointerEvents
     val left = px(absoluteX)
     val top = px(absoluteY)
@@ -1059,7 +1060,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     for (clipper in clippers.asReversed()) {
       val (x, y) = offsetIn(clipper, group) ?: return false
       canvas.translate(x, y)
-      clipper.clipPadding(canvas)
+      if (clipper.flags and CLIPS != 0) clipper.clipPadding(canvas)
+      clipper.clipPaths?.forEach(canvas::clipPath)
       canvas.translate(-x, -y)
     }
     val (x, y) = offsetIn(clippers[0].container, group) ?: return false

@@ -16,7 +16,7 @@ The plugin checks every declaration in a component's `<style>` block, and the st
 
 These selectors warn:
 
-`::-webkit-input-placeholder`, `::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `:autofill`, `:buffering`, `:current`, `:default`, `:first-line`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`, `:xr-overlay`
+`::-webkit-input-placeholder`, `::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `:autofill`, `:buffering`, `:current`, `:default`, `:first-line`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`, `:xr-overlay`
 
 These at-rules warn:
 

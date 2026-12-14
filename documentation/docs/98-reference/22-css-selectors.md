@@ -18,11 +18,11 @@ These combinators are supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:active-view-transition`, `:active-view-transition-type()`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:left`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:right`, `:root`, `:scope`, `:state()`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:active-view-transition`, `:active-view-transition-type()`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:left`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:right`, `:root`, `:scope`, `:state()`, `:target`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes are not supported:
 
-`:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`
+`:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`
 
 ## Pseudo-elements
 
