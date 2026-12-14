@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: Change array by copy
+
+- Hermes patch `0050` adds `Array.prototype.toSorted` and the typed array `toReversed`, `toSorted`, and `with`, so the globals no longer load their core-js modules. The typed array methods make a new array of the same type, without `Symbol.species`, as the spec says. `sort` and `toSorted` throw V8's TypeError when the comparison function is neither a function nor `undefined`.
+- test262 passes the 74 tests that were skipped for these methods, and `test/hermes/change-array-by-copy.js` compares 24 cases with Chromium.
+
 ### 2026-12-14: Invalid array lengths
 
 - `new Array(-1)`, `Array(1.5)`, and `[].length = -1` throw `RangeError: Invalid array length` as in V8, where Hermes wrote `invalid array length`. The Array constructor leaves no frame of its own in the stack trace, as in Chromium (Hermes patch `0049`). The test in patch 0029 that expected an `at new Array (<anonymous>)` frame was wrong, since Chromium shows none for any call shape.
@@ -2727,7 +2732,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 - Hosts load images with Nuke 14.0.0 on iOS and Coil 3.6.3 on Android, which shares the app's OkHttp client. Both decode off the main thread, downsample to the view size, and keep a disk cache. Prior art checked: Expo Image (SDWebImage and Glide) and React Native core (its own loader and Fresco).
 - `fetch`, `Headers`, `Request`, `Response`, and `AbortController` run in JS over a small host transport. JS calls `request` and `cancelRequest`, which the host answers with `responded`, `received`, and `completed`. The hosts (URLSession on iOS, OkHttp 5.5.1 on Android) use their HTTP caches and don't follow redirects, because the runtime does (see the 2026-12-10 CORS entry). Cookies live in `HTTPCookieStorage.shared` on iOS and in `android.webkit.CookieManager` on Android. A request whose credentials flag is false goes without them (see the 2026-12-10 entry on fetch credentials). Our own code parses `URL` (see the 2026-12-10 entry on the URL parser) and serializes `structuredClone` (see the IndexedDB entry). Prior art checked: React Native's `fetch` (whatwg-fetch over XHR) and `expo/fetch`.
 - `IntersectionObserver` runs in JS. It checks its targets after every flush and every scroll report, using the core's rects (viewport coordinates with scroll applied), clipped by ancestors that hide overflow. It supports `root`, `rootMargin` in px and percent, and `threshold` lists.
-- Since Hermes V1 lacks `Array.prototype.toSorted`, `Array.fromAsync`, and the typed array `toSorted`, `toReversed`, and `with`, the globals load those core-js modules.
+- Since Hermes V1 lacks `Array.fromAsync`, the globals load that core-js module.
 - On iOS, CoreText draws characters such as ↩ with Apple Color Emoji, while WebKit draws them as text. The iOS text engine adds U+FE0E after an emoji whose default presentation is text, unless a selector, a skin tone, or a zero-width joiner already follows it, or a joiner comes before it.
 - The `frames` driver op scrolls a container over a distance and duration on the display link (CADisplayLink, Choreographer, or `requestAnimationFrame`), and reports long and dropped frames. Scrolling the feed 5,000 px in 3 s dropped no frames on the iOS simulator or in Chromium. Since the Android emulator draws with SwiftShader, its numbers mostly measure CPU rasterization. The emulator dropped one frame when freshly booted and 20 to 30 when busy, all reported as slow draw commands, while our scroll work stayed under 4 ms a frame.
 - Because the oracle stubs `fetch` on both sides, app pages render their loading state. The headless harness takes an `images` option that gives each `src` a natural size, loads images as it settles, and resets the root scroll for each render.
