@@ -69,3 +69,18 @@ it("exposes navigator.connection and navigator.deviceMemory in a worker as Chrom
 it("queries permissions from a worker as Chromium does", async () => {
   await compare("permissions.js");
 }, 20_000);
+
+it("constructs and clones QuotaExceededError as Chromium does, in a window and a worker", async () => {
+  await compare("quota.js");
+  const source = readFileSync(
+    new URL("fixtures/worker-scope/quota.js", import.meta.url),
+    "utf8",
+  );
+  const expected: unknown = await page.evaluate(source);
+  const app = render(Counter, { url: ORIGIN });
+  try {
+    expect(await evaluate(source)).toEqual(expected);
+  } finally {
+    await app.destroy();
+  }
+}, 20_000);

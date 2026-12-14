@@ -12,6 +12,7 @@ import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
 import {
+  QuotaExceededError,
   TaskController,
   TaskPriorityChangeEvent,
   TaskSignal,
@@ -89,6 +90,7 @@ defineFrom("streams", [
 ]);
 define("scheduler", installScheduler(native != null));
 define("Lock", Lock);
+define("QuotaExceededError", QuotaExceededError);
 define("LockManager", LockManager);
 define("TrustedHTML", TrustedHTML);
 define("TrustedScript", TrustedScript);
