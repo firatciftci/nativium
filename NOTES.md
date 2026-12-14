@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-14: An async function's frame is its body
+
+- Hermes runs an async function as an outer function that hands an inner generator to `spawnAsync`, which resumes it with `Generator.prototype.next`. Its stack traces showed every piece of that: `at Generator.next (<anonymous>)`, `at spawn (<anonymous>)`, the outer function at the function's first line, and the promise job at the bottom. V8 shows only the body.
+- Hermes patch `0046` leaves out the outer function (a function whose kind is `Async`), the internal frames it calls, natives that internal code calls, and an internal frame with no JavaScript caller (a promise job). `Error.stackTraceLimit` now counts only the frames that show, as V8 does, where Hermes counted the hidden ones too and cut traces short.
+- In `test/hermes/stack-async-frames.js`, Hermes compares async functions called synchronously, async methods, async arrows, and the limit with Chromium. The `at async` frames that V8 adds after an `await` are deferred (see Deferred bugs).
+
 ### 2026-12-14: Eval frames say where the code came from
 
 - V8 puts an eval or `new Function` frame at the place that evaluated it: `at eval (eval at f (app.js:5:25), <anonymous>:1:1)`, where `f` is the function that called eval and `<anonymous>:1:1` is the position in the evaluated source. When eval code calls eval again, V8 nests the origin: `eval at <anonymous> (eval at m (app.js:15:25))`. Eval code with a `//# sourceURL` (which Vite's module runner appends to every module) prints that URL as its location instead. Code that it evaluates names only the URL as its origin (`eval at drive (http://localhost:5173/src/drive.ts)`). V8 names the top level of eval code, the function that `new Function` makes, and any other unnamed function in eval code as `eval`. Hermes printed `at eval (:1:1)` and `at anonymous (:3:8)`.
@@ -2758,6 +2764,7 @@ The previous code is archived under the tags `archive/2026-12-08-main` and `arch
 
 ## Deferred bugs
 
+- Stack traces of an async function that has resumed after an `await` lack V8's `at async` lines for the functions awaiting it. Adding them takes two parts: a walk of the Promise reactions from C++ when the error is created (the walk reads the Promise class's private fields through Hermes's own private-field accessors), and a debug-info table from generator states to `await` locations (bytecode 105). The coordinator put it last in the Hermes track order, with the design in the track handoff.
 - On the headless host, a WebAssembly GC object still accepts private fields, because it is a Node V8 proxy, and V8 has no way to mark a proxy as opaque. The `exported-object` WPT file differs from Chromium there.
 - On a revoked callable proxy, `new` throws `TypeError: Function is not a constructor` in Hermes, where V8 throws `Cannot perform 'construct' on a proxy that has been revoked`, because Hermes decides whether a proxy can construct from its target, which revocation clears.
 - On the headless host, `import()` in code passed to `eval` or `new Function` goes to Node and fails, because the `import()` rewrite covers only the scripts the host runs. Node 26.14 hands such a call to a `vm` callback only with `--experimental-vm-modules`, which would put that flag and its warning on every app's headless tests. Revisit when Node drops the flag.
