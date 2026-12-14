@@ -61,7 +61,7 @@ describe("incremental updates", () => {
     await app.destroy();
   });
 
-  it("inserts nodes without rechecking the meta elements outside head", async () => {
+  it("inserts nodes without revisiting the meta elements already inserted", async () => {
     const app = render(Counter);
     const list = document.createElement("div");
     for (let index = 0; index < 300; index++) {
@@ -71,15 +71,15 @@ describe("incremental updates", () => {
     }
     document.body.append(list);
     let owner = Object.getPrototypeOf(list) as Node | null;
-    while (owner != null && !Object.hasOwn(owner, "isConnected"))
+    while (owner != null && !Object.hasOwn(owner, "parentNode"))
       owner = Object.getPrototypeOf(owner) as Node | null;
-    if (owner == null) throw new Error("no isConnected getter");
-    const isConnectedGetter = vi.spyOn(owner, "isConnected", "get");
+    if (owner == null) throw new Error("no parentNode getter");
+    const parentNodeGetter = vi.spyOn(owner, "parentNode", "get");
     for (let index = 0; index < 50; index++)
       document.body.append(document.createElement("p"));
-    const count = isConnectedGetter.mock.calls.length;
-    isConnectedGetter.mockRestore();
-    expect(count).toBeLessThan(1000);
+    const count = parentNodeGetter.mock.calls.length;
+    parentNodeGetter.mockRestore();
+    expect(count).toBeLessThan(300);
     list.remove();
     await app.destroy();
   });
