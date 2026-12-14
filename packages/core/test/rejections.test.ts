@@ -1,6 +1,6 @@
 import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import { trackRejection } from "#dom/rejections";
+import { trackRejection } from "#dom/window-target";
 import Counter from "./fixtures/Counter.svelte";
 
 async function nextTask(): Promise<void> {

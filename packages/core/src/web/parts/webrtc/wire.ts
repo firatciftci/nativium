@@ -40,13 +40,18 @@ export const OP = {
   canInsertDtmf: 25,
   insertDtmf: 26,
   generateCertificate: 27,
+  capabilities: 28,
+  setCodecPreferences: 29,
+  headerExtensions: 30,
+  setHeaderExtensions: 31,
+  setJitterTarget: 32,
 } as const;
 
 export const EVENT = {
   result: 1,
   channelMaxMessage: 2,
   gatheringState: 3,
-  iceConnectionState: 4,
+  iceState: 4,
   connectionState: 5,
   negotiationNeeded: 6,
   candidate: 7,
@@ -59,6 +64,9 @@ export const EVENT = {
   sctpState: 14,
   dtlsState: 15,
   dtmfTone: 16,
+  iceGathering: 17,
+  iceCandidate: 18,
+  icePair: 19,
 } as const;
 
 const encoder = new TextEncoder();

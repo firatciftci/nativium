@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, expect, it } from "vitest";
 import { sharedChromium } from "./fixtures/chromium.ts";
 import Counter from "./fixtures/Counter.svelte";
-import { PACKAGES } from "./fixtures/wasm-packages/packages.ts";
+import { ISOLATED, PACKAGES } from "./fixtures/wasm-packages/packages.ts";
 import { webPage } from "./fixtures/wasm-packages/web.ts";
 
 const root = path.resolve(import.meta.dirname, "../../..");
@@ -24,7 +24,9 @@ async function load(url: string): Promise<ArrayBuffer> {
   );
 }
 
-for (const [name, run] of Object.entries(PACKAGES))
+const runs = { ...PACKAGES, ...ISOLATED };
+
+for (const [name, run] of Object.entries(runs))
   it(`runs ${name} as in Chromium`, { timeout: 300_000 }, async () => {
     const expected: unknown = await page.evaluate(
       async (key) =>
@@ -35,7 +37,7 @@ for (const [name, run] of Object.entries(PACKAGES))
         )(key),
       name,
     );
-    const app = render(Counter);
+    const app = render(Counter, { crossOriginIsolated: true });
     try {
       expect(await run(load)).toEqual(expected);
     } finally {

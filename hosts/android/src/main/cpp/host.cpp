@@ -1900,6 +1900,8 @@ struct Host {
     jsi::Array languageList(rt, tags.size());
     for (size_t i = 0; i < tags.size(); ++i) languageList.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, tags[i]));
     bridge.setProperty(rt, "languages", languageList);
+    bridge.setProperty(rt, "hardwareConcurrency", static_cast<double>(sysconf(_SC_NPROCESSORS_ONLN)));
+    bridge.setProperty(rt, "physicalMemory", static_cast<double>(sysconf(_SC_PHYS_PAGES)) * static_cast<double>(sysconf(_SC_PAGE_SIZE)) / (1024.0 * 1024.0));
     bridge.setProperty(rt, "request", hostFunction("request", 6, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       startRequest(rt, args, count);
       return jsi::Value::undefined();

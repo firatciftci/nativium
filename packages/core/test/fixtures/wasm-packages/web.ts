@@ -54,6 +54,10 @@ export async function webPage(browser: Browser): Promise<Page> {
     return route.fulfill({
       body,
       contentType: TYPES[path.extname(name)] ?? "application/octet-stream",
+      headers: {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+      },
     });
   });
   await page.goto("http://localhost/");

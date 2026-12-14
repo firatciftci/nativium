@@ -23,10 +23,12 @@ export function idl(
   name = type.name,
 ): void {
   const { prototype } = type;
-  for (const target of [prototype, type])
+  for (const [target, skipped] of [
+    [prototype, ["constructor"]],
+    [type, ["length", "name", "prototype"]],
+  ] satisfies Array<[object, Array<string>]>)
     for (const key of Object.getOwnPropertyNames(target)) {
-      if (["constructor", "length", "name", "prototype"].includes(key))
-        continue;
+      if (skipped.includes(key)) continue;
       const descriptor = Object.getOwnPropertyDescriptor(target, key);
       if (descriptor?.configurable === true)
         Object.defineProperty(target, key, { ...descriptor, enumerable: true });
@@ -216,6 +218,7 @@ MathMLElement MediaCapabilities MediaError MediaList MediaQueryList
 MediaSession MediaSourceHandle MediaStreamTrack MediaStreamTrackAudioStats
 MediaStreamTrackVideoStats MessagePort MimeType MimeTypeArray MutationRecord
 NamedNodeMap Navigation NavigationActivation NavigationDestination
+NavigationPreloadManager
 NavigationHistoryEntry NavigationPrecommitController NavigationTransition
 Navigator NavigatorUAData NetworkInformation Node NodeIterator NodeList
 NodeRange NotRestoredReasonDetails NotRestoredReasons
@@ -262,6 +265,7 @@ SVGSwitchElement SVGSymbolElement SVGTSpanElement SVGTextContentElement
 SVGTextElement SVGTextPathElement SVGTextPositioningElement SVGTitleElement
 SVGTransform SVGTransformList SVGUnitTypes SVGUseElement SVGViewElement
 Scheduler Scheduling Screen ScreenOrientation ScriptProcessorNode Selection
+ServiceWorker ServiceWorkerContainer ServiceWorkerRegistration
 ShadowRoot SnapEvent SourceBuffer SourceBufferList SpeechSynthesis
 SpeechSynthesisVoice Storage StorageManager StylePropertyMap
 StylePropertyMapReadOnly StyleSheet StyleSheetList Subscriber SubtleCrypto

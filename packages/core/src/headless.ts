@@ -96,7 +96,12 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
-import { ProgressEvent, report } from "./web/events.ts";
+import {
+  ConstructedDOMException,
+  ProgressEvent,
+  QuotaExceededError,
+  report,
+} from "./web/events.ts";
 import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
@@ -642,6 +647,8 @@ class Headless {
       XMLHttpRequest,
       WebSocket,
       structuredClone,
+      DOMException: ConstructedDOMException,
+      QuotaExceededError,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
       SubtleCrypto: part("subtle").SubtleCrypto,

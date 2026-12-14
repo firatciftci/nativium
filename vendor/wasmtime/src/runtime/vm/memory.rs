@@ -100,7 +100,7 @@ use self::static_::StaticMemory;
 #[cfg(feature = "threads")]
 mod shared_memory;
 #[cfg(feature = "threads")]
-pub use shared_memory::SharedMemory;
+pub use shared_memory::{AtomicsHooks, SharedMemory, set_atomics_hooks};
 
 #[cfg(not(feature = "threads"))]
 mod shared_memory_disabled;

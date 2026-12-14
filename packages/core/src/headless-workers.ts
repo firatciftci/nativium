@@ -1,5 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
-import { availableParallelism } from "node:os";
+import { availableParallelism, totalmem } from "node:os";
 import {
   MessageChannel,
   receiveMessageOnPort,
@@ -61,6 +61,7 @@ export type WorkerHost = Required<
     | "blobRevoke"
     | "blobRead"
     | "hardwareConcurrency"
+    | "physicalMemory"
   >
 >;
 
@@ -335,6 +336,7 @@ export class HeadlessWorkers {
           : [found.kind, arrayBuffer(found.data) ?? new ArrayBuffer(0)];
       },
       hardwareConcurrency: availableParallelism(),
+      physicalMemory: totalmem() / (1024 * 1024),
     };
   }
 
