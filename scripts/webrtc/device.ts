@@ -7,10 +7,13 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { chromium } from "playwright-core";
+import { phone, PHONE_ARGS } from "#oracle/phone";
+import type { WptResult } from "../../packages/core/test/wasm-wpt.ts";
 import {
   acceptCanvas,
   acceptVideo,
   answer,
+  certificates,
   dtmf,
   exchange,
   loopback,
@@ -26,6 +29,12 @@ import {
   transceivers,
   validation,
 } from "../../packages/core/test/fixtures/webrtc-probes.ts";
+import { wptDifferences } from "../../packages/core/test/wasm-wpt.ts";
+import {
+  WEBRTC_SUBSET,
+  webrtcBundle,
+  webrtcChromium,
+} from "../../packages/core/test/webrtc-wpt.ts";
 
 const serial = process.env.ANDROID_SERIAL;
 const device = process.env.SN_DEVICE;
@@ -56,11 +65,11 @@ function shell(...args: Array<string>): string {
   });
 }
 
-function drive(code: string): unknown {
+function drive(code: string, timeout = 0): unknown {
   const output = execFileSync(
     process.execPath,
     [CLI, "drive", "eval", code, "--on", device ?? "", "--port", String(PORT)],
-    { cwd: lab, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+    { cwd: lab, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout },
   );
   return JSON.parse(output) as unknown;
 }
@@ -197,6 +206,24 @@ try {
   const reference = await desktopChromium();
   const peer = platform === "ios" ? reference : await androidChrome();
   try {
+    let matched = 0;
+    const wpt = await webrtcChromium(PHONE_ARGS, phone());
+    for (const name of WEBRTC_SUBSET) {
+      const bundle = webrtcBundle(name);
+      const theirs = await wpt.page.evaluate<WptResult>(bundle);
+      let ours: WptResult = { status: "timeout", tests: [] };
+      try {
+        ours = drive(bundle, 60_000) as WptResult;
+      } catch {}
+      const differences = wptDifferences(ours, theirs);
+      if (differences.length === 0) matched += 1;
+      else process.stdout.write(`${name}\n  ${differences.join("\n  ")}\n`);
+    }
+    await wpt.browser.close();
+    results.push([
+      `wpt ${matched}/${WEBRTC_SUBSET.length}`,
+      matched === WEBRTC_SUBSET.length,
+    ]);
     const browsers = new Set([reference, peer]);
     for (const { page } of browsers)
       await page.evaluate(async () => {
@@ -208,6 +235,7 @@ try {
       ["transceivers", transceivers],
       ["stats", stats],
       ["dtmf", dtmf],
+      ["certificates", certificates],
     ] as Array<[string, () => Promise<unknown>]>) {
       const ours = call(probe);
       const theirs = await reference.page.evaluate(probe);

@@ -522,6 +522,18 @@ function namedCurve(
   params.namedCurve = curve;
 }
 
+export function normalizeKeyGen(value: unknown, prefix: string): Params {
+  try {
+    return normalize(identifier(value), "generateKey");
+  } catch (error) {
+    if (!(error instanceof Rejection)) throw error;
+    const message = `${prefix}${error.message}`;
+    throw error.name === "TypeError"
+      ? new TypeError(message)
+      : new DOMException(message, error.name);
+  }
+}
+
 function normalize(
   algorithm: object | string,
   op: Op,

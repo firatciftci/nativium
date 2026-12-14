@@ -66,24 +66,32 @@ function abiSizes(apk: string): Record<string, number> {
   );
 }
 
-function wasmtimeFiles(directory: string): Array<[string, number]> {
-  const found: Array<[string, number]> = [];
+const UNITS = [
+  ["WebAssembly", "wasmtime"],
+  ["WebRTC", "nativium-webrtc-network"],
+] as const;
+
+function unitFiles(directory: string): Map<string, Array<[string, number]>> {
+  const found = new Map<string, Array<[string, number]>>(
+    UNITS.map(([unit]) => [unit, []]),
+  );
   const entries = readdirSync(directory, { recursive: true });
   for (const entry of entries) {
     const file = path.join(directory, String(entry));
     if (statSync(file).isDirectory()) continue;
     const bytes = readFileSync(file);
-    if (bytes.includes("wasmtime"))
-      found.push([path.relative(directory, file), bytes.length]);
+    for (const [unit, marker] of UNITS)
+      if (bytes.includes(marker))
+        found.get(unit)?.push([path.relative(directory, file), bytes.length]);
   }
   return found;
 }
 
-function apkWasmtimeFiles(apk: string): Array<[string, number]> {
+function apkUnitFiles(apk: string): Map<string, Array<[string, number]>> {
   const directory = mkdtempSync(path.join(tmpdir(), "nativium-apk-"));
   try {
     execFileSync("unzip", ["-q", apk, "lib/*", "-d", directory]);
-    return wasmtimeFiles(directory);
+    return unitFiles(directory);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -119,12 +127,13 @@ process.stdout.write(`\n${path.relative(root, app)}\n`);
 for (const [label, bytes] of rows)
   process.stdout.write(`${label.padEnd(width)}  ${megabytes(bytes)}\n`);
 const carriers = [
-  ["iOS app", wasmtimeFiles(ios)],
-  ["Android APK", apkWasmtimeFiles(apk)],
+  ["iOS app", unitFiles(ios)],
+  ["Android APK", apkUnitFiles(apk)],
 ] as const;
-for (const [label, files] of carriers) {
-  const list = files.map(([file, bytes]) => `${file} (${megabytes(bytes)})`);
-  process.stdout.write(
-    `WebAssembly in the ${label}: ${list.length === 0 ? "none" : list.join(", ")}\n`,
-  );
-}
+for (const [label, units] of carriers)
+  for (const [unit, files] of units) {
+    const list = files.map(([file, bytes]) => `${file} (${megabytes(bytes)})`);
+    process.stdout.write(
+      `${unit} in the ${label}: ${list.length === 0 ? "none" : list.join(", ")}\n`,
+    );
+  }
