@@ -1455,6 +1455,13 @@ Prior art checked: the HTML standard's navigation, session history traversal, an
 - We kept the facade and Svelte out of prebundling. The dev client loads the facade's globals, driver, and DOM by `/@fs` paths. The app reaches the same modules through `@nativium/core`. A prebundled copy would be a second instance of the renderer and its state.
 - Prior art checked: Vite's dependency optimizer (`entries`, `include`, `holdUntilCrawlEnd`, and `noDiscovery`) and its scanner's handling of excluded packages.
 
+### 2026-12-13: Svelte libraries are prebundled in the native dev environment
+
+- The native environment used to keep every Svelte library out of dependency optimization. Each module of such a library then reached the device as its own request. Hermes compiled each one from source. A full dev load of the proof app transformed about 8,950 modules, 4,517 of them icons from `@lucide/svelte`.
+- Svelte libraries now go through the optimizer that vite-plugin-svelte registers for every environment, as they do in the browser. Only `svelte` and `@nativium/svelte` stay excluded. The prebundled chunks import Svelte's runtime from the same optimized files that app components use, so there is still one runtime.
+- On sn-intl, the same load now transforms 2,387 modules. The load went from 7.4 s to 3.5 s with a warm server, and from 22 s to 14 s right after the server starts. In the old warm load, the device spent about 3 s compiling module sources in Hermes.
+- Prior art checked: vite-plugin-svelte's `prebundleSvelteLibraries` and its optimizer plugins.
+
 ### 2026-12-10: contenteditable with the platform keyboard
 
 - When an editing host gets focus, the renderer opens an editor session with the host (`editor.focus`, then `editor.state` after each change and `editor.blur`). The host's invisible `ContentEditor` takes the keyboard: a `UITextInput` view on iOS, and on Android a view whose `InputConnection` works on a plain-text mirror of the host. The state is the host's text as the keyboard sees it (blocks and `<br>` become newlines), the selection, and the marked range, all in UTF-16 offsets. `dom/editor.ts` builds that text and maps offsets back to DOM points.

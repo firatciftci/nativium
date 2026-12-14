@@ -1,6 +1,6 @@
 import type { Integration } from "@nativium/vite/integration";
 import type { Options } from "@sveltejs/vite-plugin-svelte";
-import type { Plugin, UserConfig } from "vite";
+import type { Plugin } from "vite";
 import {
   lowerCss,
   NATIVE,
@@ -11,10 +11,8 @@ import {
 } from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { normalizePath } from "vite";
-import { crawlFrameworkPkgs } from "vitefu";
 import { unsupported } from "./unsupported.ts";
 import { viewComponent } from "./view-component.ts";
 
@@ -160,34 +158,6 @@ function views(): Plugin {
   };
 }
 
-async function optimizeDeps(
-  config: UserConfig,
-): Promise<{ include: Array<string>; exclude: Array<string> }> {
-  const { optimizeDeps: found } = await crawlFrameworkPkgs({
-    root: config.root ?? process.cwd(),
-    isBuild: false,
-    viteUserConfig: config,
-    isFrameworkPkgByJson: (json) =>
-      json.svelte != null ||
-      JSON.stringify(json.exports ?? null).includes('"svelte"'),
-    isSemiFrameworkPkgByJson: ({ dependencies, peerDependencies }) =>
-      [dependencies, peerDependencies].some(
-        (packages) =>
-          (packages as { svelte?: string } | undefined)?.svelte != null,
-      ),
-  });
-  const excluded = new Set(found.exclude);
-  return {
-    include: found.include.filter((chain) =>
-      chain
-        .split(">")
-        .slice(0, -1)
-        .every((name) => excluded.has(name.trim())),
-    ),
-    exclude: ["svelte", "@nativium/svelte", ...excluded],
-  };
-}
-
 function settings(): Plugin {
   return {
     name: "nativium:svelte",
@@ -199,7 +169,7 @@ function settings(): Plugin {
           "nativium() must come after the Svelte plugin in the plugins of your Vite config",
         );
     },
-    async config(config, env) {
+    config(_, env) {
       if (env.mode === "test") {
         const conditions = ["svelte-custom-renderer", "svelte"];
         return { resolve: { conditions }, ssr: { resolve: { conditions } } };
@@ -209,7 +179,7 @@ function settings(): Plugin {
           [NATIVE]: {
             resolve: { conditions: ["svelte"] },
             ...(env.command === "serve" && {
-              optimizeDeps: await optimizeDeps(config),
+              optimizeDeps: { exclude: ["svelte", "@nativium/svelte"] },
             }),
           },
         },
