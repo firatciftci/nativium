@@ -60,7 +60,6 @@ import UIKit
     guard let next, let controller, let current = active else { return false }
     next.isHidden = false
     next.accessibilityElementsHidden = false
-    current.flushStorage()
     controller.view = next
     next.activate()
     current.removeFromSuperview()

@@ -10,6 +10,7 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
     _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     NotificationResponses.shared.install()
+    BackgroundSync.register()
     return true
   }
 
@@ -28,6 +29,13 @@ open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
     fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
   ) {
     PushRegistration.shared.received(userInfo, completion: completionHandler)
+  }
+
+  open func application(
+    _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    BackgroundFetches.shared.resume(completion: completionHandler)
   }
 
   open func application(

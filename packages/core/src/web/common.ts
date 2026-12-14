@@ -186,6 +186,7 @@ if (native?.tracks != null)
 
 if (native?.webrtc != null)
   defineFrom("webrtc", [
+    "RTCCertificate",
     "RTCDTMFSender",
     "RTCDTMFToneChangeEvent",
     "RTCDataChannel",
@@ -194,6 +195,7 @@ if (native?.webrtc != null)
     "RTCError",
     "RTCErrorEvent",
     "RTCIceCandidate",
+    "RTCIceTransport",
     "RTCPeerConnection",
     "RTCPeerConnectionIceErrorEvent",
     "RTCPeerConnectionIceEvent",

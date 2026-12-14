@@ -16,6 +16,7 @@ import {
   MediaStream,
   MediaStreamTrack,
 } from "#web/parts/mediastream";
+import type { RTCCertificate } from "./certificate.ts";
 import type { Dict } from "./convert.ts";
 import type {
   RTCRtpReceiver,
@@ -23,17 +24,26 @@ import type {
   TransceiverSet,
 } from "./rtp.ts";
 import type { RTCStatsReport } from "./stats.ts";
+import type { IceState, RTCDtlsTransport } from "./transport.ts";
 import type { Reader, WebRTCHost } from "./wire.ts";
+import { RTCIceCandidate, RTCPeerConnectionIceEvent } from "./candidate.ts";
+import {
+  certificateHandle,
+  keyRequest,
+  wrapCertificate,
+} from "./certificate.ts";
 import {
   dictionary,
   enforceRange,
   enumValue,
   long,
   member,
+  sequence,
   stringSequence,
 } from "./convert.ts";
 import {
   closeTransceivers,
+  connectCapabilities,
   dtmfToneChanged,
   readDirection,
   readKind,
@@ -45,6 +55,13 @@ import {
   transceiverOf,
 } from "./rtp.ts";
 import { emptyStats, readStats } from "./stats.ts";
+import {
+  closeTransports,
+  iceStateOf,
+  readDtls,
+  transportEvent,
+  transportSet,
+} from "./transport.ts";
 import { EVENT, OP, Wire } from "./wire.ts";
 
 const TOKEN = Symbol("webrtc");
@@ -150,6 +167,23 @@ async function requestStats(
   });
 }
 
+function rtpCall(wire: Wire, op: number, prefix: string): Reader {
+  if (wire.call(op) !== 0) return wire.result();
+  const error = readError(wire.result());
+  const name =
+    error.type === 2
+      ? "NotSupportedError"
+      : (ERROR_NAMES[error.type] ?? "OperationError");
+  if (name === "RangeError") throw new RangeError(`${prefix}${error.message}`);
+  throw new DOMException(`${prefix}${error.message}`, name);
+}
+
+connectCapabilities((isSender, kind) => {
+  const wire = host().flag(isSender).string(kind);
+  wire.call(OP.capabilities);
+  return wire.result();
+});
+
 function readError(reader: Reader): NativeError {
   return {
     type: reader.number(),
@@ -184,8 +218,13 @@ function readDescription(reader: Reader): Description {
   return { type: reader.string() as SdpType, sdp: reader.string() };
 }
 
+const described = new WeakMap<object, RTCSessionDescription>();
+
 function describe(found: Description): RTCSessionDescription | null {
-  return found == null ? null : new RTCSessionDescription(found);
+  if (found == null) return null;
+  const known = described.get(found) ?? new RTCSessionDescription(found);
+  described.set(found, known);
+  return known;
 }
 
 function deliver(): void {
@@ -237,6 +276,7 @@ type ChannelState = "connecting" | "open" | "closing" | "closed";
 
 type Configuration = {
   bundlePolicy: (typeof BUNDLE_POLICIES)[number];
+  certificates: Array<NonNullable<ReturnType<typeof certificateHandle>>>;
   encodedInsertableStreams: boolean;
   iceCandidatePoolSize: number;
   iceServers: Array<{
@@ -272,11 +312,18 @@ function parseConfiguration(value: unknown, prefix: string): Configuration {
           "RTCBundlePolicy",
           member("RTCConfiguration", "bundlePolicy", prefix),
         );
-  if (dict.certificates !== undefined)
-    stringSequence(
-      dict.certificates,
-      member("RTCConfiguration", "certificates", prefix),
-    );
+  const certificates: Configuration["certificates"] = [];
+  if (dict.certificates !== undefined) {
+    const where = member("RTCConfiguration", "certificates", prefix);
+    for (const value of sequence(dict.certificates, where)) {
+      const handle = certificateHandle(value);
+      if (handle == null)
+        throw new TypeError(
+          `${where}Failed to convert value to 'RTCCertificate'.`,
+        );
+      certificates.push(handle);
+    }
+  }
   const isEncodedInsertableStreams = Boolean(dict.encodedInsertableStreams);
   const iceCandidatePoolSize =
     dict.iceCandidatePoolSize === undefined
@@ -370,6 +417,7 @@ function parseConfiguration(value: unknown, prefix: string): Configuration {
   }
   return {
     bundlePolicy,
+    certificates,
     encodedInsertableStreams: isEncodedInsertableStreams,
     iceCandidatePoolSize,
     iceServers,
@@ -435,6 +483,7 @@ type PeerSlot = {
   pendingOffers: number;
   pendingAnswers: number;
   sctp: RTCSctpTransport | null;
+  sctpId: number;
   rtp: TransceiverSet;
 };
 
@@ -513,24 +562,58 @@ function applyState(
   }
   changeSignalingState(peer, slot, signaling);
   fireTracks();
+  updateIceConnectionState(peer, slot);
+}
+
+function computeIceConnectionState(slot: PeerSlot): IceConnectionState {
+  const states = new Set<IceState>();
+  for (const transceiver of slot.rtp.list) {
+    const transport = transceiver.sender.transport;
+    if (transport != null) states.add(iceStateOf(transport.iceTransport));
+  }
+  if (slot.sctp != null)
+    states.add(iceStateOf(sctpSlot(slot.sctp).transport.iceTransport));
+  const areAll = (...allowed: Array<IceState>): boolean =>
+    [...states].every((state) => allowed.includes(state));
+  if (states.has("failed")) return "failed";
+  if (states.has("disconnected")) return "disconnected";
+  if (areAll("new", "closed")) return "new";
+  if (states.has("new") || states.has("checking")) return "checking";
+  if (areAll("completed", "closed")) return "completed";
+  if (areAll("connected", "completed", "closed")) return "connected";
+  return slot.iceConnectionState;
+}
+
+function updateIceConnectionState(
+  peer: RTCPeerConnection,
+  slot: PeerSlot,
+): void {
+  if (slot.isClosed) return;
+  const state = computeIceConnectionState(slot);
+  if (slot.iceConnectionState === state) return;
+  slot.iceConnectionState = state;
+  fire(peer, new Event("iceconnectionstatechange"));
 }
 
 function updateSctp(slot: PeerSlot, reader: Reader): void {
   if (!reader.flag()) {
     slot.sctp = null;
+    slot.sctpId = 0;
     return;
   }
+  const id = reader.number();
   const state = reader.string() as RTCSctpTransportState;
   const maxMessageSize = reader.number();
   const maxChannels = reader.number();
-  const dtlsState = reader.string() as RTCDtlsTransportState;
-  const isNew = slot.sctp == null;
-  slot.sctp ??= new RTCSctpTransport(
-    TOKEN,
-    new RTCDtlsTransport(TOKEN, dtlsState),
-  );
+  const transport = readDtls(slot.rtp.transports, reader);
+  if (transport == null) return;
+  if (slot.sctp == null || slot.sctpId !== id) {
+    slot.sctp = new RTCSctpTransport(TOKEN, transport);
+    slot.sctpId = id;
+    sctpSlot(slot.sctp).state = state;
+  }
   const sctp = sctpSlot(slot.sctp);
-  if (isNew) sctp.state = state;
+  sctp.transport = transport;
   sctp.maxMessageSize = maxMessageSize < 0 ? Infinity : maxMessageSize;
   if (maxChannels >= 0) sctp.maxChannels = maxChannels;
 }
@@ -554,13 +637,6 @@ function peerEvent(
           peer,
           new RTCPeerConnectionIceEvent("icecandidate", { candidate: null }),
         );
-      return;
-    }
-    case EVENT.iceConnectionState: {
-      const state = reader.string() as IceConnectionState;
-      if (slot.iceConnectionState === state) return;
-      slot.iceConnectionState = state;
-      fire(peer, new Event("iceconnectionstatechange"));
       return;
     }
     case EVENT.connectionState: {
@@ -642,58 +718,13 @@ function peerEvent(
       dtmfToneChanged(slot.rtp, reader.number(), reader.string());
       return;
     }
-    case EVENT.dtlsState: {
-      if (slot.sctp == null) return;
-      const dtls = sctpSlot(slot.sctp).transport;
-      const state = reader.string() as RTCDtlsTransportState;
-      const found = dtlsSlot(dtls);
-      if (found.state === state || found.state === "closed") return;
-      found.state = state;
-      fire(dtls, new Event("statechange"));
+    default: {
+      transportEvent(slot.rtp.transports, kind, reader);
     }
   }
 }
 
 type RTCSctpTransportState = "connecting" | "connected" | "closed";
-type RTCDtlsTransportState =
-  | "new"
-  | "connecting"
-  | "connected"
-  | "closed"
-  | "failed";
-
-const dtlsSlots = new WeakMap<object, { state: RTCDtlsTransportState }>();
-
-function dtlsSlot(self: object): { state: RTCDtlsTransportState } {
-  const found = dtlsSlots.get(self);
-  if (found == null) throw new TypeError("Illegal invocation");
-  return found;
-}
-
-export class RTCDtlsTransport extends EventTarget {
-  constructor(token?: symbol, state: RTCDtlsTransportState = "new") {
-    if (token !== TOKEN) throw new TypeError("Illegal constructor");
-    super();
-    dtlsSlots.set(this, { state });
-  }
-
-  get iceTransport(): null {
-    dtlsSlot(this);
-    return null;
-  }
-
-  get state(): RTCDtlsTransportState {
-    return dtlsSlot(this).state;
-  }
-
-  getRemoteCertificates(): Array<ArrayBuffer> {
-    dtlsSlot(this);
-    return [];
-  }
-}
-withEventHandlers(RTCDtlsTransport, ["statechange", "error"]);
-idl(RTCDtlsTransport);
-
 type SctpSlot = {
   transport: RTCDtlsTransport;
   state: RTCSctpTransportState;
@@ -741,13 +772,92 @@ export class RTCSctpTransport extends EventTarget {
 withEventHandlers(RTCSctpTransport, ["statechange"]);
 idl(RTCSctpTransport);
 
+const diagnostics: { session: string | null } = { session: null };
+
+function diagnosticError(method: string, message: string): DOMException {
+  return new DOMException(
+    `Failed to execute '${method}' on 'RTCPeerConnection': ${message}`,
+    "InvalidStateError",
+  );
+}
+
 export class RTCPeerConnection extends EventTarget {
+  static startDiagnosticLogging(): string {
+    if (diagnostics.session != null)
+      throw diagnosticError(
+        "startDiagnosticLogging",
+        "A diagnostic logging session is already active.",
+      );
+    diagnostics.session = crypto.randomUUID();
+    return diagnostics.session;
+  }
+
+  static stopDiagnosticLogging(): undefined {
+    if (diagnostics.session == null)
+      throw diagnosticError(
+        "stopDiagnosticLogging",
+        "No active diagnostic logging session.",
+      );
+    diagnostics.session = null;
+  }
+
+  static cancelDiagnosticLogging(): undefined {
+    if (diagnostics.session == null)
+      throw diagnosticError(
+        "cancelDiagnosticLogging",
+        "No active diagnostic logging session.",
+      );
+    diagnostics.session = null;
+  }
+
+  static async generateCertificate(
+    ...args: Array<unknown>
+  ): Promise<RTCCertificate> {
+    if (args.length === 0)
+      throw missingArguments("RTCPeerConnection", 1, 0, "generateCertificate");
+    const { isRsa, modulus, expires } = keyRequest(args[0]);
+    return new Promise((resolve, reject) => {
+      const id = request({
+        resolve: (reader) => {
+          const handle = {
+            id: reader.number(),
+            expires: reader.number(),
+            fingerprint: { algorithm: reader.string(), value: reader.string() },
+          };
+          registry.register(handle, handle.id);
+          resolve(wrapCertificate(handle));
+        },
+        reject: (reader) => {
+          reject(
+            new DOMException(
+              `Failed to execute 'generateCertificate' on 'RTCPeerConnection': ${readError(reader).message}`,
+              "OperationError",
+            ),
+          );
+        },
+      });
+      host()
+        .number(id)
+        .flag(isRsa)
+        .number(modulus)
+        .number(expires)
+        .call(OP.generateCertificate);
+    });
+  }
+
   constructor(configuration?: unknown) {
     super();
     const prefix = "Failed to construct 'RTCPeerConnection': ";
     const config = parseConfiguration(configuration, prefix);
+    if (config.certificates.some((handle) => handle.expires <= Date.now()))
+      throw new DOMException(
+        `${prefix}Expired certificate(s).`,
+        "InvalidAccessError",
+      );
     const target = host();
-    writeConfiguration(target.number(0), config);
+    writeConfiguration(target, config);
+    target.number(config.certificates.length);
+    for (const handle of config.certificates) target.number(handle.id);
     const id = target.call(OP.createPeer);
     if (id === 0)
       throw new DOMException(
@@ -771,9 +881,13 @@ export class RTCPeerConnection extends EventTarget {
       pendingOffers: 0,
       pendingAnswers: 0,
       sctp: null,
+      sctpId: 0,
       rtp: {
         list: [],
         streams: new Map(),
+        transports: transportSet(() =>
+          updateIceConnectionState(this, peerSlot(this)),
+        ),
         control: {
           setDirection: (transceiver, direction) =>
             host()
@@ -807,6 +921,8 @@ export class RTCPeerConnection extends EventTarget {
               .number(duration)
               .number(gap)
               .call(OP.insertDtmf) === 1,
+          rtp: (transceiver, op, fill, prefix) =>
+            rtpCall(fill(host().number(id).number(transceiver)), op, prefix),
         },
       },
     });
@@ -952,6 +1068,14 @@ export class RTCPeerConnection extends EventTarget {
     if (slot.signalingState === "closed")
       throw new DOMException(
         `Failed to execute 'createOffer' on 'RTCPeerConnection': ${CLOSED_MESSAGE}`,
+        "InvalidStateError",
+      );
+    if (
+      slot.signalingState !== "stable" &&
+      slot.signalingState !== "have-local-offer"
+    )
+      throw new DOMException(
+        "Failed to execute 'createOffer' on 'RTCPeerConnection': PeerConnection cannot create an offer in a state other than stable or have-local-offer.",
         "InvalidStateError",
       );
     const options = dictionary(
@@ -1158,7 +1282,9 @@ export class RTCPeerConnection extends EventTarget {
     const { configuration } = peerSlot(this);
     return {
       bundlePolicy: configuration.bundlePolicy,
-      certificates: [],
+      certificates: configuration.certificates.map((handle) =>
+        wrapCertificate(handle),
+      ),
       encodedInsertableStreams: configuration.encodedInsertableStreams,
       iceCandidatePoolSize: configuration.iceCandidatePoolSize,
       iceServers: configuration.iceServers.map((server) => ({
@@ -1181,9 +1307,14 @@ export class RTCPeerConnection extends EventTarget {
     const prefix =
       "Failed to execute 'setConfiguration' on 'RTCPeerConnection': ";
     const config = parseConfiguration(configuration, prefix);
+    const { certificates } = slot.configuration;
     if (
       config.encodedInsertableStreams !==
-      slot.configuration.encodedInsertableStreams
+        slot.configuration.encodedInsertableStreams ||
+      config.certificates.length !== certificates.length ||
+      config.certificates.some(
+        (handle, index) => handle !== certificates[index],
+      )
     )
       throw new DOMException(
         `${prefix}Attempted to modify the PeerConnection's configuration in an unsupported way.`,
@@ -1424,11 +1555,8 @@ export class RTCPeerConnection extends EventTarget {
     slot.iceConnectionState = "closed";
     slot.connectionState = "closed";
     slot.signalingState = "closed";
-    if (slot.sctp != null) {
-      const sctp = sctpSlot(slot.sctp);
-      sctp.state = "closed";
-      dtlsSlot(sctp.transport).state = "closed";
-    }
+    if (slot.sctp != null) sctpSlot(slot.sctp).state = "closed";
+    closeTransports(slot.rtp.transports);
     peers.delete(slot.id);
   }
 }
@@ -1522,207 +1650,6 @@ export class RTCSessionDescription {
   }
 }
 idl(RTCSessionDescription);
-
-type CandidateFields = {
-  candidate: string;
-  sdpMid: string | null;
-  sdpMLineIndex: number | null;
-  usernameFragment: string | null;
-  foundation: string | null;
-  component: "rtp" | "rtcp" | null;
-  priority: number | null;
-  address: string | null;
-  protocol: "udp" | "tcp" | null;
-  port: number | null;
-  type: "host" | "srflx" | "prflx" | "relay" | null;
-  tcpType: "active" | "passive" | "so" | null;
-  relatedAddress: string | null;
-  relatedPort: number | null;
-  relayProtocol: "udp" | "tcp" | "tls" | null;
-  url: string | null;
-};
-
-const candidateSlots = new WeakMap<object, CandidateFields>();
-
-function candidateSlot(self: object): CandidateFields {
-  const found = candidateSlots.get(self);
-  if (found == null) throw new TypeError("Illegal invocation");
-  return found;
-}
-
-function parseCandidate(fields: CandidateFields): void {
-  const text = fields.candidate.startsWith("a=")
-    ? fields.candidate.slice(2)
-    : fields.candidate;
-  if (!text.startsWith("candidate:")) return;
-  const parts = text.slice("candidate:".length).trim().split(/\s+/);
-  if (parts.length < 8 || parts[6] !== "typ") return;
-  const [foundation, component, protocol, priority, address, port, , type] =
-    parts;
-  const types = ["host", "srflx", "prflx", "relay"];
-  const lower = protocol?.toLowerCase();
-  if (
-    type == null ||
-    !types.includes(type) ||
-    (lower !== "udp" && lower !== "tcp")
-  )
-    return;
-  fields.foundation = foundation ?? null;
-  fields.component =
-    component === "1" ? "rtp" : component === "2" ? "rtcp" : null;
-  fields.priority = Number(priority);
-  fields.address = address ?? null;
-  fields.protocol = lower;
-  fields.port = Number(port);
-  fields.type = type as CandidateFields["type"];
-  for (let index = 8; index + 1 < parts.length; index += 2) {
-    const key = parts[index];
-    const value = parts[index + 1] ?? "";
-    if (key === "raddr") fields.relatedAddress = value;
-    else if (key === "rport") fields.relatedPort = Number(value);
-    else if (
-      key === "tcptype" &&
-      lower === "tcp" &&
-      ["active", "passive", "so"].includes(value)
-    )
-      fields.tcpType = value as CandidateFields["tcpType"];
-  }
-}
-
-export class RTCIceCandidate {
-  constructor(init?: unknown) {
-    const prefix = "Failed to construct 'RTCIceCandidate': ";
-    const dict = dictionary(init, "RTCIceCandidateInit", prefix);
-    const candidate =
-      dict.candidate === undefined ? "" : String(dict.candidate);
-    const sdpMLineIndex =
-      dict.sdpMLineIndex == null ? null : Number(dict.sdpMLineIndex) & 0xff_ff;
-    const sdpMid = dict.sdpMid == null ? null : String(dict.sdpMid);
-    if (sdpMid == null && sdpMLineIndex == null)
-      throw new TypeError(`${prefix}sdpMid and sdpMLineIndex are both null.`);
-    const usernameFragment =
-      dict.usernameFragment == null ? null : String(dict.usernameFragment);
-    const fields: CandidateFields = {
-      candidate,
-      sdpMid,
-      sdpMLineIndex,
-      usernameFragment,
-      foundation: null,
-      component: null,
-      priority: null,
-      address: null,
-      protocol: null,
-      port: null,
-      type: null,
-      tcpType: null,
-      relatedAddress: null,
-      relatedPort: null,
-      relayProtocol: null,
-      url: null,
-    };
-    parseCandidate(fields);
-    candidateSlots.set(this, fields);
-  }
-
-  get candidate(): string {
-    return candidateSlot(this).candidate;
-  }
-
-  get sdpMid(): string | null {
-    return candidateSlot(this).sdpMid;
-  }
-
-  get sdpMLineIndex(): number | null {
-    return candidateSlot(this).sdpMLineIndex;
-  }
-
-  get foundation(): string | null {
-    return candidateSlot(this).foundation;
-  }
-
-  get component(): string | null {
-    return candidateSlot(this).component;
-  }
-
-  get priority(): number | null {
-    return candidateSlot(this).priority;
-  }
-
-  get address(): string | null {
-    return candidateSlot(this).address;
-  }
-
-  get protocol(): string | null {
-    return candidateSlot(this).protocol;
-  }
-
-  get port(): number | null {
-    return candidateSlot(this).port;
-  }
-
-  get type(): string | null {
-    return candidateSlot(this).type;
-  }
-
-  get tcpType(): string | null {
-    return candidateSlot(this).tcpType;
-  }
-
-  get relatedAddress(): string | null {
-    return candidateSlot(this).relatedAddress;
-  }
-
-  get relatedPort(): number | null {
-    return candidateSlot(this).relatedPort;
-  }
-
-  get usernameFragment(): string | null {
-    return candidateSlot(this).usernameFragment;
-  }
-
-  get url(): string | null {
-    return candidateSlot(this).url;
-  }
-
-  get relayProtocol(): string | null {
-    return candidateSlot(this).relayProtocol;
-  }
-
-  toJSON(): Dict {
-    const slot = candidateSlot(this);
-    return {
-      candidate: slot.candidate,
-      sdpMid: slot.sdpMid ?? "",
-      ...(slot.sdpMLineIndex != null && { sdpMLineIndex: slot.sdpMLineIndex }),
-      usernameFragment: slot.usernameFragment ?? "",
-    };
-  }
-}
-idl(RTCIceCandidate);
-
-const iceEventSlots = new WeakMap<object, RTCIceCandidate | null>();
-
-export class RTCPeerConnectionIceEvent extends Event {
-  constructor(type: unknown, init?: unknown) {
-    if (arguments.length === 0)
-      throw missingArguments("RTCPeerConnectionIceEvent", 1, 0);
-    const prefix = "Failed to construct 'RTCPeerConnectionIceEvent': ";
-    const dict = dictionary(init, "RTCPeerConnectionIceEventInit", prefix);
-    const candidate = dict.candidate ?? null;
-    if (candidate != null && !(candidate instanceof RTCIceCandidate))
-      throw new TypeError(
-        `${member("RTCPeerConnectionIceEventInit", "candidate", prefix)}Failed to convert value to 'RTCIceCandidate'.`,
-      );
-    super(String(type), dict);
-    iceEventSlots.set(this, candidate);
-  }
-
-  get candidate(): RTCIceCandidate | null {
-    if (!iceEventSlots.has(this)) throw new TypeError("Illegal invocation");
-    return iceEventSlots.get(this) ?? null;
-  }
-}
-idl(RTCPeerConnectionIceEvent);
 
 type IceErrorFields = {
   address: string | null;

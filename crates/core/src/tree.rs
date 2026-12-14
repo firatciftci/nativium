@@ -417,6 +417,7 @@ pub struct Node {
     pub slot: Option<NodeId>,
     pub host: Option<NodeId>,
     pub anchors: std::cell::Cell<u8>,
+    pub positional: std::cell::Cell<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -431,6 +432,10 @@ pub struct Links {
 pub const ANCHORS_HAS: u8 = 1;
 pub const ANCHORS_HAS_NON_SUBJECT: u8 = 2;
 
+pub const POSITIONAL_ALL: u8 = 1;
+pub const POSITIONAL_LATER: u8 = 2;
+pub const POSITIONAL_EDGE: u8 = 4;
+
 impl Node {
     fn new(kind: Kind) -> Self {
         Self {
@@ -444,6 +449,7 @@ impl Node {
             slot: None,
             host: None,
             anchors: std::cell::Cell::new(0),
+            positional: std::cell::Cell::new(0),
         }
     }
 

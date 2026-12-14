@@ -182,7 +182,7 @@ impl Core {
             };
             let name = crate::select::intern_highlight(name);
             for part in entry.get(1).and_then(Value::as_array).into_iter().flatten() {
-                if let Some([node, start, end]) = triple(part) {
+                if let Some([node, start, end]) = part.as_array().and_then(|part| triple(part)) {
                     next.push((name, node, start, end));
                 }
             }
@@ -201,21 +201,29 @@ impl Core {
     }
 
     fn set_selection(&mut self, parsed: &Value) {
-        let next: Vec<(NodeId, u32, u32)> = parsed
+        let next: Vec<(NodeId, u32, u32, bool)> = parsed
             .get("parts")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .filter_map(triple)
-            .map(|[node, start, end]| (node, start, end))
+            .filter_map(|part| {
+                let values = part.as_array()?;
+                let [node, start, end] = triple(values.get(..3)?)?;
+                Some((node, start, end, values.len() > 3))
+            })
             .collect();
-        let colors = ["light", "dark"].map(|scheme| {
-            let pair = parsed.get(scheme).and_then(Value::as_array);
-            [0, 1].map(|index| {
-                pair.and_then(|pair| pair.get(index))
-                    .and_then(Value::as_str)
-                    .and_then(|css| crate::values::color(css, Rgba::TRANSPARENT, false))
-                    .map(|value| value.resolve(Rgba::TRANSPARENT))
+        let colors = ["active", "inactive"].map(|state| {
+            ["light", "dark"].map(|scheme| {
+                let pair = parsed
+                    .get(state)
+                    .and_then(|colors| colors.get(scheme))
+                    .and_then(Value::as_array);
+                [0, 1].map(|index| {
+                    pair.and_then(|pair| pair.get(index))
+                        .and_then(Value::as_str)
+                        .and_then(|css| crate::values::color(css, Rgba::TRANSPARENT, false))
+                        .map(|value| value.resolve(Rgba::TRANSPARENT))
+                })
             })
         });
         if next == self.selection && colors == self.selection_colors {
@@ -310,16 +318,17 @@ impl Core {
                 }
             }
         }
-        let [color, background] = match style.highlight.as_deref() {
-            Some(&[color, background]) if color.is_some() || background.is_some() => {
-                [color, background]
-            }
-            _ => self.selection_colors[usize::from(style.dark)],
-        };
-        for &(id, start, end) in &self.selection {
+        let declared = style
+            .highlight
+            .as_deref()
+            .filter(|[color, background]| color.is_some() || background.is_some());
+        for &(id, start, end, inactive) in &self.selection {
             let Some(found) = range(start, end).filter(|_| id == text) else {
                 continue;
             };
+            let [color, background] = declared
+                .copied()
+                .unwrap_or(self.selection_colors[usize::from(inactive)][usize::from(style.dark)]);
             if let Some(background) = background {
                 out.push(span(0, found, line, background));
             }
@@ -360,6 +369,9 @@ impl Core {
         }
         if pieces.is_empty() && start < end {
             pieces = self.text_pieces(node, end, end);
+        }
+        if pieces.iter().any(|&(_, _, from, to)| from < to) {
+            pieces.retain(|&(_, index, from, to)| from < to || self.hyphen_frame(index).is_some());
         }
         pieces.into_iter().map(|(frame, ..)| frame).collect()
     }
@@ -819,14 +831,20 @@ impl Core {
                     json!([node, offset, parent])
                 })
             }
-            Some("words") => {
+            Some(op @ ("words" | "graphemes" | "sentences")) => {
+                use unicode_segmentation::UnicodeSegmentation;
                 let text = parsed
                     .get("text")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                let segments: Vec<&str> = match op {
+                    "words" => text.split_word_bounds().collect(),
+                    "graphemes" => text.graphemes(true).collect(),
+                    _ => text.split_sentence_bounds().collect(),
+                };
                 let mut out = vec![0usize];
                 let mut at = 0usize;
-                for segment in unicode_segmentation::UnicodeSegmentation::split_word_bounds(text) {
+                for segment in segments {
                     at += segment.chars().map(char::len_utf16).sum::<usize>();
                     out.push(at);
                 }
@@ -907,9 +925,8 @@ impl Core {
     }
 }
 
-fn triple(part: &Value) -> Option<[u32; 3]> {
+fn triple(part: &[Value]) -> Option<[u32; 3]> {
     let values: Vec<u32> = part
-        .as_array()?
         .iter()
         .filter_map(Value::as_u64)
         .map(|value| value as u32)

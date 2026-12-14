@@ -1,6 +1,13 @@
+import type { BackgroundFetchBackend } from "./background-fetch-objects.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
 import type { PushBackend } from "./push-objects.ts";
 import type { SyncBackend } from "./sync-objects.ts";
+import {
+  BackgroundFetchManager,
+  BackgroundFetchRecord,
+  BackgroundFetchRegistration,
+  createBackgroundFetchManager,
+} from "./background-fetch-objects.ts";
 import { transferList } from "./clone.ts";
 import {
   dispatch,
@@ -74,6 +81,8 @@ export type ServiceBackend = {
   ) => Promise<Array<NotificationRecord>>;
   push: PushBackend;
   sync: SyncBackend;
+  backgroundFetch: BackgroundFetchBackend;
+  isWorker?: boolean;
 };
 
 const INTERNAL = Symbol("service-worker");
@@ -173,6 +182,7 @@ const registrations = slotted<{
   push: PushManager;
   sync: SyncManager;
   periodicSync: PeriodicSyncManager;
+  backgroundFetch: BackgroundFetchManager;
 }>();
 
 export class ServiceWorkerRegistration extends EventTarget {
@@ -190,6 +200,12 @@ export class ServiceWorkerRegistration extends EventTarget {
       preload: new NavigationPreloadManager(INTERNAL, realm, info.scope),
       push: createPushManager(info.scope, realm.backend.push, isActive),
       ...createSyncManagers(info.scope, realm.backend.sync, isActive),
+      backgroundFetch: createBackgroundFetchManager(
+        info.scope,
+        realm.backend.backgroundFetch,
+        isActive,
+        realm.backend.isWorker === true,
+      ),
     });
   }
 
@@ -222,6 +238,10 @@ export class ServiceWorkerRegistration extends EventTarget {
 
   get periodicSync(): PeriodicSyncManager {
     return registrations.slot(this).periodicSync;
+  }
+
+  get backgroundFetch(): BackgroundFetchManager {
+    return registrations.slot(this).backgroundFetch;
   }
 
   get scope(): string {
@@ -353,6 +373,9 @@ export class ServiceRealm {
 
 export function serviceObjects(): Record<string, unknown> {
   return {
+    BackgroundFetchManager,
+    BackgroundFetchRecord,
+    BackgroundFetchRegistration,
     ServiceWorker,
     ServiceWorkerRegistration,
     NavigationPreloadManager,

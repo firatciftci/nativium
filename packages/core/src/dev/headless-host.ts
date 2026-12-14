@@ -43,6 +43,7 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
     "INSERT INTO items (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
   );
   const remove = database.prepare("DELETE FROM items WHERE key = ?");
+  let version = 0;
   return {
     load: () => {
       const items: Record<string, string> = {};
@@ -53,10 +54,13 @@ function sqliteStorage(path: string): HostStorage & { close: () => void } {
     set: (key, value) => {
       if (value == null) remove.run(key);
       else upsert.run(key, value);
+      version++;
     },
     clear: () => {
       database.exec("DELETE FROM items");
+      version++;
     },
+    version: () => version,
     close: () => {
       if (database.isOpen) database.close();
     },

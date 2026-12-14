@@ -9,6 +9,7 @@ export interface StorageHost {
   session(origin: string): Record<string, string>;
   setSession(origin: string, key: string, value: string | null): void;
   clearSession(origin: string): void;
+  sessionVersion(origin: string): number;
   read(
     origin: string,
     ranges: ArrayBuffer,

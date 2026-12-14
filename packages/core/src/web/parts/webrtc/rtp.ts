@@ -9,6 +9,7 @@ import {
 import { idl } from "#web/idl";
 import {
   addRemoteTrack,
+  endRemoteTrack,
   MediaStream,
   MediaStreamTrack,
   remoteStream,
@@ -17,10 +18,13 @@ import {
 } from "#web/parts/mediastream";
 import type { RTCDTMFSender } from "./dtmf.ts";
 import type { RTCStatsReport } from "./stats.ts";
-import type { Reader } from "./wire.ts";
-import { dictionary, enumValue, member } from "./convert.ts";
+import type { RTCDtlsTransport, TransportSet } from "./transport.ts";
+import type { Reader, Wire } from "./wire.ts";
+import { dictionary, enumValue, member, unsignedShort } from "./convert.ts";
 import { createDtmf, tonePlayed } from "./dtmf.ts";
 import { emptyStats } from "./stats.ts";
+import { readDtls } from "./transport.ts";
+import { OP } from "./wire.ts";
 
 const TOKEN = Symbol("rtp");
 
@@ -41,7 +45,153 @@ export type TransceiverControl = {
     duration: number,
     gap: number,
   ) => boolean;
+  rtp: (
+    id: number,
+    op: number,
+    fill: (wire: Wire) => Wire,
+    prefix: string,
+  ) => Reader;
 };
+
+type Codec = {
+  channels?: number;
+  clockRate: number;
+  mimeType: string;
+  sdpFmtpLine?: string;
+};
+
+type HeaderExtension = { direction: Direction; uri: string };
+
+const capabilitySource: {
+  read: ((isSender: boolean, kind: string) => Reader) | null;
+} = { read: null };
+
+export function connectCapabilities(
+  read: (isSender: boolean, kind: string) => Reader,
+): void {
+  capabilitySource.read = read;
+}
+
+function readCodecs(reader: Reader): Array<Codec> {
+  const codecs: Array<Codec> = [];
+  const count = reader.number();
+  for (let index = 0; index < count; index += 1) {
+    const mimeType = reader.string();
+    const clockRate = reader.number();
+    const channels = reader.number();
+    const hasFmtp = reader.flag();
+    const fmtp = reader.string();
+    codecs.push({
+      ...(channels >= 0 && { channels }),
+      ...(clockRate >= 0 && { clockRate }),
+      mimeType,
+      ...(hasFmtp && { sdpFmtpLine: fmtp }),
+    } as Codec);
+  }
+  return codecs;
+}
+
+function readExtensions(reader: Reader): Array<HeaderExtension> {
+  const extensions: Array<HeaderExtension> = [];
+  const count = reader.number();
+  for (let index = 0; index < count; index += 1) {
+    const uri = reader.string();
+    extensions.push({ direction: reader.string() as Direction, uri });
+  }
+  return extensions;
+}
+
+type Capabilities = {
+  codecs: Array<Codec>;
+  headerExtensions: Array<HeaderExtension>;
+};
+
+function capabilities(
+  isSender: boolean,
+  kinds: Array<unknown>,
+): Capabilities | null {
+  const owner = isSender ? "RTCRtpSender" : "RTCRtpReceiver";
+  if (kinds.length === 0)
+    throw missingArguments(owner, 1, 0, "getCapabilities");
+  const text = String(kinds[0]);
+  if (capabilitySource.read == null || (text !== "audio" && text !== "video"))
+    return null;
+  const reader = capabilitySource.read(isSender, text);
+  const codecs = readCodecs(reader);
+  const headerExtensions: Array<HeaderExtension> = [];
+  const count = reader.number();
+  for (let index = 0; index < count; index += 1)
+    headerExtensions.push({ direction: "sendrecv", uri: reader.string() });
+  return { codecs, headerExtensions };
+}
+
+type NativeCodec = {
+  kind: string;
+  name: string;
+  clockRate: number;
+  channels: number;
+  parameters: Array<[string, string]>;
+};
+
+function nativeCodec(
+  codec: {
+    mimeType: string;
+    clockRate: number;
+    channels: number;
+    fmtp: string | null;
+  },
+  prefix: string,
+): NativeCodec {
+  const invalid = (): DOMException =>
+    new DOMException(`${prefix}Invalid codec`, "InvalidModificationError");
+  const slash = codec.mimeType.indexOf("/");
+  if (slash === -1) throw invalid();
+  const type = codec.mimeType.slice(0, slash).toLowerCase();
+  if (type !== "audio" && type !== "video") throw invalid();
+  const parameters: Array<[string, string]> = [];
+  if (codec.fmtp != null && !codec.fmtp.includes("="))
+    parameters.push(["", codec.fmtp]);
+  else if (codec.fmtp != null)
+    for (const parameter of codec.fmtp.split(";")) {
+      if (parameter === "") continue;
+      const equal = parameter.indexOf("=");
+      if (equal === -1) throw invalid();
+      parameters.push([parameter.slice(0, equal), parameter.slice(equal + 1)]);
+    }
+  return {
+    kind: type,
+    name: codec.mimeType.slice(slash + 1),
+    clockRate: codec.clockRate,
+    channels: codec.channels,
+    parameters,
+  };
+}
+
+function sequenceOf(value: unknown, prefix: string): Array<unknown> {
+  if (
+    value == null ||
+    typeof value !== "object" ||
+    typeof (value as Iterable<unknown>)[Symbol.iterator] !== "function"
+  )
+    throw new TypeError(
+      `${prefix}The provided value cannot be converted to a sequence.`,
+    );
+  return [...(value as Iterable<unknown>)];
+}
+
+function required(
+  dict: Record<string, unknown>,
+  type: string,
+  key: string,
+  prefix: string,
+): unknown {
+  const value = dict[key];
+  if (value === undefined)
+    throw new TypeError(
+      `${member(type, key, prefix)}Required member is undefined.`,
+    );
+  return value;
+}
 
 type TransceiverSlot = {
   id: number;
@@ -63,6 +213,7 @@ type SenderSlot = {
   dtmf: RTCDTMFSender | null;
   track: MediaStreamTrack | null;
   streams: Array<string>;
+  transport: RTCDtlsTransport | null;
   transceiver: TransceiverSlot | null;
 };
 
@@ -70,6 +221,7 @@ const transceiverSlots = new WeakMap<object, TransceiverSlot>();
 const senderSlots = new WeakMap<object, SenderSlot>();
 const receiverTracks = new WeakMap<object, MediaStreamTrack>();
 const receiverOwners = new WeakMap<object, TransceiverSlot>();
+const receiverTransports = new WeakMap<object, RTCDtlsTransport | null>();
 
 function slotOf<T>(map: WeakMap<object, T>, self: object): T {
   const found = map.get(self);
@@ -83,6 +235,10 @@ function fire(target: EventTarget, event: Event): void {
 }
 
 export class RTCRtpSender {
+  static getCapabilities(...kinds: Array<unknown>): Capabilities | null {
+    return capabilities(true, kinds);
+  }
+
   constructor(token?: symbol, kind?: string) {
     if (token !== TOKEN || kind == null)
       throw new TypeError(
@@ -93,6 +249,7 @@ export class RTCRtpSender {
       dtmf: null,
       track: null,
       streams: [],
+      transport: null,
       transceiver: null,
     });
   }
@@ -101,7 +258,11 @@ export class RTCRtpSender {
     return slotOf(senderSlots, this).track;
   }
 
-  get transport(): null {
+  get transport(): RTCDtlsTransport | null {
+    return slotOf(senderSlots, this).transport;
+  }
+
+  get rtcpTransport(): RTCDtlsTransport | null {
     slotOf(senderSlots, this);
     return null;
   }
@@ -183,7 +344,41 @@ export class RTCRtpSender {
 }
 idl(RTCRtpSender);
 
+const receiverDelays = new WeakMap<
+  object,
+  { target: number | null; hint: number | null }
+>();
+
+function nullableDouble(value: unknown, prefix: string): number | null {
+  if (value == null) return null;
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(`${prefix}The provided double value is non-finite.`);
+  return number;
+}
+
+function setDelay(
+  receiver: RTCRtpReceiver,
+  change: { target?: number | null; hint?: number | null },
+  seconds: number,
+): void {
+  slotOf(receiverTracks, receiver);
+  const delays = receiverDelays.get(receiver) ?? { target: null, hint: null };
+  receiverDelays.set(receiver, { ...delays, ...change });
+  const owner = receiverOwners.get(receiver);
+  owner?.control.rtp(
+    owner.id,
+    OP.setJitterTarget,
+    (wire) => wire.number(seconds),
+    "",
+  );
+}
+
 export class RTCRtpReceiver {
+  static getCapabilities(...kinds: Array<unknown>): Capabilities | null {
+    return capabilities(false, kinds);
+  }
+
   constructor(token?: symbol, track?: MediaStreamTrack) {
     if (token !== TOKEN || track == null)
       throw new TypeError(
@@ -196,9 +391,44 @@ export class RTCRtpReceiver {
     return slotOf(receiverTracks, this);
   }
 
-  get transport(): null {
+  get transport(): RTCDtlsTransport | null {
+    slotOf(receiverTracks, this);
+    return receiverTransports.get(this) ?? null;
+  }
+
+  get rtcpTransport(): RTCDtlsTransport | null {
     slotOf(receiverTracks, this);
     return null;
+  }
+
+  get jitterBufferTarget(): number | null {
+    slotOf(receiverTracks, this);
+    return receiverDelays.get(this)?.target ?? null;
+  }
+
+  set jitterBufferTarget(value: unknown) {
+    const prefix =
+      "Failed to set the 'jitterBufferTarget' property on 'RTCRtpReceiver': ";
+    const target = nullableDouble(value, prefix);
+    if (target != null && (target < 0 || target > 4000))
+      throw new RangeError(
+        `${prefix}jitterBufferTarget is out of expected range 0 to 4000 ms`,
+      );
+    setDelay(this, { target }, target == null ? -1 : target / 1000);
+  }
+
+  get playoutDelayHint(): number | null {
+    slotOf(receiverTracks, this);
+    return receiverDelays.get(this)?.hint ?? null;
+  }
+
+  set playoutDelayHint(value: unknown) {
+    const prefix =
+      "Failed to set the 'playoutDelayHint' property on 'RTCRtpReceiver': ";
+    const hint = nullableDouble(value, prefix);
+    if (hint != null && hint < 0)
+      throw new TypeError(`${prefix}playoutDelayHint can't be negative`);
+    setDelay(this, { hint }, hint ?? -1);
   }
 
   async getStats(): Promise<RTCStatsReport> {
@@ -273,12 +503,127 @@ export class RTCRtpTransceiver {
     return slotOf(transceiverSlots, this).current;
   }
 
+  get stopped(): boolean {
+    return slotOf(transceiverSlots, this).direction === "stopped";
+  }
+
+  setCodecPreferences(...args: Array<unknown>): void {
+    if (args.length === 0)
+      throw missingArguments("RTCRtpTransceiver", 1, 0, "setCodecPreferences");
+    const slot = slotOf(transceiverSlots, this);
+    const prefix =
+      "Failed to execute 'setCodecPreferences' on 'RTCRtpTransceiver': ";
+    const codecs = sequenceOf(args[0], prefix).map((item) => {
+      const dict = dictionary(item, "RTCRtpCodecCapability", prefix);
+      const channels = dict.channels;
+      const clockRate =
+        Number(required(dict, "RTCRtpCodec", "clockRate", prefix)) >>> 0;
+      const mimeType = String(
+        required(dict, "RTCRtpCodec", "mimeType", prefix),
+      );
+      const fmtp = dict.sdpFmtpLine;
+      return {
+        mimeType,
+        clockRate,
+        channels: channels === undefined ? -1 : unsignedShort(channels),
+        fmtp: fmtp === undefined ? null : String(fmtp),
+      };
+    });
+    const natives = codecs.map((codec) => nativeCodec(codec, prefix));
+    slot.control.rtp(
+      slot.id,
+      OP.setCodecPreferences,
+      (wire) => {
+        wire.number(natives.length);
+        for (const codec of natives) {
+          wire
+            .string(codec.kind)
+            .string(codec.name)
+            .number(codec.clockRate)
+            .number(codec.channels)
+            .number(codec.parameters.length);
+          for (const [key, value] of codec.parameters)
+            wire.string(key).string(value);
+        }
+        return wire;
+      },
+      prefix,
+    );
+  }
+
+  getHeaderExtensionsToNegotiate(): Array<HeaderExtension> {
+    const slot = slotOf(transceiverSlots, this);
+    return readExtensions(
+      slot.control.rtp(
+        slot.id,
+        OP.headerExtensions,
+        (wire) => wire.flag(false),
+        "",
+      ),
+    );
+  }
+
+  getNegotiatedHeaderExtensions(): Array<HeaderExtension> {
+    const slot = slotOf(transceiverSlots, this);
+    return readExtensions(
+      slot.control.rtp(
+        slot.id,
+        OP.headerExtensions,
+        (wire) => wire.flag(true),
+        "",
+      ),
+    );
+  }
+
+  setHeaderExtensionsToNegotiate(...args: Array<unknown>): void {
+    if (args.length === 0)
+      throw missingArguments(
+        "RTCRtpTransceiver",
+        1,
+        0,
+        "setHeaderExtensionsToNegotiate",
+      );
+    const slot = slotOf(transceiverSlots, this);
+    const prefix =
+      "Failed to execute 'setHeaderExtensionsToNegotiate' on 'RTCRtpTransceiver': ";
+    const type = "RTCRtpHeaderExtensionCapability";
+    const extensions = sequenceOf(args[0], prefix).map((item) => {
+      if (item == null || typeof item !== "object")
+        throw new TypeError(
+          `${prefix}The provided value is not of type '${type}'.`,
+        );
+      const dict = item as Record<string, unknown>;
+      const direction = enumValue(
+        required(dict, type, "direction", prefix),
+        [...DIRECTIONS, "stopped"] as const,
+        "RTCRtpTransceiverDirection",
+        member(type, "direction", prefix),
+      );
+      return { direction, uri: String(required(dict, type, "uri", prefix)) };
+    });
+    for (const { uri } of extensions)
+      if (uri === "")
+        throw new TypeError(`${prefix}The extension URL cannot be empty.`);
+    slot.control.rtp(
+      slot.id,
+      OP.setHeaderExtensions,
+      (wire) => {
+        wire.number(extensions.length);
+        for (const { uri, direction } of extensions)
+          wire.string(uri).string(direction);
+        return wire;
+      },
+      prefix,
+    );
+  }
+
   stop(): void {
     const slot = slotOf(transceiverSlots, this);
     if (slot.isStopping || slot.isStopped) return;
     slot.control.stop(slot.id);
     slot.isStopping = true;
     slot.direction = "stopped";
+    endRemoteTrack(slot.receiver.track);
   }
 }
 idl(RTCRtpTransceiver);
@@ -358,6 +703,7 @@ idl(RTCTrackEvent);
 export type TransceiverSet = {
   list: Array<RTCRtpTransceiver>;
   streams: Map<string, MediaStream>;
+  transports: TransportSet;
   control: TransceiverControl;
 };
 
@@ -416,7 +762,7 @@ export function closeTransceivers(set: TransceiverSet): void {
     slot.isStopping = false;
     slot.direction = "stopped";
     slot.current = "stopped";
-    slot.receiver.track.stop();
+    endRemoteTrack(slot.receiver.track);
   }
 }
 
@@ -468,6 +814,7 @@ export function syncTransceivers(
 ): () => void {
   const count = reader.number();
   const changed: Array<[RTCRtpTransceiver, boolean, Array<string>]> = [];
+  const present: Array<RTCRtpTransceiver> = [];
   for (let index = 0; index < count; index += 1) {
     const id = reader.number();
     const mid = reader.string();
@@ -482,8 +829,13 @@ export function syncTransceivers(
     const streams = readStrings(reader);
     reader.number();
     readStrings(reader);
+    const senderTransport = readDtls(set.transports, reader);
+    const receiverTransport = readDtls(set.transports, reader);
     const transceiver = adopt(set, id, kind, track, trackId);
+    present.push(transceiver);
     const slot = slotOf(transceiverSlots, transceiver);
+    slotOf(senderSlots, slot.sender).transport = senderTransport;
+    receiverTransports.set(slot.receiver, receiverTransport);
     slot.mid = mid === "" ? null : mid;
     slot.direction = direction;
     slot.current = current === "" ? null : (current as Direction);
@@ -493,6 +845,7 @@ export function syncTransceivers(
     if (target != null && fired !== "" && isReceiving !== slot.isReceiving)
       changed.push([transceiver, isReceiving, streams]);
   }
+  set.list.splice(0, set.list.length, ...present);
   return () => {
     for (const [transceiver, isReceiving, ids] of changed)
       applyReceiving(set, target, transceiver, isReceiving, ids);

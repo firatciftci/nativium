@@ -29,12 +29,14 @@ internal data class StoreEstimate(
   }
 }
 
-internal abstract class SnStorageSpec : NativeModule("sn.storage", "75d1eba5f7d9bfac") {
+internal abstract class SnStorageSpec : NativeModule("sn.storage", "1ccc64d1a87889c1") {
   abstract fun session(origin: String): Map<String, String>
 
   abstract fun setSession(origin: String, key: String, value: String?)
 
   abstract fun clearSession(origin: String)
+
+  abstract fun sessionVersion(origin: String): Double
 
   abstract suspend fun read(origin: String, ranges: ByteArray, limit: Double?, isReverse: Boolean): ByteArray
 
@@ -42,7 +44,7 @@ internal abstract class SnStorageSpec : NativeModule("sn.storage", "75d1eba5f7d9
 
   abstract fun estimate(origin: String): StoreEstimate
 
-  final override val nativeSignatures: Array<String> = arrayOf("(Ljava/lang/String;)[B", "(Ljava/lang/String;Ljava/lang/String;)V", "(Ljava/lang/String;)V", "(DLjava/lang/String;Z)V", "(DLjava/lang/String;)V", "(Ljava/lang/String;)[B")
+  final override val nativeSignatures: Array<String> = arrayOf("(Ljava/lang/String;)[B", "(Ljava/lang/String;Ljava/lang/String;)V", "(Ljava/lang/String;)V", "(Ljava/lang/String;)D", "(DLjava/lang/String;Z)V", "(DLjava/lang/String;)V", "(Ljava/lang/String;)[B")
 
   @Keep
   protected fun __sn0(a0: String): ByteArray {
@@ -65,7 +67,12 @@ internal abstract class SnStorageSpec : NativeModule("sn.storage", "75d1eba5f7d9
   }
 
   @Keep
-  protected fun __sn3(call: Double, a0: String, a3: Boolean) {
+  protected fun __sn3(a0: String): Double {
+    return sessionVersion(a0)
+  }
+
+  @Keep
+  protected fun __sn4(call: Double, a0: String, a3: Boolean) {
     val r = nativeReader()
     val a1 = r.buffer()
     val a2 = r.optional { this.f64() }
@@ -78,7 +85,7 @@ internal abstract class SnStorageSpec : NativeModule("sn.storage", "75d1eba5f7d9
   }
 
   @Keep
-  protected fun __sn4(call: Double, a0: String) {
+  protected fun __sn5(call: Double, a0: String) {
     val r = nativeReader()
     val a1 = r.buffer()
     nativeLaunch(call) {
@@ -88,7 +95,7 @@ internal abstract class SnStorageSpec : NativeModule("sn.storage", "75d1eba5f7d9
   }
 
   @Keep
-  protected fun __sn5(a0: String): ByteArray {
+  protected fun __sn6(a0: String): ByteArray {
     val value = estimate(a0)
     val w = nativeWriter()
     value.write(w)

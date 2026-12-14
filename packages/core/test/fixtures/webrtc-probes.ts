@@ -694,3 +694,474 @@ export async function dtmf(): Promise<unknown> {
   b.close();
   return result;
 }
+
+export async function certificates(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const attempt = async (label: string, run: () => unknown): Promise<void> => {
+    try {
+      const value = await run();
+      log.push([
+        label,
+        value instanceof RTCCertificate ? "certificate" : value,
+      ]);
+    } catch (error) {
+      const found = error as Error;
+      log.push([label, `${found.name}: ${found.message}`]);
+    }
+  };
+  const generate = async (algorithm: unknown): Promise<RTCCertificate> =>
+    RTCPeerConnection.generateCertificate(algorithm as AlgorithmIdentifier);
+  const ec = await generate({ name: "ECDSA", namedCurve: "P-256" });
+  const other = await generate({ name: "ecdsa", namedCurve: "P-256" });
+  const rsa = await generate({
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+  });
+  const short = await generate({
+    name: "ECDSA",
+    namedCurve: "P-256",
+    expires: 300,
+  });
+  const prints = ec.getFingerprints();
+  const [print] = prints;
+  log.push([
+    Object.prototype.toString.call(ec),
+    Math.round((ec.expires - Date.now()) / 86_400_000),
+    print?.algorithm,
+    /^(?:[\da-f]{2}:){31}[\da-f]{2}$/.test(print?.value ?? ""),
+    rsa.getFingerprints()[0]?.value?.length,
+    prints === ec.getFingerprints(),
+    short.expires - Date.now() <= 300,
+    Object.getOwnPropertyNames(Object.getPrototypeOf(ec)).sort().join(","),
+  ]);
+  const rsaWith = (
+    fields: Record<string, unknown>,
+  ): Record<string, unknown> => ({
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+    ...fields,
+  });
+  await attempt("string", async () => generate("ECDSA"));
+  await attempt("number", async () => generate(5));
+  await attempt("empty", async () => generate({}));
+  await attempt("unknown", async () => generate({ name: "foo" }));
+  await attempt("curve", async () =>
+    generate({ name: "ECDSA", namedCurve: "P-384" }),
+  );
+  await attempt("hmac", async () => generate({ name: "HMAC" }));
+  await attempt("aes", async () => generate({ name: "AES-GCM", length: 128 }));
+  await attempt("pss", async () => generate(rsaWith({ name: "RSA-PSS" })));
+  await attempt("exponent", async () =>
+    generate(rsaWith({ publicExponent: new Uint8Array([3]) })),
+  );
+  await attempt("small", async () => generate(rsaWith({ modulusLength: 512 })));
+  await attempt("hash", async () => generate(rsaWith({ hash: "SHA-1" })));
+  await attempt("negative", async () =>
+    generate({ name: "ECDSA", namedCurve: "P-256", expires: -5 }),
+  );
+  await attempt("text", async () =>
+    generate({ name: "ECDSA", namedCurve: "P-256", expires: "100" }),
+  );
+  await attempt("long", async () => {
+    const long = await generate({
+      name: "ECDSA",
+      namedCurve: "P-256",
+      expires: 1e15,
+    });
+    return Math.round((long.expires - Date.now()) / 86_400_000);
+  });
+  await attempt("missing", async () =>
+    Reflect.apply(
+      Reflect.get(RTCPeerConnection, "generateCertificate") as () => unknown,
+      RTCPeerConnection,
+      [],
+    ),
+  );
+  await attempt("construct", () => Reflect.construct(RTCCertificate, []));
+  const pc = new RTCPeerConnection({ certificates: [ec, other] });
+  const listed = pc.getConfiguration().certificates ?? [];
+  log.push([
+    listed.length,
+    listed[0] === ec,
+    listed[0]?.expires === ec.expires,
+    JSON.stringify(listed[0]?.getFingerprints()) ===
+      JSON.stringify(ec.getFingerprints()),
+  ]);
+  const set = async (label: string, config: RTCConfiguration): Promise<void> =>
+    attempt(label, () => {
+      pc.setConfiguration(config);
+      return "ok";
+    });
+  await set("same", { certificates: [ec, other] });
+  await set("wrapped", { certificates: listed });
+  await set("none", {});
+  await set("swapped", { certificates: [other, ec] });
+  await set("rsa", { certificates: [rsa] });
+  await attempt("plain", () => {
+    new RTCPeerConnection().setConfiguration({ certificates: [ec] });
+    return "ok";
+  });
+  await attempt("object", () => {
+    void new RTCPeerConnection({ certificates: [{} as RTCCertificate] });
+    return "ok";
+  });
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  await attempt("expired", () => {
+    void new RTCPeerConnection({ certificates: [short] });
+    return "ok";
+  });
+  pc.createDataChannel("x");
+  await pc.setLocalDescription();
+  const sdp = pc.localDescription?.sdp.toLowerCase() ?? "";
+  log.push([
+    sdp.includes(print?.value ?? "-"),
+    sdp.includes(other.getFingerprints()[0]?.value ?? "-"),
+  ]);
+  const relay = new RTCPeerConnection({ iceTransportPolicy: "relay" });
+  const candidates: Array<string> = [];
+  relay.onicecandidate = (event) => {
+    if (event.candidate != null) candidates.push(event.candidate.type ?? "");
+  };
+  const gathered = new Promise<void>((resolve) => {
+    relay.onicegatheringstatechange = () => {
+      if (relay.iceGatheringState === "complete") resolve();
+    };
+  });
+  relay.createDataChannel("x");
+  await relay.setLocalDescription();
+  await gathered;
+  log.push(["relay", candidates]);
+  pc.close();
+  relay.close();
+  return log;
+}
+
+export async function transports(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const events: Record<string, Array<string>> = {};
+  const note = (type: string, text: string): void => {
+    events[type] = [...(events[type] ?? []), text];
+  };
+  const a = new RTCPeerConnection();
+  const b = new RTCPeerConnection();
+  const transceiver = a.addTransceiver("audio");
+  a.createDataChannel("probe");
+  a.onicecandidate = (event) => {
+    if (event.candidate != null) void b.addIceCandidate(event.candidate);
+  };
+  b.onicecandidate = (event) => {
+    if (event.candidate != null) void a.addIceCandidate(event.candidate);
+  };
+  log.push(["before", transceiver.sender.transport]);
+  const constructs = (make: () => unknown): string => {
+    try {
+      make();
+      return "constructed";
+    } catch (error) {
+      return `${(error as Error).name}: ${(error as Error).message}`;
+    }
+  };
+  log.push([
+    constructs(() => Reflect.construct(RTCIceTransport, [])),
+    constructs(() => Reflect.construct(RTCDtlsTransport, [])),
+  ]);
+  await a.setLocalDescription();
+  const dtls = transceiver.sender.transport!;
+  type Candidate = RTCIceCandidate & { url: string | null };
+  type Ice = Omit<RTCIceTransport, "getSelectedCandidatePair"> & {
+    role: string | null;
+    getLocalParameters: () => unknown;
+    getRemoteParameters: () => unknown;
+    getLocalCandidates: () => Array<Candidate>;
+    getRemoteCandidates: () => Array<Candidate>;
+    getSelectedCandidatePair: () => {
+      local: Candidate;
+      remote: Candidate;
+    } | null;
+  };
+  const ice = dtls.iceTransport as Ice;
+  const sctp = a.sctp!.transport;
+  log.push([
+    "offer",
+    Object.prototype.toString.call(dtls),
+    Object.prototype.toString.call(ice),
+    dtls === transceiver.receiver.transport,
+    dtls === sctp,
+    dtls.state,
+    ice.state,
+    ice.role,
+    ice.getLocalParameters(),
+    ice.getRemoteParameters(),
+    ice.getRemoteCandidates().length,
+    ice.getSelectedCandidatePair(),
+  ]);
+  sctp.addEventListener("statechange", () =>
+    note("old", `${sctp.state} ${sctp.iceTransport.state}`),
+  );
+  dtls.addEventListener("statechange", () =>
+    note("dtls", `${dtls.state} ${dtls.getRemoteCertificates().length}`),
+  );
+  ice.addEventListener("statechange", () => note("ice", ice.state));
+  ice.addEventListener("gatheringstatechange", () =>
+    note("gathering", ice.gatheringState),
+  );
+  ice.addEventListener("selectedcandidatepairchange", () => {
+    if (events.pair == null)
+      note("pair", String(ice.getSelectedCandidatePair()?.local.type));
+  });
+  ice.addEventListener("icecandidate", (event) =>
+    note(
+      "candidate",
+      `${event.constructor.name} ${String(Reflect.get(event, "candidate"))}`,
+    ),
+  );
+  const connected = new Promise<void>((resolve, reject) => {
+    a.addEventListener("connectionstatechange", () => {
+      if (a.connectionState === "connected") resolve();
+      else if (a.connectionState === "failed") reject(new Error("ICE failed"));
+    });
+  });
+  await b.setRemoteDescription(a.localDescription!);
+  const remote = b.getTransceivers()[0];
+  log.push([
+    "answerer",
+    remote?.sender.transport ?? null,
+    b.sctp?.transport.state,
+  ]);
+  await b.setLocalDescription();
+  await a.setRemoteDescription(b.localDescription!);
+  log.push([
+    "bundled",
+    transceiver.sender.transport === dtls,
+    a.sctp?.transport === dtls,
+    sctp.state,
+  ]);
+  await connected;
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const pair = ice.getSelectedCandidatePair();
+  const local = ice.getLocalCandidates();
+  const certificates = dtls.getRemoteCertificates();
+  log.push([
+    "connected",
+    dtls.state,
+    ice.state,
+    ice.gatheringState,
+    a.iceConnectionState,
+    Object.keys(pair ?? {}),
+    pair?.local.type,
+    ["host", "prflx"].includes(String(pair?.remote.type)),
+    pair?.local.sdpMid,
+    pair?.local.sdpMLineIndex,
+    pair?.local.url,
+    pair?.local.candidate.includes(` ufrag ${pair.local.usernameFragment}`),
+    ice.getSelectedCandidatePair() === pair,
+    ice.getSelectedCandidatePair()?.local === pair?.local,
+    local.length > 0,
+    local[0] === ice.getLocalCandidates()[0],
+    local === ice.getLocalCandidates(),
+    certificates.length,
+    certificates[0] instanceof ArrayBuffer,
+    certificates[0] === dtls.getRemoteCertificates()[0],
+    certificates === dtls.getRemoteCertificates(),
+    remote?.sender.transport?.state,
+    (remote?.sender.transport?.iceTransport as Ice | undefined)?.role,
+  ]);
+  a.close();
+  log.push([
+    "closed",
+    dtls.state,
+    ice.state,
+    ice.gatheringState,
+    ice.getSelectedCandidatePair(),
+    ice.getLocalCandidates().length > 0,
+    dtls.getRemoteCertificates().length,
+    transceiver.sender.transport === dtls,
+    a.sctp?.transport === dtls,
+  ]);
+  b.close();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  log.push(
+    Object.entries(events).toSorted(([first], [second]) =>
+      first.localeCompare(second),
+    ),
+  );
+  return log;
+}
+
+export async function rtpExtras(): Promise<unknown> {
+  const log: Array<unknown> = [];
+  const attempt = (make: () => unknown): unknown => {
+    try {
+      const value = make();
+      return ["ok", value === undefined ? "undefined" : value];
+    } catch (error) {
+      return [(error as Error).name, (error as Error).message];
+    }
+  };
+  type Transceiver = RTCRtpTransceiver & {
+    stopped: boolean;
+    getHeaderExtensionsToNegotiate: () => Array<unknown>;
+    getNegotiatedHeaderExtensions: () => Array<unknown>;
+    setHeaderExtensionsToNegotiate: (...args: Array<unknown>) => void;
+    setCodecPreferences: (...args: Array<unknown>) => void;
+  };
+  type Receiver = Omit<RTCRtpReceiver, "jitterBufferTarget"> & {
+    jitterBufferTarget: unknown;
+    playoutDelayHint: unknown;
+    rtcpTransport: unknown;
+  };
+  type Statics = {
+    getCapabilities: (
+      ...args: Array<unknown>
+    ) => {
+      codecs: Array<{ mimeType: string }>;
+      headerExtensions: Array<unknown>;
+    } | null;
+  };
+  type Diagnostics = Record<
+    | "startDiagnosticLogging"
+    | "stopDiagnosticLogging"
+    | "cancelDiagnosticLogging",
+    () => unknown
+  >;
+  const sender = RTCRtpSender as unknown as Statics;
+  const receiverClass = RTCRtpReceiver as unknown as Statics;
+  const diagnostics = RTCPeerConnection as unknown as Diagnostics;
+  log.push([
+    attempt(() => diagnostics.stopDiagnosticLogging()),
+    attempt(() => typeof diagnostics.startDiagnosticLogging()),
+    attempt(() => diagnostics.startDiagnosticLogging()),
+    attempt(() => diagnostics.stopDiagnosticLogging()),
+    attempt(() => diagnostics.cancelDiagnosticLogging()),
+  ]);
+  const audio = sender.getCapabilities("audio");
+  log.push([
+    audio,
+    receiverClass.getCapabilities("audio"),
+    sender.getCapabilities("dummy"),
+    attempt(() => sender.getCapabilities()),
+    attempt(() => receiverClass.getCapabilities()),
+    sender.getCapabilities("video")?.headerExtensions,
+    receiverClass.getCapabilities("video")?.headerExtensions.length,
+    Object.keys(sender.getCapabilities("video")?.codecs[0] ?? {}),
+  ]);
+  const pc = new RTCPeerConnection();
+  const transceiver = pc.addTransceiver("audio") as Transceiver;
+  const receiver = transceiver.receiver as Receiver;
+  log.push([
+    (transceiver.sender as RTCRtpSender & { rtcpTransport: unknown })
+      .rtcpTransport,
+    receiver.rtcpTransport,
+    receiver.jitterBufferTarget,
+    attempt(() => {
+      receiver.jitterBufferTarget = 5000;
+    }),
+    attempt(() => {
+      receiver.jitterBufferTarget = 100.5;
+    }),
+    receiver.jitterBufferTarget,
+    attempt(() => {
+      receiver.jitterBufferTarget = "x";
+    }),
+    attempt(() => {
+      receiver.jitterBufferTarget = null;
+    }),
+    receiver.jitterBufferTarget,
+    attempt(() => {
+      receiver.playoutDelayHint = -1;
+    }),
+    attempt(() => {
+      receiver.playoutDelayHint = 0.5;
+    }),
+    receiver.playoutDelayHint,
+  ]);
+  const codecs = audio?.codecs ?? [];
+  const opus = codecs[0];
+  log.push([
+    attempt(() => transceiver.setCodecPreferences([])),
+    attempt(() => transceiver.setCodecPreferences([opus])),
+    attempt(() =>
+      transceiver.setCodecPreferences([
+        { mimeType: "audio/foo", clockRate: 8000 },
+      ]),
+    ),
+    attempt(() =>
+      transceiver.setCodecPreferences([{ mimeType: "foo", clockRate: 8000 }]),
+    ),
+    attempt(() =>
+      transceiver.setCodecPreferences([{ mimeType: "audio/opus" }]),
+    ),
+    attempt(() => transceiver.setCodecPreferences([{ clockRate: 1 }])),
+    attempt(() =>
+      transceiver.setCodecPreferences([
+        codecs.find((codec) => codec.mimeType === "audio/red"),
+      ]),
+    ),
+    attempt(() =>
+      transceiver.setCodecPreferences([{ ...opus, sdpFmtpLine: "a;b" }]),
+    ),
+    attempt(() => transceiver.setCodecPreferences("x")),
+    attempt(() => transceiver.setCodecPreferences([5])),
+    attempt(() => transceiver.setCodecPreferences()),
+  ]);
+  const extensions = transceiver.getHeaderExtensionsToNegotiate() as Array<{
+    direction: string;
+    uri: string;
+  }>;
+  log.push([
+    extensions,
+    transceiver.getNegotiatedHeaderExtensions(),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate(extensions)),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate([])),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate([
+        { uri: "", direction: "sendrecv" },
+      ]),
+    ),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate(
+        extensions.map((extension) => ({ ...extension, direction: "stopped" })),
+      ),
+    ),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate([{ uri: "x" }])),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate([
+        { uri: "u", direction: "bogus" },
+      ]),
+    ),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate([5])),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate("x")),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate()),
+    attempt(() =>
+      transceiver.setHeaderExtensionsToNegotiate(
+        extensions.map((extension, index) =>
+          index === 0 ? { ...extension, direction: "stopped" } : extension,
+        ),
+      ),
+    ),
+    transceiver.getHeaderExtensionsToNegotiate(),
+  ]);
+  const remote = new RTCPeerConnection();
+  await pc.setLocalDescription();
+  await remote.setRemoteDescription(pc.localDescription!);
+  await remote.setLocalDescription();
+  await pc.setRemoteDescription(remote.localDescription!);
+  log.push([
+    transceiver.getNegotiatedHeaderExtensions(),
+    pc.localDescription?.sdp.includes("ssrc-audio-level"),
+    transceiver.stopped,
+  ]);
+  transceiver.stop();
+  log.push([
+    transceiver.stopped,
+    attempt(() => transceiver.setCodecPreferences([])),
+    attempt(() => transceiver.setHeaderExtensionsToNegotiate(extensions)),
+  ]);
+  pc.close();
+  remote.close();
+  return log;
+}

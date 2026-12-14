@@ -1247,6 +1247,26 @@ impl selectors::Element for El<'_> {
             let cell = &self.tree.node(self.id).anchors;
             cell.set(cell.get() | anchors);
         }
+        let mut positional = 0;
+        if flags.intersects(
+            ElementSelectorFlags::HAS_SLOW_SELECTOR
+                | ElementSelectorFlags::MAY_HAVE_TREE_COUNTING_FUNCTION,
+        ) {
+            positional |= crate::tree::POSITIONAL_ALL;
+        }
+        if flags.contains(ElementSelectorFlags::HAS_SLOW_SELECTOR_LATER_SIBLINGS) {
+            positional |= crate::tree::POSITIONAL_LATER;
+        }
+        if flags.contains(ElementSelectorFlags::HAS_EDGE_CHILD_SELECTOR) {
+            positional |= crate::tree::POSITIONAL_EDGE;
+        }
+        if positional != 0
+            && self.virt.is_none()
+            && let Some(parent) = self.tree.node(self.id).dom.parent
+        {
+            let cell = &self.tree.node(parent).positional;
+            cell.set(cell.get() | positional);
+        }
     }
 
     fn is_link(&self) -> bool {

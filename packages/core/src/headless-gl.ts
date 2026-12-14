@@ -76,15 +76,18 @@ export function headlessWebGPU(): WebGPUHost | null {
   return dawn;
 }
 
-export function webrtcFolder(): string {
-  return path.join(os.homedir(), ".cache", "nativium", "webrtc", platform);
-}
-
 export function headlessWebRTC(): WebRTCHost | null {
   if (loaded.webrtc !== undefined) return loaded.webrtc;
   loaded.webrtc = null;
   if (!platform.startsWith("darwin")) return null;
-  const library = path.join(webrtcFolder(), "libnativium_webrtc.dylib");
+  const library = path.join(
+    path.dirname(
+      createRequire(import.meta.url).resolve(
+        `@nativium/core-${platform}/nativium-gpu.node`,
+      ),
+    ),
+    "libnativium_webrtc.dylib",
+  );
   if (!existsSync(library)) return null;
   const native = addon();
   loaded.webrtc = {

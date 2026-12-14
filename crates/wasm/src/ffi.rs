@@ -157,6 +157,30 @@ pub unsafe extern "C" fn sn_wasm_invoke(context: *mut Context, func: u32, base: 
 /// # Safety
 /// `context` came from `sn_wasm_new`.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_invoke_suspendable(
+    context: *mut Context,
+    func: u32,
+    base: u32,
+) -> u32 {
+    unsafe { self::context(context) }.invoke_suspendable(func, base)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_wasm_resume(
+    context: *mut Context,
+    call: u32,
+    status: u32,
+    base: u32,
+    width: u32,
+) -> u32 {
+    unsafe { self::context(context) }.resume(call, status, base, width)
+}
+
+/// # Safety
+/// `context` came from `sn_wasm_new`.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_wasm_release(context: *mut Context, handle: u32) {
     unsafe { self::context(context) }.release(handle);
 }

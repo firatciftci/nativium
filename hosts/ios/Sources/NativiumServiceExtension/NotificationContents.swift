@@ -8,7 +8,8 @@ public enum AppGroup {
 
   public static var container: URL? {
     guard let identifier = Bundle.main.object(forInfoDictionaryKey: infoKey) as? String else { return nil }
-    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
+    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)?
+      .appending(path: "Library", directoryHint: .isDirectory)
   }
 
   static var visibleMarker: URL? {

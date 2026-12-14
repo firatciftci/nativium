@@ -461,3 +461,39 @@ it("moves the handles with a scrolled container", () => {
   );
   expect(view.selectionPaint()[0]).toMatchObject({ y: box.y + 2 });
 });
+
+it("paints every frame's selection, with Chromium's inactive colors outside the focused document", async () => {
+  const view = open();
+  const frame = document.createElement("iframe");
+  frame.srcdoc =
+    '<body style="margin:0"><p id="t">plain</p><p id="u">styled</p><style>#u::selection { background: rgb(0, 128, 0); color: white; }</style></body>';
+  await new Promise((resolve) => {
+    frame.addEventListener("load", resolve);
+    document.body.append(frame);
+  });
+  const inner = frame.contentDocument!;
+  inner.getSelection()?.selectAllChildren(inner.body);
+  const main = document.querySelector("p") as HTMLElement;
+  document.getSelection()?.selectAllChildren(main);
+  await changes();
+  const colors = (): Array<[string, string]> =>
+    view.selectionPaint().map(({ kind, color }) => [kind, color]);
+  const inactive = [
+    ["background", "rgb(200, 200, 200)"],
+    ["text", "rgb(50, 50, 50)"],
+    ["background", "rgb(0, 128, 0)"],
+    ["text", "rgb(255, 255, 255)"],
+  ];
+  expect(colors()).toEqual(
+    expect.arrayContaining([
+      ...inactive,
+      ["background", "rgba(51, 181, 229, 0.4)"],
+    ]),
+  );
+  document.getSelection()?.removeAllRanges();
+  await changes();
+  expect(colors()).toEqual(inactive);
+  frame.remove();
+  await changes();
+  expect(view.textSelection()).toBeNull();
+});

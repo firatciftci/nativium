@@ -248,6 +248,16 @@ impl WasmContext {
     }
 
     #[napi]
+    pub fn invoke_suspendable(&self, env: Env, func: u32, base: u32) -> u32 {
+        self.inner(&env).invoke_suspendable(func, base)
+    }
+
+    #[napi]
+    pub fn resume(&self, env: Env, call: u32, status: u32, base: u32, width: u32) -> u32 {
+        self.inner(&env).resume(call, status, base, width)
+    }
+
+    #[napi]
     pub fn release(&self, env: Env, handle: u32) {
         self.inner(&env).release(handle);
     }
@@ -450,6 +460,15 @@ impl WasmContext {
 pub struct WasmPrecompiled {
     pub key: String,
     pub code: Buffer,
+}
+
+#[napi]
+pub fn wasm_precompile_native(bytes: Uint8Array, triple: String) -> Option<WasmPrecompiled> {
+    let code = nativium_wasm::precompile_native(&bytes, &triple).ok()?;
+    Some(WasmPrecompiled {
+        key: nativium_wasm::key(&bytes),
+        code: code.into(),
+    })
 }
 
 #[napi]

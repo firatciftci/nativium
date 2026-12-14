@@ -25,8 +25,6 @@ export function wptDifferences(
   actual: WptResult,
   expected: WptResult,
 ): Array<string> {
-  if (actual.status !== expected.status)
-    return [`harness: ${actual.status}, Chromium ${expected.status}`];
   const theirs = new Map(
     expected.tests.map(([name, status]) => [name, status]),
   );
@@ -34,7 +32,10 @@ export function wptDifferences(
   const messages = new Map(
     actual.tests.map(([name, , message]) => [name, message]),
   );
-  const differences: Array<string> = [];
+  const differences: Array<string> =
+    actual.status === expected.status
+      ? []
+      : [`harness: ${actual.status}, Chromium ${expected.status}`];
   const names = new Set([...theirs.keys(), ...ours.keys()]);
   for (const name of names) {
     const mine = ours.get(name);

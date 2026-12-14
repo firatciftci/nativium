@@ -100,6 +100,21 @@ const collected = new FinalizationRegistry<number>((id) => {
   state.host?.portClose?.(id);
 });
 
+export function joinGroup(
+  name: string,
+  receive: (value: unknown) => void,
+): ((value: unknown) => void) | null {
+  const id = state.host?.portJoin?.(name) ?? 0;
+  if (id === 0) return null;
+  listen(id, (kind, data, ports) => {
+    const opened = kind === MESSAGE ? open(data, ports) : null;
+    if (opened != null) receive(opened.data);
+  });
+  return (value) => {
+    post(id, MESSAGE, value, "");
+  };
+}
+
 export function serveStorage(handler: RelayHandler): void {
   state.storage = handler;
 }
@@ -331,7 +346,7 @@ export class BroadcastChannel extends EventTarget {
         "Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.",
       );
     const named = String(name);
-    const id = host().portJoin?.(named) ?? 0;
+    const id = host().portJoin?.(`channel ${named}`) ?? 0;
     broadcasts.slots.set(this, { id, name: named });
     listen(id, (kind, data, ports) => {
       if (kind !== MESSAGE) return;

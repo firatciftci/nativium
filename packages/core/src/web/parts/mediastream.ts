@@ -165,6 +165,10 @@ export function hostTrack(track: MediaStreamTrack): number {
   return trackSlot(track).id;
 }
 
+export function endRemoteTrack(track: MediaStreamTrack): void {
+  setTimeout(() => ended(track, trackSlot(track), true), 0);
+}
+
 export function remoteStream(id: string): MediaStream {
   const stream = new MediaStream();
   streamSlot(stream).id = id;

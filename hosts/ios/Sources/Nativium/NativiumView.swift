@@ -69,8 +69,9 @@ private let measure: SnMeasure = { context, text, font in
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache", isShared: true)]
+    stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
+    BackgroundSync.pages += 1
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
@@ -173,6 +174,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   isolated deinit {
+    BackgroundSync.pages -= 1
     modules.reset()
     transport.invalidate()
     engine = nil
@@ -705,12 +707,13 @@ private let measure: SnMeasure = { context, text, font in
     }
   }
 
-  @objc func flushStorage() {
+  @objc private func flushStorage() {
     for store in stores { store.flush() }
   }
 
   @objc private func didEnterBackground() {
     flushStorage()
+    BackgroundSync.schedule()
     engine?.visibility(true)
     Restoration.save()
   }
@@ -1378,6 +1381,10 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineStorageSet(_ key: String, value: String?, scope: Int) {
     stores[scope].set(key, value: value)
+  }
+
+  public func engineStorageVersion(_ scope: Int) -> Double {
+    stores[scope].version
   }
 
   public func engineStorageClear(_ scope: Int) {

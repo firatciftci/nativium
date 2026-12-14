@@ -71,10 +71,12 @@ export interface Headless {
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
   readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
   readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
@@ -418,6 +420,27 @@ export interface HeadlessContacts {
 
 <!-- end generated -->
 
+### HeadlessCredentials
+
+`app.credentials` stands in for the passkey provider in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+
+<!-- generated: headless-HeadlessCredentials -->
+
+```ts
+export interface HeadlessCredentials {
+  isAvailable;
+  readonly passkeys: Array<{
+    id: string;
+    rpId: string;
+    userId: string;
+    isDiscoverable: boolean;
+  }>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessGamepad
 
 The gamepad that `app.gamepads.connect()` plugs in. Each field is optional; by default, it is a standard gamepad with 17 buttons, four axes at rest, and a dual-rumble actuator.
@@ -628,6 +651,45 @@ export interface HeadlessNotifications {
   dismiss(id: string): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetch
+
+`app.backgroundFetch` stands in for the system's download service in a headless test. When a page calls `registration.backgroundFetch.fetch()`, the requests download one after another with Node's `fetch`, and the page and the service worker get the same progress and events that they get on a device. `jobs` lists the background fetches the app still keeps, with the title and icon the system shows for each. `click(key)` taps a fetch's download notification, which sends the service worker a `backgroundfetchclick` event.
+
+<!-- generated: headless-HeadlessBackgroundFetch -->
+
+```ts
+export interface HeadlessBackgroundFetch {
+  readonly jobs: Array<HeadlessBackgroundFetchJob>;
+  click(key: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetchJob
+
+As the system sees it, one background fetch has its `key`, the `title` and `icon` that its notification shows (a worker's `updateUI()` changes them), its `downloadTotal`, and its requests.
+
+<!-- generated: headless-HeadlessBackgroundFetchJob -->
+
+```ts
+export type HeadlessBackgroundFetchJob = {
+  key: string;
+  title: string;
+  icon: string;
+  downloadTotal: number;
+  requests: Array<{
+    url: string;
+    method: string;
+    headers: Array<Array<string>>;
+    body: ArrayBuffer | null;
+  }>;
+};
 ```
 
 <!-- end generated -->
