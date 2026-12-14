@@ -121,6 +121,7 @@ function apply(words, strings) {
         kind: "element",
         tag: strings[args[1]].toLowerCase(),
       });
+    else if (code === 11) write(`vm sheet ${JSON.stringify(strings[args[1]])}`);
     else if (code === 2 || code === 3 || code === 4)
       node(args[0]).kind = ["text", "comment", "fragment"][code - 2];
     else if (code === 5) {

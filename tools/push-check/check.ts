@@ -14,6 +14,12 @@ import process from "node:process";
 import { createInterface } from "node:readline/promises";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  adbPath,
+  devices,
+  emulator as guard,
+  adb as guardedAdb,
+} from "../../scripts/adb.ts";
 import { FOLDER, ID, ORIGIN, pushFile, TEAM } from "./kit.ts";
 
 const HERE = import.meta.dirname;
@@ -22,7 +28,6 @@ const GROUP = `group.${ID}`;
 const BUDGET = 20 * 1_048_576;
 const SDK =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const ADB = path.join(SDK, "platform-tools/adb");
 
 type Status = {
   permission: string;
@@ -422,19 +427,14 @@ async function ios(): Promise<void> {
 }
 
 function adb(serial: string, args: Array<string>): string {
-  return run(ADB, ["-s", serial, ...args], { isQuiet: true });
+  return guardedAdb(serial, args, { stdio: ["ignore", "pipe", "pipe"] });
 }
 
 function device(): { serial: string; isPhone: boolean } {
   const chosen = process.env.ANDROID_SERIAL;
   if (chosen != null)
-    return { serial: chosen, isPhone: !chosen.startsWith("emulator-") };
-  const phones = run(ADB, ["devices"], { isQuiet: true })
-    .split("\n")
-    .slice(1)
-    .filter((line) => line.endsWith("\tdevice"))
-    .map((line) => line.split("\t", 1)[0] ?? "")
-    .filter((serial) => !serial.startsWith("emulator-"));
+    return { serial: guard(chosen), isPhone: !chosen.startsWith("emulator-") };
+  const phones = devices().filter((serial) => !serial.startsWith("emulator-"));
   const [serial] = phones;
   if (serial == null)
     throw new Error(
@@ -444,7 +444,7 @@ function device(): { serial: string; isPhone: boolean } {
     throw new Error(
       `${phones.length} Android phones are connected (${phones.join(", ")}): leave only one connected, or set ANDROID_SERIAL to pick one.`,
     );
-  return { serial, isPhone: true };
+  return { serial: guard(serial), isPhone: true };
 }
 
 const PASSKEY_BUTTONS = [
@@ -503,7 +503,7 @@ async function android(): Promise<void> {
     file.endsWith(".apk"),
   );
   if (apk == null) throw new Error("the APK is missing");
-  spawnSync(ADB, ["-s", serial, "uninstall", ID]);
+  spawnSync(adbPath(), ["-s", serial, "uninstall", ID]);
   adb(serial, ["install", "-r", path.join(HERE, "dist/android", apk)]);
   adb(serial, [
     "shell",
@@ -602,7 +602,7 @@ async function android(): Promise<void> {
     adb(serial, ["shell", "am", "kill", ID]);
     await sleep(2000);
     const isStopped =
-      spawnSync(ADB, ["-s", serial, "shell", "pidof", ID]).status !== 0;
+      spawnSync(adbPath(), ["-s", serial, "shell", "pidof", ID]).status !== 0;
     report("app process ended", isStopped);
     report(
       "push after quit sent",

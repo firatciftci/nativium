@@ -1,7 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import type { Page } from "playwright-core";
 import { execFileSync, spawn } from "node:child_process";
-import { homedir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -37,8 +36,12 @@ import {
   webrtcBundle,
   webrtcPage,
 } from "../../packages/core/test/webrtc-wpt.ts";
+import { adbPath, emulator } from "../adb.ts";
 
-const serial = process.env.ANDROID_SERIAL;
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const device = process.env.SN_DEVICE;
 if (device == null || (serial == null && process.env.SN_SIMULATOR_UDID == null))
   throw new Error(
@@ -49,11 +52,7 @@ const root = path.resolve(import.meta.dirname, "..", "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
 const lab = path.join(root, "apps/lab");
 const PORT = platform === "ios" ? 5390 : 5391;
-const adb = path.join(
-  process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk"),
-  "platform-tools",
-  "adb",
-);
+const adb = adbPath();
 const CHROME = "com.android.chrome";
 const MEDIA = [
   "--use-fake-ui-for-media-stream",
