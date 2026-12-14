@@ -114,6 +114,13 @@ const RESTYLE_SUBTREE: u8 = 2;
 const RESTYLE_DESCENDANTS: u8 = 4;
 const RESTYLE_ANIMATION: u8 = 8;
 
+const PSEUDO_STATES: [(u32, &str); 4] = [
+    (State::HOVER, "hover"),
+    (State::ACTIVE, "active"),
+    (State::FOCUS, "focus"),
+    (State::FOCUS_VISIBLE, "focus-visible"),
+];
+
 const STATE_ATTRIBUTES: &[&str] = &[
     "disabled",
     "checked",
@@ -1308,16 +1315,70 @@ impl Core {
     }
 
     fn position_changed(&mut self, id: NodeId) {
-        let dependencies = self.styler.dependencies();
+        let Some(parent) = self.tree.node(id).dom.parent else {
+            return;
+        };
+        let positional = self.tree.node(parent).positional.get();
+        let is_edge = |forward: bool| {
+            positional & tree::POSITIONAL_EDGE != 0
+                && self
+                    .element_siblings(id, Reach::Adjacent, !forward)
+                    .is_empty()
+        };
+        let reach = |flag: u8, forward: bool| {
+            if positional & (tree::POSITIONAL_ALL | flag) != 0 {
+                Reach::All
+            } else if is_edge(forward) {
+                Reach::Adjacent
+            } else {
+                Reach::None
+            }
+        };
+        let following = reach(tree::POSITIONAL_LATER, true);
+        let preceding = reach(0, false);
         let bits = self.sibling_bits();
-        let following = dependencies.following.max(dependencies.siblings);
         for sibling in self
             .element_siblings(id, following, true)
             .into_iter()
-            .chain(self.element_siblings(id, dependencies.preceding, false))
+            .chain(self.element_siblings(id, preceding, false))
         {
             self.invalidate(sibling, bits);
         }
+    }
+
+    fn states_changed(&mut self, id: NodeId, changed: u32) {
+        let known = PSEUDO_STATES.iter().fold(0, |bits, (bit, _)| bits | bit);
+        let is_option = self
+            .tree
+            .element(id)
+            .is_some_and(|element| element.tag == "option");
+        if changed & !known != 0 || is_option {
+            self.state_changed(id);
+            return;
+        }
+        for (bit, name) in PSEUDO_STATES {
+            if changed & bit != 0 {
+                self.pseudo_restyle(id, name);
+            }
+        }
+        if changed & State::FOCUS != 0 && self.styler.dependencies().focus_within {
+            let ancestors: Vec<NodeId> =
+                std::iter::successors(self.tree.node(id).parent, |&id| self.tree.node(id).parent)
+                    .collect();
+            for ancestor in ancestors {
+                self.pseudo_restyle(ancestor, "focus-within");
+            }
+        }
+    }
+
+    fn pseudo_restyle(&mut self, id: NodeId, name: &str) {
+        let found = self
+            .styler
+            .invalidation()
+            .pseudo(name)
+            .map(|(scope, targets)| (scope, targets.clone()));
+        let (scope, targets) = found.unwrap_or_default();
+        self.scope_restyle(id, scope, &targets);
     }
 
     fn attribute_restyle(&mut self, id: NodeId, name: &str, before: &[String]) {
@@ -1343,12 +1404,21 @@ impl Core {
         for key in after.iter().filter(|key| !before.contains(key)) {
             add(lookup(key));
         }
+        self.scope_restyle(id, scope, &targets);
+    }
+
+    fn scope_restyle(
+        &mut self,
+        id: NodeId,
+        scope: invalidation::Scope,
+        targets: &invalidation::Targets,
+    ) {
         if scope.descendants && (targets.whole || self.tree.mode_of(id) == style::Mode::Quirks) {
             self.invalidate(id, RESTYLE_SUBTREE);
         } else {
             self.invalidate(id, RESTYLE_SELF);
             if scope.descendants {
-                self.invalidate_targets(id, &targets);
+                self.invalidate_targets(id, targets);
             }
         }
         if scope.children && !scope.descendants {
@@ -1612,15 +1682,18 @@ impl Core {
                     self.attribute_changed(args[0], name, &before);
                 }
                 op::SET_STATE => {
+                    let mut changed = u32::MAX;
                     if let Some(element) = self.tree.element_mut(args[0]) {
                         let owned = State::ACTIVE | scroll_markers::TARGETS;
+                        let before = element.state.0;
                         element.state = State((element.state.0 & owned) | (args[1] & !owned));
+                        changed = before ^ element.state.0;
                         self.focused.retain(|&id| id != args[0]);
                         if element.state.has(State::FOCUS) {
                             self.focused.push(args[0]);
                         }
                     }
-                    self.state_changed(args[0]);
+                    self.states_changed(args[0], changed);
                     self.theme_changed(args[0]);
                 }
                 op::SET_NATURAL_SIZE => {

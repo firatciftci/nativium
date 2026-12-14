@@ -178,7 +178,7 @@ export function testSourceOnVm(
   source: string,
   check: (lines: Array<string>) => void,
 ): void {
-  (vm != null && existsSync(vm) ? it.concurrent : it.skip)(
+  (vm != null && existsSync(vm) ? it : it.skip)(
     title,
     async () => {
       const bundle = mkdtempSync(path.join(tmpdir(), "nativium-vm-"));
