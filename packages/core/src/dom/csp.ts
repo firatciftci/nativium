@@ -86,9 +86,15 @@ export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
 }
 
 function applyMeta(meta: SNElement): void {
-  if (applied.has(meta) || !meta.isConnected) return;
+  const parent = meta.parentNode;
+  if (
+    !(parent instanceof SNElement) ||
+    parent.localName !== "head" ||
+    applied.has(meta)
+  )
+    return;
   const owner = meta.ownerDocument;
-  if (owner?.head == null || meta.parentNode !== owner.head) return;
+  if (owner?.head == null || parent !== owner.head) return;
   const equiv = meta.getAttribute("http-equiv")?.toLowerCase();
   const content = meta.getAttribute("content");
   if (equiv !== "content-security-policy" || content == null) return;
