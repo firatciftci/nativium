@@ -124,6 +124,7 @@ async function nativeWords(
   const view = frame.contentWindow ?? globalThis;
   script();
   const words: Array<Word> = [];
+  const widths: Array<number> = [];
   printing.paper = {
     width: paper.width,
     height: paper.height,
@@ -161,6 +162,7 @@ async function nativeWords(
     const pages = Array.from({ length: geometry.length / 7 }, (_, index) =>
       geometry.slice(index * 7, index * 7 + 7),
     );
+    widths.push(...pages.map((page) => page[1] ?? 0));
     const repeated = new Set<unknown>(repeats.map((id) => elementById(id)));
     const walker = target.createTreeWalker(target.body, 4);
     for (let node = walker.nextNode(); node != null; node = walker.nextNode()) {
@@ -187,7 +189,9 @@ async function nativeWords(
     frame.remove();
     await app.destroy();
   }
-  return words.toSorted(byPosition);
+  return words
+    .filter(([page, , x]) => x < (widths[page] ?? Infinity))
+    .toSorted(byPosition);
 }
 
 const SCENARIOS: Record<
@@ -280,6 +284,31 @@ const SCENARIOS: Record<
     "<p class=c>A</p><p>B</p><p style='page: cover'>C</p>",
     { width: 384, height: 400, margin: 0 },
   ],
+  leftRight: [
+    "@page { size: 384px 100px; margin: 10px } @page :left { margin-left: 120px } p { margin: 0; text-indent: 30px; widows: 1; orphans: 1 }",
+    "<p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</p><p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p>",
+    { width: 384, height: 100, margin: 0 },
+  ],
+  namedLandscape: [
+    "@page { size: 384px 500px; margin: 20px } @page wide { size: 500px 384px; margin: 30px } .w { page: wide } p { margin: 10px 0 }",
+    "<p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p><section class=w><p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</p><p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p></section><p>AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</p>",
+    { width: 384, height: 500, margin: 0 },
+  ],
+  tableAcross: [
+    "@page { size: 384px 100px; margin: 10px } @page :left { margin-left: 120px } table { border-spacing: 0; width: 100% } td { padding: 0 }",
+    "<table><tr><td>AA</td><td>AA AA</td></tr><tr><td>BB</td><td>BB BB</td></tr><tr><td>CC</td><td>CC CC</td></tr><tr><td>DD</td><td>DD DD</td></tr><tr><td>EE</td><td>EE EE</td></tr><tr><td>FF</td><td>FF FF</td></tr><tr><td>GG</td><td>GG GG</td></tr><tr><td>HH</td><td>HH HH</td></tr><tr><td>II</td><td>II II</td></tr><tr><td>JJ</td><td>JJ JJ</td></tr><tr><td>KK</td><td>KK KK</td></tr><tr><td>LL</td><td>LL LL</td></tr><tr><td>MM</td><td>MM MM</td></tr><tr><td>NN</td><td>NN NN</td></tr><tr><td>OO</td><td>OO OO</td></tr><tr><td>PP</td><td>PP PP</td></tr><tr><td>QQ</td><td>QQ QQ</td></tr><tr><td>RR</td><td>RR RR</td></tr><tr><td>SS</td><td>SS SS</td></tr><tr><td>TT</td><td>TT TT</td></tr></table>",
+    { width: 384, height: 100, margin: 0 },
+  ],
+  flexAcross: [
+    "@page { size: 384px 100px; margin: 10px } @page :right { margin-left: 120px } .f { display: flex } .f div { flex: 1 }",
+    "<div class=f><div>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</div><div>AX AY AZ BX BY BZ CX CY CZ DX DY DZ EX EY EZ FX FY FZ GX GY GZ HX HY HZ</div></div>",
+    { width: 384, height: 100, margin: 0 },
+  ],
+  positionedAcross: [
+    "@page { size: 384px 100px; margin: 10px } @page :left { margin-left: 120px } .abs { position: absolute; top: 150px; left: 30px } .fix { position: fixed; top: 5px; right: 10px }",
+    "<div class=abs>ABS</div><div class=fix>FIX</div><p>AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ AA BB CC DD EE FF GG HH II JJ KK LL MM NN OO PP QQ RR SS TT UU VV WW XX YY ZZ</p>",
+    { width: 384, height: 100, margin: 0 },
+  ],
   positioned: [
     "@page { margin: 15px } .abs { position: absolute; top: 500px; left: 30px } .fix { position: fixed; top: 10px; right: 10px }",
     "<div class=abs>ABS</div><div class=fix>FIX</div><div style='height: 900px'>A</div>",
@@ -306,6 +335,8 @@ for (const name of [
   "widthQuery",
   "positioned",
   "marginBoxes",
+  "leftRight",
+  "namedLandscape",
 ]) {
   const [css, body, paper] = SCENARIOS[name] ?? ["", ""];
   it(`paginates ${name} in a printed frame as Chromium prints the frame's document`, async () => {

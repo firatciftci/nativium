@@ -154,6 +154,7 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
+import { frameHold } from "./frame-hold.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
@@ -963,8 +964,15 @@ export function installWindow(): void {
   }
   const frame = requestAnimationFrame;
   if (!framed.has(frame)) {
-    const startingFrame = (callback: FrameRequestCallback): number =>
-      frame((time) => {
+    frameHold.request = frame;
+    const cancel = cancelAnimationFrame;
+    const startingFrame = (callback: FrameRequestCallback): number => {
+      const handle = frame(function held(time) {
+        if (frameHold.isHeld) {
+          frameHold.moved.set(handle, frame(held));
+          return;
+        }
+        frameHold.moved.delete(handle);
         const run = (): void => {
           runScript("FrameRequestCallback", "user-callback", callback, [
             relativeTime(time),
@@ -973,8 +981,14 @@ export function installWindow(): void {
         if (didBeginFrame()) queueMicrotask(run);
         else run();
       });
+      return handle;
+    };
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);
+    define("cancelAnimationFrame", (handle: number) => {
+      cancel(frameHold.moved.get(handle) ?? handle);
+      frameHold.moved.delete(handle);
+    });
   }
   const request = requestAnimationFrame;
   installWindowPerformance({

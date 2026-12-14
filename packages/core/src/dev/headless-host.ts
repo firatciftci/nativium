@@ -10,12 +10,13 @@ import { canvasRun } from "#headless-canvas";
 import { codec, codecPush } from "#headless-codec";
 import { HeadlessData } from "#headless-data";
 import { loadFontFace } from "#headless-fonts";
-import { headlessGL, headlessWebGPU } from "#headless-gl";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
+import { headlessTracks } from "#headless-tracks";
 import { HeadlessWeb, nodeFetch, transfer } from "#headless-web";
 import { HeadlessWorkers } from "#headless-workers";
 import { imageSize } from "#image-size";
@@ -252,6 +253,8 @@ export class HeadlessHost {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(this.page != null && { url: this.page }),

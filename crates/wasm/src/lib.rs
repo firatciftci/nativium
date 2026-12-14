@@ -10,9 +10,9 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use wasmtime::{
-    AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
-    ExternType, Func, FuncType, Global, GlobalType, HeapTopType, Instance, Memory, MemoryType,
-    Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
+    AnyRef, AsContext, AsContextMut, Caller, Error, ExnRef, ExnRefPre, ExnType, Extern, ExternRef,
+    ExternType, Func, FuncType, Global, GlobalType, HeapTopType, HeapType, I31, Instance, Memory,
+    MemoryType, Module, Mutability, OwnedRooted, Ref, RefType, ResourceLimiter, RootScope, Rooted,
     SharedMemory, Store, StoreContextMut, Table, TableType, Tag, TagType, ThrownException, Trap,
     Val, ValType,
 };
@@ -70,6 +70,7 @@ enum Object {
     Global(Global),
     Tag(Tag),
     Exception(OwnedRooted<ExnRef>, u32),
+    Any(OwnedRooted<AnyRef>, u32),
 }
 
 impl Object {
@@ -81,6 +82,7 @@ impl Object {
             Object::Global(global) => Some(format!("{global:?}")),
             Object::Tag(tag) => Some(format!("{tag:?}")),
             Object::Exception(_, raw) => Some(format!("exception {raw}")),
+            Object::Any(_, raw) => Some(format!("any {raw}")),
             Object::Module(..) | Object::Func(_) => None,
         }
     }
@@ -93,6 +95,10 @@ enum Shared {
 
 static REGISTRY: LazyLock<Mutex<HashMap<u64, Shared>>> = LazyLock::new(Default::default);
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+type Compiling = (Option<wasmtime::Result<Module>>, Arc<[u8]>);
+
+static COMPILING: LazyLock<Mutex<HashMap<u64, Compiling>>> = LazyLock::new(Default::default);
 
 struct State {
     scratch: *mut u64,
@@ -109,6 +115,30 @@ struct State {
 }
 
 unsafe impl Send for State {}
+
+pub fn pages(current: u64, length: u64) -> Option<u64> {
+    let page = 1 << 16;
+    (length.is_multiple_of(page) && length >= current).then(|| (length - current) / page)
+}
+
+fn shared_data(memory: &SharedMemory) -> *mut u8 {
+    memory.data().as_ptr() as *mut u8
+}
+
+fn grow_shared(memory: &SharedMemory, delta: u64) -> wasmtime::Result<u64> {
+    let old = memory.grow(delta)?;
+    #[cfg(target_os = "ios")]
+    linear::tracked_grow(shared_data(memory), memory.data_size());
+    Ok(old)
+}
+
+pub fn shared_resize(memory: &SharedMemory, length: u64) -> bool {
+    match pages(memory.data_size() as u64, length) {
+        Some(0) => true,
+        Some(delta) => grow_shared(memory, delta).is_ok(),
+        None => false,
+    }
+}
 
 impl ResourceLimiter for State {
     fn memory_growing(
@@ -184,20 +214,84 @@ fn write_val(mut store: impl AsContextMut<Data = State>, val: &Val) -> wasmtime:
         Val::I64(value) => *value as u64,
         Val::F32(bits) => u64::from(*bits),
         Val::F64(bits) => *bits,
-        Val::ExternRef(Some(reference)) => extern_id(&mut store, reference)?,
+        Val::ExternRef(Some(reference)) => match host_id(&store, reference)? {
+            Some(id) => u64::from(id),
+            None => {
+                let any = AnyRef::convert_extern(&mut store, *reference)?;
+                write_any(&mut store, &any)?
+            }
+        },
+        Val::AnyRef(Some(any)) => write_any(&mut store, any)?,
         Val::FuncRef(Some(func)) => u64::from(func_handle(&mut store, *func)),
         _ => 0,
     })
 }
 
-fn extern_id(
-    store: impl AsContextMut<Data = State>,
+const KIND_I31: u64 = 1 << 32;
+const KIND_GC: u64 = 2 << 32;
+const INCOMPATIBLE: &str = "type incompatibility when transforming from/to JS";
+
+fn host_id(
+    store: impl AsContext<Data = State>,
     reference: &Rooted<ExternRef>,
-) -> wasmtime::Result<u64> {
+) -> wasmtime::Result<Option<u32>> {
     let data = reference.data(&store)?;
     Ok(data
         .and_then(|data| data.downcast_ref::<ExternId>())
-        .map_or(0, |id| u64::from(id.id)))
+        .map(|id| id.id))
+}
+
+fn extern_id(
+    store: impl AsContext<Data = State>,
+    reference: &Rooted<ExternRef>,
+) -> wasmtime::Result<u64> {
+    Ok(host_id(store, reference)?.map_or(0, u64::from))
+}
+
+fn write_any(
+    mut store: impl AsContextMut<Data = State>,
+    any: &Rooted<AnyRef>,
+) -> wasmtime::Result<u64> {
+    if let Some(value) = any.as_i31(&store)? {
+        return Ok(KIND_I31 | u64::from(value.get_i32() as u32));
+    }
+    let external = ExternRef::convert_any(&mut store, *any)?;
+    if let Some(id) = host_id(&store, &external)? {
+        return Ok(u64::from(id));
+    }
+    let raw = any.to_raw(&mut store)?;
+    let key = format!("any {raw}");
+    if let Some(handle) = store.as_context().data().externs.get(&key) {
+        return Ok(KIND_GC | u64::from(*handle));
+    }
+    let owned = any.to_owned_rooted(&mut store)?;
+    let handle = store
+        .as_context_mut()
+        .data_mut()
+        .shared(Object::Any(owned, raw));
+    Ok(KIND_GC | u64::from(handle))
+}
+
+fn read_any(
+    mut store: impl AsContextMut<Data = State>,
+    bits: u64,
+) -> wasmtime::Result<Rooted<AnyRef>> {
+    let id = bits as u32;
+    match bits >> 32 {
+        1 => Ok(AnyRef::from_i31(&mut store, I31::wrapping_i32(id as i32))),
+        2 => match store.as_context().data().object(id) {
+            Some(Object::Any(owned, _)) => {
+                let owned = owned.clone();
+                Ok(owned.to_rooted(&mut store))
+            }
+            _ => Err(Error::msg(INCOMPATIBLE)),
+        },
+        _ => {
+            let released = store.as_context().data().released.clone();
+            let host = ExternRef::new(&mut store, ExternId { id, released })?;
+            AnyRef::convert_extern(&mut store, host)
+        }
+    }
 }
 
 fn read_ref(
@@ -207,14 +301,33 @@ fn read_ref(
 ) -> wasmtime::Result<Ref> {
     let id = bits as u32;
     Ok(match ty.heap_type().top() {
-        HeapTopType::Extern if id == 0 => Ref::Extern(None),
-        HeapTopType::Extern => {
+        HeapTopType::Extern if bits == 0 => Ref::Extern(None),
+        HeapTopType::Extern if bits >> 32 == 0 => {
             let released = store.as_context().data().released.clone();
             Ref::Extern(Some(ExternRef::new(&mut store, ExternId { id, released })?))
         }
+        HeapTopType::Extern => {
+            let any = read_any(&mut store, bits)?;
+            Ref::Extern(Some(ExternRef::convert_any(&mut store, any)?))
+        }
+        HeapTopType::Any if bits == 0 => Ref::Any(None),
+        HeapTopType::Any => {
+            let any = read_any(&mut store, bits)?;
+            if !any.matches_ty(&store, ty.heap_type())? {
+                return Err(Error::msg(INCOMPATIBLE));
+            }
+            Ref::Any(Some(any))
+        }
         HeapTopType::Func if id == 0 => Ref::Func(None),
         HeapTopType::Func => match store.as_context().data().object(id) {
-            Some(Object::Func(func)) => Ref::Func(Some(*func)),
+            Some(Object::Func(func)) => {
+                if let HeapType::ConcreteFunc(expected) = ty.heap_type()
+                    && !func.matches_ty(&store, expected)
+                {
+                    return Err(Error::msg(INCOMPATIBLE));
+                }
+                Ref::Func(Some(*func))
+            }
             _ => return Err(Error::msg("not a function")),
         },
         _ => Ref::Any(None),
@@ -307,6 +420,7 @@ impl Context {
                 Object::Global(global) => Object::Global(*global),
                 Object::Tag(tag) => Object::Tag(*tag),
                 Object::Exception(exception, raw) => Object::Exception(exception.clone(), *raw),
+                Object::Any(any, raw) => Object::Any(any.clone(), *raw),
             })
     }
 
@@ -352,6 +466,44 @@ impl Context {
             Ok(module) => self.add(Object::Module(module, Arc::from(bytes))),
             Err(error) => self.fail(STATUS_ERROR, messages::compile_error(&error, bytes)),
         }
+    }
+
+    pub fn compile_start(&mut self, bytes: &[u8]) -> u64 {
+        let job = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let bytes: Arc<[u8]> = Arc::from(bytes);
+        if let Ok(mut compiling) = COMPILING.lock() {
+            compiling.insert(job, (None, bytes.clone()));
+        }
+        std::thread::spawn(move || {
+            let result = engine::compile(&bytes);
+            if let Ok(mut compiling) = COMPILING.lock()
+                && let Some(entry) = compiling.get_mut(&job)
+            {
+                entry.0 = Some(result);
+            }
+        });
+        job
+    }
+
+    pub fn compile_poll(&mut self, job: u64) -> i64 {
+        let finished = {
+            let Ok(mut compiling) = COMPILING.lock() else {
+                return i64::from(self.fail(STATUS_ERROR, "compile".into()));
+            };
+            match compiling.get(&job) {
+                Some((None, _)) => return -1,
+                Some(_) => compiling.remove(&job),
+                None => None,
+            }
+        };
+        let handle = match finished {
+            Some((Some(Ok(module)), bytes)) => self.add(Object::Module(module, bytes)),
+            Some((Some(Err(error)), bytes)) => {
+                self.fail(STATUS_ERROR, messages::compile_error(&error, &bytes))
+            }
+            _ => self.fail(STATUS_ERROR, "compile".into()),
+        };
+        i64::from(handle)
     }
 
     pub fn describe(&mut self, handle: u32) -> bool {
@@ -516,16 +668,10 @@ impl Context {
         shared: bool,
     ) -> u32 {
         if shared {
-            let created = match maximum {
-                Some(maximum) => MemoryType::builder()
-                    .shared(true)
-                    .memory64(index64)
-                    .min(initial)
-                    .max(Some(maximum))
-                    .build(),
-                None => return self.fail(STATUS_TYPE, "maximum".into()),
+            let Some(maximum) = maximum else {
+                return self.fail(STATUS_TYPE, "maximum".into());
             };
-            return match created.and_then(|ty| SharedMemory::new(engine::engine(), ty)) {
+            return match self.new_shared(initial, maximum, index64) {
                 Ok(memory) => store!(self).data_mut().shared(Object::SharedMemory(memory)),
                 Err(error) => self.fail(STATUS_ERROR, error.to_string()),
             };
@@ -545,6 +691,44 @@ impl Context {
         }
     }
 
+    #[cfg(target_os = "ios")]
+    fn new_shared(
+        &mut self,
+        initial: u64,
+        maximum: u64,
+        index64: bool,
+    ) -> wasmtime::Result<SharedMemory> {
+        let ty = MemoryType::builder()
+            .shared(true)
+            .memory64(index64)
+            .min(initial)
+            .max(Some(maximum))
+            .build()?;
+        let memory = SharedMemory::new(engine::engine(), ty)?;
+        linear::track(
+            shared_data(&memory),
+            (maximum as usize).saturating_mul(linear::PAGE),
+            memory.data_size(),
+        );
+        Ok(memory)
+    }
+
+    #[cfg(not(target_os = "ios"))]
+    fn new_shared(
+        &mut self,
+        initial: u64,
+        maximum: u64,
+        index64: bool,
+    ) -> wasmtime::Result<SharedMemory> {
+        let bytes = describe::shared_memory_module(initial, maximum, index64);
+        let module = engine::compile(&bytes)?;
+        let mut store = store!(self);
+        let instance = Instance::new(&mut store, &module, &[])?;
+        instance
+            .get_shared_memory(&mut store, "m")
+            .ok_or_else(|| wasmtime::format_err!("no shared memory"))
+    }
+
     pub fn memory_data(&mut self, handle: u32) -> (*mut u8, usize) {
         match self.object(handle) {
             Some(Object::Memory(memory)) => {
@@ -562,18 +746,18 @@ impl Context {
     pub fn memory_region(&mut self, handle: u32) -> Option<Arc<linear::Region>> {
         match self.object(handle) {
             Some(Object::Memory(memory)) => linear::region(memory.data_ptr(store!(self))),
+            Some(Object::SharedMemory(memory)) => linear::region(shared_data(&memory)),
             _ => None,
         }
     }
 
     pub fn memory_resize(&mut self, handle: u32, length: u64) -> bool {
         let (_, current) = self.memory_data(handle);
-        let current = current as u64;
-        let page = 1 << 16;
-        if !length.is_multiple_of(page) || length < current {
-            return false;
+        match pages(current as u64, length) {
+            Some(0) => true,
+            Some(delta) => self.memory_grow(handle, delta) >= 0,
+            None => false,
         }
-        length == current || self.memory_grow(handle, (length - current) / page) >= 0
     }
 
     pub fn memory_owner(&mut self, handle: u32) -> Option<SharedMemory> {
@@ -622,7 +806,9 @@ impl Context {
             Some(Object::Memory(memory)) => memory
                 .grow(store!(self), delta)
                 .map_or(-1, |old| old as i64),
-            Some(Object::SharedMemory(memory)) => memory.grow(delta).map_or(-1, |old| old as i64),
+            Some(Object::SharedMemory(memory)) => {
+                grow_shared(&memory, delta).map_or(-1, |old| old as i64)
+            }
             _ => -1,
         }
     }

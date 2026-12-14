@@ -131,6 +131,13 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
     auto [data, size] = view(rt, args, count, 0);
     return jsi::Value(static_cast<double>(sn_wasm_compile(wasm, data, size)));
   });
+  define(rt, host, "compileStart", 1, [context, wasm = context->wasm](jsi::Runtime &rt, const jsi::Value *args, size_t count) {
+    auto [data, size] = view(rt, args, count, 0);
+    return jsi::Value(sn_wasm_compile_start(wasm, data, size));
+  });
+  define(rt, host, "compilePoll", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
+    return jsi::Value(sn_wasm_compile_poll(wasm, count > 0 && args[0].isNumber() ? args[0].getNumber() : 0));
+  });
   define(rt, host, "describe", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     return jsi::Value(sn_wasm_describe(wasm, whole(args, count, 0)));
   });
@@ -184,6 +191,13 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback) {
     std::shared_ptr<std::atomic<uint32_t>> length(
         reinterpret_cast<std::atomic<uint32_t> *>(const_cast<uint32_t *>(region.length)),
         [owner](std::atomic<uint32_t> *) { sn_wasm_region_free(owner); });
+    void *shared = sn_wasm_memory_owner(wasm, memory);
+    if (shared != nullptr)
+      return jsi::Value(
+          rt, resizable->createGrowableSharedArrayBuffer(
+                  region.data, region.maximum, std::move(length),
+                  [shared](size_t size) { return sn_wasm_shared_resize(shared, static_cast<double>(size)); },
+                  [shared] { sn_wasm_owner_free(shared); }));
     return pinned(rt, resizable->createResizableArrayBuffer(
                           region.data, region.maximum, std::move(length),
                           [wasm, memory](size_t size) {

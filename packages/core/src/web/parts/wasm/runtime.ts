@@ -12,6 +12,53 @@ function heapOf(type: string): string {
   return type.replace(/^ref (?:null )?/, "");
 }
 
+const KIND_I31 = 1;
+const KIND_GC = 2;
+const I31_LIMIT = 2 ** 30;
+const ANY_HEAPS = new Set([
+  "any",
+  "eq",
+  "i31",
+  "struct",
+  "array",
+  "concrete-struct",
+  "concrete-array",
+  "none",
+]);
+
+type GcEntry = { handle: number; object: WeakRef<object> };
+
+const OPAQUE = "WebAssembly objects are opaque";
+const opaque = new WeakSet<object>();
+const opaqueTarget = Object.preventExtensions(Object.create(null) as object);
+const toJSON = (): undefined => undefined;
+
+function refuse(): never {
+  throw new TypeError(OPAQUE);
+}
+
+const opaqueHandler: ProxyHandler<object> = {
+  get: (_target, key) => (key === "toJSON" ? toJSON : undefined),
+  set: (_target, key, value, receiver) => {
+    if (isObject(receiver) && opaque.has(receiver)) refuse();
+    return Reflect.set(Object.create(null) as object, key, value, receiver);
+  },
+  defineProperty: refuse,
+  deleteProperty: refuse,
+  preventExtensions: refuse,
+  setPrototypeOf: () => false,
+};
+
+function isI31(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isSafeInteger(value) &&
+    value >= -I31_LIMIT &&
+    value < I31_LIMIT &&
+    !Object.is(value, -0)
+  );
+}
+
 export class Runtime {
   #top = FIRST_SLOT;
   #epoch = 0;
@@ -24,6 +71,13 @@ export class Runtime {
   readonly #imports = new Map<number, { target: Callable; type: FuncType }>();
   readonly #functions = new Map<number, Callable>();
   readonly #handles = new WeakMap<object, number>();
+  readonly #gcObjects = new Map<number, GcEntry>();
+  readonly #gcHandles = new WeakMap<object, number>();
+  readonly #gcRegistry = new FinalizationRegistry<GcEntry>((entry) => {
+    if (this.#gcObjects.get(entry.handle) !== entry) return;
+    this.#gcObjects.delete(entry.handle);
+    this.host.release(entry.handle);
+  });
   readonly #f64: Float64Array;
   readonly #f32: Float32Array;
   readonly #i32: Int32Array;
@@ -53,16 +107,43 @@ export class Runtime {
     return id;
   }
 
+  #gcObject(handle: number): object {
+    const known = this.#gcObjects.get(handle)?.object.deref();
+    if (known != null) return known;
+    const object = new Proxy(opaqueTarget, opaqueHandler);
+    opaque.add(object);
+    const entry = { handle, object: new WeakRef(object) };
+    this.#gcObjects.set(handle, entry);
+    this.#gcHandles.set(object, handle);
+    this.#gcRegistry.register(object, entry);
+    return object;
+  }
+
   #writeRef(slot: number, type: string, value: unknown): void {
     const heap = heapOf(type);
     this.#u32[slot * 2 + 1] = 0;
     if (value === null && !type.startsWith("ref null ")) throw incompatible();
+    const gc = isObject(value) ? this.#gcHandles.get(value) : undefined;
+    if (gc != null && (heap === "extern" || ANY_HEAPS.has(heap))) {
+      this.#u32[slot * 2] = gc;
+      this.#u32[slot * 2 + 1] = KIND_GC;
+      return;
+    }
     if (heap === "extern") {
       this.#u32[slot * 2] = this.#externId(value);
       return;
     }
     if (value === null) {
       this.#u32[slot * 2] = 0;
+      return;
+    }
+    if (ANY_HEAPS.has(heap)) {
+      if (!isI31(value)) {
+        this.#u32[slot * 2] = this.#externId(value);
+        return;
+      }
+      this.#i32[slot * 2] = value;
+      this.#u32[slot * 2 + 1] = KIND_I31;
       return;
     }
     const handle =
@@ -75,9 +156,12 @@ export class Runtime {
 
   #readRef(slot: number, type: string): unknown {
     const id = this.#u32[slot * 2] ?? 0;
+    const kind = this.#u32[slot * 2 + 1];
+    if (kind === KIND_I31) return this.#i32[slot * 2];
+    if (kind === KIND_GC) return this.#gcObject(id);
     if (id === 0) return null;
     const heap = heapOf(type);
-    if (heap === "extern") return this.#externs.get(id);
+    if (heap === "extern" || ANY_HEAPS.has(heap)) return this.#externs.get(id);
     if (heap === "func" || heap === "concrete-func")
       return this.exportedFunction(id);
     return null;
