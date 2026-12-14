@@ -51,12 +51,14 @@ pub mod text;
 pub mod theme;
 pub mod timeline;
 pub mod timing;
+pub mod tracks;
 pub mod tree;
 pub mod typography;
 pub mod values;
 pub mod variant;
 pub mod vars;
 pub mod vector;
+mod view_transition;
 
 use std::rc::Rc;
 
@@ -486,10 +488,12 @@ pub struct Core {
     a11y: a11y::Accessibility,
     animation: animation::Engine,
     screen: Option<Env>,
+    print_scope: Option<(NodeId, Env)>,
     exported: rustc_hash::FxHashMap<(NodeId, u8), compositor::Exported>,
     ordered: rustc_hash::FxHashSet<NodeId>,
     numbering: bool,
     scroll_markers: scroll_markers::ScrollMarkers,
+    transition: view_transition::Transition,
     spinners: rustc_hash::FxHashMap<NodeId, (f64, u32)>,
     resizing: Option<resizer::Drag>,
     hits: std::cell::RefCell<rustc_hash::FxHashMap<NodeId, Rc<HitPlan>>>,
@@ -581,10 +585,12 @@ impl Core {
             a11y: a11y::Accessibility::default(),
             animation: animation::Engine::default(),
             screen: None,
+            print_scope: None,
             exported: rustc_hash::FxHashMap::default(),
             ordered: rustc_hash::FxHashSet::default(),
             numbering: false,
             scroll_markers: scroll_markers::ScrollMarkers::default(),
+            transition: view_transition::Transition::default(),
             spinners: rustc_hash::FxHashMap::default(),
             resizing: None,
             hits: std::cell::RefCell::default(),
@@ -607,6 +613,10 @@ impl Core {
 
     fn animation_changed(&mut self, id: NodeId) {
         if self.tree.element(id).is_none() {
+            return;
+        }
+        if tree::is_pseudo(id) && self.transition_label(id).is_some() {
+            self.dirty = true;
             return;
         }
         let bits = if self.animation.has_base(id) {
@@ -697,6 +707,14 @@ impl Core {
         let is_batch = ops.len() != 1;
         let mut results = Vec::with_capacity(ops.len());
         for op in &ops {
+            if let Some(name) = op
+                .get("op")
+                .and_then(serde_json::Value::as_str)
+                .filter(|name| name.starts_with("transition"))
+            {
+                results.push(self.transition_request(name, op));
+                continue;
+            }
             if op.get("op").and_then(serde_json::Value::as_str) == Some("supports") {
                 let text = |key: &str| op.get(key).and_then(serde_json::Value::as_str);
                 results.push(serde_json::json!(match (text("name"), text("value")) {
@@ -980,6 +998,9 @@ impl Core {
         if tag == tree::FIRST_LETTER {
             return self.letter_of(id);
         }
+        if tag.starts_with("::view-transition") {
+            return (id == HTML).then(|| self.transition_pseudo(tag)).flatten();
+        }
         if let Some(index) = tag
             .strip_prefix(tree::Pseudo::ColumnMarker.tag())
             .and_then(|rest| rest.strip_prefix('#')?.parse::<usize>().ok())
@@ -1170,6 +1191,9 @@ impl Core {
                     ..self.env
                 },
             );
+        }
+        if let Some((root, env)) = self.print_scope {
+            envs.insert(root, env);
         }
         if envs == self.frame_envs {
             return false;
@@ -2514,6 +2538,7 @@ impl Core {
         let mut anchoring = None;
         for pass in 0..CONTAINER_PASSES {
             self.restyle(pass == 0 && self.styler.dependencies().containers);
+            self.sync_transition();
             self.sync_hoist();
             if self.layout.needs_layout() {
                 if anchoring.is_none() {
@@ -4842,7 +4867,8 @@ impl Core {
         }
     }
 
-    pub fn begin_print(&mut self, paper: page::Paper) -> page::Pages {
+    pub fn begin_print(&mut self, paper: page::Paper, scope: Option<NodeId>) {
+        let scope = scope.filter(|&root| self.tree.is_frame_root(root));
         let screen = *self.screen.get_or_insert(self.env);
         let [width, height] = page::PageBox {
             size: paper.size,
@@ -4854,35 +4880,101 @@ impl Core {
             dark: false,
             width,
             height,
+            mode: scope.map_or(screen.mode, |root| self.tree.document_mode(root)),
             ..screen
         };
-        self.restyle_quietly(env);
-        let (em, rtl) = self
-            .style(HTML)
+        self.restyle_for_print(scope, env);
+        let html = scope.map_or(Some(HTML), |root| self.tree.document_element(root));
+        let (em, rtl) = html
+            .and_then(|html| self.style(html))
             .map_or((16.0, false), |style| (style.font_size, style.rtl));
-        let at = |index: usize| {
-            self.styler
-                .page_box(&env, &page::Context { index, rtl }, paper, em)
-        };
-        let pages = page::Pages {
-            first: at(0),
-            odd: at(1),
-            even: at(2),
-        };
-        [env.width, env.height] = pages.first.content();
+        let mut names: Vec<Option<Rc<str>>> = vec![None];
+        for (rule, _) in self.styler.page_rules(&env, scope) {
+            for name in rule
+                .selectors
+                .iter()
+                .filter_map(|selector| selector.name.as_deref())
+            {
+                if !names.iter().any(|known| known.as_deref() == Some(name)) {
+                    names.push(Some(Rc::from(name)));
+                }
+            }
+        }
+        let named = names
+            .into_iter()
+            .map(|name| {
+                let boxes = [0, 1, 2].map(|index| {
+                    let context = page::Context {
+                        index,
+                        rtl,
+                        name: name.as_deref(),
+                    };
+                    self.styler.page_box(&env, &context, paper, em, scope)
+                });
+                (name, boxes)
+            })
+            .collect();
+        let pages = page::Pages { named };
+        [env.width, env.height] = pages.at(0, None).content();
         self.layout.pages = Some(pages);
-        self.restyle_quietly(env);
-        pages
+        self.layout.page_scope = scope.and_then(|root| self.tree.host_of(root));
+        self.restyle_for_print(scope, env);
+    }
+
+    fn restyle_for_print(&mut self, scope: Option<NodeId>, env: Env) {
+        match scope {
+            None => self.restyle_quietly(env),
+            Some(root) => {
+                self.print_scope = Some((root, env));
+                if let Some(host) = self.tree.host_of(root) {
+                    self.layout.invalidate(&self.tree, host);
+                }
+                self.dirty = true;
+                self.animation.quiet = true;
+                self.update();
+                self.animation.quiet = false;
+            }
+        }
+    }
+
+    pub fn prints(&self, id: NodeId) -> bool {
+        let Some((root, _)) = self.print_scope else {
+            return self.env.print;
+        };
+        let mut scope = self.tree.scope_of(id);
+        while let Some(at) = scope {
+            if at == root {
+                return true;
+            }
+            scope = self
+                .tree
+                .host_of(at)
+                .and_then(|host| self.tree.scope_of(host));
+        }
+        false
+    }
+
+    pub fn print_root(&self) -> Option<(NodeId, [f32; 2])> {
+        let host = self.layout.page_scope?;
+        let node = self.render.iter().find(|node| node.id == host)?;
+        let style = self.style(host)?;
+        Some((
+            host,
+            [
+                -style.border(3) - node.padding[3],
+                -style.border(0) - node.padding[0],
+            ],
+        ))
     }
 
     pub fn page_geometry(&self) -> Vec<[f32; 7]> {
-        let Some(pages) = self.layout.pages else {
+        let Some(pages) = &self.layout.pages else {
             return Vec::new();
         };
         let mut top = 0.0;
         (0..self.layout.page_count)
             .map(|index| {
-                let page = pages.at(index);
+                let page = pages.at(index, self.layout.page_name(index));
                 let [mt, mr, mb, ml] = page.margins;
                 let entry = [top, page.size[0], page.size[1], mt, mr, mb, ml];
                 top += page.size[1];
@@ -4895,14 +4987,61 @@ impl Core {
         self.layout.page_repeats()
     }
 
+    pub fn page_margins(&self) -> Vec<page::Margin> {
+        let geometry = self.page_geometry();
+        let scope = self.print_scope.map(|(root, _)| root);
+        let env = self.print_scope.map_or(self.env, |(_, env)| env);
+        let html = scope.map_or(Some(HTML), |root| self.tree.document_element(root));
+        let Some(root) = html.and_then(|html| self.style(html)) else {
+            return Vec::new();
+        };
+        let initial = ComputedStyle::initial(&env);
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem: root.font_size,
+            rlh: self.rlh,
+            viewport: [env.width, env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let total = geometry.len();
+        let mut out = Vec::new();
+        for (index, [_, width, height, mt, mr, mb, ml]) in geometry.into_iter().enumerate() {
+            let context = page::Context {
+                index,
+                rtl: root.rtl,
+                name: self.layout.page_name(index),
+            };
+            let boxes = self
+                .styler
+                .margin_boxes(&lookup, &env, &context, scope, root, &initial);
+            out.extend(page::place_margins(
+                boxes,
+                index,
+                total,
+                [width, height],
+                [mt, mr, mb, ml],
+                self.measurer.as_ref(),
+            ));
+        }
+        out
+    }
+
     pub fn page_count(&self) -> usize {
         self.layout.page_count
     }
 
     pub fn end_print(&mut self) {
         if let Some(screen) = self.screen.take() {
-            self.layout.pages = None;
-            self.layout.page_count = 0;
+            self.layout.end_pages();
+            if let Some(host) = self
+                .print_scope
+                .take()
+                .and_then(|(root, _)| self.tree.host_of(root))
+            {
+                self.layout.invalidate(&self.tree, host);
+            }
             self.restyle_quietly(screen);
         }
     }

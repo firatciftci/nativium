@@ -51,6 +51,15 @@ import {
   subscribePush,
 } from "./push.ts";
 import { serviceObjects, ServiceRealm } from "./service-worker-objects.ts";
+import {
+  forgetSync,
+  listenToSync,
+  periodicSyncTags,
+  registerPeriodicSync,
+  registerSync,
+  syncTags,
+  unregisterPeriodicSync,
+} from "./sync.ts";
 
 type ScriptType = "classic" | "module";
 
@@ -392,6 +401,7 @@ function forget(registration: Registration): void {
   registry.delete(registration.scope);
   forgetNotifications(registration.scope);
   forgetPush(registration.scope);
+  forgetSync(registration.scope);
   realm().forget(registration.scope);
   persist();
 }
@@ -481,6 +491,14 @@ const CALLS: Record<
   pushSubscription: async (_version, scope) => pushSubscription(String(scope)),
   pushUnsubscribe: async (_version, scope) => isUnsubscribed(String(scope)),
   pushPermission: async () => pushPermission(),
+  syncRegister: async (_version, scope, tag) =>
+    registerSync(String(scope), String(tag)),
+  syncTags: async (_version, scope) => syncTags(String(scope)),
+  periodicSyncRegister: async (_version, scope, tag, minInterval) =>
+    registerPeriodicSync(String(scope), String(tag), Number(minInterval)),
+  periodicSyncTags: async (_version, scope) => periodicSyncTags(String(scope)),
+  periodicSyncUnregister: async (_version, scope, tag) =>
+    unregisterPeriodicSync(String(scope), String(tag)),
   claim: (version) => {
     if (version.registration.active !== version)
       throw new DOMException(
@@ -794,6 +812,13 @@ function realm(): ServiceRealm {
       unsubscribe: isUnsubscribed,
       permissionState: async () => pushPermission(),
     },
+    sync: {
+      register: registerSync,
+      tags: syncTags,
+      registerPeriodic: registerPeriodicSync,
+      periodicTags: periodicSyncTags,
+      unregisterPeriodic: unregisterPeriodicSync,
+    },
   });
   return realms.current;
 }
@@ -1067,6 +1092,11 @@ export function installServiceWorkers(): Record<string, unknown> {
       response.isClosed ? "notificationclose" : "notificationclick",
       { record, action: response.action },
     );
+  });
+  listenToSync(async (scope, type, init) => {
+    container();
+    const version = registry.get(scope)?.active;
+    return version == null ? null : isFired(version, type, init);
   });
   listenToPush(async (scope, data) => {
     container();

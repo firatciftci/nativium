@@ -145,6 +145,25 @@ internal class Images(
     pump()
   }
 
+  fun cachedBitmap(url: String, width: Int, height: Int): Bitmap? {
+    val data = local(url)
+    val comma = data.indexOf(',')
+    val bytes =
+      if (data.startsWith("data:", ignoreCase = true)) {
+        if (comma < 0 || !data.substring(0, comma).endsWith(";base64", ignoreCase = true)) return null
+        runCatching { Base64.decode(data.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
+      } else {
+        loader.diskCache?.let { cache ->
+          cache.openSnapshot(data)?.use { snapshot -> cache.fileSystem.read(snapshot.data) { readByteArray() } }
+        }
+      } ?: return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= width && bounds.outHeight / (sample * 2) >= height) sample *= 2
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+  }
+
   fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Loading {
     val data = local(url)
     return sized(data, width, height, data in vectors, onBitmap)

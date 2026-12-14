@@ -6,12 +6,20 @@ import {
   sourceRequest,
   watchPermissions,
 } from "#native/permissions";
-import type { NotificationRecord } from "./notification-objects.ts";
+import type {
+  NotificationRecord,
+  StoredNotification,
+} from "./notification-objects.ts";
 import type { NotificationResponse } from "./notifications.native.ts";
-import { setNotificationBackend } from "./notification-objects.ts";
+import {
+  notificationRequest,
+  setNotificationBackend,
+  storedNotification,
+  storedRecord,
+} from "./notification-objects.ts";
 import Native from "./notifications.native.ts";
 
-type Stored = Omit<NotificationRecord, "data"> & { key: string; data: string };
+type Stored = StoredNotification;
 type Respond = (
   record: NotificationRecord,
   response: NotificationResponse,
@@ -27,20 +35,6 @@ const state: {
 
 function store(): HostStorage | null {
   return nativeHost()?.cache ?? null;
-}
-
-export function toBase64(bytes: Uint8Array): string {
-  let text = "";
-  for (const byte of bytes) text += String.fromCodePoint(byte);
-  return btoa(text);
-}
-
-export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (const [index, char] of [...binary].entries())
-    bytes[index] = char.codePointAt(0) ?? 0;
-  return bytes;
 }
 
 function records(): Map<string, Stored> {
@@ -62,11 +56,6 @@ function records(): Map<string, Stored> {
 function persist(): void {
   const list = [...records().values()];
   store()?.set(STORE_KEY, list.length === 0 ? null : JSON.stringify(list));
-}
-
-function recordOf(stored: Stored): NotificationRecord {
-  const { key: _key, data, ...rest } = stored;
-  return { ...rest, data: fromBase64(data) };
 }
 
 function fromState(value: string): NotificationPermission {
@@ -105,24 +94,13 @@ export async function showNotification(
   record: NotificationRecord,
 ): Promise<void> {
   useFamily("notifications");
-  const id = crypto.randomUUID();
-  const key = record.tag === "" ? id : `${scope}#${record.tag}`;
+  const stored = storedNotification(scope, record);
   const all = records();
-  for (const [other, stored] of all) if (stored.key === key) all.delete(other);
-  all.set(id, { ...record, id, scope, key, data: toBase64(record.data) });
+  for (const [other, item] of all)
+    if (item.key === stored.key) all.delete(other);
+  all.set(stored.id, stored);
   persist();
-  await Native.show({
-    id,
-    key,
-    title: record.title,
-    body: record.body,
-    isSilent: record.silent === true,
-    isRenotify: record.renotify,
-    requiresInteraction: record.requireInteraction,
-    buttons: record.actions.map(({ action, title }) => ({ action, title })),
-    timestamp: record.timestamp,
-    showAt: record.showTrigger ?? 0,
-  });
+  await Native.show(notificationRequest(stored));
 }
 
 export async function listNotifications(
@@ -131,9 +109,12 @@ export async function listNotifications(
   isTriggered: boolean,
 ): Promise<Array<NotificationRecord>> {
   if (!Native.supported) return [];
-  const shown = new Set(await Native.displayed());
+  const displayed = await Native.displayed();
+  const shown = new Set(displayed.map(({ id }) => id));
   const scheduled = new Set(await Native.scheduled());
   const all = records();
+  for (const { id, record } of displayed)
+    if (record !== "" && !all.has(id)) all.set(id, parsed(record));
   let isPruned = false;
   for (const id of all.keys())
     if (!shown.has(id) && !scheduled.has(id)) {
@@ -148,7 +129,7 @@ export async function listNotifications(
         (tag === "" || stored.tag === tag) &&
         (isTriggered || shown.has(stored.id)),
     )
-    .map((stored) => recordOf(stored));
+    .map((stored) => storedRecord(stored));
 }
 
 export function closeNotification(id: string): void {
@@ -173,19 +154,25 @@ export function forgetNotifications(scope: string): void {
   Native.close(keys);
 }
 
+function parsed(record: string): Stored {
+  return JSON.parse(record) as Stored;
+}
+
 function responded(response: NotificationResponse): void {
   const all = records();
-  const stored = all.get(response.id);
+  const stored =
+    all.get(response.id) ??
+    (response.record === "" ? undefined : parsed(response.record));
   if (stored == null) return;
   if (response.isClosed) {
     all.delete(response.id);
     persist();
   }
-  state.respond?.(recordOf(stored), response);
+  state.respond?.(storedRecord(stored), response);
 }
 
 export function listenToNotifications(respond: Respond): void {
-  if (state.respond != null || !Native.supported) return;
+  if (!Native.supported || state.respond != null) return;
   state.respond = respond;
   setNotificationBackend({
     permission: notificationPermission,

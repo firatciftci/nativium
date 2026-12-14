@@ -37,7 +37,7 @@ import {
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
 import { loadFontFace } from "./headless-fonts.ts";
-import { headlessGL, headlessWebGPU } from "./headless-gl.ts";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
   dom,
   expose,
@@ -51,6 +51,8 @@ import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
+import { headlessTracks } from "./headless-tracks.ts";
+import { headlessWasm } from "./headless-wasm.ts";
 import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
@@ -509,13 +511,24 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
-      beginPrint: () => {
+      beginPrint: (scope, title) => {
         const { width, height, margins } = printing.paper;
-        this.core.beginPrint(width, height, margins);
+        printing.title = title;
+        this.core.beginPrint(
+          width,
+          height,
+          margins,
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
       },
       endPrint: () => {
         try {
-          printing.inspect?.(this.core.pageGeometry(), this.core.pageRepeats());
+          printing.inspect?.(
+            this.core.pageGeometry(),
+            this.core.pageRepeats(),
+            this.core.printRoot(),
+            this.core.pageMargins(),
+          );
         } finally {
           this.core.endPrint();
         }
@@ -562,6 +575,9 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
+      wasm: headlessWasm,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),

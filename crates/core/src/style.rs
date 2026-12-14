@@ -703,6 +703,7 @@ pub struct ComputedStyle {
     pub appearance: bool,
     pub accent_color: Option<ColorValue>,
     pub caret_color: Option<ColorValue>,
+    pub print_exact: bool,
     pub author_box: bool,
     pub quirky_margins: [bool; 2],
     pub color_scheme: u8,
@@ -716,6 +717,10 @@ pub struct ComputedStyle {
     pub decoration: Decoration,
     pub container_type: u8,
     pub container_name: Rc<str>,
+    pub view_transition_name: Rc<str>,
+    pub view_transition_class: Rc<str>,
+    pub view_transition_group: Rc<str>,
+    pub view_transition_scope: bool,
     pub contain: u8,
     pub contain_intrinsic: [container::Intrinsic; 2],
     pub content_visibility: u8,
@@ -1181,6 +1186,7 @@ impl ComputedStyle {
             appearance: false,
             accent_color: None,
             caret_color: None,
+            print_exact: false,
             explicit_inherit: false,
             declares_independent: 0,
             var_refs: VarRefs::default(),
@@ -1197,6 +1203,10 @@ impl ComputedStyle {
             decoration: Decoration::NONE,
             container_type: container::NORMAL,
             container_name: Rc::from(""),
+            view_transition_name: Rc::from(""),
+            view_transition_class: Rc::from(""),
+            view_transition_group: Rc::from("normal"),
+            view_transition_scope: false,
             contain: 0,
             contain_intrinsic: [container::Intrinsic::default(); 2],
             content_visibility: container::VISIBLE,
@@ -1275,6 +1285,7 @@ impl ComputedStyle {
             variant: parent.variant.clone(),
             accent_color: parent.accent_color,
             caret_color: parent.caret_color,
+            print_exact: parent.print_exact,
             decoration: parent.used_decoration(),
             color_scheme: parent.color_scheme,
             dark: parent.dark,
@@ -1450,6 +1461,7 @@ const INHERITED: &[&str] = &[
     "font-optical-sizing",
     "accent-color",
     "caret-color",
+    "print-color-adjust",
     "color-scheme",
     "cursor",
     "-webkit-tap-highlight-color",
@@ -1650,7 +1662,7 @@ pub(crate) fn logical(name: &str) -> Option<String> {
     )
 }
 
-fn is_ident(value: &str) -> bool {
+pub(crate) fn is_ident(value: &str) -> bool {
     Parser::new(value)
         .parse_entirely(|input| {
             input
@@ -1789,6 +1801,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("-webkit-padding-start", "padding-inline-start"),
     ("-webkit-perspective", "perspective"),
     ("-webkit-perspective-origin", "perspective-origin"),
+    ("-webkit-print-color-adjust", "print-color-adjust"),
     ("-webkit-shape-image-threshold", "shape-image-threshold"),
     ("-webkit-shape-margin", "shape-margin"),
     ("-webkit-shape-outside", "shape-outside"),
@@ -2006,6 +2019,17 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         "grid-row-gap" => vec![("row-gap".to_owned(), value.to_owned())],
         "grid-column-gap" => vec![("column-gap".to_owned(), value.to_owned())],
         "overflow" => pair("overflow-x", "overflow-y"),
+        "page-break-before" | "page-break-after" | "page-break-inside" => {
+            let lower = value.to_ascii_lowercase();
+            let mapped = match lower.as_str() {
+                _ if keyword => lower.as_str(),
+                "auto" | "avoid" => lower.as_str(),
+                "always" if name != "page-break-inside" => "page",
+                "left" | "right" if name != "page-break-inside" => lower.as_str(),
+                _ => return Vec::new(),
+            };
+            vec![(name.replacen("page-", "", 1), mapped.to_owned())]
+        }
         "white-space" | "text-wrap" => white_space(name, value, keyword),
         "list-style" if keyword => generated::INHERITED[1..]
             .iter()
@@ -3051,6 +3075,7 @@ impl ComputedStyle {
             "appearance" => self.appearance = from.appearance,
             "accent-color" => self.accent_color = from.accent_color,
             "caret-color" => self.caret_color = from.caret_color,
+            "print-color-adjust" => self.print_exact = from.print_exact,
             "color-scheme" => {
                 self.color_scheme = from.color_scheme;
                 self.dark = from.dark;
@@ -3064,6 +3089,16 @@ impl ComputedStyle {
             "text-decoration-inset" => self.text_decoration_inset = from.text_decoration_inset,
             "container-type" => self.container_type = from.container_type,
             "container-name" => self.container_name = from.container_name.clone(),
+            "view-transition-name" => {
+                self.view_transition_name = from.view_transition_name.clone();
+            }
+            "view-transition-class" => {
+                self.view_transition_class = from.view_transition_class.clone();
+            }
+            "view-transition-group" => {
+                self.view_transition_group = from.view_transition_group.clone();
+            }
+            "view-transition-scope" => self.view_transition_scope = from.view_transition_scope,
             "contain" => self.contain = from.contain,
             "contain-intrinsic-width" => self.contain_intrinsic[0] = from.contain_intrinsic[0],
             "contain-intrinsic-height" => self.contain_intrinsic[1] = from.contain_intrinsic[1],
@@ -3516,6 +3551,14 @@ impl ComputedStyle {
                     "none" => false,
                     "auto" | "textfield" | "textarea" | "checkbox" | "radio" | "button"
                     | "menulist" | "menulist-button" | "searchfield" => true,
+                    _ => return false,
+                };
+                true
+            }
+            "print-color-adjust" => {
+                self.print_exact = match value {
+                    "economy" => false,
+                    "exact" => true,
                     _ => return false,
                 };
                 true
@@ -4100,6 +4143,54 @@ impl ComputedStyle {
                 };
                 true
             }
+            "view-transition-name" => {
+                if value.eq_ignore_ascii_case("none") {
+                    self.view_transition_name = Rc::from("");
+                    return true;
+                }
+                if !is_ident(value) {
+                    return false;
+                }
+                self.view_transition_name = Rc::from(value);
+                true
+            }
+            "view-transition-group" => {
+                if !is_ident(value) {
+                    return false;
+                }
+                let lower = value.to_ascii_lowercase();
+                self.view_transition_group =
+                    if matches!(lower.as_str(), "normal" | "contain" | "nearest") {
+                        Rc::from(lower.as_str())
+                    } else {
+                        Rc::from(value)
+                    };
+                true
+            }
+            "view-transition-scope" => {
+                self.view_transition_scope = match value.to_ascii_lowercase().as_str() {
+                    "none" => false,
+                    "all" => true,
+                    _ => return false,
+                };
+                true
+            }
+            "view-transition-class" => {
+                if value.eq_ignore_ascii_case("none") {
+                    self.view_transition_class = Rc::from("");
+                    return true;
+                }
+                let names: Vec<&str> = value.split_whitespace().collect();
+                if names.is_empty()
+                    || !names
+                        .iter()
+                        .all(|name| is_ident(name) && !name.eq_ignore_ascii_case("none"))
+                {
+                    return false;
+                }
+                self.view_transition_class = Rc::from(names.join(" ").as_str());
+                true
+            }
             "container-name" => {
                 let names: Vec<&str> = value.split_whitespace().collect();
                 if value == "none" {
@@ -4268,6 +4359,7 @@ impl ComputedStyle {
             "accent-color" => self
                 .accent_color
                 .map_or_else(|| "auto".to_owned(), |c| c.resolve(self.color).to_css()),
+            "print-color-adjust" => if self.print_exact { "exact" } else { "economy" }.to_owned(),
             "caret-color" => self
                 .caret_color
                 .unwrap_or(ColorValue::Current)
@@ -4351,6 +4443,13 @@ impl ComputedStyle {
                 _ => "normal",
             }
             .to_owned(),
+            "view-transition-name" if self.view_transition_name.is_empty() => "none".to_owned(),
+            "view-transition-name" => self.view_transition_name.to_string(),
+            "view-transition-class" if self.view_transition_class.is_empty() => "none".to_owned(),
+            "view-transition-class" => self.view_transition_class.to_string(),
+            "view-transition-group" => self.view_transition_group.to_string(),
+            "view-transition-scope" if self.view_transition_scope => "all".to_owned(),
+            "view-transition-scope" => "none".to_owned(),
             "container-name" => {
                 if self.container_name.is_empty() {
                     "none".to_owned()
@@ -5530,6 +5629,27 @@ fn compare(a: &Matched, b: &Matched) -> Ordering {
         .then(a.order.cmp(&b.order))
 }
 
+fn page_matched<'a>(cascaded: &[(u32, u32, usize, &'a Declaration)]) -> Vec<Matched<'a>> {
+    cascaded
+        .iter()
+        .enumerate()
+        .map(
+            |(index, &(origin, specificity, sequence, declaration))| Matched {
+                declaration,
+                origin: if origin == 0 {
+                    Origin::Agent
+                } else {
+                    Origin::Author
+                },
+                context: 0,
+                rank: &HINT_RANK,
+                specificity,
+                order: (sequence, index, 0),
+            },
+        )
+        .collect()
+}
+
 static INLINE_RANK: [u32; 1] = [u32::MAX];
 static HINT_RANK: [u32; 0] = [];
 
@@ -6103,6 +6223,18 @@ impl Styler {
         self.measured.take();
     }
 
+    pub fn set_agent_sheet(&mut self, id: u32, css: Option<&str>) {
+        self.entries.retain(|entry| entry.id != id);
+        match css {
+            Some(css) => self.insert(id, css, Origin::Agent, None),
+            None => {
+                self.parsed.retain(|_, sheet| Rc::strong_count(sheet) > 1);
+                self.rank_entries();
+            }
+        }
+        self.measured.take();
+    }
+
     pub fn remove_sheet(&mut self, id: u32) {
         self.remove_entry(id);
         self.measured.take();
@@ -6125,6 +6257,14 @@ impl Styler {
             self.parsed.retain(|_, sheet| Rc::strong_count(sheet) > 1);
             self.rank_entries();
         }
+    }
+
+    pub fn view_transition_rule(&self, env: &Env) -> Option<&crate::css::ViewTransitionRule> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.scope.is_none() && matches!(entry.origin, Origin::Author))
+            .flat_map(|entry| &entry.sheet.view_transitions)
+            .rfind(|rule| rule.media.iter().all(|query| media_matches(query, env)))
     }
 
     fn rank_entries(&mut self) {
@@ -6280,12 +6420,79 @@ impl Styler {
         context: &crate::page::Context,
         paper: crate::page::Paper,
         em: f32,
+        scope: Option<NodeId>,
     ) -> crate::page::PageBox {
-        let rules = self
-            .entries
+        crate::page::resolve(self.page_rules(env, scope), context, paper, em)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn margin_boxes(
+        &self,
+        lookup: &Lookup,
+        env: &Env,
+        context: &crate::page::Context,
+        scope: Option<NodeId>,
+        root: &ComputedStyle,
+        initial: &ComputedStyle,
+    ) -> Vec<(&'static str, ComputedStyle)> {
+        let (page, boxes) = crate::page::margin_declarations(self.page_rules(env, scope), context);
+        if boxes.is_empty() {
+            return Vec::new();
+        }
+        let resolve = |matched: Vec<Matched>, parent: &ComputedStyle| {
+            self.resolve(
+                lookup,
+                crate::tree::HTML,
+                Some(Display::Block),
+                matched,
+                parent,
+                initial,
+                env,
+                &HashMap::default(),
+            )
+            .0
+        };
+        let page_style = resolve(page_matched(&page), root);
+        boxes
+            .into_iter()
+            .map(|(name, cascaded)| {
+                let defaults = crate::page::margin_defaults(name)
+                    .into_iter()
+                    .zip(["text-align", "vertical-align"])
+                    .map(|(value, property)| Declaration {
+                        name: property.to_owned(),
+                        value: value.to_owned(),
+                        important: false,
+                        longhands: std::cell::OnceCell::new(),
+                    })
+                    .collect::<Vec<_>>();
+                let mut matched = page_matched(&cascaded);
+                for declaration in &defaults {
+                    matched.push(Matched {
+                        declaration,
+                        origin: Origin::Agent,
+                        context: 0,
+                        rank: &HINT_RANK,
+                        specificity: 0,
+                        order: (0, 0, 0),
+                    });
+                }
+                (name, resolve(matched, &page_style))
+            })
+            .collect()
+    }
+
+    pub fn page_rules<'a>(
+        &'a self,
+        env: &'a Env,
+        scope: Option<NodeId>,
+    ) -> impl Iterator<Item = (&'a crate::css::PageRule, u32)> {
+        self.entries
             .iter()
-            .filter(|entry| entry.scope.is_none())
-            .flat_map(|entry| {
+            .filter(move |entry| {
+                entry.scope == scope || entry.scope.is_none() && entry.origin == Origin::Agent
+            })
+            .flat_map(move |entry| {
                 let agent = entry.origin == Origin::Agent;
                 entry
                     .sheet
@@ -6297,8 +6504,7 @@ impl Styler {
                             .all(|query| media_list_matches(query, env, agent))
                     })
                     .map(move |rule| (rule, u32::from(!agent)))
-            });
-        crate::page::resolve(rules, context, paper, em)
+            })
     }
 
     pub fn viewport_sensitive(&self, old: &Env, new: &Env) -> bool {
@@ -6962,6 +7168,30 @@ impl Styler {
         initial: &ComputedStyle,
         env: &Env,
     ) -> Option<ComputedStyle> {
+        self.compute_virtual_with(
+            lookup,
+            id,
+            pseudo,
+            virt,
+            parent,
+            initial,
+            env,
+            &HashMap::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn compute_virtual_with(
+        &self,
+        lookup: &Lookup,
+        id: NodeId,
+        pseudo: PseudoElement,
+        virt: crate::select::Virtual,
+        parent: &ComputedStyle,
+        initial: &ComputedStyle,
+        env: &Env,
+        overrides: &HashMap<String, String>,
+    ) -> Option<ComputedStyle> {
         let mut matched: Vec<Matched> = Vec::new();
         self.collect(lookup, id, Some(pseudo), Some(virt), false, &mut matched);
         if matched.is_empty() {
@@ -6989,7 +7219,7 @@ impl Styler {
             parent,
             initial,
             env,
-            &HashMap::default(),
+            overrides,
         );
         Some(style)
     }

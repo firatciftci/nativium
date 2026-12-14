@@ -1,6 +1,8 @@
+import type { NotificationRequest } from "./notifications.native.ts";
 import { deserialize, serializeMessage } from "./clone.ts";
 import { EventTarget, missingArguments, withEventHandlers } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
+import { sanitizedVibration } from "./vibration.ts";
 
 export type NotificationAction = {
   action: string;
@@ -17,6 +19,7 @@ export type NotificationRecord = {
   body: string;
   tag: string;
   icon: string;
+  image: string;
   badge: string;
   vibrate: Array<number>;
   timestamp: number;
@@ -132,6 +135,10 @@ export class Notification extends EventTarget {
     return notifications.slot(this).record.icon;
   }
 
+  get image(): string {
+    return notifications.slot(this).record.image;
+  }
+
   get badge(): string {
     return notifications.slot(this).record.badge;
   }
@@ -209,6 +216,7 @@ function missingMember(name: string): TypeError {
 function urlOf(value: unknown, base: string): string {
   if (value === undefined) return "";
   const text = String(value);
+  if (text === "") return "";
   return URL.canParse(text, base) ? new URL(text, base).href : "";
 }
 
@@ -271,6 +279,7 @@ export function draftOf(args: Array<unknown>, base: string): NotificationDraft {
       `The provided value '${dir}' is not a valid enum value of type NotificationDirection.`,
     );
   const icon = urlOf(options.icon, base);
+  const image = urlOf(options.image, base);
   const lang = options.lang === undefined ? "" : String(options.lang);
   const isRenotify = options.renotify === true;
   const isRequireInteraction = options.requireInteraction === true;
@@ -286,7 +295,7 @@ export function draftOf(args: Array<unknown>, base: string): NotificationDraft {
     options.timestamp === undefined
       ? Date.now()
       : Math.trunc(Number(options.timestamp));
-  const vibrate = vibrationOf(options.vibrate);
+  const vibrate = sanitizedVibration(vibrationOf(options.vibrate));
   return {
     title,
     dir,
@@ -294,6 +303,7 @@ export function draftOf(args: Array<unknown>, base: string): NotificationDraft {
     body,
     tag,
     icon,
+    image,
     badge,
     vibrate,
     timestamp,
@@ -336,4 +346,62 @@ export function noActiveWorker(): TypeError {
   return new TypeError(
     `${SHOW}No active registration available on the ServiceWorkerRegistration.`,
   );
+}
+
+export type StoredNotification = Omit<NotificationRecord, "data"> & {
+  key: string;
+  data: string;
+};
+
+export function toBase64(bytes: Uint8Array): string {
+  let text = "";
+  for (const byte of bytes) text += String.fromCodePoint(byte);
+  return btoa(text);
+}
+
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (const [index, char] of [...binary].entries())
+    bytes[index] = char.codePointAt(0) ?? 0;
+  return bytes;
+}
+
+export function storedNotification(
+  scope: string,
+  record: NotificationRecord,
+): StoredNotification {
+  const id = crypto.randomUUID();
+  const key = record.tag === "" ? id : `${scope}#${record.tag}`;
+  return { ...record, id, scope, key, data: toBase64(record.data) };
+}
+
+export function storedRecord(stored: StoredNotification): NotificationRecord {
+  const { key: _key, data, ...rest } = stored;
+  return { ...rest, data: fromBase64(data) };
+}
+
+export function notificationRequest(
+  stored: StoredNotification,
+): NotificationRequest {
+  return {
+    id: stored.id,
+    key: stored.key,
+    title: stored.title,
+    body: stored.body,
+    isSilent: stored.silent === true,
+    isRenotify: stored.renotify,
+    icon: stored.icon,
+    image: stored.image,
+    badge: stored.badge,
+    vibrate: stored.vibrate,
+    buttons: stored.actions.map(({ action, title, icon }) => ({
+      action,
+      title,
+      icon,
+    })),
+    timestamp: stored.timestamp,
+    showAt: stored.showTrigger ?? 0,
+    record: JSON.stringify(stored),
+  };
 }

@@ -1,7 +1,9 @@
-import { document, SNDocument, SNElement } from "#renderer";
+import { document, flush, nativeHost, SNDocument, SNElement } from "#renderer";
 import { DOMException } from "#web/events";
+import { holdFrames, unheldFrame } from "./frame-hold.ts";
 
 const TOKEN = Symbol("ViewTransition");
+const UPDATE_TIMEOUT = 4000;
 
 type Phase = "pending" | "updated" | "done";
 
@@ -21,7 +23,49 @@ type TransitionState = {
   rejectUpdate: (reason: unknown) => void;
   waits: Array<Promise<unknown>>;
   isSkipped: boolean;
+  isCaptured: boolean;
 };
+
+type Shot = {
+  id: number;
+  image: string;
+  exclude: Array<number>;
+  viewport: boolean;
+};
+
+function transitionCall(body: Record<string, unknown>): unknown {
+  const host = nativeHost();
+  if (host?.animations == null) return null;
+  flush();
+  return JSON.parse(host.animations(JSON.stringify(body))) as unknown;
+}
+
+function duplicate(result: unknown): DOMException | null {
+  if (result == null || typeof result !== "object" || Array.isArray(result))
+    return null;
+  const name = (result as { error?: string }).error;
+  return name == null
+    ? null
+    : new DOMException(
+        `Unexpected duplicate view-transition-name: ${name}`,
+        "InvalidStateError",
+      );
+}
+
+function shoot(result: unknown, isLive: boolean): void {
+  const host = nativeHost();
+  if (host?.snapshot == null || !Array.isArray(result)) return;
+  for (const shot of result as Array<Shot>)
+    host.snapshot(JSON.stringify({ op: "capture", ...shot, live: isLive }));
+}
+
+function release(state: TransitionState): void {
+  holdFrames(false);
+  if (!state.isCaptured) return;
+  state.isCaptured = false;
+  transitionCall({ op: "transitionEnd" });
+  nativeHost()?.snapshot?.(JSON.stringify({ op: "release" }));
+}
 
 const transitions = new WeakMap<object, TransitionState>();
 const active = new WeakMap<object, ViewTransition>();
@@ -145,6 +189,7 @@ function skip(transition: ViewTransition, reason: unknown): void {
   if (state.phase === "done" || state.isSkipped) return;
   state.isSkipped = true;
   state.rejectReady(reason);
+  release(state);
   settle(transition);
   void finishAfterUpdate(state);
 }
@@ -164,12 +209,6 @@ async function markHandled(promise: Promise<unknown>): Promise<void> {
   try {
     await promise;
   } catch {}
-}
-
-function nextFrame(run: () => void): void {
-  const request: unknown = Reflect.get(globalThis, "requestAnimationFrame");
-  if (typeof request === "function") Reflect.apply(request, globalThis, [run]);
-  else setTimeout(run, 0);
 }
 
 function start(
@@ -213,9 +252,25 @@ function start(
     rejectUpdate: update.reject,
     waits: [],
     isSkipped: false,
+    isCaptured: false,
   });
   active.set(scope, transition);
-  nextFrame(() => {
+  const state = stateOf(transition);
+  if (scope instanceof SNDocument) {
+    transitionCall({ op: "transitionBegin", types: [...types] });
+    state.isCaptured = true;
+  }
+  unheldFrame(() => {
+    if (state.isCaptured && !state.isSkipped) {
+      const result = transitionCall({ op: "transitionCapture" });
+      const error = duplicate(result);
+      if (error == null) {
+        shoot(result, false);
+        holdFrames(true);
+      } else {
+        skip(transition, error);
+      }
+    }
     void runUpdate(transition, options.update);
   });
   return transition;
@@ -226,6 +281,16 @@ async function runUpdate(
   update: unknown,
 ): Promise<void> {
   const state = stateOf(transition);
+  const timeout = setTimeout(() => {
+    if (state.phase === "pending")
+      skip(
+        transition,
+        new DOMException(
+          "Transition was aborted because of timeout in DOM update. DOM update timed out",
+          "TimeoutError",
+        ),
+      );
+  }, UPDATE_TIMEOUT);
   try {
     if (typeof update === "function")
       await Reflect.apply(update, undefined, []);
@@ -233,6 +298,8 @@ async function runUpdate(
     state.rejectUpdate(error);
     skip(transition, error);
     return;
+  } finally {
+    clearTimeout(timeout);
   }
   state.phase = "updated";
   state.resolveUpdate();
@@ -241,9 +308,30 @@ async function runUpdate(
 
 function animate(transition: ViewTransition): void {
   const state = stateOf(transition);
-  state.resolveReady();
-  nextFrame(() => {
-    void finish(transition);
+  unheldFrame(() => {
+    if (state.isSkipped) return;
+    if (state.isCaptured) {
+      const result = transitionCall({ op: "transitionStart" });
+      const error = duplicate(result);
+      if (error != null) {
+        skip(transition, error);
+        return;
+      }
+      holdFrames(false);
+      shoot(result, true);
+    }
+    state.resolveReady();
+    watch(transition);
+  });
+}
+
+function watch(transition: ViewTransition): void {
+  unheldFrame(() => {
+    const state = stateOf(transition);
+    if (state.isSkipped || state.phase === "done") return;
+    if (state.isCaptured && transitionCall({ op: "transitionBusy" }) === true)
+      watch(transition);
+    else void finish(transition);
   });
 }
 
@@ -252,6 +340,7 @@ async function finish(transition: ViewTransition): Promise<void> {
   await Promise.allSettled(state.waits);
   if (state.phase === "done") return;
   state.phase = "done";
+  release(state);
   settle(transition);
   state.resolveFinished();
 }

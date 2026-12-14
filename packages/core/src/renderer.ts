@@ -4547,9 +4547,16 @@ export const textHooks: {
   key: () => false,
 };
 
-onRangeGeometry(
-  (parts) => textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [],
-);
+onRangeGeometry((parts, node) => {
+  const [left, top] = frameViewport(ownerOf(node));
+  const rects = textQuery<Array<Array<number>>>({ op: "rects", parts }) ?? [];
+  if (left === 0 && top === 0) return rects;
+  return rects.map((values) =>
+    values.map((value, index) =>
+      index % 4 === 0 ? value - left : index % 4 === 1 ? value - top : value,
+    ),
+  );
+});
 
 onControlSelection((control, { start, end, direction }) => {
   if (Forms.supported)

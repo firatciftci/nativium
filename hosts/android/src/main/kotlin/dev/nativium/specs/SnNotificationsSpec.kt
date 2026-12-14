@@ -28,14 +28,16 @@ internal enum class NotificationsHostPermissionState(val value: String) {
 internal data class NotificationButton(
   val action: String,
   val title: String,
+  val icon: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.action)
     w.string(this.title)
+    w.string(this.icon)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationButton = NotificationButton(action = r.string(), title = r.string())
+    fun read(r: NativeReader): NotificationButton = NotificationButton(action = r.string(), title = r.string(), icon = r.string())
   }
 }
 
@@ -46,10 +48,14 @@ internal data class NotificationRequest(
   val body: String,
   val isSilent: Boolean,
   val isRenotify: Boolean,
-  val requiresInteraction: Boolean,
+  val icon: String,
+  val image: String,
+  val badge: String,
+  val vibrate: List<Double>,
   val buttons: List<NotificationButton>,
   val timestamp: Double,
   val showAt: Double,
+  val record: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.id)
@@ -58,14 +64,32 @@ internal data class NotificationRequest(
     w.string(this.body)
     w.bool(this.isSilent)
     w.bool(this.isRenotify)
-    w.bool(this.requiresInteraction)
+    w.string(this.icon)
+    w.string(this.image)
+    w.string(this.badge)
+    w.array(this.vibrate) { x1 -> this.f64(x1) }
     w.array(this.buttons) { x1 -> x1.write(this) }
     w.f64(this.timestamp)
     w.f64(this.showAt)
+    w.string(this.record)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationRequest = NotificationRequest(id = r.string(), key = r.string(), title = r.string(), body = r.string(), isSilent = r.bool(), isRenotify = r.bool(), requiresInteraction = r.bool(), buttons = r.array { NotificationButton.read(this) }, timestamp = r.f64(), showAt = r.f64())
+    fun read(r: NativeReader): NotificationRequest = NotificationRequest(id = r.string(), key = r.string(), title = r.string(), body = r.string(), isSilent = r.bool(), isRenotify = r.bool(), icon = r.string(), image = r.string(), badge = r.string(), vibrate = r.array { this.f64() }, buttons = r.array { NotificationButton.read(this) }, timestamp = r.f64(), showAt = r.f64(), record = r.string())
+  }
+}
+
+internal data class ShownNotification(
+  val id: String,
+  val record: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.string(this.id)
+    w.string(this.record)
+  }
+
+  companion object {
+    fun read(r: NativeReader): ShownNotification = ShownNotification(id = r.string(), record = r.string())
   }
 }
 
@@ -73,15 +97,17 @@ internal data class NotificationResponse(
   val id: String,
   val action: String,
   val isClosed: Boolean,
+  val record: String,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.id)
     w.string(this.action)
     w.bool(this.isClosed)
+    w.string(this.record)
   }
 
   companion object {
-    fun read(r: NativeReader): NotificationResponse = NotificationResponse(id = r.string(), action = r.string(), isClosed = r.bool())
+    fun read(r: NativeReader): NotificationResponse = NotificationResponse(id = r.string(), action = r.string(), isClosed = r.bool(), record = r.string())
   }
 }
 
@@ -89,12 +115,12 @@ internal enum class SnNotificationsObservable {
   Responded,
 }
 
-internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "57f4a2732903b576") {
+internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "95646571e8551f1e") {
   abstract fun permission(): String
 
   abstract suspend fun show(request: NotificationRequest)
 
-  abstract suspend fun displayed(): List<String>
+  abstract suspend fun displayed(): List<ShownNotification>
 
   abstract suspend fun scheduled(): List<String>
 
@@ -147,7 +173,7 @@ internal abstract class SnNotificationsSpec : NativeModule("sn.notifications", "
     nativeLaunch(call) {
       val value = displayed()
       val w = nativeWriter()
-      w.array(value) { x1 -> this.string(x1) }
+      w.array(value) { x1 -> x1.write(this) }
       NativeResult.Bytes(w.bytes())
     }
   }

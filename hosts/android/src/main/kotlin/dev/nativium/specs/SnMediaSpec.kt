@@ -204,6 +204,7 @@ internal data class MediaFrame(
 internal data class SnMediaProps(
   val kind: String,
   val src: String,
+  val track: Int,
   val controls: Boolean,
   val poster: String,
   val showPoster: Boolean,
@@ -220,6 +221,7 @@ internal data class SnMediaProps(
   override fun write(w: NativeWriter) {
     w.string(this.kind)
     w.string(this.src)
+    w.int(this.track)
     w.bool(this.controls)
     w.string(this.poster)
     w.bool(this.showPoster)
@@ -235,7 +237,7 @@ internal data class SnMediaProps(
   }
 
   companion object {
-    fun read(r: NativeReader): SnMediaProps = SnMediaProps(kind = r.string(), src = r.string(), controls = r.bool(), poster = r.string(), showPoster = r.bool(), playing = r.bool(), muted = r.bool(), volume = r.f64(), rate = r.f64(), preload = r.string(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string(), cues = r.array { MediaCue.read(this) })
+    fun read(r: NativeReader): SnMediaProps = SnMediaProps(kind = r.string(), src = r.string(), track = r.int(), controls = r.bool(), poster = r.string(), showPoster = r.bool(), playing = r.bool(), muted = r.bool(), volume = r.f64(), rate = r.f64(), preload = r.string(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string(), cues = r.array { MediaCue.read(this) })
   }
 }
 
@@ -253,7 +255,7 @@ internal data class SnMediaSize(
   }
 }
 
-internal abstract class SnMediaSpec : NativeModule("sn.media", "5b6a464162645165") {
+internal abstract class SnMediaSpec : NativeModule("sn.media", "4a2dccca0b3c967b") {
   final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "", "", "", "", "", "", "", "", "", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
@@ -492,21 +494,22 @@ internal abstract class SnMediaInstanceSpec : NativeObject() {
 internal value class SnMediaChanges(val bits: Int) {
   val kind: Boolean get() = bits and 1 != 0
   val src: Boolean get() = bits and 2 != 0
-  val controls: Boolean get() = bits and 4 != 0
-  val poster: Boolean get() = bits and 8 != 0
-  val showPoster: Boolean get() = bits and 16 != 0
-  val playing: Boolean get() = bits and 32 != 0
-  val muted: Boolean get() = bits and 64 != 0
-  val volume: Boolean get() = bits and 128 != 0
-  val rate: Boolean get() = bits and 256 != 0
-  val preload: Boolean get() = bits and 512 != 0
-  val fit: Boolean get() = bits and 1024 != 0
-  val position: Boolean get() = bits and 2048 != 0
-  val rendering: Boolean get() = bits and 4096 != 0
-  val cues: Boolean get() = bits and 8192 != 0
+  val track: Boolean get() = bits and 4 != 0
+  val controls: Boolean get() = bits and 8 != 0
+  val poster: Boolean get() = bits and 16 != 0
+  val showPoster: Boolean get() = bits and 32 != 0
+  val playing: Boolean get() = bits and 64 != 0
+  val muted: Boolean get() = bits and 128 != 0
+  val volume: Boolean get() = bits and 256 != 0
+  val rate: Boolean get() = bits and 512 != 0
+  val preload: Boolean get() = bits and 1024 != 0
+  val fit: Boolean get() = bits and 2048 != 0
+  val position: Boolean get() = bits and 4096 != 0
+  val rendering: Boolean get() = bits and 8192 != 0
+  val cues: Boolean get() = bits and 16384 != 0
 
   companion object {
-    val All = SnMediaChanges(16383)
+    val All = SnMediaChanges(32767)
   }
 }
 

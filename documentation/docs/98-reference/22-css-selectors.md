@@ -18,32 +18,31 @@ These combinators are supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:root`, `:scope`, `:state()`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:active-view-transition`, `:active-view-transition-type()`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:left`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:right`, `:root`, `:scope`, `:state()`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes are not supported:
 
-`:active-view-transition`, `:active-view-transition-type()`, `:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`
+`:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`
 
 ## Pseudo-elements
 
 These pseudo-elements are supported:
 
-`::after`, `::backdrop`, `::before`, `::column`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `:after`, `:before`, `:first-letter`
+`::after`, `::backdrop`, `::before`, `::column`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:after`, `:before`, `:first-letter`
 
 These pseudo-elements are not supported:
 
-`::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:first-line`
+`::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::target-text`, `:first-line`
 
 ## Left out on purpose
 
 These are left out on purpose, because iOS and Android have no equivalent:
 
-| Feature                     | Why                                                                              | On iOS and Android                                  |
-| --------------------------- | -------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `:first`, `:left`, `:right` | Applies only to print, where it selects pages inside `@page`.                    |                                                     |
-| `::spelling-error`          | Native text views draw their own spelling underline and don't let apps style it. | The core parses it, and the system underline stays. |
-| `::grammar-error`           | Native text views draw their own grammar underline and don't let apps style it.  | The core parses it, and the system underline stays. |
-| `:autofill`                 | iOS doesn't tell apps when it autofills a field.                                 | It matches on Android and never matches on iOS.     |
-| `:xr-overlay`               | Native apps have no WebXR DOM overlay.                                           | It never matches.                                   |
+| Feature            | Why                                                                              | On iOS and Android                                  |
+| ------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------- |
+| `::spelling-error` | Native text views draw their own spelling underline and don't let apps style it. | The core parses it, and the system underline stays. |
+| `::grammar-error`  | Native text views draw their own grammar underline and don't let apps style it.  | The core parses it, and the system underline stays. |
+| `:autofill`        | iOS doesn't tell apps when it autofills a field.                                 | It matches on Android and never matches on iOS.     |
+| `:xr-overlay`      | Native apps have no WebXR DOM overlay.                                           | It never matches.                                   |
 
 <!-- end generated -->

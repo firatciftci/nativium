@@ -15,10 +15,12 @@ enum NotificationsHostPermissionState: String, NativeEnum {
 struct NotificationButton: Sendable, Equatable {
   var action: String
   var title: String
+  var icon: String
 
-  init(action: String, title: String) {
+  init(action: String, title: String, icon: String) {
     self.action = action
     self.title = title
+    self.icon = icon
   }
 }
 
@@ -26,11 +28,13 @@ extension NotificationButton: NativeRecord {
   init(reading r: inout NativeReader) throws {
     self.action = try r.string()
     self.title = try r.string()
+    self.icon = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
     w.string(self.action)
     w.string(self.title)
+    w.string(self.icon)
   }
 }
 
@@ -41,22 +45,30 @@ struct NotificationRequest: Sendable, Equatable {
   var body: String
   var isSilent: Bool
   var isRenotify: Bool
-  var requiresInteraction: Bool
+  var icon: String
+  var image: String
+  var badge: String
+  var vibrate: [Double]
   var buttons: [NotificationButton]
   var timestamp: Double
   var showAt: Double
+  var record: String
 
-  init(id: String, key: String, title: String, body: String, isSilent: Bool, isRenotify: Bool, requiresInteraction: Bool, buttons: [NotificationButton], timestamp: Double, showAt: Double) {
+  init(id: String, key: String, title: String, body: String, isSilent: Bool, isRenotify: Bool, icon: String, image: String, badge: String, vibrate: [Double], buttons: [NotificationButton], timestamp: Double, showAt: Double, record: String) {
     self.id = id
     self.key = key
     self.title = title
     self.body = body
     self.isSilent = isSilent
     self.isRenotify = isRenotify
-    self.requiresInteraction = requiresInteraction
+    self.icon = icon
+    self.image = image
+    self.badge = badge
+    self.vibrate = vibrate
     self.buttons = buttons
     self.timestamp = timestamp
     self.showAt = showAt
+    self.record = record
   }
 }
 
@@ -68,10 +80,14 @@ extension NotificationRequest: NativeRecord {
     self.body = try r.string()
     self.isSilent = try r.bool()
     self.isRenotify = try r.bool()
-    self.requiresInteraction = try r.bool()
+    self.icon = try r.string()
+    self.image = try r.string()
+    self.badge = try r.string()
+    self.vibrate = try r.array { (r: inout NativeReader) throws in try r.f64() }
     self.buttons = try r.array { (r: inout NativeReader) throws in try NotificationButton(reading: &r) }
     self.timestamp = try r.f64()
     self.showAt = try r.f64()
+    self.record = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -81,10 +97,36 @@ extension NotificationRequest: NativeRecord {
     w.string(self.body)
     w.bool(self.isSilent)
     w.bool(self.isRenotify)
-    w.bool(self.requiresInteraction)
+    w.string(self.icon)
+    w.string(self.image)
+    w.string(self.badge)
+    try w.array(self.vibrate) { (w: inout NativeWriter, x) throws in w.f64(x) }
     try w.array(self.buttons) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
     w.f64(self.timestamp)
     w.f64(self.showAt)
+    w.string(self.record)
+  }
+}
+
+struct ShownNotification: Sendable, Equatable {
+  var id: String
+  var record: String
+
+  init(id: String, record: String) {
+    self.id = id
+    self.record = record
+  }
+}
+
+extension ShownNotification: NativeRecord {
+  init(reading r: inout NativeReader) throws {
+    self.id = try r.string()
+    self.record = try r.string()
+  }
+
+  func write(to w: inout NativeWriter) throws {
+    w.string(self.id)
+    w.string(self.record)
   }
 }
 
@@ -92,11 +134,13 @@ struct NotificationResponse: Sendable, Equatable {
   var id: String
   var action: String
   var isClosed: Bool
+  var record: String
 
-  init(id: String, action: String, isClosed: Bool) {
+  init(id: String, action: String, isClosed: Bool, record: String) {
     self.id = id
     self.action = action
     self.isClosed = isClosed
+    self.record = record
   }
 }
 
@@ -105,12 +149,14 @@ extension NotificationResponse: NativeRecord {
     self.id = try r.string()
     self.action = try r.string()
     self.isClosed = try r.bool()
+    self.record = try r.string()
   }
 
   func write(to w: inout NativeWriter) throws {
     w.string(self.id)
     w.string(self.action)
     w.bool(self.isClosed)
+    w.string(self.record)
   }
 }
 
@@ -122,7 +168,7 @@ enum SnNotificationsObservable: Sendable {
 protocol SnNotificationsSpec: NativeModule {
   func permission() throws -> String
   @concurrent func show(request: NotificationRequest) async throws
-  @concurrent func displayed() async throws -> [String]
+  @concurrent func displayed() async throws -> [ShownNotification]
   @concurrent func scheduled() async throws -> [String]
   func close(keys: [String]) throws
   /// The current state of one of the spec's permissions.
@@ -135,7 +181,7 @@ protocol SnNotificationsSpec: NativeModule {
 extension SnNotificationsSpec {
   static var nativeName: String { "sn.notifications" }
 
-  static var nativeHash: String { "57f4a2732903b576" }
+  static var nativeHash: String { "95646571e8551f1e" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -154,7 +200,7 @@ extension SnNotificationsSpec {
       return {
         let value = try await self.displayed()
         var w = self.nativeWriter()
-        try w.array(value) { (w: inout NativeWriter, x) throws in w.string(x) }
+        try w.array(value) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
         return .bytes(w.bytes)
       }
     },

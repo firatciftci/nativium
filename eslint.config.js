@@ -139,6 +139,8 @@ export default antfu(
       "tools/oracle/test/**",
       "packages/core/test/date-locales.test.ts",
       "packages/core/test/khronos.test.ts",
+      "packages/core/test/wasm-wpt.ts",
+      "packages/core/test/wasm-wpt.test.ts",
       "packages/core/test/cts.test.ts",
       "packages/cli/test/frameworks/release.ts",
     ],
@@ -159,13 +161,19 @@ export default antfu(
     },
   },
   {
-    files: ["packages/core/src/web/clone.ts", "packages/core/src/web/keys.ts"],
+    files: [
+      "packages/core/src/web/clone.ts",
+      "packages/core/src/web/keys.ts",
+      "packages/core/src/web/parts/wasm/runtime.ts",
+      "packages/core/src/web/parts/wasm/strings.ts",
+    ],
     rules: { "unicorn/prefer-code-point": "off" },
   },
   {
     files: [
       "packages/core/src/web/url/**",
       "packages/core/src/web/parts/urlpattern/**",
+      "packages/core/src/web/parts/webrtc/**",
     ],
     rules: {
       "sonarjs/cognitive-complexity": "off",
@@ -238,6 +246,7 @@ export default antfu(
       "packages/cli/test/frameworks/*.ts",
       "packages/core/test/fixtures/workers/spec.ts",
       "packages/core/test/fixtures/workers/storage.ts",
+      "scripts/webrtc/device.ts",
     ],
     rules: { "no-restricted-imports": "off" },
   },
@@ -255,11 +264,14 @@ export default antfu(
       "packages/core/test/fixtures/error-probes.ts",
       "packages/core/test/fixtures/event-probes.ts",
       "packages/core/test/fixtures/interface-probes.ts",
+      "packages/core/test/fixtures/mediastream-probes.ts",
       "packages/core/test/fixtures/style-map-probes.ts",
       "packages/core/test/fixtures/svg-probes.ts",
       "packages/core/test/fixtures/method-probes.ts",
       "packages/core/test/fixtures/reflection-probes.ts",
       "packages/core/test/fixtures/url-probes.ts",
+      "packages/core/test/fixtures/webrtc-probes.ts",
+      "packages/core/test/fixtures/wasm-probes.ts",
     ],
     rules: {
       "unicorn/prefer-dom-node-append": "off",

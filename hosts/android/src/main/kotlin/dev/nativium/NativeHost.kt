@@ -282,7 +282,16 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun printPaper(): FloatArray = dev.nativium.printPaper()
 
-  fun printPages(geometry: FloatArray, repeats: IntArray) = view.printPages(geometry, repeats)
+  fun snapshot(request: String) = view.snapshot(request)
+
+  fun printPages(
+    geometry: FloatArray,
+    repeats: IntArray,
+    root: FloatArray,
+    title: String,
+    margins: FloatArray,
+    texts: Array<String>,
+  ) = view.printPages(geometry, repeats, root, title, margins, texts)
 
   fun screenshot() = view.screenshot { png -> if (handle != 0L) nativeShot(handle, png) }
 

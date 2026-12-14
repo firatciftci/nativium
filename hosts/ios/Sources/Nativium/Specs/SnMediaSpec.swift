@@ -299,6 +299,7 @@ extension MediaFrame: NativeRecord {
 struct SnMediaProps: Sendable, Equatable {
   var kind: String
   var src: String
+  var track: Int
   var controls: Bool
   var poster: String
   var showPoster: Bool
@@ -312,9 +313,10 @@ struct SnMediaProps: Sendable, Equatable {
   var rendering: String
   var cues: [MediaCue]
 
-  init(kind: String, src: String, controls: Bool, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue]) {
+  init(kind: String, src: String, track: Int, controls: Bool, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue]) {
     self.kind = kind
     self.src = src
+    self.track = track
     self.controls = controls
     self.poster = poster
     self.showPoster = showPoster
@@ -334,6 +336,7 @@ extension SnMediaProps: NativeRecord {
   init(reading r: inout NativeReader) throws {
     self.kind = try r.string()
     self.src = try r.string()
+    self.track = try r.int()
     self.controls = try r.bool()
     self.poster = try r.string()
     self.showPoster = try r.bool()
@@ -351,6 +354,7 @@ extension SnMediaProps: NativeRecord {
   func write(to w: inout NativeWriter) throws {
     w.string(self.kind)
     w.string(self.src)
+    try w.int(self.track)
     w.bool(self.controls)
     w.string(self.poster)
     w.bool(self.showPoster)
@@ -396,7 +400,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "5b6a464162645165" }
+  static var nativeHash: String { "4a2dccca0b3c967b" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -634,19 +638,20 @@ extension SnMediaProps {
 
     static let kind = Changed(rawValue: 1)
     static let src = Changed(rawValue: 2)
-    static let controls = Changed(rawValue: 4)
-    static let poster = Changed(rawValue: 8)
-    static let showPoster = Changed(rawValue: 16)
-    static let playing = Changed(rawValue: 32)
-    static let muted = Changed(rawValue: 64)
-    static let volume = Changed(rawValue: 128)
-    static let rate = Changed(rawValue: 256)
-    static let preload = Changed(rawValue: 512)
-    static let fit = Changed(rawValue: 1024)
-    static let position = Changed(rawValue: 2048)
-    static let rendering = Changed(rawValue: 4096)
-    static let cues = Changed(rawValue: 8192)
-    static let all = Changed(rawValue: 16383)
+    static let track = Changed(rawValue: 4)
+    static let controls = Changed(rawValue: 8)
+    static let poster = Changed(rawValue: 16)
+    static let showPoster = Changed(rawValue: 32)
+    static let playing = Changed(rawValue: 64)
+    static let muted = Changed(rawValue: 128)
+    static let volume = Changed(rawValue: 256)
+    static let rate = Changed(rawValue: 512)
+    static let preload = Changed(rawValue: 1024)
+    static let fit = Changed(rawValue: 2048)
+    static let position = Changed(rawValue: 4096)
+    static let rendering = Changed(rawValue: 8192)
+    static let cues = Changed(rawValue: 16384)
+    static let all = Changed(rawValue: 32767)
   }
 }
 
@@ -655,6 +660,7 @@ extension SnMediaProps {
 final class SnMediaObservableProps {
   var kind: String
   var src: String
+  var track: Int
   var controls: Bool
   var poster: String
   var showPoster: Bool
@@ -671,6 +677,7 @@ final class SnMediaObservableProps {
   init(_ props: SnMediaProps) {
     kind = props.kind
     src = props.src
+    track = props.track
     controls = props.controls
     poster = props.poster
     showPoster = props.showPoster
@@ -688,6 +695,7 @@ final class SnMediaObservableProps {
   func update(_ props: SnMediaProps, changed: SnMediaProps.Changed) {
     if changed.contains(.kind) { kind = props.kind }
     if changed.contains(.src) { src = props.src }
+    if changed.contains(.track) { track = props.track }
     if changed.contains(.controls) { controls = props.controls }
     if changed.contains(.poster) { poster = props.poster }
     if changed.contains(.showPoster) { showPoster = props.showPoster }

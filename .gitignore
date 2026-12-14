@@ -11,6 +11,7 @@ dist/
 build/
 .svelte-kit/
 packages/core/test/fixtures/.dev-*/
+apps/.wasm-size/
 apps/kit/.test/
 .build-lock/
 .nuxt/

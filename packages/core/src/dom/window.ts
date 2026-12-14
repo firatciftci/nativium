@@ -139,6 +139,7 @@ import {
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
+import { installWebAssembly } from "#web/wasm-global";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -153,6 +154,7 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
+import { frameHold } from "./frame-hold.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
@@ -499,11 +501,16 @@ export function getComputedStyle(
       ? "::before"
       : lowered.startsWith("::scroll-button(")
         ? lowered.replaceAll(" ", "")
-        : GENERATED_PSEUDOS.find(
-            (candidate) =>
-              lowered === candidate ||
-              (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-          );
+        : lowered.startsWith("::view-transition")
+          ? (pseudo ?? "")
+              .replaceAll(" ", "")
+              .replace(/^::[\w-]+/u, (head) => head.toLowerCase())
+          : GENERATED_PSEUDOS.find(
+              (candidate) =>
+                lowered === candidate ||
+                (LEGACY_PSEUDOS.has(candidate) &&
+                  lowered === candidate.slice(1)),
+            );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
@@ -937,6 +944,7 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
   readScale();
@@ -959,8 +967,15 @@ export function installWindow(): void {
   }
   const frame = requestAnimationFrame;
   if (!framed.has(frame)) {
-    const startingFrame = (callback: FrameRequestCallback): number =>
-      frame((time) => {
+    frameHold.request = frame;
+    const cancel = cancelAnimationFrame;
+    const startingFrame = (callback: FrameRequestCallback): number => {
+      const handle = frame(function held(time) {
+        if (frameHold.isHeld) {
+          frameHold.moved.set(handle, frame(held));
+          return;
+        }
+        frameHold.moved.delete(handle);
         const run = (): void => {
           runScript("FrameRequestCallback", "user-callback", callback, [
             relativeTime(time),
@@ -969,8 +984,14 @@ export function installWindow(): void {
         if (didBeginFrame()) queueMicrotask(run);
         else run();
       });
+      return handle;
+    };
     framed.add(startingFrame);
     define("requestAnimationFrame", startingFrame);
+    define("cancelAnimationFrame", (handle: number) => {
+      cancel(frameHold.moved.get(handle) ?? handle);
+      frameHold.moved.delete(handle);
+    });
   }
   const request = requestAnimationFrame;
   installWindowPerformance({
@@ -1097,10 +1118,9 @@ export function installWindow(): void {
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
+  startVisible();
   host.visibility = (isHidden) => {
-    sensorsVisibility(isHidden);
-    gamepadVisibility(isHidden);
-    geolocationVisibility(isHidden);
+    familiesVisibility(isHidden);
     if (isHidden) {
       releaseWakeLocks();
       persistPageState();
@@ -1116,6 +1136,18 @@ export function installWindow(): void {
       }),
     );
   };
+}
+
+function startVisible(): void {
+  if (document.visibilityState === "visible") return;
+  familiesVisibility(false);
+  slots(document).visibilityState = "visible";
+}
+
+function familiesVisibility(isHidden: boolean): void {
+  sensorsVisibility(isHidden);
+  gamepadVisibility(isHidden);
+  geolocationVisibility(isHidden);
 }
 
 function print(): void {

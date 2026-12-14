@@ -3,6 +3,7 @@ use crate::values;
 
 const EPSILON: f64 = 1e-7;
 const NEWTON_ITERATIONS: usize = 4;
+const SPLINE_SAMPLES: usize = 11;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bezier {
@@ -67,7 +68,19 @@ impl Bezier {
     }
 
     fn solve_x(&self, x: f64) -> f64 {
-        let mut t = x;
+        let step = 1.0 / (SPLINE_SAMPLES - 1) as f64;
+        let (mut low, mut high, mut t) = (0.0, 1.0, x);
+        let mut previous = 0.0;
+        for index in 1..SPLINE_SAMPLES {
+            let sample = self.sample_x(step * index as f64);
+            if x <= sample {
+                high = step * index as f64;
+                low = high - step;
+                t = low + (high - low) * (x - previous) / (sample - previous);
+                break;
+            }
+            previous = sample;
+        }
         let mut error = 0.0;
         for _ in 0..NEWTON_ITERATIONS {
             error = self.sample_x(t) - x;
@@ -75,7 +88,7 @@ impl Bezier {
                 return t;
             }
             let derivative = self.derivative_x(t);
-            if derivative.abs() < 1e-6 {
+            if derivative.abs() < EPSILON {
                 break;
             }
             t -= error / derivative;
@@ -83,8 +96,6 @@ impl Bezier {
         if error.abs() < EPSILON {
             return t;
         }
-        let (mut low, mut high) = (0.0, 1.0);
-        t = x;
         while low < high {
             let found = self.sample_x(t);
             if (found - x).abs() < EPSILON {
@@ -95,11 +106,7 @@ impl Bezier {
             } else {
                 high = t;
             }
-            let next = (high - low) * 0.5 + low;
-            if next == t {
-                break;
-            }
-            t = next;
+            t = (high + low) * 0.5;
         }
         t
     }

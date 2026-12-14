@@ -18,14 +18,25 @@ bool nativium_v8_set_detachable(napi_value buffer, bool detachable);
 bool nativium_v8_is_detachable(napi_value buffer);
 bool nativium_v8_detach(napi_value buffer);
 
+napi_value nativium_v8_borrowed_array_buffer(uint8_t *data, size_t length);
+
 typedef struct NativiumResizableBuffer NativiumResizableBuffer;
 
 NativiumResizableBuffer *nativium_v8_resizable_buffer_new(size_t length, size_t max_length);
-napi_value nativium_v8_resizable_buffer_value(const NativiumResizableBuffer *buffer);
+void nativium_v8_capture_resize(void);
+napi_value nativium_v8_resizable_buffer_value(NativiumResizableBuffer *buffer);
 uint8_t *nativium_v8_resizable_buffer_data(const NativiumResizableBuffer *buffer);
 size_t nativium_v8_resizable_buffer_length(const NativiumResizableBuffer *buffer);
 bool nativium_v8_resizable_buffer_resize(NativiumResizableBuffer *buffer, size_t length);
 void nativium_v8_resizable_buffer_free(NativiumResizableBuffer *buffer);
+
+typedef struct NativiumGrowableShared NativiumGrowableShared;
+
+NativiumGrowableShared *nativium_v8_growable_shared_new(size_t length, size_t max_length);
+napi_value nativium_v8_growable_shared_value(const NativiumGrowableShared *buffer);
+uint8_t *nativium_v8_growable_shared_data(const NativiumGrowableShared *buffer);
+bool nativium_v8_growable_shared_grow(const NativiumGrowableShared *buffer, size_t length);
+void nativium_v8_growable_shared_free(NativiumGrowableShared *buffer);
 
 #ifdef __cplusplus
 }

@@ -1,7 +1,11 @@
+import type { Buffer } from "node:buffer";
 import type { AddressInfo } from "node:net";
+import { sendNotification } from "@nativium/push";
 import { render } from "@nativium/svelte/headless";
+import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
+import { createServer as createHttp2Server } from "node:http2";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -245,3 +249,116 @@ it("subscribes, delivers encrypted pushes to the worker, and unsubscribes", asyn
     await app.destroy();
   }
 }, 30_000);
+
+it("shows Chrome's generic notification when a hidden app's pushes run out of budget", async () => {
+  const app = render(Counter, { url: `${origin}/` });
+  app.permissions.set("notifications", "granted");
+  try {
+    const container = navigator.serviceWorker;
+    const registration = await container.register("/sw.js");
+    await container.ready;
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: KEY,
+    });
+    const json = subscription.toJSON();
+    const encoded = {
+      endpoint: json.endpoint ?? "",
+      keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" },
+    };
+    app.setHidden(true);
+    for (let index = 0; index < 24; index++) await app.push.send(encoded);
+    expect(app.notifications.shown).toEqual([]);
+    await app.push.send(encoded);
+    expect(
+      app.notifications.shown.map(({ title, body, isSilent, record }) => [
+        title,
+        body,
+        isSilent,
+        record,
+      ]),
+    ).toEqual([
+      [
+        new URL(origin).host,
+        "This site has been updated in the background.",
+        true,
+        "",
+      ],
+    ]);
+    expect(await registration.getNotifications()).toEqual([]);
+    await registration.unregister();
+  } finally {
+    await app.destroy();
+  }
+}, 30_000);
+
+it("receives a push that @nativium/push sends to an apns: endpoint", async () => {
+  const app = render(Counter, { url: `${origin}/` });
+  app.permissions.set("notifications", "granted");
+  const apns = createHttp2Server();
+  apns.on("request", (request, response) => {
+    let text = "";
+    request.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+    });
+    request.on("end", () => {
+      const { nativium } = JSON.parse(text) as {
+        nativium: { subscription: string; payload: string };
+      };
+      response.writeHead(200);
+      response.end();
+      void app.push.deliver(nativium.subscription, nativium.payload);
+    });
+  });
+  await new Promise<void>((resolve) => {
+    apns.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    const container = navigator.serviceWorker;
+    const registration = await container.register("/sw.js");
+    await container.ready;
+    await new Promise<void>((resolve) => {
+      if (container.controller != null) resolve();
+      else
+        container.addEventListener("controllerchange", () => {
+          resolve();
+        });
+    });
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: KEY,
+    });
+    const json = subscription.toJSON();
+    const pushed: Array<unknown> = [];
+    container.addEventListener("message", (event) => {
+      pushed.push(event.data);
+    });
+    const id = new URL(json.endpoint ?? "").searchParams.get("subscription");
+    await sendNotification(
+      {
+        endpoint: `apns:token?topic=dev.example&subscription=${id}`,
+        keys: { p256dh: json.keys?.p256dh ?? "", auth: json.keys?.auth ?? "" },
+      },
+      "sent from a server",
+      {
+        apns: {
+          keyId: "KEY1234567",
+          teamId: "TEAM123456",
+          privateKey: generateKeyPairSync("ec", {
+            namedCurve: "prime256v1",
+          }).privateKey.export({ format: "pem", type: "pkcs8" }),
+          origin: `http://127.0.0.1:${(apns.address() as AddressInfo).port}`,
+        },
+      },
+    );
+    await expect
+      .poll(() => pushed)
+      .toEqual([
+        ["push", "PushEvent", ["PushMessageData", "sent from a server"]],
+      ]);
+    await registration.unregister();
+  } finally {
+    apns.close();
+    await app.destroy();
+  }
+});

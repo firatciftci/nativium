@@ -654,6 +654,8 @@ pub struct SnCore {
     value: String,
     ids: Vec<u32>,
     floats: Vec<f32>,
+    margins: Vec<crate::page::Margin>,
+    sn_margins: Vec<SnPageMargin>,
     faces: Vec<SnFontFace>,
     font_sources: Vec<SnFontSource>,
     font_ranges: Vec<u32>,
@@ -674,6 +676,25 @@ pub struct SnBytes {
 #[repr(C)]
 pub struct SnFloats {
     pub ptr: *const f32,
+    pub len: usize,
+}
+
+#[repr(C)]
+pub struct SnPageMargin {
+    pub page: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub baseline: f32,
+    pub text: SnStr,
+    pub font: SnFont,
+    pub color: SnColor,
+}
+
+#[repr(C)]
+pub struct SnPageMargins {
+    pub ptr: *const SnPageMargin,
     pub len: usize,
 }
 
@@ -899,6 +920,7 @@ fn node_of(
     let image = element.and_then(|element| {
         if element.tag == "img"
             || crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
+            || crate::Core::is_transition_image(element)
         {
             element.attr("src")
         } else if element.svg {
@@ -907,11 +929,15 @@ fn node_of(
             style.generated.image().map(|url| &**url)
         }
     });
+    let economy = !style.print_exact && core.prints(node.node);
     let (mut effects, mut effects_key) = if is_text {
         text_effects(core, position, style)
     } else {
         effects_of(style)
     };
+    if economy {
+        effects &= !SN_EFFECT_BACKGROUND_IMAGES;
+    }
     if effects & SN_EFFECT_BACKGROUND_IMAGES != 0 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
@@ -998,7 +1024,7 @@ fn node_of(
         clip_content: is_box
             && style.overflow_y != taffy::style::Overflow::Visible
             && core.clips_content(node.id),
-        opacity: if slot.hidden {
+        opacity: if slot.hidden || !is_text && core.transition_hides(node.node) {
             0.0
         } else if is_text {
             text_opacity
@@ -1009,6 +1035,8 @@ fn node_of(
             transparent
         } else if let Some(theme) = theme {
             theme.fill.into()
+        } else if economy {
+            economy_background(core, node.node, style).into()
         } else {
             style.background_color.resolve(style.color).into()
         },
@@ -1054,7 +1082,11 @@ fn node_of(
         baseline,
         rtl: rtl || menu && style.rtl,
         word_spacing,
-        color: style.text.fill_color.resolve(style.color).into(),
+        color: if economy {
+            economy_text(style.text.fill_color.resolve(style.color)).into()
+        } else {
+            style.text.fill_color.resolve(style.color).into()
+        },
         font: SnFont {
             size: style.font_size * text_scale,
             letter_spacing: style.letter_spacing + letter_spacing,
@@ -1113,7 +1145,13 @@ fn node_of(
         scroll_origin: node.origin,
         image: image.map_or(SnStr::EMPTY, SnStr::of),
         image_rect: if image.is_some() {
-            image_rect(intrinsic, node, style)
+            let mut rect = image_rect(intrinsic, node, style);
+            if let Some(snapped) = element.and_then(|element| element.attr("snapped")) {
+                for (slot, factor) in [2, 3].into_iter().zip(snapped.split(' ')) {
+                    rect[slot] *= factor.parse::<f32>().unwrap_or(1.0);
+                }
+            }
+            rect
         } else {
             [0.0; 4]
         },
@@ -1145,7 +1183,33 @@ fn node_of(
     if let Some(member) = core.member(node.id) {
         svg_member(&mut out, member, slot.hidden, !node.hidden);
     }
+    if is_box && core.print_root().is_some_and(|(host, _)| host == node.node) {
+        bare_print_host(&mut out);
+    }
     out
+}
+
+fn bare_print_host(out: &mut SnNode) {
+    let transparent = Rgba::TRANSPARENT.into();
+    out.opacity = 1.0;
+    out.visible = true;
+    out.background = transparent;
+    out.border_width = [0.0; 4];
+    out.border_color = [transparent; 4];
+    out.border_inner_color = [transparent; 4];
+    out.border_radius = [0.0; 8];
+    out.border_style = [0; 4];
+    out.outline_width = 0.0;
+    out.clips = false;
+    out.clip_content = false;
+    out.scroll = 0;
+    out.clip = 0;
+    out.mask = 0;
+    out.effects = 0;
+    out.effects_key = 0;
+    out.blend = 0;
+    out.transform = paint::IDENTITY_AFFINE;
+    out.perspective = [0.0, 0.0, 1.0];
 }
 
 fn svg_member(out: &mut SnNode, member: &crate::Member, hidden: bool, visible: bool) {
@@ -1253,6 +1317,47 @@ fn text_effects(core: &Core, position: usize, style: &ComputedStyle) -> (u8, u64
     (SN_EFFECT_TEXT, hasher.finish())
 }
 
+fn economy_background(core: &Core, id: crate::tree::NodeId, style: &ComputedStyle) -> Rgba {
+    let painted =
+        style.background_color.resolve(style.color).a > 0.0 || style.paint.has_background_image();
+    let tree = core.tree();
+    let root = id == crate::tree::HTML
+        || tree.scope_of(id).is_some_and(|scope| {
+            tree.is_frame_root(scope) && tree.document_element(scope) == Some(id)
+        });
+    if root || !painted {
+        Rgba::TRANSPARENT
+    } else {
+        Rgba::rgb8(255, 255, 255)
+    }
+}
+
+fn economy_text(color: Rgba) -> Rgba {
+    let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as i32;
+    let [r, g, b] = [byte(color.r), byte(color.g), byte(color.b)];
+    if (255 - r).pow(2) + (255 - g).pow(2) + (255 - b).pow(2) > 65025 {
+        return color;
+    }
+    if [r, g, b] == [255, 255, 255] {
+        return Rgba {
+            a: color.a,
+            ..Rgba::rgb8(171, 171, 171)
+        };
+    }
+    let channels = [r, g, b].map(|value| value as f32 / 255.0);
+    let most = channels[0].max(channels[1]).max(channels[2]);
+    let scale = if most == 0.0 {
+        0.0
+    } else {
+        ((most - 0.33) / most).max(0.0)
+    };
+    let [r, g, b] = channels.map(|value| (scale * value * 255.999_98) as u8);
+    Rgba {
+        a: color.a,
+        ..Rgba::rgb8(r, g, b)
+    }
+}
+
 fn effects_of(style: &ComputedStyle) -> (u8, u64) {
     let paint = &style.paint;
     let effects = [
@@ -1315,6 +1420,8 @@ pub unsafe extern "C" fn sn_core_new(context: *mut c_void, measure: SnMeasure) -
         value: String::new(),
         ids: Vec::new(),
         floats: Vec::new(),
+        margins: Vec::new(),
+        sn_margins: Vec::new(),
         faces: Vec::new(),
         font_sources: Vec::new(),
         font_ranges: Vec::new(),
@@ -1554,10 +1661,13 @@ impl Frames {
     }
 
     pub fn collect(&mut self, core: &mut Core) {
-        let changes = core.take_changes();
         self.nodes.clear();
         self.removed.clear();
         self.pieces.clear();
+        if core.rendering_held() {
+            return;
+        }
+        let changes = core.take_changes();
         let forced: HashSet<u32> = changes.attributes.iter().copied().collect();
         let tree = core.shared_paint_tree(0..core.rendered().len());
         let three_d = tree.is_3d();
@@ -2692,7 +2802,12 @@ pub(crate) fn paint_of(
     ];
     let cycle = |count: usize, at: usize| at % count.max(1);
     let mut ranges = Vec::new();
-    for (at, image) in paint.images.iter().enumerate() {
+    let shown = if !style.print_exact && core.prints(id) {
+        0
+    } else {
+        paint.images.len()
+    };
+    for (at, image) in paint.images.iter().take(shown).enumerate() {
         let origin = boxes[usize::from(paint.origins[cycle(paint.origins.len(), at)].min(2))];
         let [x, y] = paint.positions[cycle(paint.positions.len(), at)];
         let size = paint.sizes[cycle(paint.sizes.len(), at)];
@@ -3984,20 +4099,50 @@ pub unsafe extern "C" fn sn_codec_free(codec: *mut SnCodec) {
 
 /// # Safety
 /// `core` must be live. Lays the document out for print on paper of `width` by `height` with
-/// `margins` (top, right, bottom, left), until `sn_core_end_print`.
+/// `margins` (top, right, bottom, left), until `sn_core_end_print`. `scope` is a frame's root
+/// to print only that frame, or `u32::MAX` for the whole document.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sn_core_begin_print(
     core: *mut SnCore,
     width: f32,
     height: f32,
     margins: *const f32,
+    scope: u32,
 ) {
     let core = unsafe { &mut *core };
     let margins = unsafe { std::slice::from_raw_parts(margins, 4) };
-    core.core.begin_print(crate::page::Paper {
-        size: [width, height],
-        margins: [margins[0], margins[1], margins[2], margins[3]],
-    });
+    core.core.begin_print(
+        crate::page::Paper {
+            size: [width, height],
+            margins: [margins[0], margins[1], margins[2], margins[3]],
+        },
+        (scope != u32::MAX).then_some(scope),
+    );
+}
+
+#[repr(C)]
+pub struct SnPrintRoot {
+    pub node: u32,
+    pub x: f32,
+    pub y: f32,
+}
+
+/// # Safety
+/// `core` must be live and printing. When only a frame prints, the node of that frame's root
+/// element, which the host draws alone, and where that node's origin sits in the stacked print
+/// layout. Otherwise `node` is `u32::MAX` and the host draws the whole tree.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_print_root(core: *mut SnCore) -> SnPrintRoot {
+    let core = unsafe { &mut *core };
+    core.core.update();
+    match core.core.print_root() {
+        Some((node, [x, y])) => SnPrintRoot { node, x, y },
+        None => SnPrintRoot {
+            node: u32::MAX,
+            x: 0.0,
+            y: 0.0,
+        },
+    }
 }
 
 /// # Safety
@@ -4047,6 +4192,42 @@ pub unsafe extern "C" fn sn_core_page_repeats(core: *mut SnCore) -> SnIds {
         ptr: core.ids.as_ptr(),
         len: core.ids.len(),
         valid: true,
+    }
+}
+
+/// # Safety
+/// `core` must be live. The text of each page's margin boxes, placed in page coordinates. Valid
+/// until the next call on `core`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_core_page_margins(core: *mut SnCore) -> SnPageMargins {
+    let core = unsafe { &mut *core };
+    core.margins = core.core.page_margins();
+    core.sn_margins = core
+        .margins
+        .iter()
+        .map(|margin| {
+            let color = margin.style.text.fill_color.resolve(margin.style.color);
+            SnPageMargin {
+                page: margin.page as u32,
+                x: margin.x,
+                y: margin.y,
+                width: margin.width,
+                height: margin.height,
+                baseline: margin.baseline,
+                text: SnStr::of(&margin.text),
+                font: font_of(&margin.style),
+                color: if margin.style.print_exact {
+                    color
+                } else {
+                    economy_text(color)
+                }
+                .into(),
+            }
+        })
+        .collect();
+    SnPageMargins {
+        ptr: core.sn_margins.as_ptr(),
+        len: core.sn_margins.len(),
     }
 }
 

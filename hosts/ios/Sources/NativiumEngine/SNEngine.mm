@@ -1,4 +1,5 @@
 #import "SNEngine.h"
+#import "SNWorkerPlatform.h"
 #import "SNDateFormats.h"
 #import "SNIntlData.h"
 #import "SNImageCodec.h"
@@ -9,6 +10,7 @@
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_tracks.hpp>
 #include <NativiumCore/nativium_units.hpp>
 #include <NativiumCore/nativium_workers.hpp>
 #include <hermes/hermes.h>
@@ -228,7 +230,9 @@ nativium::SubtleReply subtleThroughSwift(const std::string &op, const std::vecto
   return reply;
 }
 
-std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
+}
+
+std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> _Nullable delegate) {
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "ios";
   NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
@@ -246,7 +250,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
-  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"}};
+  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -259,6 +264,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL
   };
   return platform;
 }
+
+namespace {
 
 template <typename... Args>
 jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
@@ -279,6 +286,7 @@ constexpr uint32_t TickChanged = 4;
 @interface SNEngine ()
 - (void)tick:(CADisplayLink *)link;
 - (void)drainPorts;
+- (void)drainUnits;
 @end
 
 static void wakePorts(void *context) {
@@ -298,6 +306,7 @@ static void wakePorts(void *context) {
  @public
   SnCore *_core;
   __weak id<SNEngineDelegate> _delegate;
+  nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::unordered_map<uint32_t, Timer> _timers;
   uint32_t _nextTimer;
@@ -625,7 +634,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     SNInstallImageCodec();
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
-    _workers = std::make_unique<nativium::Workers>(workerPlatform(baseURL, files, delegate), _ports);
+    _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports);
+    __weak SNEngine *weak = self;
+    _units = new nativium::UnitQueue([weak] {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weak drainUnits];
+      });
+    });
     _runtime = nativium::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -637,6 +652,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _workers->terminateAll();
   sn_ports_detach(_ports);
   delete _portsWake;
+  _units->close();
   _frames.clear();
   _timers.clear();
   _runtime.reset();
@@ -653,6 +669,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   dispatch_async(dispatch_get_main_queue(), ^{
     [weak drainPorts];
   });
+}
+
+- (void)drainUnits {
+  _units->drain([self](auto &&body) { enter(self, body); });
 }
 
 - (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
@@ -795,12 +815,21 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
   });
-  method(host, "beginPrint", 1, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
-    [engine->_delegate engineBeginPrint];
+  method(host, "snapshot", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    [engine->_delegate engineSnapshot:[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]];
+    return jsi::Value::undefined();
+  });
+  method(host, "beginPrint", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineBeginPrintScope:static_cast<uint32_t>(args[0].asNumber()) title:string(rt, args[1])];
     return jsi::Value::undefined();
   });
   method(host, "endPrint", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
     [engine->_delegate engineEndPrint];
+    return jsi::Value::undefined();
+  });
+  method(host, "loadLazyImages", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineLoadLazyImages];
     return jsi::Value::undefined();
   });
   method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
@@ -970,8 +999,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
-  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
-  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
+  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL", _units);
+  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
+  nativium::installTracks(rt, host, _units);
+  nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {

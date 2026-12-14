@@ -80,7 +80,26 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {
       android: {
-        manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
+        manifest: {
+          permissions: [
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+          ],
+          receivers: [
+            {
+              name: "dev.nativium.NotificationRescheduleReceiver",
+              exported: false,
+              intentFilters: [
+                {
+                  actions: [
+                    "android.intent.action.BOOT_COMPLETED",
+                    "android.intent.action.MY_PACKAGE_REPLACED",
+                  ],
+                },
+              ],
+            },
+          ],
+        },
       },
     },
   },
@@ -94,6 +113,7 @@ export const FAMILIES: Array<Family> = [
       ios: {
         entitlements: { "aps-environment": "development" },
         backgroundModes: ["remote-notification"],
+        pushService: true,
       },
       android: {
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
@@ -133,5 +153,40 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {},
     units: { ios: "NativiumGPU", android: "gpu" },
+  },
+  {
+    name: "webrtc",
+    globals: [
+      "RTCPeerConnection",
+      "RTCSessionDescription",
+      "RTCIceCandidate",
+      "RTCDataChannel",
+      "RTCRtpSender",
+      "RTCRtpReceiver",
+      "RTCRtpTransceiver",
+      "RTCTrackEvent",
+    ],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.CHANGE_NETWORK_STATE",
+          ],
+        },
+      },
+    },
+    units: { ios: "NativiumWebRTC", android: "webrtc" },
+  },
+  {
+    name: "wasm",
+    globals: ["WebAssembly"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumWasm", android: "wasm" },
   },
 ];
