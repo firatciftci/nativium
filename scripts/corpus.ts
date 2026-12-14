@@ -260,6 +260,8 @@ async function onDevice(
   platform: "ios" | "android",
   names: Array<string>,
 ): Promise<Array<Result>> {
+  const hub = process.env.CORPUS_HUB;
+  if (hub != null) return inNative(hub, platform, names);
   const device = process.env.SN_DEVICE;
   const udid = process.env.SN_SIMULATOR_UDID ?? "";
   const serial = process.env.ANDROID_SERIAL ?? "";

@@ -116,11 +116,15 @@ jsi::Object object(jsi::Runtime &rt, NSDictionary<NSString *, NSNumber *> *value
   return out;
 }
 
-double footprint() {
-  task_vm_info_data_t info;
+task_vm_info_data_t vmInfo() {
+  task_vm_info_data_t info = {};
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
-  return static_cast<double>(info.phys_footprint);
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return {};
+  return info;
+}
+
+double footprint() {
+  return static_cast<double>(vmInfo().phys_footprint);
 }
 
 struct PortsWake {
@@ -760,7 +764,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     NSMutableDictionary<NSString *, NSNumber *> *values = [[engine->_delegate engineStats] mutableCopy];
-    values[@"memoryBytes"] = @(footprint());
+    task_vm_info_data_t info = vmInfo();
+    values[@"memoryBytes"] = @(static_cast<double>(info.phys_footprint));
+    values[@"memoryPeakBytes"] = @(static_cast<double>(info.ledger_phys_footprint_peak));
     SnStats stats = sn_core_stats(engine->_core);
     values[@"restyled"] = @(stats.restyled);
     values[@"built"] = @(stats.built);
