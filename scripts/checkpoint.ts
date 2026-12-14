@@ -32,7 +32,7 @@ const steps: Array<{
   },
   { name: "corpus headless", command: ["pnpm", "run", "corpus", "headless"] },
   ...[
-    ["ios", "sn-shared"],
+    ["ios", "sn-ios"],
     ["android", "sn-android"],
   ].map(([lane = "", device = ""]) => ({
     name: `corpus ${lane}`,
