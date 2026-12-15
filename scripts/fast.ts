@@ -99,101 +99,112 @@ const generated = path.join(scratch, "nativium.h");
 const generatedCrypto = path.join(scratch, "nativium_crypto.h");
 const schema = path.join(scratch, "schema.json");
 const started = performance.now();
+const isMacPart = process.env.NATIVIUM_FAST_PART === "mac";
 const results = await Promise.all([
-  didPassInOrder([
-    {
-      name: "header",
-      command: "cbindgen",
-      args: [
-        "--config",
-        "crates/core/cbindgen.toml",
-        "--crate",
-        "nativium-core",
-        "--output",
-        generated,
-        "crates/core",
-      ],
-    },
-    {
-      name: "header matches",
-      command: "git",
-      args: [
-        "diff",
-        "--no-index",
-        "--exit-code",
-        "crates/core/include/nativium.h",
-        generated,
-      ],
-    },
-    {
-      name: "crypto header",
-      command: "cbindgen",
-      args: [
-        "--config",
-        "crates/crypto/cbindgen.toml",
-        "--crate",
-        "nativium-crypto",
-        "--output",
-        generatedCrypto,
-        "crates/crypto",
-      ],
-    },
-    {
-      name: "crypto header matches",
-      command: "git",
-      args: [
-        "diff",
-        "--no-index",
-        "--exit-code",
-        "crates/core/include/nativium_crypto.h",
-        generatedCrypto,
-      ],
-    },
-  ]),
-  didPassInOrder([
-    { name: "schema", command: "node", args: ["scripts/schema.ts", schema] },
-    {
-      name: "schema matches",
-      command: "git",
-      args: [
-        "diff",
-        "--no-index",
-        "--exit-code",
-        "packages/vite/schema.json",
-        schema,
-      ],
-    },
-  ]),
-  didPass({
-    name: "exclusions",
-    command: "node",
-    args: ["scripts/exclusions.ts"],
-    summary: (output) => output.trim(),
-  }),
-  didPass({
-    name: "gl glue",
-    command: "node",
-    args: ["scripts/gpu/generate-gl.ts", "--check"],
-    limit: 300,
-  }),
-  didPassInOrder([
-    { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
-    ...[
-      "hosts/ios/Sources/Nativium/Specs",
-      "hosts/ios/Sources/NativiumGeolocation/Specs",
-      "hosts/android/src/main/kotlin/dev/nativium/specs",
-    ].map((folder) => ({
-      name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,
-      command: "git",
-      args: [
-        "diff",
-        "--no-index",
-        "--exit-code",
-        folder,
-        path.join(scratch, folder),
-      ],
-    })),
-  ]),
+  (async () => {
+    if (isMacPart) return true;
+    const steps = await Promise.all([
+      didPassInOrder([
+        {
+          name: "header",
+          command: "cbindgen",
+          args: [
+            "--config",
+            "crates/core/cbindgen.toml",
+            "--crate",
+            "nativium-core",
+            "--output",
+            generated,
+            "crates/core",
+          ],
+        },
+        {
+          name: "header matches",
+          command: "git",
+          args: [
+            "diff",
+            "--no-index",
+            "--exit-code",
+            "crates/core/include/nativium.h",
+            generated,
+          ],
+        },
+        {
+          name: "crypto header",
+          command: "cbindgen",
+          args: [
+            "--config",
+            "crates/crypto/cbindgen.toml",
+            "--crate",
+            "nativium-crypto",
+            "--output",
+            generatedCrypto,
+            "crates/crypto",
+          ],
+        },
+        {
+          name: "crypto header matches",
+          command: "git",
+          args: [
+            "diff",
+            "--no-index",
+            "--exit-code",
+            "crates/core/include/nativium_crypto.h",
+            generatedCrypto,
+          ],
+        },
+      ]),
+      didPassInOrder([
+        {
+          name: "schema",
+          command: "node",
+          args: ["scripts/schema.ts", schema],
+        },
+        {
+          name: "schema matches",
+          command: "git",
+          args: [
+            "diff",
+            "--no-index",
+            "--exit-code",
+            "packages/vite/schema.json",
+            schema,
+          ],
+        },
+      ]),
+      didPass({
+        name: "exclusions",
+        command: "node",
+        args: ["scripts/exclusions.ts"],
+        summary: (output) => output.trim(),
+      }),
+      didPass({
+        name: "gl glue",
+        command: "node",
+        args: ["scripts/gpu/generate-gl.ts", "--check"],
+        limit: 300,
+      }),
+      didPassInOrder([
+        { name: "specs", command: "node", args: ["scripts/specs.ts", scratch] },
+        ...[
+          "hosts/ios/Sources/Nativium/Specs",
+          "hosts/ios/Sources/NativiumGeolocation/Specs",
+          "hosts/android/src/main/kotlin/dev/nativium/specs",
+        ].map((folder) => ({
+          name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,
+          command: "git",
+          args: [
+            "diff",
+            "--no-index",
+            "--exit-code",
+            folder,
+            path.join(scratch, folder),
+          ],
+        })),
+      ]),
+    ]);
+    return steps.every(Boolean);
+  })(),
   (async () => {
     const isReady = await didPassInOrder([
       {
@@ -210,6 +221,7 @@ const results = await Promise.all([
     ]);
     const done = await Promise.all([
       isReady &&
+        !isMacPart &&
         didPass({
           name: "check",
           command: "pnpm",
@@ -224,28 +236,29 @@ const results = await Promise.all([
           limit: 900,
           summary: vitestSummary,
         }),
-      didPassInOrder([
-        {
-          name: "clippy",
-          command: "cargo",
-          args: [
-            "clippy",
-            "--workspace",
-            "--all-targets",
-            "--",
-            "-D",
-            "warnings",
-          ],
-          limit: 900,
-        },
-        {
-          name: "cargo test",
-          command: "cargo",
-          args: ["test", "--workspace", "--all-targets"],
-          limit: 900,
-          summary: cargoSummary,
-        },
-      ]),
+      !isMacPart &&
+        didPassInOrder([
+          {
+            name: "clippy",
+            command: "cargo",
+            args: [
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings",
+            ],
+            limit: 900,
+          },
+          {
+            name: "cargo test",
+            command: "cargo",
+            args: ["test", "--workspace", "--all-targets"],
+            limit: 900,
+            summary: cargoSummary,
+          },
+        ]),
     ]);
     return done.every(Boolean);
   })(),
