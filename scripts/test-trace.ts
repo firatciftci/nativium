@@ -142,7 +142,7 @@ function pathOf(target: unknown): string | undefined {
 
 function inside(target: unknown): string | undefined {
   const given = pathOf(target);
-  if (given == null) return undefined;
+  if (given == null || given.includes("\0")) return undefined;
   if (!given.startsWith("file:") && /^[a-z][\w+.-]*:/i.test(given))
     return undefined;
   const file = given.startsWith("file:") ? fileURLToPath(given) : given;

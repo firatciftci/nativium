@@ -105,7 +105,8 @@ function load(): Cache {
 }
 
 function relative(file: string): string | undefined {
-  const name = path.relative(root, file);
+  if (file.includes("\0")) return undefined;
+  const name = path.relative(root, file.split("?", 1)[0] ?? file);
   return name.startsWith("..") || path.isAbsolute(name) ? undefined : name;
 }
 
@@ -256,7 +257,7 @@ const isOutput = (name: string) =>
   );
 
 const next: Cache = { version: VERSION, hashes: {}, global: [], files: {} };
-if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
+function save(): void {
   next.global = [...GLOBAL, ...configFiles(), ...recorded.global];
   for (const file of reusable)
     if (!audited.has(file)) next.files[file] = cache.files[file] ?? [];
@@ -271,6 +272,16 @@ if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
   for (const keys of [next.global, ...Object.values(next.files)])
     for (const key of keys) next.hashes[key] = fingerprint(key);
   writeFileSync(saved, JSON.stringify(next));
+}
+
+if (result.unhandledErrors.length === 0 && recorded.global.length > 0) {
+  try {
+    save();
+  } catch (error) {
+    next.files = {};
+    rmSync(saved, { force: true });
+    process.stdout.write(`test cache: not saved: ${String(error)}\n`);
+  }
 }
 
 const recordedCount = Object.keys(next.files).length;
