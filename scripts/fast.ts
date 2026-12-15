@@ -221,13 +221,13 @@ const results = await Promise.all([
     ]);
     const done = await Promise.all([
       isReady &&
-        !isMacPart &&
-        didPass({
-          name: "check",
-          command: "pnpm",
-          args: ["run", "check"],
-          limit: 600,
-        }),
+        (isMacPart ||
+          didPass({
+            name: "check",
+            command: "pnpm",
+            args: ["run", "check"],
+            limit: 600,
+          })),
       isReady &&
         didPass({
           name: "vitest",
@@ -236,7 +236,7 @@ const results = await Promise.all([
           limit: 900,
           summary: vitestSummary,
         }),
-      !isMacPart &&
+      isMacPart ||
         didPassInOrder([
           {
             name: "clippy",
