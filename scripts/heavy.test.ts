@@ -17,17 +17,32 @@ import { promisify } from "node:util";
 import { expect, it } from "vitest";
 
 const root = path.resolve(import.meta.dirname, "..");
-const XCRUN = `#!/bin/sh
+const XCRUN = String.raw`#!/bin/sh
+clone="$SN_FAKE_STATE.clone"
 case "$2" in
-  list) printf '{"devices":{"runtime":[{"udid":"SN-FAKE","name":"sn-fake","state":"%s"}]}}' "$(cat "$SN_FAKE_STATE")" ;;
-  boot) echo Booted > "$SN_FAKE_STATE"; echo boot >> "$SN_FAKE_LOG" ;;
+  list)
+    entries="{\"udid\":\"SN-FAKE\",\"name\":\"sn-fake\",\"state\":\"$(cat "$SN_FAKE_STATE")\"}"
+    [ -f "$clone" ] && entries="$entries,{\"udid\":\"SN-CLONE\",\"name\":\"sn-run\",\"state\":\"$(cat "$clone")\"}"
+    printf '{"devices":{"runtime":[%s]}}' "$entries" ;;
+  clone) echo Shutdown > "$clone"; echo clone >> "$SN_FAKE_LOG"; echo SN-CLONE ;;
+  boot) echo Booted > "$clone"; echo boot >> "$SN_FAKE_LOG" ;;
   bootstatus) echo bootstatus >> "$SN_FAKE_LOG"; grep -q boot "$SN_FAKE_LOG" || sleep 60 ;;
+  rename|shutdown) echo "$2" >> "$SN_FAKE_LOG" ;;
+  delete) rm -f "$clone"; echo delete >> "$SN_FAKE_LOG" ;;
+esac
+`;
+
+const ADB = String.raw`#!/bin/sh
+case "$*" in
+  devices) printf 'List of devices attached\nemulator-5584\tdevice\n' ;;
+  *"emu avd name"*) printf 'sn-fake\nOK\n' ;;
+  *getprop*) echo 1 ;;
 esac
 `;
 
 async function onFakeSimulator(
   state: string,
-): Promise<{ seen: string; calls: string }> {
+): Promise<{ seen: string; calls: string; stderr: string }> {
   const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
   const bin = path.join(home, "bin");
   mkdirSync(bin);
@@ -37,29 +52,38 @@ async function onFakeSimulator(
   const log = path.join(home, "log");
   writeFileSync(stateFile, state);
   writeFileSync(log, "");
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    [
-      "scripts/heavy.ts",
-      "--device=sn-fake",
-      "sh",
-      "-c",
-      'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE")"',
-    ],
-    {
-      cwd: root,
-      timeout: 20_000,
-      env: {
-        ...process.env,
-        HOME: home,
-        PATH: `${bin}:${process.env.PATH ?? ""}`,
-        SN_HEAVY_LOCK: "held",
-        SN_FAKE_STATE: stateFile,
-        SN_FAKE_LOG: log,
+  let result: { stdout: string; stderr: string };
+  try {
+    result = await promisify(execFile)(
+      process.execPath,
+      [
+        "scripts/heavy.ts",
+        "--device=sn-fake",
+        "sh",
+        "-c",
+        'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE.clone") $(cat "$SN_FAKE_STATE")"',
+      ],
+      {
+        cwd: root,
+        timeout: 20_000,
+        env: {
+          ...process.env,
+          HOME: home,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          SN_HEAVY_LOCK: "held",
+          SN_FAKE_STATE: stateFile,
+          SN_FAKE_LOG: log,
+        },
       },
-    },
-  );
-  return { seen: stdout.trim(), calls: readFileSync(log, "utf8") };
+    );
+  } catch (error) {
+    result = error as { stdout: string; stderr: string };
+  }
+  return {
+    seen: result.stdout.trim(),
+    calls: readFileSync(log, "utf8"),
+    stderr: result.stderr,
+  };
 }
 
 it("names a holder that has kept its budget for over 30 minutes while it waits", async () => {
@@ -162,23 +186,23 @@ it("admits jobs in arrival order, so a small job waits behind a large one", asyn
 }, 30_000);
 
 it.runIf(process.platform === "darwin")(
-  "boots a shut-down simulator before the command runs",
+  "runs on a fresh clone of the golden simulator and deletes the clone afterward",
   async () => {
     expect(await onFakeSimulator("Shutdown")).toEqual({
-      seen: "SN-FAKE Booted",
-      calls: "boot\nbootstatus\n",
+      seen: "SN-CLONE Booted Shutdown",
+      calls: "clone\nboot\nbootstatus\nrename\nshutdown\ndelete\n",
+      stderr: "",
     });
   },
   30_000,
 );
 
 it.runIf(process.platform === "darwin")(
-  "skips bootstatus on a booted simulator, where it can hang",
+  "refuses to run on a golden simulator that someone booted",
   async () => {
-    expect(await onFakeSimulator("Booted")).toEqual({
-      seen: "SN-FAKE Booted",
-      calls: "",
-    });
+    const { seen, calls, stderr } = await onFakeSimulator("Booted");
+    expect({ seen, calls }).toEqual({ seen: "", calls: "" });
+    expect(stderr).toContain("must stay shut down");
   },
   30_000,
 );
@@ -187,8 +211,21 @@ function fakeDevice(): { home: string; env: NodeJS.ProcessEnv; lease: string } {
   const home = mkdtempSync(path.join(os.tmpdir(), "nativium-heavy-"));
   const bin = path.join(home, "bin");
   mkdirSync(bin);
-  writeFileSync(path.join(bin, "xcrun"), XCRUN);
+  writeFileSync(
+    path.join(bin, "xcrun"),
+    "#!/bin/sh\nprintf '{\"devices\":{}}'\n",
+  );
   chmodSync(path.join(bin, "xcrun"), 0o755);
+  const sdk = path.join(home, "sdk");
+  mkdirSync(path.join(sdk, "emulator"), { recursive: true });
+  mkdirSync(path.join(sdk, "platform-tools"));
+  writeFileSync(
+    path.join(sdk, "emulator", "emulator"),
+    "#!/bin/sh\necho sn-fake\n",
+  );
+  writeFileSync(path.join(sdk, "platform-tools", "adb"), ADB);
+  chmodSync(path.join(sdk, "emulator", "emulator"), 0o755);
+  chmodSync(path.join(sdk, "platform-tools", "adb"), 0o755);
   const state = path.join(home, "state");
   writeFileSync(state, "Booted");
   writeFileSync(path.join(home, "log"), "");
@@ -200,6 +237,8 @@ function fakeDevice(): { home: string; env: NodeJS.ProcessEnv; lease: string } {
       HOME: home,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       SN_HEAVY_LOCK: "held",
+      ANDROID_HOME: sdk,
+      ANDROID_SDK_ROOT: sdk,
       SN_FAKE_STATE: state,
       SN_FAKE_LOG: path.join(home, "log"),
     },

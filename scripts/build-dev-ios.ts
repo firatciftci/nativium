@@ -9,7 +9,7 @@ const { values, positionals } = parseArgs({
   options: { device: { type: "string" } },
   allowPositionals: true,
 });
-const { device = "sn-ios" } = values;
+const device = values.device ?? process.env.SN_SIMULATOR_UDID ?? "sn-ios";
 const [target] = positionals;
 const root =
   target == null

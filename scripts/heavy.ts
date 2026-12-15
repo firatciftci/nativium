@@ -14,7 +14,12 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, avdSerial, devices } from "./adb.ts";
-import { simctl } from "./simctl.ts";
+import {
+  cloneSimulator,
+  discardSimulator,
+  simctl,
+  sweepClones,
+} from "./simctl.ts";
 
 type Holder = { pid: number; budget: number; protocol: number };
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
@@ -416,10 +421,45 @@ function hold(child: ChildProcess, leased: string | undefined): void {
   }
 }
 
+function freshSimulator(golden: string): string {
+  const all = listSimulators();
+  sweepClones(all);
+  if (
+    all.some((device) => device.udid === golden && device.state !== "Shutdown")
+  )
+    throw new Error(
+      `heavy: ${deviceName ?? golden} is a golden simulator and must stay shut down; each run gets its own clone`,
+    );
+  const udid = cloneSimulator(golden, `sn-run-${process.pid}`);
+  process.on("exit", () => discardSimulator(udid));
+  return udid;
+}
+
+async function prepare(
+  device: Device | undefined,
+): Promise<{
+  udid: string | undefined;
+  serial: string | undefined;
+  isBootedFirst: boolean;
+}> {
+  const golden = device?.env.SN_SIMULATOR_UDID;
+  const udid = golden == null ? undefined : freshSimulator(golden);
+  if (udid != null) bootSimulator(udid);
+  const serial = device?.env.ANDROID_SERIAL;
+  if (serial != null && deviceName != null)
+    await bootRemote(deviceName, serial);
+  const isBootedFirst = serial != null && isBooted(serial);
+  if (serial != null && isBootedFirst) stopStaleApps(serial);
+  return { udid, serial, isBootedFirst };
+}
+
 async function run(): Promise<void> {
-  const leased = deviceName == null ? undefined : await lease(deviceName);
-  if (leased != null) owned.push(leased);
   const device = deviceName == null ? undefined : resolveDevice(deviceName);
+  const leased =
+    deviceName == null || device?.platform === "ios"
+      ? undefined
+      : await lease(deviceName);
+  if (leased != null) owned.push(leased);
   const budget = Number(options.get("mem") ?? defaultBudget(device));
   if (!Number.isSafeInteger(budget))
     throw new TypeError("heavy: --mem takes a whole number of megabytes");
@@ -427,19 +467,14 @@ async function run(): Promise<void> {
     const holder = await acquire(budget);
     owned.push(holder, `${holder}.protocol`);
   }
-  const udid = device?.env.SN_SIMULATOR_UDID;
-  if (udid != null) bootSimulator(udid);
-  const serial = device?.env.ANDROID_SERIAL;
-  if (serial != null && deviceName != null)
-    await bootRemote(deviceName, serial);
-  const isBootedFirst = serial != null && isBooted(serial);
-  if (serial != null && isBootedFirst) stopStaleApps(serial);
+  const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
     detached: true,
     env: {
       ...process.env,
       ...device?.env,
+      ...(udid != null && { SN_SIMULATOR_UDID: udid }),
       ...(deviceName != null && { SN_DEVICE: deviceName }),
       SN_HEAVY_LOCK: "held",
       NODE_OPTIONS:
@@ -447,6 +482,8 @@ async function run(): Promise<void> {
     },
   });
   hold(child, leased);
+  if (udid != null && child.pid != null)
+    simctl(["rename", udid, `sn-run-${process.pid}-${child.pid}`]);
   let isRunning = true;
   child.on("exit", (code, signal) => {
     isRunning = false;
