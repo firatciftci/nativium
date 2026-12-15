@@ -1,10 +1,11 @@
 import { render } from "@nativium/svelte/headless";
-import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { afterAll, expect } from "vitest";
+import { isolatedFixture, sharded, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollMarkerActions";
 const FRAMES = 4;
 
+const { group, test } = sharded();
 const oracle = await startOracle();
 const { page } = oracle;
 
@@ -188,15 +189,11 @@ function tabs(count: number): Array<Step> {
   return Array.from({ length: count }, () => ({ key: "Tab" }));
 }
 
-describe("scroll markers", () => {
+group("scroll markers", () => {
   for (const [name, steps] of CASES)
-    it(
-      `${name} matches Chromium`,
-      async () => {
-        expect(await headless(steps)).toEqual(await chromium(steps));
-      },
-      ORACLE_TIMEOUT,
-    );
+    test(`${name} matches Chromium`, async () => {
+      expect(await headless(steps)).toEqual(await chromium(steps));
+    });
 });
 
 const TARGETS = "ScrollTargetGroup";
@@ -255,15 +252,11 @@ const TARGET_CASES: Array<[string, Array<TargetStep>]> = [
   ["clicked then scrolled", [{ anchor: 2 }, { top: 10 }]],
 ];
 
-describe("scroll target groups", () => {
+group("scroll target groups", () => {
   for (const [name, steps] of TARGET_CASES)
-    it(
-      `${name} matches Chromium`,
-      async () => {
-        expect(await headlessTargets(steps)).toEqual(
-          await chromiumTargets(steps),
-        );
-      },
-      ORACLE_TIMEOUT,
-    );
+    test(`${name} matches Chromium`, async () => {
+      expect(await headlessTargets(steps)).toEqual(
+        await chromiumTargets(steps),
+      );
+    });
 });

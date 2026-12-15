@@ -19,7 +19,7 @@ export default defineConfig({
       "scripts/test-chromium.ts",
       "packages/cli/test/frameworks/release.ts",
     ],
-    setupFiles: ["scripts/test-watchdog.ts"],
+    setupFiles: ["scripts/test-watchdog.ts", "scripts/test-trace-setup.ts"],
     ...(process.env.NATIVIUM_TEST_WORKERS != null && {
       maxWorkers: process.env.NATIVIUM_TEST_WORKERS,
     }),

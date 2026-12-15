@@ -1,0 +1,513 @@
+import { Buffer } from "node:buffer";
+import childProcess from "node:child_process";
+import fs from "node:fs";
+import module from "node:module";
+import path from "node:path";
+import process from "node:process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import workerThreads from "node:worker_threads";
+
+export type Entry =
+  | { kind: "read" | "tree" | "write"; path: string }
+  | { kind: "opaque"; reason: string; at?: string }
+  | { kind: "provide"; key: string; value: string };
+
+export type Tracer = {
+  begin: (file: string) => void;
+  emit: (entry: Entry) => void;
+};
+
+type Access = "read" | "tree" | "write";
+
+const PURE_ADDONS = new Set([
+  "@rolldown/binding initTraceSubscriber",
+  "@rolldown/binding startAsyncRuntime",
+  "@rolldown/binding shutdownAsyncRuntime",
+  "@rolldown/binding trackOutputExternalMemory",
+  "@rolldown/binding parse",
+  "@rolldown/binding parseSync",
+  "@rolldown/binding TsconfigCache",
+  "@rolldown/binding enhancedTransformSync",
+  "@rolldown/binding BindingCallableBuiltinPlugin",
+  "@solidjs/compiler transform",
+  "@solidjs/compiler transformSourceNames",
+  "@solidjs/compiler transformLazy",
+  "@solidjs/compiler transformRefresh",
+  "@oxfmt/binding format",
+  "@oxc-parser/binding parseSync",
+  "@oxc-parser/binding rawTransferSupported",
+  "@rollup/rollup parse",
+  "@rollup/rollup parseAsync",
+  "@rollup/rollup xxhashBase64Url",
+  "@astrojs/compiler-binding compileAstroSync",
+  "@astrojs/compiler-binding extractStylesSync",
+  "lightningcss transform",
+]);
+const PURE_COMMANDS = new Set([
+  "sw_vers -productVersion",
+  "git rev-list --max-parents=0 HEAD",
+  "git worktree list --porcelain",
+]);
+const BUNDLERS = new Set(["@rolldown/binding BindingBundler"]);
+const LISTING_FLAGS = new Set([
+  "-z",
+  "-c",
+  "--cached",
+  "-s",
+  "--stage",
+  "-m",
+  "--modified",
+  "-o",
+  "--others",
+  "--exclude-standard",
+  "--full-name",
+]);
+const READS = [
+  "readFile",
+  "exists",
+  "stat",
+  "lstat",
+  "access",
+  "readlink",
+  "realpath",
+  "opendir",
+];
+const WRITES = [
+  "writeFile",
+  "appendFile",
+  "mkdir",
+  "rm",
+  "rmdir",
+  "unlink",
+  "truncate",
+  "utimes",
+  "chmod",
+];
+const SPAWNS = ["spawn", "spawnSync", "execFile", "execFileSync"];
+
+const directory = process.env.NATIVIUM_TEST_TRACE;
+const root = path.resolve(import.meta.dirname, "..");
+const home = process.env.HOME ?? "";
+const browsers =
+  process.env.PLAYWRIGHT_BROWSERS_PATH ??
+  path.join(
+    home,
+    process.platform === "darwin" ? "Library/Caches" : ".cache",
+    "ms-playwright",
+  );
+const hermes = path.join(home, ".cache/nativium/hermes");
+const openFile = fs.openSync;
+const writeFile = fs.writeSync;
+const realpath = fs.realpathSync;
+const hasFile = fs.existsSync;
+const seen = new Set<string>();
+const state = { file: process.env.NATIVIUM_TEST_TRACE_FILE ?? "", fd: -1 };
+
+function emit(entry: Entry): void {
+  if (directory == null || state.file === "") return;
+  const key = `${state.file}\0${JSON.stringify(entry)}`;
+  if (seen.has(key)) return;
+  seen.add(key);
+  if (entry.kind === "opaque") {
+    const at = new Error("trace").stack
+      ?.split("\n")
+      .slice(1)
+      .find((line) => !line.includes(import.meta.url))
+      ?.trim();
+    if (at != null) entry.at = at;
+  }
+  if (state.fd < 0)
+    state.fd = openFile(
+      path.join(directory, `${process.pid}-${workerThreads.threadId}.jsonl`),
+      "a",
+    );
+  writeFile(state.fd, `${JSON.stringify({ file: state.file, ...entry })}\n`);
+}
+
+function isOutside(name: string): boolean {
+  return name.startsWith("..") || path.isAbsolute(name);
+}
+
+function hasNodeModules(name: string): boolean {
+  return name.split(path.sep).includes("node_modules");
+}
+
+function pathOf(target: unknown): string | undefined {
+  if (typeof target === "string") return target;
+  if (target instanceof URL) return target.href;
+  if (Buffer.isBuffer(target)) return target.toString("utf8");
+  return undefined;
+}
+
+function inside(target: unknown): string | undefined {
+  const given = pathOf(target);
+  if (given == null) return undefined;
+  if (!given.startsWith("file:") && /^[a-z][\w+.-]*:/i.test(given))
+    return undefined;
+  const file = given.startsWith("file:") ? fileURLToPath(given) : given;
+  let relative = path.relative(root, path.resolve(file));
+  if (isOutside(relative)) return undefined;
+  if (hasNodeModules(relative)) {
+    try {
+      relative = path.relative(root, realpath(path.join(root, relative)));
+    } catch {
+      return undefined;
+    }
+    if (isOutside(relative) || hasNodeModules(relative)) return undefined;
+  }
+  if (relative === ".git" || relative.startsWith(`.git${path.sep}`))
+    return undefined;
+  return relative === "" ? "." : relative;
+}
+
+function note(kind: Access, target: unknown): void {
+  const relative = inside(target);
+  if (relative != null) emit({ kind, path: relative });
+}
+
+function opaque(reason: string): void {
+  emit({ kind: "opaque", reason });
+}
+
+function wrap(
+  table: object,
+  name: string,
+  before: (args: Array<unknown>) => void,
+): void {
+  const original: unknown = Reflect.get(table, name);
+  if (typeof original !== "function") return;
+  const wrapped = function (this: unknown, ...args: Array<unknown>): unknown {
+    before(args);
+    return Reflect.apply(original, this, args) as unknown;
+  };
+  for (const key of Reflect.ownKeys(original)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(original, key);
+    if (key === "prototype" || descriptor == null) continue;
+    const custom: unknown = descriptor.value;
+    if (typeof custom === "function" && key === promisify.custom)
+      descriptor.value = function (
+        this: unknown,
+        ...args: Array<unknown>
+      ): unknown {
+        before(args);
+        return Reflect.apply(custom, this, args) as unknown;
+      };
+    Object.defineProperty(wrapped, key, descriptor);
+  }
+  Reflect.set(table, name, wrapped);
+}
+
+function field(options: unknown, key: string): unknown {
+  return typeof options === "object" && options != null
+    ? Reflect.get(options, key)
+    : undefined;
+}
+
+function openFlags(flags: unknown): Array<Access> {
+  if (flags == null) return ["read"];
+  if (typeof flags === "number") {
+    const access = flags & 3;
+    if (access === fs.constants.O_RDONLY) return ["read"];
+    return access === fs.constants.O_RDWR ? ["read", "write"] : ["write"];
+  }
+  const text = String(flags);
+  if (text.includes("+")) return ["read", "write"];
+  return [/[wa]/.test(text) ? "write" : "read"];
+}
+
+function watch(table: object, names: Array<string>, kinds: Array<Access>) {
+  for (const name of names)
+    wrap(table, name, (args) => {
+      for (const [index, kind] of kinds.entries()) note(kind, args[index]);
+    });
+}
+
+function patchFileSystem(table: object, isSync: boolean): void {
+  const names = (...bases: Array<string>) =>
+    isSync ? bases.flatMap((base) => [base, `${base}Sync`]) : bases;
+  watch(table, names(...READS), ["read"]);
+  watch(table, names(...WRITES), ["write"]);
+  watch(table, names("copyFile"), ["read", "write"]);
+  watch(table, names("cp"), ["tree", "write"]);
+  watch(table, names("rename", "symlink", "link"), ["write", "write"]);
+  for (const name of names("readdir"))
+    wrap(table, name, (args) => {
+      note(field(args[1], "recursive") === true ? "tree" : "read", args[0]);
+    });
+  for (const name of names("open"))
+    wrap(table, name, (args) => {
+      const kinds = openFlags(args[1]);
+      for (const kind of kinds) note(kind, args[0]);
+    });
+  for (const name of names("glob")) wrap(table, name, () => opaque("fs.glob"));
+  if (!isSync) return;
+  watch(table, ["createReadStream"], ["read"]);
+  watch(table, ["createWriteStream"], ["write"]);
+}
+
+function resolveCommand(command: string): string {
+  if (command.includes("/")) return path.resolve(command);
+  const folders = (process.env.PATH ?? "").split(path.delimiter);
+  for (const folder of folders) {
+    const candidate = path.join(folder, command);
+    if (hasFile(candidate)) return candidate;
+  }
+  return command;
+}
+
+function withTrace(env: unknown): Record<string, unknown> {
+  const base: Record<string, unknown> =
+    typeof env === "object" && env != null ? { ...env } : { ...process.env };
+  const preload = `--import=${import.meta.url}`;
+  const options =
+    typeof base.NODE_OPTIONS === "string" ? base.NODE_OPTIONS : "";
+  return {
+    ...base,
+    NODE_OPTIONS: options.includes(preload)
+      ? options
+      : `${options} ${preload}`.trim(),
+    NATIVIUM_TEST_TRACE: directory,
+    NATIVIUM_TEST_TRACE_FILE: state.file,
+  };
+}
+
+function isNode(command: string, resolved: string): boolean {
+  const name = path.basename(command);
+  return (
+    name === "node" ||
+    name === "pnpm" ||
+    resolved === process.execPath ||
+    resolved.includes(`${path.sep}node_modules${path.sep}.bin${path.sep}`)
+  );
+}
+
+function listedSpecs(args: Array<unknown>): Array<string> | undefined {
+  const separator = args.indexOf("--");
+  const specs: Array<string> = [];
+  for (const [index, arg] of args.entries()) {
+    if (typeof arg !== "string") return undefined;
+    const isSpec = separator === -1 ? !arg.startsWith("-") : index > separator;
+    if (isSpec) specs.push(arg);
+    else if (arg !== "--" && !LISTING_FLAGS.has(arg)) return undefined;
+  }
+  const kept = specs.filter((spec) => !/^:[!^]/.test(spec));
+  return kept.some((spec) => spec.startsWith(":")) ? undefined : kept;
+}
+
+function didTraceGitFiles(args: Array<unknown>, options: unknown): boolean {
+  const specs = args[0] === "ls-files" ? listedSpecs(args.slice(1)) : undefined;
+  if (specs == null) return false;
+  const cwd = field(options, "cwd");
+  const base = typeof cwd === "string" ? cwd : process.cwd();
+  for (const spec of specs) note("tree", path.resolve(base, spec));
+  return true;
+}
+
+function classify(
+  command: string,
+  args: Array<unknown>,
+  options: unknown,
+): unknown {
+  const line = [command, ...args].join(" ");
+  if (PURE_COMMANDS.has(line)) return options;
+  const shell = field(options, "shell");
+  if (shell != null && shell !== false) {
+    opaque(`shell ${line.slice(0, 80)}`);
+    return options;
+  }
+  const resolved = resolveCommand(command);
+  if (isNode(command, resolved))
+    return {
+      ...(typeof options === "object" && options),
+      env: withTrace(field(options, "env")),
+    };
+  if (path.basename(command) === "git" && didTraceGitFiles(args, options))
+    return options;
+  if (inside(resolved) != null) noteBinary(resolved, args);
+  else if (!resolved.startsWith(browsers) && !resolved.startsWith(hermes))
+    opaque(`spawn ${path.basename(command)}`);
+  return options;
+}
+
+function noteBinary(binary: string, args: Array<unknown>): void {
+  note("read", binary);
+  for (const arg of args)
+    if (typeof arg === "string" && hasFile(arg)) note("read", arg);
+}
+
+function patchSpawn(name: string): void {
+  wrap(childProcess, name, (args) => {
+    if (state.file === "") return;
+    const [command, list] = args;
+    if (typeof command !== "string") {
+      opaque("spawn");
+      return;
+    }
+    const at = Array.isArray(list) ? 2 : 1;
+    const options = typeof args[at] === "function" ? undefined : args[at];
+    const replaced = classify(
+      command,
+      Array.isArray(list) ? list : [],
+      options,
+    );
+    if (replaced === options) return;
+    if (typeof args[at] === "function") args.splice(at, 0, replaced);
+    else args[at] = replaced;
+  });
+}
+
+function patchFork(): void {
+  wrap(childProcess, "fork", (args) => {
+    if (state.file === "") return;
+    note("read", args[0]);
+    const at = Array.isArray(args[1]) ? 2 : 1;
+    const options = args[at];
+    args[at] = {
+      ...(typeof options === "object" && options),
+      env: withTrace(field(options, "env")),
+    };
+    if (at === 2 && !Array.isArray(args[1])) args[1] = [];
+  });
+  for (const name of ["exec", "execSync"])
+    wrap(childProcess, name, (args) => {
+      const command = String(args[0]);
+      if (!PURE_COMMANDS.has(command))
+        opaque(`${name} ${command.slice(0, 80)}`);
+    });
+}
+
+function patchThreads(): void {
+  const Thread = workerThreads.Worker;
+  class TracedThread extends Thread {
+    constructor(filename: string | URL, options?: workerThreads.WorkerOptions) {
+      if (state.file === "") {
+        super(filename, options);
+        return;
+      }
+      const preload = `import(${JSON.stringify(import.meta.url)})`;
+      if (options?.eval === true) {
+        super(
+          `${preload}.then(() => eval(${JSON.stringify(String(filename))}))`,
+          options,
+        );
+        return;
+      }
+      const href =
+        filename instanceof URL
+          ? filename.href
+          : /^(?:file|data):/.test(filename)
+            ? filename
+            : pathToFileURL(path.resolve(filename)).href;
+      super(`${preload}.then(() => import(${JSON.stringify(href)}))`, {
+        ...options,
+        eval: true,
+      });
+    }
+  }
+  Reflect.set(workerThreads, "Worker", TracedThread);
+}
+
+function addonName(filename: string): string {
+  const tail = filename.split(`node_modules${path.sep}`).at(-1) ?? filename;
+  const [scope = filename, name = ""] = tail.split(path.sep);
+  return (scope.startsWith("@") ? `${scope}/${name}` : scope).replace(
+    /-(?:darwin|linux|win32|android|freebsd)-.*$/,
+    "",
+  );
+}
+
+function watched(bundler: object): object {
+  const record = () => {
+    const files: unknown = Reflect.apply(
+      Reflect.get(bundler, "getWatchFiles") as (
+        ...args: Array<unknown>
+      ) => unknown,
+      bundler,
+      [],
+    );
+    if (!Array.isArray(files)) {
+      opaque("bundler without watch files");
+      return;
+    }
+    for (const file of files) note("read", file);
+  };
+  return new Proxy(bundler, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== "function") return value;
+      if (key !== "generate" && key !== "write")
+        return (...args: Array<unknown>): unknown =>
+          Reflect.apply(value, target, args) as unknown;
+      return async (...args: Array<unknown>): Promise<unknown> => {
+        try {
+          return (await Reflect.apply(value, target, args)) as unknown;
+        } finally {
+          record();
+        }
+      };
+    },
+  });
+}
+
+function guard(table: object, name: string): void {
+  for (const key of Object.keys(table)) {
+    const value: unknown = Reflect.get(table, key);
+    if (typeof value !== "function" || PURE_ADDONS.has(`${name} ${key}`))
+      continue;
+    const reason = `addon ${name} ${key}`;
+    Reflect.set(
+      table,
+      key,
+      new Proxy(value, {
+        apply(callee, receiver, list) {
+          opaque(reason);
+          return Reflect.apply(callee, receiver, list) as unknown;
+        },
+        construct(callee, list, newTarget) {
+          const made = Reflect.construct(callee, list, newTarget) as object;
+          if (BUNDLERS.has(`${name} ${key}`)) return watched(made);
+          opaque(reason);
+          return made;
+        },
+      }),
+    );
+  }
+}
+
+function patchAddons(): void {
+  const dlopen = process.dlopen.bind(process);
+  process.dlopen = (target: { exports: object }, filename, ...rest) => {
+    dlopen(target, filename, ...rest);
+    if (inside(filename) != null) {
+      note("read", filename);
+      return;
+    }
+    const name = addonName(filename);
+    if (name !== "fsevents") guard(target.exports, name);
+  };
+}
+
+if (directory != null) {
+  patchFileSystem(fs, true);
+  patchFileSystem(fs.promises, false);
+  for (const name of SPAWNS) patchSpawn(name);
+  patchFork();
+  patchThreads();
+  patchAddons();
+  module.registerHooks({
+    load(url, context, next) {
+      note("read", url);
+      return next(url, context);
+    },
+  });
+  module.syncBuiltinESMExports();
+  const tracer: Tracer = {
+    begin(file) {
+      state.file = inside(file) ?? "";
+      process.env.NATIVIUM_TEST_TRACE_FILE = state.file;
+    },
+    emit,
+  };
+  Reflect.set(globalThis, Symbol.for("nativium.trace"), tracer);
+}

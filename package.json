@@ -102,6 +102,7 @@
   },
   "imports": {
     "#cli/*": "./packages/cli/src/*.ts",
+    "#cli-test/*": "./packages/cli/test/*.ts",
     "#core/*": "./packages/core/src/*.ts",
     "#core-test/*": "./packages/core/test/*.ts",
     "#corpus/*": "./apps/corpus/src/*.ts",
