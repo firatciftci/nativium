@@ -301,14 +301,18 @@ function bootSimulator(udid: string): void {
     );
 }
 
-function readRemote(): { host: string; ports: Record<string, number> } | null {
+function readRemote(): {
+  host: string;
+  start: string;
+  ports: Record<string, number>;
+} | null {
   try {
     return JSON.parse(
       readFileSync(
         path.join(os.homedir(), ".config", "nativium", "emulators.json"),
         "utf8",
       ),
-    ) as { host: string; ports: Record<string, number> };
+    ) as { host: string; start: string; ports: Record<string, number> };
   } catch {
     return null;
   }
@@ -377,10 +381,7 @@ function stopStaleApps(serial: string): void {
 
 async function bootRemote(name: string, serial: string): Promise<void> {
   if (remote == null || isBooted(serial)) return;
-  output("ssh", [
-    remote.host,
-    `launchctl kickstart gui/$(id -u)/dev.nativium.emu.${name}`,
-  ]);
+  output("ssh", [remote.host, remote.start.split("{name}").join(name)]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {
     if (Date.now() > deadline)
