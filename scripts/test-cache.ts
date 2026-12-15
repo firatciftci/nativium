@@ -214,9 +214,26 @@ const vitest = await createVitest({
   experimental: { recordDependencies: true },
 });
 await vitest.standalone();
-const specifications = await vitest.globTestSpecifications();
 const fileOf = (specification: TestSpecification) =>
   relative(specification.moduleId) ?? specification.moduleId;
+const MAC = [
+  "tools/oracle/**",
+  "**/*-chromium.test.ts",
+  "packages/core/test/editing.test.ts",
+  "packages/core/test/editor.test.ts",
+  "packages/core/test/dom.test.ts",
+  "packages/cli/test/build.test.ts",
+  "packages/cli/test/head.test.ts",
+  "packages/cli/test/computed-worker.test.ts",
+];
+const part = process.env.NATIVIUM_FAST_PART;
+const globbed = await vitest.globTestSpecifications();
+const specifications = globbed.filter(
+  (specification) =>
+    part == null ||
+    MAC.some((pattern) => path.matchesGlob(fileOf(specification), pattern)) ===
+      (part === "mac"),
+);
 const reusable = new Set<string>();
 for (const specification of specifications) {
   const file = fileOf(specification);
