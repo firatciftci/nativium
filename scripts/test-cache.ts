@@ -225,6 +225,9 @@ const MAC = [
   "packages/cli/test/build.test.ts",
   "packages/cli/test/head.test.ts",
   "packages/cli/test/computed-worker.test.ts",
+  "packages/cli/test/discard.test.ts",
+  "packages/cli/test/navigation-documents.test.ts",
+  "packages/cli/test/navigation-transitions.test.ts",
 ];
 const part = process.env.NATIVIUM_FAST_PART;
 const globbed = await vitest.globTestSpecifications();
