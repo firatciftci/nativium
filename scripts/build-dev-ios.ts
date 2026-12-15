@@ -1,5 +1,6 @@
 import { devShell } from "nativium/internal/build";
 import { buildIosDevApp } from "nativium/internal/ios";
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
@@ -16,5 +17,37 @@ const root =
     ? path.resolve(import.meta.dirname, "..")
     : path.resolve(target);
 process.chdir(root);
-const app = await buildIosDevApp(await devShell(root, "ios"));
+const shell = await devShell(root, "ios");
+const built = path.join(
+  root,
+  ".nativium",
+  "dev-ios",
+  "build",
+  "Build",
+  "Products",
+  "Debug-iphonesimulator",
+  `${shell.product}.app`,
+);
+
+function builtStamp(): string | null {
+  try {
+    return execFileSync(
+      "plutil",
+      [
+        "-extract",
+        "nativiumSourceStamp",
+        "raw",
+        path.join(built, "Info.plist"),
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+  } catch {
+    return null;
+  }
+}
+
+const app =
+  shell.stamp != null && builtStamp() === shell.stamp
+    ? built
+    : await buildIosDevApp(shell);
 simctl(["install", device, app]);

@@ -17,6 +17,7 @@ import { adb, adbPath, avdSerial, devices } from "./adb.ts";
 import {
   cloneSimulator,
   discardSimulator,
+  holdClone,
   simctl,
   sweepClones,
 } from "./simctl.ts";
@@ -475,15 +476,16 @@ async function run(): Promise<void> {
       ...process.env,
       ...device?.env,
       ...(udid != null && { SN_SIMULATOR_UDID: udid }),
-      ...(deviceName != null && { SN_DEVICE: deviceName }),
+      ...(deviceName != null && {
+        SN_DEVICE: udid == null ? deviceName : `sn-run-${process.pid}`,
+      }),
       SN_HEAVY_LOCK: "held",
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
     },
   });
   hold(child, leased);
-  if (udid != null && child.pid != null)
-    simctl(["rename", udid, `sn-run-${process.pid}-${child.pid}`]);
+  if (udid != null && child.pid != null) holdClone(udid, child.pid);
   let isRunning = true;
   child.on("exit", (code, signal) => {
     isRunning = false;

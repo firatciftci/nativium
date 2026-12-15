@@ -27,7 +27,7 @@ case "$2" in
   clone) echo Shutdown > "$clone"; echo clone >> "$SN_FAKE_LOG"; echo SN-CLONE ;;
   boot) echo Booted > "$clone"; echo boot >> "$SN_FAKE_LOG" ;;
   bootstatus) echo bootstatus >> "$SN_FAKE_LOG"; grep -q boot "$SN_FAKE_LOG" || sleep 60 ;;
-  rename|shutdown) echo "$2" >> "$SN_FAKE_LOG" ;;
+  shutdown) echo shutdown >> "$SN_FAKE_LOG" ;;
   delete) rm -f "$clone"; echo delete >> "$SN_FAKE_LOG" ;;
 esac
 `;
@@ -61,7 +61,7 @@ async function onFakeSimulator(
         "--device=sn-fake",
         "sh",
         "-c",
-        'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE.clone") $(cat "$SN_FAKE_STATE")"',
+        'echo "$SN_SIMULATOR_UDID $(cat "$SN_FAKE_STATE.clone") $(cat "$SN_FAKE_STATE") $(echo "$SN_DEVICE" | cut -d- -f1,2)"',
       ],
       {
         cwd: root,
@@ -189,8 +189,8 @@ it.runIf(process.platform === "darwin")(
   "runs on a fresh clone of the golden simulator and deletes the clone afterward",
   async () => {
     expect(await onFakeSimulator("Shutdown")).toEqual({
-      seen: "SN-CLONE Booted Shutdown",
-      calls: "clone\nboot\nbootstatus\nrename\nshutdown\ndelete\n",
+      seen: "SN-CLONE Booted Shutdown sn-run",
+      calls: "clone\nboot\nbootstatus\nshutdown\ndelete\n",
       stderr: "",
     });
   },
