@@ -78,7 +78,7 @@ async function didPassInOrder(steps: Array<Step>): Promise<boolean> {
 
 function vitestSummary(output: string): string {
   return Array.from(
-    output.matchAll(/^ *(Test Files|Tests) +(\S.*)$/gm),
+    output.matchAll(/^ *(Test Files|Tests|test cache:) +(\S.*)$/gm),
     ([, label, counts]) => `${label} ${counts}`,
   ).join(", ");
 }
@@ -219,8 +219,8 @@ const results = await Promise.all([
       isReady &&
         didPass({
           name: "vitest",
-          command: "pnpm",
-          args: ["exec", "vitest", "run"],
+          command: "node",
+          args: ["scripts/test-cache.ts"],
           limit: 900,
           summary: vitestSummary,
         }),
@@ -241,7 +241,7 @@ const results = await Promise.all([
         {
           name: "cargo test",
           command: "cargo",
-          args: ["test", "--workspace"],
+          args: ["test", "--workspace", "--all-targets"],
           limit: 900,
           summary: cargoSummary,
         },
