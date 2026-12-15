@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 
@@ -88,6 +89,29 @@ export function lockDirectory(directory: string): () => void {
       else Atomics.wait(pause, 0, 0, LOCK_WAIT);
     }
   }
+}
+
+export function xcodeCache(roots: Array<string>): Array<string> {
+  const outer = roots.filter((root) =>
+    roots.every(
+      (other) => other === root || !root.startsWith(`${other}${path.sep}`),
+    ),
+  );
+  const mappings = outer
+    .map((root, index) => `"${root}=/^nativium${index}"`)
+    .join(" ");
+  return [
+    "COMPILATION_CACHE_ENABLE_CACHING=YES",
+    `COMPILATION_CACHE_CAS_PATH=${path.join(os.homedir(), "Library", "Developer", "Xcode", "DerivedData", "CompilationCache.noindex")}`,
+    "SWIFT_ENABLE_PREFIX_MAPPING=YES",
+    "SWIFT_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+    "CLANG_ENABLE_PREFIX_MAPPING=YES",
+    "CLANG_ENABLE_PROJECT_PREFIX_MAPPING=YES",
+    `SWIFT_OTHER_PREFIX_MAPPINGS=${mappings}`,
+    `CLANG_OTHER_PREFIX_MAPPINGS=${mappings}`,
+    "COMPILER_INDEX_STORE_ENABLE=NO",
+    "INDEX_ENABLE_DATA_STORE=NO",
+  ];
 }
 
 export function lockHost(platform: NativePlatform): () => void {
