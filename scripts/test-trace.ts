@@ -35,6 +35,8 @@ const PURE_ADDONS = new Set([
   "@solidjs/compiler transformLazy",
   "@solidjs/compiler transformRefresh",
   "@oxfmt/binding format",
+  "@napi-rs/canvas _argumentCounts",
+  "@napi-rs/canvas _imageDataConstructor",
   "@oxc-parser/binding parseSync",
   "@oxc-parser/binding rawTransferSupported",
   "@rollup/rollup parse",
@@ -49,7 +51,6 @@ const PURE_COMMANDS = new Set([
   "git rev-list --max-parents=0 HEAD",
   "git worktree list --porcelain",
 ]);
-const BUNDLERS = new Set(["@rolldown/binding BindingBundler"]);
 const LISTING_FLAGS = new Set([
   "-z",
   "-c",
@@ -240,7 +241,19 @@ function patchFileSystem(table: object, isSync: boolean): void {
       const kinds = openFlags(args[1]);
       for (const kind of kinds) note(kind, args[0]);
     });
-  for (const name of names("glob")) wrap(table, name, () => opaque("fs.glob"));
+  for (const name of names("glob"))
+    wrap(table, name, (args) => {
+      const patterns: Array<unknown> = [args[0]].flat();
+      const isLocal = patterns.every(
+        (pattern) =>
+          typeof pattern === "string" &&
+          !path.isAbsolute(pattern) &&
+          !pattern.split("/").includes(".."),
+      );
+      const cwd = field(args[1], "cwd");
+      if (isLocal) note("tree", typeof cwd === "string" ? cwd : process.cwd());
+      else opaque("fs.glob");
+    });
   if (!isSync) return;
   watch(table, ["createReadStream"], ["read"]);
   watch(table, ["createWriteStream"], ["write"]);
@@ -417,38 +430,72 @@ function addonName(filename: string): string {
   );
 }
 
-function watched(bundler: object): object {
-  const record = () => {
-    const files: unknown = Reflect.apply(
-      Reflect.get(bundler, "getWatchFiles") as (
-        ...args: Array<unknown>
-      ) => unknown,
-      bundler,
-      [],
-    );
-    if (!Array.isArray(files)) {
-      opaque("bundler without watch files");
-      return;
-    }
-    for (const file of files) note("read", file);
-  };
-  return new Proxy(bundler, {
+type Hook = (target: object, args: Array<unknown>) => void;
+
+async function settled(
+  result: Promise<unknown>,
+  after: () => void,
+): Promise<unknown> {
+  try {
+    return await result;
+  } finally {
+    after();
+  }
+}
+
+function hooked(instance: object, hooks: Record<string, Hook>): object {
+  return new Proxy(instance, {
     get(target, key) {
       const value: unknown = Reflect.get(target, key, target);
       if (typeof value !== "function") return value;
-      if (key !== "generate" && key !== "write")
-        return (...args: Array<unknown>): unknown =>
-          Reflect.apply(value, target, args) as unknown;
-      return async (...args: Array<unknown>): Promise<unknown> => {
-        try {
-          return (await Reflect.apply(value, target, args)) as unknown;
-        } finally {
-          record();
-        }
+      const hook = typeof key === "string" ? hooks[key] : undefined;
+      return (...args: Array<unknown>): unknown => {
+        const result: unknown = Reflect.apply(value, target, args);
+        if (hook == null) return result;
+        if (result instanceof Promise)
+          return settled(result, () => hook(target, args));
+        hook(target, args);
+        return result;
       };
     },
   });
 }
+
+const bundled: Hook = (bundler) => {
+  const getWatchFiles: unknown = Reflect.get(bundler, "getWatchFiles");
+  const files: unknown =
+    typeof getWatchFiles === "function"
+      ? Reflect.apply(getWatchFiles, bundler, [])
+      : undefined;
+  if (!Array.isArray(files)) {
+    opaque("bundler without watch files");
+    return;
+  }
+  for (const file of files) note("read", file);
+};
+
+const scanned: Hook = (_scanner, args) => {
+  const [changed] = args;
+  if (!Array.isArray(changed)) return;
+  for (const entry of changed) note("read", field(entry, "file"));
+};
+
+function scanner(made: object, options: unknown): object | undefined {
+  const sources = field(options, "sources");
+  if (!Array.isArray(sources)) return undefined;
+  for (const source of sources)
+    if (field(source, "negated") !== true) note("tree", field(source, "base"));
+  return hooked(made, { scanFiles: scanned });
+}
+
+const INSTANCES: Record<
+  string,
+  (made: object, args: Array<unknown>) => object | undefined
+> = {
+  "@rolldown/binding BindingBundler": (made) =>
+    hooked(made, { generate: bundled, write: bundled }),
+  "@tailwindcss/oxide Scanner": (made, args) => scanner(made, args[0]),
+};
 
 function guard(table: object, name: string): void {
   for (const key of Object.keys(table)) {
@@ -466,7 +513,8 @@ function guard(table: object, name: string): void {
         },
         construct(callee, list, newTarget) {
           const made = Reflect.construct(callee, list, newTarget) as object;
-          if (BUNDLERS.has(`${name} ${key}`)) return watched(made);
+          const traced = INSTANCES[`${name} ${key}`]?.(made, list);
+          if (traced != null) return traced;
           opaque(reason);
           return made;
         },
