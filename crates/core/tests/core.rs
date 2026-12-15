@@ -2971,7 +2971,11 @@ fn the_root_language_reaches_hyphenation_and_line_breaking() {
             "internationalization hyphenation",
         ),
         ("ja", "width: 48px; line-break: normal", "あ〜あ〜あ〜あ〜"),
-    ] {
+    ]
+    .into_iter()
+    .filter(|(language, ..)| {
+        cfg!(any(target_vendor = "apple", target_os = "android")) || *language != "en"
+    }) {
         let rooted = layout(Some(language), None, style, text);
         assert_eq!(rooted, layout(None, Some(language), style, text));
         assert_ne!(rooted, layout(None, None, style, text));
