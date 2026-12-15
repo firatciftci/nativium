@@ -13,7 +13,6 @@ type Tree = { tag: string; text?: string; children?: Array<Tree> };
 type Location = { url: string };
 
 const root = appCopy("routes");
-const PORTS = [5884, 5885, 5886];
 const STARTUP = 180_000;
 const requests: Array<string> = [];
 const network = { isOffline: false };
@@ -28,40 +27,33 @@ function textOf(tree: Tree): string {
 }
 
 async function serve(): Promise<ViteDevServer> {
-  for (const port of PORTS) {
-    const server = await createServer({
-      root,
-      mode: "development",
-      logLevel: "silent",
-      server: { port, strictPort: true },
-      plugins: [
-        {
-          name: "requests",
-          configureServer(dev) {
-            dev.middlewares.use((request, _response, next) => {
-              const purpose = request.headers["sec-purpose"];
-              const tags = request.headers["sec-speculation-tags"];
-              requests.push(
-                [request.url ?? "", purpose, tags]
-                  .filter((part) => part != null)
-                  .join(" "),
-              );
-              if (network.isOffline && request.url?.includes("__data.json"))
-                request.socket.destroy();
-              else next();
-            });
-          },
+  const server = await createServer({
+    root,
+    mode: "development",
+    logLevel: "silent",
+    server: { port: 0 },
+    plugins: [
+      {
+        name: "requests",
+        configureServer(dev) {
+          dev.middlewares.use((request, _response, next) => {
+            const purpose = request.headers["sec-purpose"];
+            const tags = request.headers["sec-speculation-tags"];
+            requests.push(
+              [request.url ?? "", purpose, tags]
+                .filter((part) => part != null)
+                .join(" "),
+            );
+            if (network.isOffline && request.url?.includes("__data.json"))
+              request.socket.destroy();
+            else next();
+          });
         },
-      ],
-    });
-    try {
-      await server.listen();
-      return server;
-    } catch {
-      await server.close();
-    }
-  }
-  throw new Error(`ports ${PORTS.join(", ")} are all taken`);
+      },
+    ],
+  });
+  await server.listen();
+  return server;
 }
 
 const cwd = process.cwd();
