@@ -24,6 +24,7 @@ public final class Runner extends Instrumentation {
   private Bundle arguments;
   private UiAutomation automation;
   private final List<JSONObject> traversed = new ArrayList<>();
+  private final List<String> announced = new ArrayList<>();
 
   @Override
   public void onCreate(Bundle arguments) {
@@ -68,8 +69,31 @@ public final class Runner extends Instrumentation {
     return out;
   }
 
+  private void announce(String text) {
+    synchronized (announced) {
+      if (!announced.contains(text)) announced.add(text);
+    }
+  }
+
   private void record(AccessibilityEvent event) {
-    if (event.getEventType() != AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY) return;
+    int type = event.getEventType();
+    if (type == AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+      announce("announce " + JSONObject.quote(joined(event.getText())));
+      return;
+    }
+    if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+      AccessibilityNodeInfo source = event.getSource();
+      if (source == null || source.getLiveRegion() == android.view.View.ACCESSIBILITY_LIVE_REGION_NONE) return;
+      source.refresh();
+      String spoken = spoken(source);
+      if (!spoken.isEmpty()) announce((source.getLiveRegion() == android.view.View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE ? "assertive " : "polite ") + JSONObject.quote(spoken));
+      return;
+    }
+    if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.getSource() != null && event.getSource().getPaneTitle() != null) {
+      announce("pane " + JSONObject.quote(text(event.getSource().getPaneTitle())));
+      return;
+    }
+    if (type != AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY) return;
     try {
       JSONObject entry = new JSONObject();
       entry.put("from", event.getFromIndex());
@@ -133,6 +157,80 @@ public final class Runner extends Instrumentation {
     return value == null ? "" : value.toString();
   }
 
+  private static String joined(List<CharSequence> parts) {
+    StringBuilder out = new StringBuilder();
+    for (CharSequence part : parts) out.append(text(part));
+    return out.toString();
+  }
+
+  private static String roleDescription(AccessibilityNodeInfo node) {
+    CharSequence extra = node.getExtras().getCharSequence("AccessibilityNodeInfo.roleDescription");
+    if (extra != null) return extra.toString();
+    try {
+      Object value = AccessibilityNodeInfo.class.getMethod("getRoleDescription").invoke(node);
+      return value == null ? "" : value.toString();
+    } catch (ReflectiveOperationException ignored) {
+      return "";
+    }
+  }
+
+  private static void collectRoles(AccessibilityNodeInfo node, JSONArray out) throws JSONException {
+    String role = roleDescription(node);
+    if (!role.isEmpty()) {
+      out.put(describe(node));
+    }
+    for (int index = 0; index < node.getChildCount(); index++) {
+      AccessibilityNodeInfo child = node.getChild(index);
+      if (child != null) collectRoles(child, out);
+    }
+  }
+
+  private static boolean isActionable(AccessibilityNodeInfo node) {
+    return node.isClickable() || node.isLongClickable() || node.isFocusable() || node.isScreenReaderFocusable();
+  }
+
+  private static String spoken(AccessibilityNodeInfo node) {
+    String label = text(node.getContentDescription()).trim();
+    if (!label.isEmpty()) return label;
+    String own = text(node.getText()).trim();
+    if (!own.isEmpty()) return own;
+    if (node.isEditable()) return text(node.getHintText()).trim();
+    List<String> parts = new ArrayList<>();
+    for (int index = 0; index < node.getChildCount(); index++) {
+      AccessibilityNodeInfo child = node.getChild(index);
+      if (child == null || !child.isVisibleToUser() || isActionable(child)) continue;
+      String part = spoken(child);
+      if (!part.isEmpty()) parts.add(part);
+    }
+    return String.join(" ", parts);
+  }
+
+  private JSONArray read(int limit) throws JSONException {
+    automation.clearCache();
+    AccessibilityNodeInfo window = automation.getRootInActiveWindow();
+    JSONArray out = new JSONArray();
+    if (window == null) return out;
+    AccessibilityNodeInfo focused = search(window, AccessibilityNodeInfo::isAccessibilityFocused);
+    if (focused != null) focused.performAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
+    AccessibilityNodeInfo carrier = search(window, node -> node.getExtras().containsKey(ELEMENTS));
+    AccessibilityNodeInfo pivot = carrier == null ? window : carrier;
+    while (out.length() < limit) {
+      Bundle bundle = new Bundle();
+      bundle.putString(AccessibilityNodeInfo.ACTION_ARGUMENT_HTML_ELEMENT_STRING, "");
+      if (!pivot.performAction(AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT, bundle)) break;
+      SystemClock.sleep(150);
+      automation.clearCache();
+      AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+      AccessibilityNodeInfo next = root == null ? null : search(root, AccessibilityNodeInfo::isAccessibilityFocused);
+      if (next == null || next.equals(pivot)) break;
+      JSONObject entry = (JSONObject) describe(next);
+      entry.put("spoken", spoken(next));
+      out.put(entry);
+      pivot = next;
+    }
+    return out;
+  }
+
   private static Object describe(AccessibilityNodeInfo node) throws JSONException {
     if (node == null) return JSONObject.NULL;
     node.refresh();
@@ -140,6 +238,8 @@ public final class Runner extends Instrumentation {
     out.put("class", text(node.getClassName()));
     out.put("text", text(node.getText()));
     out.put("label", text(node.getContentDescription()));
+    String role = roleDescription(node);
+    if (!role.isEmpty()) out.put("role", role);
     if (node.isChecked()) out.put("checked", true);
     if (node.isSelected()) out.put("selected", true);
     if (node.isFocused()) out.put("focused", true);
@@ -154,7 +254,8 @@ public final class Runner extends Instrumentation {
       automation.clearCache();
       AccessibilityNodeInfo root = automation.getRootInActiveWindow();
       AccessibilityNodeInfo found = root == null ? null : search(root, node -> find.equals(text(node.getText()))
-          || find.equals(text(node.getContentDescription())) || find.equals(text(node.getHintText())));
+          || find.equals(text(node.getContentDescription())) || find.equals(text(node.getHintText()))
+          || (text(node.getHintText()) + " ").startsWith(find + " "));
       if (found != null || SystemClock.uptimeMillis() > deadline) return found;
       SystemClock.sleep(250);
     }
@@ -219,7 +320,31 @@ public final class Runner extends Instrumentation {
       synchronized (traversed) {
         traversed.clear();
       }
+      synchronized (announced) {
+        announced.clear();
+      }
       String action = step.optString("action");
+      if (action.equals("read") || action.equals("roles")) {
+        JSONObject entry = new JSONObject();
+        entry.put("target", JSONObject.NULL);
+        entry.put("ok", true);
+        JSONArray listed = new JSONArray();
+        if (action.equals("roles")) {
+          automation.clearCache();
+          AccessibilityNodeInfo window = automation.getRootInActiveWindow();
+          AccessibilityNodeInfo carrier = window == null ? null : search(window, node -> node.getExtras().containsKey(ELEMENTS));
+          if (carrier != null) collectRoles(carrier, listed);
+        } else {
+          listed = read(step.optInt("arg", 100));
+        }
+        entry.put("read", listed);
+        entry.put("focus", JSONObject.NULL);
+        entry.put("input", JSONObject.NULL);
+        entry.put("traversed", new JSONArray());
+        entry.put("announced", new JSONArray());
+        out.put(entry);
+        continue;
+      }
       boolean global = action.equals("observe") || action.equals("back");
       AccessibilityNodeInfo node = global ? null : target(step);
       JSONObject entry = new JSONObject();
@@ -236,6 +361,9 @@ public final class Runner extends Instrumentation {
       entry.put("input", describe(window == null ? null : search(window, AccessibilityNodeInfo::isFocused)));
       synchronized (traversed) {
         entry.put("traversed", new JSONArray(traversed));
+      }
+      synchronized (announced) {
+        entry.put("announced", new JSONArray(announced));
       }
       out.put(entry);
       if (!done) break;

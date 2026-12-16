@@ -20,7 +20,7 @@ pub const FLAG_ARIA_ROLE: u32 = 1 << 9;
 pub const FLAG_TITLE_DESCRIPTION: u32 = 1 << 10;
 pub const FLAG_INLINE: u32 = 1 << 11;
 pub const FLAG_STITCH_BREAK: u32 = 1 << 12;
-pub const FLAG_INLINE_FLOW: u32 = 1 << 13;
+pub const FLAG_LIST_ITEM: u32 = 1 << 13;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_LABEL: u8 = 1;
@@ -48,6 +48,8 @@ pub const TAG_RELEVANT: u8 = 22;
 pub const TAG_VERTICAL_OFFSET: u8 = 23;
 pub const TAG_CUSTOM_ACTIONS: u8 = 24;
 pub const TAG_NAME_SOURCE: u8 = 25;
+pub const TAG_ROLE_DESCRIPTION: u8 = 26;
+pub const TAG_BLOCK: u8 = 27;
 
 pub const KIND_TEXT: u8 = 1;
 pub const KIND_BUTTON: u8 = 2;
@@ -175,7 +177,7 @@ fn flags(node: &Node, surface: bool, side: Side) -> u32 {
         (side.title_description, FLAG_TITLE_DESCRIPTION),
         (side.inline, FLAG_INLINE),
         (side.stitch_break, FLAG_STITCH_BREAK),
-        (side.inline_flow, FLAG_INLINE_FLOW),
+        (side.list_item, FLAG_LIST_ITEM),
         (node.is_disabled(), FLAG_DISABLED),
         (node.is_read_only(), FLAG_READ_ONLY),
         (node.is_required(), FLAG_REQUIRED),
@@ -252,6 +254,8 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, side: Side) {
     out.text(TAG_VALUE, node.value());
     out.text(TAG_PLACEHOLDER, node.placeholder());
     out.text(TAG_URL, node.url());
+    out.text(TAG_ROLE_DESCRIPTION, node.role_description());
+    out.count(TAG_BLOCK, (side.block != 0).then_some(side.block as usize));
     out.number(TAG_NUMERIC_VALUE, node.numeric_value());
     out.number(TAG_MIN, node.min_numeric_value());
     out.number(TAG_MAX, node.max_numeric_value());

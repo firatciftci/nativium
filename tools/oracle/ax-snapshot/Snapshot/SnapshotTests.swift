@@ -54,6 +54,22 @@ private func send(_ url: URL, _ body: Data?) throws -> Data {
   return try result.get()
 }
 
+@MainActor private func act(_ app: XCUIApplication, _ action: Dictionary<String, Any>) -> String {
+  let op = action["op"] as? String ?? ""
+  let find = action["find"] as? String ?? ""
+  let scope: XCUIElement = action["web"] as? Bool == true ? app.webViews.firstMatch : app
+  let element = scope.descendants(matching: .any).matching(NSPredicate(format: "label == %@", find)).firstMatch
+  guard element.waitForExistence(timeout: 8) else { return "missing" }
+  switch op {
+  case "click": element.tap()
+  case "setText":
+    element.tap()
+    element.typeText(action["text"] as? String ?? "")
+  default: return "unknown \(op)"
+  }
+  return "ok"
+}
+
 final class SnapshotTests: XCTestCase {
   @MainActor
   func testSnapshots() throws {
@@ -67,7 +83,13 @@ final class SnapshotTests: XCTestCase {
       do {
         let app = XCUIApplication(bundleIdentifier: bundle)
         if app.state != .runningForeground { app.activate() }
+        var result: String?
+        if let action = request["action"] as? Dictionary<String, Any> {
+          result = act(app, action)
+          Thread.sleep(forTimeInterval: 1.5)
+        }
         body = encode(try app.snapshot())
+        if let result { body["result"] = result }
       } catch {
         body = ["error": "\(error)"]
       }

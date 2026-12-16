@@ -1003,6 +1003,7 @@ pub fn shorthand(
                 "background-size",
                 "background-origin",
                 "background-clip",
+                "background-attachment",
                 "background-blend-mode",
             ])?;
             let color = values[0].clone();
@@ -1011,14 +1012,15 @@ pub fn shorthand(
                 .map(|value| split_top_level(value, ',').len())
                 .max()
                 .unwrap_or(0);
-            let lists = layers_of(values[1..7].to_vec(), count);
+            let lists = layers_of(values[1..8].to_vec(), count);
             let last = lists.len().saturating_sub(1);
             let mut index = 0;
             Some(joined(
                 &lists,
-                |[image, repeat, position, size, origin, clip]| {
-                    let layer =
-                        format!("{image} {repeat} scroll {position} / {size} {origin} {clip}");
+                |[image, repeat, position, size, origin, clip, attachment]| {
+                    let layer = format!(
+                        "{image} {repeat} {attachment} {position} / {size} {origin} {clip}"
+                    );
                     index += 1;
                     if index - 1 == last {
                         format!("{color} {layer}")

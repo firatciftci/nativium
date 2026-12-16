@@ -126,6 +126,7 @@ export type Host = Backend & {
     intrinsicWidth?: number,
     intrinsicHeight?: number,
     ratio?: number,
+    orientation?: number,
   ) => void;
   failed?: (id: number) => void;
   baseURL?: string;
