@@ -14,11 +14,12 @@ import {
   publishUpdate,
   runtimeVersion,
 } from "#updates";
+import { updateKey } from "./update-key.ts";
 
 const ROOT = fileURLToPath(
   new URL("fixtures/capabilities/updates", import.meta.url),
 );
-const KEY = readFileSync(path.join(ROOT, "update-key.pem"), "utf8");
+const KEY = updateKey();
 const out = mkdtempSync(path.join(tmpdir(), "sn-updates-"));
 const app = await bundleApp(ROOT, {
   outDir: path.join(out, "build"),
