@@ -1,5 +1,6 @@
 import "./dom/html-element.ts";
 import { Buffer } from "node:buffer";
+import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
@@ -111,6 +112,7 @@ import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
   ProgressEvent,
+  promiseHost,
   QuotaExceededError,
   report,
 } from "./web/events.ts";
@@ -619,6 +621,7 @@ class Headless {
       vm.runInThisContext(source, { filename: url });
     scriptHost.realms = nodeRealms();
     promiseJobHost.set = setPromiseJobCallbacks;
+    promiseHost.isPromise = types.isPromise;
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
