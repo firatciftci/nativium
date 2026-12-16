@@ -199,6 +199,16 @@ import {
   navigationGlobals,
   persistPageState,
 } from "./navigation.ts";
+import {
+  isKeyboardOverlaid,
+  keyboardGeometry,
+  MimeType,
+  MimeTypeArray,
+  navigatorMembers,
+  Plugin,
+  PluginArray,
+  VirtualKeyboard,
+} from "./navigator-members.ts";
 import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
@@ -604,7 +614,7 @@ function scrollPosition(axis: "x" | "y"): number {
   return slots(html).scrollPosition[axis];
 }
 
-const keyboard = { inset: 0 };
+const keyboard = { inset: 0, reported: 0 };
 
 class VisualViewport extends EventTarget {
   declare onresize: ((event: Event) => void) | null;
@@ -651,9 +661,16 @@ idl(VisualViewport);
 const visualViewport = new VisualViewport(INTERNAL);
 
 export function keyboardChanged(inset: number): void {
-  if (inset === keyboard.inset) return;
-  keyboard.inset = inset;
+  if (inset === keyboard.reported) return;
+  keyboard.reported = inset;
+  const [width = 0, height = 0] = nativeHost()?.viewport?.() ?? [];
   keyboardMoved(inset);
+  if (isKeyboardOverlaid()) {
+    keyboard.inset = 0;
+    keyboardGeometry(width, height, inset);
+    return;
+  }
+  keyboard.inset = inset;
   const event = new Event("resize");
   trust(event);
   dispatch(visualViewport, event);
@@ -682,7 +699,10 @@ function navigatorMember(key: string, value: unknown): PropertyDescriptor {
       args,
     );
   };
-  Object.defineProperty(method, "name", { value: key });
+  Object.defineProperties(method, {
+    name: { value: key },
+    length: { value: Reflect.get(value as object, "length") as number },
+  });
   return {
     value: method,
     writable: true,
@@ -1123,6 +1143,10 @@ export function installWindow(): void {
     ...installStorageManager(),
     ...installPermissions(),
     ...navigatorGamepad(),
+    ...navigatorMembers({
+      fetch: Reflect.get(globalThis, "fetch"),
+      baseURL: () => document.baseURI,
+    }),
   });
   Object.defineProperties(fields, {
     ...Object.getOwnPropertyDescriptors(installDevice()),
@@ -1247,6 +1271,11 @@ export function installWindow(): void {
     CrashReportContext,
     DOMStringList,
     External,
+    MimeType,
+    MimeTypeArray,
+    Plugin,
+    PluginArray,
+    VirtualKeyboard,
     ...interfaceGlobals(),
     Event,
     CustomEvent,
