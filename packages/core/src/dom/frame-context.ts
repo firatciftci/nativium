@@ -21,6 +21,7 @@ import {
 } from "#renderer";
 import { installRealmRuntime, realmHost } from "#web/classic-script";
 import { internalFetch } from "#web/csp";
+import { dialogs, whileUnloading } from "#web/dialogs";
 import {
   dispatch,
   Event,
@@ -91,6 +92,9 @@ const OWN = new Set([
   "blur",
   "close",
   "print",
+  "alert",
+  "confirm",
+  "prompt",
 ]);
 
 const EVENT_TARGET = [
@@ -247,6 +251,18 @@ export class FrameWindow extends EventTarget {
         get: (): unknown => Reflect.get(globalThis, name),
       });
     }
+  }
+
+  #dialogs(): ReturnType<typeof dialogs> {
+    const { element } = this.#context;
+    return dialogs({
+      isClosed: () => this.closed,
+      isSandboxed: () =>
+        element.hasAttribute("sandbox") &&
+        !(element.getAttribute("sandbox") ?? "")
+          .split(/[\t\n\f\r ]+/u)
+          .includes("allow-modals"),
+    });
   }
 
   get #scroller(): SNElement | null {
@@ -415,6 +431,18 @@ export class FrameWindow extends EventTarget {
   print(): void {
     printDocument(this.#context.document);
   }
+
+  alert(...args: Array<unknown>): void {
+    this.#dialogs().alert(...args);
+  }
+
+  confirm(...args: Array<unknown>): boolean {
+    return this.#dialogs().confirm(...args);
+  }
+
+  prompt(...args: Array<unknown>): string | null {
+    return this.#dialogs().prompt(...args);
+  }
 }
 
 export class FrameContext {
@@ -517,10 +545,12 @@ export class FrameContext {
     const { document: owner } = this;
     this.isUnloading = true;
     try {
-      this.fire(
-        new PageTransitionEvent("pagehide", { persisted: false }),
-        true,
-      );
+      whileUnloading("pagehide", () => {
+        this.fire(
+          new PageTransitionEvent("pagehide", { persisted: false }),
+          true,
+        );
+      });
       if (slots(owner).visibilityState !== "visible") return;
       slots(owner).visibilityState = "hidden";
       fireAt(owner, "visibilitychange", true);

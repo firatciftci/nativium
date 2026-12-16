@@ -17,6 +17,7 @@ import {
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
 import { isAllowedInline } from "#web/csp";
+import { whileUnloading } from "#web/dialogs";
 import {
   AbortController,
   AbortSignal,
@@ -1894,7 +1895,9 @@ function leave(
     }),
   );
   carry(carryTransition(viewTransition));
-  owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  whileUnloading("pagehide", () => {
+    owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  });
   connected().reload?.(url.href);
 }
 

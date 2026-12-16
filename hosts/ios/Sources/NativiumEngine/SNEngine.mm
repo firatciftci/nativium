@@ -299,6 +299,7 @@ constexpr uint32_t TickChanged = 4;
 - (void)tick:(CADisplayLink *)link;
 - (void)drainPorts;
 - (void)drainUnits;
+- (void)resumeAfterDialog;
 @end
 
 static void wakePorts(void *context) {
@@ -337,6 +338,11 @@ static void wakePorts(void *context) {
   bool _batching;
   bool _applyPending;
   bool _settling;
+  bool _dialogOpen;
+  bool _dialogPaused;
+  bool _dialogPorts;
+  bool _dialogUnits;
+  std::vector<uint32_t> _dialogTimers;
   double _viewport[2];
   PortsWake *_portsWake;
   uint32_t _ports;
@@ -676,6 +682,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)drainPorts {
+  if (_dialogPaused) {
+    _dialogPorts = true;
+    return;
+  }
   for (int round = 0; round < 64; round++) {
     bool more = true;
     enter(self, [&](jsi::Runtime &rt) { more = _workers->deliver(rt); });
@@ -688,6 +698,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)drainUnits {
+  if (_dialogPaused) {
+    _dialogUnits = true;
+    return;
+  }
   _units->drain([self](auto &&body) { enter(self, body); });
 }
 
@@ -985,6 +999,22 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     engine->_loadPolicy = std::move(policy);
     return jsi::Value::undefined();
   });
+  method(host, "dialog", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    if (engine->_dialogOpen) return jsi::Value::null();
+    engine->_dialogOpen = true;
+    engine->_dialogPaused = true;
+    callHost(rt, "dialogPause");
+    NSString *answer = [engine->_delegate engineDialog:static_cast<NSInteger>(args[0].asNumber())
+                                               message:string(rt, args[1])
+                                                 value:string(rt, args[2])
+                                                 title:string(rt, args[3])];
+    engine->_dialogOpen = false;
+    __weak SNEngine *weak = engine;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weak resumeAfterDialog];
+    });
+    return answer == nil ? jsi::Value::null() : jsi::Value(jsString(rt, answer));
+  });
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineOpenURL:string(rt, args[0])];
     return jsi::Value::undefined();
@@ -1128,12 +1158,35 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)fire:(uint32_t)id {
+  if (_dialogPaused) {
+    _dialogTimers.push_back(id);
+    return;
+  }
   auto found = _timers.find(id);
   if (found == _timers.end()) return;
   Timer timer = found->second;
   if (!timer.repeats) _timers.erase(found);
   enter(self, [&](jsi::Runtime &rt) { timer.callback->call(rt, static_cast<const jsi::Value *>(timer.args->data()), timer.args->size()); });
   if (timer.repeats && _timers.contains(id)) [self schedule:id after:std::max(timer.interval, 4.0)];
+}
+
+- (void)resumeAfterDialog {
+  if (!_dialogPaused || _dialogOpen) return;
+  _dialogPaused = false;
+  bool more = true;
+  while (more) {
+    more = false;
+    enter(self, [&](jsi::Runtime &rt) {
+      jsi::Value result = callHost(rt, "dialogResume");
+      more = result.isBool() && result.getBool();
+    });
+  }
+  auto timers = std::move(_dialogTimers);
+  _dialogTimers.clear();
+  for (uint32_t id : timers) [self fire:id];
+  if (std::exchange(_dialogPorts, false)) [self drainPorts];
+  if (std::exchange(_dialogUnits, false)) [self drainUnits];
+  if (!_frames.empty() || !_pendingScroll.empty() || !_pendingScrollEnd.empty()) [self wake];
 }
 
 - (void)wake {
@@ -1162,6 +1215,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)frame:(CADisplayLink *)link {
+  if (_dialogPaused) {
+    [self advance:link.timestamp * 1000 scrolled:NO];
+    return;
+  }
   auto scrolls = std::move(_pendingScroll);
   _pendingScroll.clear();
   auto ends = std::move(_pendingScrollEnd);
