@@ -14,12 +14,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The dialog's title is the page's host on both platforms, with the platform's own OK and Cancel buttons.
 - `dialogs-chromium.test.ts` compares the results, the messages and defaults that Chromium shows, and the console errors. On sn-ios and sn-android, a prompt, a confirm, and an alert return what the user answered, and the timer, animation frame, `fetch` result, and channel message that arrived while the dialog was open all ran after `prompt()` returned.
 - Prior art checked: WKWebView's `runJavaScriptAlertPanelWithMessage` and the other `WKUIDelegate` panel methods, Android WebView's `onJsAlert`, `onJsConfirm`, and `onJsPrompt` with `JsResult`, and Chromium's `JavaScriptDialogManager`.
+
 ### 2026-12-16: Ruby
 
 - `display: ruby`, `block ruby`, and `ruby-text` lay out as they do in Blink. Each base and its `rt` become one ruby column, an anonymous atomic in the line (`Part::Ruby`, `layout/ruby.rs`). The column is as wide as the wider of the base and the annotation and shares the base's baseline. Annotations above or below the base grow the line, the way emphasis marks do. A base keeps its leading and trailing spaces, so `A <rt>a</rt> B` gives the bases `A ` and ` B`, as in Chromium.
 - `ruby-align` spreads the narrower side with Blink's `ApplyJustificationInternal`. With `space-around`, each edge gets half of the inset, which is the free space divided by the number of opportunities plus one, capped at 2em for the annotation.
 - `ruby-overhang` follows Blink's `GetOverhang`. With `auto`, the annotation overhangs each neighbor by at most half the annotation's font size and half the neighbor's width, and only when the neighbor's font is no larger than the ruby's. With `spaces`, it overhangs only the spaces next to the ruby, by up to the full inset. `none` parses as `spaces`, which is how Chromium serializes it.
 - In the accessibility tree, `<ruby>` gets the `Ruby` role, with its first `rt` as its description. An `rt` inside a ruby is left out of the tree.
+
 ### 2026-12-16: Imported stylesheets are elements in the head
 
 - Before this change, a stylesheet that the app's JavaScript imports (`import "./app.css"`, a package's CSS, or a Svelte component's styles) went straight to the core as a sheet that no element owned. Since no element owned it, `document.styleSheets` didn't list it, and CSSOM edits couldn't reach it. It also sat before the `<style>` elements of `index.html` in the cascade instead of after them. Now it becomes an element in `document.head`, as Vite does on the web. In development, `updateStyle` in `@nativium/core`'s `dom/imported-styles.ts` adds a `<style type="text/css" data-vite-dev-id="...">` for each module, placed the way Vite's client places it, and HMR replaces its text. The Vite client stubs on native now call the same functions.
@@ -162,6 +164,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - On Windows the CLI doesn't install Hermes, because no Windows machine builds it. Instead, the Windows workflow builds what Windows needs on Linux runners: `node scripts/hermes.ts compilers` cross-compiles both Windows `hermesc` builds and `node scripts/hermes.ts android` builds the Android artifacts with Gradle, as Karger does. The Windows jobs put them in `packages/cli/hermesc` and `hosts/android/hermes`.
 - The Android build uses the NDK (30.0.16248370) and CMake (4.1.2) that Karger already has for the Android host, instead of the NDK 27.1 and CMake 3.31.6 that Hermes asks for. Because Hermes's Gradle build pins a Java 17 toolchain, Karger has Temurin 17.0.21.1+2 in `~/.local/share/nativium/jdk17`, with a SHA-256 that matches Adoptium's published SHA-256.
 - The NDK, CMake, and JDK versions are part of the Hermes key, so changing any one of them builds a new key.
+- Installed packages ship the Android host as prebuilt AARs in their `maven` folder, with the libvpx and dav1d static libraries already linked into the decoders AAR, so no user machine builds them. Only an Android build from a repo checkout runs `scripts/build-android-decoders.ts`, a script that needs `./configure`, `make`, and meson. On Windows, if you build the Android host from a checkout, you need WSL, or the `android-decoders` artifact of the Windows workflow unpacked into `~/.cache/nativium/decoders`. The Windows workflow builds those libraries in a Linux job and hands them to the Windows jobs in the same way.
 
 ### 2026-12-16: Promise finally and RegExp split follow the spec's lookups
 
