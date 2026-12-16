@@ -1,3 +1,4 @@
+import type { Worker } from "#web/messaging";
 import {
   dispatch,
   DOMException,
@@ -7,7 +8,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, illegal } from "#web/idl";
-import { Worker, WORKLET } from "#web/messaging";
+import { WORKLET } from "#web/worklet-option";
 import type { AudioParam } from "./param.ts";
 import {
   constructing,
@@ -99,7 +100,8 @@ function processorError(node: AudioWorkletNode, message: string): void {
 function connect(context: object, scope: Scope): Worker {
   if (scope.worker != null) return scope.worker;
   const location = Reflect.get(globalThis, "location") as Location | undefined;
-  const worker = new Worker(location?.href ?? "", {
+  const Constructor = Reflect.get(globalThis, "Worker") as typeof Worker;
+  const worker = new Constructor(location?.href ?? "", {
     type: "module",
     [WORKLET]: { sampleRate: contextSlot(context)?.sampleRate ?? 44_100 },
   });

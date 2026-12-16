@@ -302,35 +302,37 @@ async function loadModule(id: number, url: string): Promise<void> {
   post(settings.port, MESSAGE, { op: "module", id, ok: isLoaded }, "");
 }
 
-native.uncaught = reportError;
-setCloneScope("AudioWorkletGlobalScope");
-define("WorkletGlobalScope", WorkletGlobalScope);
-define("AudioWorkletGlobalScope", AudioWorkletGlobalScope);
-define("AudioWorkletProcessor", AudioWorkletProcessor);
-define("registerProcessor", registerProcessor);
-for (const [name, read] of [
-  ["currentFrame", () => clock.frame],
-  ["currentTime", () => clock.time],
-  ["sampleRate", () => sampleRate],
-] as const)
-  Object.defineProperty(globalThis, name, {
-    get: read,
-    configurable: true,
-    enumerable: true,
+export function installWorkletScope(): void {
+  native.uncaught = reportError;
+  setCloneScope("AudioWorkletGlobalScope");
+  define("WorkletGlobalScope", WorkletGlobalScope);
+  define("AudioWorkletGlobalScope", AudioWorkletGlobalScope);
+  define("AudioWorkletProcessor", AudioWorkletProcessor);
+  define("registerProcessor", registerProcessor);
+  for (const [name, read] of [
+    ["currentFrame", () => clock.frame],
+    ["currentTime", () => clock.time],
+    ["sampleRate", () => sampleRate],
+  ] as const)
+    Object.defineProperty(globalThis, name, {
+      get: read,
+      configurable: true,
+      enumerable: true,
+    });
+  define("port", new MessageChannel().port1);
+  exposeInterfaces();
+  listen(settings.port, (kind, data, transferred) => {
+    const opened = open(data, transferred);
+    if (kind === NETWORK && Array.isArray(opened?.data)) {
+      const [op, id, ...rest] = opened.data as Array<unknown>;
+      deliverResponse(op, Number(id), rest);
+    }
+    if (kind !== MESSAGE) return;
+    const message = opened?.data as Record<string, unknown> | undefined;
+    if (message == null) return;
+    if (message.op === "module")
+      void loadModule(Number(message.id), String(message.url));
+    else if (message.op === "create" && opened?.ports[0] != null)
+      create(message, opened.ports[0]);
   });
-define("port", new MessageChannel().port1);
-exposeInterfaces();
-listen(settings.port, (kind, data, transferred) => {
-  const opened = open(data, transferred);
-  if (kind === NETWORK && Array.isArray(opened?.data)) {
-    const [op, id, ...rest] = opened.data as Array<unknown>;
-    deliverResponse(op, Number(id), rest);
-  }
-  if (kind !== MESSAGE) return;
-  const message = opened?.data as Record<string, unknown> | undefined;
-  if (message == null) return;
-  if (message.op === "module")
-    void loadModule(Number(message.id), String(message.url));
-  else if (message.op === "create" && opened?.ports[0] != null)
-    create(message, opened.ports[0]);
-});
+}

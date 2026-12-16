@@ -215,6 +215,7 @@ export default antfu(
       "packages/core/src/native/generate-*.ts",
       "packages/core/src/native/spec.ts",
       "packages/core/src/native/validate.ts",
+      "packages/core/src/web/worker-scope.ts",
     ],
     rules: { "sonarjs/cognitive-complexity": "off" },
   },

@@ -32,10 +32,10 @@ import Sockets from "./sockets.native.ts";
 import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
 import { currentIdentity, deviceMemory } from "./user-agent.ts";
+import { WORKLET } from "./worklet-option.ts";
 
 export const SERVICE_WORKER = Symbol("service-worker");
 export const SHARED_WORKER = Symbol("shared-worker");
-export const WORKLET = Symbol("worklet");
 
 type Receiver = (
   kind: number,
