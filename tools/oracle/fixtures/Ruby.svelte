@@ -24,6 +24,15 @@
 <div class="line" style="display: block ruby">AB<rt>CDEF</rt></div>
 <div class="line">x<ruby><rt>CD</rt></ruby>y</div>
 <div class="line">x<ruby>AB<rt style="font-size: 20px">CD</rt></ruby>y</div>
+<div class="line" style="font-size: 10px; line-height: 16px">
+  x<ruby>A<rt style="font-size: 5px">BCDEFG</rt></ruby>y
+</div>
+<div class="line" style="font-size: 10px; line-height: 16px">
+  x<ruby>A<rt style="font-size: 7px">BCDEFG</rt></ruby>y
+</div>
+<div class="line" style="font-size: 13px">
+  x<ruby>A<rt style="font-size: 6.5px">BCDEFG</rt></ruby>y
+</div>
 <div class="line"><ruby>AB<rt>CDEFGH</rt></ruby>y</div>
 <div class="line">x<ruby>AB<rt>CDEFGH</rt></ruby></div>
 <div class="line" style="width: 100px">xx <ruby>AB<rt>CDEFGH</rt></ruby></div>
