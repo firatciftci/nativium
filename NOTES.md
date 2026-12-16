@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Cross-axis auto margins stay clamped
+
+- The vendored Taffy keeps its own fix for cross-axis auto margins instead of the version in DioxusLabs/taffy#1467. That version follows step 13 of CSS Flexbox: when an item overflows its line, the start margin is zero and the opposite margin takes the overflow, so it becomes negative. Chromium reports 0px for both margins in `getComputedStyle`, because `FlexLayoutAlgorithm` clamps the space at zero first. The `TaffyFlexIntrinsic` fixture now covers start-only, end-only, and both auto margins in rows and columns. The upstream version fails it.
+
 ### 2026-12-16: ::first-line
 
 - `::first-line` follows Blink. The core computes the pseudo-element's style with the block's style as its parent, and keeps only the properties Chromium allows on it (fonts, color, backgrounds, text decoration, spacing, `text-transform`, `text-shadow`, `line-height`, `vertical-align`, and a few more). The list came from probing Chromium. Like Blink's `EnclosingFirstLineStyleBlock`, a block with no rule of its own uses the rule of the nearest ancestor whose first line it starts, through any first in-flow block children.
