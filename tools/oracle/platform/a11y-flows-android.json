@@ -1,0 +1,132 @@
+{
+  "browser": "Chrome 145.0.7632.218",
+  "os": "Android 17 (API 37)",
+  "flows": {
+    "focus": [
+      "observe: ok focus=page input=EditText \"\"",
+      "focus on \"Last\": ok focus=Button \"Last\" input=Button \"Last\"",
+      "  focusin last",
+      "a11yFocus on \"First\": ok focus=Button \"First\" input=Button \"Last\"",
+      "click on \"First\": ok focus=Button \"First\" input=Button \"First\"",
+      "  focusin first",
+      "  click first",
+      "click on \"Custom\": ok focus=Button \"Custom\" input=Button \"Custom\"",
+      "  focusin custom",
+      "  click custom",
+      "setText \"typed\" on \"Field\": ok focus=Button \"Custom\" input=Button \"Custom\"",
+      "  input field typed",
+      "  change field typed"
+    ],
+    "modal": [
+      "observe: ok focus=page input=Button \"Close\"",
+      "a11yFocus on \"Behind button\": failed on page focus=page input=Button \"Close\"",
+      "back: ok focus=page input=page",
+      "  cancel dialog",
+      "  toggle dialog",
+      "  close dialog",
+      "observe: ok focus=page input=page"
+    ],
+    "closing": [
+      "click on \"Close\": ok focus=page input=page",
+      "  click close",
+      "  close dialog",
+      "  toggle dialog",
+      "observe: ok focus=page input=page"
+    ],
+    "popover": [
+      "observe: ok focus=page input=page",
+      "back: ok focus=page input=page",
+      "  toggle pop",
+      "click on \"Toggle\": ok focus=Button \"Toggle\" input=Button \"Toggle\"",
+      "  focusin toggle",
+      "  click toggle",
+      "  toggle pop",
+      "click on \"Toggle\": ok focus=Button \"Toggle\" input=Button \"Toggle\"",
+      "  click toggle",
+      "  toggle pop"
+    ],
+    "inert": [
+      "click on \"Inert button\": failed on page focus=page input=page",
+      "click on \"Live button\": ok focus=Button \"Live button\" input=Button \"Live button\"",
+      "  focusin live",
+      "  click live"
+    ],
+    "adjust": [
+      "a11yFocus on \"Volume\": ok focus=SeekBar \"Volume\" [range=4] input=page",
+      "scrollForward: ok focus=SeekBar \"Volume\" [range=5] input=page",
+      "  input volume 5",
+      "  change volume 5",
+      "scrollBackward #1: ok focus=SeekBar \"Volume\" [range=4] input=page",
+      "scrollBackward #2: ok focus=SeekBar \"Volume\" [range=3] input=page",
+      "  input volume 4",
+      "  change volume 4",
+      "  input volume 3",
+      "  change volume 3",
+      "setProgress 8: ok focus=SeekBar \"Volume\" [range=8] input=page",
+      "  input volume 8",
+      "  change volume 8",
+      "a11yFocus on \"ARIA slider\": ok focus=SeekBar \"ARIA slider\" [range=30] input=page",
+      "scrollForward: failed on SeekBar \"ARIA slider\" [range=30] focus=SeekBar \"ARIA slider\" [range=30] input=page",
+      "scrollBackward: failed on SeekBar \"ARIA slider\" [range=30] focus=SeekBar \"ARIA slider\" [range=30] input=page"
+    ],
+    "scroll": [
+      "a11yFocus on \"Scroller\": ok focus=View \"Scroller\" input=page",
+      "scrollForward #1: ok focus=View \"Scroller\" input=page",
+      "scrollForward #2: ok focus=View \"Scroller\" input=page",
+      "  scroll scroller 96",
+      "  scroll scroller 192",
+      "scrollBackward: ok focus=View \"Scroller\" input=page",
+      "  scroll scroller 96"
+    ],
+    "disclosure": [
+      "expand on \"More\": ok focus=View \"More\" input=View \"More\"",
+      "  focusin summary",
+      "  click summary",
+      "  toggle details",
+      "click on \"More\": ok focus=View \"More\" input=View \"More\"",
+      "  click summary",
+      "  toggle details",
+      "collapse on \"More\": ok focus=View \"More\" input=View \"More\"",
+      "  click summary",
+      "  toggle details",
+      "expand on \"Menu\": ok focus=Button \"Menu\" input=Button \"Menu\"",
+      "  focusin menu",
+      "  click menu"
+    ],
+    "headings": [
+      "next \"HEADING\" #1: ok focus=TextView \"Title\" input=page",
+      "next \"HEADING\" #2: ok focus=TextView \"Section\" input=page",
+      "next \"HEADING\" #3: ok focus=TextView \"Deep\" input=page",
+      "next \"HEADING\" #4: failed on TextView \"Deep\" focus=TextView \"Deep\" input=page",
+      "previous \"HEADING\" #1: ok focus=TextView \"Section\" input=page",
+      "previous \"HEADING\" #2: ok focus=TextView \"Title\" input=page",
+      "previous \"HEADING\" #3: failed on TextView \"Title\" focus=TextView \"Title\" input=page",
+      "next \"LINK\" #1: ok focus=View \"first link\" input=page",
+      "next \"LINK\" #2: ok focus=View \"second link\" input=page",
+      "next \"LINK\" #3: failed on View \"second link\" focus=View \"second link\" input=page",
+      "next \"LANDMARK\" #1: ok focus=View \"\" input=page",
+      "next \"LANDMARK\" #2: ok focus=View \"Footer text\" input=page",
+      "next \"LANDMARK\" #3: failed on View \"Footer text\" focus=View \"Footer text\" input=page",
+      "previous \"CONTROL\" #1: ok focus=EditText \"\" input=page",
+      "previous \"CONTROL\" #2: ok focus=Button \"Press\" input=page",
+      "previous \"CONTROL\" #3: failed on Button \"Press\" focus=Button \"Press\" input=page",
+      "next \"LIST\": failed on Button \"Press\" focus=Button \"Press\" input=page",
+      "next \"TABLE\": failed on Button \"Press\" focus=Button \"Press\" input=page",
+      "next \"H2\": failed on Button \"Press\" focus=Button \"Press\" input=page"
+    ],
+    "granularity": [
+      "a11yFocus on \"Alpha beta gamma.\": ok focus=TextView \"Alpha beta gamma.\" input=page",
+      "nextGranularity 2 #1: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"Alpha\"",
+      "nextGranularity 2 #2: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"beta\"",
+      "nextGranularity 2 #3: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"gamma\"",
+      "nextGranularity 2 #4: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\".\"",
+      "previousGranularity 2 #1: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\".\"",
+      "previousGranularity 2 #2: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"gamma\"",
+      "nextGranularity 1 #1: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"g\"",
+      "nextGranularity 1 #2: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"a\"",
+      "nextGranularity 1 #3: ok focus=TextView \"Alpha beta gamma.\" input=page traversed=\"m\"",
+      "nextGranularity 8 #1: ok focus=TextView \"Second paragraph.\" input=page",
+      "nextGranularity 8 #2: failed on TextView \"Second paragraph.\" focus=TextView \"Second paragraph.\" input=page"
+    ]
+  }
+}

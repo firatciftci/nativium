@@ -539,3 +539,47 @@ fn surface_roots_carry_modal_semantics_and_surface_relative_rects() {
     assert!(core.accessibility_changes().nodes.contains(&dialog));
     assert!(core.accessibility().is_surface(dialog));
 }
+
+#[test]
+fn element_search_follows_tree_order_like_chromium() {
+    let mut ops = Ops::new();
+    let title = ops.element(BODY, "h1", &[]);
+    ops.text(title, "Title");
+    let paragraph = ops.element(BODY, "p", &[]);
+    let first = ops.element(paragraph, "a", &[("href", "#one")]);
+    ops.text(first, "first");
+    let nav = ops.element(BODY, "nav", &[("aria-label", "Site")]);
+    let second = ops.element(nav, "a", &[("href", "#two")]);
+    ops.text(second, "second");
+    let section = ops.element(BODY, "h2", &[]);
+    ops.text(section, "Section");
+    let main = ops.element(BODY, "main", &[]);
+    let deep = ops.element(main, "h3", &[]);
+    ops.text(deep, "Deep");
+    let button = ops.element(main, "button", &[]);
+    ops.text(button, "Press");
+    let entry = ops.element(main, "input", &[("aria-label", "Entry")]);
+    let mut core = ops.core();
+    let a11y = core.accessibility();
+    let walk = |key: &str, forwards: bool| {
+        let mut found = Vec::new();
+        let mut at = HTML;
+        while let Some(next) = a11y.find(at, key, forwards) {
+            found.push(next);
+            at = next;
+        }
+        found
+    };
+    assert_eq!(walk("HEADING", true), vec![title, section, deep]);
+    assert_eq!(walk("HEADING", false), vec![deep, section, title]);
+    assert_eq!(walk("LINK", true), vec![first, second]);
+    assert_eq!(walk("LANDMARK", true), vec![nav, main]);
+    assert_eq!(walk("CONTROL", true), vec![button, entry]);
+    assert_eq!(walk("H2", true), vec![section]);
+    assert_eq!(
+        walk("PARAGRAPH", true),
+        vec![title, paragraph, nav, section, deep]
+    );
+    assert_eq!(a11y.find(section, "HEADING_SAME", true), None);
+    assert_eq!(a11y.find(HTML, "BOGUS", true), None);
+}

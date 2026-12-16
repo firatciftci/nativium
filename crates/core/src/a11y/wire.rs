@@ -18,6 +18,9 @@ pub const FLAG_CLIPS_CHILDREN: u32 = 1 << 7;
 pub const FLAG_SURFACE: u32 = 1 << 8;
 pub const FLAG_ARIA_ROLE: u32 = 1 << 9;
 pub const FLAG_TITLE_DESCRIPTION: u32 = 1 << 10;
+pub const FLAG_INLINE: u32 = 1 << 11;
+pub const FLAG_STITCH_BREAK: u32 = 1 << 12;
+pub const FLAG_INLINE_FLOW: u32 = 1 << 13;
 
 pub const TAG_END: u8 = 0;
 pub const TAG_LABEL: u8 = 1;
@@ -170,6 +173,9 @@ fn flags(node: &Node, surface: bool, side: Side) -> u32 {
         (surface, FLAG_SURFACE),
         (side.aria_role, FLAG_ARIA_ROLE),
         (side.title_description, FLAG_TITLE_DESCRIPTION),
+        (side.inline, FLAG_INLINE),
+        (side.stitch_break, FLAG_STITCH_BREAK),
+        (side.inline_flow, FLAG_INLINE_FLOW),
         (node.is_disabled(), FLAG_DISABLED),
         (node.is_read_only(), FLAG_READ_ONLY),
         (node.is_required(), FLAG_REQUIRED),
