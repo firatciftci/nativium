@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -90,3 +91,28 @@ it("refuses a key that doesn't match the app's public key", () => {
     publishUpdate(app.bundle, null, KEY, path.join(out, "other")),
   ).toThrow(/no updates config/);
 });
+
+it("exits after printing its output when the app's build wraps process.stdout", () => {
+  const wrap =
+    "data:text/javascript,const write = process.stdout.write.bind(process.stdout); process.stdout.write = (chunk) => write(chunk);";
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        wrap,
+        fileURLToPath(new URL("../src/cli.ts", import.meta.url)),
+        "update",
+        "--key",
+        path.join(ROOT, "update-key.pem"),
+      ],
+      { cwd: ROOT, encoding: "utf8", timeout: 120_000 },
+    );
+    expect([result.status, result.stdout.trim().split("\n").at(-1)]).toEqual([
+      0,
+      path.join(ROOT, "dist", "update"),
+    ]);
+  } finally {
+    rmSync(path.join(ROOT, "dist"), { recursive: true, force: true });
+  }
+}, 180_000);
