@@ -1152,13 +1152,13 @@ impl Core {
             let mut layer_of: Vec<u32> = vec![0; range.len()];
             for index in tree.painted() {
                 let layer = tree.layer(index);
-                let replaced = self
-                    .tree()
-                    .element(self.render[index].node)
-                    .is_some_and(|element| !element.svg && element.tag == "img");
+                let element = self.tree().element(self.render[index].node);
+                let replaced = element.is_some_and(|element| !element.svg && element.tag == "img");
+                let svg_root = element.is_some_and(|element| element.svg && element.tag == "svg");
                 let starts = (tree.parent(index).is_none()
                     || layer.layered
                     || layer.stacking
+                    || svg_root
                     || layer.clips && !replaced)
                     && !self.is_svg_part(self.render[index].id);
                 layer_of[index - range.start] = if starts {

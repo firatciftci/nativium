@@ -158,7 +158,7 @@ pub(super) fn align_and_position_item(
     #[cfg(feature = "content_size")] overflow_container: &ScrollableOverflowContainer,
     bubbled_candidates: &mut OofCandidates,
     subgrid_ctx: Option<&SubgridContext>,
-) -> (Rect<f32>, f32, f32, Option<f32>) {
+) -> (Rect<f32>, f32, f32, Option<f32>, Option<f32>) {
     let grid_area_size = Size { width: grid_area.right - grid_area.left, height: grid_area.bottom - grid_area.top };
 
     // Whether the item is itself a grid container which is subgridded in each axis. In a
@@ -549,7 +549,9 @@ pub(super) fn align_and_position_item(
     let contribution = Rect::ZERO;
 
     let baseline = child_first_baseline(layout_output.baselines.first, height, overflow.y);
-    (contribution, y_without_relative_offset, height, baseline)
+    let last_baseline =
+        child_first_baseline(layout_output.baselines.last.or(layout_output.baselines.first), height, overflow.y);
+    (contribution, y_without_relative_offset, height, baseline, last_baseline)
 }
 
 /// Align and size a grid item along a single axis

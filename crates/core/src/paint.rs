@@ -279,9 +279,11 @@ pub struct Paint {
     pub images: Vec<Image>,
     pub sizes: Vec<Size>,
     pub positions: Vec<[Len; 2]>,
+    pub position_counts: [usize; 2],
     pub repeats: Vec<[u8; 2]>,
     pub clips: Vec<u8>,
     pub origins: Vec<u8>,
+    pub blends: Vec<u8>,
     pub transform: Vec<Transform>,
     pub translate: Option<(Len, Len, f32)>,
     pub scale: Option<[f32; 3]>,
@@ -326,9 +328,11 @@ impl Default for Paint {
             images: vec![Image::None],
             sizes: vec![Size::Explicit(None, None)],
             positions: vec![[Len::ZERO_PERCENT; 2]],
+            position_counts: [1, 1],
             repeats: vec![[0, 0]],
             clips: vec![0],
             origins: vec![1],
+            blends: vec![0],
             transform: Vec::new(),
             translate: None,
             scale: None,
@@ -1379,8 +1383,11 @@ pub fn is_longhand(name: &str) -> bool {
             | "background-image"
             | "background-size"
             | "background-position"
+            | "background-position-x"
+            | "background-position-y"
             | "background-repeat"
             | "background-clip"
+            | "background-blend-mode"
             | "background-origin"
             | "transform"
             | "translate"
@@ -1437,13 +1444,32 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             .map(|sizes| paint.sizes = sizes)
             .is_some(),
         "background-position" => list(value, |item| position(item, units))
-            .map(|positions| paint.positions = positions)
+            .map(|positions| {
+                paint.position_counts = [positions.len(); 2];
+                paint.positions = positions;
+            })
             .is_some(),
+        "background-position-x" | "background-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            axis_list(value, units, axis == 0)
+                .map(|values| {
+                    set_axis(
+                        &mut paint.positions,
+                        &mut paint.position_counts,
+                        axis,
+                        &values,
+                    )
+                })
+                .is_some()
+        }
         "background-repeat" => list(value, repeat)
             .map(|repeats| paint.repeats = repeats)
             .is_some(),
         "background-clip" => list(value, |item| keyword(&BOXES, item))
             .map(|clips| paint.clips = clips)
+            .is_some(),
+        "background-blend-mode" => list(value, |item| keyword(&BLEND_MODES[..16], item))
+            .map(|blends| paint.blends = blends)
             .is_some(),
         "background-origin" => list(value, |item| keyword(&BOXES[..3], item))
             .map(|origins| paint.origins = origins)
@@ -1699,9 +1725,23 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "box-shadow" => paint.shadows = from.shadows.clone(),
         "background-image" => paint.images = from.images.clone(),
         "background-size" => paint.sizes = from.sizes.clone(),
-        "background-position" => paint.positions = from.positions.clone(),
+        "background-position" => {
+            paint.positions = from.positions.clone();
+            paint.position_counts = from.position_counts;
+        }
+        "background-position-x" | "background-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            let values = own_axis(&from.positions, from.position_counts, axis);
+            set_axis(
+                &mut paint.positions,
+                &mut paint.position_counts,
+                axis,
+                &values,
+            );
+        }
         "background-repeat" => paint.repeats = from.repeats.clone(),
         "background-clip" => paint.clips = from.clips.clone(),
+        "background-blend-mode" => paint.blends = from.blends.clone(),
         "background-origin" => paint.origins = from.origins.clone(),
         "transform" => paint.transform = from.transform.clone(),
         "translate" => paint.translate = from.translate,
@@ -1871,6 +1911,58 @@ pub fn shadow_css(shadow: &Shadow, current: Rgba, filter: bool) -> String {
         parts.push("inset".to_owned());
     }
     parts.join(" ")
+}
+
+pub(crate) fn axis_list(value: &str, units: &Units, horizontal: bool) -> Option<Vec<Len>> {
+    list(value, |item| match words(item).as_slice() {
+        [only] => match edge(only) {
+            Some((axis, len)) => axis.is_none_or(|axis| axis == horizontal).then_some(len),
+            None => offset(only, units),
+        },
+        [keyword, shift] => {
+            let (axis, base) = edge(keyword)?;
+            let shift = offset(shift, units)?;
+            (axis == Some(horizontal)).then_some(if base.pct == 100.0 {
+                Len {
+                    px: -shift.px,
+                    pct: 100.0 - shift.pct,
+                    expr: 0,
+                }
+            } else {
+                shift
+            })
+        }
+        _ => None,
+    })
+}
+
+pub(crate) fn own_axis(positions: &[[Len; 2]], counts: [usize; 2], axis: usize) -> Vec<Len> {
+    positions
+        .iter()
+        .take(counts[axis].max(1))
+        .map(|at| at[axis])
+        .collect()
+}
+
+pub(crate) fn set_axis(
+    positions: &mut Vec<[Len; 2]>,
+    counts: &mut [usize; 2],
+    axis: usize,
+    values: &[Len],
+) {
+    let other = own_axis(positions, *counts, 1 - axis);
+    if values.is_empty() || other.is_empty() {
+        return;
+    }
+    *positions = (0..values.len().max(other.len()))
+        .map(|at| {
+            let mut pair = [values[at % values.len()]; 2];
+            pair[1 - axis] = other[at % other.len()];
+            pair
+        })
+        .collect();
+    counts[axis] = values.len();
+    counts[1 - axis] = other.len();
 }
 
 pub(crate) fn position_css(at: [Len; 2]) -> String {
@@ -2123,8 +2215,18 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "background-image" => joined(&paint.images, |image| image_css(image, current)),
         "background-size" => joined(&paint.sizes, |size| size_css(*size)),
         "background-position" => joined(&paint.positions, |at| position_css(*at)),
+        "background-position-x" | "background-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            joined(
+                &own_axis(&paint.positions, paint.position_counts, axis),
+                |len| Len::css(*len),
+            )
+        }
         "background-repeat" => joined(&paint.repeats, |repeat| repeat_css(*repeat)),
         "background-clip" => joined(&paint.clips, |clip| BOXES[usize::from(*clip)].to_owned()),
+        "background-blend-mode" => joined(&paint.blends, |blend| {
+            BLEND_MODES[usize::from(*blend)].to_owned()
+        }),
         "background-origin" => joined(&paint.origins, |origin| {
             BOXES[usize::from(*origin)].to_owned()
         }),
