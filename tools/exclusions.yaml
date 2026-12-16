@@ -561,7 +561,7 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'fields: - staticText "Two\\nlines" [staticText]'
+  match: 'fields: - staticText "Two\nlines" [staticText]'
   kind: known difference
   reason: Safari's dump repeats a textarea's text as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
   track: a11y
