@@ -108,6 +108,7 @@ type ContextExtra = {
   isRendering: boolean;
   suspends: Set<number>;
   rendered: ((buffer: AudioBuffer) => void) | null;
+  abort: ((error: unknown) => void) | null;
 };
 
 type Owner = { context: BaseAudioContext | null };
@@ -257,6 +258,7 @@ export class BaseAudioContext extends EventTarget {
       isRendering: false,
       suspends: new Set(),
       rendered: null,
+      abort: null,
     });
   }
 
@@ -861,12 +863,18 @@ export class OfflineAudioContext extends BaseAudioContext {
   async startRendering(): Promise<AudioBuffer> {
     const self = slot(this);
     const more = extra(this);
+    const where = executing("startRendering", "OfflineAudioContext");
     if (more.isRendering)
       throw invalidState(
-        `${executing("startRendering", "OfflineAudioContext")}cannot call startRendering on an OfflineAudioContext that has already rendered all frames.`,
+        `${where}cannot call startRendering on an OfflineAudioContext that has already rendered all frames.`,
+      );
+    if (self.state === "closed")
+      throw invalidState(
+        `${where}cannot call startRendering on an OfflineAudioContext in a stopped state.`,
       );
     more.isRendering = true;
-    const rendered = new Promise<AudioBuffer>((resolve) => {
+    const rendered = new Promise<AudioBuffer>((resolve, reject) => {
+      more.abort = reject;
       more.rendered = (buffer) => {
         setTimeout(() => {
           setState(this, "closed");
@@ -883,6 +891,19 @@ export class OfflineAudioContext extends BaseAudioContext {
     setState(this, "running");
     audioHost().call(self.id, "startRendering", []);
     return rendered;
+  }
+
+  async close(): Promise<undefined> {
+    if (slot(this).state === "closed")
+      throw invalidState(
+        `${executing("close", "OfflineAudioContext")}cannot close a closed offline context`,
+      );
+    const more = extra(this);
+    more.rendered = null;
+    more.abort?.(new DOMException("Audio context is going away", "AbortError"));
+    more.abort = null;
+    setState(this, "closed");
+    return undefined;
   }
 
   async resume(): Promise<undefined> {

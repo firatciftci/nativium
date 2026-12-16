@@ -4163,7 +4163,7 @@
     "interface:OfflineAudioCompletionEvent": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:OfflineAudioCompletionEvent.renderedBuffer": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:OfflineAudioCompletionEvent","group":"window"},
     "interface:OfflineAudioContext": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
-    "member:OfflineAudioContext.close": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:OfflineAudioContext","group":"window"},
+    "member:OfflineAudioContext.close": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:OfflineAudioContext","group":"window"},
     "member:OfflineAudioContext.length": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:OfflineAudioContext","group":"window"},
     "member:OfflineAudioContext.oncomplete": {"chromium":true,"bcd":null,"core":true,"status":"supported","parent":"interface:OfflineAudioContext","group":"window"},
     "member:OfflineAudioContext.resume": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:OfflineAudioContext","group":"window"},
