@@ -4909,7 +4909,10 @@ impl Core {
         } && !matches!(
             style.display,
             style::Display::None | style::Display::Contents
-        ) && (style.display != style::Display::Inline || self.is_atomic_inline(id))
+        ) && (!matches!(
+            style.display,
+            style::Display::Inline | style::Display::Ruby | style::Display::RubyText
+        ) || self.is_atomic_inline(id))
             && let Some(node) = self.render_node(id)
             && let Some(frame) = self.unfragmented(id)
         {
@@ -4941,7 +4944,10 @@ impl Core {
             "transform" | "transform-origin" | "perspective-origin"
         ) && let Some(frame) = self.unfragmented(id)
         {
-            let atomic = style.display != style::Display::Inline || self.is_atomic_inline(id);
+            let atomic = !matches!(
+                style.display,
+                style::Display::Inline | style::Display::Ruby | style::Display::RubyText
+            ) || self.is_atomic_inline(id);
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),

@@ -461,7 +461,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     gapSizes: FloatArray,
     action: (TextPaint, String, Int, Int, Int, Float, Float, Float) -> Unit,
   ) {
-    var cursor = if (rtl) width else 0f
+    val lead = gaps.indexOf(0).let { if (it >= 0) gapSizes[it] else 0f }
+    var cursor = if (rtl) width - lead else lead
     for (segment in segments(text, paint, family, weight, italic)) {
       var start = segment.start
       while (start < segment.end) {

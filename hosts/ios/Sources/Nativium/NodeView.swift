@@ -1436,7 +1436,8 @@ final class TextLayer: CALayer {
       mark = nil
     }
     baseline = node.baseline
-    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
+    let lead = paint?.gaps.first { $0.0 == 0 }?.1 ?? 0
+    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : lead
     letterSpacing = node.textStyle.letterSpacing
     turned = (1...4).contains(node.orientation)
     let logical = turned ? CGSize(width: content.height, height: content.width) : content.size

@@ -14,6 +14,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The dialog's title is the page's host on both platforms, with the platform's own OK and Cancel buttons.
 - `dialogs-chromium.test.ts` compares the results, the messages and defaults that Chromium shows, and the console errors. On sn-ios and sn-android, a prompt, a confirm, and an alert return what the user answered, and the timer, animation frame, `fetch` result, and channel message that arrived while the dialog was open all ran after `prompt()` returned.
 - Prior art checked: WKWebView's `runJavaScriptAlertPanelWithMessage` and the other `WKUIDelegate` panel methods, Android WebView's `onJsAlert`, `onJsConfirm`, and `onJsPrompt` with `JsResult`, and Chromium's `JavaScriptDialogManager`.
+### 2026-12-16: Ruby
+
+- `display: ruby`, `block ruby`, and `ruby-text` lay out as they do in Blink. Each base and its `rt` become one ruby column, an anonymous atomic in the line (`Part::Ruby`, `layout/ruby.rs`). The column is as wide as the wider of the base and the annotation and shares the base's baseline. Annotations above or below the base grow the line, the way emphasis marks do. A base keeps its leading and trailing spaces, so `A <rt>a</rt> B` gives the bases `A ` and ` B`, as in Chromium.
+- `ruby-align` spreads the narrower side with Blink's `ApplyJustificationInternal`. With `space-around`, each edge gets half of the inset, which is the free space divided by the number of opportunities plus one, capped at 2em for the annotation.
+- `ruby-overhang` follows Blink's `GetOverhang`. With `auto`, the annotation overhangs each neighbor by at most half the annotation's font size and half the neighbor's width, and only when the neighbor's font is no larger than the ruby's. With `spaces`, it overhangs only the spaces next to the ruby, by up to the full inset. `none` parses as `spaces`, which is how Chromium serializes it.
+- In the accessibility tree, `<ruby>` gets the `Ruby` role, with its first `rt` as its description. An `rt` inside a ruby is left out of the tree.
+
 ### 2026-12-16: Cross-axis auto margins stay clamped
 
 - The vendored Taffy keeps its own fix for cross-axis auto margins instead of the version in DioxusLabs/taffy#1467. That version follows step 13 of CSS Flexbox: when an item overflows its line, the start margin is zero and the opposite margin takes the overflow, so it becomes negative. Chromium reports 0px for both margins in `getComputedStyle`, because `FlexLayoutAlgorithm` clamps the space at zero first. The `TaffyFlexIntrinsic` fixture now covers start-only, end-only, and both auto margins in rows and columns. The upstream version fails it.
