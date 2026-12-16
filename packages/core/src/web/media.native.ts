@@ -108,6 +108,7 @@ export interface Media {
     rendering: string;
     cues: Array<MediaCue>;
     source: Int;
+    tap: Int;
     sourceDuration: number;
     sourceEnded: boolean;
     sourceTracks: Int;

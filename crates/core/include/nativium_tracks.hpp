@@ -43,6 +43,14 @@ inline void installTracks(facebook::jsi::Runtime &rt, facebook::jsi::Object &hos
     result.setValueAtIndex(rt, 1, static_cast<double>(table->track_create(source)));
     return result;
   });
+  method("audioSource", 2, [table, id](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    uint32_t source = table->source_create(0, SnTrackSource{});
+    table->source_set_settings(source, SnTrackSettings{0, 0, 0, id(args, count, 0), id(args, count, 1)});
+    jsi::Array result(rt, 2);
+    result.setValueAtIndex(rt, 0, static_cast<double>(source));
+    result.setValueAtIndex(rt, 1, static_cast<double>(table->track_create(source)));
+    return result;
+  });
   method("pushCanvas", 2, [id](jsi::Runtime &, const jsi::Value &, const jsi::Value *args, size_t count) {
     auto now = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch());
     return jsi::Value(sn_canvas_capture_push(id(args, count, 0), id(args, count, 1), now.count()));

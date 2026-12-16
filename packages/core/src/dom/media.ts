@@ -35,8 +35,14 @@ import {
   sourceAt,
   TimeRanges,
 } from "#web/media-source-link";
+import { mediaTaps } from "#web/media-tap";
 import MediaView from "#web/media.native";
-import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
+import {
+  hostTrack,
+  MediaStream,
+  setOutput,
+  tracks,
+} from "#web/parts/mediastream";
 import { playability } from "#web/playability";
 import { imageLoaded } from "#web/rendering";
 import type { Presenter } from "./picture-in-picture.ts";
@@ -299,6 +305,7 @@ class Media {
   private heard = new Set<MediaStreamTrack>();
   private source: SourceLink | null = null;
   private sourceId = 0;
+  private tap: [number, number] | null = null;
   private hasNativeSeeked = true;
   readonly element: SNElement;
   stream: MediaStream | null = null;
@@ -395,6 +402,7 @@ class Media {
           ? ""
           : this.currentSrc,
       source: this.sourceId,
+      tap: this.tap?.[0] ?? 0,
       sourceDuration: this.source?.duration() ?? 0,
       sourceEnded: this.source?.isEnded() ?? false,
       sourceTracks: this.source?.tracks() ?? 0,
@@ -1158,6 +1166,12 @@ class Media {
     this.push();
   }
 
+  audioTap(): number {
+    this.tap ??= tracks().audioSource?.(48_000, 2) ?? null;
+    this.push();
+    return this.tap?.[1] ?? 0;
+  }
+
   frame(): Frame | null {
     if (this.readyState < CURRENT || this.view == null) return null;
     const found = this.view.methods.frame(this.frameImage);
@@ -1427,6 +1441,9 @@ export function installMedia(): void {
   defineProperties();
   installTextTracks();
   displayHooks.changed = (element) => states.get(element)?.push();
+  mediaTaps.isMedia = (element) =>
+    element instanceof SNElement && isMedia(element);
+  mediaTaps.tap = (element) => mediaOf(element as SNElement).audioTap();
   installFullscreen();
   fullscreenExits.left = (element) => {
     states.get(element)?.dismiss();

@@ -1127,6 +1127,50 @@ pub mod tracks {
     }
 
     #[napi]
+    pub fn track_audio_source(sample_rate: u32, channels: u32) -> Vec<u32> {
+        let source = core::sn_source_create(
+            core::KIND_AUDIO,
+            core::SnTrackSource {
+                context: std::ptr::null_mut(),
+                stop: None,
+                release: None,
+            },
+        );
+        core::sn_source_set_settings(
+            source,
+            core::SnTrackSettings {
+                width: 0,
+                height: 0,
+                frame_rate: 0.0,
+                sample_rate,
+                channel_count: channels,
+            },
+        );
+        vec![source, core::sn_track_create(source)]
+    }
+
+    #[napi]
+    pub fn track_source_push_audio(
+        source: u32,
+        samples: napi::bindgen_prelude::Int16Array,
+        channels: u32,
+        sample_rate: u32,
+        timestamp_us: f64,
+    ) {
+        if channels == 0 {
+            return;
+        }
+        let frame = core::SnAudioFrame {
+            samples: samples.as_ptr(),
+            frames: samples.len() as u32 / channels,
+            channels,
+            sample_rate,
+            timestamp_us: timestamp_us as i64,
+        };
+        unsafe { core::sn_source_push_audio(source, &frame) };
+    }
+
+    #[napi]
     pub fn track_source_muted(source: u32, muted: bool) {
         core::sn_source_set_muted(source, muted);
     }
