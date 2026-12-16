@@ -1030,7 +1030,8 @@ impl Core {
                     .compute_virtual(&lookup, scope, pseudo, virt, &parent, &initial, &env)
                     .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
                 let units = values::Units {
-                    medium: env.medium(),
+                    zoom: base.effective_zoom,
+                    medium: env.medium() * base.effective_zoom,
                     em: base.font_size,
                     rem,
                     vw: env.width,

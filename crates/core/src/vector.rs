@@ -188,7 +188,7 @@ impl std::fmt::Debug for Sources {
 impl Sources {
     pub fn insert(&mut self, href: &str, picture: &crate::mask::Picture) -> Option<()> {
         let kind = match picture {
-            crate::mask::Picture::Raster(pixmap) => {
+            crate::mask::Picture::Raster(pixmap, _) => {
                 usvg::ImageKind::PNG(std::sync::Arc::new(pixmap.encode_png().ok()?))
             }
             crate::mask::Picture::Vector(tree) => usvg::ImageKind::SVG((**tree).clone()),

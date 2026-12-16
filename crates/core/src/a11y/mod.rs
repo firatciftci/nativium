@@ -1660,6 +1660,9 @@ impl Accessibility {
         let element = tree.element(id).expect("element");
         let tag = element.tag.as_str();
         let style = core.style(id);
+        let replaced = !is_pseudo(id)
+            && crate::tree::shows_generated_image(element)
+            && style.is_some_and(|style| style.generated.image().is_some());
         let option_like = ctx.in_select.is_some() && matches!(tag, "option" | "optgroup");
         let blocked = core.is_blocked(id);
         if ctx.leaf
@@ -1740,6 +1743,8 @@ impl Accessibility {
                 (false, true) => Role::TabList,
                 (false, false) => Role::Navigation,
             })
+        } else if replaced {
+            Some(Role::Image)
         } else {
             role::implicit(element, &scope)
         };
@@ -1924,7 +1929,8 @@ impl Accessibility {
                         tree.element(child)
                             .is_some_and(|child| child.tag == crate::tree::GENERATED_IMAGE)
                     })
-                || tag == "svg" && !exposes,
+                || tag == "svg" && !exposes
+                || replaced,
             in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
             unrendered: match tag {
                 _ if !element.svg || ctx.unrendered == Unrendered::Symbol => ctx.unrendered,

@@ -939,7 +939,13 @@ impl Core {
             if self.pending_images.contains(url) {
                 self.image_users.entry(url.clone()).or_default().insert(id);
             }
-            self.image(url).map(|picture| picture.natural())
+            let readable = self.is_readable(url);
+            self.image(url).map(|picture| {
+                (
+                    picture.natural(),
+                    if readable { picture.orientation() } else { 1 },
+                )
+            })
         });
         let wanted = image.filter(|_| listed || loaded.is_some());
         let Some(image) = wanted else {
@@ -975,15 +981,19 @@ impl Core {
                 Rc::make_mut(&mut boxed.paint).images = vec![image];
             }
         }
-        let natural = loaded.map(|[width, height]| (width, height));
+        let natural = loaded.map(|([width, height], orientation)| ((width, height), orientation));
         if let Some(element) = self.tree.element_mut(child)
-            && element.natural.as_ref().map(|natural| natural.size) != natural
+            && element
+                .natural
+                .as_ref()
+                .map(|natural| (natural.size, natural.orientation))
+                != natural
         {
-            element.natural = natural.map(|size| {
+            element.natural = natural.map(|(size, orientation)| {
                 Box::new(crate::tree::Natural {
                     size,
                     intrinsic: None,
-                    orientation: 0,
+                    orientation,
                 })
             });
             self.layout.invalidate(&self.tree, child);

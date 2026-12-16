@@ -17,6 +17,16 @@
     <img src={turned} alt="" />
     <img src={turned} alt="" style="image-orientation: from-image" />
   </p>
+  <span class="before" style="--image: url({turned})">a</span>
+  <span class="before" style="--image: url({turned}); image-orientation: none"
+    >b</span
+  >
+  <b style="content: url({turned})">c</b>
+  <b style="content: url({turned}); image-orientation: none">d</b>
+  <ul style="list-style-image: url({turned})"><li>e</li></ul>
+  <ul style="list-style-image: url({turned}); image-orientation: none">
+    <li>f</li>
+  </ul>
 </div>
 
 <style>
@@ -26,7 +36,11 @@
     align-items: flex-start;
     gap: 4px;
   }
-  p {
+  p,
+  ul {
     margin: 0;
+  }
+  .before::before {
+    content: var(--image);
   }
 </style>
