@@ -162,7 +162,10 @@ impl Layout<'_> {
                 .get(1)
                 .and_then(|&text| self.state.boxes[text].element)
                 .and_then(|text| self.style(text))
-                .map_or(0.0, |text| text.font_size / 2.0);
+                .map_or(0.0, |text| {
+                    let scale = crate::device::scale();
+                    ((text.font_size * scale).round() / 2.0).floor() / scale
+                });
             let inset = self.state.boxes[children[0]]
                 .inline
                 .as_ref()

@@ -386,6 +386,7 @@ const validation = { isStale: false };
 const watched = new Map<string, ElementSet>();
 
 const flushStarting = new Set<() => void>();
+const connected = new Set<() => void>();
 const flushEnding = new Set<() => void>();
 const shadows = { count: 0 };
 
@@ -819,7 +820,10 @@ const lifetimes = new FinalizationRegistry<number>((id) => {
 export function connect(backend: Host): void {
   if (connection.host === backend) return;
   connection.host = backend;
-  for (const child of nodesOf(roots().head)) detach(child);
+  for (const child of nodesOf(roots().head)) {
+    detach(child);
+    styleChanged(child);
+  }
   bridge.connect(backend);
   bridge.emit(
     OP.createElement,
@@ -834,6 +838,11 @@ export function connect(backend: Host): void {
   );
   for (const module of [Device, Editor, Files, Forms, Storage, System])
     void module.supported;
+  for (const listener of connected) listener();
+}
+
+export function afterConnect(listener: () => void): void {
+  connected.add(listener);
 }
 
 export function nextNodeId(): number {

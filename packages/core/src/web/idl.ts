@@ -157,6 +157,7 @@ ReadableStreamDefaultReader:1 ReportingObserver:1 Request:1 ResizeObserver:1
 Response:0 Sanitizer:0 ScrollTimeline:0 SecurityPolicyViolationEvent:1
 SharedWorker:1 SpeechGrammar:0 SpeechGrammarList:0 SpeechRecognition:0
 SpeechRecognitionErrorEvent:1 SpeechRecognitionEvent:1
+SpeechRecognitionPhrase:1
 SpeechSynthesisErrorEvent:2 SpeechSynthesisEvent:2
 SpeechSynthesisUtterance:0 StaticRange:1 StereoPannerNode:1 StorageEvent:1
 SubmitEvent:1 TaskController:0 TaskPriorityChangeEvent:2 Text:0

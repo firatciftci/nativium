@@ -24,6 +24,7 @@ import { HeadlessMediaSession } from "./headless-media-session.ts";
 import { HeadlessNotifications } from "./headless-notifications.ts";
 import { HeadlessPush } from "./headless-push.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
+import { HeadlessSpeech } from "./headless-speech.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -169,6 +170,9 @@ export class HeadlessWeb {
     this.emit("sn.geolocation", event, detail),
   );
   readonly contacts = new HeadlessContacts();
+  readonly speech = new HeadlessSpeech((module, event, detail) =>
+    this.emit(module, event, detail),
+  );
   readonly credentials = new HeadlessCredentials();
   readonly gamepads = new HeadlessGamepads((event, detail) =>
     this.emit("sn.gamepad", event, detail),
@@ -487,6 +491,8 @@ export class HeadlessWeb {
       "sn.mediasession": this.mediaSession.stubs(),
       "sn.audiosession": this.audioSession.stubs(),
       "sn.contacts": this.contacts.stubs(),
+      "sn.speech": this.speech.speechStubs(),
+      "sn.recognition": this.speech.recognitionStubs(),
       "sn.credentials": this.credentials.stubs(),
       "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {

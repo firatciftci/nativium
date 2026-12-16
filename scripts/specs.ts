@@ -18,6 +18,7 @@ const sources = path.join(out, "hosts/ios/Sources");
 const swift = path.join(sources, "Nativium/Specs");
 const units: Record<string, string> = {
   "sn.geolocation": "NativiumGeolocation",
+  "sn.recognition": "NativiumSpeech",
 };
 const kotlin = path.join(
   out,

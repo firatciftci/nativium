@@ -192,6 +192,7 @@ const results = await Promise.all([
         ...[
           "hosts/ios/Sources/Nativium/Specs",
           "hosts/ios/Sources/NativiumGeolocation/Specs",
+          "hosts/ios/Sources/NativiumSpeech/Specs",
           "hosts/android/src/main/kotlin/dev/nativium/specs",
         ].map((folder) => ({
           name: `specs match in ${folder.split("/", 2)[1] ?? folder}`,

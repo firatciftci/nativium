@@ -338,3 +338,61 @@ it.skipIf(process.platform === "win32")(
   },
   30_000,
 );
+
+it.skipIf(process.platform === "win32")(
+  "admits at most two device runs of a kind at once and lets other jobs pass a waiting one",
+  async () => {
+    const { home, env } = fakeDevice();
+    const holders = path.join(home, ".cache", "nativium", "heavy");
+    mkdirSync(holders, { recursive: true });
+    const running = [0, 1].map(() => {
+      const holder = spawn("sleep", ["60"], { stdio: "ignore" });
+      const file = path.join(holders, String(holder.pid));
+      writeFileSync(`${file}.protocol`, "3");
+      writeFileSync(`${file}.device`, "android");
+      writeFileSync(file, "100");
+      return holder;
+    });
+    const jobEnv = {
+      ...env,
+      SN_HEAVY_LOCK: undefined,
+      SN_HEAVY_MEMORY: "10000",
+    };
+    const third = spawn(
+      process.execPath,
+      ["scripts/heavy.ts", "--device=sn-fake", "--mem=100", "echo", "third"],
+      { cwd: root, env: jobEnv, stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    let stderr = "";
+    third.stdout.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString("utf8");
+    });
+    third.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    const done = new Promise<void>((resolve) => {
+      third.on("exit", () => resolve());
+    });
+    try {
+      await until(
+        () => stderr.includes("android device slots"),
+        "the third device run to wait",
+      );
+      const other = await promisify(execFile)(
+        process.execPath,
+        ["scripts/heavy.ts", "--mem=100", "echo", "other"],
+        { cwd: root, env: jobEnv, timeout: 15_000 },
+      );
+      expect(other.stdout.trim()).toBe("other");
+      expect(stdout).toBe("");
+      running[0]?.kill("SIGKILL");
+      await done;
+      expect(stdout.trim()).toBe("third");
+    } finally {
+      third.kill("SIGKILL");
+      for (const holder of running) holder.kill("SIGKILL");
+    }
+  },
+  30_000,
+);
