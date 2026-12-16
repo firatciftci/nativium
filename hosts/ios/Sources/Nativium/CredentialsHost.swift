@@ -20,6 +20,12 @@ final class CredentialsHost: SnCredentialsSpec {
     active?.controller.cancel()
   }
 
+  @concurrent func receiveOtp() async throws -> OtpReceipt {
+    OtpReceipt(status: .unavailable, message: "")
+  }
+
+  func stopOtp() throws {}
+
   @MainActor private func perform(_ text: String, isCreate: Bool) async throws -> String {
     guard let json = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
       let options = json["publicKey"] as? [String: Any]
