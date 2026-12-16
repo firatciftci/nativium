@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import * as webaudio from "#web/parts/webaudio";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { args, context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -32,7 +32,7 @@ const probe = readFileSync(
 
 it("runs audio worklets as Chromium does", async () => {
   const expected: unknown = JSON.parse(String(await page.evaluate(probe)));
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   for (const [name, value] of Object.entries(webaudio))
     Reflect.set(globalThis, name, value);
   try {

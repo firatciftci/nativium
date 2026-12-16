@@ -1,12 +1,12 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { installWindow } from "#dom/window";
 import { finishShare, internals } from "#headless-internals";
 import { nativeHost } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("shares through the host's share sheet", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const host = nativeHost();
   if (host == null) throw new Error("the headless host is not connected");
   host.url = "http://app.test/notes/";
@@ -42,7 +42,7 @@ it("shares through the host's share sheet", async () => {
 });
 
 it("shares files of the types Chromium permits", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   installWindow();
   const note = new File(["hi"], "note.txt", { type: "text/plain" });
   const shared = navigator.share({ files: [note] });

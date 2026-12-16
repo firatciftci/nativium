@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { structuredClone } from "#web/clone";
-import Canvas from "./fixtures/canvas/Canvas.svelte";
+import { launch } from "@nativium/core/headless";
+import Canvas from "./fixtures/Canvas.ts";
 import Offscreen from "./fixtures/workers/offscreen.ts?worker";
 
 installWindow();
@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 function board(): HTMLCanvasElement {
-  session.app = render(Canvas);
+  session.app = launch(Canvas);
   const found: unknown = document.querySelector("#board");
   if (!(found instanceof HTMLCanvasElement)) throw new TypeError("no canvas");
   return found;

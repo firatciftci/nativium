@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it, vi } from "vitest";
 import { nativeHost } from "#renderer";
+import { launch } from "@nativium/core/headless";
 import { dialogAnswers } from "@nativium/core/internal/headless";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -60,7 +60,7 @@ it("shows, blocks, and answers alert, confirm, and prompt as Chromium does", asy
     seen.push([kind, message, value]);
     return answer(kind, message);
   };
-  const app = render(Counter, { url: URL_ });
+  const app = launch(Counter, { url: URL_ });
   try {
     expect(JSON.parse(String(await evaluate(source)))).toEqual(
       JSON.parse(expected),
@@ -77,7 +77,7 @@ it("shows, blocks, and answers alert, confirm, and prompt as Chromium does", asy
 }, 30_000);
 
 it("dismisses dialogs when nothing answers them, as headless Chromium does", async () => {
-  const app = render(Counter, { url: URL_ });
+  const app = launch(Counter, { url: URL_ });
   try {
     const view = globalThis as unknown as {
       alert: (message: string) => void;
@@ -93,7 +93,7 @@ it("dismisses dialogs when nothing answers them, as headless Chromium does", asy
 });
 
 it("queues the host's calls while a dialog is open and replays them after it closes", async () => {
-  const app = render(Counter, { url: URL_ });
+  const app = launch(Counter, { url: URL_ });
   const host = nativeHost();
   const order: Array<string> = [];
   const hostOf = (): Record<string, (...args: Array<unknown>) => unknown> =>

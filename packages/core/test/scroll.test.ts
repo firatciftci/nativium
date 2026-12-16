@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { document } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("scrolls every scroll container around the element into view", async () => {
-  const app = render(Counter, { viewport: { width: 390, height: 844 } });
+  const app = launch(Counter, { viewport: { width: 390, height: 844 } });
   const box = document.createElement("div");
   box.innerHTML =
     '<div style="height: 2000px"></div><div class="inner" style="height: 200px; overflow-y: auto"><div style="height: 1000px"></div><p class="target" style="height: 40px; margin: 0">Target</p><div style="height: 1000px"></div></div><div style="height: 2000px"></div>';
@@ -35,7 +35,7 @@ it("scrolls every scroll container around the element into view", async () => {
 });
 
 it("keeps fixed boxes on the viewport and sticky boxes in their scrollport while scrolling", async () => {
-  const app = render(Counter, { viewport: { width: 390, height: 844 } });
+  const app = launch(Counter, { viewport: { width: 390, height: 844 } });
   const box = document.createElement("div");
   box.innerHTML = `<div class="bar" style="position: fixed; top: 0; left: 0; width: 100px; height: 40px"></div>
 <div class="scroller" style="position: relative; width: 200px; height: 120px; margin-top: 60px; overflow: auto">

@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "Subgrid";
 
@@ -44,8 +43,7 @@ describe("subgrid", () => {
       const expected = await page.evaluate(
         `(${edit.toString()})(document.querySelector(".page"))`,
       );
-      const component = await isolatedFixture(FIXTURE);
-      const app = render(component, { viewport: oracle.viewport });
+      const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
       app.settle();
       let root: Element | undefined;
       for (const element of app.elements())

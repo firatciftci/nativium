@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const browser = await chromium.connect(inject("chromium"));
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -26,7 +26,7 @@ async function compare(name: string): Promise<void> {
     "utf8",
   );
   const expected: unknown = await page.evaluate(source);
-  const app = render(Counter);
+  const app = launch(Counter);
   try {
     expect(JSON.parse(String(await evaluate(source)))).toEqual(
       JSON.parse(String(expected)),

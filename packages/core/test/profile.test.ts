@@ -1,9 +1,9 @@
-import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { profile } from "#profile";
 import { nativeHost } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const apps: Array<Headless> = [];
 
@@ -12,17 +12,17 @@ afterEach(async () => {
 });
 
 it("follows Chrome on Android unless a test picks iOS", () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   apps.push(app);
   expect(profile()).toBe("android");
   app.profile = "ios";
   expect(profile()).toBe("ios");
-  apps.push(render(Counter, { profile: "ios" }));
+  apps.push(launch(Counter, { profile: "ios" }));
   expect(profile()).toBe("ios");
 });
 
 it("takes the profile from the platform of a device host", () => {
-  apps.push(render(Counter));
+  apps.push(launch(Counter));
   const host = nativeHost();
   if (host == null) throw new Error("the headless host is not connected");
   delete host.profile;

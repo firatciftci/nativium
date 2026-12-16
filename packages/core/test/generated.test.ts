@@ -1,11 +1,12 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import type { AXNode } from "#a11y";
+import type { Headless } from "@nativium/core/headless";
 import { walk } from "#a11y";
 import { internals, nodeIdOf, pseudo } from "#headless-internals";
-import Generated from "./fixtures/Generated.svelte";
+import { launch } from "@nativium/core/headless";
+import Generated from "./fixtures/Generated.ts";
 
-type App = ReturnType<typeof render>;
+type App = Headless;
 
 function byClass(app: App, name: string): HTMLElement {
   return app.find((element) =>
@@ -28,7 +29,7 @@ function texts(root: AXNode): Array<string> {
 }
 
 it("renumbers list markers when items come and go", async () => {
-  const app = render(Generated);
+  const app = launch(Generated);
   expect(markers(app.a11y())).toEqual(["1. ", "2. ", "3. "]);
   app.tap(byClass(app, "add"));
   expect(markers(app.a11y())).toEqual(["1. ", "2. ", "3. ", "4. "]);
@@ -39,7 +40,7 @@ it("renumbers list markers when items come and go", async () => {
 });
 
 it("updates attr() content and resolves Tailwind's content variable", async () => {
-  const app = render(Generated);
+  const app = launch(Generated);
   expect(texts(app.a11y())).toContain("First: ");
   const before = pseudo(app, byClass(app, "label"), "::before");
   expect(before).not.toBeNull();
@@ -56,7 +57,7 @@ it("updates attr() content and resolves Tailwind's content variable", async () =
 });
 
 it("lays out generated boxes and hit tests them to the originating element", async () => {
-  const app = render(Generated);
+  const app = launch(Generated);
   const wide = byClass(app, "wide");
   const before = pseudo(app, wide, "::before");
   const [x = 0, y = 0, width = 0, height = 0] =
@@ -70,7 +71,7 @@ it("lays out generated boxes and hit tests them to the originating element", asy
 });
 
 it("hides closed details content and shows it when opened", async () => {
-  const app = render(Generated);
+  const app = launch(Generated);
   const secret = byClass(app, "secret");
   expect(app.rect(secret).height).toBe(0);
   app.tap(byClass(app, "toggle"));

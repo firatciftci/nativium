@@ -1,0 +1,43 @@
+<div data-scroll="" class="box"><div class="above"></div> <p>0</p><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p><p>7</p></div> <div data-scroll="" class="box off"><div class="above"></div> <p>0</p><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p><p>7</p></div> <div data-scroll="" class="box"><div class="wrap"><div class="above"></div> <p>0</p><p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p><p>7</p></div></div> <div data-scroll="" class="box"><div class="above"></div> <p class=" skip">0</p><p class=" skip">1</p><p class=" skip">2</p><p class=" skip">3</p><p>4</p><p>5</p><p>6</p><p>7</p></div> <div data-scroll="" class="box"><div class="above"></div> <div class="tall"><span>text</span></div> <p>0</p><p>1</p><p>2</p><p>3</p></div>
+
+<style>
+  .box {
+    width: 120px;
+    height: 100px;
+    overflow: auto;
+    margin-bottom: 8px;
+  }
+
+  .off {
+    overflow-anchor: none;
+  }
+
+  .above {
+    height: 20px;
+  }
+
+  p {
+    height: 30px;
+    margin: 0;
+  }
+
+  .skip {
+    overflow-anchor: none;
+  }
+
+  .tall {
+    height: 200px;
+  }
+
+  [data-grow] .above {
+    height: 70px;
+  }
+
+  [data-shrink] .above {
+    height: 0;
+  }
+
+  [data-grow] .wrap {
+    padding-top: 10px;
+  }
+</style>

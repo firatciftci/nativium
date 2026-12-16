@@ -6,7 +6,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, it, vi } from "vitest";
+import { chromium } from "playwright-core";
+import { expect, inject, it, vi } from "vitest";
 import {
   devServer,
   releaseBundle,
@@ -114,6 +115,22 @@ export function testAstro(name: string, origin: AstroOrigin): void {
         (code) => created.evaluate(code),
         (selector) => created.evaluate(tap(selector)),
       );
+      const browser = await chromium.connect(inject("chromium"));
+      try {
+        const page = await browser.newPage(inject("phone").context);
+        await page.goto(url);
+        const run = async (code: string): Promise<unknown> => {
+          try {
+            return await page.evaluate(code);
+          } catch {
+            return null;
+          }
+        };
+        await hydrated(run);
+        await walkRoutes("Astro", run, async (selector) => run(tap(selector)));
+      } finally {
+        await browser.close();
+      }
     } catch (error) {
       throw new Error(`${String(error)}\n${output.join("")}`, { cause: error });
     } finally {

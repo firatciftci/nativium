@@ -1,9 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { afterAll, expect, it } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("message", async (event) => {
@@ -169,7 +169,7 @@ it("schedules notifications with TimestampTrigger as Chromium does", async () =>
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {
     expect(await probe()).toEqual(expected);
@@ -179,7 +179,7 @@ it("schedules notifications with TimestampTrigger as Chromium does", async () =>
 }, 30_000);
 
 it("shows a triggered notification once its time comes", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   app.permissions.set("notifications", "granted");
   try {
     const registration = await navigator.serviceWorker.register("/sw.js");

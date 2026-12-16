@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "BorderImage";
 
@@ -54,8 +53,7 @@ async function chromium(): Promise<Array<string>> {
 }
 
 async function headless(): Promise<Array<string>> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   app.settle();
   const result = serialized(INPUTS, () => document.createElement("div"));
   await app.destroy();

@@ -1,4 +1,3 @@
-import { render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, describe, expect, inject, it } from "vitest";
@@ -6,7 +5,8 @@ import type { Headless } from "@nativium/core/headless";
 import { installWindow } from "#dom/window";
 import { headlessGL } from "#headless-gl";
 import * as webgl from "#web/parts/webgl";
-import Canvas from "./fixtures/canvas/Canvas.svelte";
+import { launch } from "@nativium/core/headless";
+import Canvas from "./fixtures/Canvas.ts";
 
 installWindow();
 Reflect.set(globalThis, "WebGLContextEvent", webgl.WebGLContextEvent);
@@ -37,7 +37,7 @@ afterAll(async () => {
 type Scenario = (version: string) => unknown;
 
 async function compare(scenario: Scenario, version: string): Promise<unknown> {
-  session.app = render(Canvas);
+  session.app = launch(Canvas);
   const expected: unknown = await page.evaluate(scenario, version);
   const actual: unknown = await scenario(version);
   expect(actual).toEqual(expected);
@@ -678,7 +678,7 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
   });
 
   it("reports Safari's version strings and extensions on iOS", () => {
-    session.app = render(Canvas);
+    session.app = launch(Canvas);
     const canvas = document.createElement("canvas");
     const gl = canvas.getContext("webgl2")!;
     Reflect.set(globalThis, "__nativium", { platform: "ios" });
@@ -696,7 +696,7 @@ describe.skipIf(!hasAngle)("webGL against Chromium", () => {
   });
 
   it("keeps Safari's own extensions out of Chrome's list", () => {
-    session.app = render(Canvas);
+    session.app = launch(Canvas);
     const gl = document.createElement("canvas").getContext("webgl2")!;
     const supported = gl.getSupportedExtensions() ?? [];
     for (const name of [

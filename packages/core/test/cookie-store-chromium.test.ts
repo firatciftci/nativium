@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -33,7 +33,7 @@ for (const name of ["shape", "behavior"])
       .trim()
       .replace(/;$/u, "")}.then((value) => JSON.stringify(value))`;
     const expected = String(await page.evaluate(source));
-    const app = render(Counter, { url: URL_ });
+    const app = launch(Counter, { url: URL_ });
     try {
       expect(JSON.parse(String(await evaluate(source)))).toEqual(
         JSON.parse(expected),

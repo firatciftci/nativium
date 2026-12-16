@@ -1,5 +1,5 @@
-import type { WebModule } from "@nativium/svelte/native";
-import { NativeObject } from "@nativium/svelte/native";
+import type { WebModule } from "@nativium/core/native";
+import { NativeObject } from "@nativium/core/native";
 import type { Device } from "./device.native.ts";
 
 const counts = { taps: 0, producers: 0, probes: 0 };

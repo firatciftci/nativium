@@ -1,11 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { grantActivation } from "#web/events";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { args, context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -58,7 +58,7 @@ async function inChromium(): Promise<unknown> {
 }
 
 async function inHeadless(): Promise<unknown> {
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     evaluate(
       `var SRC = ${JSON.stringify(pathToFileURL(CLIP).href)};\n${STEPS}`,

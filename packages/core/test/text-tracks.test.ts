@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { afterAll, afterEach, expect, inject, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
-import Media from "./fixtures/media/Media.svelte";
+import { launch } from "@nativium/core/headless";
+import Media from "./fixtures/Media.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 const MEDIA = path.resolve(
@@ -368,7 +368,7 @@ it("matches Chromium's text tracks, WebVTT parsing, and cue timeline", async () 
     `(async () => (${String(tracks)})(URL.createObjectURL(await (await fetch("/clip.webm")).blob())))()`,
   );
   await page.close();
-  session.app = render(Media, { url: "http://localhost/" });
+  session.app = launch(Media, { url: "http://localhost/" });
   expect(
     await tracks(pathToFileURL(path.join(MEDIA, "clip.webm")).href),
   ).toEqual(expected);

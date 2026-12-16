@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "Smil";
 const TIMES = [0, 0.1, 0.35, 0.6, 1.2, 1.7, 2.4];
@@ -55,8 +54,7 @@ describe("svg animation", () => {
       const expected = await page.evaluate(
         `(${sample.toString()})(document.querySelector(".page"), ${JSON.stringify(TIMES)})`,
       );
-      const component = await isolatedFixture(FIXTURE);
-      const app = render(component, { viewport: oracle.viewport });
+      const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
       app.settle();
       let root: Element | undefined;
       for (const element of app.elements())
