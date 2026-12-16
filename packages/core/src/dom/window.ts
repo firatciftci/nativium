@@ -141,6 +141,7 @@ import {
   whenActivated,
 } from "#web/prerender";
 import { installRenderTiming, runScript } from "#web/rendering";
+import { reportingGlobals } from "#web/reporting";
 import { installSensors, sensorsVisibility } from "#web/sensors";
 import {
   installServiceWorkers,
@@ -1303,6 +1304,7 @@ export function installWindow(): void {
     HashChangeEvent,
     PageTransitionEvent,
     SecurityPolicyViolationEvent,
+    ...reportingGlobals,
     ...navigationGlobals,
     ErrorEvent,
     EventTarget,

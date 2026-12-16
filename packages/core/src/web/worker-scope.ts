@@ -1,8 +1,8 @@
 import { permissionsChanged } from "#native/permissions";
 import type { PolicyList } from "./csp.ts";
 import type { NetworkReading } from "./device.native.ts";
-import "./common.ts";
 import type { ModuleRecord } from "./modules.ts";
+import "./common.ts";
 import type {
   RegistrationInfo,
   VersionInfo,
@@ -87,6 +87,7 @@ import {
 } from "./push-objects.ts";
 import { rejectionTracker, trackRejections } from "./rejections.ts";
 import { relayEvent } from "./relay.ts";
+import { reportingGlobals } from "./reporting.ts";
 import { localService } from "./service-worker-local.ts";
 import { serviceObjects } from "./service-worker-objects.ts";
 import {
@@ -408,6 +409,8 @@ export function installWorkerScope(): void {
   policyState.current = () => workerPolicies;
   policyState.response = settings.responsePolicies ?? [];
   define("SecurityPolicyViolationEvent", SecurityPolicyViolationEvent);
+  for (const [name, value] of Object.entries(reportingGlobals))
+    define(name, value);
   define("FileReaderSync", FileReaderSync);
   define("WorkerGlobalScope", WorkerGlobalScope);
   define(

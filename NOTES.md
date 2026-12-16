@@ -18,7 +18,9 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - `IntersectionObserver` takes `scrollMargin`, which grows each scroll container between the target and the root (not `overflow: clip` boxes). Both margins round pixel values down, and `intersectionRatio` is a float, as in Chromium.
 - `navigator.plugins` and `navigator.mimeTypes` are empty, `pdfViewerEnabled` and `javaEnabled()` are false, and `Plugin`, `PluginArray`, `MimeType`, and `MimeTypeArray` are exposed, as on Chrome for Android. `sendBeacon()` sends a keepalive POST through the host's fetch with Chromium's body types, content types, mode, and 64 KiB in-flight quota.
 - `navigator.virtualKeyboard` matches Chromium's shape. When `overlaysContent` is true, the keyboard no longer shrinks the visual viewport. `geometrychange` fires with the keyboard's rectangle in `boundingRect`. `show()` and `hide()` do nothing, because the engine doesn't support `virtualkeyboardpolicy` yet.
-- Proof: Chromium differential tests (`screen-chromium`, `window-members-chromium`, `dom-string-list-chromium`, `animation-effect-chromium`, `legacy-interfaces-chromium`, `navigator-members-chromium`, and `send-beacon-chromium`, which compares the requests a local server receives).
+- `ReportingObserver` (on the page and in workers) receives `csp-violation` reports with a `CSPViolationReportBody`, as Chromium does. Each document or worker keeps its own buffer of the last 100 reports for `buffered: true`. `Report` isn't exposed and has no `constructor`; no other report types are queued yet.
+- `Selection.getComposedRanges()` returns one `StaticRange`. When `setBaseAndExtent()` places the ends in different trees, it keeps the composed ends and their direction, which is what `direction` then reports, as in Chromium. If an end sits inside a shadow root that isn't in `shadowRoots`, it moves out to its host's parent.
+- Proof: Chromium differential tests (`screen-chromium`, `window-members-chromium`, `dom-string-list-chromium`, `animation-effect-chromium`, `legacy-interfaces-chromium`, `navigator-members-chromium`, `report-and-range-chromium`, and `send-beacon-chromium`, which compares the requests a local server receives).
 
 ### 2026-12-16: DOMMatrix
 
@@ -49,6 +51,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
   - The TanStack Start app's router plugin generates `./routeTree.gen`, and `./gradlew` in `scripts/hermes.ts` is a program, not an import.
   - knip ignores `computed-lib` and `styled-export` in `packages/cli`. The computed-worker and css-export tests link these packages into their fixtures' `node_modules` when they run, so a clean checkout doesn't have them.
 - knip's other findings were fixed: the test fixtures, `scripts/gpu`, and `scripts/webrtc` are entries now, and the dead exports in `packages/core`, the root `acorn` dependency, push-check's `nativium` dependency, and `@nativium/react-router`'s unused `imports` field are gone.
+
 ### 2026-12-16: Svelte files only in the Svelte integrations
 
 - Svelte files stay only where the Svelte integration is the subject: `packages/svelte`, `frameworks/svelte`, `frameworks/sveltekit`, `apps/kit`, and the starter's `template/svelte` folder. The engine, its tests, the oracle, the CLI fixtures, and the ladder apps use plain HTML and TypeScript, so a failure there points at the engine, not at a framework.
