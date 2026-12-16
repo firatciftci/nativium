@@ -159,7 +159,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-  private val pixelPicture = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val pixelPicture = Paint().apply { isFilterBitmap = false }
   private val snapshotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
   var scroll: ScrollBox? = null
@@ -1183,7 +1183,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
       canvas.drawBitmap(image, null, target, snapshotPaint)
     } else {
-      canvas.drawBitmap(image, null, RectF(left, top, right, bottom), if (pixelated) pixelPicture else picture)
+      if (pixelated) {
+        val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
+        canvas.drawBitmap(image, null, target, pixelPicture)
+      } else {
+        canvas.drawBitmap(image, null, RectF(left, top, right, bottom), picture)
+      }
     }
     canvas.restore()
   }

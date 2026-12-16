@@ -168,10 +168,10 @@ details.marks[open] { anchor-name: --opened; }
 .g > .target:has(:target) { background: rgb(30 60 200); }
 .g > .crisp { position: absolute; top: 502px; left: 360px; width: 24px; height: 24px; padding: 0; border: 0; background: none; }
 .crisp svg { display: block; }
-.g > .pix { position: absolute; top: 550px; left: 360px; width: 24px; height: 24px; padding: 0; border: 0; background: none; image-rendering: pixelated; }
-.pix img { position: absolute; left: 0; top: 0; width: 12px; height: 12px; }
-.pix i { position: absolute; left: 12px; top: 0; width: 12px; height: 12px; background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=") 0 0 / 12px 12px; }
-.pix b { position: absolute; left: 0; top: 14px; width: 24px; height: 10px; margin: 0; background: linear-gradient(90deg, rgb(200 30 30), rgb(30 60 200)), rgb(30 200 60); background-blend-mode: multiply; }
+.g > .pix { position: absolute; top: 552px; left: 352px; width: 32px; height: 24px; padding: 0; border: 0; background: none; image-rendering: pixelated; }
+.pix img { position: absolute; left: 0; top: 0; width: 16px; height: 16px; }
+.pix i { position: absolute; left: 16px; top: 0; width: 16px; height: 16px; background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=") 0 0 / 16px 16px; }
+.pix b { position: absolute; left: 0; top: 16px; width: 32px; height: 8px; margin: 0; background: linear-gradient(90deg, rgb(200 30 30), rgb(30 60 200)), rgb(30 200 60); background-blend-mode: multiply; }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">

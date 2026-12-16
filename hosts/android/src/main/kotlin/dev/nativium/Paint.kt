@@ -487,6 +487,7 @@ internal fun Canvas.drawInsetShadows(shadows: List<Shadow>, padding: RectF, radi
 }
 
 private val tiles = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val pixelTiles = Paint().apply { isFilterBitmap = false }
 
 internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Float, paint: Paint) {
   val image = layer.bitmap
@@ -507,11 +508,15 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
   if (layer.blend != 0) saveLayer(null, blendPaint(layer.blend))
   paint.shader = shader
   paint.color = Color.BLACK
-  tiles.isFilterBitmap = !layer.pixelated
   val bounds = RectF()
   for (y in starts(tileY, layer.step[1] * density, area.top, area.bottom)) {
     for (x in starts(tileX, layer.step[0] * density, area.left, area.right)) {
       if (image != null) {
+        if (layer.pixelated) {
+          bounds.set(x, y, x + tileW, y + tileH)
+          drawBitmap(image, null, bounds, pixelTiles)
+          continue
+        }
         bounds.set(x.roundToInt().toFloat(), y.roundToInt().toFloat(), (x + tileW).roundToInt().toFloat(), (y + tileH).roundToInt().toFloat())
         drawBitmap(image, null, bounds, tiles)
         continue

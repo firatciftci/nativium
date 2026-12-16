@@ -62,7 +62,7 @@ internal class SvgDrawing(values: FloatArray, pixels: ByteArray? = null) {
   val hrefs get() = commands.filterIsInstance<Href>().map { it.href }.toSet()
 
   private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-  private val pixelPaint = Paint()
+  private val pixelPaint = Paint().apply { isFilterBitmap = false }
 
   private val commands = ArrayList<Command>()
 
