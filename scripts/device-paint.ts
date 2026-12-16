@@ -81,6 +81,9 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > .sub { position: absolute; top: 358px; left: 360px; width: 24px; }
 .g > .smil { position: absolute; top: 406px; left: 360px; width: 24px; height: 24px; }
 .smil svg { display: block; }
+.g > .mp { position: absolute; top: 454px; left: 360px; width: 24px; height: 24px; background: rgb(220 220 220); }
+.mp i { position: absolute; width: 8px; height: 4px; background: rgb(30 60 200); offset-path: path("M2 2 L20 2 L20 20"); offset-distance: 26px; }
+.mp b { position: absolute; width: 6px; height: 6px; background: rgb(40 40 40); offset-path: ray(180deg); offset-distance: 6px; offset-rotate: 0deg; }
 .g > .scrolled { order: 1; width: 60px; padding: 2px; border: 0; background: none; font: 16px/20px sans-serif; }
 .carousel { display: flex; width: 60px; height: 24px; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
 .carousel > b { flex: none; width: 40px; height: 24px; margin: 0; }
@@ -208,6 +211,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe live"><b id="sn-live"></b><i id="sn-shown"></i></div>
 <div class="probe sub"><div><b></b><b></b><b></b></div></div>
 <div class="probe smil"><svg width="24" height="24"><rect width="10" height="24" fill="rgb(200 40 40)"><set attributeName="fill" to="rgb(30 60 200)" /></rect><rect x="12" width="12" height="12" fill="rgb(40 40 40)"><animateTransform attributeName="transform" type="translate" to="0 12" dur="0.01s" fill="freeze" /><animate attributeName="fill-opacity" values="1;0.5" dur="0.01s" fill="freeze" /></rect></svg></div>
+<div class="probe mp"><i></i><b></b></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -261,7 +265,7 @@ const CHROME_TOLERATED = {
     "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
 };
 
-const EMULATOR_TOLERATED = { ".imaged": 20 };
+const EMULATOR_TOLERATED = { ".imaged": 20, ".mp": 30 };
 
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":

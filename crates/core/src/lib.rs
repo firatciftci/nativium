@@ -27,6 +27,7 @@ mod letter;
 mod markup;
 pub mod mask;
 pub mod motion;
+pub mod motion_path;
 pub mod multicol;
 mod offset;
 pub mod page;
@@ -6138,7 +6139,8 @@ impl Core {
             return None;
         }
         let size = [node.frame.width, node.frame.height];
-        Some(paint::full_matrix(&style.paint, size))
+        let motion = self.motion(node, style);
+        Some(paint::full_matrix(&style.paint, size, motion.as_ref()))
     }
 
     fn shift_of(&self, parent: Option<NodeId>, id: NodeId, scrolled: bool) -> (f32, f32) {

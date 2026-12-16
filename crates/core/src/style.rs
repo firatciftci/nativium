@@ -2467,6 +2467,8 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
         ],
         "position-try" => anchored::expand_try(value).unwrap_or_default(),
         "columns" => multicol::expand(value, keyword),
+        "offset" => crate::motion_path::expand(value, &Units::viewport([0.0; 2], 16.0), keyword)
+            .unwrap_or_default(),
         "outline" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {
