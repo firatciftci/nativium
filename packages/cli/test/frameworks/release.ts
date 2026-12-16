@@ -8,7 +8,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -18,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { inject } from "vitest";
+import { isStaleLock } from "nativium/internal/hosts";
 
 export const root = fileURLToPath(new URL("../../../../", import.meta.url));
 export const cache = path.join(root, ".nativium/release");
@@ -101,14 +101,10 @@ export async function withLock<T>(
   for (;;) {
     try {
       mkdirSync(lock);
+      writeFileSync(path.join(lock, "pid"), String(process.pid));
       break;
     } catch {
-      if (
-        Date.now() -
-          (statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? Date.now()) >
-        900_000
-      )
-        rmSync(lock, { recursive: true, force: true });
+      if (isStaleLock(lock)) rmSync(lock, { recursive: true, force: true });
       await delay(250);
     }
   }
@@ -155,10 +151,17 @@ const GENERATED = new Set([
   ".nativium",
 ]);
 
+export function holdWatchdog(timeout: number): void {
+  (
+    globalThis as { holdTestWatchdog?: (timeout: number) => void }
+  ).holdTestWatchdog?.(timeout);
+}
+
 export async function releaseBuild(app: string): Promise<string> {
   const entry = entryOf(app);
   const done = path.join(entry, "done");
   if (existsSync(done)) return entry;
+  holdWatchdog(900_000);
   return withLock(entry, async () => {
     if (existsSync(done)) return entry;
     rmSync(entry, { recursive: true, force: true });
