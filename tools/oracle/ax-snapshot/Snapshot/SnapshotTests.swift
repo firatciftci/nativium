@@ -58,12 +58,24 @@ private func send(_ url: URL, _ body: Data?) throws -> Data {
   let op = action["op"] as? String ?? ""
   let find = action["find"] as? String ?? ""
   let scope: XCUIElement = action["web"] as? Bool == true ? app.webViews.firstMatch : app
-  let element = scope.descendants(matching: .any).matching(NSPredicate(format: "label == %@", find)).firstMatch
+  let editable = NSPredicate(
+    format: "elementType == %d || elementType == %d || elementType == %d",
+    XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.secureTextField.rawValue,
+    XCUIElement.ElementType.textView.rawValue)
+  let named = NSPredicate(format: "label == %@", find)
+  let predicate =
+    op != "setText" ? named
+    : find.isEmpty ? editable : NSCompoundPredicate(andPredicateWithSubpredicates: [named, editable])
+  let element = scope.descendants(matching: .any).matching(predicate).firstMatch
   guard element.waitForExistence(timeout: 8) else { return "missing" }
   switch op {
   case "click": element.tap()
   case "setText":
     element.tap()
+    if !app.keyboards.firstMatch.waitForExistence(timeout: 3) {
+      element.tap()
+      _ = app.keyboards.firstMatch.waitForExistence(timeout: 3)
+    }
     element.typeText(action["text"] as? String ?? "")
   default: return "unknown \(op)"
   }
@@ -76,9 +88,9 @@ final class SnapshotTests: XCTestCase {
     let server = try XCTUnwrap(ProcessInfo.processInfo.environment["SNAPSHOT_SERVER"], "SNAPSHOT_SERVER is not set")
     while true {
       let next = try send(try XCTUnwrap(URL(string: "\(server)/next")), nil)
-      guard let request = try JSONSerialization.jsonObject(with: next) as? Dictionary<String, Any>,
-        let bundle = request["bundle"] as? String, let key = request["key"] as? String
-      else { return }
+      guard let request = try JSONSerialization.jsonObject(with: next) as? Dictionary<String, Any> else { return }
+      if request["idle"] != nil { continue }
+      guard let bundle = request["bundle"] as? String, let key = request["key"] as? String else { return }
       var body: Dictionary<String, Any>
       do {
         let app = XCUIApplication(bundleIdentifier: bundle)

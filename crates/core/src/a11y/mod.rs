@@ -1873,6 +1873,9 @@ impl Accessibility {
                 role => role,
             };
         }
+        if role == Some(Role::ComboBox) && explicit && implicit.is_some_and(role::is_text_field) {
+            role = Some(Role::EditableComboBox);
+        }
         if role == Some(Role::Cell) && ctx.grid_table {
             role = Some(Role::GridCell);
         }

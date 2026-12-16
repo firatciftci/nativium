@@ -18,9 +18,12 @@ import type {
 import { installActions, runFlow } from "./a11y-actions.ts";
 import {
   appTitle,
+  appUrl,
   freePort,
+  iosContent,
   masked,
   runIosAppFlow,
+  safariRoot,
   serveApp,
   stopApp,
   waitForApp,
@@ -115,21 +118,28 @@ async function safariApp(udid: string, name: string): Promise<void> {
   const flow = appFlows[name];
   if (flow == null) return;
   const port = await freePort();
-  const dev = serveApp(flow.app, port);
+  const dev = serveApp(flow, port);
   try {
-    const url = `http://localhost:${port}/`;
+    const url = appUrl(flow, port);
     await waitForApp(dev, url);
+    const isRoot = safariRoot(await appTitle(url));
+    const shown = async (key: string): Promise<string | null> => {
+      const top = await server.snapshot("com.apple.mobilesafari", key);
+      return findNode(top, isRoot) == null
+        ? null
+        : iosContent(top, isRoot).join("\n");
+    };
+    const before = await shown(`${name}-before`);
     openSafari(udid, url);
-    const title = appTitle(flow.app);
-    const isRoot = (node: Snapshot): boolean =>
-      node.type === "other" && node.label === title;
     for (let attempt = 0; ; attempt++) {
       await delay(2000);
-      const top = await server.snapshot(
-        "com.apple.mobilesafari",
-        `${name}-open-${attempt}`,
-      );
-      if (findNode(top, isRoot) != null) break;
+      const content = await shown(`${name}-open-${attempt}`);
+      if (
+        content != null &&
+        content !== "" &&
+        (content !== before || attempt >= 4)
+      )
+        break;
       if (attempt === 30) throw new Error(`Safari didn't show ${name}`);
     }
     apps[name] = await runIosAppFlow(
@@ -147,9 +157,13 @@ async function safariApp(udid: string, name: string): Promise<void> {
   }
 }
 
+function safariBrowser(): string {
+  return `Safari ${/Version\/(\S+)/.exec(server.userAgent)?.[1] ?? "unknown"}`;
+}
+
 async function safari(): Promise<void> {
   const udid = simulator();
-  const runner = startRunner(udid, server);
+  let runner = startRunner(udid, server);
   try {
     for (const name of names) {
       const ready = server.wait(`/ready/${name}`, `Safari opening ${name}`);
@@ -167,15 +181,27 @@ async function safari(): Promise<void> {
       openSafari(udid, server.url(first));
       await ready;
     }
-    for (const name of appNames) await safariApp(udid, name);
+    for (const name of appNames)
+      for (let attempt = 1; apps[name] == null && attempt <= 2; attempt++)
+        try {
+          await safariApp(udid, name);
+          writeAppFlows("ios", {
+            browser: safariBrowser(),
+            os: `iOS ${iosVersion(udid)}`,
+            flows: apps,
+          });
+        } catch (error) {
+          process.stdout.write(
+            `safari app ${name} attempt ${attempt}: ${String(error)}\n`,
+          );
+          if (runner.exitCode == null) runner.kill();
+          runner = startRunner(udid, server);
+        }
   } finally {
     await stopRunner(runner, server);
   }
-  const version = /Version\/(\S+)/.exec(server.userAgent)?.[1] ?? "unknown";
-  const browser = `Safari ${version}`;
-  const os = `iOS ${iosVersion(udid)}`;
-  if (appNames.length > 0) writeAppFlows("ios", { browser, os, flows: apps });
-  if (names.length > 0) write("ios", browser, os);
+  if (names.length > 0)
+    write("ios", safariBrowser(), `iOS ${iosVersion(udid)}`);
 }
 
 function web(top: Snapshot): Snapshot | null {
@@ -212,6 +238,48 @@ async function chrome(): Promise<void> {
     await ready;
   };
   const browser = `Chrome ${version}`;
+  const chromeApp = async (name: string): Promise<void> => {
+    const flow = appFlows[name];
+    if (flow == null) return;
+    const port = await freePort();
+    const dev = serveApp(flow, port);
+    const url = appUrl(flow, port);
+    try {
+      await waitForApp(dev, url);
+    } catch (error) {
+      stopApp(dev);
+      throw error;
+    }
+    adb(serial, "reverse", `tcp:${port}`, `tcp:${port}`);
+    try {
+      shell("am", "force-stop", CHROME);
+      shell(
+        "am",
+        "start",
+        "-a",
+        "android.intent.action.VIEW",
+        "-d",
+        url,
+        "--es",
+        "com.android.browser.application_id",
+        "a11y",
+        CHROME,
+      );
+      await dump(serial, web);
+      apps[name] = masked(
+        flow,
+        await runFlow(serial, server, name, flow.steps),
+      );
+      process.stdout.write(
+        `chrome app ${name}\n${(apps[name] ?? []).join("\n")}\n`,
+      );
+    } finally {
+      stopApp(dev);
+      adb(serial, "reverse", "--remove", `tcp:${port}`);
+    }
+  };
+  const androidOs = (): string =>
+    `Android ${shell("getprop", "ro.build.version.release")} (API ${shell("getprop", "ro.build.version.sdk")})`;
   const run = path.join(
     runs,
     `${new Date().toISOString().replaceAll(":", "-")}.json`,
@@ -251,39 +319,15 @@ async function chrome(): Promise<void> {
       );
     }
     for (const name of appNames) {
-      const flow = appFlows[name];
-      if (flow == null) continue;
-      const port = await freePort();
-      const dev = serveApp(flow.app, port);
-      try {
-        const url = `http://localhost:${port}/`;
-        await waitForApp(dev, url);
-        adb(serial, "reverse", `tcp:${port}`, `tcp:${port}`);
-        shell("am", "force-stop", CHROME);
-        shell(
-          "am",
-          "start",
-          "-a",
-          "android.intent.action.VIEW",
-          "-d",
-          url,
-          "--es",
-          "com.android.browser.application_id",
-          "a11y",
-          CHROME,
-        );
-        await dump(serial, web);
-        apps[name] = masked(
-          flow,
-          await runFlow(serial, server, name, flow.steps),
-        );
-        process.stdout.write(
-          `chrome app ${name}\n${(apps[name] ?? []).join("\n")}\n`,
-        );
-      } finally {
-        stopApp(dev);
-        adb(serial, "reverse", "--remove", `tcp:${port}`);
-      }
+      for (let attempt = 1; apps[name] == null && attempt <= 2; attempt++)
+        try {
+          await chromeApp(name);
+          writeAppFlows("android", { browser, os: androidOs(), flows: apps });
+        } catch (error) {
+          process.stdout.write(
+            `chrome app ${name} attempt ${attempt}: ${String(error)}\n`,
+          );
+        }
     }
   } finally {
     shell("am", "force-stop", CHROME);
@@ -291,12 +335,8 @@ async function chrome(): Promise<void> {
     shell("rm", "-f", CHROME_FLAGS);
     adb(serial, "reverse", "--remove", `tcp:${server.port}`);
   }
-  const release = shell("getprop", "ro.build.version.release");
-  const sdk = shell("getprop", "ro.build.version.sdk");
-  const os = `Android ${release} (API ${sdk})`;
+  const os = androidOs();
   if (flowNames.length > 0) writeFlows("android", browser, os);
-  if (appNames.length > 0)
-    writeAppFlows("android", { browser, os, flows: apps });
   if (names.length === 0) return;
   agree(browser);
   write("android", browser, os);
