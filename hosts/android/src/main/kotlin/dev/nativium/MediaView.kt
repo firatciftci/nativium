@@ -43,6 +43,7 @@ import dev.nativium.specs.MediaFullscreen
 import dev.nativium.specs.MediaLevel
 import dev.nativium.specs.MediaMetadata
 import dev.nativium.specs.MediaPoster
+import dev.nativium.specs.MediaSourceFormat
 import dev.nativium.specs.MediaTime
 import dev.nativium.specs.SnMediaChanges
 import dev.nativium.specs.SnMediaEvents
@@ -98,6 +99,8 @@ internal class SnMediaView(
   private var posterBitmap: Bitmap? = null
   private var posterLoading: Loading? = null
   private var dialog: Dialog? = null
+  private var sourcePlayer: SourcePlayer? = null
+  private val activePlayer: ExoPlayer get() = sourcePlayer?.exo ?: player
   private val ticker = object : Runnable {
     override fun run() {
       if (hasMetadata && !isSeeking) {
@@ -145,18 +148,21 @@ internal class SnMediaView(
     set(value) {
       field = value
       player.volume = if (value) 0f else volume
+      sourcePlayer?.setVolume(player.volume)
     }
 
   var volume = 1f
     set(value) {
       field = value
       player.volume = if (isMuted) 0f else value
+      sourcePlayer?.setVolume(player.volume)
     }
 
   var rate = 1f
     set(value) {
       field = value
       if (value > 0) player.setPlaybackSpeed(value)
+      sourcePlayer?.setRate(value)
     }
 
   var fit = "contain"
@@ -205,8 +211,48 @@ internal class SnMediaView(
     if (changed.position) position = props.position
     if (changed.cues) cueOverlay.cues = props.cues
     if (changed.src) load(props.src)
+    if (changed.source) attachSource(props.source)
+    sourcePlayer?.let { source ->
+      if (changed.source || changed.sourceDuration) source.setDuration(props.sourceDuration)
+      if (changed.source || changed.sourceEnded) source.setEnded(props.sourceEnded)
+      if (changed.source || changed.sourceTracks) source.setExpected(props.sourceTracks)
+    }
     if (changed.track) stream.track = props.track
     if (changed.playing) wantsPlaying = props.playing
+  }
+
+  private fun attachSource(id: Int) {
+    sourcePlayer?.close(texture)
+    sourcePlayer = null
+    if (id == 0) {
+      player.setVideoTextureView(texture)
+      controls.player = player
+      return
+    }
+    player.clearVideoTextureView(texture)
+    val source = SourcePlayer(context, texture)
+    source.onTime = { time -> events.time(MediaTime(time)) }
+    source.onSeeked = { time -> events.seeked(MediaTime(time)) }
+    source.onEnded = { events.ended() }
+    source.onError = { message -> events.error(MediaFailure(3, message)) }
+    source.onSize = { fitVideo() }
+    source.setVolume(if (isMuted) 0f else volume)
+    source.setRate(rate)
+    sourcePlayer = source
+    controls.player = source.exo
+    apply()
+  }
+
+  override fun sourceFormat(track: Int, format: Int, described: MediaSourceFormat) {
+    sourcePlayer?.format(track, format, described)
+  }
+
+  override fun sourceFrames(track: Int, packed: ByteBuffer) {
+    sourcePlayer?.frames(track, packed)
+  }
+
+  override fun sourceRemove(track: Int, ids: ByteBuffer) {
+    sourcePlayer?.remove(track, ids)
   }
 
   private fun load(src: String) {
@@ -225,6 +271,11 @@ internal class SnMediaView(
   }
 
   private fun apply() {
+    sourcePlayer?.let { source ->
+      if (wantsPlaying) source.exo.setAudioAttributes(AudioSessionPolicy.attributes, false)
+      source.setPlaying(wantsPlaying)
+      return
+    }
     isApplying = true
     if (wantsPlaying) player.setAudioAttributes(AudioSessionPolicy.attributes, false)
     player.playWhenReady = wantsPlaying && hasMetadata
@@ -328,6 +379,10 @@ internal class SnMediaView(
   }
 
   override fun seek(time: Double) {
+    sourcePlayer?.let { source ->
+      source.seek(time)
+      return
+    }
     isSeeking = true
     player.seekTo((time * 1000).toLong())
   }
@@ -360,8 +415,8 @@ internal class SnMediaView(
   override fun frame(previous: Int): MediaFrame? {
     val id = previous
     if (stream.isAttached) return stream.frame(id)
-    val frameWidth = player.videoSize.width
-    val frameHeight = player.videoSize.height
+    val frameWidth = activePlayer.videoSize.width
+    val frameHeight = activePlayer.videoSize.height
     if (frameWidth <= 0 || frameHeight <= 0 || !texture.isAvailable) return null
     val bitmap = texture.getBitmap(frameWidth, frameHeight) ?: return null
     val buffer = ByteBuffer.allocateDirect(bitmap.byteCount)
@@ -372,7 +427,7 @@ internal class SnMediaView(
   }
 
   private fun fitVideo() {
-    val size = player.videoSize
+    val size = activePlayer.videoSize
     val boxWidth = width.toFloat()
     val boxHeight = height.toFloat()
     val videoWidth = if (stream.isAttached) stream.videoWidth.toFloat() else size.width * size.pixelWidthHeightRatio
@@ -447,6 +502,8 @@ internal class SnMediaView(
   override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
   override fun close() {
+    sourcePlayer?.close(texture)
+    sourcePlayer = null
     stream.close()
     posterLoading?.dispose()
     main.removeCallbacks(ticker)

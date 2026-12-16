@@ -18,6 +18,13 @@ final class FileSystemHost: SnFsSpec {
 
   init() {}
 
+  func nativeTerminated() {
+    let owner = ObjectIdentifier(self)
+    Self.table.withLock { table in
+      table.locks = table.locks.filter { $0.value.owner != owner }
+    }
+  }
+
   deinit {
     let owner = ObjectIdentifier(self)
     let handles = Self.table.withLock { table in

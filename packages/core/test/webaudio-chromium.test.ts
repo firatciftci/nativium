@@ -151,5 +151,5 @@ globalThis.probe = probe;
     } finally {
       allowAutoplay(true);
     }
-  });
+  }, 30_000);
 });

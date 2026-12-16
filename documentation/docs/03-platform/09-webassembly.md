@@ -2,7 +2,7 @@
 title: WebAssembly
 ---
 
-WebAssembly works the same as in Chrome, on iOS, Android, and the web. `WebAssembly.Module`, `Instance`, `Memory`, `Table`, `Global`, `Tag`, and `Exception` are there, along with `validate()`, `compile()`, `instantiate()`, and their streaming versions. The proposals Chrome ships are there too: threads, exception handling, garbage collection, reference types, SIMD, memory64, tail calls, JS string builtins, and JavaScript Promise Integration (`WebAssembly.promising` and `WebAssembly.Suspending`). Packages that ship a `.wasm` file run unmodified (sql.js, esbuild-wasm, Shiki, and image codecs, for example).
+WebAssembly works on iOS, Android, and the web the same way it does in Chrome. `WebAssembly.Module`, `Instance`, `Memory`, `Table`, `Global`, `Tag`, and `Exception` are there, along with `validate()`, `compile()`, `instantiate()`, and their streaming versions. The proposals Chrome ships are there too (threads, exception handling, garbage collection, reference types, SIMD, memory64, tail calls, and JS string builtins), except JavaScript Promise Integration, which [Known differences](known-differences) covers. Packages that ship a `.wasm` file run unmodified (sql.js, esbuild-wasm, Shiki, and image codecs, for example).
 
 Nativium runs modules on [Wasmtime](https://wasmtime.dev), which your app includes only if it touches `WebAssembly`.
 
@@ -20,6 +20,8 @@ On both platforms, modules of 128 KB or more go to a code cache, which lets the 
 ## Threads
 
 A module can use a shared `WebAssembly.Memory` and its atomic instructions when the app is [cross-origin isolated](workers#sharing-memory). When you post the memory and the module to a worker, both threads see the same bytes. `memory.atomic.wait32` in a worker and `Atomics.notify()` in JavaScript wake each other, as do `Atomics.wait()` and `memory.atomic.notify`. As in Chrome, a wait on the main thread throws a `RuntimeError`, because the main thread can't block.
+
+On iOS, only a module that the build compiles ahead of time can use threads. The interpreter doesn't support them, so a module compiled at run time that has a shared memory or atomic instructions throws a `CompileError`, and so does every such module in the dev app.
 
 ## Speed
 

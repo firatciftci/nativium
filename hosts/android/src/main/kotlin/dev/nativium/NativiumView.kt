@@ -585,6 +585,7 @@ public class NativiumView @JvmOverloads public constructor(
     sources: Array<String?>,
     cancels: IntArray,
   ) {
+    transitions.damage(frame, count, removed.size)
     applying = true
     try {
       for (id in removed) {
@@ -595,6 +596,7 @@ public class NativiumView @JvmOverloads public constructor(
     } finally {
       applying = false
     }
+    transitions.damage(frame, count, removed.size)
     for (id in cancels) images.cancel(id)
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
@@ -1003,6 +1005,7 @@ public class NativiumView @JvmOverloads public constructor(
     val box = box(id) ?: run {
       if (x == 0f && y == 0f) clipOffsets.remove(id) else clipOffsets[id] = PointF(x * density, y * density)
       views[id]?.clipOffset(clipOffsets[id])
+      transitions.scrolled()
       return host.scroll(id, x, y)
     }
     scripted { box.scrollToExact(x, y, density) }
@@ -1046,6 +1049,7 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   private fun scrolled(box: ScrollBox) {
+    transitions.scrolled()
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
     accessibility.scrolled(box.nodeId)

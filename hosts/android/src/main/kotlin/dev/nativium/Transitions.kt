@@ -3,9 +3,14 @@ package dev.nativium
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.PorterDuff
+import android.graphics.Rect
+import android.graphics.RectF
 import android.view.View
 import org.json.JSONObject
 import java.lang.ref.WeakReference
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal const val TRANSITION_ROOT = "::view-transition"
@@ -35,6 +40,8 @@ internal class Transitions(context: Context, private val root: NativiumView) {
   private val images = HashMap<String, Bitmap>()
   private val viewers = HashMap<String, WeakReference<NodeView>>()
   private val live = ArrayList<Shot>()
+  private val damage = HashMap<String, RectF>()
+  private val lagging = HashMap<String, RectF>()
   private var isChanged = false
 
   fun show(url: String, view: NodeView) {
@@ -59,13 +66,15 @@ internal class Transitions(context: Context, private val root: NativiumView) {
           live.add(shot)
           isChanged = true
         } else {
-          capture(shot)
+          capture(shot, null)
         }
       }
       "release" -> {
         val prefix = request.optString("image")
         images.keys.removeAll { it.startsWith(prefix) }
         viewers.keys.removeAll { it.startsWith(prefix) }
+        damage.keys.removeAll { it.startsWith(prefix) }
+        lagging.keys.removeAll { it.startsWith(prefix) }
         live.removeAll { it.image.startsWith(prefix) }
       }
     }
@@ -75,21 +84,127 @@ internal class Transitions(context: Context, private val root: NativiumView) {
     isChanged = live.isNotEmpty()
   }
 
+  fun scrolled() {
+    for (shot in live) damage[shot.image] = FULL
+  }
+
+  fun damage(frame: IntArray, count: Int, removed: Int) {
+    if (live.isEmpty() || count == 0 && removed == 0) return
+    val isBounded = removed == 0 && count <= DAMAGE_LIMIT
+    for (shot in live) {
+      if (damage[shot.image] === FULL) continue
+      val source = source(shot)
+      if (!isBounded || source == null) {
+        damage[shot.image] = FULL
+        continue
+      }
+      val rect = damage.getOrPut(shot.image) { RectF() }
+      for (record in 0 until count) {
+        val view = root.nodeView(frame[record * NodeView.STRIDE]) ?: continue
+        if (view === source) {
+          damage[shot.image] = FULL
+          break
+        }
+        mapped(outermostRedraw(view, source), source)?.let { rect.union(it) }
+      }
+    }
+  }
+
   fun refresh() {
     val stale = root.staleCaptures()
-    for (shot in live) if (isChanged || shot.id in stale) capture(shot)
+    for (shot in live) {
+      if (!isChanged && shot.id !in stale) continue
+      val dirty = damage[shot.image]
+      capture(shot, if (isChanged || dirty == null || dirty.isEmpty) FULL else dirty)
+    }
+    damage.clear()
     isChanged = false
   }
 
-  private fun capture(shot: Shot) {
-    val source: View = (if (shot.viewport) root.viewportView else root.nodeView(shot.id)) ?: return
+  private fun source(shot: Shot): View? = if (shot.viewport) root.viewportView else root.nodeView(shot.id)
+
+  private fun outermostRedraw(view: NodeView, source: View): NodeView {
+    var found = view
+    var cursor = view.parent
+    while (cursor != null && cursor !== source) {
+      if (cursor is NodeView && cursor.redrawsWhole) found = cursor
+      cursor = cursor.parent
+    }
+    return found
+  }
+
+  private fun extent(view: NodeView): RectF {
+    val reach = view.reach
+    val rect = RectF(-reach, -reach, view.width + reach, view.height + reach)
+    if (view.scroll == null) {
+      for (child in view.container.nodes()) {
+        val inner = extent(child)
+        child.matrix.mapRect(inner)
+        inner.offset(child.left.toFloat(), child.top.toFloat())
+        rect.union(inner)
+      }
+    }
+    return rect
+  }
+
+  private fun mapped(view: NodeView, source: View): RectF? {
+    val rect = extent(view)
+    var current: View = view
+    while (true) {
+      current.matrix.mapRect(rect)
+      rect.offset(current.left.toFloat(), current.top.toFloat())
+      val parent = current.parent as? View ?: return null
+      if (parent === source) return rect
+      rect.offset(-parent.scrollX.toFloat(), -parent.scrollY.toFloat())
+      current = parent
+    }
+  }
+
+  private fun isWithin(view: View, source: View): Boolean {
+    var cursor: View? = view
+    while (cursor != null) {
+      if (cursor === source) return true
+      cursor = cursor.parent as? View
+    }
+    return false
+  }
+
+  private fun samplers(touching: RectF?, source: View): RectF {
+    val rect = RectF()
+    for (view in NodeView.sampling.toList()) {
+      if (!view.isAttachedToWindow || view === source || !isWithin(view, source)) continue
+      val sampled = mapped(view, source) ?: continue
+      val area = RectF(sampled).apply { inset(-view.sampledReach, -view.sampledReach) }
+      if (touching == null || RectF.intersects(area, touching)) rect.union(sampled)
+    }
+    return rect
+  }
+
+  private fun capture(shot: Shot, dirty: RectF?) {
+    val source: View = source(shot) ?: return
     if (source.width <= 0 || source.height <= 0) return
     val reused = images[shot.image]?.takeIf { it.width == source.width && it.height == source.height }
-    reused?.eraseColor(0)
     val bitmap = reused ?: Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    if (dirty != null) {
+      val partial = reused != null && dirty !== FULL
+      val touched = if (partial) RectF(dirty).apply { lagging[shot.image]?.let { union(it) } } else null
+      val behind = samplers(touched, source)
+      if (behind.isEmpty) lagging.remove(shot.image) else lagging[shot.image] = behind
+      if (partial && touched != null) {
+        touched.union(behind)
+        val area = Rect(floor(touched.left).toInt() - 1, floor(touched.top).toInt() - 1, ceil(touched.right).toInt() + 1, ceil(touched.bottom).toInt() + 1)
+        if (!area.intersect(0, 0, bitmap.width, bitmap.height)) return
+        canvas.clipRect(area)
+        canvas.drawColor(0, PorterDuff.Mode.CLEAR)
+      } else {
+        bitmap.eraseColor(0)
+      }
+    } else {
+      reused?.eraseColor(0)
+    }
     val hidden = shot.exclude.mapNotNull { id -> root.nodeView(id)?.let { it to it.alpha } }
     for ((view, _) in hidden) view.alpha = 0f
-    val canvas = Canvas(bitmap)
     if (shot.opacity < 1f) {
       canvas.saveLayerAlpha(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), (shot.opacity * 255).roundToInt())
     }
@@ -97,5 +212,10 @@ internal class Transitions(context: Context, private val root: NativiumView) {
     for ((view, saved) in hidden) view.alpha = saved
     images[shot.image] = bitmap
     viewers[shot.image]?.get()?.showSnapshot(bitmap)
+  }
+
+  private companion object {
+    const val DAMAGE_LIMIT = 32
+    val FULL = RectF(-1e9f, -1e9f, 1e9f, 1e9f)
   }
 }

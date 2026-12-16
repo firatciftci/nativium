@@ -496,6 +496,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       } else {
         root.viewTreeObserver.addOnPreDrawListener(captureBackdrop)
       }
+      if (next.backdrop.isEmpty() && softBlend == 0) sampling.remove(this) else sampling.add(this)
     }
     effects = next
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -583,6 +584,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       }
     }
     softBlend = mode
+    if (mode == 0 && effects.backdrop.isEmpty()) sampling.remove(this) else sampling.add(this)
   }
 
   private fun captureBlendBackdrop() {
@@ -627,6 +629,13 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     if (effects.needsSoftware) drawFiltered(canvas) else super.draw(canvas)
     if (count >= 0) canvas.restoreToCount(count)
   }
+
+  internal val reach: Float get() = overflow() + effects.reach(root.density)
+
+  internal val sampledReach: Float get() = max(backdropReach(), overflow())
+
+  internal val redrawsWhole: Boolean
+    get() = effects.needsSoftware || isolates || softBlend != 0 || effects.layers.any { it.clip == CLIP_TEXT }
 
   private fun overflow(): Float {
     val outline = if (outlineStyle == 0) 0f else max(0f, (max(outlineWidth, 2f) + outlineOffset) * root.density)
@@ -885,7 +894,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   internal fun fillPrintImage() {
     val source = image ?: return
-    if (bitmap != null) return
+    if (bitmap != null || source.startsWith(SNAPSHOT_SCHEME)) return
     val width = (imageRect[2] * root.density).roundToInt()
     val height = (imageRect[3] * root.density).roundToInt()
     if (width <= 0 || height <= 0) return
@@ -1452,6 +1461,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
 
   companion object {
     const val NONE = -1
+    val sampling: MutableSet<NodeView> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
     private const val REACH = 1e6f
     private const val RESIZER_LEFT = 4
     private const val RESIZER_DARK = 0x99000000.toInt()

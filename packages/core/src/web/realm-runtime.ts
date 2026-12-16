@@ -1,8 +1,4 @@
 import "core-js/modules/es.array.from-async.js";
-import "core-js/modules/es.array.to-sorted.js";
-import "core-js/modules/es.typed-array.to-reversed.js";
-import "core-js/modules/es.typed-array.to-sorted.js";
-import "core-js/modules/es.typed-array.with.js";
 import { host } from "#host";
 import { installIntl, scriptPayload } from "#intl";
 import { REALM_HANDOFF } from "./runtime-path.ts";
