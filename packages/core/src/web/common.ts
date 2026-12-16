@@ -191,6 +191,9 @@ if (native?.tracks != null) {
   ]);
 }
 
+if (native?.tracks != null && native.recorder != null)
+  defineFrom("recorder", ["BlobEvent", "MediaRecorder"]);
+
 if (native?.audio != null)
   defineFrom("webaudio", [
     "AnalyserNode",

@@ -27,6 +27,7 @@ import { embedNativeWasm, precompileWasm } from "./wasm.ts";
 const OPTIONAL_UNITS = new Set([
   "NativiumAudio",
   "NativiumGPU",
+  "NativiumRecorder",
   "NativiumWasm",
   "NativiumWebRTC",
 ]);

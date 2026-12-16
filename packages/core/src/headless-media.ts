@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { binding } from "./binding.ts";
 import { nodeFetch } from "./headless-web.ts";
 import { imageSize } from "./image-size.ts";
 
@@ -60,7 +61,11 @@ function probeMp4(bytes: Uint8Array, view: DataView): Probe | null {
     height = view.getUint32(end - 4) / 65_536;
     if (width > 0) break;
   }
-  return { duration: duration / timescale, width, height };
+  return {
+    duration: duration === 0 ? Infinity : duration / timescale,
+    width,
+    height,
+  };
 }
 
 function ebmlNumber(
@@ -89,7 +94,9 @@ function probeWebm(bytes: Uint8Array, view: DataView): Probe {
   const width = ebmlNumber(bytes, view, [0xb0], video);
   const height = ebmlNumber(bytes, view, [0xba], video);
   return {
-    duration: (duration * (Number.isNaN(scale) ? 1_000_000 : scale)) / 1e9,
+    duration: Number.isNaN(duration)
+      ? Infinity
+      : (duration * (Number.isNaN(scale) ? 1_000_000 : scale)) / 1e9,
     width: Number.isNaN(width) ? 0 : width,
     height: Number.isNaN(height) ? 0 : height,
   };
@@ -170,6 +177,10 @@ async function bytesOf(src: string): Promise<Uint8Array> {
   if (src.startsWith("file:"))
     return new Uint8Array(await readFile(fileURLToPath(src)));
   if (src.startsWith("blob:")) {
+    const stored = (
+      binding as { blobsRead: (url: string) => { data: Uint8Array } | null }
+    ).blobsRead(src.split("#", 1)[0] ?? src);
+    if (stored != null) return new Uint8Array(stored.data);
     const [{ resolveBlobURL }, { blobBytes }] = await Promise.all([
       import("./web/blob-url.ts"),
       import("./web/form-data.ts"),
@@ -216,7 +227,7 @@ export class HeadlessMedia {
       found = null;
     }
     if (generation !== this.generation) return;
-    if (found == null || !Number.isFinite(found.duration)) {
+    if (found == null || Number.isNaN(found.duration)) {
       this.send("error", {
         code: 4,
         message: "MEDIA_ELEMENT_ERROR: Format error",
@@ -224,10 +235,11 @@ export class HeadlessMedia {
       return;
     }
     this.probe = found;
-    this.send("metadata", { ...found, live: false });
+    const isLive = found.duration === Infinity;
+    this.send("metadata", { ...found, live: isLive });
     this.send("buffered", {
-      buffered: [[0, found.duration]],
-      seekable: [[0, found.duration]],
+      buffered: [[0, isLive ? 0 : found.duration]],
+      seekable: [[0, isLive ? 0 : found.duration]],
       done: true,
     });
     this.send("ready", { level: 4 });

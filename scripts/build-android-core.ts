@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { buildCodecs } from "./build-codecs.ts";
 
 const PACKAGE_FLAG = "--package=";
 const JSI_ONLY = "--jsi-only";
@@ -21,7 +22,11 @@ if (outDir == null || hermesVersion == null || abis.length === 0) {
   );
 }
 const library = `lib${crate.replaceAll("-", "_")}.a`;
-const UNWINDING = new Set(["nativium-audio", "nativium-wasm"]);
+const UNWINDING = new Set([
+  "nativium-audio",
+  "nativium-wasm",
+  "nativium-recorder",
+]);
 const FEATURES: Record<string, Array<string>> = {
   "nativium-audio": ["--features", "device"],
 };
@@ -54,6 +59,8 @@ if (!isJSIOnly && missing.length > 0)
   execFileSync("rustup", ["target", "add", ...missing], { stdio: "inherit" });
 
 const built = isJSIOnly ? [] : [...abis.entries()];
+if (crate === "nativium-recorder")
+  await buildCodecs(abis.map((abi) => `android-${abi}`));
 for (const [index, abi] of built) {
   const triple = triples[index] ?? "";
   const variable = triple.toUpperCase().replaceAll("-", "_");

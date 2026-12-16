@@ -52,11 +52,7 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "media-capture",
-    globals: [
-      "navigator.mediaDevices.getUserMedia",
-      "MediaRecorder",
-      "ImageCapture",
-    ],
+    globals: ["navigator.mediaDevices.getUserMedia", "ImageCapture"],
     elements: ["usermedia"],
     purposes: [
       { permission: "camera", key: "NSCameraUsageDescription" },
@@ -247,6 +243,14 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {},
     units: { ios: "NativiumAudio", android: "audio" },
+  },
+  {
+    name: "media-recorder",
+    globals: ["MediaRecorder", "BlobEvent"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumRecorder", android: "recorder" },
   },
   {
     name: "wasm",
