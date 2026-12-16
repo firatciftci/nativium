@@ -4,6 +4,10 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Resuming an AudioContext holds the audio registry
+
+- `web-audio-api` 1.8.0 queues the control messages sent while a context is suspended. When the context resumes, `resume_control_msgs` takes that queue and releases its lock before it sends the queued messages. A message sent from the JavaScript thread in that gap, such as a `start()` that resumes a context after a user activation, can then reach the render thread before the `RegisterNode` of its own node. The render thread panics in `route_message`, and the context never resumes. `crates/audio` now holds its registry lock while `resume_sync` runs, so no audio call from JavaScript can send a message in that gap. A call from JavaScript waits for the resume to finish, which on a device includes starting the output stream. The real fix belongs upstream: `resume_control_msgs` should keep the lock until it has sent the queue. The autoplay test in `packages/core/test/webaudio-chromium.test.ts` hit the panic about once in ten runs under load.
+
 ### 2026-12-16: MediaRecorder and BlobEvent
 
 - `MediaRecorder` and `BlobEvent` follow Chromium: the constructor's options and errors, the bitrate clamps, `isTypeSupported()`, the states and their errors, the event order (`start` with the first data, then `dataavailable` and `stop`), timeslices and timecodes, and the error when a track is added to or removed from the stream. `packages/core/test/recorder-chromium.test.ts` runs the same probes in Chromium and in the headless host, and Chromium plays back each recording that the headless host makes.
