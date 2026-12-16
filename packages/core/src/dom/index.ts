@@ -22,7 +22,7 @@ import {
   IntersectionObserverEntry,
 } from "#web/intersection";
 import { trackRejections } from "#web/rejections";
-import { trackRejection } from "./window-target.ts";
+import { trackRealmRejection } from "./window-target.ts";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
@@ -97,6 +97,6 @@ native.failed = (id) => {
 };
 installWindow();
 
-trackRejections(trackRejection);
+trackRejections(trackRealmRejection);
 Object.assign(globalThis, { IntersectionObserver, IntersectionObserverEntry });
 exposeInterfaces();

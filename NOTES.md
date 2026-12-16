@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: One rejection tracker covers every realm
+
+- Hermes kept the host's promise rejection tracker in one runtime-wide slot, but each realm's `Promise` code registered its own hook in that slot when the realm started. Because a frame created after `enablePromiseRejectionTracker` replaced the main realm's hook, rejections in frames never reached the host. V8 tracks rejections per isolate. Blink fires `unhandledrejection` on the global of the promise's realm, which means a frame's promise goes to the frame's window, even when the main window's code rejects it.
+- The Hermes patch `0054` keeps one hook per realm and calls every realm's hook when the host enables tracking. A realm created later enables itself with the same options, and the tracker now gets the realm's global object as a fourth argument.
+- `trackRealmRejection` in `packages/core/src/dom/window-target.ts` sends a frame realm's rejections to that frame's window, with its own list of rejections waiting to be notified.
+- `PromiseRejectionEvent`s that the tracker fires carry the rejected promise itself. Before, the constructor passed it through the main realm's `Promise.resolve`, which wrapped a frame's promise in a new main-realm promise. That new promise was rejected without a handler, so the main window also got `unhandledrejection` for every rejection in a frame.
+- `test/hermes/promise-rejection-tracker-realms.js` covers realms created before and after tracking starts, a second enable, and a promise from the main realm's constructor rejected in frame code. A device probe compares frame and window events with Chromium.
+
 ### 2026-12-16: A typed array handles numeric keys for the objects that inherit from it
 
 - A typed array handles every numeric key itself, even when it is the prototype of the object that code reads or writes, or when `Reflect.set` passes another receiver. Reading `o["-1"]` or `o[10]` from `Object.create(new Int8Array(2))` gives `undefined` without looking further up the chain, `in` gives `false`, and a write stores nothing on `o`. Writing an index that a receiver typed array lacks fails in both modes. In strict code, the error is V8's `TypeError: Cannot redefine property: 1`. Hermes looked past the typed array and stored the value on the receiver, because patch `0047` checked only the receiver.

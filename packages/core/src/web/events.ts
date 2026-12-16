@@ -562,6 +562,10 @@ export function handlerTarget(owner: object, target: EventTarget): void {
   handlerTargets.set(owner, target);
 }
 
+export function handlerTargetOf(owner: object): EventTarget | null {
+  return handlerTargets.get(owner) ?? null;
+}
+
 export function getHandler(owner: object, name: string, context = ""): unknown {
   const state = handlerStates.get(owner)?.get(name);
   if (state == null) return null;
@@ -2543,6 +2547,20 @@ export class PromiseRejectionEvent extends Event {
   get reason(): unknown {
     return rejection.of(this).reason;
   }
+}
+
+export function trackedRejectionEvent(
+  type: string,
+  promise: Promise<unknown>,
+  reason: unknown,
+): PromiseRejectionEvent {
+  const event = new PromiseRejectionEvent(type, {
+    cancelable: type === "unhandledrejection",
+    promise: null,
+    reason,
+  });
+  rejection.init(event, { promise, reason });
+  return event;
 }
 
 for (const type of [
