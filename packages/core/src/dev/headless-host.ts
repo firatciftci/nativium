@@ -89,6 +89,7 @@ type Run = {
   onRejection: ((reason: unknown, promise: unknown) => void) | null;
   ticker: ReturnType<typeof setInterval> | null;
   timers: Set<ReturnType<typeof setTimeout>>;
+  requests: Map<number, AbortController>;
   web: HeadlessWeb | null;
   host: Host | null;
 };
@@ -104,6 +105,7 @@ function newRun(page: string | null, isPrerender = false): Run {
     onRejection: null,
     ticker: null,
     timers: new Set(),
+    requests: new Map(),
     web: null,
     host: null,
   };
@@ -200,6 +202,8 @@ export class HeadlessHost {
     run.ticker = null;
     for (const timer of run.timers) clearTimeout(timer);
     run.timers.clear();
+    for (const controller of run.requests.values()) controller.abort();
+    run.requests.clear();
     run.socket?.close();
     run.socket = null;
     run.workers?.close();
@@ -270,7 +274,7 @@ export class HeadlessHost {
     }
     run.socket = socket;
     const isCurrent = (): boolean => run.isAlive;
-    const requests = new Map<number, AbortController>();
+    const { requests } = run;
     const images = new Map<number, string>();
     const sizeOf = async (src: string): Promise<[number, number] | null> => {
       try {
@@ -559,6 +563,10 @@ export class HeadlessHost {
     run.host = host;
     run.context = context;
     runScript(source, context, this.script ?? "nativium-client.js");
+  }
+
+  get pendingRequests(): number {
+    return this.run.requests.size;
   }
 
   get web(): HeadlessWeb | null {
