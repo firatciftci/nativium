@@ -15,7 +15,28 @@ import dev.nativium.NativeWriter
 import dev.nativium.nativeEnum
 import kotlinx.coroutines.flow.Flow
 
-internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "c87094eea3ebc6ee") {
+internal enum class OtpStatus(val value: String) {
+  Received("received"),
+  Declined("declined"),
+  Timeout("timeout"),
+  Unavailable("unavailable"),
+}
+
+internal data class OtpReceipt(
+  val status: OtpStatus,
+  val message: String,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.u8(this.status.ordinal)
+    w.string(this.message)
+  }
+
+  companion object {
+    fun read(r: NativeReader): OtpReceipt = OtpReceipt(status = nativeEnum(OtpStatus.entries, r.u8()), message = r.string())
+  }
+}
+
+internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "ee07825c3e376903") {
   abstract suspend fun isAvailable(): Boolean
 
   abstract suspend fun create(request: String): String
@@ -24,7 +45,11 @@ internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "c870
 
   abstract fun cancel()
 
-  final override val nativeSignatures: Array<String> = arrayOf("(D)V", "(DLjava/lang/String;)V", "(DLjava/lang/String;)V", "()V")
+  abstract suspend fun receiveOtp(): OtpReceipt
+
+  abstract fun stopOtp()
+
+  final override val nativeSignatures: Array<String> = arrayOf("(D)V", "(DLjava/lang/String;)V", "(DLjava/lang/String;)V", "()V", "(D)V", "()V")
 
   @Keep
   protected fun __sn0(call: Double) {
@@ -50,5 +75,20 @@ internal abstract class SnCredentialsSpec : NativeModule("sn.credentials", "c870
   @Keep
   protected fun __sn3() {
     cancel()
+  }
+
+  @Keep
+  protected fun __sn4(call: Double) {
+    nativeLaunch(call) {
+      val value = receiveOtp()
+      val w = nativeWriter()
+      value.write(w)
+      NativeResult.Bytes(w.bytes())
+    }
+  }
+
+  @Keep
+  protected fun __sn5() {
+    stopOtp()
   }
 }

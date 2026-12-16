@@ -103,7 +103,13 @@ function failure(name: string): DOMException {
 
 export class HeadlessCredentials {
   private readonly stored: Array<Stored> = [];
+  private waiting:
+    | ((receipt: { status: string; message: string }) => void)
+    | null = null;
+
   isAvailable = true;
+
+  hasSmsBackend = true;
 
   private async create(request: Request): Promise<string> {
     const { publicKey } = request;
@@ -217,6 +223,24 @@ export class HeadlessCredentials {
     });
   }
 
+  private answer(status: string, message: string): void {
+    const { waiting } = this;
+    this.waiting = null;
+    waiting?.({ status, message });
+  }
+
+  get isWaitingForSms(): boolean {
+    return this.waiting != null;
+  }
+
+  sms(message: string): void {
+    this.answer("received", message);
+  }
+
+  declineSms(): void {
+    this.answer("declined", "");
+  }
+
   get passkeys(): Array<{
     id: string;
     rpId: string;
@@ -238,6 +262,15 @@ export class HeadlessCredentials {
         this.create(JSON.parse(request) as Request),
       get: async (request: string) => this.get(JSON.parse(request) as Request),
       cancel: () => {},
+      receiveOtp: async () => {
+        if (!this.hasSmsBackend) return { status: "unavailable", message: "" };
+        return new Promise((resolve) => {
+          this.waiting = resolve;
+        });
+      },
+      stopOtp: () => {
+        this.waiting = null;
+      },
     };
   }
 }
