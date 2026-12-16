@@ -10,11 +10,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { afterEach, expect, it } from "vitest";
 import { lockDirectory } from "nativium/internal/hosts";
 
-const HOSTS = fileURLToPath(new URL("../src/hosts.ts", import.meta.url));
+const HOSTS = new URL("../src/hosts.ts", import.meta.url).href;
 const directories: Array<string> = [];
 
 function scratch(): string {
