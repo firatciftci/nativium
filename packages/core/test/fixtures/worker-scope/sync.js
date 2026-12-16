@@ -8,6 +8,9 @@
     "ServiceWorkerContainer",
     "TimestampTrigger",
     "PushManager",
+    "BackgroundFetchManager",
+    "BackgroundFetchRecord",
+    "BackgroundFetchRegistration",
   ];
   const out = {};
   for (const name of names) {
