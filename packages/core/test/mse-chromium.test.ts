@@ -39,7 +39,7 @@ await page.route("http://localhost/mse", async (route) =>
 await page.goto("http://localhost/mse");
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 describe("media Source Extensions against Chromium", () => {

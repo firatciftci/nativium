@@ -50,6 +50,10 @@ private let flagDisabled: UInt32 = 1
 private let flagModal: UInt32 = 1 << 4
 private let flagSurface: UInt32 = 1 << 8
 private let flagAriaRole: UInt32 = 1 << 9
+private let flagInline: UInt32 = 1 << 11
+private let flagInlineFlow: UInt32 = 1 << 13
+private let flagStitchBreak: UInt32 = 1 << 12
+private let pseudoBit: UInt32 = 0x4000_0000
 private let actionScrollDown: UInt32 = 1 << 11
 private let actionScrollUp: UInt32 = 1 << 14
 private let actionShowContextMenu: UInt32 = 1 << 21
@@ -79,6 +83,7 @@ private let traitRadio = UIAccessibilityTraits(rawValue: 1 << 20)
 private let traitPopUp = UIAccessibilityTraits(rawValue: 1 << 40)
 private let traitMenuItem = UIAccessibilityTraits(rawValue: 1 << 52)
 private let traitTextArea = UIAccessibilityTraits(rawValue: 1 << 47)
+private let nameFromContents: UInt8 = 4
 private let nameFromPlaceholder: UInt8 = 6
 private let noFile = "No file chosen"
 private let pickerRoles: Set<String> = ["Date", "DateTime", "InputTime"]
@@ -126,6 +131,7 @@ struct AXItem: Equatable {
   var bounds: CGRect?
   var children: Array<UInt32> = []
   var label = ""
+  var raw = ""
   var description = ""
   var value = ""
   var numeric: Double?
@@ -210,6 +216,7 @@ private struct Reader {
             item.label = item.value
             item.value = ""
           }
+          item.raw = item.label
           item.label = item.label.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return (id, item)
@@ -267,6 +274,7 @@ final class AXElement: UIAccessibilityElement {
   override var accessibilityLabel: String? {
     get {
       let item = item
+      if let text = model.stitched[id] { return text }
       if isSeparator && item.label.isEmpty { return webKitString("separator") }
       if kind == .none, let text = model.listItemText(item) ?? model.labelText(item) { return text }
       if kind == .none, model.roleName(item.role) == "ListMarker" { return markerText(item.label) }
@@ -322,7 +330,7 @@ final class AXElement: UIAccessibilityElement {
         case .text: .staticText
         case .button: item.hasPopup != 0 || model.roleName(item.role) == "ColorWell" ? traitPopUp : .button
         case .popupButton: item.flags & flagAriaRole != 0 ? [] : traitPopUp
-        case .menuItem: traitMenuItem
+        case .menuItem: [.button, traitMenuItem]
         case .option: []
         case .tab: .button
         case .link: .link
@@ -330,11 +338,12 @@ final class AXElement: UIAccessibilityElement {
         case .image: model.linkedImages.contains(id) ? [.link, .image] : .image
         case .checkbox, .toggle: isMenuItem ? [.toggleButton, traitMenuItem] : [.button, .toggleButton]
         case .radio: isMenuItem ? [.toggleButton, traitMenuItem] : [.toggleButton, traitRadio]
-        case .textField: pickerRoles.contains(model.roleName(item.role)) ? [] : [traitTextEntry, traitTextArea]
+        case .textField: pickerRoles.contains(model.roleName(item.role)) ? traitPopUp : [traitTextEntry, traitTextArea]
         case .searchField: [.searchField, traitTextEntry]
         case .adjustable: .adjustable
         case .progress: []
-        case .none: isSeparator ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
+        case .none:
+          model.stitched[id] != nil ? .staticText : isSeparator ? .notEnabled : model.isPopupList(item) ? traitPopUp : []
         case .embedded: []
         }
       if kind == .button, item.toggled != 0 { traits.insert(.toggleButton) }
@@ -379,6 +388,38 @@ final class AXElement: UIAccessibilityElement {
 
   override func accessibilityElementDidBecomeFocused() {
     model.reveal(id)
+  }
+}
+
+@MainActor
+final class AXValueText: UIAccessibilityElement {
+  let id: UInt32
+  fileprivate unowned let model: Accessibility
+
+  fileprivate init(id: UInt32, model: Accessibility, container: Any) {
+    self.id = id
+    self.model = model
+    super.init(accessibilityContainer: container)
+  }
+
+  override var isAccessibilityElement: Bool {
+    get { true }
+    set {}
+  }
+
+  override var accessibilityLabel: String? {
+    get { model.items[id].map { pickerValue($0.value, role: model.roleName($0.role)) } }
+    set {}
+  }
+
+  override var accessibilityTraits: UIAccessibilityTraits {
+    get { .staticText }
+    set {}
+  }
+
+  override var accessibilityFrame: CGRect {
+    get { model.screenFrame(id) }
+    set {}
   }
 }
 
@@ -440,8 +481,12 @@ final class Accessibility {
   fileprivate var items: Dictionary<UInt32, AXItem> = [:]
   private var parents: Dictionary<UInt32, UInt32> = [:]
   private var elements: Dictionary<UInt32, AXElement> = [:]
+  private var valueTexts: Dictionary<UInt32, AXValueText> = [:]
   private var listContainers: Dictionary<UInt32, AXList> = [:]
   fileprivate var linkedImages: Set<UInt32> = []
+  fileprivate var stitched: Dictionary<UInt32, String> = [:]
+  private var members: Dictionary<UInt32, Array<UInt32>> = [:]
+  private var run: (leader: UInt32?, block: UInt32, breaker: UInt32, parts: Array<String>, ids: Array<UInt32>)?
   private var parentOf: Dictionary<ObjectIdentifier, AnyObject> = [:]
   fileprivate var actionOwners: Dictionary<UInt32, UInt32> = [:]
   private lazy var roleNames: Array<String> = (0...255).map { String(sn_core_a11y_role_name(UInt8($0))) }
@@ -490,6 +535,9 @@ final class Accessibility {
     items = [:]
     parents = [:]
     elements = [:]
+    valueTexts = [:]
+    stitched = [:]
+    members = [:]
     listContainers = [:]
     parentOf = [:]
     lists = [:]
@@ -570,6 +618,8 @@ final class Accessibility {
     for id in removed {
       items[id] = nil
       elements[id] = nil
+      valueTexts[id] = nil
+      stitched[id] = nil
       listContainers[id] = nil
     }
     for _ in 0..<count {
@@ -634,13 +684,47 @@ final class Accessibility {
     guard let view = container(surface) else { return [] }
     var out: Array<Any> = []
     let start = surface == noNode ? root : surface
+    run = nil
     collect(start, start: start, container: view, owner: 0, into: &out)
+    closeRun()
     if surface != noNode {
       view.accessibilityViewIsModal = isModal(surface)
       view.accessibilityLabel = items[surface].flatMap { roleDescriptions[roleName($0.role)] } == nil ? nil : containerLabel(surface)
     }
+    if view.accessibilityCustomRotors?.isEmpty ?? true { view.accessibilityCustomRotors = rotors() }
     lists[surface] = out
     return out
+  }
+
+  private func rotors() -> Array<UIAccessibilityCustomRotor> {
+    let types: Array<(UIAccessibilityCustomRotor.SystemRotorType, String)> = [
+      (.heading, "HEADING"), (.headingLevel1, "H1"), (.headingLevel2, "H2"), (.headingLevel3, "H3"),
+      (.headingLevel4, "H4"), (.headingLevel5, "H5"), (.headingLevel6, "H6"), (.link, "LINK"),
+      (.visitedLink, "VISITED_LINK"), (.landmark, "LANDMARK"), (.list, "LIST"), (.table, "TABLE"),
+      (.textField, "TEXT_FIELD"), (.image, "GRAPHIC"),
+    ]
+    return types.map { type, key in
+      UIAccessibilityCustomRotor(systemType: type) { [weak self] predicate in
+        guard let self else { return nil }
+        let current = (predicate.currentItem.targetElement as? NSObject).map(self.nodeID) ?? 0
+        return self.search(from: current == 0 ? self.root : current, key: key, forward: predicate.searchDirection == .next)
+          .map { UIAccessibilityCustomRotorItemResult(targetElement: $0, targetRange: nil) }
+      }
+    }
+  }
+
+  private func search(from start: UInt32, key: String, forward: Bool) -> NSObjectProtocol? {
+    let origin = (target(start) as? NSObject).map(nodeID) ?? start
+    var from = start
+    var key = key
+    while true {
+      let found = key.withUTF8 { bytes in
+        sn_core_a11y_find(core(), from, SnStr(ptr: bytes.baseAddress, len: bytes.count), forward)
+      }
+      guard found != 0 else { return nil }
+      if let element = target(found) as? NSObject, nodeID(element) != origin { return element }
+      from = found
+    }
   }
 
   private func collect(
@@ -651,6 +735,7 @@ final class Accessibility {
     let owner = item.actions & actionShowContextMenu != 0 || !item.customActions.isEmpty ? id : owner
     actionOwners[id] = owner == 0 ? nil : owner
     if item.kind == Kind.embedded.rawValue {
+      closeRun()
       if let view = embedded(id) {
         if view is SnFrameView { view.accessibilityLabel = item.label.isEmpty ? nil : item.label }
         embeddedIDs[ObjectIdentifier(view)] = id
@@ -660,27 +745,43 @@ final class Accessibility {
       for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
       return
     }
-    if item.kind == Kind.none.rawValue,
-      roleName(item.role) == "separator" && item.children.isEmpty || roleName(item.role) == "math" && !item.label.isEmpty
+    if item.kind == Kind.text.rawValue {
+      stitch(id, item, container: container, into: &out)
+      return
+    }
+    if item.kind == Kind.none.rawValue, item.flags & flagInline != 0, labelText(item) == nil, !isPopupList(item),
+      isInlineGroup(item), id == start || containerType(item) == nil || roleName(item.role) == "Abbr"
     {
+      if !item.label.isEmpty, item.source != nameFromContents { out.append(element(id, in: container)) }
+      for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+      return
+    }
+    closeRun()
+    if item.kind == Kind.none.rawValue, roleName(item.role) == "separator" && item.children.isEmpty {
       out.append(element(id, in: container))
+      return
+    }
+    if item.kind == Kind.none.rawValue, roleName(item.role) == "math" && !item.label.isEmpty {
+      out.append(element(id, in: container))
+      for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+      closeRun()
       return
     }
     if labelText(item) != nil || isPopupList(item) {
       out.append(element(id, in: container))
       return
     }
-    if listItemText(item) != nil {
+    if let text = listItemText(item) {
       out.append(element(id, in: container))
       for child in item.children {
         if let marker = items[child], roleName(marker.role) == "ListMarker", !markerText(marker.label).isEmpty {
+          stitched[child] = collapse(marker.label + " " + text)
           out.append(element(child, in: container))
         }
       }
       return
     }
     if let kind = Kind(rawValue: item.kind), kind != .none {
-      if kind == .text, item.label.isEmpty { return }
       if kind == .textField || kind == .searchField || kind == .adjustable, let field = control(id) {
         field.accessibilityLabel = item.source == nameFromPlaceholder ? nil : item.label
         (field as? TextField)?.placeholderIsName = item.source == nameFromPlaceholder
@@ -693,6 +794,13 @@ final class Accessibility {
         out.append(field)
       } else {
         out.append(element(id, in: container))
+        if kind == .textField, pickerRoles.contains(roleName(item.role)), !item.value.isEmpty {
+          out.append(valueText(id, in: container))
+        }
+        if kind == .popupButton, item.flags & flagAriaRole != 0 {
+          for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+          closeRun()
+        }
         if kind == .link {
           for image in descendants(id) where items[image]?.kind == Kind.image.rawValue {
             linkedImages.insert(image)
@@ -706,6 +814,7 @@ final class Accessibility {
       let list = listContainer(id, in: container)
       var inner: Array<Any> = []
       for child in item.children { collect(child, start: start, container: list, owner: owner, into: &inner) }
+      closeRun()
       guard !inner.isEmpty else { return }
       list.elements = inner
       out.append(list)
@@ -716,6 +825,53 @@ final class Accessibility {
 
   fileprivate func roleName(_ role: UInt8) -> String {
     roleNames[Int(role)]
+  }
+
+  private func isInlineGroup(_ item: AXItem) -> Bool {
+    !["listitem", "list", "table", "grid", "dialog", "alertdialog", "group", "region", "navigation", "main", "form", "search"]
+      .contains(roleName(item.role))
+  }
+
+  private func closeRun() {
+    if let run, let leader = run.leader {
+      stitched[leader] = collapse(run.parts.joined())
+      members[leader] = run.ids.filter { $0 != leader }
+    }
+    run = nil
+  }
+
+  private func stitch(_ id: UInt32, _ item: AXItem, container: AnyObject, into out: inout Array<Any>) {
+    if id & pseudoBit != 0 {
+      if item.label.trimmingCharacters(in: quoteMarks).isEmpty { return }
+      closeRun()
+      out.append(element(id, in: container))
+      return
+    }
+    var block: UInt32?
+    var breaker: UInt32 = 0
+    var current = parents[id]
+    while let node = current, let parent = items[node] {
+      if block == nil, parent.flags & flagInline == 0 { block = node }
+      if breaker == 0, parent.flags & flagStitchBreak != 0 { breaker = node }
+      if block != nil, breaker != 0 { break }
+      current = parents[node]
+    }
+    guard let block, items[block].map({ $0.flags & flagInlineFlow != 0 }) ?? false else {
+      closeRun()
+      run = nil
+      if !item.label.isEmpty { out.append(element(id, in: container)) }
+      return
+    }
+    if run == nil || run?.block != block || run?.breaker != breaker {
+      closeRun()
+      run = (nil, block, breaker, [], [])
+    }
+    run?.parts.append(item.raw)
+    run?.ids.append(id)
+    if run?.leader == nil, !item.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      run?.leader = id
+      out.append(element(id, in: container))
+    }
   }
 
   fileprivate func listItemText(_ item: AXItem) -> String? {
@@ -815,6 +971,13 @@ final class Accessibility {
   private func isModal(_ surface: UInt32) -> Bool {
     guard let item = items[surface] else { return false }
     return item.flags & flagModal != 0 || item.children.contains { (items[$0]?.flags ?? 0) & flagModal != 0 }
+  }
+
+  private func valueText(_ id: UInt32, in container: AnyObject) -> AXValueText {
+    if let existing = valueTexts[id], existing.accessibilityContainer as AnyObject? === container { return existing }
+    let made = AXValueText(id: id, model: self, container: container)
+    valueTexts[id] = made
+    return made
   }
 
   private func element(_ id: UInt32, in container: AnyObject) -> AXElement {
@@ -971,12 +1134,17 @@ final class Accessibility {
       let top = list(surface)
       let entries: Array<Dictionary<String, Any>> = leaves(top).compactMap { entry in
         guard let object = entry as? NSObject else { return nil }
-        let id = nodeID(object)
-        let kind = Kind(rawValue: items[id]?.kind ?? 0) ?? .none
+        let id = (object as? AXValueText)?.id ?? nodeID(object)
+        let kind = object is AXValueText ? .text : Kind(rawValue: items[id]?.kind ?? 0) ?? .none
         let traits = object.accessibilityTraits
         var out: Dictionary<String, Any> = [
           "id": id, "kind": kind.name, "label": object.accessibilityLabel ?? "",
         ]
+        if object is AXValueText { out["extra"] = true }
+        if object is AXElement, stitched[id] != nil {
+          out["stitched"] = true
+          if let joined = members[id], !joined.isEmpty { out["members"] = joined }
+        }
         var frame = object.accessibilityFrame
         if let view = object as? UIView, let screen = view.window?.windowScene?.screen {
           frame = view.convert(view.bounds, to: screen.coordinateSpace)
@@ -1013,6 +1181,12 @@ final class Accessibility {
       ?? Data()
     return String(decoding: data, as: UTF8.self)
   }
+}
+
+private let quoteMarks = CharacterSet(charactersIn: "\u{201C}\u{201D}\u{2018}\u{2019}\u{201E}\u{00AB}\u{00BB}\"'").union(.whitespacesAndNewlines)
+
+private func collapse(_ text: String) -> String {
+  text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
 }
 
 private func markerText(_ label: String) -> String {

@@ -64,7 +64,7 @@ await page.evaluate(() => {
 });
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 async function settle(): Promise<void> {

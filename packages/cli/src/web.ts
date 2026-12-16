@@ -780,6 +780,6 @@ export class WebDevice {
 
   async close(): Promise<void> {
     this.socket?.close();
-    await this.server?.kill();
+    await this.server?.close();
   }
 }

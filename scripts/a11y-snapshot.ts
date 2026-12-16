@@ -7,7 +7,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { xcodeCache } from "#cli/hosts";
-import { a11yPages } from "#oracle/a11y-pages";
+import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
 import { adb as run } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
@@ -56,7 +56,8 @@ export function adb(serial: string, ...args: Array<string>): string {
 }
 
 function pageDocument(name: string): string {
-  const page = a11yPages[name];
+  const flow = a11yFlows[name];
+  const page = a11yPages[name] ?? flow;
   if (page == null) throw new Error(`unknown page ${name}`);
   return `<!doctype html>
 <html lang="en">
@@ -64,6 +65,7 @@ function pageDocument(name: string): string {
 <body>
 ${page.html}
 <script type="module">
+${flow == null ? "" : flowLogger(`/log/${name}`)}
 ${page.setup ?? ""}
 await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 await fetch("/ready/${name}");
@@ -81,6 +83,7 @@ export class SnapshotServer {
 
   private readonly waiting = new Map<string, Waiter>();
   private readonly early = new Map<string, string>();
+  private readonly logs = new Map<string, Array<string>>();
   private pendingNext: ServerResponse | null = null;
   private nextWaiter: (() => void) | null = null;
 
@@ -124,6 +127,11 @@ export class SnapshotServer {
     });
     request.on("end", () => {
       response.end("ok");
+      if (key.startsWith("/log/")) {
+        const name = key.slice("/log/".length);
+        this.logs.set(name, [...(this.logs.get(name) ?? []), body]);
+        return;
+      }
       const waiter = this.waiting.get(key);
       this.waiting.delete(key);
       if (waiter == null) this.early.set(key, body);
@@ -143,6 +151,16 @@ export class SnapshotServer {
   close(): void {
     this.server.closeAllConnections();
     this.server.close();
+  }
+
+  takeLog(name: string): Array<string> {
+    const entries = this.logs.get(name) ?? [];
+    this.logs.delete(name);
+    return entries;
+  }
+
+  logUrl(name: string): string {
+    return `http://127.0.0.1:${this.port}/log/${name}`;
   }
 
   url(name: string): string {
@@ -355,18 +373,24 @@ function size({ children = [] }: Snapshot): number {
 export async function dump(
   serial: string,
   content: (top: Snapshot) => Snapshot | null,
+  settle = 0,
 ): Promise<Snapshot> {
   let last = "";
   let repeats = 0;
+  let best: { top: Snapshot; rows: number } | null = null;
+  const deadline = Date.now() + settle;
   const seen: Array<number> = [];
-  for (let attempt = 0; attempt < 20; attempt++) {
+  for (let attempt = 0; attempt < 20 || Date.now() < deadline; attempt++) {
     const top = dumpOnce(serial);
     const found = content(top);
     const count = found == null ? 0 : size(found);
     seen.push(count);
-    const key = found == null ? "" : androidEntries(found).join("\n");
+    const entries = found == null ? [] : androidEntries(found);
+    const key = entries.join("\n");
     repeats = key === last ? repeats + 1 : 1;
-    if (repeats === 3 && count > 1) return top;
+    if (repeats >= 3 && count > 1 && entries.length >= (best?.rows ?? 0))
+      best = { top, rows: entries.length };
+    if (best != null && Date.now() >= deadline) return best.top;
     last = key;
     await delay(1000);
   }
@@ -571,6 +595,20 @@ export type Reference = {
   os: string;
   pages: Record<string, Array<string>>;
 };
+
+export type FlowReference = {
+  browser: string;
+  os: string;
+  flows: Record<string, Array<string>>;
+};
+
+export function flowFile(platform: Platform): string {
+  return path.join(
+    root,
+    "tools/oracle/platform",
+    `a11y-flows-${platform}.json`,
+  );
+}
 
 export function referenceFile(platform: Platform): string {
   return path.join(root, "tools/oracle/platform", `a11y-${platform}.json`);
