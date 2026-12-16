@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import { capabilityAnswers } from "./fixtures/media-capabilities-probes.ts";
 import { splitFragments } from "./fixtures/mse-split.ts";
 
@@ -47,7 +47,7 @@ async function compare(
   shape: (value: unknown) => unknown = (value) => value,
 ): Promise<void> {
   const expected = shape(JSON.parse(String(await page.evaluate(source))));
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     expect(shape(JSON.parse(String(await evaluate(source))))).toEqual(expected);
   } finally {

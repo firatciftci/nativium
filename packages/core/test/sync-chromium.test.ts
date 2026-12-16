@@ -1,9 +1,9 @@
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
 import { createServer } from "node:http";
 import { afterAll, expect, it, vi } from "vitest";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const WORKER = `self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 const tell = async (value) => { for (const client of await self.clients.matchAll({ includeUncontrolled: true })) client.postMessage(value); };
@@ -138,7 +138,7 @@ it("registers one-shot syncs and fires sync events as Chromium does", async () =
   await page.goto(`${origin}/`);
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     expect(await probe()).toEqual(expected);
   } finally {
@@ -178,7 +178,7 @@ type Managers = {
 };
 
 it("waits for the network, then retries a failing sync twice with Chromium's delays", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     const registration = (await ready()) as unknown as Managers;
     const log = events();
@@ -221,7 +221,7 @@ it("waits for the network, then retries a failing sync twice with Chromium's del
 }, 30_000);
 
 it("gives up on a sync event after three minutes and retries it", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     const registration = (await ready()) as unknown as Managers;
     const log = events();
@@ -247,7 +247,7 @@ it("gives up on a sync event after three minutes and retries it", async () => {
 }, 30_000);
 
 it("keeps periodic syncs and fires them no more often than every 12 hours", async () => {
-  const app = render(Counter, { url: `${origin}/` });
+  const app = launch(Counter, { url: `${origin}/` });
   try {
     const registration = (await ready()) as unknown as Managers;
     const log = events();

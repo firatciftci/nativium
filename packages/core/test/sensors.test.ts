@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import { seeds, simulate } from "./simulate.ts";
 
 type Reader = EventTarget & {
@@ -33,7 +33,7 @@ async function next(target: EventTarget, type: string): Promise<void> {
 
 it("activates a sensor, rounds its readings, and fires reading only on change", async () =>
   simulate(SEEDS, async ({ until }) => {
-    const app = render(Counter);
+    const app = launch(Counter);
     app.sensors.available.add("accelerometer");
     const accelerometer = sensor("Accelerometer", { frequency: 500 });
     const events: Array<string> = [];
@@ -74,7 +74,7 @@ it("activates a sensor, rounds its readings, and fires reading only on change", 
 
 it("reports a missing sensor and a denied permission as Chromium does", async () =>
   simulate(SEEDS, async ({ advance }) => {
-    const app = render(Counter);
+    const app = launch(Counter);
     const errors: Array<string> = [];
     const gyroscope = sensor("Gyroscope");
     gyroscope.addEventListener("error", (event) => {
@@ -97,7 +97,7 @@ it("reports a missing sensor and a denied permission as Chromium does", async ()
 
 it("rounds orientation quaternions and fills rotation matrices", async () =>
   simulate(SEEDS, async ({ advance }) => {
-    const app = render(Counter);
+    const app = launch(Counter);
     app.sensors.available.add("absolute-orientation");
     const absolute = sensor("AbsoluteOrientationSensor");
     absolute.start();
@@ -127,7 +127,7 @@ it("rounds orientation quaternions and fills rotation matrices", async () =>
 
 it("fires deviceorientation from the relative sensor with Euler angles", async () =>
   simulate(SEEDS, async ({ advance }) => {
-    const app = render(Counter);
+    const app = launch(Counter);
     app.sensors.available.add("relative-orientation");
     const seen: Array<Array<unknown>> = [];
     const listener = (event: Event): void => {
@@ -174,7 +174,7 @@ it("fires deviceorientation from the relative sensor with Euler angles", async (
 
 it("fires devicemotion at the pump interval with rotation in degrees", async () =>
   simulate(SEEDS, async ({ advance }) => {
-    const app = render(Counter);
+    const app = launch(Counter);
     for (const kind of [
       "accelerometer",
       "linear-acceleration",

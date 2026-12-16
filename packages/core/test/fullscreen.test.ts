@@ -1,9 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { describe, expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { CloseWatcher } from "#dom/close-watchers";
 import { installWindow } from "#dom/window";
 import { nativeHost } from "#renderer";
-import Dialogs from "./fixtures/Dialogs.svelte";
+import { launch } from "@nativium/core/headless";
+import Dialogs from "./fixtures/Dialogs.ts";
 
 const viewport = { width: 390, height: 844 };
 
@@ -17,11 +18,11 @@ function box(name: string): HTMLElement {
 }
 
 function setup(): {
-  app: ReturnType<typeof render>;
+  app: Headless;
   activate: () => void;
   events: Array<string>;
 } {
-  const app = render(Dialogs, { viewport });
+  const app = launch(Dialogs, { viewport });
   installWindow();
   const outside = app.find((element) => element.classList.contains("outside"));
   const events: Array<string> = [];

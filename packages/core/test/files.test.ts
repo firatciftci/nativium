@@ -1,14 +1,14 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
 import type { AXNode } from "#a11y";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document } from "#renderer";
 import { userActivation } from "#web/events";
 import { FormData } from "#web/form-data";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("picks files through the native picker and submits them with the form", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const form = document.createElement("form");
   const input = document.createElement("input");
   input.type = "file";
@@ -81,7 +81,7 @@ function fileButton(
 }
 
 it("opens the picker from script only with transient user activation", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const input = document.createElement("input");
   input.type = "file";
   const trigger = document.createElement("button");
@@ -114,7 +114,7 @@ it("opens the picker from script only with transient user activation", async () 
 });
 
 it("opens the picker from a label whose htmlFor a script set", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const label = document.createElement("label");
   const input = document.createElement("input");
   input.type = "file";

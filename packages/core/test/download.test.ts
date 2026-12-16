@@ -1,12 +1,12 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
 import { installWindow } from "#dom/window";
 import { internals } from "#headless-internals";
 import { nativeHost } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 it("saves the target of an <a download> through the host", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const host = nativeHost();
   if (host == null) throw new Error("the headless host is not connected");
   host.url = "http://app.test/notes/";

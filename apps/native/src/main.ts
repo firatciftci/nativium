@@ -1,4 +1,3 @@
-import { mount } from "svelte";
-import App from "./App.svelte";
+import app from "./app.ts";
 
-mount(App, { target: document.body });
+app(document.body);

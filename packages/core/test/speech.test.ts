@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 async function tick(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -74,7 +74,7 @@ const HEARD = [
 ];
 
 it("speaks a queue of utterances through the platform synthesizer", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const first = new SpeechSynthesisUtterance("hello world");
   const refused = record(first, SPOKEN);
   speechSynthesis.speak(first);
@@ -148,7 +148,7 @@ it("speaks a queue of utterances through the platform synthesizer", async () => 
 });
 
 it("holds utterances while paused and stops speaking when the page is hidden", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.tap(app.byText("Count: 0"));
   speechSynthesis.pause();
   const held = new SpeechSynthesisUtterance("held");
@@ -174,7 +174,7 @@ it("holds utterances while paused and stops speaking when the page is hidden", a
 });
 
 it("recognizes speech and aggregates final and interim results", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("microphone", "granted");
   const Recognizer = recognizer("webkitSpeechRecognition");
   const recognition = new Recognizer();
@@ -241,7 +241,7 @@ it("recognizes speech and aggregates final and interim results", async () => {
 });
 
 it("checks on-device availability before listening locally", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("microphone", "granted");
   const Recognizer = recognizer();
   const recognition = new Recognizer();

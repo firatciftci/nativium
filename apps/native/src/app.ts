@@ -1,0 +1,275 @@
+import type { ViewProps } from "@nativium/core/native";
+import {
+  openPermissionSettings,
+  permissionDetails,
+} from "@nativium/core/native";
+import "./app.css";
+import type { Meter } from "./meter.native.ts";
+import type { Slider } from "./slider.native.ts";
+import Contacts from "./contacts.native.ts";
+import Device, { Probe } from "./device.native.ts";
+import Hasher from "./hasher.native.ts";
+import Lab from "./lab.native.ts";
+import meterView from "./meter.native.ts";
+import sliderView from "./slider.native.ts";
+
+const LINES = [
+  "volume",
+  "pinged",
+  "battery",
+  "ticks",
+  "taps",
+  "counted",
+  "waited",
+  "stepped",
+  "probed",
+  "stamped",
+  "people",
+  "hashed",
+];
+
+async function later(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function churn(): void {
+  for (let index = 0; index < 10_000; index += 1) {
+    const each = new Probe(`probe ${index}`);
+    if (index % 2 === 0) each.close();
+  }
+}
+
+function isTeamed(lead: Probe): boolean {
+  const team = Device.team({ lead, size: 3 });
+  return team.length === 3 && team[0] === lead && team[1] instanceof Probe;
+}
+
+function weighed(lead: Probe): number {
+  const spawned = Lab.spawn("lab");
+  spawned.hit();
+  return spawned instanceof Probe ? Lab.weigh([lead, spawned]) : -1;
+}
+
+export default function app(body: HTMLElement): () => void {
+  const row = (...labels: Array<string>): string =>
+    `<div class="actions">${labels.map((label) => `<button>${label}</button>`).join(" ")}</div>`;
+  body.innerHTML = `<main><h1></h1> <div class="slider" style="align-self: stretch"></div> <p class="volume"></p> ${row("Tap", "Battery", "Tick", "Reset")} <div class="meter" style="align-self: stretch"></div> <p class="pinged"></p> ${row("Ping")} ${row("Count", "Wait", "Abort", "Steps")} ${row("Probe", "Stamp")} ${row("People", "Settings", "Hash")} ${LINES.slice(
+    2,
+  )
+    .map((line) => `<p class="${line}"></p>`)
+    .join(" ")}</main>`;
+  const line = (name: string, text: string): void => {
+    const found = body.querySelector(`.${name}`);
+    if (found != null) found.textContent = text;
+  };
+  const button = (label: string): HTMLButtonElement => {
+    for (const each of body.querySelectorAll("button"))
+      if (each.textContent === label) return each;
+    throw new Error(`no ${label} button`);
+  };
+  const on = (label: string, run: () => unknown): void =>
+    button(label).addEventListener("click", () => void run());
+
+  let volume = 40;
+  let access = "unknown";
+  let people = "idle";
+  let ticks = 0;
+  let stopTicks: (() => void) | null = null;
+  let waiting: AbortController | null = null;
+  const stops: Array<() => void> = [];
+
+  body.querySelector("h1")?.append(`Native code on ${Device.model()}`);
+  const showPeople = (): void =>
+    line("people", `People ${people}, contacts ${access}`);
+  const showTaps = (): void => line("taps", `Taps ${Device.taps}`);
+  line("pinged", "Pinged idle");
+  line("battery", "Battery unknown");
+  line("ticks", "Ticks 0");
+  line("counted", "Counted idle");
+  line("waited", "Waited idle");
+  line("stepped", "Steps none");
+  line("probed", "Probed idle");
+  line("stamped", "Stamped idle");
+  line("hashed", "Hashed idle");
+  showPeople();
+  showTaps();
+
+  const sliderProps = (): ViewProps<Slider> => ({
+    value: volume,
+    min: 0,
+    max: 100,
+    step: 1,
+    label: "Volume",
+    onchange: ({ value }: { value: number }) => setVolume(value),
+  });
+  const meterProps = (): ViewProps<Meter> => ({
+    level: volume,
+    label: "Level",
+    onpinged: ({ level }: { level: number }) => Math.round(level * 2),
+  });
+  const slider = sliderView.mount(
+    body.querySelector(".slider") ?? body,
+    sliderProps(),
+  );
+  const meter = meterView.mount(
+    body.querySelector(".meter") ?? body,
+    meterProps(),
+  );
+  function setVolume(value: number): void {
+    volume = value;
+    line("volume", `Volume ${volume}`);
+    slider?.update(sliderProps());
+    meter?.update(meterProps());
+  }
+  line("volume", `Volume ${volume}`);
+
+  on("Tap", () => {
+    Device.haptic("medium");
+    showTaps();
+  });
+  on("Battery", async () => {
+    const battery = await Device.battery();
+    line("battery", `Battery ${Math.round(battery * 100)}%`);
+  });
+  const tick = button("Tick");
+  tick.addEventListener("click", () => {
+    if (stopTicks == null) {
+      stopTicks = Device.on("tick", (detail) => {
+        ticks = detail.count;
+        line("ticks", `Ticks ${ticks}`);
+      });
+      tick.textContent = "Stop";
+    } else {
+      stopTicks();
+      stopTicks = null;
+      tick.textContent = "Tick";
+    }
+  });
+  on("Reset", () => slider?.methods.reset());
+  on("Ping", async () => {
+    if (meter == null) return;
+    const answer = meter.methods.ping();
+    const width = await meter.methods.currentWidth();
+    line(
+      "pinged",
+      `Pinged ${answer}, width ${width > 0 ? "measured" : "zero"}`,
+    );
+  });
+  on("Count", async () => {
+    line("counted", "Counted counting");
+    const reader = Device.count(50).getReader();
+    let last = 0;
+    for (let index = 0; index < 3; index += 1) {
+      const { value } = await reader.read();
+      last = value ?? last;
+    }
+    const during = Device.producers();
+    await reader.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    line(
+      "counted",
+      `Counted ${last} read, producers ${during} then ${Device.producers()}`,
+    );
+  });
+  on("Wait", async () => {
+    waiting = new AbortController();
+    line("waited", "Waited waiting");
+    try {
+      await Device.wait(5000, waiting.signal);
+      line("waited", "Waited done");
+    } catch (error) {
+      line(
+        "waited",
+        `Waited ${error instanceof Error ? error.name : String(error)}`,
+      );
+    }
+  });
+  on("Abort", () => waiting?.abort());
+  on("Steps", async () => {
+    line("stepped", `Steps ${await Device.steps(4, (index) => index * 10)}`);
+  });
+  on("Probe", async () => {
+    line("probed", "Probed probing");
+    const kept = new Probe("kept");
+    let struck = 0;
+    kept.on("struck", (hits) => {
+      struck = hits;
+    });
+    kept.hit();
+    kept.hit();
+    const isSame = Device.same(kept) === kept;
+    const summary = `${isSame ? "same" : "different"} ${isTeamed(kept) ? "team" : "no team"} ${kept.label} ${kept.hits} struck ${struck} lab ${weighed(kept)}`;
+    churn();
+    const open = Device.probes();
+    kept.close();
+    const collect = (globalThis as { gc?: () => void }).gc;
+    let after = "no GC";
+    if (collect != null) {
+      await later();
+      collect();
+      await later();
+      after = String(Device.probes());
+    }
+    line("probed", `Probed ${summary}, ${open} open then ${after}`);
+  });
+  on("Stamp", async () => {
+    const file = new File(["hello"], "a.txt", { type: "text/plain" });
+    const blob = Device.stamp(
+      file,
+      new Date(1000),
+      new URL("https://example.com/x"),
+    );
+    line("stamped", `Stamped ${blob.type} ${await blob.text()}`);
+  });
+  on("People", async () => {
+    try {
+      people = String(await Contacts.count());
+    } catch (error) {
+      people = error instanceof Error ? error.name : String(error);
+    }
+    const details = await permissionDetails("contacts");
+    access = details.state;
+    showPeople();
+  });
+  on("Settings", async () => openPermissionSettings());
+  on("Hash", () => {
+    line("hashed", "Hashed hashing");
+    const worker = new Worker(new URL("hash.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    worker.addEventListener("message", (event: MessageEvent<string>) => {
+      line("hashed", `Hashed ${Hasher.thread} | ${event.data}`);
+      worker.terminate();
+    });
+    worker.postMessage([104, 105, 33]);
+  });
+
+  let watched: PermissionStatus | null = null;
+  const follow = (): void => {
+    access = watched?.state ?? access;
+    showPeople();
+  };
+  const watch = async (): Promise<void> => {
+    try {
+      watched = await navigator.permissions.query({
+        name: "contacts" as PermissionName,
+      });
+      watched.addEventListener("change", follow);
+      follow();
+    } catch {
+      const details = await permissionDetails("contacts");
+      access = details.state;
+      showPeople();
+    }
+  };
+  void watch();
+  stops.push(() => watched?.removeEventListener("change", follow));
+
+  return () => {
+    stopTicks?.();
+    for (const stop of stops) stop();
+    slider?.close();
+    meter?.close();
+    body.replaceChildren();
+  };
+}

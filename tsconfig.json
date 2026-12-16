@@ -22,7 +22,7 @@
   "include": [
     "packages/*/src",
     "packages/*/test",
-    "packages/create/template/*.tsx",
+    "packages/create/template/preact/*.tsx",
     "tools/*/src",
     "tools/*/test",
     "tools/*/*.ts",

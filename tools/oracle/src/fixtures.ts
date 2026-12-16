@@ -12,7 +12,11 @@ const setups = import.meta.glob<Setup>(["../fixtures/*.ts", "../a11y/*.ts"], {
 });
 
 const apps = import.meta.glob<Setup>(
-  ["../../../apps/*/src/app.ts", "!../../../apps/native/src/app.ts"],
+  [
+    "../../../apps/*/src/app.ts",
+    "!../../../apps/native/src/app.ts",
+    "!../../../apps/lab/src/app.ts",
+  ],
   { import: "default" },
 );
 
