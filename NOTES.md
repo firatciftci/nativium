@@ -4,6 +4,11 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Android falls back to the standard font first
+
+- When no family in `font-family` has a character, Blink tries the user's standard font (`-webkit-standard`) before it asks Skia for a system fallback. On Android the standard font is `serif`, which is Noto Serif. Chrome draws U+2588 with Noto Serif for that reason, while minikin picks NotoSansSymbols-Regular-Subsetted, whose ascent and descent are larger. Minikin's pick made the rt box of the ruby probe 3 device pixels taller than Chrome's, since `line-height: normal` unites the used fonts' heights.
+- The Android typesetter now gives a code point to `serif` when none of the listed system families covers it and Noto Serif does. It reads coverage from each font's `cmap` through `FontTables.covers`. Drawing, measuring, the used fonts, and canvas text paths all go through the same segments, so they agree with Chrome. iOS needs nothing, because Safari and the host both use Core Text's fallback.
+
 ### 2026-12-16: alert, confirm, and prompt
 
 - `alert()`, `confirm()`, and `prompt()` are synchronous on every host, as they are on the web (`packages/core/src/web/dialogs.ts`). They convert their arguments the way Chromium does: `alert()` with no argument shows an empty message, `confirm()` and `prompt()` treat `undefined` as the empty string, and a symbol throws a `TypeError`. When the document is detached, during `pagehide`, while the page is prerendering, in a frame whose `sandbox` lacks `allow-modals`, or while another dialog is open, they show nothing and return `undefined`, `false`, or `null`. The sandbox and `pagehide` cases log Chromium's console errors. Frames show their own dialogs.
@@ -14,6 +19,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - The dialog's title is the page's host on both platforms, with the platform's own OK and Cancel buttons.
 - `dialogs-chromium.test.ts` compares the results, the messages and defaults that Chromium shows, and the console errors. On sn-ios and sn-android, a prompt, a confirm, and an alert return what the user answered, and the timer, animation frame, `fetch` result, and channel message that arrived while the dialog was open all ran after `prompt()` returned.
 - Prior art checked: WKWebView's `runJavaScriptAlertPanelWithMessage` and the other `WKUIDelegate` panel methods, Android WebView's `onJsAlert`, `onJsConfirm`, and `onJsPrompt` with `JsResult`, and Chromium's `JavaScriptDialogManager`.
+
 ### 2026-12-16: Ruby
 
 - `display: ruby`, `block ruby`, and `ruby-text` lay out as they do in Blink. Each base and its `rt` become one ruby column, an anonymous atomic in the line (`Part::Ruby`, `layout/ruby.rs`). The column is as wide as the wider of the base and the annotation and shares the base's baseline. Annotations above or below the base grow the line, the way emphasis marks do. A base keeps its leading and trailing spaces, so `A <rt>a</rt> B` gives the bases `A ` and ` B`, as in Chromium.
