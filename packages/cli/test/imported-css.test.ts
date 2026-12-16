@@ -136,8 +136,16 @@ it("puts CSS that the app's JS imports into the head as style elements, in devel
   expect(chromiumResult[0]).toMatchObject({
     head: [
       ["style"],
-      ["style", "type=text/css", `data-vite-dev-id=${root}/first.css`],
-      ["style", "type=text/css", `data-vite-dev-id=${root}/second.css`],
+      [
+        "style",
+        "type=text/css",
+        `data-vite-dev-id=${root.replaceAll("\\", "/")}/first.css`,
+      ],
+      [
+        "style",
+        "type=text/css",
+        `data-vite-dev-id=${root.replaceAll("\\", "/")}/second.css`,
+      ],
     ],
     first: "rgb(18, 52, 86)",
     second: "rgb(101, 67, 33)",
