@@ -125,18 +125,10 @@ const CHROME_TOLERATED = new Set([
   'names: + TextView "" text=" after"',
   "flow closing: +   close dialog",
   "flow closing: -   close dialog",
-  'flow roles: +   > TextView "Linked heading" role="heading 3 link"',
-  'flow roles: -   > View "Linked heading" role="heading 3 link"',
-  'flow roles: -   > View "" role="article"',
-  'flow roles: -   > View "" role="graphic"',
-  'flow roles: -   > View "Panel" role="tab panel"',
   'app counter: + click on "Reset": ok focus=Button "Reset" input=page',
   'app counter: - click on "Reset": ok focus=page input=page',
 ]);
-const SAFARI_TOLERATED = new Set([
-  'app feed: -   > other "Pia Park @piapar · # In the hallway our team shipped the release today after a long sprint thanks. Next week with views across the valley i finally finished the bookshelf after three weekends of sanding and staining it looks great in the hallway our team. Trail opens next week with views across the valley i finally finished the bookshelf after three weekends of sanding and staining it looks great in the hallway our team shipped the release today after a. 0 replies"',
-  'app feed: +   > other "article"',
-]);
+const SAFARI_TOLERATED = new Set<string>();
 const accepted = new Set<string>(
   platform === "ios"
     ? [...SAFARI_KNOWN, ...SAFARI_TOLERATED]

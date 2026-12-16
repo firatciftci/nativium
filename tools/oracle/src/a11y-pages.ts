@@ -202,6 +202,16 @@ lines</textarea></label>
 <div role="button" tabindex="0" aria-roledescription="  ">Blank</div>
 <input type="checkbox" aria-label="Starred" aria-roledescription="star">`,
   },
+  dpub: {
+    html: `<section role="doc-chapter" aria-label="Chapter one"><p role="doc-subtitle">Subtitle</p><p>Chapter text<a href="#n1" role="doc-noteref">1</a></p></section>
+<div role="doc-pagebreak" aria-label="Page 7"></div>
+<img role="doc-cover" alt="Cover" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" width="20" height="20">
+<aside role="doc-footnote" id="n1"><p>Footnote text</p><a href="#back" role="doc-backlink">Back</a></aside>
+<div role="doc-bibliography"><ul><li>Bibliography item</li></ul></div>
+<div role="doc-endnotes"><ol><li>Endnote</li></ol></div>
+<nav role="doc-toc" aria-label="Contents"><a href="#c1">Chapter</a></nav>
+<div role="doc-tip">Tip text</div>`,
+  },
   dialog: {
     html: `<p>Behind the dialog</p>
 <button>Behind button</button>
@@ -399,6 +409,28 @@ export const a11yFlows: Record<string, A11yFlow> = {
 </main>
 <footer><p>Footer</p></footer>`,
     steps: [{ action: "roles" }],
+  },
+  dpub: { html: a11yPages.dpub?.html ?? "", steps: [{ action: "roles" }] },
+  collections: {
+    html: `<ul><li>One</li><li>Two</li></ul>
+<ol><li>First</li><li>Second</li><li>Third</li></ol>
+<ul><li>Outer<ul><li>Inner one</li><li>Inner two</li></ul></li></ul>
+<dl><dt>Term</dt><dd>Definition</dd><dt>Other term</dt><dd>Other definition</dd></dl>
+<div role="listbox" aria-label="Choices"><div role="option" aria-selected="true">Yes</div><div role="option">No</div></div>
+<div role="listbox" aria-label="Many" aria-multiselectable="true"><div role="option">Red</div><div role="option">Blue</div></div>
+<div role="tablist"><div role="tab" aria-selected="true">Tab one</div><div role="tab">Tab two</div></div>
+<div role="menu"><div role="menuitem">Item</div><div role="menuitemcheckbox" aria-checked="true">Checked</div></div>
+<div role="tree"><div role="treeitem" aria-expanded="true">Parent<div role="group"><div role="treeitem">Child</div></div></div><div role="treeitem">Sibling</div></div>
+<div role="radiogroup" aria-label="Radios"><input type="radio" aria-label="A"><input type="radio" aria-label="B"></div>
+<div role="list"><div role="listitem" aria-posinset="3" aria-setsize="9">Third of nine</div></div>
+${a11yPages.table?.html ?? ""}
+<table>
+<caption>Spans</caption>
+<tr><th>Region</th><th colspan="2">Sales</th></tr>
+<tr><th scope="row" rowspan="2">North</th><td>1</td><td>2</td></tr>
+<tr><td>3</td><td>4</td></tr>
+</table>`,
+    steps: [{ action: "collections" }],
   },
   granularity: {
     html: `<p id="text">Alpha beta gamma.</p>

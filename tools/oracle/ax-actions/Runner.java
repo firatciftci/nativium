@@ -185,6 +185,27 @@ public final class Runner extends Instrumentation {
     }
   }
 
+  private static void collectCollections(AccessibilityNodeInfo node, JSONArray out) throws JSONException {
+    AccessibilityNodeInfo.CollectionInfo collection = node.getCollectionInfo();
+    AccessibilityNodeInfo.CollectionItemInfo item = node.getCollectionItemInfo();
+    if (collection != null || item != null) {
+      JSONObject entry = (JSONObject) describe(node);
+      if (collection != null) {
+        entry.put("collection", collection.getRowCount() + "x" + collection.getColumnCount()
+            + (collection.isHierarchical() ? " hierarchical" : "") + " mode " + collection.getSelectionMode());
+      }
+      if (item != null) {
+        entry.put("item", "row " + item.getRowIndex() + "+" + item.getRowSpan() + " column " + item.getColumnIndex() + "+"
+            + item.getColumnSpan() + (item.isHeading() ? " heading" : "") + (item.isSelected() ? " selected" : ""));
+      }
+      out.put(entry);
+    }
+    for (int index = 0; index < node.getChildCount(); index++) {
+      AccessibilityNodeInfo child = node.getChild(index);
+      if (child != null) collectCollections(child, out);
+    }
+  }
+
   private static boolean isActionable(AccessibilityNodeInfo node) {
     return node.isClickable() || node.isLongClickable() || node.isFocusable() || node.isScreenReaderFocusable();
   }
@@ -324,16 +345,17 @@ public final class Runner extends Instrumentation {
         announced.clear();
       }
       String action = step.optString("action");
-      if (action.equals("read") || action.equals("roles")) {
+      if (action.equals("read") || action.equals("roles") || action.equals("collections")) {
         JSONObject entry = new JSONObject();
         entry.put("target", JSONObject.NULL);
         entry.put("ok", true);
         JSONArray listed = new JSONArray();
-        if (action.equals("roles")) {
+        if (action.equals("roles") || action.equals("collections")) {
           automation.clearCache();
           AccessibilityNodeInfo window = automation.getRootInActiveWindow();
           AccessibilityNodeInfo carrier = window == null ? null : search(window, node -> node.getExtras().containsKey(ELEMENTS));
-          if (carrier != null) collectRoles(carrier, listed);
+          if (carrier != null && action.equals("roles")) collectRoles(carrier, listed);
+          if (carrier != null && action.equals("collections")) collectCollections(carrier, listed);
         } else {
           listed = read(step.optInt("arg", 100));
         }

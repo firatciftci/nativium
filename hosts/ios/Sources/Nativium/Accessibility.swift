@@ -54,6 +54,7 @@ private let flagInline: UInt32 = 1 << 11
 private let flagStitchBreak: UInt32 = 1 << 12
 private let flagListItem: UInt32 = 1 << 13
 private let pseudoBit: UInt32 = 0x4000_0000
+private let actionFocus: UInt32 = 1 << 1
 private let actionScrollDown: UInt32 = 1 << 11
 private let actionScrollUp: UInt32 = 1 << 14
 private let actionShowContextMenu: UInt32 = 1 << 21
@@ -73,6 +74,18 @@ private let roleDescriptions: Dictionary<String, String> = [
   "sectionheader": "section header", "sectionfooter": "section footer",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
+private let docRoles: Dictionary<String, String> = [
+  "doc-abstract": "group", "doc-colophon": "group", "doc-credit": "group", "doc-dedication": "group",
+  "doc-epigraph": "group", "doc-example": "group", "doc-pullquote": "group", "doc-qna": "group",
+  "doc-acknowledgments": "region", "doc-afterword": "region", "doc-appendix": "region", "doc-bibliography": "region",
+  "doc-chapter": "region", "doc-conclusion": "region", "doc-credits": "region", "doc-endnotes": "region",
+  "doc-epilogue": "region", "doc-errata": "region", "doc-foreword": "region", "doc-glossary": "region",
+  "doc-introduction": "region", "doc-part": "region", "doc-preface": "region", "doc-prologue": "region",
+  "doc-index": "navigation", "doc-pagelist": "navigation", "doc-toc": "navigation",
+  "doc-notice": "note", "doc-tip": "note", "doc-biblioentry": "listitem", "doc-endnote": "listitem",
+  "doc-pagebreak": "separator", "doc-backlink": "link", "doc-biblioref": "link", "doc-glossref": "link",
+  "doc-noteref": "link", "doc-cover": "img", "doc-subtitle": "heading",
+]
 private let tableRoles: Set<String> = ["table", "grid", "treegrid"]
 private let namedGroupRoles: Set<String> = ["Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic"]
 private let webCore = Bundle(identifier: "com.apple.WebCore")
@@ -825,6 +838,11 @@ final class Accessibility {
     }
     if let text = listItemText(item) {
       out.append(element(id, in: container))
+      guard childText(item, skipping: "ListMarker") != nil else {
+        for child in item.children { collect(child, start: start, container: container, owner: owner, into: &out) }
+        closeRun()
+        return
+      }
       for child in item.children {
         if let marker = items[child], roleName(marker.role) == "ListMarker", !markerText(marker.label).isEmpty {
           stitched[child] = collapse(marker.label + " " + text)
@@ -875,7 +893,8 @@ final class Accessibility {
   }
 
   fileprivate func roleName(_ role: UInt8) -> String {
-    roleNames[Int(role)]
+    let name = roleNames[Int(role)]
+    return docRoles[name] ?? name
   }
 
   private func isInlineGroup(_ item: AXItem) -> Bool {
@@ -933,10 +952,19 @@ final class Accessibility {
     else {
       return nil
     }
-    let texts = item.children.compactMap { items[$0] }.filter { roleName($0.role) != "ListMarker" }
-    guard !texts.isEmpty, texts.allSatisfy({ $0.kind == Kind.text.rawValue }) else { return nil }
-    return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-      .joined(separator: " ")
+    if let text = childText(item, skipping: "ListMarker") { return text }
+    var parts: Array<String> = []
+    func visit(_ id: UInt32) {
+      guard let child = items[id], roleName(child.role) != "ListMarker", child.actions & actionFocus == 0 else { return }
+      if child.kind == Kind.text.rawValue || !child.label.isEmpty && child.source != nameFromContents {
+        parts.append(child.label)
+        return
+      }
+      for next in child.children { visit(next) }
+    }
+    for child in item.children { visit(child) }
+    let text = collapse(parts.joined(separator: " "))
+    return text.isEmpty ? nil : text
   }
 
   fileprivate func labelText(_ item: AXItem) -> String? {
@@ -944,9 +972,10 @@ final class Accessibility {
     return childText(item)
   }
 
-  private func childText(_ item: AXItem) -> String? {
-    let texts = item.children.compactMap { items[$0] }
-    guard !texts.isEmpty, texts.count == item.children.count, texts.allSatisfy({ $0.kind == Kind.text.rawValue }) else {
+  private func childText(_ item: AXItem, skipping skipped: String? = nil) -> String? {
+    let ids = item.children.filter { id in items[id].map { roleName($0.role) != skipped } ?? true }
+    let texts = ids.compactMap { items[$0] }
+    guard !texts.isEmpty, texts.count == ids.count, texts.allSatisfy({ $0.kind == Kind.text.rawValue }) else {
       return nil
     }
     return texts.map { $0.label.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }

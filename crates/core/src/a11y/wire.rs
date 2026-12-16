@@ -78,9 +78,9 @@ pub fn platform_kind(node: &Node) -> Option<u8> {
         Role::Button | Role::DefaultButton | Role::DisclosureTriangle | Role::ColorWell => {
             KIND_BUTTON
         }
-        Role::Link => KIND_LINK,
-        Role::Heading => KIND_HEADING,
-        Role::Image | Role::Canvas | Role::GraphicsSymbol => KIND_IMAGE,
+        role if super::role::is_link(role) => KIND_LINK,
+        Role::Heading | Role::DocSubtitle => KIND_HEADING,
+        Role::Image | Role::Canvas | Role::GraphicsSymbol | Role::DocCover => KIND_IMAGE,
         Role::CheckBox | Role::MenuItemCheckBox => KIND_CHECKBOX,
         Role::RadioButton | Role::MenuItemRadio => KIND_RADIO,
         Role::Switch => KIND_SWITCH,
