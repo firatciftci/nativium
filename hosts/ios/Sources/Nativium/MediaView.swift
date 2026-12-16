@@ -45,6 +45,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private var pictureLayer: AVPlayerLayer?
   private var sourceDuration = 0.0
   private var metrics = (total: 0, dropped: 0)
+  private let tap = AudioTap()
+  private var tapSource: UInt32 = 0
 
   var kind = "video" {
     didSet { layoutKind() }
@@ -291,6 +293,12 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       player.volume = Float(props.volume)
       sourcePlayer?.volume = Float(props.volume)
     }
+    if changed.contains(.tap) || changed.contains(.muted) || changed.contains(.volume) {
+      let wasTapped = tapSource != 0
+      tapSource = UInt32(truncatingIfNeeded: props.tap)
+      tap.set(source: tapSource, gain: props.muted ? 0 : Float(props.volume))
+      if !wasTapped, tapSource != 0, let item = player.currentItem { tap.attach(to: item) }
+    }
     if changed.contains(.source) || changed.contains(.sourceEnded) { sourcePlayer?.isEnded = props.sourceEnded }
     if changed.contains(.rate) { rate = Float(props.rate) }
     if changed.contains(.fit) { fit = props.fit }
@@ -366,6 +374,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     item.add(video)
     output = video
     observe(item)
+    if tapSource != 0 { tap.attach(to: item) }
     player.replaceCurrentItem(with: item)
   }
 

@@ -1,6 +1,7 @@
 import type { MediaStreamTrack } from "#web/parts/mediastream";
 import { missingArguments } from "#web/events";
 import { idl, illegal } from "#web/idl";
+import { mediaTaps } from "#web/media-tap";
 import { hostTrack, MediaStream, trackFromHost } from "#web/parts/mediastream";
 import {
   constructing,
@@ -116,3 +117,59 @@ export class MediaStreamAudioDestinationNode extends AudioNode {
   }
 }
 idl(MediaStreamAudioDestinationNode);
+
+const elements = new WeakMap<object, object>();
+const connected = new WeakSet<object>();
+
+export function checkElement(element: unknown, where: string): void {
+  if (connected.has(element as object))
+    throw invalidState(
+      `${where}HTMLMediaElement already connected previously to a different MediaElementSourceNode.`,
+    );
+}
+
+function elementTrack(element: unknown, where: string): number {
+  checkElement(element, where);
+  connected.add(element as object);
+  return mediaTaps.tap(element);
+}
+
+export class MediaElementAudioSourceNode extends AudioNode {
+  constructor(context: unknown, options?: unknown) {
+    const owner = "MediaElementAudioSourceNode";
+    const found = onlineContext(context, owner, arguments.length, 2);
+    const where = constructing(owner);
+    const given = optionsFor(options, owner, "MediaElementAudioSourceOptions");
+    const element = required(
+      given,
+      "mediaElement",
+      where,
+      "MediaElementAudioSourceOptions",
+    );
+    if (!mediaTaps.isMedia(element))
+      throw new TypeError(
+        `${where}Failed to read the 'mediaElement' property from 'MediaElementAudioSourceOptions': Failed to convert value to 'HTMLMediaElement'.`,
+      );
+    super(TOKEN, {
+      context: found,
+      name: owner,
+      kind: "streamSource",
+      native: { track: elementTrack(element, where) },
+      inputs: 0,
+      outputs: 1,
+      channelCount: 2,
+      channelCountMode: "max",
+      channelInterpretation: "speakers",
+      options: given,
+    });
+    elements.set(this, element as object);
+    contextSlot(found)?.keep.add(this);
+  }
+
+  get mediaElement(): object {
+    const found = elements.get(this);
+    if (found == null) throw illegal();
+    return found;
+  }
+}
+idl(MediaElementAudioSourceNode);

@@ -939,15 +939,35 @@ fn context_call(
         (Context::Offline(context), "state") => Ok(state_code(context.state())),
         (Context::Online(context), "baseLatency") => Ok(context.base_latency()),
         (Context::Online(context), "outputLatency") => Ok(context.output_latency()),
+        (Context::Online(context), "stats") => {
+            let stats = context.playback_stats();
+            Ok(match whole(args, 0) {
+                0 => stats.underrun_duration(),
+                1 => stats.underrun_events() as f64,
+                2 => stats.total_duration(),
+                3 => stats.average_latency(),
+                4 => stats.minimum_latency(),
+                5 => stats.maximum_latency(),
+                _ => {
+                    stats.reset_latency();
+                    0.
+                }
+            })
+        }
         (Context::Online(context), "maxChannelCount") => {
             Ok(context.destination().max_channel_count() as f64)
         }
         (Context::Offline(context), "maxChannelCount") => {
             Ok(context.destination().max_channel_count() as f64)
         }
-        (Context::Online(context), "resume" | "suspend" | "close") => {
+        (Context::Online(context), "resume" | "suspend" | "close" | "setSinkId") => {
             let context = Arc::clone(context);
             let method = method.to_owned();
+            let sink = if arg(args, 1) == 0. && cfg!(feature = "device") {
+                ""
+            } else {
+                "none"
+            };
             std::thread::spawn(move || {
                 match method.as_str() {
                     "resume" => {
@@ -962,6 +982,9 @@ fn context_call(
                     "suspend" => {
                         registry().suspended.insert(id);
                         context.suspend_sync();
+                    }
+                    "setSinkId" => {
+                        let _ = context.set_sink_id_sync(sink.to_owned());
                     }
                     _ => context.close_sync(),
                 }
@@ -1335,6 +1358,25 @@ pub fn decode(context: u32, request: u32, bytes: Vec<u8>) -> Result<(), String> 
         });
         Ok(())
     })
+}
+
+pub fn decode_pcm(bytes: Vec<u8>, rate: f32) -> Option<(u32, Vec<i16>)> {
+    catch_unwind(AssertUnwindSafe(|| {
+        let scratch = OfflineAudioContext::new(1, 1, rate);
+        let buffer = scratch.decode_audio_data_sync(Cursor::new(bytes)).ok()?;
+        let channels: Vec<&[f32]> = (0..buffer.number_of_channels())
+            .map(|channel| buffer.get_channel_data(channel))
+            .collect();
+        let mut samples = Vec::with_capacity(buffer.length() * channels.len());
+        for frame in 0..buffer.length() {
+            for channel in &channels {
+                samples.push((channel[frame].clamp(-1., 1.) * 32767.) as i16);
+            }
+        }
+        Some((channels.len() as u32, samples))
+    }))
+    .ok()
+    .flatten()
 }
 
 pub fn release(id: u32) {

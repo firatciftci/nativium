@@ -281,6 +281,7 @@ internal data class SnMediaProps(
   val rendering: String,
   val cues: List<MediaCue>,
   val source: Int,
+  val tap: Int,
   val sourceDuration: Double,
   val sourceEnded: Boolean,
   val sourceTracks: Int,
@@ -303,13 +304,14 @@ internal data class SnMediaProps(
     w.string(this.rendering)
     w.array(this.cues) { x1 -> x1.write(this) }
     w.int(this.source)
+    w.int(this.tap)
     w.f64(this.sourceDuration)
     w.bool(this.sourceEnded)
     w.int(this.sourceTracks)
   }
 
   companion object {
-    fun read(r: NativeReader): SnMediaProps = SnMediaProps(kind = r.string(), src = r.string(), track = r.int(), controls = r.bool(), controlsList = r.string(), poster = r.string(), showPoster = r.bool(), playing = r.bool(), muted = r.bool(), volume = r.f64(), rate = r.f64(), preload = r.string(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string(), cues = r.array { MediaCue.read(this) }, source = r.int(), sourceDuration = r.f64(), sourceEnded = r.bool(), sourceTracks = r.int())
+    fun read(r: NativeReader): SnMediaProps = SnMediaProps(kind = r.string(), src = r.string(), track = r.int(), controls = r.bool(), controlsList = r.string(), poster = r.string(), showPoster = r.bool(), playing = r.bool(), muted = r.bool(), volume = r.f64(), rate = r.f64(), preload = r.string(), fit = r.string(), position = r.array { this.f64() }, rendering = r.string(), cues = r.array { MediaCue.read(this) }, source = r.int(), tap = r.int(), sourceDuration = r.f64(), sourceEnded = r.bool(), sourceTracks = r.int())
   }
 }
 
@@ -327,7 +329,7 @@ internal data class SnMediaSize(
   }
 }
 
-internal abstract class SnMediaSpec : NativeModule("sn.media", "3cbb447102e57741") {
+internal abstract class SnMediaSpec : NativeModule("sn.media", "a76b04e8adddcfd1") {
   final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "(DZ)V", "(D)[B", "(DII)V", "(DILjava/nio/ByteBuffer;)V", "(DILjava/nio/ByteBuffer;)V", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
@@ -639,12 +641,13 @@ internal value class SnMediaChanges(val bits: Int) {
   val rendering: Boolean get() = bits and 16384 != 0
   val cues: Boolean get() = bits and 32768 != 0
   val source: Boolean get() = bits and 65536 != 0
-  val sourceDuration: Boolean get() = bits and 131072 != 0
-  val sourceEnded: Boolean get() = bits and 262144 != 0
-  val sourceTracks: Boolean get() = bits and 524288 != 0
+  val tap: Boolean get() = bits and 131072 != 0
+  val sourceDuration: Boolean get() = bits and 262144 != 0
+  val sourceEnded: Boolean get() = bits and 524288 != 0
+  val sourceTracks: Boolean get() = bits and 1048576 != 0
 
   companion object {
-    val All = SnMediaChanges(1048575)
+    val All = SnMediaChanges(2097151)
   }
 }
 

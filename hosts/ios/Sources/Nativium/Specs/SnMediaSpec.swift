@@ -420,11 +420,12 @@ struct SnMediaProps: Sendable, Equatable {
   var rendering: String
   var cues: [MediaCue]
   var source: Int
+  var tap: Int
   var sourceDuration: Double
   var sourceEnded: Bool
   var sourceTracks: Int
 
-  init(kind: String, src: String, track: Int, controls: Bool, controlsList: String, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue], source: Int, sourceDuration: Double, sourceEnded: Bool, sourceTracks: Int) {
+  init(kind: String, src: String, track: Int, controls: Bool, controlsList: String, poster: String, showPoster: Bool, playing: Bool, muted: Bool, volume: Double, rate: Double, preload: String, fit: String, position: [Double], rendering: String, cues: [MediaCue], source: Int, tap: Int, sourceDuration: Double, sourceEnded: Bool, sourceTracks: Int) {
     self.kind = kind
     self.src = src
     self.track = track
@@ -442,6 +443,7 @@ struct SnMediaProps: Sendable, Equatable {
     self.rendering = rendering
     self.cues = cues
     self.source = source
+    self.tap = tap
     self.sourceDuration = sourceDuration
     self.sourceEnded = sourceEnded
     self.sourceTracks = sourceTracks
@@ -467,6 +469,7 @@ extension SnMediaProps: NativeRecord {
     self.rendering = try r.string()
     self.cues = try r.array { (r: inout NativeReader) throws in try MediaCue(reading: &r) }
     self.source = try r.int()
+    self.tap = try r.int()
     self.sourceDuration = try r.f64()
     self.sourceEnded = try r.bool()
     self.sourceTracks = try r.int()
@@ -490,6 +493,7 @@ extension SnMediaProps: NativeRecord {
     w.string(self.rendering)
     try w.array(self.cues) { (w: inout NativeWriter, x) throws in try x.write(to: &w) }
     try w.int(self.source)
+    try w.int(self.tap)
     w.f64(self.sourceDuration)
     w.bool(self.sourceEnded)
     try w.int(self.sourceTracks)
@@ -526,7 +530,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "3cbb447102e57741" }
+  static var nativeHash: String { "a76b04e8adddcfd1" }
 
   func nativeSlots() -> [NativeSlot] {
     [
@@ -831,10 +835,11 @@ extension SnMediaProps {
     static let rendering = Changed(rawValue: 16384)
     static let cues = Changed(rawValue: 32768)
     static let source = Changed(rawValue: 65536)
-    static let sourceDuration = Changed(rawValue: 131072)
-    static let sourceEnded = Changed(rawValue: 262144)
-    static let sourceTracks = Changed(rawValue: 524288)
-    static let all = Changed(rawValue: 1048575)
+    static let tap = Changed(rawValue: 131072)
+    static let sourceDuration = Changed(rawValue: 262144)
+    static let sourceEnded = Changed(rawValue: 524288)
+    static let sourceTracks = Changed(rawValue: 1048576)
+    static let all = Changed(rawValue: 2097151)
   }
 }
 
@@ -858,6 +863,7 @@ final class SnMediaObservableProps {
   var rendering: String
   var cues: [MediaCue]
   var source: Int
+  var tap: Int
   var sourceDuration: Double
   var sourceEnded: Bool
   var sourceTracks: Int
@@ -880,6 +886,7 @@ final class SnMediaObservableProps {
     rendering = props.rendering
     cues = props.cues
     source = props.source
+    tap = props.tap
     sourceDuration = props.sourceDuration
     sourceEnded = props.sourceEnded
     sourceTracks = props.sourceTracks
@@ -903,6 +910,7 @@ final class SnMediaObservableProps {
     if changed.contains(.rendering) { rendering = props.rendering }
     if changed.contains(.cues) { cues = props.cues }
     if changed.contains(.source) { source = props.source }
+    if changed.contains(.tap) { tap = props.tap }
     if changed.contains(.sourceDuration) { sourceDuration = props.sourceDuration }
     if changed.contains(.sourceEnded) { sourceEnded = props.sourceEnded }
     if changed.contains(.sourceTracks) { sourceTracks = props.sourceTracks }
