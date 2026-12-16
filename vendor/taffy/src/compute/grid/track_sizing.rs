@@ -1327,9 +1327,27 @@ fn expand_flexible_tracks<Tree: LayoutPartialTree>(
 
     // For each flexible track, if the product of the used flex fraction and the track’s flex factor is greater
     // than the track’s base size, set its base size to that product.
+    let units = crate::util::layout_units();
+    let flex_sum: f32 = axis_tracks
+        .iter()
+        .filter(|track| track.max_track_sizing_function.is_fr())
+        .map(|track| track.max_track_sizing_function.0.value())
+        .filter(|&factor| factor * flex_fraction >= 0.0)
+        .sum();
+    let fr_size = if flex_sum > 0.0 && flex_fraction.is_finite() {
+        (f64::from((flex_fraction * flex_sum * units).round()) / f64::from(flex_sum)) as f32
+    } else {
+        flex_fraction * units
+    };
+    let mut leftover = 0.0f32;
     for track in axis_tracks.iter_mut().filter(|track| track.max_track_sizing_function.is_fr()) {
         let track_flex_factor = track.max_track_sizing_function.0.value();
-        track.base_size = f32_max(track.base_size, track_flex_factor * flex_fraction);
+        let share = fr_size * track_flex_factor + leftover;
+        let expanded = (share + f32::EPSILON).trunc();
+        if expanded.is_finite() && expanded / units >= track.base_size {
+            track.base_size = expanded / units;
+            leftover = f32_max(share - expanded, 0.0);
+        }
     }
 }
 
