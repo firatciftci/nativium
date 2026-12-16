@@ -666,7 +666,9 @@ class Media {
       !this.paused &&
       !this.muted;
     const playing = new Set(
-      isAudible ? (this.stream?.getAudioTracks() ?? []) : [],
+      isAudible && this.tap == null
+        ? (this.stream?.getAudioTracks() ?? [])
+        : [],
     );
     for (const track of this.heard)
       if (!playing.has(track)) setOutput(track, this, 0);

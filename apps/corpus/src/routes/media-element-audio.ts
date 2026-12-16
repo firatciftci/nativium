@@ -135,6 +135,31 @@ const route: Route = async (_root, probe) => {
     ["muted", 0, 0],
     ["paused", 0, 0],
   ]);
+  const source = new AudioContext();
+  await source.resume();
+  const tone = new OscillatorNode(source);
+  const destination = source.createMediaStreamDestination();
+  tone.connect(destination);
+  tone.start();
+  const streamed = new Audio();
+  streamed.srcObject = destination.stream;
+  const meter = new AnalyserNode(context, { fftSize: 2048 });
+  context.createMediaElementSource(streamed).connect(meter);
+  await streamed.play();
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  const streamLevels: Array<unknown> = [["full", level(meter)]];
+  streamed.volume = 0.5;
+  await settle();
+  streamLevels.push(["half", level(meter)]);
+  streamed.pause();
+  await settle();
+  streamLevels.push(["paused", level(meter)]);
+  probe.equal("stream", streamLevels, [
+    ["full", 0],
+    ["half", 0],
+    ["paused", 0],
+  ]);
+  await source.close();
   await context.close();
 };
 
