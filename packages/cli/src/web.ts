@@ -617,6 +617,11 @@ export class WebDevice {
       case "longpress": {
         return this.overlay(page, op, args);
       }
+      case "autoplay": {
+        throw new Error(
+          "the web device can't turn off Chromium's autoplay policy once Chromium runs",
+        );
+      }
     }
   }
 

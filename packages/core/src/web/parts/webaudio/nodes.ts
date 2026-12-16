@@ -1720,12 +1720,6 @@ export class PeriodicWave {
 }
 idl(PeriodicWave);
 
-export function adoptWave(id: number): PeriodicWave {
-  const wave = Object.create(PeriodicWave.prototype) as PeriodicWave;
-  waves.set(wave, id);
-  return wave;
-}
-
 const destinations = new WeakMap<object, number>();
 
 export class AudioDestinationNode extends AudioNode {

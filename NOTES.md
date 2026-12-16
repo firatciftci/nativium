@@ -4,6 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: pnpm lint and knip run on a clean checkout
+
+- `pnpm lint`, `pnpm lint:fix`, `pnpm knip`, and `pnpm test` start with `pnpm prep`, which builds the Node binding and runs `svelte-kit sync` in `apps/kit` and `frameworks/sveltekit`. Before that, ESLint crashed on kit's missing generated tsconfig, and knip couldn't load the Vite configs that import the binding.
+- knip's config skips these findings on purpose:
+  - An export that its own file uses doesn't count as unused (`ignoreExportsUsedInFile`). The web API classes are exported where they're defined and installed as globals in the same file.
+  - The `.native.ts` spec files, `web/part-loader.ts`, `dom/imported-styles.ts`, and `@nativium/react-router`'s `start.ts` are entries, because the code that the Vite plugins generate imports them by path.
+  - knip never reports an `@nativium/*` dependency as unused. `nativium()` finds integrations in the app's `package.json`, and the Vite plugin loads `@nativium/core` from the app.
+  - knip ignores peer dependencies that a package installs for development (`vue` in `@nativium/nuxt` and `@react-router/dev` in `@nativium/react-router`) and the packages that the create templates install.
+  - The TanStack Start app's router plugin generates `./routeTree.gen`, and `./gradlew` in `scripts/hermes.ts` is a program, not an import.
+- knip's other findings were fixed: the test fixtures, `scripts/gpu`, and `scripts/webrtc` are entries now, and the dead exports in `packages/core`, the root `acorn` dependency, push-check's `nativium` dependency, and `@nativium/react-router`'s unused `imports` field are gone.
+
 ### 2026-12-16: Speech synthesis and recognition
 
 - `speechSynthesis`, `SpeechSynthesisUtterance`, and the speech recognition interfaces (`SpeechRecognition` and its `webkit` aliases, `SpeechGrammarList`, `SpeechRecognitionPhrase`, and the events) follow Chromium (`packages/core/src/web/speech.ts`): the defaults, clamps, setters, and constructor errors, the queue (`speaking`, `pending`, `paused`, and `cancel()`, which interrupts the current utterance), the `not-allowed` error when the page has no user activation, `phrases-not-supported`, and the errors of `available()` and `install()`. The queue is a port of Chromium's `TtsController`. `packages/core/test/speech-chromium.test.ts` runs the same probe in Chromium and in the headless host, once without a user gesture and once with one.
@@ -12,6 +23,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Recognition uses SFSpeechRecognizer on iOS and SpeechRecognizer on Android, with Chrome on Android's intent extras and error mapping. On iOS it lives in the `NativiumSpeech` unit, so only apps that use it link Speech.framework. The permissions layer checks the microphone permission before recognition starts. A denied microphone gives `not-allowed` and then `end`, as in Chrome. iOS has no public end-of-speech detection for buffer requests. A non-continuous session therefore stops 1.5 s after the last hypothesis, or ends with `no-speech` after 5 s of silence. A continuous session starts a new request after each pause instead. When `processLocally` is set, the `available()` and `install()` methods use `supportsOnDeviceRecognition` on iOS and `checkRecognitionSupport` and `triggerModelDownload` on Android 13 and later.
 - On sn-ios and sn-android, an utterance fires `start`, word boundaries, and `end`, `cancel()` gives `interrupted`, and pause and resume fire their events. On sn-ios, with the microphone denied, recognition gives `not-allowed` and `end`. On sn-android, with the microphone granted, the emulator's silent microphone gives `nomatch` and `end`.
 - Prior art checked: Chromium's `speech_synthesis.cc`, `TtsController`, and `TtsPlatformImpl.java`, Blink's `speech_recognition.cc` and Chrome on Android's `SpeechRecognitionImpl.java`, WebKit's `PlatformSpeechSynthesizerCocoa` and `SpeechRecognizerCocoa`, expo-speech (AVSpeechSynthesizer and TextToSpeech), and @react-native-voice/voice.
+
 ### 2026-12-16: Android falls back to the standard font first
 
 - When no family in `font-family` has a character, Blink tries the user's standard font (`-webkit-standard`) before it asks Skia for a system fallback. On Android the standard font is `serif`, which is Noto Serif. Chrome draws U+2588 with Noto Serif for that reason, while minikin picks NotoSansSymbols-Regular-Subsetted, whose ascent and descent are larger. Minikin's pick made the rt box of the ruby probe 3 device pixels taller than Chrome's, since `line-height: normal` unites the used fonts' heights.
