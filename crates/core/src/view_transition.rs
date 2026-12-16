@@ -727,6 +727,7 @@ impl Core {
             element.natural = Some(Box::new(Natural {
                 size: (snapshot.size[0], snapshot.size[1]),
                 intrinsic: None,
+                orientation: 0,
             }));
         }
         let node = self.tree.create_pseudo(Kind::Element(element));
@@ -891,7 +892,7 @@ impl Core {
                         }
                         break;
                     }
-                    cursor = self.tree.node(node).parent;
+                    cursor = self.tree.get(node).and_then(|node| node.parent);
                 }
             }
         }
@@ -1029,7 +1030,8 @@ impl Core {
                     .compute_virtual(&lookup, scope, pseudo, virt, &parent, &initial, &env)
                     .unwrap_or_else(|| ComputedStyle::inheriting(&parent, &initial));
                 let units = values::Units {
-                    medium: env.medium(),
+                    zoom: base.effective_zoom,
+                    medium: env.medium() * base.effective_zoom,
                     em: base.font_size,
                     rem,
                     vw: env.width,
@@ -1105,7 +1107,7 @@ impl Core {
 
 fn transition_sheet(transition: &Transition) -> String {
     let mut out = String::new();
-    let scope = format!(":-sn-transition-scope({})", transition.scope);
+    let scope = format!(":-sn-node({})", transition.scope);
     let suffix = keyframes_suffix(transition.scope);
     let captures = &transition.captures;
     for capture in captures {

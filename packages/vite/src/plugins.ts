@@ -30,6 +30,7 @@ import type { IntlOptions } from "./intl.ts";
 import type { Unsupported } from "./web-support.ts";
 import type { WorkerFiles } from "./workers.ts";
 import { capabilitiesPlugin } from "./capabilities.ts";
+import { CHUNK_FILES, nativeChunks } from "./chunks.ts";
 import {
   documentSource,
   headScripts,
@@ -48,6 +49,7 @@ import {
 import { mirrorLoopback } from "./loopback.ts";
 import { optimizerPlugin } from "./optimizer.ts";
 import { lazyParts } from "./parts.ts";
+import { pinnedPackages } from "./pinned.ts";
 import { buildNative, topLevelAwait } from "./top-level-await.ts";
 import {
   UNSUPPORTED_CSS,
@@ -99,6 +101,7 @@ const TYPESCRIPT = /\.[cm]?tsx?$/;
 const CSS_FILE = /\.(?:css|pcss|postcss|scss|sass|less|styl|stylus)$/;
 const INLINE_CSS = /^export default (".*")\s*(?:;\s*)?$/s;
 const CSS_MODIFIERS = new Set(["inline", "raw", "url", "direct"]);
+const BARE = /^(?![./\0]|[a-z][\w+.-]*:)/i;
 
 function inlineRequest(id: string): string | null {
   const [file = id, query] = id.split("?", 2);
@@ -585,8 +588,8 @@ function nativeModules(): Plugin {
     async resolveId(id, importer, options) {
       if (
         importer == null ||
-        inlineRequest(id) == null ||
-        importer.includes("?")
+        importer.includes("?") ||
+        (inlineRequest(id) == null && (id.includes("?") || !BARE.test(id)))
       )
         return null;
       const resolved = await this.resolve(id, importer, {
@@ -621,6 +624,18 @@ function nativeModules(): Plugin {
         "if (import.meta.hot) import.meta.hot.accept();",
         sheetSource("css"),
       ].join("\n");
+    },
+    generateBundle(_, bundle) {
+      for (const chunk of Object.values(bundle)) {
+        if (chunk.type !== "chunk") continue;
+        const injected = chunk.moduleIds.find(
+          (id) => inlineRequest(id) != null,
+        );
+        if (injected != null)
+          this.error(
+            `${chunk.fileName} would inject ${injected} with a <style> element before the native document exists`,
+          );
+      }
     },
   };
 }
@@ -868,13 +883,23 @@ function native(
                     return;
                   handler(level, log);
                 },
-                output: {
-                  format: "iife",
-                  strict: true,
-                  entryFileNames: workerEntry == null ? "main.js" : "worker.js",
-                  codeSplitting: false,
-                  keepNames: true,
-                },
+                output:
+                  workerEntry == null
+                    ? {
+                        format: "cjs",
+                        exports: "named",
+                        strict: true,
+                        entryFileNames: "main.js",
+                        chunkFileNames: CHUNK_FILES,
+                        keepNames: true,
+                      }
+                    : {
+                        format: "iife",
+                        strict: true,
+                        entryFileNames: "worker.js",
+                        codeSplitting: false,
+                        keepNames: true,
+                      },
               },
             },
           },
@@ -933,6 +958,7 @@ export async function nativium({
     serve: (file) => file,
   };
   return own([
+    pinnedPackages(),
     ...integrations,
     webViewScripts(),
     nativeSpecs(),
@@ -948,6 +974,7 @@ export async function nativium({
         lowerSyntax(),
         servedModules(),
         topLevelAwait(),
+        nativeChunks(),
         capabilities.plugin,
       ],
       NATIVE,

@@ -9,6 +9,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import type { TextStructure } from "./text-structure.ts";
+import { adbPath, emulator, prepareChrome, releaseChrome } from "./adb.ts";
 import { compareStructure, measureStructure } from "./text-structure.ts";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -25,11 +26,11 @@ type Capture = Measure & { png: Buffer };
 
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
-const serial = process.env.ANDROID_SERIAL;
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 if (serial == null && udid == null)
   throw new Error(
@@ -37,7 +38,6 @@ if (serial == null && udid == null)
   );
 const platform = serial == null ? "ios" : "android";
 const CHROME = "com.android.chrome";
-const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const AREA: [number, number] = [340, 330];
 const STEPS: Array<Step> = [
   { name: "selected", page: [0, 0], box: [0, 0] },
@@ -296,10 +296,7 @@ async function closeOthers(forward: string, url: string): Promise<void> {
 }
 
 async function chrome(): Promise<Array<Capture>> {
-  shell(
-    `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
-  );
-  shell("am", "set-debug-app", "--persistent", CHROME);
+  prepareChrome(serial, CHROME);
   const forward = output(adb, [
     "-s",
     serial ?? "",
@@ -338,8 +335,7 @@ async function chrome(): Promise<Array<Capture>> {
     }
   } finally {
     shell("am", "force-stop", CHROME);
-    shell("am", "clear-debug-app");
-    shell("rm", "-f", CHROME_FLAGS);
+    releaseChrome(serial);
     output(adb, ["-s", serial ?? "", "forward", "--remove", `tcp:${forward}`]);
   }
 }

@@ -52,11 +52,7 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "media-capture",
-    globals: [
-      "navigator.mediaDevices.getUserMedia",
-      "MediaRecorder",
-      "ImageCapture",
-    ],
+    globals: ["navigator.mediaDevices.getUserMedia", "ImageCapture"],
     elements: ["usermedia"],
     purposes: [
       { permission: "camera", key: "NSCameraUsageDescription" },
@@ -173,6 +169,14 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "picture-in-picture",
+    globals: [],
+    members: ["requestPictureInPicture", "pictureInPictureEnabled"],
+    elements: [],
+    purposes: [],
+    native: { ios: { backgroundModes: ["audio"] } },
+  },
+  {
     name: "media",
     globals: ["Audio"],
     elements: ["video", "audio"],
@@ -231,6 +235,22 @@ export const FAMILIES: Array<Family> = [
       },
     },
     units: { ios: "NativiumWebRTC", android: "webrtc" },
+  },
+  {
+    name: "audio",
+    globals: ["AudioContext", "OfflineAudioContext"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumAudio", android: "audio" },
+  },
+  {
+    name: "media-recorder",
+    globals: ["MediaRecorder", "BlobEvent"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumRecorder", android: "recorder" },
   },
   {
     name: "wasm",

@@ -4,7 +4,10 @@
 use super::common::scrollable_overflow::{ScrollableOverflowContainer, finalize_scrollable_overflow};
 use crate::geometry::{AbsoluteAxis, AbstractAxis, InBothAbsAxis};
 use crate::geometry::{Line, Point, Rect, Size};
-use crate::style::{AlignContent, AlignItems, AvailableSpace, Contain, ContainingBlockClaims, Overflow};
+use crate::style::{
+    AlignContent, AlignItems, AlignSelf, AvailableSpace, Contain, ContainingBlockClaims, Dimension,
+    LengthPercentageAuto, Overflow,
+};
 use crate::tree::{
     AxisStaticPosition, Baselines, Layout, LayoutInput, LayoutOutput, LayoutPartialTreeExt, NodeId, OofCandidate,
     OofCandidates, OofPositioningArea, RunMode, SizingMode,
@@ -21,6 +24,7 @@ use alignment::{align_and_position_item, align_tracks};
 use explicit_grid::{AutoRepeatStrategy, compute_explicit_grid_size_in_axis, initialize_grid_tracks};
 use implicit_grid::compute_grid_size_estimate;
 use placement::{ItemPlacement, place_grid_items};
+use subgrid::{hoist_subgrid_items, initialize_subgridded_tracks};
 use track_sizing::{
     determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes, track_sizing_algorithm,
 };
@@ -33,12 +37,14 @@ use types::{GridItem, GridTrackKind, TrackCounts};
 
 pub(crate) use types::{GridCoordinate, GridLine, MAX_GRID_TRACKS, MAX_OZ_LINE, MIN_OZ_LINE, OriginZeroLine};
 
+pub use subgrid::{AdoptedTracks, SubgridContext};
 pub use types::{GridLineNames, GridLineNamesIter};
 
 mod alignment;
 mod explicit_grid;
 mod implicit_grid;
 mod placement;
+mod subgrid;
 mod track_sizing;
 mod types;
 mod util;
@@ -96,6 +102,7 @@ fn compute_container_constants<Tree: LayoutGridContainer>(
     tree: &Tree,
     style: &Tree::GridContainerStyle<'_>,
     inputs: LayoutInput,
+    adopted: InBothAbsAxis<bool>,
 ) -> GridContainerConstants {
     let LayoutInput { known_dimensions, parent_size, available_space, .. } = inputs;
 
@@ -113,17 +120,17 @@ fn compute_container_constants<Tree: LayoutGridContainer>(
     let box_sizing_adjustment =
         if style.box_sizing() == BoxSizing::ContentBox { padding_border_size } else { Size::ZERO };
 
-    let min_size = style
+    let mut min_size = style
         .min_size()
         .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
-    let max_size = style
+    let mut max_size = style
         .max_size()
         .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
-    let preferred_size = if inputs.sizing_mode == SizingMode::InherentSize {
+    let mut preferred_size = if inputs.sizing_mode == SizingMode::InherentSize {
         style
             .size()
             .maybe_resolve(parent_size, |val, basis| tree.calc(val, basis))
@@ -132,6 +139,19 @@ fn compute_container_constants<Tree: LayoutGridContainer>(
     } else {
         Size::NONE
     };
+
+    // Size styles don't apply in a subgridded axis: its adopted tracks determine its size.
+    // See <https://www.w3.org/TR/css-grid-2/#subgrid-box-alignment>
+    if adopted.horizontal {
+        min_size.width = None;
+        max_size.width = None;
+        preferred_size.width = None;
+    }
+    if adopted.vertical {
+        min_size.height = None;
+        max_size.height = None;
+        preferred_size.height = None;
+    }
 
     // Scrollbar gutters are reserved when the `overflow` property is set to `Overflow::Scroll`.
     // However, the axis are switched (transposed) because a node that scrolls vertically needs
@@ -223,10 +243,30 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     node: NodeId,
     inputs: LayoutInput,
 ) -> LayoutOutput {
+    compute_grid_layout_with_subgrid_context(tree, node, inputs, None)
+}
+
+/// Grid layout with subgrid support: in an axis where the node's template is `subgrid` and the
+/// [`SubgridContext`] carries adopted tracks, the node takes its tracks from the parent grid.
+pub fn compute_grid_layout_with_subgrid_context<Tree: LayoutGridContainer>(
+    tree: &mut Tree,
+    node: NodeId,
+    inputs: LayoutInput,
+    subgrid_ctx: Option<&SubgridContext>,
+) -> LayoutOutput {
     let LayoutInput { known_dimensions, run_mode, .. } = inputs;
 
     let style = tree.get_grid_container_style(node);
-    let constants = compute_container_constants(tree, &style, inputs);
+    let adopted_columns: Option<&AdoptedTracks> =
+        subgrid_ctx.and_then(|ctx| ctx.columns.as_ref()).filter(|_| style.is_subgridded(AbsoluteAxis::Horizontal));
+    let adopted_rows: Option<&AdoptedTracks> =
+        subgrid_ctx.and_then(|ctx| ctx.rows.as_ref()).filter(|_| style.is_subgridded(AbsoluteAxis::Vertical));
+    let constants = compute_container_constants(
+        tree,
+        &style,
+        inputs,
+        InBothAbsAxis { horizontal: adopted_columns.is_some(), vertical: adopted_rows.is_some() },
+    );
     let GridContainerConstants {
         direction,
         contain,
@@ -302,28 +342,42 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
 
     // Compute the number of rows and columns in the explicit grid *template*
     // (explicit tracks from grid_areas are computed separately below)
-    let (col_auto_repetition_count, grid_template_col_count) = compute_explicit_grid_size_in_axis(
-        &style,
-        auto_fit_container_size.width,
-        auto_repeat_fit_strategy.width,
-        |val, basis| tree.calc(val, basis),
-        AbsoluteAxis::Horizontal,
-    );
-    let (row_auto_repetition_count, grid_template_row_count) = compute_explicit_grid_size_in_axis(
-        &style,
-        auto_fit_container_size.height,
-        auto_repeat_fit_strategy.height,
-        |val, basis| tree.calc(val, basis),
-        AbsoluteAxis::Vertical,
-    );
+    let (col_auto_repetition_count, grid_template_col_count) = match adopted_columns {
+        Some(adopted) => (0, adopted.track_count() as u16),
+        None => compute_explicit_grid_size_in_axis(
+            &style,
+            auto_fit_container_size.width,
+            auto_repeat_fit_strategy.width,
+            |val, basis| tree.calc(val, basis),
+            AbsoluteAxis::Horizontal,
+        ),
+    };
+    let (row_auto_repetition_count, grid_template_row_count) = match adopted_rows {
+        Some(adopted) => (0, adopted.track_count() as u16),
+        None => compute_explicit_grid_size_in_axis(
+            &style,
+            auto_fit_container_size.height,
+            auto_repeat_fit_strategy.height,
+            |val, basis| tree.calc(val, basis),
+            AbsoluteAxis::Vertical,
+        ),
+    };
 
     // type CustomIdent<'a> = <<Tree as LayoutPartialTree>::CoreContainerStyle<'_> as CoreStyle>::CustomIdent;
     let mut name_resolver = NamedLineResolver::new(&style, col_auto_repetition_count, row_auto_repetition_count);
 
     // Clamp the explicit grid to MAX_GRID_TRACKS tracks in each axis
     // https://www.w3.org/TR/css-grid-1/#overlarge-grids
-    let explicit_col_count = grid_template_col_count.max(name_resolver.area_column_count()).min(MAX_GRID_TRACKS);
-    let explicit_row_count = grid_template_row_count.max(name_resolver.area_row_count()).min(MAX_GRID_TRACKS);
+    let explicit_col_count = match adopted_columns {
+        Some(_) => grid_template_col_count,
+        None => grid_template_col_count.max(name_resolver.area_column_count()),
+    }
+    .min(MAX_GRID_TRACKS);
+    let explicit_row_count = match adopted_rows {
+        Some(_) => grid_template_row_count,
+        None => grid_template_row_count.max(name_resolver.area_row_count()),
+    }
+    .min(MAX_GRID_TRACKS);
 
     name_resolver.set_explicit_column_count(explicit_col_count);
     name_resolver.set_explicit_row_count(explicit_row_count);
@@ -362,15 +416,30 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // 4. Implicit Grid: Estimate Track Counts
     // Estimate the number of rows and columns in the implicit grid (= the entire grid)
     // This is necessary as part of placement. Doing it early here is a perf optimisation to reduce allocations.
-    let (est_col_counts, est_row_counts) =
+    let (mut est_col_counts, mut est_row_counts) =
         compute_grid_size_estimate(explicit_col_count, explicit_row_count, &placements);
+    if adopted_columns.is_some() {
+        est_col_counts = TrackCounts::from_raw(0, explicit_col_count, 0);
+    }
+    if adopted_rows.is_some() {
+        est_row_counts = TrackCounts::from_raw(0, explicit_row_count, 0);
+    }
 
     // 5. Grid Item Placement
     // Match items (children) to a definite grid position (row start/end and column start/end position)
     let mut cell_occupancy_matrix = CellOccupancyMatrix::with_track_counts(est_col_counts, est_row_counts);
     // `items` is in document order from here on (placement only fills in each item's grid area). The track
     // sizing and baseline passes sort references to the items rather than the items themselves.
-    place_grid_items(&mut cell_occupancy_matrix, &mut items, &placements, style.grid_auto_flow());
+    place_grid_items(
+        &mut cell_occupancy_matrix,
+        &mut items,
+        &placements,
+        style.grid_auto_flow(),
+        InBothAbsAxis {
+            horizontal: adopted_columns.map(|_| explicit_col_count),
+            vertical: adopted_rows.map(|_| explicit_row_count),
+        },
+    );
 
     // Extract track counts from previous step (auto-placement can expand the number of tracks)
     let final_col_counts = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal);
@@ -381,28 +450,95 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // This resolves the min and max track sizing functions for all tracks and gutters
     let mut columns = GridTrackVec::new();
     let mut rows = GridTrackVec::new();
-    initialize_grid_tracks(
-        &mut columns,
-        final_col_counts,
-        &style,
-        AbsoluteAxis::Horizontal,
-        col_auto_repetition_count,
-        |column_index| cell_occupancy_matrix.column_is_occupied(column_index),
-    );
-    initialize_grid_tracks(
-        &mut rows,
-        final_row_counts,
-        &style,
-        AbsoluteAxis::Vertical,
-        row_auto_repetition_count,
-        |row_index| cell_occupancy_matrix.row_is_occupied(row_index),
-    );
+    let own_gap = Size {
+        width: style.gap().width.resolve_or_zero(inner_node_size.width, |val, basis| tree.calc(val, basis)),
+        height: style.gap().height.resolve_or_zero(inner_node_size.height, |val, basis| tree.calc(val, basis)),
+    };
+    match adopted_columns {
+        Some(adopted) => initialize_subgridded_tracks(
+            &mut columns,
+            adopted,
+            content_box_inset.left,
+            content_box_inset.right,
+            (own_gap.width != 0.0).then_some(own_gap.width),
+        ),
+        None => initialize_grid_tracks(
+            &mut columns,
+            final_col_counts,
+            &style,
+            AbsoluteAxis::Horizontal,
+            col_auto_repetition_count,
+            |column_index| cell_occupancy_matrix.column_is_occupied(column_index),
+        ),
+    }
+    match adopted_rows {
+        Some(adopted) => initialize_subgridded_tracks(
+            &mut rows,
+            adopted,
+            content_box_inset.top,
+            content_box_inset.bottom,
+            (own_gap.height != 0.0).then_some(own_gap.height),
+        ),
+        None => initialize_grid_tracks(
+            &mut rows,
+            final_row_counts,
+            &style,
+            AbsoluteAxis::Vertical,
+            row_auto_repetition_count,
+            |row_index| cell_occupancy_matrix.row_is_occupied(row_index),
+        ),
+    }
 
     drop(grid_template_rows);
     drop(grid_template_columns);
     drop(grid_auto_rows);
     drop(grid_auto_columns);
     drop(style);
+
+    for item in items.iter_mut() {
+        let child_style = tree.get_grid_child_style(item.node);
+        if !child_style.is_grid_container() {
+            continue;
+        }
+        drop(child_style);
+        let child_container_style = tree.get_grid_container_style(item.node);
+        item.subgridded_axes = InBothAbsAxis {
+            horizontal: child_container_style.is_subgridded(AbsoluteAxis::Horizontal),
+            vertical: child_container_style.is_subgridded(AbsoluteAxis::Vertical),
+        };
+        drop(child_container_style);
+        if item.subgridded_axes.horizontal {
+            item.size.width = Dimension::AUTO;
+            item.min_size.width = LengthPercentageAuto::AUTO;
+            item.max_size.width = LengthPercentageAuto::AUTO;
+            item.justify_self = AlignSelf::STRETCH;
+            item.sizing_participation.horizontal = false;
+        }
+        if item.subgridded_axes.vertical {
+            item.size.height = Dimension::AUTO;
+            item.min_size.height = LengthPercentageAuto::AUTO;
+            item.max_size.height = LengthPercentageAuto::AUTO;
+            item.align_self = AlignSelf::STRETCH;
+            item.sizing_participation.vertical = false;
+        }
+    }
+
+    hoist_subgrid_items(tree, &mut items, inner_node_size);
+
+    fn update_subgrid_contexts(
+        tree: &impl LayoutPartialTreeExt,
+        items: &mut [GridItem],
+        columns: &[GridTrack],
+        rows: &[GridTrack],
+        inner_node_width: Option<f32>,
+    ) {
+        for item in items.iter_mut() {
+            if item.is_subgrid() {
+                let margins = item.resolved_margins(inner_node_width, tree);
+                item.subgrid_ctx = SubgridContext::for_item(item, columns, rows, margins);
+            }
+        }
+    }
 
     // 6. Track Sizing
 
@@ -414,27 +550,31 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // Record this as a boolean (per-axis) on each item for later use in the track-sizing algorithm
     determine_if_item_crosses_flexible_or_intrinsic_tracks(&mut items, &columns, &rows);
 
+    update_subgrid_contexts(tree, &mut items, &columns, &rows, inner_node_size.width);
+
     // Determine if the grid has any baseline aligned items
     let has_baseline_aligned_item = items.iter().any(|item| item.participates_in_baseline_alignment());
 
-    // Run track sizing algorithm for Inline axis
-    track_sizing_algorithm(
-        tree,
-        AbstractAxis::Inline,
-        inner_min_size.get(AbstractAxis::Inline),
-        inner_max_size.get(AbstractAxis::Inline),
-        justify_content,
-        align_content,
-        available_grid_space,
-        inner_node_size,
-        &mut columns,
-        &mut rows,
-        &mut items,
-        |track: &GridTrack, parent_size: Option<f32>, tree: &Tree| {
-            track.max_track_sizing_function.definite_value(parent_size, |val, basis| tree.calc(val, basis))
-        },
-        has_baseline_aligned_item,
-    );
+    // Run track sizing algorithm for Inline axis (adopted tracks have fixed sizes)
+    if adopted_columns.is_none() {
+        track_sizing_algorithm(
+            tree,
+            AbstractAxis::Inline,
+            inner_min_size.get(AbstractAxis::Inline),
+            inner_max_size.get(AbstractAxis::Inline),
+            justify_content,
+            align_content,
+            available_grid_space,
+            inner_node_size,
+            &mut columns,
+            &mut rows,
+            &mut items,
+            |track: &GridTrack, parent_size: Option<f32>, tree: &Tree| {
+                track.max_track_sizing_function.definite_value(parent_size, |val, basis| tree.calc(val, basis))
+            },
+            has_baseline_aligned_item,
+        );
+    }
     let initial_column_sum = columns.iter().map(|track| track.base_size).sum::<f32>();
     inner_node_size.width = inner_node_size.width.or_else(|| initial_column_sum.into());
 
@@ -449,24 +589,28 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     }
 
     items.iter_mut().for_each(|item| item.grid_area_size_cache = None);
+    update_subgrid_contexts(tree, &mut items, &columns, &rows, inner_node_size.width);
 
-    // Run track sizing algorithm for Block axis
-    track_sizing_algorithm(
-        tree,
-        AbstractAxis::Block,
-        inner_min_size.get(AbstractAxis::Block),
-        inner_max_size.get(AbstractAxis::Block),
-        align_content,
-        justify_content,
-        available_grid_space,
-        inner_node_size,
-        &mut rows,
-        &mut columns,
-        &mut items,
-        |track: &GridTrack, _, _| Some(track.base_size),
-        false, // TODO: Support baseline alignment in the vertical axis
-    );
+    // Run track sizing algorithm for Block axis (adopted tracks have fixed sizes)
+    if adopted_rows.is_none() {
+        track_sizing_algorithm(
+            tree,
+            AbstractAxis::Block,
+            inner_min_size.get(AbstractAxis::Block),
+            inner_max_size.get(AbstractAxis::Block),
+            align_content,
+            justify_content,
+            available_grid_space,
+            inner_node_size,
+            &mut rows,
+            &mut columns,
+            &mut items,
+            |track: &GridTrack, _, _| Some(track.base_size),
+            false, // TODO: Support baseline alignment in the vertical axis
+        );
+    }
     let initial_row_sum = rows.iter().map(|track| track.base_size).sum::<f32>();
+    update_subgrid_contexts(tree, &mut items, &columns, &rows, inner_node_size.width);
 
     debug_log!("initial_column_sum", dbg:initial_column_sum);
     debug_log!(dbg: columns.iter().map(|track| track.base_size).collect::<Vec<_>>());
@@ -511,12 +655,14 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     let has_percentage_column = columns.iter().any(|track| track.uses_percentage());
     let has_percentage_row = rows.iter().any(|track| track.uses_percentage());
     let parent_width_indefinite = outer_node_size.width.is_none();
-    rerun_column_sizing = parent_width_indefinite && has_percentage_column;
+    rerun_column_sizing = adopted_columns.is_none() && parent_width_indefinite && has_percentage_column;
 
     if !rerun_column_sizing {
         // Note: every item must be visited (no short-circuiting) as the closure updates each item's caches
-        intrinsic_column_contribution_changed =
-            items.iter_mut().filter(|item| item.crosses_intrinsic_column).fold(false, |any_changed, item| {
+        intrinsic_column_contribution_changed = items
+            .iter_mut()
+            .filter(|item| item.crosses_intrinsic_column && item.participates_in_sizing(AbstractAxis::Inline))
+            .fold(false, |any_changed, item| {
                 let grid_area_size = item.grid_area_size(
                     AbstractAxis::Inline,
                     &columns,
@@ -538,7 +684,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
 
                 any_changed | has_changed
             });
-        rerun_column_sizing = intrinsic_column_contribution_changed;
+        rerun_column_sizing = adopted_columns.is_none() && intrinsic_column_contribution_changed;
     } else {
         // Clear intrinsic width caches
         items.iter_mut().for_each(|item| {
@@ -554,7 +700,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     //   - Column sizing was re-run and any grid item crossing an intrinsically sized track's min content contribution height has changed
     // TODO: Only rerun sizing for tracks that actually require it rather than for all tracks if any need it.
     let parent_height_indefinite = outer_node_size.height.is_none();
-    let mut rerun_row_sizing = parent_height_indefinite && has_percentage_row;
+    let mut rerun_row_sizing = adopted_rows.is_none() && parent_height_indefinite && has_percentage_row;
     let mut intrinsic_row_contribution_changed = false;
 
     if rerun_row_sizing {
@@ -584,13 +730,16 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             |track: &GridTrack, _, _| Some(track.base_size),
             has_baseline_aligned_item,
         );
+        update_subgrid_contexts(tree, &mut items, &columns, &rows, inner_node_size.width);
 
         // The column widths may have changed, so the items' intrinsic height contributions need to be recomputed
         // (unless row sizing is being re-run anyway, in which case the caches have already been cleared).
         if !rerun_row_sizing {
             // Note: every item must be visited (no short-circuiting) as the closure updates each item's caches
-            intrinsic_row_contribution_changed =
-                items.iter_mut().filter(|item| item.crosses_intrinsic_row).fold(false, |any_changed, item| {
+            intrinsic_row_contribution_changed = items
+                .iter_mut()
+                .filter(|item| item.crosses_intrinsic_row && item.participates_in_sizing(AbstractAxis::Block))
+                .fold(false, |any_changed, item| {
                     let grid_area_size = item.grid_area_size(
                         AbstractAxis::Block,
                         &rows,
@@ -612,7 +761,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
 
                     any_changed | has_changed
                 });
-            rerun_row_sizing = intrinsic_row_contribution_changed;
+            rerun_row_sizing = adopted_rows.is_none() && intrinsic_row_contribution_changed;
         }
     }
 
@@ -667,6 +816,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         return LayoutOutput::from_outer_size(container_border_box);
     }
 
+    items.retain(|item| !item.is_hoisted);
+
     // 8. Track Alignment
 
     // Align columns
@@ -702,6 +853,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // interleaved with candidates bubbled from in-flow children's subtrees. These are laid out
     // by the out-of-flow positioning pass (`compute_oof_layout`), which runs after this algorithm.
     let mut oof_candidates = OofCandidates::new();
+
+    update_subgrid_contexts(tree, &mut items, &columns, &rows, inner_node_size.width);
 
     let container_alignment_styles = InBothAbsAxis { horizontal: justify_items, vertical: align_items };
 
@@ -740,7 +893,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             },
         };
         #[cfg_attr(not(feature = "content_size"), allow(unused_variables))]
-        let (overflow_contribution, y_position, height, baseline) = align_and_position_item(
+        let (overflow_contribution, y_position, height, baseline, last_baseline) = align_and_position_item(
             tree,
             item.node,
             index as u32,
@@ -754,10 +907,12 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             #[cfg(feature = "content_size")]
             &overflow_container,
             &mut item.oof_candidates,
+            item.subgrid_ctx.as_ref(),
         );
         item.y_position = y_position;
         item.height = height;
         item.baseline = baseline;
+        item.last_baseline = last_baseline;
 
         #[cfg(feature = "content_size")]
         {
@@ -876,11 +1031,13 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
                 final_row_counts,
                 rows,
                 detailed_row_line_names,
+                adopted_rows.is_some(),
             ),
             columns: DetailedGridTracksInfo::from_grid_tracks_and_track_count(
                 final_col_counts,
                 columns,
                 detailed_column_line_names,
+                adopted_columns.is_some(),
             ),
             items: items.iter().map(DetailedGridItemsInfo::from_grid_item).collect(),
             areas,
@@ -946,6 +1103,16 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
 
         Some(item.y_position + item.baseline.unwrap_or(item.height))
     };
+    let grid_container_last_baseline: Option<f32> = if contain.suppresses_baseline() {
+        None
+    } else {
+        let last_row = items.iter().map(|item| item.row_indexes.end).max().unwrap();
+        items
+            .iter()
+            .filter(|item| item.row_indexes.end == last_row)
+            .last()
+            .map(|item| item.y_position + item.last_baseline.unwrap_or(item.height))
+    };
 
     // A scroll container's own padding at the end of the content is part of its scrollable
     // overflow region, so it is included in the in-flow overflow rect. Boxes that are not
@@ -976,7 +1143,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     let mut output = LayoutOutput::from_sizes_and_baselines(
         container_border_box,
         scrollable_overflow_rect,
-        Baselines::from_first(grid_container_baseline),
+        Baselines { first: grid_container_baseline, last: grid_container_last_baseline },
     );
     output.oof_candidates = oof_candidates;
     output.oof_positioning_area = oof_positioning_area;
@@ -1286,6 +1453,8 @@ pub struct DetailedGridTracksInfo<S: CheapCloneStr = DefaultCheapStr> {
     /// [`DetailedGridTracksInfo::iter_line_names`] for indices relative to the full grid
     /// (including implicit tracks). Empty if the grid has no named lines.
     pub line_names: GridLineNames<S>,
+    /// Whether this axis is subgridded (its tracks are adopted from the parent grid)
+    pub is_subgrid: bool,
 }
 
 impl<S: CheapCloneStr> DetailedGridTracksInfo<S> {
@@ -1312,6 +1481,7 @@ impl<S: CheapCloneStr> DetailedGridTracksInfo<S> {
         track_count: TrackCounts,
         grid_tracks: Vec<GridTrack>,
         line_names: GridLineNames<S>,
+        is_subgrid: bool,
     ) -> Self {
         let (positions, collapsed_tracks) = DetailedGridTracksInfo::<S>::positions_from_grid_track_layout(&grid_tracks);
         // An axis with no tracks consists of a single gutter whose offset is where the axis'
@@ -1325,6 +1495,7 @@ impl<S: CheapCloneStr> DetailedGridTracksInfo<S> {
             collapsed_tracks,
             empty_axis_line,
             line_names,
+            is_subgrid,
         }
     }
 
@@ -1366,6 +1537,15 @@ impl<S: CheapCloneStr> DetailedGridTracksInfo<S> {
                 out.write_str(name.as_ref())?;
             }
             out.write_char(']')
+        }
+
+        if self.is_subgrid {
+            out.write_str("subgrid")?;
+            for line_index in 0..=self.positions.len() {
+                out.write_char(' ')?;
+                write_line_names(out, self.names_for_line(line_index))?;
+            }
+            return Ok(());
         }
 
         if self.positions.is_empty() {

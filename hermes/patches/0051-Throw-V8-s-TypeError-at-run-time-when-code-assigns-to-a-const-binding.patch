@@ -1,0 +1,172 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 10:01:27 -0500
+Subject: [PATCH] Throw V8's TypeError at run time when code assigns to a const
+ binding
+
+---
+ lib/IRGen/ESTreeIRGen.cpp       | 16 +++++++++----
+ lib/Sema/SemanticResolver.cpp   | 10 --------
+ test/Sema/const-reassignment.js | 30 -----------------------
+ test/hermes/const-assignment.js | 42 +++++++++++++++++++++++++++++++++
+ test/shermes/const-check.js     |  2 +-
+ 5 files changed, 54 insertions(+), 46 deletions(-)
+ delete mode 100644 test/Sema/const-reassignment.js
+ create mode 100644 test/hermes/const-assignment.js
+
+diff --git a/lib/IRGen/ESTreeIRGen.cpp b/lib/IRGen/ESTreeIRGen.cpp
+index 43684403..ffa466d3 100644
+--- a/lib/IRGen/ESTreeIRGen.cpp
++++ b/lib/IRGen/ESTreeIRGen.cpp
+@@ -1414,11 +1414,13 @@ ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
+         // parameter.
+       }
+     } else {
++      bool throwsTDZ = false;
+       if (var->getObeysTDZ()) {
+         // We don't need to perform a runtime check for TDZ when in the
+         // variable's function, since we know whether it has been initialized.
+         if (llvh::isa<CreateScopeInst>(RSI)) {
+           if (curFunction()->initializedTDZVars.count(var) == 0) {
++            throwsTDZ = true;
+             // Report an error or warning using the builder's location.
+             assert(
+                 Builder.getLocation().isValid() &&
+@@ -1448,12 +1450,16 @@ ESTreeIRGen::emitStore(Value *storedValue, Value *ptr, bool declInit) {
+         }
+       }
+       auto constness = var->getConstness();
+-      if (constness == sema::Decl::Constness::Always ||
+-          (Builder.getFunction()->isStrictMode() &&
+-           constness == sema::Decl::Constness::StrictModeOnly)) {
++      if (!throwsTDZ && !Builder.getFunction()->isStrictMode() &&
++          constness == sema::Decl::Constness::StrictModeOnly)
++        return nullptr;
++      if (!throwsTDZ &&
++          (constness == sema::Decl::Constness::Always ||
++           (Builder.getFunction()->isStrictMode() &&
++            constness == sema::Decl::Constness::StrictModeOnly))) {
+         // If this is a const variable being reassigned, throw a TypeError.
+-        Builder.createThrowTypeErrorInst(Builder.getLiteralString(
+-            "assignment to constant variable '" + var->getName().str() + "'"));
++        Builder.createThrowTypeErrorInst(
++            Builder.getLiteralString("Assignment to constant variable."));
+         // Create a new block, since ThrowTypeError is a terminator.
+         Builder.setInsertionBlock(
+             Builder.createBasicBlock(Builder.getFunction()));
+diff --git a/lib/Sema/SemanticResolver.cpp b/lib/Sema/SemanticResolver.cpp
+index b0ac3755..600620fa 100644
+--- a/lib/Sema/SemanticResolver.cpp
++++ b/lib/Sema/SemanticResolver.cpp
+@@ -2691,16 +2691,6 @@ bool SemanticResolver::isLValue(ESTree::Node *node) {
+     Decl *decl = semCtx_.getExpressionDecl(id);
+     assert(decl && "Identifier must be resolved");
+ 
+-    // Unless we are running under compliance tests, report an error on
+-    // reassignment to const.
+-    if (!astContext_.getCodeGenerationSettings().test262) {
+-      auto constness = Decl::getKindConstness(decl->kind);
+-      if (constness == Decl::Constness::Always ||
+-          (curFunctionInfo()->strict &&
+-           constness == Decl::Constness::StrictModeOnly))
+-        return false;
+-    }
+-
+     // In strict mode, assigning to the identifier "eval" or "arguments"
+     // is invalid, regardless of what they are bound to in surrounding scopes.
+     // This is invalid:
+diff --git a/test/Sema/const-reassignment.js b/test/Sema/const-reassignment.js
+deleted file mode 100644
+index 8a1d6777..00000000
+--- a/test/Sema/const-reassignment.js
++++ /dev/null
+@@ -1,30 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- */
+-
+-// RUN: (! %shermes -dump-sema %s 2>&1 ) | %FileCheck %s --match-full-lines
+-
+-const x = 1;
+-x = 2;
+-// CHECK:{{.*}}const-reassignment.js:11:1: error: invalid assignment left-hand side
+-// CHECK-NEXT:x = 2;
+-// CHECK-NEXT:^
+-
+-(function funcName() {
+-  // This is ok when not in loose mode.
+-  funcName = 1;
+-})();
+-
+-(function () {
+-  "use strict";
+-  (function funcName() {
+-    // This errors in strict mode.
+-    funcName = 1;
+-// CHECK-NEXT:{{.*}}const-reassignment.js:25:5: error: invalid assignment left-hand side
+-// CHECK-NEXT:    funcName = 1;
+-// CHECK-NEXT:    ^~~~~~~~
+-  })();
+-})();
+diff --git a/test/hermes/const-assignment.js b/test/hermes/const-assignment.js
+new file mode 100644
+index 00000000..1dfd982e
+--- /dev/null
++++ b/test/hermes/const-assignment.js
+@@ -0,0 +1,42 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -Xenable-tdz -O0 %s | %FileCheck --match-full-lines %s
++// RUN: %hermes -Xenable-tdz -O %s | %FileCheck --match-full-lines %s
++
++// Assigning to a const binding compiles, and throws V8's TypeError when it
++// runs. The expected output is Chromium's.
++var __out = [];
++function t(label, f) { try { __out.push(label + ": " + f()); } catch (e) { __out.push(label + ": " + e.constructor.name + ": " + e.message); } }
++t("assign", function () { const c = 1; c = 2; return c; });
++t("compound", function () { const c = 1; c += 1; return c; });
++t("update", function () { const c = 1; c++; return c; });
++t("destructure", function () { const c = 1; [c] = [2]; return c; });
++t("for of", function () { const c = 1; for (c of [2]) {} return c; });
++t("rhs first", function () { const c = 1; var seen = 0; try { c = (seen = 1); } catch (e) { return seen + " " + e.constructor.name; } });
++t("tdz first", function () { c = 2; const c = 1; });
++t("closure", function () { const c = 1; return (function () { c = 3; })(); });
++t("sloppy fn name", function () { return (function f() { f = 1; return typeof f; })(); });
++t("strict fn name", function () { "use strict"; return (function f() { f = 1; return typeof f; })(); });
++t("never run", function () { const c = 1; if (false) c = 2; return c; });
++t("class name", function () { class K { static m() { K = 1; } } K.m(); });
++t("global lexical", function () { return (0, eval)("const gc = 1; try { gc = 2; } catch (e) { e.constructor.name + ': ' + e.message }"); });
++if (typeof print === "function") for (var line of __out) print(line);
++
++// CHECK: assign: TypeError: Assignment to constant variable.
++// CHECK-NEXT: compound: TypeError: Assignment to constant variable.
++// CHECK-NEXT: update: TypeError: Assignment to constant variable.
++// CHECK-NEXT: destructure: TypeError: Assignment to constant variable.
++// CHECK-NEXT: for of: TypeError: Assignment to constant variable.
++// CHECK-NEXT: rhs first: 1 TypeError
++// CHECK-NEXT: tdz first: ReferenceError: Cannot access 'c' before initialization
++// CHECK-NEXT: closure: TypeError: Assignment to constant variable.
++// CHECK-NEXT: sloppy fn name: function
++// CHECK-NEXT: strict fn name: TypeError: Assignment to constant variable.
++// CHECK-NEXT: never run: 1
++// CHECK-NEXT: class name: TypeError: Assignment to constant variable.
++// CHECK-NEXT: global lexical: TypeError: Assignment to constant variable.
+diff --git a/test/shermes/const-check.js b/test/shermes/const-check.js
+index 163f325f..6a038f69 100644
+--- a/test/shermes/const-check.js
++++ b/test/shermes/const-check.js
+@@ -15,5 +15,5 @@
+    // CHECK: ReferenceError: Cannot access 'x' before initialization
+    const x = 1;
+    fn();
+-   // CHECK-NEXT: TypeError: assignment to constant variable 'x'
++   // CHECK-NEXT: TypeError: Assignment to constant variable.
+ })();

@@ -1,3 +1,4 @@
+import type { SourceLink, SourceSink } from "#web/media-source-link";
 import type {
   MediaMetadata,
   MediaPoster,
@@ -9,7 +10,6 @@ import {
   childElements,
   document,
   interfaces,
-  nativeHost,
   onFlush,
   setNaturalSize,
   slots,
@@ -20,12 +20,32 @@ import {
 import { audioSessionMediaChanged } from "#web/audio-session";
 import { addImageSource } from "#web/canvas";
 import { isAllowedURL } from "#web/csp";
-import { DOMException, Event, userActivation } from "#web/events";
+import {
+  DOMException,
+  Event,
+  isAutoplayAllowed,
+  userActivation,
+} from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
+import {
+  handleLink,
+  newTimeRanges,
+  sizeAt,
+  sourceAt,
+  TimeRanges,
+} from "#web/media-source-link";
+import { mediaTaps } from "#web/media-tap";
 import MediaView from "#web/media.native";
-import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
+import {
+  hostTrack,
+  MediaStream,
+  setOutput,
+  tracks,
+} from "#web/parts/mediastream";
+import { playability } from "#web/playability";
 import { imageLoaded } from "#web/rendering";
+import type { Presenter } from "./picture-in-picture.ts";
 import { presentation } from "./canvas.ts";
 import { elementPolicies } from "./csp.ts";
 import {
@@ -33,6 +53,14 @@ import {
   installFullscreen,
   nativeFullscreen,
 } from "./fullscreen.ts";
+import {
+  checkAllowed,
+  exitPictureInPictureOf,
+  pictureInPictureChanged,
+  PictureInPictureEvent,
+  PictureInPictureWindow,
+  requestPictureInPicture,
+} from "./picture-in-picture.ts";
 import {
   addTextTrackTo,
   displayCues,
@@ -71,67 +99,6 @@ const CONSTANTS = {
   HAVE_ENOUGH_DATA: ENOUGH,
 };
 
-const COMMON_TYPES = new Set([
-  "video/mp4",
-  "audio/mp4",
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/aac",
-  "audio/x-m4a",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/wave",
-  "application/vnd.apple.mpegurl",
-  "application/x-mpegurl",
-]);
-const OPEN_TYPES = new Set([
-  "video/webm",
-  "audio/webm",
-  "video/ogg",
-  "audio/ogg",
-  "audio/flac",
-]);
-const APPLE_TYPES = new Set(["video/quicktime", "video/x-m4v"]);
-const ANDROID_TYPES = new Set([
-  "video/mp4",
-  "audio/mp4",
-  "audio/x-m4a",
-  "video/x-m4v",
-  "video/3gpp",
-  "video/webm",
-  "audio/webm",
-  "video/x-matroska",
-  "audio/x-matroska",
-  "video/ogg",
-  "audio/ogg",
-  "application/ogg",
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/aac",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/flac",
-  "application/vnd.apple.mpegurl",
-  "application/x-mpegurl",
-  "audio/mpegurl",
-  "audio/x-mpegurl",
-]);
-const ANDROID_IMPLIED = new Set([
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/aac",
-  "audio/flac",
-]);
-const CODECS = [/^avc[13]\./, /^mp4a\./, /^mp3$/, /^flac$/, /^hvc1|^hev1/];
-const OPEN_CODECS = [
-  /^opus$/,
-  /^vorbis$/,
-  /^vp8(?:\.|$)/,
-  /^vp0?9/,
-  /^av01\./,
-  /^1$/,
-];
-
 type Range = [number, number];
 type Task = { media: Media; run: () => void };
 type Waiter = { resolve: () => void; reject: (error: unknown) => void };
@@ -139,7 +106,6 @@ type Frame = { id: number; width: number; height: number };
 
 const MEDIA = Symbol("media");
 const mediaErrors = slotted<{ code: number; message: string }>();
-const timeRanges = slotted<Array<Range>>();
 
 function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
@@ -176,40 +142,24 @@ idl(MediaError, {
   MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
 });
 
-function rangeAt(ranges: TimeRanges, index: number, method: string): Range {
-  const list = timeRanges.slot(ranges);
-  const range = list[index];
-  if (range == null)
-    throw new DOMException(
-      `Failed to execute '${method}' on 'TimeRanges': The index provided (${index}) is greater than or equal to the maximum bound (${list.length}).`,
-      "IndexSizeError",
-    );
-  return range;
+const sourceIds = { next: 0 };
+
+function sourceLevel(
+  range: Range | null,
+  time: number,
+  isEnded: boolean,
+): number {
+  if (range == null) return METADATA;
+  const ahead = range[1] - time;
+  if (isEnded || ahead >= 0.25) return ENOUGH;
+  return ahead > 0.04 ? FUTURE : CURRENT;
 }
 
-class TimeRanges {
-  constructor(token?: symbol, ranges: Array<Range> = []) {
-    if (token !== MEDIA) throw illegalConstructor("TimeRanges");
-    timeRanges.slots.set(
-      this,
-      ranges.map(([start, end]): Range => [start, end]),
-    );
-  }
-
-  get length(): number {
-    return timeRanges.slot(this).length;
-  }
-
-  start(index: number): number {
-    return rangeAt(this, index, "start")[0];
-  }
-
-  end(index: number): number {
-    return rangeAt(this, index, "end")[1];
-  }
+function containing(ranges: Array<Range>, time: number): Range | null {
+  return (
+    ranges.find(([start, end]) => time >= start - 1e-6 && time < end) ?? null
+  );
 }
-
-idl(TimeRanges);
 
 const tasks: Array<Task> = [];
 const watched = [watchElements("video"), watchElements("audio")];
@@ -282,36 +232,50 @@ function rangesOf(value: Array<Array<number>>): Array<Range> {
   return ranges;
 }
 
-function isKnownCodec(codec: string, isOpen: boolean): boolean {
-  if (CODECS.some((pattern) => pattern.test(codec))) return true;
-  return isOpen && OPEN_CODECS.some((pattern) => pattern.test(codec));
+const QUALITY = Symbol("VideoPlaybackQuality");
+const qualities = new WeakMap<
+  object,
+  { creationTime: number; total: number; dropped: number }
+>();
+
+function qualityOf(self: object): {
+  creationTime: number;
+  total: number;
+  dropped: number;
+} {
+  const found = qualities.get(self);
+  if (found == null) throw new TypeError("Illegal invocation");
+  return found;
 }
 
-function playability(type: string): "" | "maybe" | "probably" {
-  const [head = "", ...parameters] = type.toLowerCase().split(";");
-  const mime = head.trim();
-  const platform = nativeHost()?.platform ?? "headless";
-  const isOpen = platform !== "ios";
-  const isAndroid = platform === "android";
-  const isKnown = isAndroid
-    ? ANDROID_TYPES.has(mime)
-    : COMMON_TYPES.has(mime) ||
-      (isOpen && OPEN_TYPES.has(mime)) ||
-      (!isOpen && APPLE_TYPES.has(mime));
-  if (!isKnown) return "";
-  let codecs: string | null = null;
-  for (const parameter of parameters) {
-    const [key = "", value = ""] = parameter.split("=", 2);
-    if (key.trim() === "codecs") codecs = value.trim().replaceAll('"', "");
+class VideoPlaybackQuality {
+  constructor(token?: symbol, total = 0, dropped = 0) {
+    if (token !== QUALITY) throw new TypeError("Illegal constructor");
+    qualities.set(this, { creationTime: performance.now(), total, dropped });
   }
-  if (codecs == null)
-    return isAndroid && ANDROID_IMPLIED.has(mime) ? "probably" : "maybe";
-  const list = codecs.split(",").map((codec) => codec.trim());
-  return list.every((codec) => isKnownCodec(codec, isOpen)) ? "probably" : "";
+
+  get creationTime(): number {
+    return qualityOf(this).creationTime;
+  }
+
+  get totalVideoFrames(): number {
+    return qualityOf(this).total;
+  }
+
+  get droppedVideoFrames(): number {
+    return qualityOf(this).dropped;
+  }
+
+  get corruptedVideoFrames(): number {
+    qualityOf(this);
+    return 0;
+  }
 }
+idl(VideoPlaybackQuality);
 
 class Media {
   private view: View | null = null;
+  private presenter: Presenter | null = null;
   private handlers: object | null = null;
   private generation = 0;
   private candidates: Array<SNElement> | null = null;
@@ -339,8 +303,13 @@ class Media {
   private streamTimer: ReturnType<typeof setInterval> | null = null;
   private streamWatch: (() => void) | null = null;
   private heard = new Set<MediaStreamTrack>();
+  private source: SourceLink | null = null;
+  private sourceId = 0;
+  private tap: [number, number] | null = null;
+  private hasNativeSeeked = true;
   readonly element: SNElement;
   stream: MediaStream | null = null;
+  handle: object | null = null;
   networkState = EMPTY;
   readyState = NOTHING;
   paused = true;
@@ -428,9 +397,18 @@ class Media {
     const poster = element.getAttribute("poster");
     return {
       kind: slots(element).tag,
-      src: this.isDeferred || this.stream != null ? "" : this.currentSrc,
+      src:
+        this.isDeferred || this.stream != null || this.source != null
+          ? ""
+          : this.currentSrc,
+      source: this.sourceId,
+      tap: this.tap?.[0] ?? 0,
+      sourceDuration: this.source?.duration() ?? 0,
+      sourceEnded: this.source?.isEnded() ?? false,
+      sourceTracks: this.source?.tracks() ?? 0,
       track: this.streamVideo == null ? 0 : hostTrack(this.streamVideo),
       controls: element.hasAttribute("controls"),
+      controlsList: element.getAttribute("controlslist") ?? "",
       poster:
         poster != null && poster !== "" && slots(element).tag === "video"
           ? resolved(poster)
@@ -454,7 +432,7 @@ class Media {
       onmetadata: (detail: MediaMetadata) => media.deref()?.metadata(detail),
       onready: ({ level }: { level: number }) => {
         const self = media.deref();
-        if (self == null) return;
+        if (self == null || self.source != null) return;
         self.nativeLevel = level;
         if (!self.seeking && self.readyState >= METADATA)
           self.setReadyState(level);
@@ -465,7 +443,7 @@ class Media {
         done: boolean;
       }) => {
         const self = media.deref();
-        if (self == null) return;
+        if (self == null || self.source != null) return;
         self.buffered = rangesOf(detail.buffered);
         self.seekable = rangesOf(detail.seekable);
         if (self.networkState === LOADING && detail.done)
@@ -477,6 +455,7 @@ class Media {
         self.position = time;
         self.stamp = performance.now();
         if (self.isMarching) self.queueEvent("timeupdate");
+        self.sourceChanged();
       },
       onseeked: ({ time }: { time: number }) => media.deref()?.seeked(time),
       onended: () => media.deref()?.ended(),
@@ -493,6 +472,19 @@ class Media {
       onfullscreen: ({ active }: { active: boolean }) =>
         media.deref()?.fullscreen(active),
       onposter: (detail: MediaPoster) => media.deref()?.posterLoaded(detail),
+      onpicture: ({
+        active,
+        width,
+        height,
+      }: {
+        active: boolean;
+        width: number;
+        height: number;
+      }) => {
+        const self = media.deref();
+        if (self != null)
+          pictureInPictureChanged(self.presenterOf(), active, width, height);
+      },
     };
   }
 
@@ -596,13 +588,12 @@ class Media {
   }
 
   private get isAllowed(): boolean {
-    return (
-      this.muted || userActivation.hasBeenActive || userActivation.isActive
-    );
+    return this.muted || isAutoplayAllowed() || userActivation.isActive;
   }
 
   private seeked(time: number): void {
     if (!this.seeking) return;
+    if (this.source != null && !this.isSourceSeekDone(time)) return;
     this.seeking = false;
     this.position = Number.isFinite(time) ? time : this.target;
     this.stamp = performance.now();
@@ -675,7 +666,9 @@ class Media {
       !this.paused &&
       !this.muted;
     const playing = new Set(
-      isAudible ? (this.stream?.getAudioTracks() ?? []) : [],
+      isAudible && this.tap == null
+        ? (this.stream?.getAudioTracks() ?? [])
+        : [],
     );
     for (const track of this.heard)
       if (!playing.has(track)) setOutput(track, this, 0);
@@ -719,8 +712,11 @@ class Media {
       queueMicrotask(start);
       return;
     }
-    video?.addEventListener("unmute", start);
-    this.streamWatch = () => video?.removeEventListener("unmute", start);
+    const unmuted = (): void => {
+      this.queue(start);
+    };
+    video?.addEventListener("unmute", unmuted);
+    this.streamWatch = () => video?.removeEventListener("unmute", unmuted);
   }
 
   private streamReady(video: MediaStreamTrack | null): void {
@@ -739,6 +735,124 @@ class Media {
     }, 250);
   }
 
+  private sink(): SourceSink {
+    const media = new WeakRef(this);
+    return {
+      output: () => {
+        const view = media.deref()?.view;
+        if (view == null) return null;
+        return {
+          format: (track, format, described) => {
+            view.methods.sourceFormat(track, format, described);
+          },
+          frames: (track, packed) => {
+            view.methods.sourceFrames(track, packed);
+          },
+          remove: (track, ids) => {
+            view.methods.sourceRemove(track, ids);
+          },
+        };
+      },
+      durationChanged: (duration) => {
+        const self = media.deref();
+        if (self == null) return;
+        self.push();
+        if (self.readyState === NOTHING || Object.is(duration, self.duration))
+          return;
+        self.duration = duration;
+        self.queueEvent("durationchange");
+      },
+      initialized: (duration) => {
+        const self = media.deref();
+        if (self?.source == null || self.readyState !== NOTHING) return;
+        const size = sizeAt(self.source.videoSizes(), 0);
+        self.metadata({
+          duration,
+          live: false,
+          width: size?.width ?? 0,
+          height: size?.height ?? 0,
+        });
+      },
+      changed: () => {
+        const self = media.deref();
+        self?.sourceChanged();
+        self?.push();
+      },
+      failed: (code, message) => {
+        const self = media.deref();
+        if (self == null) return;
+        if (self.readyState === NOTHING) {
+          self.failSource(message);
+          return;
+        }
+        self.error = new MediaError(MEDIA, code, message);
+        self.networkState = IDLE;
+        self.queueEvent("error");
+        self.push();
+      },
+    };
+  }
+
+  private attachSource(link: SourceLink): void {
+    this.source = link;
+    sourceIds.next += 1;
+    this.sourceId = sourceIds.next;
+    this.hasNativeSeeked = true;
+    if (!link.attach(this.sink())) {
+      this.source = null;
+      this.sourceId = 0;
+      this.failSource("MEDIA_ELEMENT_ERROR: Format error");
+      return;
+    }
+    this.push();
+  }
+
+  private detachSource(): void {
+    const { source } = this;
+    if (source == null) return;
+    this.source = null;
+    this.sourceId = 0;
+    source.detach();
+  }
+
+  private isSourceSeekDone(time: number): boolean {
+    if (Number.isNaN(time)) return true;
+    this.hasNativeSeeked = true;
+    this.sourceChanged();
+    return false;
+  }
+
+  private sourceChanged(): void {
+    const { source } = this;
+    if (source == null || this.readyState === NOTHING) return;
+    this.buffered = source.buffered();
+    this.seekable = source.seekable();
+    const time = this.seeking ? this.target : this.currentTime;
+    const range = containing(this.buffered, time);
+    const isEnded = source.isEnded();
+    const level = sourceLevel(range, time, isEnded);
+    this.nativeLevel = level;
+    if (this.seeking) {
+      if (level >= CURRENT && this.hasNativeSeeked) this.seeked(NaN);
+    } else this.setReadyState(level);
+    this.sourceResized(source, time);
+  }
+
+  private sourceResized(source: SourceLink, time: number): void {
+    const size = sizeAt(source.videoSizes(), time);
+    if (
+      size == null ||
+      slots(this.element).tag !== "video" ||
+      size.width <= 0 ||
+      (size.width === this.videoWidth && size.height === this.videoHeight)
+    )
+      return;
+    this.videoWidth = size.width;
+    this.videoHeight = size.height;
+    this.resize();
+    this.queueEvent("resize");
+  }
+
   private select(): void {
     this.generation += 1;
     const generation = this.generation;
@@ -748,6 +862,13 @@ class Media {
       if (generation !== this.generation) return;
       if (this.stream != null) {
         this.loadStream(this.stream, generation);
+        return;
+      }
+      const link = handleLink(this.handle);
+      if (link != null) {
+        this.networkState = LOADING;
+        this.queueEvent("loadstart");
+        this.attachSource(link);
         return;
       }
       const { element } = this;
@@ -773,6 +894,11 @@ class Media {
           return;
         }
         this.currentSrc = element.src;
+        const link = sourceAt(element.src);
+        if (link != null) {
+          this.attachSource(link);
+          return;
+        }
         this.deferIfIdle();
         this.push();
         return;
@@ -804,6 +930,11 @@ class Media {
       ) {
         this.candidate = source;
         this.currentSrc = source.src;
+        const link = sourceAt(source.src);
+        if (link != null) {
+          this.attachSource(link);
+          return;
+        }
         this.deferIfIdle();
         this.push();
         return;
@@ -900,8 +1031,9 @@ class Media {
     this.push();
   }
 
-  assignStream(stream: MediaStream | null): void {
-    this.stream = stream;
+  assignObject(value: MediaStream | object | null): void {
+    this.stream = value instanceof MediaStream ? value : null;
+    this.handle = value instanceof MediaStream ? null : value;
     this.load();
   }
 
@@ -920,6 +1052,7 @@ class Media {
     );
     if (this.networkState === LOADING || this.networkState === IDLE)
       this.queueEvent("abort");
+    this.detachSource();
     if (this.networkState !== EMPTY) {
       this.queueEvent("emptied");
       this.currentSrc = "";
@@ -1011,8 +1144,10 @@ class Media {
     const previous = this.readyState;
     this.readyState = METADATA;
     if (previous >= FUTURE && !this.paused) this.queueEvent("waiting");
+    if (this.source != null) this.hasNativeSeeked = this.view == null;
     if (isOwn) this.view?.methods.seek(clamped);
     this.push();
+    this.sourceChanged();
   }
 
   setVolume(volume: number, isMuted: boolean): void {
@@ -1036,12 +1171,55 @@ class Media {
     this.push();
   }
 
+  audioTap(): number {
+    this.tap ??= tracks().audioSource?.(48_000, 2) ?? null;
+    this.push();
+    return this.tap?.[1] ?? 0;
+  }
+
   frame(): Frame | null {
     if (this.readyState < CURRENT || this.view == null) return null;
     const found = this.view.methods.frame(this.frameImage);
     if (found == null || found.id <= 0) return null;
     this.frameImage = found.id;
     return found;
+  }
+
+  presenterOf(): Presenter {
+    this.presenter ??= {
+      element: this.element,
+      present: (isActive) => {
+        if (this.view == null) {
+          if (isActive)
+            pictureInPictureChanged(this.presenterOf(), false, 0, 0);
+          return;
+        }
+        this.view.methods.pictureInPicture(isActive);
+      },
+    };
+    return this.presenter;
+  }
+
+  async requestPictureInPicture(): Promise<PictureInPictureWindow> {
+    checkAllowed(
+      this.element,
+      this.readyState,
+      this.videoWidth > 0 || (this.stream?.getVideoTracks().length ?? 0) > 0,
+    );
+    return requestPictureInPicture(this.presenterOf());
+  }
+
+  leavePictureInPicture(): void {
+    if (this.presenter != null) exitPictureInPictureOf(this.presenter);
+  }
+
+  quality(): VideoPlaybackQuality {
+    const found = this.view?.methods.quality();
+    return new VideoPlaybackQuality(
+      QUALITY,
+      found?.total ?? 0,
+      found?.dropped ?? 0,
+    );
   }
 
   dismiss(): void {
@@ -1148,19 +1326,23 @@ function defineProperties(): void {
     ended: { get: (media) => media.hasEnded },
     seeking: { get: (media) => media.seeking },
     duration: { get: (media) => media.duration },
-    buffered: { get: (media) => new TimeRanges(MEDIA, media.buffered) },
-    seekable: { get: (media) => new TimeRanges(MEDIA, media.seekable) },
-    played: { get: (media) => new TimeRanges(MEDIA, media.played) },
+    buffered: { get: (media) => newTimeRanges(media.buffered) },
+    seekable: { get: (media) => newTimeRanges(media.seekable) },
+    played: { get: (media) => newTimeRanges(media.played) },
     videoWidth: { get: (media) => media.videoWidth },
     videoHeight: { get: (media) => media.videoHeight },
     srcObject: {
-      get: (media) => media.stream,
+      get: (media) => media.stream ?? media.handle,
       set: (media, value) => {
-        if (value !== null && !(value instanceof MediaStream))
+        if (
+          value !== null &&
+          !(value instanceof MediaStream) &&
+          handleLink(value) == null
+        )
           throw new TypeError(
             "Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.",
           );
-        media.assignStream(value);
+        media.assignObject(value as object | null);
       },
     },
     preload: {
@@ -1236,6 +1418,16 @@ function defineProperties(): void {
     cancelVideoFrameCallback: {
       value: (media, id: number) => media.cancelFrame(id),
     },
+    getVideoPlaybackQuality: { value: (media) => media.quality() },
+    webkitDecodedFrameCount: {
+      get: (media) => media.quality().totalVideoFrames,
+    },
+    webkitDroppedFrameCount: {
+      get: (media) => media.quality().droppedVideoFrames,
+    },
+    requestPictureInPicture: {
+      value: async (media) => media.requestPictureInPicture(),
+    },
   });
 }
 
@@ -1254,6 +1446,9 @@ export function installMedia(): void {
   defineProperties();
   installTextTracks();
   displayHooks.changed = (element) => states.get(element)?.push();
+  mediaTaps.isMedia = (element) =>
+    element instanceof SNElement && isMedia(element);
+  mediaTaps.tap = (element) => mediaOf(element as SNElement).audioTap();
   installFullscreen();
   fullscreenExits.left = (element) => {
     states.get(element)?.dismiss();
@@ -1290,18 +1485,25 @@ function dimensions(track: MediaStreamTrack): {
 function hasSources(element: SNElement): boolean {
   return (
     states.get(element)?.stream != null ||
+    states.get(element)?.handle != null ||
     childElements(element).some((child) => slots(child).tag === "source")
   );
 }
 
 function attributeChanged(element: SNElement, name: string): void {
   if (name === "src") {
+    if (!element.hasAttribute("src")) return;
     const media = mediaOf(element);
-    if (media.stream == null) media.load();
+    if (media.stream == null && media.handle == null) media.load();
     return;
   }
   const media = states.get(element);
   if (media == null) return;
+  if (
+    name === "disablepictureinpicture" &&
+    element.hasAttribute("disablepictureinpicture")
+  )
+    media.leavePictureInPicture();
   if (name === "muted" && media.networkState === EMPTY)
     media.muted = element.hasAttribute("muted");
   if (
@@ -1325,6 +1527,9 @@ function syncMedia(): void {
 export const mediaWindowGlobals = {
   Audio,
   MediaError,
+  PictureInPictureEvent,
+  PictureInPictureWindow,
   TimeRanges,
+  VideoPlaybackQuality,
   ...textTrackInterfaces,
 };

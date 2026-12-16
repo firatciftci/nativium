@@ -26,7 +26,7 @@ const page = await browser.newPage(PHONE);
 await page.goto("about:blank");
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 const isAvailable = headlessWebRTC() != null;

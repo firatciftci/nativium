@@ -1,5 +1,6 @@
 import "./dom/html-element.ts";
 import { Buffer } from "node:buffer";
+import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
@@ -36,11 +37,17 @@ import {
   keyboardChanged,
   viewportResized,
 } from "./dom/window.ts";
+import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
-import { loadFontFace } from "./headless-fonts.ts";
+import {
+  canHostLoad,
+  loadFontFace,
+  trackLoadPolicy,
+} from "./headless-fonts.ts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
+  dialogAnswers,
   dom,
   expose,
   isElement,
@@ -51,11 +58,17 @@ import {
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
+import { headlessRecorder } from "./headless-recorder.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { headlessTracks } from "./headless-tracks.ts";
 import { headlessWasm } from "./headless-wasm.ts";
-import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
+import {
+  cookieList,
+  HeadlessWeb,
+  nodeFetch,
+  transfer,
+} from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
 import { imageSize } from "./image-size.ts";
@@ -100,6 +113,7 @@ import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
   ProgressEvent,
+  promiseHost,
   QuotaExceededError,
   report,
 } from "./web/events.ts";
@@ -294,6 +308,7 @@ type LoadedImage =
       intrinsicWidth?: number,
       intrinsicHeight?: number,
       ratio?: number,
+      orientation?: number,
     ]
   | null;
 
@@ -388,7 +403,10 @@ function dataImage(src: string): LoadedImage {
   const bytes = dataBytes(src);
   if (bytes == null) return null;
   const svg = native.svgSize(bytes);
-  if (svg == null) return imageSize(bytes);
+  if (svg == null) {
+    const size = imageSize(bytes);
+    return size == null ? null : [size[0], size[1], -1, -1, -1, size[2]];
+  }
   const [
     width = 0,
     height = 0,
@@ -420,6 +438,7 @@ class Headless {
     | undefined;
   private readonly pendingImages = new Set<string>();
   private readonly loaded = new WeakMap<SNElement, string>();
+  private readonly replaced = new Map<number, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
   private time: number;
@@ -503,6 +522,12 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
+      dialog: (kind, message, value) =>
+        dialogAnswers.answer?.(
+          (["alert", "confirm", "prompt"] as const)[kind] ?? "alert",
+          message,
+          value,
+        ) ?? null,
       beginPrint: (scope, title) => {
         const { width, height, margins } = printing.paper;
         printing.title = title;
@@ -553,6 +578,7 @@ class Headless {
         ).finally(() => this.requests.delete(id));
       },
       cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      cookieList: (url) => cookieList(web.cookies, url),
       setCookie: (url, line) => {
         web.cookies.setCookieSync(line, url, {
           http: false,
@@ -570,6 +596,8 @@ class Headless {
       webrtc: headlessWebRTC,
       tracks: headlessTracks,
       wasm: headlessWasm,
+      audio: headlessAudio,
+      recorder: headlessRecorder,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -578,6 +606,7 @@ class Headless {
         return [json, data];
       },
     };
+    trackLoadPolicy(host);
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
@@ -604,6 +633,7 @@ class Headless {
       vm.runInThisContext(source, { filename: url });
     scriptHost.realms = nodeRealms();
     promiseJobHost.set = setPromiseJobCallbacks;
+    promiseHost.isPromise = types.isPromise;
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
@@ -697,6 +727,7 @@ class Headless {
       this.core,
       index,
       nativeHost()?.url ?? "http://localhost/",
+      nativeHost(),
     );
     nativeHost()?.fontsChanged?.();
   }
@@ -713,7 +744,7 @@ class Headless {
 
   private allowsImage(url: string): boolean {
     const href = new URL(url, nativeHost()?.url ?? "http://localhost/").href;
-    return nativeHost()?.allowsLoad?.("img-src", href) ?? true;
+    return canHostLoad(nativeHost(), "img-src", href);
   }
 
   private loadCssImages(): boolean {
@@ -745,26 +776,41 @@ class Headless {
       const src = isImage ? slots(element).attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
-      const size = isBlockedImage(element) ? null : this.images(src);
-      if (size == null) hostFailed(slots(element).nodeId);
-      else {
-        const [
-          width,
-          height,
-          intrinsicWidth = -1,
-          intrinsicHeight = -1,
-          ratio,
-        ] = size;
-        hostLoaded(
-          slots(element).nodeId,
-          width,
-          height,
-          ratio == null ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
-        );
-      }
+      this.report(
+        slots(element).nodeId,
+        isBlockedImage(element) ? null : this.images(src),
+      );
+      hasLoaded = true;
+    }
+    for (const { node, url } of this.core.replacedImages()) {
+      if (this.replaced.get(node) === url) continue;
+      this.replaced.set(node, url);
+      this.report(node, this.allowsImage(url) ? this.images(url) : null);
       hasLoaded = true;
     }
     return hasLoaded;
+  }
+
+  private report(id: number, size: LoadedImage): void {
+    if (size == null) {
+      hostFailed(id);
+      return;
+    }
+    const [
+      width,
+      height,
+      intrinsicWidth = -1,
+      intrinsicHeight = -1,
+      ratio = -1,
+      orientation,
+    ] = size;
+    hostLoaded(
+      id,
+      width,
+      height,
+      ratio < 0 ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
+      orientation,
+    );
   }
 
   private fragments(id: number): Array<Rect> {
@@ -1283,6 +1329,7 @@ class Headless {
     this.settle();
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
+    this.internal.web.close();
   }
 }
 

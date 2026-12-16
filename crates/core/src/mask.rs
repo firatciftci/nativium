@@ -35,6 +35,11 @@ pub const BOXES: [&str; 7] = [
     "view-box",
     "no-clip",
 ];
+pub fn handles(name: &str) -> bool {
+    LONGHANDS.contains(&name)
+        || matches!(name, "-webkit-mask-position-x" | "-webkit-mask-position-y")
+}
+
 pub const LONGHANDS: [&str; 9] = [
     "mask-image",
     "mask-mode",
@@ -55,6 +60,7 @@ pub struct Mask {
     pub images: Vec<Image>,
     pub modes: Vec<u8>,
     pub positions: Vec<[Len; 2]>,
+    pub position_counts: [usize; 2],
     pub sizes: Vec<Size>,
     pub repeats: Vec<[u8; 2]>,
     pub origins: Vec<u8>,
@@ -68,6 +74,7 @@ impl Default for Mask {
             images: vec![Image::None],
             modes: vec![0],
             positions: vec![[Len::ZERO_PERCENT; 2]],
+            position_counts: [1, 1],
             sizes: vec![Size::Explicit(None, None)],
             repeats: vec![[0, 0]],
             origins: vec![0],
@@ -100,8 +107,24 @@ pub fn set(mask: &mut Mask, name: &str, value: &str, units: &Units, dark: bool) 
             .map(|modes| mask.modes = modes)
             .is_some(),
         "mask-position" => paint::list(value, |item| paint::position(item, units))
-            .map(|positions| mask.positions = positions)
+            .map(|positions| {
+                mask.position_counts = [positions.len(); 2];
+                mask.positions = positions;
+            })
             .is_some(),
+        "-webkit-mask-position-x" | "-webkit-mask-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            paint::axis_list(value, units, axis == 0)
+                .map(|values| {
+                    paint::set_axis(
+                        &mut mask.positions,
+                        &mut mask.position_counts,
+                        axis,
+                        &values,
+                    );
+                })
+                .is_some()
+        }
         "mask-size" => paint::list(value, |item| paint::size(item, units))
             .map(|sizes| mask.sizes = sizes)
             .is_some(),
@@ -130,7 +153,20 @@ pub fn copy(mask: &mut Mask, name: &str, from: &Mask) {
     match name {
         "mask-image" => mask.images.clone_from(&from.images),
         "mask-mode" => mask.modes.clone_from(&from.modes),
-        "mask-position" => mask.positions.clone_from(&from.positions),
+        "mask-position" => {
+            mask.positions.clone_from(&from.positions);
+            mask.position_counts = from.position_counts;
+        }
+        "-webkit-mask-position-x" | "-webkit-mask-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            let values = paint::own_axis(&from.positions, from.position_counts, axis);
+            paint::set_axis(
+                &mut mask.positions,
+                &mut mask.position_counts,
+                axis,
+                &values,
+            );
+        }
         "mask-size" => mask.sizes.clone_from(&from.sizes),
         "mask-repeat" => mask.repeats.clone_from(&from.repeats),
         "mask-origin" => mask.origins.clone_from(&from.origins),
@@ -158,6 +194,10 @@ pub fn css_value(mask: &Mask, name: &str, current: Rgba) -> Option<String> {
         }),
         "mask-mode" => names(&mask.modes, &MODES),
         "mask-position" => cycled(&mask.positions, count, |at| paint::position_css(*at)),
+        "-webkit-mask-position-x" | "-webkit-mask-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            cycled(&mask.positions, count, |at| Len::css(at[axis]))
+        }
         "mask-size" => cycled(&mask.sizes, count, |size| paint::size_css(*size)),
         "mask-repeat" => cycled(&mask.repeats, count, |repeat| paint::repeat_css(*repeat)),
         "mask-origin" => names(&mask.origins, &BOXES),
@@ -257,7 +297,7 @@ pub fn expand(value: &str, keyword: bool) -> Vec<(String, String)> {
 }
 
 pub enum Picture {
-    Raster(Pixmap),
+    Raster(Pixmap, u8),
     Vector(Box<usvg::Tree>),
 }
 
@@ -272,13 +312,21 @@ impl Picture {
             .ok()
             .map(|tree| Self::Vector(Box::new(tree)))
         } else {
-            crate::canvas::image::decode(data).map(Self::Raster)
+            crate::canvas::image::decode(data)
+                .map(|pixmap| Self::Raster(pixmap, crate::canvas::image::exif_orientation(data)))
+        }
+    }
+
+    pub(crate) fn orientation(&self) -> u8 {
+        match self {
+            Self::Raster(_, orientation) => *orientation,
+            Self::Vector(_) => 1,
         }
     }
 
     pub(crate) fn natural(&self) -> [f32; 2] {
         match self {
-            Self::Raster(pixmap) => [pixmap.width() as f32, pixmap.height() as f32],
+            Self::Raster(pixmap, _) => [pixmap.width() as f32, pixmap.height() as f32],
             Self::Vector(tree) => [tree.size().width(), tree.size().height()],
         }
     }
@@ -286,7 +334,7 @@ impl Picture {
 
 pub enum Source<'a> {
     None,
-    Image(&'a Picture),
+    Image(&'a Picture, bool),
     Content(Pixmap, MaskType),
 }
 
@@ -348,8 +396,21 @@ pub fn render(
         let blank = || Pixmap::new(width, height);
         let (layer, default) = match (source, image) {
             (Source::Content(content, default), _) => (Layer::Pixels(content), default),
-            (Source::Image(picture), _) => {
+            (Source::Image(picture, turned), _) => {
                 let mut layer = blank()?;
+                let stored = match picture {
+                    Picture::Raster(pixmap, orientation) if turned && *orientation >= 2 => {
+                        let back = match orientation {
+                            6 => 8,
+                            8 => 6,
+                            other => *other,
+                        };
+                        crate::canvas::image::orient(pixmap.clone(), back)
+                            .map(|pixmap| Picture::Raster(pixmap, 1))
+                    }
+                    _ => None,
+                };
+                let picture = stored.as_ref().unwrap_or(picture);
                 draw_picture(&mut layer, picture, mask, at, areas, &grid, placement);
                 (Layer::Pixels(layer), MaskType::Alpha)
             }
@@ -575,7 +636,7 @@ fn draw_picture(
                 };
                 layer.fill_rect(target, &paint, placement, None);
             }
-            Picture::Raster(pixmap) => {
+            Picture::Raster(pixmap, _) => {
                 let Some(target) = Rect::from_xywh(target[0], target[1], target[2], target[3])
                 else {
                     continue;

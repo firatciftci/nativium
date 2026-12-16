@@ -30,10 +30,14 @@ import {
   wptCases,
   wptDifferences,
 } from "#core-test/wasm-wpt";
+import { adbPath, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 const device = process.env.SN_DEVICE;
-const serial = process.env.ANDROID_SERIAL;
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 if (device == null || (serial == null && udid == null))
   throw new Error(
@@ -43,6 +47,7 @@ const platform = serial == null ? "ios" : "android";
 const root = path.resolve(import.meta.dirname, "..");
 const CLI = path.join(root, "packages/cli/src/cli.ts");
 const PORT = 5397;
+const KNOWN_IOS_RUNTIME = new Set(["atomics", "threads"]);
 const FIXTURE = path.join(root, "packages/core/test/fixtures/wasm-packages");
 const modules = await assemble();
 const HEADERS = {
@@ -72,6 +77,16 @@ function probe(code: string): string {
 
 function settled(code: string): string {
   return `Promise.resolve(${code}).then((value) => JSON.parse(JSON.stringify(value ?? null)))`;
+}
+
+function isKnownDifference(name: string, actual: unknown): boolean {
+  return (
+    platform === "ios" &&
+    KNOWN_IOS_RUNTIME.has(name) &&
+    String(actual).includes(
+      "WebAssembly.Module(): threads must be enabled for shared memories",
+    )
+  );
 }
 
 function say(line: string): void {
@@ -185,6 +200,10 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
         say(`${label} ok`);
         continue;
       }
+      if (isKnownDifference(name, actual)) {
+        say(`${label} known difference (compiled at run time)`);
+        continue;
+      }
       failures += 1;
       say(`${label} FAILED`);
       say(`  expected ${JSON.stringify(expected)}`);
@@ -197,8 +216,6 @@ async function pass(app: string, isIsolated: boolean): Promise<number> {
   }
   return failures;
 }
-
-const KNOWN_WPT = new Set(["gc/exported-object.tentative.any.js"]);
 
 async function wpt(app: string, page: Page): Promise<number> {
   if (!hasWpt()) {
@@ -224,9 +241,7 @@ async function wpt(app: string, page: Page): Promise<number> {
   }
   say(`wpt ${cases.length - mismatches.length}/${cases.length} match Chromium`);
   for (const line of mismatches) say(`  ${line}`);
-  return mismatches.filter(
-    (line) => !KNOWN_WPT.has(line.split(":", 1)[0] ?? ""),
-  ).length;
+  return mismatches.length;
 }
 
 async function stop(server: ChildProcess): Promise<void> {
@@ -256,6 +271,10 @@ async function packages(label: string, server: ChildProcess): Promise<number> {
       const took = `${Date.now() - started} ms`;
       if (isDeepStrictEqual(actual, expected)) {
         say(`${label}${name} ok (${took})`);
+        continue;
+      }
+      if (label === "" && isKnownDifference(name, actual)) {
+        say(`${name} known difference (compiled at run time)`);
         continue;
       }
       failures += 1;
@@ -316,7 +335,7 @@ async function release(): Promise<number> {
 }
 
 function adb(...args: Array<string>): string {
-  return execFileSync("adb", ["-s", serial ?? "", ...args], {
+  return execFileSync(adbPath(), ["-s", serial ?? "", ...args], {
     encoding: "utf8",
   });
 }

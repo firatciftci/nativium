@@ -114,6 +114,77 @@ it("loads link stylesheets with fetch, applies them, and hides rules of other or
   expect(color()).toBe("rgb(0, 0, 0)");
 });
 
+it("fetches @import rules relative to their sheet, applies them in order, and fires load after them", async () => {
+  const sources: Record<string, string> = {
+    "http://app.test/styles/app.css":
+      '@import "parts/base.css"; .import-fetch { padding-top: 2px; }',
+    "http://app.test/styles/parts/base.css":
+      "@import url(more.css) layer(more); .import-fetch { color: rgb(7, 8, 9); padding-top: 1px; }",
+    "http://app.test/styles/parts/more.css":
+      ".import-fetch { margin-top: 3px; }",
+  };
+  const fetched: Array<string> = [];
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    const url = String(input);
+    fetched.push(url);
+    const source = sources[url];
+    return source == null
+      ? new Response("", { status: 404 })
+      : new Response(source, { headers: { "content-type": "text/css" } });
+  });
+  const element = document.createElement("p");
+  element.className = "import-fetch";
+  document.body.append(element);
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "/styles/app.css";
+  const loaded = new Promise((resolve) => {
+    link.addEventListener("load", resolve);
+  });
+  document.head.append(link);
+  await loaded;
+  flush();
+  expect(fetched).toEqual(Object.keys(sources));
+  const style = getComputedStyle(element);
+  expect([style.color, style.paddingTop, style.marginTop]).toEqual([
+    "rgb(7, 8, 9)",
+    "2px",
+    "3px",
+  ]);
+  const rule = link.sheet?.cssRules[0];
+  if (!(rule instanceof CSSImportRule)) throw new TypeError("no import rule");
+  expect(rule.styleSheet?.href).toBe("http://app.test/styles/parts/base.css");
+  expect(rule.styleSheet?.ownerRule).toBe(rule);
+  expect(rule.styleSheet?.cssRules[1]?.cssText).toBe(
+    ".import-fetch { color: rgb(7, 8, 9); padding-top: 1px; }",
+  );
+  const broken = document.createElement("style");
+  const events: Array<string> = [];
+  const fired = new Promise((resolve) => {
+    for (const type of ["load", "error"])
+      broken.addEventListener(type, () => {
+        events.push(type);
+        resolve(type);
+      });
+  });
+  broken.textContent =
+    '@import "/missing.css"; .import-fetch { color: rgb(1, 1, 1); }';
+  document.head.append(broken);
+  await fired;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  flush();
+  expect(events).toEqual(["error"]);
+  expect(getComputedStyle(element).color).toBe("rgb(1, 1, 1)");
+  const constructed = new CSSStyleSheet();
+  constructed.replaceSync('@import "/styles/app.css"; .x { color: red; }');
+  expect([...constructed.cssRules].map((each) => each.cssText)).toEqual([
+    ".x { color: red; }",
+  ]);
+  broken.remove();
+  link.remove();
+  element.remove();
+});
+
 it("applies one adopted sheet in every scope that adopts it, and edits reach each", () => {
   const color = probe("shared-probe");
   const shadow = document.createElement("div").attachShadow({ mode: "open" });
@@ -428,4 +499,17 @@ it("registers custom properties with CSS.registerProperty as Chromium does", () 
   const element = document.createElement("p");
   document.body.append(element);
   expect(getComputedStyle(element).getPropertyValue("--rp-b")).toBe("10px");
+});
+
+it("serializes the offset shorthand on element.style as Chromium does", () => {
+  const { style } = document.createElement("div");
+  style.offset = "10px 20px path('M0 0') 30% auto 20deg / left top";
+  expect(style.offset).toBe(
+    '10px 20px path("M 0 0") 30% auto 20deg / left top',
+  );
+  expect(style.offsetPath).toBe('path("M 0 0")');
+  expect(style.offsetRotate).toBe("auto 20deg");
+  style.offset = "none / center";
+  expect(style.offset).toBe("normal / center center");
+  expect(style.cssText).toBe("offset: normal / center center;");
 });

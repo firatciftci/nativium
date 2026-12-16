@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 08:46:04 -0500
+Subject: [PATCH] Show an async function as V8 does, as the frame of its body
+ alone
+
+---
+ include/hermes/VM/JSError.h       | 10 +++----
+ lib/VM/JSError.cpp                | 44 ++++++++++++++++++++++++++++---
+ test/hermes/stack-async-frames.js | 44 +++++++++++++++++++++++++++++++
+ 3 files changed, 88 insertions(+), 10 deletions(-)
+ create mode 100644 test/hermes/stack-async-frames.js
+
+diff --git a/include/hermes/VM/JSError.h b/include/hermes/VM/JSError.h
+index e6ea4523..5ead8310 100644
+--- a/include/hermes/VM/JSError.h
++++ b/include/hermes/VM/JSError.h
+@@ -108,12 +108,10 @@ class JSError final : public JSObject {
+   }
+ 
+   /// \return the number of frames exposed to user code: the recorded frames
+-  /// after firstExposedFrameIndex_, at most Error.stackTraceLimit of them.
+-  /// \pre stacktrace_ is non-null.
+-  size_t getExposedFrameCount() const {
+-    return std::min(
+-        stacktrace_->size() - firstExposedFrameIndex_, exposedFrameLimit_);
+-  }
++  /// after firstExposedFrameIndex_, up to the one that makes
++  /// Error.stackTraceLimit of them visible, since V8 counts only the frames it
++  /// shows. \pre stacktrace_ is non-null.
++  size_t getExposedFrameCount(Runtime &runtime) const;
+ 
+   bool catchable() const {
+     return catchable_;
+diff --git a/lib/VM/JSError.cpp b/lib/VM/JSError.cpp
+index 92cb1e5f..69520a9e 100644
+--- a/lib/VM/JSError.cpp
++++ b/lib/VM/JSError.cpp
+@@ -542,6 +542,14 @@ static bool isInternalCallee(HermesValue callee) {
+   return codeBlock && codeBlock->getRuntimeModule()->hidesEpilogue();
+ }
+ 
++/// \return whether \p callee is the outer function of an async function,
++/// which runs its body as an inner generator through spawnAsync.
++static bool isAsyncWrapper(HermesValue callee) {
++  auto *func = dyn_vmcast<JSFunction>(callee);
++  const CodeBlock *codeBlock = func ? func->getCodeBlock() : nullptr;
++  return codeBlock && codeBlock->getHeaderFlags().getKind() == FuncKind::Async;
++}
++
+ /// \return whether V8 leaves frames of \p callee out of stack traces.
+ static bool isOmittedNative(HermesValue callee) {
+   auto *native = dyn_vmcast<NativeFunction>(callee);
+@@ -749,9 +757,11 @@ static Handle<PropStorage> getCallStackFrameKinds(
+   MutableHandle<PropStorage> kinds{runtime, vmcast<PropStorage>(*arrRes)};
+ 
+   llvh::SmallVector<bool, 32> internal;
++  llvh::SmallVector<bool, 32> asyncWrapper;
+   llvh::SmallVector<StackFramePtr, 32> frames;
+   for (StackFramePtr cf : runtime.getStackFrames()) {
+     internal.push_back(isInternalCallee(cf.getCalleeClosureOrCBRef()));
++    asyncWrapper.push_back(isAsyncWrapper(cf.getCalleeClosureOrCBRef()));
+     frames.push_back(cf);
+   }
+ 
+@@ -767,8 +777,16 @@ static Handle<PropStorage> getCallStackFrameKinds(
+     HermesValue callee = cf.getCalleeClosureOrCBRef();
+     bool calledFromInternal =
+         index + 1 < internal.size() && internal[index + 1];
+-    bool builtin = vmisa<NativeFunction>(callee) || internal[index];
+-    if (isOmittedNative(callee) || (internal[index] && calledFromInternal)) {
++    bool calledFromAsyncWrapper =
++        index + 1 < asyncWrapper.size() && asyncWrapper[index + 1];
++    bool native = vmisa<NativeFunction>(callee);
++    bool builtin = native || internal[index];
++    // An async function shows as the frame of its body alone, as in V8:
++    // its outer function, spawnAsync, and the generator steps that resume
++    // the body are left out, and so is the promise job that runs them.
++    bool job = internal[index] && index + 1 == internal.size();
++    if (isOmittedNative(callee) || asyncWrapper[index] || job ||
++        (builtin && (calledFromInternal || calledFromAsyncWrapper))) {
+       kind = HermesValue::encodeBoolValue(false);
+     } else if (builtin) {
+       SmallU16String<32> prefix;
+@@ -1248,7 +1266,7 @@ ExecutionStatus JSError::constructStackTraceString_RJS(
+ 
+   // Append each function location in the call stack to stack trace.
+   auto marker = gcScope.createMarker();
+-  for (size_t index = 0, max = selfHandle->getExposedFrameCount();
++  for (size_t index = 0, max = selfHandle->getExposedFrameCount(runtime);
+        index < max;
+        index++) {
+     char buf[NUMBER_TO_STRING_BUF_SIZE];
+@@ -1446,13 +1464,31 @@ void JSError::appendNativeFrame(
+   stack.push_back(u')');
+ }
+ 
++size_t JSError::getExposedFrameCount(Runtime &runtime) const {
++  size_t available = stacktrace_->size() - firstExposedFrameIndex_;
++  if (!frameKinds_)
++    return std::min(available, exposedFrameLimit_);
++  PropStorage *kinds = frameKinds_.getNonNull(runtime);
++  size_t count = 0;
++  for (size_t visible = 0; count < available && visible < exposedFrameLimit_;
++       ++count) {
++    size_t absIndex = count + firstExposedFrameIndex_;
++    HermesValue kind = absIndex < kinds->size()
++        ? kinds->at(absIndex).unboxToHV(runtime)
++        : HermesValue::encodeUndefinedValue();
++    if (!kind.isBool() || kind.getBool())
++      ++visible;
++  }
++  return count;
++}
++
+ CallResult<HermesValue> JSError::constructCallSitesArray(
+     Runtime &runtime,
+     Handle<JSError> selfHandle) {
+   // For now, JSCallSites are only supported with regular stack traces, not
+   // native traces.
+   auto max =
+-      selfHandle->stacktrace_ ? selfHandle->getExposedFrameCount() : 0;
++      selfHandle->stacktrace_ ? selfHandle->getExposedFrameCount(runtime) : 0;
+   auto arrayRes = JSArray::create(runtime, max, 0);
+   if (LLVM_UNLIKELY(arrayRes == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+diff --git a/test/hermes/stack-async-frames.js b/test/hermes/stack-async-frames.js
+new file mode 100644
+index 00000000..1185c9cb
+--- /dev/null
++++ b/test/hermes/stack-async-frames.js
+@@ -0,0 +1,44 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++// RUN: %hermes -O -fno-inline %s 2>/dev/null | %FileCheck --match-full-lines %s
++
++// An async function shows as the frame of its body alone, and
++// Error.stackTraceLimit counts only the frames that show. The expected output
++// is Chromium's, with the script's own location as F.
++var __out = [];
++function __s(st) { return st.split("\n").slice(1).map(function (l) { return l.trim().replace(/[^ (]*\/[^ :)]*/g, "F"); }).join(" | "); }
++async function inner() { return new Error("a").stack; }
++async function outer() { return await inner(); }
++function plain() { return outer(); }
++var o = { async meth() { return new Error("b").stack; } };
++async function viaMeth() { return o.meth(); }
++class K { async run() { return new Error("c").stack; } static async srun() { return new K().run(); } }
++var arrow = async () => new Error("d").stack;
++async function viaArrow() { return arrow(); }
++async function limited() { Error.stackTraceLimit = 3; try { return new Error("e").stack; } finally { Error.stackTraceLimit = 10; } }
++async function viaLimited() { return limited(); }
++function viaLimited2() { return viaLimited(); }
++var thrown;
++async function thrower() { throw new Error("f"); }
++function main() {
++  plain().then(function (s) { __out.push("sync chain: " + __s(s)); });
++  viaMeth().then(function (s) { __out.push("method: " + __s(s)); });
++  K.srun().then(function (s) { __out.push("class: " + __s(s)); });
++  viaArrow().then(function (s) { __out.push("arrow: " + __s(s)); });
++  viaLimited2().then(function (s) { __out.push("limit: " + __s(s)); });
++  thrower().catch(function (e) { __out.push("thrown: " + __s(e.stack)); });
++}
++main();
++setTimeout(function () { if (typeof print === "function") for (var line of __out) print(line); }, 0);
++
++// CHECK: thrown: at thrower (F:27:34) | at main (F:34:3) | at F:36:1
++// CHECK-NEXT: sync chain: at inner (F:15:33) | at outer (F:16:39) | at plain (F:17:27) | at main (F:29:3) | at F:36:1
++// CHECK-NEXT: method: at Object.meth (F:18:33) | at viaMeth (F:19:37) | at main (F:30:3) | at F:36:1
++// CHECK-NEXT: class: at K.run (F:20:32) | at K.srun (F:20:93) | at main (F:31:5) | at F:36:1
++// CHECK-NEXT: arrow: at arrow (F:21:25) | at viaArrow (F:22:36) | at main (F:32:3) | at F:36:1
++// CHECK-NEXT: limit: at limited (F:23:68) | at viaLimited (F:24:38) | at viaLimited2 (F:25:33)

@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -47,6 +48,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.util.concurrent.CountDownLatch
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
 import kotlin.math.max
@@ -96,6 +98,7 @@ public class NativiumView @JvmOverloads public constructor(
 
   internal val overlays = Overlays(this)
   internal val transitions = Transitions(context, this)
+  internal val tracks = Tracks(this)
   internal val activity: Activity?
     get() {
       var current: Context? = context
@@ -105,12 +108,13 @@ public class NativiumView @JvmOverloads public constructor(
       }
       return null
     }
-  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName)
+  internal val accessibility = Accessibility(this, host::a11y, host::action, host::roleName, host::a11yFind, host::a11yFindKeys)
   private var refreshPosted = false
   internal val network = Network(http) { host }
   private val stores = listOf(Storage.of(context, origin), Storage.of(context, "$origin cache"))
   internal val data = DataStore.of(context, "$origin data")
   private val views = HashMap<Int, NodeView>()
+  private val clipOffsets = HashMap<Int, PointF>()
   internal val proxied = LinkedHashSet<NodeView>()
   private val advance =
     ViewTreeObserver.OnPreDrawListener {
@@ -137,6 +141,26 @@ public class NativiumView @JvmOverloads public constructor(
   private var downY = 0f
   private var touching = false
   internal var touchAction = TOUCH_AUTO
+  private val panStart = FloatArray(2)
+  private val panDecided = arrayOfNulls<Boolean>(2)
+
+  internal fun allowsPan(event: MotionEvent, horizontal: Boolean): Boolean {
+    if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+      panStart[0] = event.rawX
+      panStart[1] = event.rawY
+      panDecided.fill(null)
+    }
+    val axis = if (horizontal) 0 else 1
+    panDecided[axis]?.let { return it }
+    val delta = if (horizontal) event.rawX - panStart[0] else event.rawY - panStart[1]
+    if (abs(delta) <= ViewConfiguration.get(context).scaledTouchSlop) return touchAction and (if (horizontal) 3 else 12) != 0
+    val needed =
+      when {
+        horizontal -> if (delta > 0) 1 else 2
+        else -> if (delta > 0) 4 else 8
+      }
+    return (touchAction and needed != 0).also { panDecided[axis] = it }
+  }
   private var isTap = false
   private var lastX = 0f
   private var lastY = 0f
@@ -245,6 +269,8 @@ public class NativiumView @JvmOverloads public constructor(
 
   public fun destroy() {
     Choreographer.getInstance().removeFrameCallback(frameCallback)
+    removeCallbacks(dueWake)
+    tracks.stop()
     probe?.stop()
     network.cancelAll()
     images.cancelAll()
@@ -495,6 +521,9 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun layerTile(raw: FloatArray, width: Float, height: Float, ratio: Float): FloatArray =
     host.layerTile(raw, width, height, ratio)
 
+  internal fun borderImagePieces(raw: FloatArray, width: Float, height: Float): FloatArray =
+    host.borderImagePieces(raw, width, height)
+
   internal fun attribute(id: Int, name: String): String? = host.attribute(id, name)
 
   internal fun input(id: Int, value: String, start: Int, end: Int): String? = host.input(id, value, start, end)
@@ -556,13 +585,18 @@ public class NativiumView @JvmOverloads public constructor(
     sources: Array<String?>,
     cancels: IntArray,
   ) {
+    transitions.damage(frame, count, removed.size)
     applying = true
     try {
-      for (id in removed) views[id]?.let(::unrealize)
+      for (id in removed) {
+        views[id]?.let(::unrealize)
+        clipOffsets.remove(id)
+      }
       place(frame, count, strings)
     } finally {
       applying = false
     }
+    transitions.damage(frame, count, removed.size)
     for (id in cancels) images.cancel(id)
     for ((position, id) in loads.withIndex()) sources[position]?.let { images.load(id, it, views.containsKey(id)) }
     if (pendingFocus != NodeView.NONE) focus(pendingFocus)
@@ -585,6 +619,10 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider? = accessibility.provider(NodeView.NONE, this)
+
+  override fun notifySubtreeAccessibilityStateChanged(child: View, source: View, changeType: Int) {
+    if (source.isPresentedNatively()) super.notifySubtreeAccessibilityStateChanged(child, source, changeType)
+  }
 
   override fun dispatchHoverEvent(event: MotionEvent): Boolean =
     accessibility.hover(NodeView.NONE, this, event) || super.dispatchHoverEvent(event)
@@ -666,6 +704,7 @@ public class NativiumView @JvmOverloads public constructor(
         parentView,
       )
       view.embed(embedded(id))
+      view.clipOffset(clipOffsets[id])
       if (view.proxies > 0) proxied.add(view) else proxied.remove(view)
       if (view.parent !== container) {
         (view.parent as? NodeGroup)?.detach(view)
@@ -710,6 +749,7 @@ public class NativiumView @JvmOverloads public constructor(
     val axes = html?.scrollAxes ?: 0
     val overscroll = html?.overscroll ?: 0
     viewport.overscroll(overscroll and 0xff, overscroll shr 8)
+    viewport.scrollbars(axes)
     fun extent(viewport: Int, frameEnd: Int, origin: Float, content: Float, axis: Int) =
       if (html == null || axes and axis == 0) viewport else max(viewport, max(frameEnd, ceil((origin + content) * density).toInt()))
     viewport.place(
@@ -962,7 +1002,12 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   internal fun scrollTo(id: Int, x: Float, y: Float) {
-    val box = box(id) ?: return host.scroll(id, x, y)
+    val box = box(id) ?: run {
+      if (x == 0f && y == 0f) clipOffsets.remove(id) else clipOffsets[id] = PointF(x * density, y * density)
+      views[id]?.clipOffset(clipOffsets[id])
+      transitions.scrolled()
+      return host.scroll(id, x, y)
+    }
     scripted { box.scrollToExact(x, y, density) }
   }
 
@@ -1004,9 +1049,10 @@ public class NativiumView @JvmOverloads public constructor(
   }
 
   private fun scrolled(box: ScrollBox) {
+    transitions.scrolled()
     for (view in proxied) (view.parent as? View)?.invalidate()
     host.scroll(box.nodeId, box.cssX(density), box.cssY(density))
-    accessibility.scrolled()
+    accessibility.scrolled(box.nodeId)
     if (touching && !programmatic && pressed != NodeView.NONE) release()
     if (!touching && !programmatic) lastFling = SystemClock.uptimeMillis()
     if (!programmatic) userScrolls.add(box)
@@ -1026,6 +1072,13 @@ public class NativiumView @JvmOverloads public constructor(
   internal fun requestFrame() {
     frameWanted = true
     postFrame()
+  }
+
+  private val dueWake = Runnable { requestFrame() }
+
+  internal fun wakeAt(delay: Long) {
+    removeCallbacks(dueWake)
+    postDelayed(dueWake, delay)
   }
 
   private fun postFrame() {

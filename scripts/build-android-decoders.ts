@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { lockDirectory } from "#cli/hosts";
 
 const [outDir, ...abis] = process.argv.slice(2);
 if (outDir == null || abis.length === 0)
@@ -79,6 +80,9 @@ const sources = path.join(
   "src",
 );
 
+mkdirSync(path.dirname(cache), { recursive: true });
+process.on("exit", lockDirectory(path.dirname(cache)));
+
 async function download(url: string): Promise<Buffer> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
@@ -101,7 +105,11 @@ async function unpack(
   if (digest !== sha256)
     throw new Error(`${url}: SHA-256 ${digest}, expected ${sha256}`);
   writeFileSync(archive, bytes);
-  execFileSync("tar", ["-xf", archive, "-C", partial, "--strip-components=1"]);
+  execFileSync(
+    "tar",
+    ["-xf", `../${path.basename(archive)}`, "--strip-components=1"],
+    { cwd: partial },
+  );
   rmSync(archive);
   cpSync(partial, directory, { recursive: true });
   rmSync(partial, { recursive: true });

@@ -16,12 +16,13 @@ import { chromium } from "playwright-core";
 import { afterAll, beforeAll, expect, inject, it } from "vitest";
 import type { App } from "nativium/internal/build";
 import { bundleApp, compile } from "nativium/internal/build";
+import { holdWatchdog } from "./frameworks/release.ts";
 
 const root = fileURLToPath(
   new URL("fixtures/computed-worker", import.meta.url),
 );
 const library = path.join(root, "node_modules/computed-lib");
-const WORKER = path.join("__nativium/deps/computed-lib@1.0.0/dist");
+const WORKER = "__nativium/deps/computed-lib@1.0.0/dist";
 
 const FILES: Record<string, string> = {
   "package.json": JSON.stringify({
@@ -82,6 +83,7 @@ async function serve(directory: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  holdWatchdog(120_000);
   for (const [name, source] of Object.entries(FILES)) {
     const file = path.join(library, name);
     mkdirSync(path.dirname(file), { recursive: true });

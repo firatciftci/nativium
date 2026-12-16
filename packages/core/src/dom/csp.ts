@@ -16,6 +16,7 @@ import {
   hasTrustedTypesEval,
   isAllowedInline,
   isAllowedURL,
+  loadPolicy,
   parsePolicies,
   policyState,
 } from "#web/csp";
@@ -81,10 +82,17 @@ export function currentPolicies(): PolicyList {
   return policiesOf(owner instanceof Object ? (owner as SNDocument) : document);
 }
 
+function publishLoadPolicy(): void {
+  nativeHost()?.setLoadPolicy?.(
+    loadPolicy(policiesOf(document), ["font-src", "img-src"]),
+  );
+}
+
 export function setDeclaredPolicies(declared: Array<DeclaredPolicy>): void {
   state.declared = declared;
   policyState.response = declared;
   lists.delete(document);
+  publishLoadPolicy();
 }
 
 function applyMeta(meta: SNElement): void {
@@ -102,6 +110,7 @@ function applyMeta(meta: SNElement): void {
   if (equiv !== "content-security-policy" || content == null) return;
   applied.add(meta);
   policiesOf(owner).policies.push(...parsePolicies(content, "enforce", true));
+  if (owner === document) publishLoadPolicy();
 }
 
 export function elementPolicies(element: SNElement): PolicyList {
@@ -180,6 +189,7 @@ function generatedCode(
 
 export function installPolicies(): void {
   nativeHost()?.setCodeGenerationCallback?.(generatedCode);
+  publishLoadPolicy();
   policyState.current = currentPolicies;
   policyState.response = RESPONSE_POLICIES;
   treeHooks.attached.push((node) => {

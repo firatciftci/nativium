@@ -36,9 +36,12 @@ pub fn is_replaced(tag: &str) -> bool {
 fn is_layout_inline(core: &Core, id: NodeId) -> bool {
     core.tree().element(id).is_some_and(|element| {
         !is_replaced(&element.tag)
-            && core
-                .style(id)
-                .is_some_and(|style| style.display == Display::Inline)
+            && core.style(id).is_some_and(|style| {
+                matches!(
+                    style.display,
+                    Display::Inline | Display::Ruby | Display::RubyText
+                )
+            })
     })
 }
 
@@ -90,6 +93,7 @@ fn blank_has_layout(core: &Core, parent: NodeId, previous: Option<NodeId>) -> bo
                     | Display::Grid
                     | Display::InlineGrid
                     | Display::WebkitBox
+                    | Display::WebkitInlineBox
             )
         });
     if restricted {
@@ -243,10 +247,12 @@ fn can_ignore_next_to(core: &Core, id: NodeId, is_after: bool, depth: u32) -> bo
     let tree = core.tree();
     match &tree.node(id).kind {
         Kind::Text(text) => {
-            let trimmed = if is_after {
-                text.chars().next()
-            } else {
+            let trimmed = if !is_after {
                 text.chars().last()
+            } else if white_space(core, id).collapses() {
+                first_char(core, id)
+            } else {
+                text.chars().next()
             };
             is_blank(text) || trimmed.is_some_and(|char| char.is_ascii_whitespace())
         }

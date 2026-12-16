@@ -6,16 +6,18 @@ import {
   autofocusDelegate,
   blurFocus,
   document,
-  elementWithId,
   focusTo,
+  indicatedElement,
   nativeHost,
   navigationHooks,
   ownerOf,
   scrollToFragment,
+  setFragmentTarget,
 } from "#renderer";
 import { runClassicScript } from "#web/classic-script";
 import { deserialize, serialize, serializeMessage } from "#web/clone";
 import { isAllowedInline } from "#web/csp";
+import { whileUnloading } from "#web/dialogs";
 import {
   AbortController,
   AbortSignal,
@@ -176,11 +178,18 @@ function rootOf(owner: SessionHistory): SNElement | null {
   return owner.host.document().documentElement;
 }
 
-function followFragment(owner: SessionHistory, url: URL): void {
+function fragmentOf(
+  owner: SessionHistory,
+  url: URL,
+): [id: string, target: SNElement | null] {
   const id = decodeURIComponent(url.hash.slice(1));
   const root = rootOf(owner);
-  const target = id === "" || root == null ? null : elementWithId(root, id);
-  scrollToFragment(target, id === "" || id === "top", root);
+  return [id, id === "" || root == null ? null : indicatedElement(root, id)];
+}
+
+function followFragment(owner: SessionHistory, url: URL): void {
+  const [id, target] = fragmentOf(owner, url);
+  scrollToFragment(target, id === "" || id === "top", rootOf(owner));
 }
 
 function scrollOf(owner: SessionHistory): [number, number] {
@@ -1803,13 +1812,13 @@ function commitTraverse(
   owner.go(target, step);
   changeURL(owner, previous.url, target.url, "traverse");
   updateEntries(owner.view, "traverse", from, []);
+  const isHashChange =
+    withoutHash(previous.url) === withoutHash(target.url) &&
+    previous.url.hash !== target.url.hash;
+  if (isHashChange) setFragmentTarget(fragmentOf(owner, target.url)[1]);
   const finish = (): void => {
     owner.host.fire(new PopStateEvent("popstate", { state: target.state }));
-    if (
-      withoutHash(previous.url) === withoutHash(target.url) &&
-      previous.url.hash !== target.url.hash
-    )
-      queueHashChange(owner, previous.url, target.url);
+    if (isHashChange) queueHashChange(owner, previous.url, target.url);
   };
   if (isDeferred) finish();
   else setTimeout(finish, 0);
@@ -1886,7 +1895,9 @@ function leave(
     }),
   );
   carry(carryTransition(viewTransition));
-  owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  whileUnloading("pagehide", () => {
+    owner.host.fire(new PageTransitionEvent("pagehide", { persisted: false }));
+  });
   connected().reload?.(url.href);
 }
 

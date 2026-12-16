@@ -261,8 +261,21 @@ export type HeadlessAXNode = {
   invalid?: "true" | "grammar" | "spelling";
   live?: "off" | "polite" | "assertive";
   relevant?: string;
+  nameFrom?:
+    | "none"
+    | "related"
+    | "attribute"
+    | "value"
+    | "contents"
+    | "title"
+    | "placeholder"
+    | "caption";
+  ariaRole?: true;
+  listItem?: true;
+  editable?: true;
   current?: string;
   haspopup?: string;
+  roledescription?: string;
   orientation?: "horizontal" | "vertical";
   level?: number;
   posinset?: number;

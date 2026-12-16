@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { expect, it } from "vitest";
 
-it("prebundles Svelte libraries for the native environment as for the browser", async () => {
+it("prebundles Svelte libraries for the native environment as for the browser, through a cold optimize of every Svelte runtime entry that takes 0.3 s alone and seconds on a loaded machine", async () => {
   const root = mkdtempSync(
     fileURLToPath(new URL("prebundle-", import.meta.url)),
   );
@@ -55,9 +55,9 @@ it("prebundles Svelte libraries for the native environment as for the browser", 
     expect(native?.config.optimizeDeps.exclude).not.toContain("sample-icons");
     expect(resolved?.id).toContain(".vite/deps");
     const bundled = await native?.transformRequest(resolved?.id ?? "");
-    expect(bundled?.code).toContain("from_svg(`<svg>");
+    expect(bundled?.code).toContain('`<svg><path d="M0 0"></path></svg>`');
   } finally {
     await server.close();
     rmSync(root, { recursive: true, force: true });
   }
-});
+}, 30_000);

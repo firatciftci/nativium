@@ -19,6 +19,7 @@ pub struct Measured {
     pub underline_thickness: f32,
     pub cap_height: f32,
     pub used: [f32; 2],
+    pub typo: [f32; 2],
 }
 
 pub trait TextMeasurer {
@@ -102,11 +103,12 @@ impl Fonts {
         if let Some(&id) = self.ids.get(&key) {
             return id;
         }
+        let measured = measurer.measure("", style);
         let id = self.metrics.len() as u32;
         self.faces
             .push((key.family.clone(), key.weight, key.italic));
         self.generation = next_generation();
-        self.metrics.push(measurer.measure("", style));
+        self.metrics.push(measured);
         self.orientations.push(orientation);
         self.widths.push(HashMap::default());
         self.ids.insert(key, id);
@@ -355,6 +357,7 @@ impl TextMeasurer for Ahem {
             underline_thickness: size * 0.05,
             cap_height: size * 0.8,
             used: [0.0, 0.0],
+            typo: [0.0, 0.0],
         }
     }
 

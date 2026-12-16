@@ -23,6 +23,8 @@ struct Node {
   var visible: Bool
   var clips: Bool
   var clipContent: Bool
+  var clipInset: UIEdgeInsets
+  var clipRadii: Array<CGSize>
   var opacity: CGFloat
   var background: SnColor
   var borderWidths: Array<CGFloat>
@@ -55,6 +57,12 @@ struct Node {
   var scrollOrigin: CGPoint
   var image: String
   var imageRect: CGRect
+  var pixelated: Bool
+  var imageOrientation: UInt8
+  var drawnRect: CGRect {
+    imageOrientation >= 5
+      ? CGRect(x: imageRect.minX, y: imageRect.minY, width: imageRect.height, height: imageRect.width) : imageRect
+  }
   var svg: UInt64
   var transform: CATransform3D
   var paintOrder: Int
@@ -87,6 +95,12 @@ struct Node {
     visible = node.visible
     clips = node.clips
     clipContent = node.clip_content
+    let ci = node.clip_inset
+    clipInset = UIEdgeInsets(top: CGFloat(ci.0), left: CGFloat(ci.3), bottom: CGFloat(ci.2), right: CGFloat(ci.1))
+    let cr = node.clip_radii
+    clipRadii = [(cr.0, cr.1), (cr.2, cr.3), (cr.4, cr.5), (cr.6, cr.7)].map {
+      CGSize(width: CGFloat($0.0), height: CGFloat($0.1))
+    }
     opacity = CGFloat(node.opacity)
     background = node.background
     let widths = node.border_width
@@ -126,6 +140,8 @@ struct Node {
     image = String(node.image)
     let rect = node.image_rect
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
+    pixelated = node.pixelated
+    imageOrientation = node.image_orientation
     svg = node.svg
     let t = node.transform
     let p = node.perspective
@@ -288,8 +304,9 @@ final class Scroller: UIScrollView {
     bouncesHorizontally = overscroll.x != 2
     bouncesVertically = overscroll.y != 2
     alwaysBounceVertical = vertical && overscroll.y != 2
-    showsHorizontalScrollIndicator = horizontal
-    showsVerticalScrollIndicator = vertical
+    let shown = axes & 4 == 0
+    showsHorizontalScrollIndicator = horizontal && shown
+    showsVerticalScrollIndicator = vertical && shown
     if !isTracking, !isDecelerating {
       let clamped = clamp(contentOffset)
       if clamped != contentOffset { contentOffset = clamped }
@@ -346,6 +363,7 @@ final class NodeView: UIView {
   private var outlineLayer: OutlineLayer?
   private var resizerLayer: ResizerLayer?
   private var clipText: ClipTextLayer?
+  private var borderImageLayer: BorderImageLayer?
   private var backdropLayer: CALayer?
   private var backdropImage: CALayer?
   private var filterLayer: CALayer?
@@ -362,6 +380,9 @@ final class NodeView: UIView {
   private(set) var control: (any TextControl)?
   private(set) var scroller: Scroller?
   private(set) var clipper: UIView?
+  var clipOffset = CGPoint.zero {
+    didSet { if let clipper, scroller == nil, clipper.bounds.origin != clipOffset { clipper.bounds.origin = clipOffset } }
+  }
   private(set) var embedded: UIView?
   private var contentBox = CGRect.zero
   private(set) var inset = UIEdgeInsets.zero
@@ -373,6 +394,7 @@ final class NodeView: UIView {
   private var displayScale: CGFloat = 1
   private var displayAlpha: CGFloat = 1
   private var borderRadii = Array(repeating: CGSize.zero, count: 4)
+  private var clipperRadii = Array(repeating: CGSize.zero, count: 4)
   private var isDirty = false
   var kind = ViewKind.box
   var imageKey: String?
@@ -456,12 +478,17 @@ final class NodeView: UIView {
   func shape(_ proxy: ClipProxy) {
     guard let host = proxy.superview else { return }
     let clip = scroller ?? clipper ?? self
-    let frame = clip.convert(clip.bounds, to: host)
+    var frame = clip.convert(clip.bounds, to: host)
+    var radii = scroller == nil && clipper != nil ? clipperRadii : shrink(borderRadii, by: inset)
+    if let rect = clipPath?.boundingBoxOfPath {
+      let css = convert(rect, to: host)
+      frame = clip === self ? css : frame.intersection(css)
+      radii = radii.map { _ in .zero }
+    }
     if proxy.frame != frame { proxy.frame = frame }
-    let origin = clip.convert(clip.bounds.origin, to: contentView)
+    let origin = host.convert(frame.origin, to: contentView)
     let shift = CGPoint(x: -origin.x, y: -origin.y)
     if proxy.content.frame.origin != shift { proxy.content.frame.origin = shift }
-    let radii = shrink(borderRadii, by: inset)
     guard proxy.size != frame.size || proxy.radii != radii else { return }
     proxy.size = frame.size
     proxy.radii = radii
@@ -487,8 +514,9 @@ final class NodeView: UIView {
     let radii = node.radii
     borderRadii = radii
     let background = node.visible ? node.background.cgColor : nil
-    let colors = borderColors.map { node.visible ? $0.cgColor : nil }
-    let inner = innerColors.map { node.visible ? $0.cgColor : nil }
+    let border = node.visible ? effects.borderImage.flatMap { $0.isReady ? $0 : nil } : nil
+    let colors = borderColors.map { node.visible && border == nil ? $0.cgColor : nil }
+    let inner = innerColors.map { node.visible && border == nil ? $0.cgColor : nil }
     let backgrounds = node.visible ? effects.backgrounds : []
     let colorClipsText = backgrounds.last?.clip == 3
     let boxBackgrounds = backgrounds.filter { $0.clip < 3 }
@@ -578,6 +606,22 @@ final class NodeView: UIView {
         padding: node.padding, backgrounds: textBackgrounds)
     }
 
+    if let border {
+      let drawn = borderImageLayer ?? BorderImageLayer()
+      if borderImageLayer == nil { borderImageLayer = drawn }
+      if let anchor = clipText ?? face ?? backdropLayer ?? shadowLayer {
+        layer.insertSublayer(drawn, above: anchor)
+      } else if drawn.superlayer !== layer {
+        layer.insertSublayer(drawn, at: 0)
+      }
+      drawn.contentsScale = scale
+      drawn.frame = border.area
+      drawn.border = border
+    } else {
+      borderImageLayer?.removeFromSuperlayer()
+      borderImageLayer = nil
+    }
+
     let outer = node.visible ? effects.outer : []
     if outer.isEmpty {
       shadowLayer?.removeFromSuperlayer()
@@ -646,15 +690,12 @@ final class NodeView: UIView {
         clip.isUserInteractionEnabled = false
         addSubview(clip)
         clipper = clip
+        clip.bounds.origin = clipOffset
       }
-      inset =
-        node.clipContent
-        ? UIEdgeInsets(
-          top: borders.top + node.padding[0], left: borders.left + node.padding[3],
-          bottom: borders.bottom + node.padding[2], right: borders.right + node.padding[1])
-        : borders
+      inset = node.clipInset
+      clipperRadii = node.clipRadii
       clip.frame = CGRect(origin: .zero, size: size).inset(by: inset)
-      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: shrink(radii, by: inset)))
+      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: clipperRadii))
     } else if let clipper {
       clipper.removeFromSuperview()
       self.clipper = nil
@@ -750,7 +791,19 @@ final class NodeView: UIView {
       let content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
       clip.frame = content
       Self.round(clip, radii: contentRadii)
-      drawn.frame = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
+      let rect = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
+      let undo = Self.undo(node.imageOrientation)
+      drawn.setAffineTransform(.identity)
+      if undo.isIdentity {
+        drawn.frame = rect
+      } else {
+        let turned = node.imageOrientation >= 5
+        drawn.bounds = CGRect(
+          origin: .zero, size: turned ? CGSize(width: rect.height, height: rect.width) : rect.size)
+        drawn.position = CGPoint(x: rect.midX, y: rect.midY)
+        drawn.setAffineTransform(undo)
+      }
+      drawn.magnificationFilter = node.pixelated ? .nearest : .linear
     } else if let imageClip {
       imageClip.removeFromSuperlayer()
       self.imageClip = nil
@@ -896,6 +949,15 @@ final class NodeView: UIView {
   }
 
   var shownLayer: CALayer { filterLayer ?? layer }
+
+  var isSnapshotted: Bool { filterLayer != nil || !pieceLayers.isEmpty }
+
+  var backdropArea: CGRect {
+    let reach = Effecter.reach(backdropSteps).rounded(.up)
+    return bounds.insetBy(dx: -reach, dy: -reach)
+  }
+
+  static var isTicking: Bool { clock != nil }
 
   func clearPieces() {
     pieces = []
@@ -1136,6 +1198,19 @@ final class NodeView: UIView {
     return count
   }
 
+  static func undo(_ orientation: UInt8) -> CGAffineTransform {
+    switch orientation {
+    case 2: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 0, ty: 0)
+    case 3: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+    case 4: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+    case 5: CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+    case 6: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 0)
+    case 7: CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: 0, ty: 0)
+    case 8: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0)
+    default: .identity
+    }
+  }
+
   static func round(_ layer: CALayer, radii: Array<CGSize>) {
     guard radii.contains(where: { $0 != .zero }) else {
       layer.mask = nil
@@ -1361,7 +1436,8 @@ final class TextLayer: CALayer {
       mark = nil
     }
     baseline = node.baseline
-    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
+    let lead = paint?.gaps.first { $0.0 == 0 }?.1 ?? 0
+    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : lead
     letterSpacing = node.textStyle.letterSpacing
     turned = (1...4).contains(node.orientation)
     let logical = turned ? CGSize(width: content.height, height: content.width) : content.size

@@ -10,7 +10,7 @@ const GENERATED =
   /<!-- generated: ([\w-]+) -->\n([\s\S]*?)<!-- end generated -->/g;
 const PROPER_NOUNS = new Set(["Chrome", "Hermes", "Safari"]);
 const WEB_API =
-  /^packages\/core\/src\/(?:web\/|dom\/|intl[^/]*\.ts$|renderer\.ts$)/;
+  /^packages\/(?:core\/src\/(?:web\/|dom\/|intl[^/]*\.ts$|renderer\.ts$)|vite\/src\/chunks\.ts$)/;
 
 function files(directory: string, pattern: RegExp): Array<string> {
   return execFileSync("git", ["ls-files", directory], {

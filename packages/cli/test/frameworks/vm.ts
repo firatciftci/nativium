@@ -42,6 +42,7 @@ const stub = createHash("sha256")
   .digest("hex")
   .slice(0, 16);
 const BODY = "vm body ";
+const CHUNKS = "__nativium/chunks";
 const MISSING = /^fetch GET (?<path>\S+) 404 (?<headers>.+)$/;
 const USED = /^vm used (\S+)$/;
 
@@ -83,14 +84,30 @@ async function runOnVm(file: string): Promise<Array<string>> {
   return stdout.split("\n");
 }
 
+function chunksOf(bundle: string): string {
+  const folder = path.join(bundle, CHUNKS);
+  const chunks = existsSync(folder)
+    ? readdirSync(folder).filter((file) => file.endsWith(".js"))
+    : [];
+  const entries = chunks.map(
+    (file) =>
+      `${JSON.stringify(`/${CHUNKS}/${file}`)}: function () {\n${readFileSync(path.join(folder, file), "utf8")}\n}`,
+  );
+  return `globalThis.__vmChunks = {${entries.join(",\n")}};`;
+}
+
 function writeMain(bundle: string, source: string, files: Served): string {
   const [directive, ...rest] = source.split("\n");
   const main = path.join(bundle, "main.js");
+  const scripts = Object.fromEntries(
+    Object.entries(files).filter(([key]) => !key.startsWith(`/${CHUNKS}/`)),
+  );
   writeFileSync(
     main,
     [
       directive,
-      `globalThis.__vmFiles = ${JSON.stringify(files)};`,
+      `globalThis.__vmFiles = ${JSON.stringify(scripts)};`,
+      chunksOf(bundle),
       host,
       ...rest,
     ].join("\n"),
@@ -173,12 +190,20 @@ async function rendersOnVm(name: string): Promise<void> {
   expect(JSON.parse(body?.slice(BODY.length) ?? '""') as string).toMatch(/<\w/);
 }
 
+export const hasVm = vm != null && existsSync(vm);
+
+export async function bundleOnVm(out: string): Promise<Array<string>> {
+  const bundle = path.join(out, "vm");
+  await prepare(out, bundle);
+  return runOnVm(path.join(bundle, "main.hbc"));
+}
+
 export function testSourceOnVm(
   title: string,
   source: string,
   check: (lines: Array<string>) => void,
 ): void {
-  (vm != null && existsSync(vm) ? it : it.skip)(
+  (hasVm ? it : it.skip)(
     title,
     async () => {
       const bundle = mkdtempSync(path.join(tmpdir(), "nativium-vm-"));
@@ -195,7 +220,7 @@ export function testSourceOnVm(
 }
 
 export function testOnVm(name: string): void {
-  (vm != null && existsSync(vm) ? it.concurrent : it.skip)(
+  (hasVm ? it.concurrent : it.skip)(
     `renders ${name}'s release bundle on the Hermes VM`,
     async () => rendersOnVm(name),
     600_000,

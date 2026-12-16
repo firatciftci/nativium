@@ -84,6 +84,12 @@ impl Pseudo {
 }
 
 pub const FIRST_LETTER: &str = "::first-letter";
+pub const FIRST_LINE: &str = "::first-line";
+pub const GENERATED_IMAGE: &str = "::image";
+
+pub fn shows_generated_image(element: &Element) -> bool {
+    !element.svg && (!element.tag.starts_with("::") || element.tag == GENERATED_IMAGE)
+}
 
 pub fn is_pseudo(id: NodeId) -> bool {
     id & PSEUDO != 0
@@ -178,6 +184,7 @@ impl State {
     pub const TARGET_BEFORE: u32 = 8388608;
     pub const TARGET_AFTER: u32 = 16777216;
     pub const DISABLED: u32 = 33554432;
+    pub const TARGET: u32 = 67108864;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -188,6 +195,7 @@ impl State {
 pub struct Natural {
     pub size: (f32, f32),
     pub intrinsic: Option<crate::svg_image::Intrinsic>,
+    pub orientation: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -268,8 +276,24 @@ impl Element {
         }
     }
 
-    pub fn natural_size(&self) -> Option<(f32, f32)> {
-        self.natural.as_ref().map(|natural| natural.size)
+    pub fn natural_size(&self, style: &crate::style::ComputedStyle) -> Option<(f32, f32)> {
+        self.natural.as_ref().map(|natural| {
+            let (width, height) = if self.unoriented(style) >= 5 {
+                (natural.size.1, natural.size.0)
+            } else {
+                natural.size
+            };
+            (width * style.effective_zoom, height * style.effective_zoom)
+        })
+    }
+
+    pub fn unoriented(&self, style: &crate::style::ComputedStyle) -> u8 {
+        match &self.natural {
+            Some(natural) if style.svg.image_orientation == 1 && natural.orientation > 1 => {
+                natural.orientation
+            }
+            _ => 0,
+        }
     }
 
     pub fn intrinsic(&self) -> Option<crate::svg_image::Intrinsic> {
@@ -627,6 +651,13 @@ impl Tree {
         std::iter::successors(self.get(id)?.last_child, |&child| self.node(child).prev)
             .take_while(|&child| self.is_trailing(child))
             .last()
+    }
+
+    pub fn is_text_slot(&self, id: NodeId) -> bool {
+        !is_pseudo(id)
+            || self
+                .element(id)
+                .is_none_or(|element| element.tag != FIRST_LETTER && element.tag != GENERATED_IMAGE)
     }
 
     pub fn is_first_letter(&self, id: NodeId) -> bool {
@@ -1243,6 +1274,24 @@ impl Tree {
             if is_pseudo(current) {
                 self.retired.push(current);
             }
+        }
+    }
+
+    pub fn unproxied(&self, id: NodeId) -> NodeId {
+        match self.get(id) {
+            Some(node)
+                if is_pseudo(id)
+                    && matches!(&node.kind, Kind::Element(element) if element.tag == FIRST_LINE) =>
+            {
+                node.parent.unwrap_or(id)
+            }
+            _ => id,
+        }
+    }
+
+    pub fn set_owner(&mut self, id: NodeId, owner: Option<NodeId>) {
+        if let Some(node) = self.get_mut(id) {
+            node.parent = owner;
         }
     }
 

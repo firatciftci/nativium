@@ -106,6 +106,7 @@ export type NativeCore = {
   setFontStatus: (index: number, status: number) => void;
   wantedFonts: () => Array<number>;
   wantedImages: () => Array<string>;
+  replacedImages: () => Array<{ node: number; url: string }>;
   setImageData: (url: string, data: Uint8Array | null) => void;
   frame: () => number;
   stats: () => CoreStats;
@@ -228,6 +229,16 @@ export type PageMargin = {
   baseline: number;
   size: number;
 };
+
+export const dialogAnswers: {
+  answer:
+    | ((
+        kind: "alert" | "confirm" | "prompt",
+        message: string,
+        value: string,
+      ) => string | null)
+    | null;
+} = { answer: null };
 
 export const printing: {
   paper: { width: number; height: number; margins: Array<number> };

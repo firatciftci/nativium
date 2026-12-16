@@ -53,12 +53,12 @@ Work is ordered by a ladder of real apps, each running on iOS, Android, the web,
 
 ## Working here
 
-- **Trunk:** `main`, direct commits with conventional subjects (`feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, `build:`). No branches, PRs, queues, or bots for our own work.
+- **Trunk:** `main`, direct commits with conventional subjects (`feat:`, `fix:`, `perf:`, `refactor:`, `test:`, `docs:`, `chore:`, `build:`). No branches, PRs, or bots for our own work. The merge gate tests a batch of merges in one run, bisects a red batch to name the merge that broke it, and lands the green ones.
 - **On commit:** a hook runs `eslint --fix` (the owner's `@antfu/eslint-config` setup) and the formatters on staged files only.
-- **Fast suite (`pnpm fast`, under 30 s):** `svelte-check`, `cargo clippy`, the Rust tests, the JS tests, and the oracle fixtures. Run it before committing anything non-trivial.
+- **Fast suite (`pnpm fast`, about a minute on Karger when most test files are cached, about two and a half minutes cold):** `svelte-check`, `cargo clippy`, the Rust tests, the JS tests, and the oracle fixtures. Run it before committing anything non-trivial. It runs vitest through `scripts/test-cache.ts`, which skips a test file whose inputs (traced by `scripts/test-trace.ts`) are unchanged since it last passed and reruns a random tenth of the skipped files as an audit (`NATIVIUM_TEST_AUDIT` sets the share). A test that reaches something the tracer can't see always runs. `pnpm exec vitest run` still runs everything.
 - **Rung checkpoints only:** `pnpm lint` over the whole repo, `knip`, and a size report.
 - **No:** coverage thresholds, budgets, landing scripts, scheduled suites, or bisect bots. A benchmark runs only to decide an architecture question.
 - **Bugs outside the current rung** get one line in NOTES.md, not a fix.
 - **Commands written into the repo** (scripts, docs) use pnpm.
-- **Machines:** local first, headless, off the owner's screens. Simulators are named `sn-<purpose>`; never touch simulator `BB65CACA-741F-47F2-AA9C-F809ABB1FCE8`.
+- **Machines:** local first, headless, off the owner's screens. Simulators are named `sn-<purpose>`: `sn-ios` and `sn-ios-2` on the latest iOS, `sn-ios-26` on the minimum.
 - **Public text** never mentions the proof app by name or any private project.

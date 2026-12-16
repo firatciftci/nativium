@@ -2,14 +2,22 @@ use std::cell::Cell;
 
 thread_local! {
     static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    static WHOLE_LINES: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn set_scale(scale: f32) {
+pub fn set_env(env: &crate::style::Env) {
+    let scale = env.scale;
     SCALE.set(if scale.is_finite() && scale > 0.0 {
         scale
     } else {
         1.0
     });
+    taffy::util::set_layout_units(units());
+    WHOLE_LINES.set(env.profile == crate::style::Profile::Ios);
+}
+
+pub fn whole_lines() -> bool {
+    WHOLE_LINES.get()
 }
 
 pub fn scale() -> f32 {
@@ -105,4 +113,14 @@ pub fn line_width(px: f32) -> f32 {
 
 pub fn layout_unit(px: f32) -> f32 {
     (px * scale() * 64.0).trunc() / units()
+}
+
+pub fn client(px: f32) -> f32 {
+    let scale = scale();
+    let device = ((f64::from(px) * f64::from(scale) * 64.0).round() / 64.0) as f32;
+    if scale == 1.0 {
+        device
+    } else {
+        device * (1.0 / scale)
+    }
 }

@@ -400,6 +400,13 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
       "];",
     ),
   );
+  const named = new Set(
+    rustStrings(
+      "crates/core/src/select.rs",
+      "fn parse_pseudo_element",
+      "other =>",
+    ),
+  );
   const pages = new Set(
     rustStrings(
       "crates/core/src/css.rs",
@@ -407,13 +414,14 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
       "_ => return Err",
     ).map((name) => `:${name}`),
   );
-  const applied = new Set(
-    rustStrings(
+  const applied = new Set([
+    ...rustStrings(
       "crates/core/src/css.rs",
       "impl<'i> AtRuleParser<'i> for SheetParser",
       "fn rule_without_block",
     ).map((name) => `@${name}`),
-  );
+    "@import",
+  ]);
   const container = new Set(
     rustStrings("crates/core/src/container.rs", "fn feature(", "fn value("),
   );
@@ -441,7 +449,8 @@ export function cssCore(items: Array<Item>): Record<string, boolean | null> {
         const key = selectorKey(name);
         const isElement = name.startsWith("::") || LEGACY_ELEMENTS.has(key);
         const isInert = isElement
-          ? unrendered.has(key) || key.startsWith("-webkit-")
+          ? unrendered.has(key) ||
+            (key.startsWith("-webkit-") && !named.has(key))
           : never.has(key);
         out[item.id] =
           pages.has(name) ||

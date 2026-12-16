@@ -88,7 +88,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
-    transport.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -210,6 +210,14 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     engine?.activate()
   }
 
+  nonisolated func route(_ url: URL, method: String) -> LocalRoute? {
+    guard files != nil, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    if method == "GET" || method == "HEAD", let file = bundled(url) { return .file(file) }
+    let isServed = !(baseURL.scheme == "https" && baseURL.host == "localhost" && baseURL.port == nil)
+    return isServed ? nil : .missing
+  }
+
   nonisolated func bundled(_ url: URL) -> URL? {
     guard let files, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
     else { return nil }
@@ -253,7 +261,32 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   }
 
   public func receive(_ text: String) {
+    if text.contains("\"op\":\"answer\"") {
+      answerDialog(text)
+      return
+    }
     engine?.receive(text)
+  }
+
+  private func answerDialog(_ text: String) {
+    guard let message = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      let id = message["id"] as? Int
+    else { return }
+    let args = message["args"] as? [String] ?? []
+    var reply: [String: Any] = ["channel": "result", "id": id]
+    if let open = openDialog {
+      if args.first == "accept" {
+        let typed = args.count > 1 ? args[1] : open.controller.textFields?.first?.text ?? ""
+        open.state.answer = open.kind == 2 ? typed : ""
+      }
+      open.state.isAnswered = true
+      open.controller.dismiss(animated: false)
+      reply["value"] = ["answered": args.first ?? ""]
+    } else {
+      reply["error"] = "no dialog is open"
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: reply) else { return }
+    engineSend(String(decoding: data, as: UTF8.self))
   }
 
   override public func layoutSubviews() {
@@ -466,7 +499,9 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
+    renderer.transitions.damage(changes, renderer: renderer)
     let canvas = renderer.apply(changes)
+    renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
@@ -571,7 +606,15 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
     let id = hit(at: point, surface: noNode)
     guard id != noNode else { return true }
-    return sn_core_touch_action(core, id) & (abs(delta.x) > abs(delta.y) ? 1 : 2) != 0
+    let needed: UInt8 =
+      switch (abs(delta.x) > abs(delta.y), delta.x > 0, delta.y > 0) {
+      case _ where delta == .zero: 15
+      case (true, true, _): 1
+      case (true, false, _): 2
+      case (false, _, true): 4
+      case (false, _, false): 8
+      }
+    return sn_core_touch_action(core, id) & needed != 0
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
@@ -878,7 +921,7 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
   ) -> Array<Any> {
     Transport.requestSync(
       method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
-      file: URL(string: url).flatMap(bundled))
+      local: URL(string: url).flatMap { route($0, method: method) })
   }
 
   public func engineCancelRequest(_ request: UInt32) {
@@ -1311,8 +1354,42 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     Transport.cookie(for: url)
   }
 
+  public func engineCookieList(_ url: String) -> String {
+    Transport.cookieList(for: url)
+  }
+
   public func engineSetCookie(_ cookie: String, url: String) {
     Transport.setCookie(cookie, for: url)
+  }
+
+  private var openDialog: (controller: UIAlertController, state: DialogState, kind: Int)?
+
+  public func engineDialog(_ kind: Int, message: String, value: String, title: String) -> String? {
+    guard let presenter = presenter() else { return nil }
+    let strings = Bundle(for: UIApplication.self)
+    let controller = UIAlertController(title: title.isEmpty ? nil : title, message: message, preferredStyle: .alert)
+    let state = DialogState()
+    if kind == 2 {
+      controller.addTextField { field in field.text = value }
+    }
+    if kind != 0 {
+      controller.addAction(
+        UIAlertAction(title: strings.localizedString(forKey: "Cancel", value: "Cancel", table: nil), style: .cancel) { _ in
+          state.isAnswered = true
+        })
+    }
+    controller.addAction(
+      UIAlertAction(title: strings.localizedString(forKey: "OK", value: "OK", table: nil), style: .default) { [weak controller] _ in
+        state.answer = kind == 2 ? controller?.textFields?.first?.text ?? "" : ""
+        state.isAnswered = true
+      })
+    presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+    openDialog = (controller, state, kind)
+    defer { openDialog = nil }
+    while !state.isAnswered, controller.presentingViewController != nil || controller.isBeingPresented {
+      _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
+    }
+    return state.answer
   }
 
   public func engineOpenURL(_ url: String) {
@@ -1597,4 +1674,10 @@ private final class Drag {
     send(point, step < steps ? .moved : .ended)
     if step >= steps { timer?.invalidate() }
   }
+}
+
+@MainActor
+private final class DialogState {
+  var answer: String?
+  var isAnswered = false
 }
