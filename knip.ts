@@ -94,7 +94,7 @@ export default {
     },
     "packages/vite": { ignoreDependencies: [/^@formatjs\//] },
     "tools/oracle": {
-      ignoreDependencies: [/^@webref\//, "@mdn/browser-compat-data"],
+      ignoreDependencies: [/^@webref\//, "@mdn/browser-compat-data", "svelte"],
     },
     "packages/create": {
       ignore: ["template/**"],
