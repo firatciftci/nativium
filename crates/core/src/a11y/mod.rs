@@ -41,6 +41,8 @@ struct Ctx {
     fieldset_disabled: bool,
     aria_disabled: bool,
     list_depth: u32,
+    dpub_section: Option<Role>,
+    list_section: Option<Role>,
     label_text: bool,
     layout_table: bool,
     in_svg: bool,
@@ -1798,6 +1800,13 @@ impl Accessibility {
                 role => role,
             };
         }
+        if role == Some(Role::ListItem) {
+            role = match ctx.list_section {
+                Some(Role::DocBibliography) => Some(Role::DocBiblioEntry),
+                Some(Role::DocEndnotes) => Some(Role::DocEndnote),
+                _ => role,
+            };
+        }
         let exposes = tag == "svg" && svg_exposes_children(tree, id);
         if exposes && !explicit && role == Some(Role::Image) {
             role = Some(Role::SvgRoot);
@@ -1941,6 +1950,16 @@ impl Accessibility {
             fieldset_disabled: ctx.fieldset_disabled,
             aria_disabled: ctx.aria_disabled || is_true(element, "aria-disabled"),
             list_depth: ctx.list_depth + u32::from(role == Some(Role::List)),
+            dpub_section: match role {
+                Some(section @ (Role::DocBibliography | Role::DocEndnotes)) => Some(section),
+                Some(Role::List) => None,
+                _ => ctx.dpub_section,
+            },
+            list_section: if role == Some(Role::List) {
+                ctx.dpub_section
+            } else {
+                None
+            },
             label_text: !included && (tag == "label" || ctx.label_text),
         };
         let legend_ctx = (tag == "fieldset" && element.attr("disabled").is_some()).then(|| {
@@ -2201,8 +2220,8 @@ impl Accessibility {
             node.set_placeholder(placeholder);
         }
         if let Some(url) = match (role, tag) {
-            (Role::Link, _) => element.attr("href"),
-            (Role::Image, "img") => element.attr("src"),
+            (role, _) if role::is_link(role) => element.attr("href"),
+            (Role::Image | Role::DocCover, "img") => element.attr("src"),
             _ => None,
         } {
             match names.core.base_url().and_then(|base| base.join(url).ok()) {
@@ -2342,6 +2361,29 @@ impl Accessibility {
         if let Some(level) = level {
             node.set_level(level);
         }
+        if matches!(
+            role,
+            Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader
+        ) {
+            let html = matches!(tag, "td" | "th");
+            let span = |attr: &str, aria: &str, max: usize| {
+                let value = if html {
+                    element.attr(attr)
+                } else {
+                    element.aria(aria)
+                };
+                value
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .filter(|span| *span > 0)
+                    .map(|span| span.min(max))
+            };
+            if let Some(rows) = span("rowspan", "aria-rowspan", 65534) {
+                node.set_row_span(rows);
+            }
+            if let Some(columns) = span("colspan", "aria-colspan", 1000) {
+                node.set_column_span(columns);
+            }
+        }
         for (attr, set) in [
             (
                 "aria-posinset",
@@ -2459,6 +2501,10 @@ impl Accessibility {
                     Role::Button
                         | Role::DefaultButton
                         | Role::Link
+                        | Role::DocBackLink
+                        | Role::DocBiblioRef
+                        | Role::DocGlossRef
+                        | Role::DocNoteRef
                         | Role::CheckBox
                         | Role::RadioButton
                         | Role::Switch

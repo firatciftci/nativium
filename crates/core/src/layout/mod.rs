@@ -889,6 +889,8 @@ pub struct LayoutState {
     fragment_tables: HashMap<NodeId, TablePaint>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
     pub letters: HashMap<NodeId, u32>,
+    pub first_lines: HashMap<NodeId, NodeId>,
+    pub first_line_boxes: HashMap<NodeId, NodeId>,
     pub scroll: Hoist,
     pub pages: Option<crate::page::Pages>,
     pub page_scope: Option<NodeId>,
@@ -1105,6 +1107,8 @@ impl LayoutState {
         let surfaces = std::mem::take(&mut self.surfaces);
         let remembered = std::mem::take(&mut self.remembered);
         let letters = std::mem::take(&mut self.letters);
+        let first_lines = std::mem::take(&mut self.first_lines);
+        let first_line_boxes = std::mem::take(&mut self.first_line_boxes);
         let scroll = std::mem::take(&mut self.scroll);
         let scrolled = std::mem::take(&mut self.scrolled);
         *self = Self {
@@ -1113,6 +1117,8 @@ impl LayoutState {
             surfaces,
             remembered,
             letters,
+            first_lines,
+            first_line_boxes,
             scroll,
             scrolled,
             restructured: true,
@@ -1353,6 +1359,7 @@ pub struct Layout<'a> {
     profile: crate::style::Profile,
     dropped: Vec<NodeId>,
     fit: inline::LineFit,
+    first_line: bool,
     trims: Vec<(usize, [bool; 2])>,
     subgrid: Option<(usize, taffy::SubgridContext)>,
 }
@@ -1377,6 +1384,7 @@ impl<'a> Layout<'a> {
             profile,
             dropped: Vec::new(),
             fit: inline::LineFit::NONE,
+            first_line: false,
             trims: Vec::new(),
             subgrid: None,
         }
@@ -1388,6 +1396,11 @@ impl<'a> Layout<'a> {
     }
 
     fn physical(&self, id: NodeId) -> Option<&'a ComputedStyle> {
+        let id = if self.first_line {
+            self.state.first_lines.get(&id).copied().unwrap_or(id)
+        } else {
+            id
+        };
         self.styles.get(id).and_then(Option::as_ref)
     }
 
@@ -5175,6 +5188,11 @@ impl<'a> Layout<'a> {
             let start = stack.len();
             stack.extend(self.state.ordered_children(self.tree, id));
             stack[start..].reverse();
+        }
+        for (&root, &line) in &self.state.first_line_boxes {
+            if self.tree.get(line).is_some() {
+                order[line] = order[root];
+            }
         }
         let mut marks: Vec<(u8, Vec<[f32; 4]>)> = Vec::new();
         if fragmented {

@@ -51,6 +51,19 @@ export type CueRun = {
   color: Array<number>;
   background: Array<number>;
   size: number;
+  family: string;
+  shadows: Array<CueShadow>;
+};
+
+type CueShadow = { x: number; y: number; blur: number; color: Array<number> };
+
+export type CueOutline = {
+  start: number;
+  end: number;
+  width: number;
+  offset: number;
+  style: string;
+  color: Array<number>;
 };
 
 type CueNode = {
@@ -68,10 +81,14 @@ type CueStyle = {
   italic: boolean;
   underline: boolean;
   through: boolean;
+  family: string;
+  shadows: Array<CueShadow>;
+  outlines: Array<Omit<CueOutline, "start" | "end"> | null>;
 };
 
 export type CueBox = {
   runs: Array<CueRun>;
+  outlines: Array<CueOutline>;
   left: number;
   width: number;
   textAlign: string;
@@ -1048,7 +1065,7 @@ function cueBox(media: SNElement, slot: CueState): CueBox {
     align === "line-left" ? 0 : align === "line-right" ? width : width / 2;
   const line = slot.line === "auto" ? (slot.snapToLines ? -1 : 100) : slot.line;
   return {
-    runs: cueRuns(media, slot.text),
+    ...cueRuns(media, slot.text),
     left: position - offset,
     width,
     textAlign: slot.align,
@@ -1075,7 +1092,10 @@ export function displayCues(media: SNElement): Array<CueBox> {
   return boxes;
 }
 
-function cueRuns(media: SNElement, text: string): Array<CueRun> {
+function cueRuns(
+  media: SNElement,
+  text: string,
+): { runs: Array<CueRun>; outlines: Array<CueOutline> } {
   const texts: Array<string> = [];
   const paths: Array<Array<CueNode>> = [];
   const open: Array<CueNode> = [];
@@ -1110,7 +1130,8 @@ function cueRuns(media: SNElement, text: string): Array<CueRun> {
         runs: paths,
       })
     : null;
-  return texts.map((text, index) => {
+  const outlines = cueOutlines(texts, paths, styles);
+  const runs = texts.map((text, index) => {
     const style = styles?.[index];
     const tags = new Set(paths[index]?.map((node) => node.tag));
     return {
@@ -1122,8 +1143,39 @@ function cueRuns(media: SNElement, text: string): Array<CueRun> {
       color: style?.color ?? [1, 1, 1, 1],
       background: style?.background ?? [0, 0, 0, 0.8],
       size: style?.size ?? 0,
+      family: style?.family ?? "sans-serif",
+      shadows: style?.shadows ?? [],
     };
   });
+  return { runs, outlines };
+}
+
+function cueOutlines(
+  texts: Array<string>,
+  paths: Array<Array<CueNode>>,
+  styles: Array<CueStyle> | null,
+): Array<CueOutline> {
+  const outlines: Array<CueOutline> = [];
+  const owners = new Map<CueNode | null, CueOutline>();
+  let end = 0;
+  for (const [index, text] of texts.entries()) {
+    const start = end;
+    end += text.length;
+    const levels = styles?.[index]?.outlines ?? [];
+    for (const [depth, node] of [null, ...(paths[index] ?? [])].entries()) {
+      const level = levels[depth];
+      if (level == null) continue;
+      const known = owners.get(node);
+      if (known != null) {
+        known.end = end;
+        continue;
+      }
+      const outline = { ...level, start, end };
+      owners.set(node, outline);
+      outlines.push(outline);
+    }
+  }
+  return outlines;
 }
 
 const TIMESTAMP = /^(?:(\d{2,}):)?([0-5]\d):([0-5]\d)\.(\d{3})/u;

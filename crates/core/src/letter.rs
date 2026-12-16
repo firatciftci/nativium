@@ -67,7 +67,7 @@ fn letter_length(text: &str) -> Extent {
     Extent::Letter(units(rest))
 }
 
-fn is_atomic(element: &Element) -> bool {
+pub(crate) fn is_atomic(element: &Element) -> bool {
     element.svg && element.tag == "svg"
         || !element.svg
             && matches!(

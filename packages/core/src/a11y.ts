@@ -18,6 +18,7 @@ export type AXState = {
   relevant?: string;
   nameFrom?: (typeof NAME_SOURCES)[number];
   ariaRole?: true;
+  listItem?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;
@@ -106,6 +107,16 @@ const FLAGS = [
 ] as const;
 const SURFACE = 1 << 8;
 const ARIA_ROLE = 1 << 9;
+const LIST_ITEM = 1 << 13;
+const TABLE_PARTS = new Set([
+  "table",
+  "cell",
+  "gridcell",
+  "row",
+  "LayoutTable",
+  "LayoutTableCell",
+  "LayoutTableRow",
+]);
 const NAME_SOURCES = [
   "none",
   "related",
@@ -312,6 +323,11 @@ function tags(reader: Reader, record: AXRecord): void {
         reader.u32();
         break;
       }
+      case 28: {
+        reader.u32();
+        reader.u32();
+        break;
+      }
       case 23: {
         record.role = reader.u8() === 1 ? "subscript" : "superscript";
         break;
@@ -388,6 +404,7 @@ function record(reader: Reader, roles: ReadonlyArray<string>): AXRecord {
   for (const flag of bits(mask, FLAGS)) out[flag] = true;
   if ((mask & SURFACE) !== 0) out.surface = true;
   if ((mask & ARIA_ROLE) !== 0) out.ariaRole = true;
+  if ((mask & LIST_ITEM) !== 0) out.listItem = true;
   if (!Number.isNaN(x)) out.bounds = { x, y, width, height };
   tags(reader, out);
   if (role === "StaticText") {
@@ -585,13 +602,17 @@ export function collapsedText(node: AXNode): string | undefined {
     : name;
 }
 
-function listItemText(node: AXNode): string | undefined {
-  if (
-    node.role !== "listitem" ||
-    node.ariaRole === true ||
-    (node.kind ?? "none") !== "none"
-  )
-    return undefined;
+function isListItem(node: AXNode): boolean {
+  return (
+    node.role === "listitem" &&
+    node.ariaRole !== true &&
+    node.listItem === true &&
+    (node.kind ?? "none") === "none"
+  );
+}
+
+function itemText(node: AXNode): string | undefined {
+  if (!isListItem(node)) return undefined;
   const texts = (node.children ?? []).filter(
     (child) => child.role !== "ListMarker",
   );
@@ -601,6 +622,44 @@ function listItemText(node: AXNode): string | undefined {
     .map((child) => (child.name ?? "").trim())
     .filter((text) => text !== "")
     .join(" ");
+}
+
+function textUnder(node: AXNode, parts: Array<string>): void {
+  const children = node.children ?? [];
+  for (const child of children) {
+    if (child.role === "ListMarker" || child.focusable === true) continue;
+    const name = child.name ?? "";
+    if (child.kind === "text" || (name !== "" && child.nameFrom !== "contents"))
+      parts.push(name);
+    else textUnder(child, parts);
+  }
+}
+
+function listItemText(node: AXNode): string | undefined {
+  const text = itemText(node);
+  if (text != null || !isListItem(node)) return text;
+  const parts: Array<string> = [];
+  textUnder(node, parts);
+  const joined = parts.join(" ").split(/\s+/).filter(Boolean).join(" ");
+  return joined === "" ? undefined : joined;
+}
+
+function isOpen(node: AXNode): boolean {
+  if (node.kind === "heading") return hasExposedChild(node);
+  return (
+    node.role === "treeitem" &&
+    node.focusable !== true &&
+    (node.children ?? []).some((child) => child.kind !== "text")
+  );
+}
+
+function hasExposedChild(node: AXNode): boolean {
+  return (node.children ?? []).some(
+    (child) =>
+      child.focusable === true ||
+      TABLE_PARTS.has(child.role) ||
+      hasExposedChild(child),
+  );
 }
 
 function labelText(node: AXNode): string | undefined {
@@ -674,10 +733,17 @@ function presentedName(node: AXNode, how: Presentation): string {
 }
 
 function shownAt(node: AXNode, how: Presentation): Array<AXNode> | undefined {
-  if (how.isTrimmed && listItemText(node) != null) return withMarkers(node);
+  if (how.isTrimmed && itemText(node) != null) return withMarkers(node);
   const isLeaf =
-    (node.kind != null && node.kind !== "none" && node.kind !== "embedded") ||
+    (node.kind != null &&
+      node.kind !== "none" &&
+      node.kind !== "embedded" &&
+      !(how.isCollapsed && isOpen(node))) ||
     (how.isCollapsed && collapsedText(node) != null) ||
+    (how.isCollapsed &&
+      (node.kind ?? "none") === "none" &&
+      (node.children ?? []).length === 0 &&
+      (node.name ?? "") !== "") ||
     (how.isTrimmed && (labelText(node) != null || isPopupList(node)));
   if (!isLeaf) return undefined;
   if (node.kind === "text" && presentedName(node, how) === "") return [];
@@ -702,6 +768,11 @@ function presented(
     ]);
     return;
   }
+  if (context.how.isTrimmed && listItemText(node) != null)
+    out.set(own, [
+      ...(out.get(own) ?? []),
+      { node, list: context.list, actions },
+    ]);
   const list =
     node.surface === true
       ? undefined

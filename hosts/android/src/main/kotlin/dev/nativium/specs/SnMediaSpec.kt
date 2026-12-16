@@ -19,6 +19,24 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal data class MediaCueShadow(
+  val x: Double,
+  val y: Double,
+  val blur: Double,
+  val color: List<Double>,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.x)
+    w.f64(this.y)
+    w.f64(this.blur)
+    w.array(this.color) { x1 -> this.f64(x1) }
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaCueShadow = MediaCueShadow(x = r.f64(), y = r.f64(), blur = r.f64(), color = r.array { this.f64() })
+  }
+}
+
 internal data class MediaCueRun(
   val text: String,
   val bold: Boolean,
@@ -28,6 +46,8 @@ internal data class MediaCueRun(
   val color: List<Double>,
   val background: List<Double>,
   val size: Double,
+  val family: String,
+  val shadows: List<MediaCueShadow>,
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.string(this.text)
@@ -38,15 +58,40 @@ internal data class MediaCueRun(
     w.array(this.color) { x1 -> this.f64(x1) }
     w.array(this.background) { x1 -> this.f64(x1) }
     w.f64(this.size)
+    w.string(this.family)
+    w.array(this.shadows) { x1 -> x1.write(this) }
   }
 
   companion object {
-    fun read(r: NativeReader): MediaCueRun = MediaCueRun(text = r.string(), bold = r.bool(), italic = r.bool(), underline = r.bool(), through = r.bool(), color = r.array { this.f64() }, background = r.array { this.f64() }, size = r.f64())
+    fun read(r: NativeReader): MediaCueRun = MediaCueRun(text = r.string(), bold = r.bool(), italic = r.bool(), underline = r.bool(), through = r.bool(), color = r.array { this.f64() }, background = r.array { this.f64() }, size = r.f64(), family = r.string(), shadows = r.array { MediaCueShadow.read(this) })
+  }
+}
+
+internal data class MediaCueOutline(
+  val start: Double,
+  val end: Double,
+  val width: Double,
+  val offset: Double,
+  val style: String,
+  val color: List<Double>,
+) : NativeRecord {
+  override fun write(w: NativeWriter) {
+    w.f64(this.start)
+    w.f64(this.end)
+    w.f64(this.width)
+    w.f64(this.offset)
+    w.string(this.style)
+    w.array(this.color) { x1 -> this.f64(x1) }
+  }
+
+  companion object {
+    fun read(r: NativeReader): MediaCueOutline = MediaCueOutline(start = r.f64(), end = r.f64(), width = r.f64(), offset = r.f64(), style = r.string(), color = r.array { this.f64() })
   }
 }
 
 internal data class MediaCue(
   val runs: List<MediaCueRun>,
+  val outlines: List<MediaCueOutline>,
   val left: Double,
   val width: Double,
   val textAlign: String,
@@ -56,6 +101,7 @@ internal data class MediaCue(
 ) : NativeRecord {
   override fun write(w: NativeWriter) {
     w.array(this.runs) { x1 -> x1.write(this) }
+    w.array(this.outlines) { x1 -> x1.write(this) }
     w.f64(this.left)
     w.f64(this.width)
     w.string(this.textAlign)
@@ -65,7 +111,7 @@ internal data class MediaCue(
   }
 
   companion object {
-    fun read(r: NativeReader): MediaCue = MediaCue(runs = r.array { MediaCueRun.read(this) }, left = r.f64(), width = r.f64(), textAlign = r.string(), line = r.f64(), snapToLines = r.bool(), lineAlign = r.string())
+    fun read(r: NativeReader): MediaCue = MediaCue(runs = r.array { MediaCueRun.read(this) }, outlines = r.array { MediaCueOutline.read(this) }, left = r.f64(), width = r.f64(), textAlign = r.string(), line = r.f64(), snapToLines = r.bool(), lineAlign = r.string())
   }
 }
 
@@ -329,7 +375,7 @@ internal data class SnMediaSize(
   }
 }
 
-internal abstract class SnMediaSpec : NativeModule("sn.media", "a76b04e8adddcfd1") {
+internal abstract class SnMediaSpec : NativeModule("sn.media", "7354f1d152af64d6") {
   final override val nativeSignatures: Array<String> = arrayOf("(I)D", "(DI)[B", "(D)V", "(DD)V", "(DZ)V", "(DI)[B", "(DZ)V", "(D)[B", "(DII)V", "(DILjava/nio/ByteBuffer;)V", "(DILjava/nio/ByteBuffer;)V", "", "", "", "", "", "", "", "", "", "", "", "", "", "")
 
   final override fun nativeObserve(slot: Int, active: Boolean, target: Double) {
