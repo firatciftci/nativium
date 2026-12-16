@@ -51,8 +51,8 @@ private let flagModal: UInt32 = 1 << 4
 private let flagSurface: UInt32 = 1 << 8
 private let flagAriaRole: UInt32 = 1 << 9
 private let flagInline: UInt32 = 1 << 11
-private let flagInlineFlow: UInt32 = 1 << 13
 private let flagStitchBreak: UInt32 = 1 << 12
+private let flagListItem: UInt32 = 1 << 13
 private let pseudoBit: UInt32 = 0x4000_0000
 private let actionScrollDown: UInt32 = 1 << 11
 private let actionScrollUp: UInt32 = 1 << 14
@@ -70,6 +70,7 @@ private let roleDescriptions: Dictionary<String, String> = [
   "complementary": "complementary", "form": "form", "search": "search", "note": "note",
   "contentinfo": "content information", "tabpanel": "tab panel", "dialog": "web dialog", "alert": "alert",
   "status": "application status", "log": "log", "timer": "timer", "tooltip": "tooltip",
+  "sectionheader": "section header", "sectionfooter": "section footer",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
 private let namedGroupRoles: Set<String> = ["Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic"]
@@ -141,6 +142,8 @@ struct AXItem: Equatable {
   var kind: UInt8 = 0
   var relevant: UInt8 = 0
   var source: UInt8 = 0
+  var roleDescription = ""
+  var block: UInt32 = 0
   var level: UInt32 = 0
   var hasPopup: UInt8 = 0
   var customActions: Array<AXCustomAction> = []
@@ -240,6 +243,8 @@ private struct Reader {
       case 22: item.relevant = u8()
       case 23: _ = u8()
       case 25: item.source = u8()
+      case 26: item.roleDescription = text()
+      case 27: item.block = u32()
       case 24:
         item.customActions = (0..<u32()).map { _ in
           let target = u32()
@@ -784,7 +789,6 @@ final class Accessibility {
     if let kind = Kind(rawValue: item.kind), kind != .none {
       if kind == .textField || kind == .searchField || kind == .adjustable, let field = control(id) {
         field.accessibilityLabel = item.source == nameFromPlaceholder ? nil : item.label
-        (field as? TextField)?.placeholderIsName = item.source == nameFromPlaceholder
         if kind == .searchField, !field.accessibilityTraits.contains(.searchField) {
           field.accessibilityTraits = field.accessibilityTraits.union(.searchField)
         }
@@ -847,16 +851,18 @@ final class Accessibility {
       out.append(element(id, in: container))
       return
     }
-    var block: UInt32?
     var breaker: UInt32 = 0
     var current = parents[id]
     while let node = current, let parent = items[node] {
-      if block == nil, parent.flags & flagInline == 0 { block = node }
-      if breaker == 0, parent.flags & flagStitchBreak != 0 { breaker = node }
-      if block != nil, breaker != 0 { break }
+      if parent.flags & flagStitchBreak != 0 {
+        breaker = node
+        break
+      }
+      if parent.flags & flagInline == 0 { break }
       current = parents[node]
     }
-    guard let block, items[block].map({ $0.flags & flagInlineFlow != 0 }) ?? false else {
+    let block = item.block
+    guard block != 0 else {
       closeRun()
       run = nil
       if !item.label.isEmpty { out.append(element(id, in: container)) }
@@ -875,7 +881,9 @@ final class Accessibility {
   }
 
   fileprivate func listItemText(_ item: AXItem) -> String? {
-    guard item.kind == Kind.none.rawValue, roleName(item.role) == "listitem", item.flags & flagAriaRole == 0 else {
+    guard item.kind == Kind.none.rawValue, roleName(item.role) == "listitem", item.flags & flagAriaRole == 0,
+      item.flags & flagListItem != 0
+    else {
       return nil
     }
     let texts = item.children.compactMap { items[$0] }.filter { roleName($0.role) != "ListMarker" }
@@ -933,7 +941,7 @@ final class Accessibility {
 
   fileprivate func containerLabel(_ id: UInt32) -> String? {
     guard let item = items[id] else { return nil }
-    let description = roleDescriptions[roleName(item.role)].map(webKitString)
+    let description = item.roleDescription.isEmpty ? roleDescriptions[roleName(item.role)].map(webKitString) : nil
     let role = roleName(item.role)
     let output = role == "status" && item.flags & flagAriaRole == 0 && item.label.isEmpty ? childText(item) : nil
     let name = role == "tooltip" || cellRoles.contains(role) ? "" : output ?? item.label

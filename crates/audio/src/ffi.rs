@@ -197,6 +197,17 @@ pub unsafe extern "C" fn sn_audio_decode(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn sn_audio_set_tracks(tracks: *const c_void) {
+    crate::set_tracks(tracks.cast());
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sn_audio_attach(id: u32, sink: SnAudioSink, error: *mut *mut c_char) {
+    let sink = sink.event.is_some().then(|| events(sink));
+    unsafe { report(crate::attach(id, sink), error) }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn sn_audio_release(id: u32) {
     crate::release(id);
 }

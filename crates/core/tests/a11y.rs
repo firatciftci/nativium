@@ -583,3 +583,19 @@ fn element_search_follows_tree_order_like_chromium() {
     assert_eq!(a11y.find(section, "HEADING_SAME", true), None);
     assert_eq!(a11y.find(HTML, "BOGUS", true), None);
 }
+
+#[test]
+fn text_stitches_within_its_layout_block() {
+    let mut ops = Ops::new();
+    let header = ops.element(BODY, "header", &[("style", "display: flex")]);
+    let name = ops.element(header, "span", &[]);
+    let alone = ops.text(name, "Pia Park");
+    let meta = ops.element(header, "span", &[]);
+    let first = ops.text(meta, "@piapar · ");
+    let time = ops.element(meta, "time", &[]);
+    let second = ops.text(time, "5m");
+    let mut core = ops.core();
+    let blocks = [alone, first, second].map(|id| core.accessibility().side(id).block);
+    assert_eq!(blocks, [name, meta, meta]);
+    assert!(!included(&mut core, meta));
+}

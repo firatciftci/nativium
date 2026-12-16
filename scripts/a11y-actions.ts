@@ -25,6 +25,9 @@ export type Described = {
   selected?: true;
   focused?: true;
   range?: number;
+  spoken?: string;
+  refused?: true;
+  role?: string;
 };
 
 export type Performed = {
@@ -38,6 +41,8 @@ export type Performed = {
     granularity: number;
     text: string;
   }>;
+  announced: Array<string>;
+  read?: Array<Described>;
 };
 
 export type Outcome = {
@@ -207,7 +212,9 @@ function describe(node: Described | null): string {
     node.selected === true && "selected",
     node.range != null && `range=${Math.round(node.range * 100) / 100}`,
   ].filter((state) => state !== false);
-  return `${kind} ${JSON.stringify(node.text === "" ? node.label : node.text)}${states.length > 0 ? ` [${states.join(" ")}]` : ""}`;
+  const role = node.role == null ? "" : ` role=${JSON.stringify(node.role)}`;
+  const name = node.spoken ?? (node.text === "" ? node.label : node.text);
+  return `${kind} ${JSON.stringify(name)}${role}${states.length > 0 ? ` [${states.join(" ")}]` : ""}${node.refused === true ? " refused" : ""}`;
 }
 
 function eventsByStep(log: Array<string>): Map<number, Array<string>> {
@@ -232,6 +239,16 @@ function performedLine(entry: Performed): string {
   return `${entry.ok ? "ok" : `failed on ${describe(entry.target)}`} focus=${describe(entry.focus)} input=${describe(entry.input)}${traversed.join("")}`;
 }
 
+export function stepLabel(step: A11yStep): string {
+  return [
+    step.action,
+    step.arg != null && JSON.stringify(step.arg),
+    step.find != null && `on ${JSON.stringify(step.find)}`,
+  ]
+    .filter((part) => part !== false)
+    .join(" ");
+}
+
 export async function runFlow(
   serial: string,
   server: SnapshotServer,
@@ -245,18 +262,18 @@ export async function runFlow(
   const events = eventsByStep(server.takeLog(name));
   const lines: Array<string> = [];
   for (const [index, step] of steps.entries()) {
-    const label = [
-      step.action,
-      step.arg != null && JSON.stringify(step.arg),
-      step.find != null && `on ${JSON.stringify(step.find)}`,
-    ]
-      .filter((part) => part !== false)
-      .join(" ");
+    const label = stepLabel(step);
     const performed = outcome.steps[index] ?? [];
-    for (const [count, entry] of performed.entries())
-      lines.push(
-        `${label}${performed.length > 1 ? ` #${count + 1}` : ""}: ${performedLine(entry)}`,
-      );
+    for (const [count, entry] of performed.entries()) {
+      const head = `${label}${performed.length > 1 ? ` #${count + 1}` : ""}:`;
+      if (entry.read == null)
+        lines.push(
+          `${head} ${performedLine(entry)}`,
+          ...entry.announced.map((spoken) => `  said ${spoken}`),
+        );
+      else
+        lines.push(head, ...entry.read.map((node) => `  > ${describe(node)}`));
+    }
     const logged = events.get(index) ?? [];
     for (const event of logged) lines.push(`  ${event}`);
   }

@@ -5,6 +5,8 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -18,11 +20,23 @@ namespace jsi = facebook::jsi;
 
 using Body = std::function<jsi::Value(jsi::Runtime &rt, const jsi::Value *args, size_t count)>;
 
-nativium::UnitPost post = nullptr;
-void *postContext = nullptr;
+struct Poster {
+  nativium::UnitPost post = nullptr;
+  void *context = nullptr;
+};
+
+std::mutex postersLock;
+std::map<void *, Poster> posters;
+
+Poster posterOf(jsi::Runtime &rt) {
+  std::lock_guard<std::mutex> lock(postersLock);
+  auto found = posters.find(&rt);
+  return found == posters.end() ? Poster{} : found->second;
+}
 
 struct Listener {
   jsi::Function callback;
+  Poster poster;
 };
 
 struct Pending {
@@ -48,18 +62,20 @@ void forget(void *runtime, void *data) {
 }
 
 void onEvent(void *context, uint32_t target, uint32_t kind, double a, double b) {
-  if (post == nullptr) return;
-  post(postContext, &deliver, new Pending{static_cast<Listener *>(context), target, kind, a, b});
+  auto *listener = static_cast<Listener *>(context);
+  if (listener->poster.post == nullptr) return;
+  listener->poster.post(listener->poster.context, &deliver, new Pending{listener, target, kind, a, b});
 }
 
 void onRelease(void *context) {
-  if (post != nullptr) post(postContext, &forget, context);
+  auto *listener = static_cast<Listener *>(context);
+  if (listener->poster.post != nullptr) listener->poster.post(listener->poster.context, &forget, context);
 }
 
 SnAudioSink sink(jsi::Runtime &rt, const jsi::Value *args, size_t count, size_t index) {
   if (index >= count || !args[index].isObject() || !args[index].getObject(rt).isFunction(rt))
     throw jsi::JSError(rt, "expected an audio event callback");
-  auto *listener = new Listener{args[index].getObject(rt).getFunction(rt)};
+  auto *listener = new Listener{args[index].getObject(rt).getFunction(rt), posterOf(rt)};
   return SnAudioSink{listener, &onEvent, &onRelease};
 }
 
@@ -143,9 +159,13 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_set_java_vm(void 
 }
 #endif
 
-extern "C" __attribute__((visibility("default"))) void sn_unit_set_post(void *, nativium::UnitPost hook, void *context) {
-  post = hook;
-  postContext = context;
+extern "C" __attribute__((visibility("default"))) void sn_unit_set_tracks(const void *tracks) {
+  sn_audio_set_tracks(tracks);
+}
+
+extern "C" __attribute__((visibility("default"))) void sn_unit_set_post(void *runtime, nativium::UnitPost hook, void *context) {
+  std::lock_guard<std::mutex> lock(postersLock);
+  posters[runtime] = Poster{hook, context};
 }
 
 extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *runtime, void *result) {
@@ -213,6 +233,13 @@ extern "C" __attribute__((visibility("default"))) void sn_unit_install(void *run
     auto [data, length] = view(rt, args, count, 2);
     char *error = nullptr;
     sn_audio_decode(whole(args, count, 0), whole(args, count, 1), data, length, &error);
+    check(rt, error);
+    return jsi::Value::undefined();
+  });
+  define(rt, host, "attach", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t count) -> jsi::Value {
+    char *error = nullptr;
+    SnAudioSink none{nullptr, nullptr, nullptr};
+    sn_audio_attach(whole(args, count, 0), count > 1 && args[1].isObject() ? sink(rt, args, count, 1) : none, &error);
     check(rt, error);
     return jsi::Value::undefined();
   });

@@ -297,7 +297,7 @@ pub fn expand(value: &str, keyword: bool) -> Vec<(String, String)> {
 }
 
 pub enum Picture {
-    Raster(Pixmap),
+    Raster(Pixmap, u8),
     Vector(Box<usvg::Tree>),
 }
 
@@ -312,13 +312,21 @@ impl Picture {
             .ok()
             .map(|tree| Self::Vector(Box::new(tree)))
         } else {
-            crate::canvas::image::decode(data).map(Self::Raster)
+            crate::canvas::image::decode(data)
+                .map(|pixmap| Self::Raster(pixmap, crate::canvas::image::exif_orientation(data)))
+        }
+    }
+
+    pub(crate) fn orientation(&self) -> u8 {
+        match self {
+            Self::Raster(_, orientation) => *orientation,
+            Self::Vector(_) => 1,
         }
     }
 
     pub(crate) fn natural(&self) -> [f32; 2] {
         match self {
-            Self::Raster(pixmap) => [pixmap.width() as f32, pixmap.height() as f32],
+            Self::Raster(pixmap, _) => [pixmap.width() as f32, pixmap.height() as f32],
             Self::Vector(tree) => [tree.size().width(), tree.size().height()],
         }
     }
@@ -615,7 +623,7 @@ fn draw_picture(
                 };
                 layer.fill_rect(target, &paint, placement, None);
             }
-            Picture::Raster(pixmap) => {
+            Picture::Raster(pixmap, _) => {
                 let Some(target) = Rect::from_xywh(target[0], target[1], target[2], target[3])
                 else {
                     continue;

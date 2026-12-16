@@ -1,4 +1,4 @@
-import type { Host } from "#host";
+import { nativeHost } from "#connection";
 import {
   dispatch,
   DOMException,
@@ -119,8 +119,7 @@ const released = new FinalizationRegistry<number>((id) => {
 });
 
 export function tracks(): TrackHost {
-  const found = (globalThis as typeof globalThis & { __nativium?: Host })
-    .__nativium?.tracks;
+  const found = nativeHost()?.tracks;
   if (found == null)
     throw new DOMException(
       "Media tracks are unavailable.",

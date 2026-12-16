@@ -262,7 +262,8 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
   platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
-                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"},
+                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -1051,7 +1052,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
   }
   nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
-  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units);
+  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units, sn_media_tracks());
   nativium::installUnit(rt, host, "recorder", "@rpath/NativiumRecorder.framework/NativiumRecorder", _units, sn_media_tracks());
   global.setProperty(rt, "__nativium", host);
 

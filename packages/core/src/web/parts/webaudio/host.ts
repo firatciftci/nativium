@@ -1,4 +1,4 @@
-import type { Host } from "#host";
+import { nativeHost } from "#connection";
 import { DOMException } from "#web/events";
 
 export type AudioEvents = (
@@ -32,6 +32,7 @@ export type AudioHost = {
   ) => void;
   readBytes: (id: number, method: string, out: Uint8Array) => void;
   decode: (context: number, request: number, bytes: Uint8Array) => void;
+  attach: (id: number, events: AudioEvents | null) => void;
   release: (id: number) => void;
 };
 
@@ -41,13 +42,15 @@ export const DONE = 3;
 export const COMPLETE = 4;
 export const DECODED = 5;
 export const FAILED = 6;
+export const PROCESS = 7;
+export const AUDIOPROCESS = 8;
+export const PROCESSORERROR = 9;
 
 const loaded: { host?: AudioHost | null } = {};
 
 export function audioHost(): AudioHost {
   if (loaded.host === undefined) {
-    const native = Reflect.get(globalThis, "__nativium") as Host | undefined;
-    loaded.host = native?.audio?.() ?? null;
+    loaded.host = nativeHost()?.audio?.() ?? null;
   }
   if (loaded.host == null)
     throw new DOMException("Web Audio is unavailable.", "NotSupportedError");

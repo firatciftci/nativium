@@ -288,7 +288,8 @@ pub struct Side {
     pub title_description: bool,
     pub inline: bool,
     pub stitch_break: bool,
-    pub inline_flow: bool,
+    pub list_item: bool,
+    pub block: NodeId,
 }
 
 fn breaks_stitching(element: &Element) -> bool {
@@ -753,6 +754,19 @@ fn inline_content(core: &Core, id: NodeId) -> bool {
         return false;
     }
     inline_children(core, id) == Some(true)
+}
+
+fn stitch_block(core: &Core, id: NodeId) -> NodeId {
+    let tree = core.tree();
+    let mut current = tree.flat_parent(id);
+    while let Some(parent) = current {
+        match core.style(parent).map(|style| style.display) {
+            Some(Display::Inline | Display::Contents) => current = tree.flat_parent(parent),
+            _ if inline_children(core, parent) == Some(true) => return parent,
+            _ => return 0,
+        }
+    }
+    0
 }
 
 fn inline_children(core: &Core, id: NodeId) -> Option<bool> {
@@ -1623,6 +1637,13 @@ impl Accessibility {
         let mut node = Node::new(Role::Label);
         node.set_value(text);
         self.carry(id, &mut node);
+        self.set_side(
+            id,
+            Side {
+                block: stitch_block(names.core, id),
+                ..Side::default()
+            },
+        );
         self.put(id, node);
         Exposure::Included
     }
@@ -1639,6 +1660,9 @@ impl Accessibility {
         let element = tree.element(id).expect("element");
         let tag = element.tag.as_str();
         let style = core.style(id);
+        let replaced = !is_pseudo(id)
+            && crate::tree::shows_generated_image(element)
+            && style.is_some_and(|style| style.generated.image().is_some());
         let option_like = ctx.in_select.is_some() && matches!(tag, "option" | "optgroup");
         let blocked = core.is_blocked(id);
         if ctx.leaf
@@ -1719,6 +1743,8 @@ impl Accessibility {
                 (false, true) => Role::TabList,
                 (false, false) => Role::Navigation,
             })
+        } else if replaced {
+            Some(Role::Image)
         } else {
             role::implicit(element, &scope)
         };
@@ -1903,7 +1929,8 @@ impl Accessibility {
                         tree.element(child)
                             .is_some_and(|child| child.tag == crate::tree::GENERATED_IMAGE)
                     })
-                || tag == "svg" && !exposes,
+                || tag == "svg" && !exposes
+                || replaced,
             in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
             unrendered: match tag {
                 _ if !element.svg || ctx.unrendered == Unrendered::Symbol => ctx.unrendered,
@@ -2120,6 +2147,12 @@ impl Accessibility {
                 .is_some_and(|title| name::normalize(title) == description);
         if !description.is_empty() {
             node.set_description(description);
+        }
+        if let Some(text) = element
+            .aria("aria-roledescription")
+            .filter(|text| role != Role::GenericContainer && !text.is_empty())
+        {
+            node.set_role_description(text);
         }
         let input = (tag == "input").then(|| role::input_type(element));
         if role::is_text_field(role) {
@@ -2381,7 +2414,11 @@ impl Accessibility {
                     .style(id)
                     .is_some_and(|style| style.display == Display::Inline),
                 stitch_break: breaks_stitching(element),
-                inline_flow: inline_children(names.core, id) == Some(true),
+                list_item: names
+                    .core
+                    .style(id)
+                    .is_some_and(|style| style.generated.list_item),
+                block: 0,
             },
         );
         let atomic = element

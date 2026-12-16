@@ -23,6 +23,8 @@ void sn_audio_read_floats(uint32_t id, const char *method, const double *args, s
                           char **error);
 void sn_audio_read_bytes(uint32_t id, const char *method, uint8_t *out, size_t length, char **error);
 void sn_audio_decode(uint32_t context, uint32_t request, const uint8_t *bytes, size_t length, char **error);
+void sn_audio_set_tracks(const void *tracks);
+void sn_audio_attach(uint32_t id, SnAudioSink sink, char **error);
 void sn_audio_release(uint32_t id);
 
 #ifdef __cplusplus

@@ -72,6 +72,8 @@ The capture starts Chrome with `--force-renderer-accessibility=complete`, which 
 
 The flows in `src/a11y-pages.ts` script what a TalkBack user does on a page: they move focus, close dialogs, adjust sliders, jump between headings and links, and read by word. On Android, a small instrumentation app in `ax-actions/` performs each step through `UiAutomation` and records where accessibility focus lands, and the page logs the DOM events that follow. The capture writes them to `platform/a11y-flows-android.json`.
 
+The app flows in the same file run the ladder apps the way a screen reader user does: read the screen from the top, tap controls by name, and type into fields. The capture starts each app's dev server, opens it in Safari or Chrome, and writes down what the screen reader reaches and where focus lands in `platform/a11y-apps-ios.json` or `platform/a11y-apps-android.json`. `pnpm device-a11y` runs the same flows in the app on the device. On Android, a read step moves the way TalkBack moves through web content. TalkBack asks Chrome, or the host, for the next element. On iOS, a read step lists the elements in the order VoiceOver visits them.
+
 This command shows the same pages and flows in the lab app on the device and prints each difference from the capture:
 
 ```sh

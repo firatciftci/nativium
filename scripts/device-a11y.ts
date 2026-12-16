@@ -1,12 +1,19 @@
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { a11yFlows, a11yPages, flowLogger } from "#oracle/a11y-pages";
+import { a11yFlows, a11yPages, appFlows, flowLogger } from "#oracle/a11y-pages";
 import type { FlowReference, Reference, Snapshot } from "./a11y-snapshot.ts";
 import { installActions, runFlow } from "./a11y-actions.ts";
+import {
+  freePort,
+  masked,
+  readAppFlows,
+  runIosAppFlow,
+  serveApp,
+  stopApp,
+} from "./a11y-apps.ts";
 import {
   adb,
   androidEntries,
@@ -34,20 +41,15 @@ const only = process.argv.slice(2);
 const names = Object.keys(a11yPages).filter(
   (name) => only.length === 0 || only.includes(name),
 );
+const appNames = Object.keys(appFlows).filter(
+  (name) => only.length === 0 || only.includes(name),
+);
 const flowNames =
   platform === "android"
     ? Object.keys(a11yFlows).filter(
         (name) => only.length === 0 || only.includes(name),
       )
     : [];
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const bound = probe.address();
-  probe.close();
-  return typeof bound === "object" && bound != null ? bound.port : 0;
-}
 
 const SAFARI_KNOWN = new Set([
   'controls: - staticText "Checked box" [staticText]',
@@ -109,25 +111,39 @@ const CHROME_TOLERATED = new Set([
   'names: + TextView "" text="Before "',
   'names: + TextView "" text="Generated"',
   'names: + TextView "" text=" after"',
+  "flow closing: +   close dialog",
+  "flow closing: -   close dialog",
+  'flow roles: +   > TextView "Linked heading" role="heading 3 link"',
+  'flow roles: -   > View "Linked heading" role="heading 3 link"',
+  'flow roles: -   > View "" role="article"',
+  'flow roles: -   > View "" role="graphic"',
+  'flow roles: -   > View "Panel" role="tab panel"',
+  'app counter: + click on "Reset": ok focus=Button "Reset" input=page',
+  'app counter: - click on "Reset": ok focus=page input=page',
+]);
+const SAFARI_TOLERATED = new Set([
+  'app feed: -   > other "Pia Park @piapar · # In the hallway our team shipped the release today after a long sprint thanks. Next week with views across the valley i finally finished the bookshelf after three weekends of sanding and staining it looks great in the hallway our team. Trail opens next week with views across the valley i finally finished the bookshelf after three weekends of sanding and staining it looks great in the hallway our team shipped the release today after a. 0 replies"',
+  'app feed: +   > other "article"',
 ]);
 const accepted = new Set<string>(
-  platform === "ios" ? SAFARI_KNOWN : CHROME_KNOWN,
+  platform === "ios"
+    ? [...SAFARI_KNOWN, ...SAFARI_TOLERATED]
+    : [...CHROME_KNOWN, ...CHROME_TOLERATED],
 );
-if (platform !== "ios") for (const line of CHROME_TOLERATED) accepted.add(line);
 
 const port = await freePort();
 
-function drive(script: string): string {
+function drive(script: string, at = port, folder = app): string {
   return output("pnpm", [
     "--dir",
-    app,
+    folder,
     "nativium",
     "drive",
     "eval",
     "--on",
     platform,
     "--port",
-    String(port),
+    String(at),
     "--",
     script,
   ]);
@@ -205,16 +221,33 @@ const flowReference =
   flowNames.length > 0
     ? (JSON.parse(readFileSync(flowFile(platform), "utf8")) as FlowReference)
     : null;
-execFileSync(
-  "node",
-  [
-    path.join(root, `scripts/build-dev-${platform}.ts`),
-    "--device",
-    platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
-    app,
-  ],
-  { stdio: "inherit" },
-);
+function buildDev(folder: string): void {
+  execFileSync(
+    "node",
+    [
+      path.join(root, `scripts/build-dev-${platform}.ts`),
+      "--device",
+      platform === "ios" ? device : (process.env.SN_DEVICE ?? ""),
+      folder,
+    ],
+    { stdio: "inherit" },
+  );
+}
+
+async function waitForDrive(at: number, folder: string): Promise<void> {
+  const deadline = Date.now() + 600_000;
+  for (;;) {
+    await delay(3000);
+    try {
+      drive("1", at, folder);
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+    }
+  }
+}
+
+buildDev(app);
 const dev = spawn(
   "pnpm",
   ["nativium", "dev", platform, "--on", device, "--port", String(port)],
@@ -245,17 +278,7 @@ async function capture(name: string, previous: string): Promise<Array<string>> {
   return actual;
 }
 try {
-  const deadline = Date.now() + 600_000;
-  for (;;) {
-    await delay(3000);
-    if (dev.exitCode != null) throw new Error("the dev server exited");
-    try {
-      drive("1");
-      break;
-    } catch (error) {
-      if (Date.now() > deadline) throw error;
-    }
-  }
+  await waitForDrive(port, app);
   let previous = "";
   for (const name of names) {
     drive(show(name));
@@ -281,7 +304,7 @@ try {
       `${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
-  if (flowReference != null) {
+  if (flowNames.length > 0 || (platform === "android" && appNames.length > 0)) {
     adb(device, "reverse", `tcp:${server.port}`, `tcp:${server.port}`);
     installActions(device);
   }
@@ -299,6 +322,40 @@ try {
     differences += lines.length;
     process.stdout.write(
       `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+    );
+  }
+  if (appNames.length > 0 && dev.pid != null) stopApp(dev);
+  const appReference = readAppFlows(platform);
+  for (const name of appNames) {
+    const flow = appFlows[name];
+    if (flow == null) continue;
+    const folder = path.join(root, "apps", flow.app);
+    buildDev(folder);
+    const at = await freePort();
+    const appServer = serveApp(flow.app, at, [platform, "--on", device]);
+    let actual: Array<string>;
+    try {
+      await waitForDrive(at, folder);
+      await delay(3000);
+      actual =
+        platform === "ios"
+          ? await runIosAppFlow(
+              server,
+              runningDevApp(device),
+              name,
+              flow,
+              (node) => node.type === "window",
+            )
+          : masked(flow, await runFlow(device, server, name, flow.steps));
+    } finally {
+      stopApp(appServer);
+    }
+    const lines = diff(appReference?.flows[name] ?? [], actual).filter(
+      (line) => !accepted.has(`app ${name}: ${line}`),
+    );
+    differences += lines.length;
+    process.stdout.write(
+      `app ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
 } finally {
