@@ -6,9 +6,31 @@ use taffy::{
 
 use super::inline::{Ruby, line_height};
 use super::{Content, Layout, Part};
+use crate::style::ComputedStyle;
 use crate::tree::NodeId;
 
 impl Layout<'_> {
+    fn em_trim(&self, child: usize, style: &ComputedStyle, ascent: f32, descent: f32) -> [f32; 2] {
+        let text: String = self.state.boxes[child]
+            .inline
+            .as_ref()
+            .map(|inline| inline.text.chars().filter(|&ch| ch != '\u{FFFC}').collect())
+            .unwrap_or_default();
+        let typo = self.measurer.measure(&text, style).typo;
+        let typo = if typo[0] > 0.0 {
+            typo
+        } else if ascent + descent > 0.0 {
+            let normal = ascent * style.font_size / (ascent + descent);
+            [normal, style.font_size - normal]
+        } else {
+            return [0.0; 2];
+        };
+        [
+            crate::device::floor((ascent - typo[0]).max(0.0)),
+            crate::device::floor((descent - typo[1]).max(0.0)),
+        ]
+    }
+
     pub(super) fn ruby_column(&mut self, ruby: NodeId, base: &[NodeId], text: NodeId) -> usize {
         let mut owned = Vec::new();
         let mut inline = self.build_inline(ruby, base, &mut owned);
@@ -106,31 +128,17 @@ impl Layout<'_> {
         let under = style.text.keyword("ruby-position") == "under";
         let between = style.text.keyword("ruby-align") == "space-between";
         let text_height = outputs.get(1).map_or(0.0, |output| output.size.height);
-        let em = |size: f32, ascent: f32, descent: f32| {
-            let total = ascent + descent;
-            if total <= 0.0 {
-                return [0.0; 2];
-            }
-            let normal = ascent * size / total;
-            [
-                (ascent - normal).max(0.0).floor(),
-                (descent - (size - normal)).max(0.0).floor(),
-            ]
-        };
-        let trim = em(style.font_size, metrics.ascent, metrics.descent);
-        let annotation = children
-            .get(1)
-            .and_then(|&text| self.state.boxes[text].element)
-            .and_then(|text| self.style(text))
-            .map(|text| {
-                let font = self.state.fonts.id(text, self.measurer);
-                let metrics = self.state.fonts.metrics(font);
-                (metrics.ascent, metrics.descent, text.font_size)
-            });
+        let trim = self.em_trim(children[0], style, metrics.ascent, metrics.descent);
+        let annotation = children.get(1).and_then(|&text| {
+            let style = self.style(self.state.boxes[text].element?)?;
+            let font = self.state.fonts.id(style, self.measurer);
+            let metrics = self.state.fonts.metrics(font);
+            let cut = self.em_trim(text, style, metrics.ascent, metrics.descent);
+            Some((metrics.ascent, metrics.descent, cut))
+        });
         let (over, below) = match (annotation, outputs.get(1)) {
-            (Some((ascent, descent, size)), Some(output)) => {
+            (Some((ascent, descent, cut)), Some(output)) => {
                 let base = output.baselines.first.unwrap_or(ascent);
-                let cut = em(size, ascent, descent);
                 (base - ascent + cut[0], base + descent - cut[1])
             }
             _ => (0.0, text_height),
@@ -170,8 +178,8 @@ impl Layout<'_> {
                 () => [inset.min(half); 2],
             };
             self.state.boxes[b].ruby = [
-                (-y).max(0.0),
-                (y + text_height - height).max(0.0),
+                (-(y + over)).max(0.0),
+                (y + below - height).max(0.0),
                 overhang[0],
                 overhang[1],
             ];

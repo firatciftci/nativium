@@ -169,7 +169,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
-  private fun used(segment: Segment, rtl: Boolean, out: FloatArray) {
+  private fun used(segment: Segment, rtl: Boolean, out: FloatArray, primary: () -> Float?) {
     val source = segment.mapped ?: segment.source
     val start = if (segment.mapped == null) segment.start else 0
     val end = segment.mapped?.length ?: segment.end
@@ -177,6 +177,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
       segment.paint.getFontMetrics(usedMetrics)
       extend(usedMetrics, out)
+      typo(usedMetrics, segment.paint.textSize, primary(), out)
       return
     }
     val count = end - start
@@ -189,6 +190,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val key = (font.sourceIdentifier.toLong() shl 32) or ((font.ttcIndex * 31 + (font.axes?.contentHashCode() ?: 0)).toLong() and 0xffffffffL)
       val known = fontMetrics.getOrPut(segment.paint) { HashMap() }.getOrPut(key) { Paint.FontMetrics().also { font.getMetrics(segment.paint, it) } }
       extend(known, out)
+      typo(known, segment.paint.textSize, font.file?.let { FontTables.read(it, font.ttcIndex) }?.getOrNull(4), out)
     }
   }
 
@@ -203,6 +205,15 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     val above = ascent + Math.floorDiv(gap, 2)
     out[12] = maxOf(out[12], above / density)
     out[13] = maxOf(out[13], (ascent + descent + gap - above) / density)
+  }
+
+  private fun typo(metrics: Paint.FontMetrics, size: Float, ratio: Float?, out: FloatArray) {
+    if (out.size < 16) return
+    val share = ratio?.takeIf { it > 0f } ?: (-metrics.ascent / (metrics.descent - metrics.ascent))
+    val em = (size * 64).roundToInt() / 64f
+    val ascent = (share * size * 64).roundToInt() / 64f
+    out[14] = maxOf(out[14], ascent / density)
+    out[15] = maxOf(out[15], (em - ascent) / density)
   }
 
   private fun outlineHeight(paint: TextPaint, glyph: String): Float {
@@ -258,14 +269,12 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     if (text.isNotEmpty()) {
       var width = 0f
       val extents = out.size > 13
-      if (extents) {
-        out[12] = 0f
-        out[13] = 0f
-      }
+      if (extents) out.fill(0f, 12, minOf(out.size, 16))
+      val primary by lazy { widths(family, weight, italic, keys[paint])?.getOrNull(4) }
       val rtl = java.text.Bidi(text, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).isRightToLeft
       for (segment in segments(text, paint, family, weight, italic)) {
         width += advance(segment, rtl)
-        if (extents) used(segment, rtl, out)
+        if (extents) used(segment, rtl, out) { primary }
       }
       out[0] = width / density
       if (out.size > 11) {
@@ -307,6 +316,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     out[8] = if (modern) paint.underlinePosition / density else 0f
     out[9] = if (modern) paint.underlineThickness / density else 0f
     out[10] = widths?.getOrNull(3)?.takeIf { it > 0f }?.let { it * size } ?: (outlineHeight(paint, "H") / density)
+    if (out.size > 15) {
+      out[14] = 0f
+      out[15] = 0f
+      typo(metrics, paint.textSize, widths?.getOrNull(4), out)
+    }
   }
 
   fun draw(
