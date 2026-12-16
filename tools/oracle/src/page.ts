@@ -100,7 +100,12 @@ await document.fonts.load("16px Ahem");
 document.body.replaceChildren();
 mount(component, { target: document.body });
 await Promise.allSettled(
-  [...document.images].map(async (image) => image.decode()),
+  [
+    ...document.images,
+    ...document.querySelectorAll<
+      SVGImageElement & Pick<HTMLImageElement, "decode">
+    >("image"),
+  ].map(async (image) => image.decode()),
 );
 if (
   [...document.querySelectorAll("*")].some((element) => {
