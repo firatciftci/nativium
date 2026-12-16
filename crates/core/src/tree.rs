@@ -277,11 +277,12 @@ impl Element {
 
     pub fn natural_size(&self, style: &crate::style::ComputedStyle) -> Option<(f32, f32)> {
         self.natural.as_ref().map(|natural| {
-            if self.unoriented(style) >= 5 {
+            let (width, height) = if self.unoriented(style) >= 5 {
                 (natural.size.1, natural.size.0)
             } else {
                 natural.size
-            }
+            };
+            (width * style.effective_zoom, height * style.effective_zoom)
         })
     }
 

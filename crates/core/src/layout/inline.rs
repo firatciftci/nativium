@@ -760,6 +760,8 @@ impl Layout<'_> {
                 }
                 let atomic = Inline::is_atomic_tag(&element.tag)
                     || (element.svg && element.tag == "svg")
+                    || crate::tree::shows_generated_image(element)
+                        && style.generated.image().is_some()
                     || Control::of(self.tree, node).is_some();
                 match style.display {
                     Display::Contents => {

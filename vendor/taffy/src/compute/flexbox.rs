@@ -1250,6 +1250,12 @@ fn determine_flex_base_size(
                     Line::FALSE,
                 )
             };
+            let min_content_main_size = match (child.aspect_ratio, child_known_dimensions.cross(dir)) {
+                (Some(ratio), Some(cross)) if child_cross_size_is_definite => {
+                    min_content_main_size.max(if dir.is_row() { cross * ratio } else { cross / ratio })
+                }
+                _ => min_content_main_size,
+            };
 
             // 4.5. Automatic Minimum Size of Flex Items
             // https://www.w3.org/TR/css-flexbox-1/#min-size-auto

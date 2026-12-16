@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { normalizePath } from "vite";
 import { expect, it } from "vitest";
 import { shimRuntime } from "#plugins";
 
@@ -19,7 +20,10 @@ const decodeFile = createRequire(parse5).resolve("entities/decode");
 const dist = pathToFileURL(path.dirname(decodeFile)).href;
 
 it("builds the HTML entity tables on first use instead of at startup", async () => {
-  const shimmed = shimRuntime(decodeFile, readFileSync(decodeFile, "utf8"));
+  const shimmed = shimRuntime(
+    normalizePath(decodeFile),
+    readFileSync(decodeFile, "utf8"),
+  );
   const directory = mkdtempSync(path.join(tmpdir(), "entities-"));
   const counter = { inits: 0 };
   Reflect.set(globalThis, "__entitiesCounter", counter);

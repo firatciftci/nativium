@@ -25,6 +25,12 @@ pub struct RenderNode {
 }
 
 #[napi(object)]
+pub struct ReplacedImage {
+    pub node: u32,
+    pub url: String,
+}
+
+#[napi(object)]
 pub struct FontSource {
     pub url: String,
     pub local: bool,
@@ -376,6 +382,18 @@ impl Core {
             .take_wanted_images()
             .iter()
             .map(|url| url.to_string())
+            .collect()
+    }
+
+    #[napi]
+    pub fn replaced_images(&self) -> Vec<ReplacedImage> {
+        self.inner
+            .replaced_images()
+            .into_iter()
+            .map(|(node, url)| ReplacedImage {
+                node,
+                url: url.to_string(),
+            })
             .collect()
     }
 

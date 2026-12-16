@@ -891,19 +891,31 @@ impl Core {
                 }
                 json!(out)
             }
-            Some("client") => self
-                .client_box(number("id") as NodeId)
-                .map_or(Value::Null, |size| json!(size)),
-            Some("offset") => match self.offset(number("id") as NodeId) {
-                Some(offset) => json!([
-                    offset.parent.map_or(-1.0, f64::from),
-                    offset.border_box.x - offset.reference[0],
-                    offset.border_box.y - offset.reference[1],
-                    offset.border_box.width,
-                    offset.border_box.height
-                ]),
-                None => Value::Null,
-            },
+            Some("client") => {
+                let id = number("id") as NodeId;
+                let size = self.client_box(id);
+                let zoom = self.effective_zoom(id);
+                size.map_or(Value::Null, |size| json!(size.map(|side| side / zoom)))
+            }
+            Some("offset") => {
+                let id = number("id") as NodeId;
+                let offset = self.offset(id);
+                let zoom = self.effective_zoom(id);
+                match offset {
+                    Some(offset) => json!([
+                        offset.parent.map_or(-1.0, f64::from),
+                        (offset.border_box.x - offset.reference[0]) / zoom,
+                        (offset.border_box.y - offset.reference[1]) / zoom,
+                        offset.border_box.width / zoom,
+                        offset.border_box.height / zoom
+                    ]),
+                    None => Value::Null,
+                }
+            }
+            Some("zoom") => {
+                self.update();
+                json!(self.effective_zoom(number("id") as NodeId))
+            }
             Some("pieces") => {
                 let mut out = Vec::new();
                 for part in parts_of(&parsed) {

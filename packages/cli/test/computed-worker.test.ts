@@ -22,7 +22,7 @@ const root = fileURLToPath(
   new URL("fixtures/computed-worker", import.meta.url),
 );
 const library = path.join(root, "node_modules/computed-lib");
-const WORKER = path.join("__nativium/deps/computed-lib@1.0.0/dist");
+const WORKER = "__nativium/deps/computed-lib@1.0.0/dist";
 
 const FILES: Record<string, string> = {
   "package.json": JSON.stringify({
