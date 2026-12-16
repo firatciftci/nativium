@@ -2331,6 +2331,29 @@ impl Accessibility {
         if let Some(level) = level {
             node.set_level(level);
         }
+        if matches!(
+            role,
+            Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader
+        ) {
+            let html = matches!(tag, "td" | "th");
+            let span = |attr: &str, aria: &str, max: usize| {
+                let value = if html {
+                    element.attr(attr)
+                } else {
+                    element.aria(aria)
+                };
+                value
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+                    .filter(|span| *span > 0)
+                    .map(|span| span.min(max))
+            };
+            if let Some(rows) = span("rowspan", "aria-rowspan", 65534) {
+                node.set_row_span(rows);
+            }
+            if let Some(columns) = span("colspan", "aria-colspan", 1000) {
+                node.set_column_span(columns);
+            }
+        }
         for (attr, set) in [
             (
                 "aria-posinset",

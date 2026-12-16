@@ -394,6 +394,7 @@ internal class Accessibility(
         25 -> item.source = buffer.get().toInt()
         26 -> item.roleDescription = text(buffer)
         27 -> buffer.int
+        28 -> buffer.position(buffer.position() + 8)
         else -> break
       }
     }

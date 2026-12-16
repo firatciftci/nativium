@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { a11yFlows, a11yPages, appFlows, flowLogger } from "#oracle/a11y-pages";
+import {
+  a11yFlows,
+  a11yPages,
+  a11yTables,
+  appFlows,
+  flowLogger,
+} from "#oracle/a11y-pages";
 import type { FlowReference, Reference, Snapshot } from "./a11y-snapshot.ts";
 import { installActions, runFlow } from "./a11y-actions.ts";
 import {
@@ -44,6 +50,12 @@ const names = Object.keys(a11yPages).filter(
 const appNames = Object.keys(appFlows).filter(
   (name) => only.length === 0 || only.includes(name),
 );
+const tableNames =
+  platform === "ios"
+    ? Object.keys(a11yTables).filter(
+        (name) => only.length === 0 || only.includes(name),
+      )
+    : [];
 const flowNames =
   platform === "android"
     ? Object.keys(a11yFlows).filter(
@@ -149,8 +161,65 @@ function drive(script: string, at = port, folder = app): string {
   ]);
 }
 
+type ReaderTable = {
+  label: string;
+  rows: number;
+  columns: number;
+  grid: Array<Array<string>>;
+  cells: Array<{ label: string; rows: Array<number>; columns: Array<number> }>;
+  rowHeaders: Array<Array<string>>;
+  columnHeaders: Array<Array<string>>;
+};
+
+function reader(): Array<ReaderTable> {
+  const text = output("pnpm", [
+    "--dir",
+    app,
+    "nativium",
+    "drive",
+    "reader",
+    "--on",
+    platform,
+    "--port",
+    String(port),
+  ]);
+  const tree = JSON.parse(text) as {
+    containers: Array<{ tables?: Array<ReaderTable> }>;
+  };
+  return tree.containers.flatMap((container) => container.tables ?? []);
+}
+
+function tableLines(tables: Array<ReaderTable>): Array<string> {
+  const span = (range: Array<number>): string => range.join("+");
+  const labels = (items: Array<string>): string =>
+    items.map((item) => JSON.stringify(item)).join(" | ");
+  return tables.flatMap((table) => [
+    `table ${JSON.stringify(table.label)} rows=${table.rows} columns=${table.columns}`,
+    ...table.grid.map((row, index) => `  row ${index}: ${labels(row)}`),
+    ...table.cells.map(
+      (cell) =>
+        `  cell ${JSON.stringify(cell.label)} rows=${span(cell.rows)} columns=${span(cell.columns)}`,
+    ),
+    ...table.rowHeaders.map(
+      (headers, index) => `  row ${index} headers: ${labels(headers)}`,
+    ),
+    ...table.columnHeaders.map(
+      (headers, index) => `  column ${index} headers: ${labels(headers)}`,
+    ),
+  ]);
+}
+
+function readTables(): Record<string, Array<string>> {
+  const file = path.join(root, "tools/oracle/platform/a11y-tables-ios.json");
+  return (
+    JSON.parse(readFileSync(file, "utf8")) as {
+      tables: Record<string, Array<string>>;
+    }
+  ).tables;
+}
+
 function show(name: string, logger = ""): string {
-  const page = a11yPages[name] ?? a11yFlows[name];
+  const page = a11yPages[name] ?? a11yFlows[name] ?? a11yTables[name];
   if (page == null) throw new Error(`unknown page ${name}`);
   return `(() => {
   for (const sheet of document.querySelectorAll('style, link[rel="stylesheet"]')) sheet.remove();
@@ -322,6 +391,16 @@ try {
     differences += lines.length;
     process.stdout.write(
       `flow ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
+    );
+  }
+  const tableReference = readTables();
+  for (const name of tableNames) {
+    drive(show(name));
+    await delay(1500);
+    const lines = diff(tableReference[name] ?? [], tableLines(reader()));
+    differences += lines.length;
+    process.stdout.write(
+      `tables ${name}: ${lines.length === 0 ? "matches" : `${lines.length} differences`}\n${lines.map((line) => `  ${line}\n`).join("")}`,
     );
   }
   if (appNames.length > 0 && dev.pid != null) stopApp(dev);

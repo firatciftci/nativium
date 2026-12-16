@@ -413,6 +413,18 @@ export const a11yFlows: Record<string, A11yFlow> = {
   },
 };
 
+export const a11yTables: Record<string, A11yPage> = {
+  table: { html: a11yPages.table?.html ?? "" },
+  spans: {
+    html: `<table>
+<caption>Spans</caption>
+<tr><th>Region</th><th colspan="2">Sales</th></tr>
+<tr><th scope="row" rowspan="2">North</th><td>1</td><td>2</td></tr>
+<tr><td>3</td><td>4</td></tr>
+</table>`,
+  },
+};
+
 export type AppFlow = { app: string; mask?: RegExp; steps: Array<A11yStep> };
 
 export const appFlows: Record<string, AppFlow> = {

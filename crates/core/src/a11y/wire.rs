@@ -50,6 +50,7 @@ pub const TAG_CUSTOM_ACTIONS: u8 = 24;
 pub const TAG_NAME_SOURCE: u8 = 25;
 pub const TAG_ROLE_DESCRIPTION: u8 = 26;
 pub const TAG_BLOCK: u8 = 27;
+pub const TAG_SPAN: u8 = 28;
 
 pub const KIND_TEXT: u8 = 1;
 pub const KIND_BUTTON: u8 = 2;
@@ -256,6 +257,12 @@ fn node(out: &mut Writer, id: NodeId, node: &Node, surface: bool, side: Side) {
     out.text(TAG_URL, node.url());
     out.text(TAG_ROLE_DESCRIPTION, node.role_description());
     out.count(TAG_BLOCK, (side.block != 0).then_some(side.block as usize));
+    let spans = (node.row_span(), node.column_span());
+    if spans != (None, None) {
+        out.u8(TAG_SPAN);
+        out.u32(spans.0.unwrap_or(1) as u32);
+        out.u32(spans.1.unwrap_or(1) as u32);
+    }
     out.number(TAG_NUMERIC_VALUE, node.numeric_value());
     out.number(TAG_MIN, node.min_numeric_value());
     out.number(TAG_MAX, node.max_numeric_value());

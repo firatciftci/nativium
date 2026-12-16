@@ -312,6 +312,11 @@ function tags(reader: Reader, record: AXRecord): void {
         reader.u32();
         break;
       }
+      case 28: {
+        reader.u32();
+        reader.u32();
+        break;
+      }
       case 23: {
         record.role = reader.u8() === 1 ? "subscript" : "superscript";
         break;

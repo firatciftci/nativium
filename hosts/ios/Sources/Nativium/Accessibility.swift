@@ -73,6 +73,7 @@ private let roleDescriptions: Dictionary<String, String> = [
   "sectionheader": "section header", "sectionfooter": "section footer",
 ]
 private let cellRoles: Set<String> = ["cell", "gridcell", "columnheader", "rowheader"]
+private let tableRoles: Set<String> = ["table", "grid", "treegrid"]
 private let namedGroupRoles: Set<String> = ["Abbr", "group", "toolbar", "table", "grid", "treegrid", "figure", "generic"]
 private let webCore = Bundle(identifier: "com.apple.WebCore")
 
@@ -144,6 +145,8 @@ struct AXItem: Equatable {
   var source: UInt8 = 0
   var roleDescription = ""
   var block: UInt32 = 0
+  var rowSpan = 1
+  var columnSpan = 1
   var level: UInt32 = 0
   var hasPopup: UInt8 = 0
   var customActions: Array<AXCustomAction> = []
@@ -245,6 +248,9 @@ private struct Reader {
       case 25: item.source = u8()
       case 26: item.roleDescription = text()
       case 27: item.block = u32()
+      case 28:
+        item.rowSpan = Int(u32())
+        item.columnSpan = Int(u32())
       case 24:
         item.customActions = (0..<u32()).map { _ in
           let target = u32()
@@ -473,6 +479,47 @@ final class AXList: UIAccessibilityElement {
     get { model.screenFrame(id) }
     set {}
   }
+}
+
+extension AXList: UIAccessibilityContainerDataTable, UIAccessibilityContainerDataTableCell {
+  func accessibilityDataTableCellElement(forRow row: Int, column: Int) -> (any UIAccessibilityContainerDataTableCell)? {
+    model.tableCell(table: id, row: row, column: column, in: self)
+  }
+
+  func accessibilityRowCount() -> Int { model.tableGrid(id)?.rows ?? 0 }
+
+  func accessibilityColumnCount() -> Int { model.tableGrid(id)?.columns ?? 0 }
+
+  func accessibilityHeaderElements(forRow row: Int) -> Array<any UIAccessibilityContainerDataTableCell>? {
+    model.tableHeaders(table: id, in: self) { $0.role == "rowheader" && $0.rows.contains(row) }
+  }
+
+  func accessibilityHeaderElements(forColumn column: Int) -> Array<any UIAccessibilityContainerDataTableCell>? {
+    model.tableHeaders(table: id, in: self) { $0.role == "columnheader" && $0.columns.contains(column) }
+  }
+
+  func accessibilityRowRange() -> NSRange { model.cellRange(id, rows: true) }
+
+  func accessibilityColumnRange() -> NSRange { model.cellRange(id, rows: false) }
+}
+
+extension AXElement: UIAccessibilityContainerDataTableCell {
+  func accessibilityRowRange() -> NSRange { model.cellRange(id, rows: true) }
+
+  func accessibilityColumnRange() -> NSRange { model.cellRange(id, rows: false) }
+}
+
+struct AXTableCell {
+  var id: UInt32
+  var role: String
+  var rows: Range<Int>
+  var columns: Range<Int>
+}
+
+struct AXTableGrid {
+  var rows = 0
+  var columns = 0
+  var cells: Array<AXTableCell> = []
 }
 
 @MainActor
@@ -928,10 +975,87 @@ final class Accessibility {
     return out
   }
 
+  fileprivate func tableGrid(_ table: UInt32) -> AXTableGrid? {
+    guard let item = items[table], tableRoles.contains(roleName(item.role)) else { return nil }
+    var rows: Array<UInt32> = []
+    func findRows(_ id: UInt32) {
+      guard let item = items[id] else { return }
+      let role = roleName(item.role)
+      if role == "row" { rows.append(id); return }
+      if tableRoles.contains(role) || cellRoles.contains(role) { return }
+      for child in item.children { findRows(child) }
+    }
+    for child in item.children { findRows(child) }
+    var grid = AXTableGrid()
+    var taken: Set<Array<Int>> = []
+    for (row, id) in rows.enumerated() {
+      var column = 0
+      for child in items[id]?.children ?? [] {
+        guard let cell = items[child], cellRoles.contains(roleName(cell.role)) else { continue }
+        while taken.contains([row, column]) { column += 1 }
+        let span = AXTableCell(
+          id: child, role: roleName(cell.role), rows: row..<(row + max(cell.rowSpan, 1)),
+          columns: column..<(column + max(cell.columnSpan, 1))
+        )
+        for r in span.rows { for c in span.columns { taken.insert([r, c]) } }
+        grid.cells.append(span)
+        grid.rows = max(grid.rows, span.rows.upperBound)
+        grid.columns = max(grid.columns, span.columns.upperBound)
+        column = span.columns.upperBound
+      }
+      grid.rows = max(grid.rows, row + 1)
+    }
+    return grid
+  }
+
+  private func enclosing(_ id: UInt32, roles: Set<String>) -> UInt32? {
+    var current: UInt32? = id
+    while let node = current {
+      if let item = items[node], roles.contains(roleName(item.role)) { return node }
+      current = parents[node]
+    }
+    return nil
+  }
+
+  fileprivate func cellRange(_ id: UInt32, rows: Bool) -> NSRange {
+    guard let cell = enclosing(id, roles: cellRoles), let table = enclosing(cell, roles: tableRoles),
+      let found = tableGrid(table)?.cells.first(where: { $0.id == cell })
+    else { return NSRange(location: NSNotFound, length: 0) }
+    let range = rows ? found.rows : found.columns
+    return NSRange(location: range.lowerBound, length: range.count)
+  }
+
+  private func element(for cell: UInt32, in elements: Array<Any>) -> (any UIAccessibilityContainerDataTableCell)? {
+    for element in elements {
+      if let list = element as? AXList {
+        if list.id == cell { return list }
+        if let found = self.element(for: cell, in: list.elements) { return found }
+      } else if let leaf = element as? AXElement, enclosing(leaf.id, roles: cellRoles) == cell {
+        return leaf
+      }
+    }
+    return nil
+  }
+
+  fileprivate func tableCell(table: UInt32, row: Int, column: Int, in list: AXList)
+    -> (any UIAccessibilityContainerDataTableCell)?
+  {
+    guard let cell = tableGrid(table)?.cells.first(where: { $0.rows.contains(row) && $0.columns.contains(column) })
+    else { return nil }
+    return element(for: cell.id, in: list.elements)
+  }
+
+  fileprivate func tableHeaders(table: UInt32, in list: AXList, where matches: (AXTableCell) -> Bool)
+    -> Array<any UIAccessibilityContainerDataTableCell>
+  {
+    (tableGrid(table)?.cells ?? []).filter(matches).compactMap { element(for: $0.id, in: list.elements) }
+  }
+
   fileprivate func containerType(_ item: AXItem) -> UIAccessibilityContainerType? {
     let role = roleName(item.role)
     if listRoles.contains(role) { return .list }
     if cellRoles.contains(role), item.selected == 2 { return UIAccessibilityContainerType.none }
+    if tableRoles.contains(role) { return .dataTable }
     if landmarkRoles.contains(role) { return .landmark }
     if roleDescriptions[role] != nil || (namedGroupRoles.contains(role) && !item.label.isEmpty) {
       return .semanticGroup
@@ -1134,6 +1258,43 @@ final class Accessibility {
     return out
   }
 
+  private func dataTables(_ entries: Array<Any>) -> Array<AXList> {
+    entries.flatMap { entry -> Array<AXList> in
+      guard let list = entry as? AXList else { return [] }
+      return (list.accessibilityContainerType == .dataTable ? [list] : []) + dataTables(list.elements)
+    }
+  }
+
+  private func tableJSON(_ table: AXList) -> Dictionary<String, Any> {
+    let rows = table.accessibilityRowCount()
+    let columns = table.accessibilityColumnCount()
+    func label(_ cell: (any UIAccessibilityContainerDataTableCell)?) -> String {
+      (cell as? NSObject)?.accessibilityLabel ?? ""
+    }
+    func range(_ value: NSRange) -> Array<Int> { value.location == NSNotFound ? [] : [value.location, value.length] }
+    let grid = (0..<rows).map { row in
+      (0..<columns).map { column in label(table.accessibilityDataTableCellElement(forRow: row, column: column)) }
+    }
+    var cells: Array<Dictionary<String, Any>> = []
+    for row in grid.indices {
+      for column in grid[row].indices {
+        guard let cell = table.accessibilityDataTableCellElement(forRow: row, column: column),
+          !cells.contains(where: { ($0["object"] as AnyObject?) === (cell as AnyObject) })
+        else { continue }
+        cells.append([
+          "object": cell as AnyObject, "label": label(cell), "rows": range(cell.accessibilityRowRange()),
+          "columns": range(cell.accessibilityColumnRange()),
+        ])
+      }
+    }
+    return [
+      "label": table.accessibilityLabel ?? "", "rows": rows, "columns": columns, "grid": grid,
+      "cells": cells.map { $0.filter { $0.key != "object" } },
+      "rowHeaders": (0..<rows).map { (table.accessibilityHeaderElements(forRow: $0) ?? []).map(label) },
+      "columnHeaders": (0..<columns).map { (table.accessibilityHeaderElements(forColumn: $0) ?? []).map(label) },
+    ]
+  }
+
   func readerJSON() -> String {
     isForced = true
     activate()
@@ -1179,6 +1340,7 @@ final class Accessibility {
       containers.append([
         "surface": surface == noNode ? 0 : surface, "elements": entries,
         "next": walk(objects, forward: true), "previous": walk(objects, forward: false),
+        "tables": dataTables(top).map(tableJSON),
       ])
     }
     let title = items[root]?.label ?? ""
