@@ -52,7 +52,11 @@ const route: Route = async (root, probe) => {
     };
   };
   const first = await place();
-  probe.observe("first", first);
+  probe.observe("first", {
+    x: first.x,
+    placement: first.placement,
+    arrowX: first.arrowX,
+  });
   probe.equal("placement", first.placement, "bottom");
   probe.near("y below reference", first.y, 158, 0.5);
   probe.near("x shifted into view", first.x, 5, 0.5);

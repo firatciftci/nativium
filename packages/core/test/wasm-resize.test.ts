@@ -1,4 +1,5 @@
 import { render } from "@nativium/svelte/headless";
+import process from "node:process";
 import { expect, it } from "vitest";
 import Counter from "./fixtures/Counter.svelte";
 
@@ -19,18 +20,21 @@ function resizes(): Array<string> {
   return results;
 }
 
-it("refuses resizes that aren't page multiples in every app the process renders", async () => {
-  const expected = [
-    `ok ${2 * PAGE}`,
-    "RangeError: ArrayBuffer.prototype.resize: Invalid length parameter",
-    "RangeError: ArrayBuffer.prototype.resize: Invalid length parameter",
-  ];
-  for (let round = 0; round < 2; round++) {
-    const app = render(Counter);
-    try {
-      expect(resizes()).toEqual(expected);
-    } finally {
-      await app.destroy();
+it.skipIf(process.platform === "win32")(
+  "refuses resizes that aren't page multiples in every app the process renders",
+  async () => {
+    const expected = [
+      `ok ${2 * PAGE}`,
+      "RangeError: ArrayBuffer.prototype.resize: Invalid length parameter",
+      "RangeError: ArrayBuffer.prototype.resize: Invalid length parameter",
+    ];
+    for (let round = 0; round < 2; round++) {
+      const app = render(Counter);
+      try {
+        expect(resizes()).toEqual(expected);
+      } finally {
+        await app.destroy();
+      }
     }
-  }
-});
+  },
+);

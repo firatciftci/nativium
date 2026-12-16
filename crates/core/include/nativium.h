@@ -7,8 +7,6 @@
 
 typedef struct FontBox FontBox;
 
-typedef struct Rect Rect;
-
 typedef struct SnCodec SnCodec;
 
 typedef struct SnCore SnCore;
@@ -126,6 +124,8 @@ typedef struct {
   bool visible;
   bool clips;
   bool clip_content;
+  float clip_inset[4];
+  float clip_radii[8];
   float opacity;
   SnColor background;
   float border_width[4];
@@ -182,6 +182,8 @@ typedef struct {
   uint64_t clip;
   uint64_t mask;
   uint8_t text_orientation;
+  bool pixelated;
+  uint8_t image_orientation;
 } SnNode;
 
 typedef struct {
@@ -280,6 +282,9 @@ typedef struct {
   const SnStop *stops;
   size_t stop_count;
   float resolution;
+  uint8_t blend;
+  bool pixelated;
+  bool unoriented;
 } SnLayer;
 
 typedef struct {
@@ -298,6 +303,17 @@ typedef struct {
 } SnEdge;
 
 typedef struct {
+  SnLayer layer;
+  float area[4];
+  float slice[4];
+  uint8_t percent[4];
+  bool fill;
+  float widths[4];
+  uint8_t repeat[2];
+  float scale;
+} SnBorderImage;
+
+typedef struct {
   const SnShadow *shadows;
   size_t shadow_count;
   const SnLayer *layers;
@@ -313,6 +329,7 @@ typedef struct {
   size_t hole_count;
   const float (*clips)[4];
   size_t clip_count;
+  SnBorderImage border_image;
 } SnPaint;
 
 typedef struct {
@@ -701,7 +718,11 @@ SnPaint sn_core_paint(SnCore *core, uint32_t id);
 
 SnTextPaint sn_core_text_paint(SnCore *core, uint32_t id);
 
+size_t sn_border_image_pieces(const SnBorderImage *image, float width, float height, float *out);
+
 void sn_layer_tile(const SnLayer *layer, float width, float height, float ratio, float *out);
+
+uint32_t sn_csp_check(SnStr policy, SnStr directive, SnStr url);
 
 size_t sn_font_palette(SnStr program,
                        const uint8_t *table,
@@ -735,6 +756,10 @@ SnBytes sn_core_a11y_tree(SnCore *core);
 SnBytes sn_core_a11y_changes(SnCore *core);
 
 SnIds sn_core_a11y_focus_order(SnCore *core);
+
+uint32_t sn_core_a11y_find(SnCore *core, uint32_t start, SnStr key, bool forwards);
+
+SnStr sn_core_a11y_find_keys(void);
 
 SnStr sn_core_a11y_role_name(uint8_t role);
 

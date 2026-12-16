@@ -1,4 +1,5 @@
 //! Alignment of tracks and final positioning of items
+use super::subgrid::SubgridContext;
 use super::types::GridTrack;
 use crate::compute::common::alignment::{
     apply_alignment_fallback, child_first_baseline, compute_alignment_offset, resolve_self_alignment_safety,
@@ -8,6 +9,7 @@ use crate::style::{
     AlignContent, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, CoreStyle, GridItemStyle, Overflow,
     Position,
 };
+use crate::style_helpers::TaffyAuto;
 use crate::tree::{
     Layout, LayoutInput, LayoutPartialTreeExt, NodeId, OofCandidates, RequestedAxis, RunMode, SizingMode,
 };
@@ -19,7 +21,7 @@ use crate::compute::common::scrollable_overflow::{
     ScrollableOverflowContainer, compute_scrollable_overflow_contribution,
 };
 use crate::compute::common::sizing_keyword::{SizingKeywordResolution, resolve_sizing_keyword};
-use crate::{AbsoluteAxis, BoxSizing, Direction, LayoutGridContainer};
+use crate::{AbsoluteAxis, BoxSizing, Dimension, Direction, LayoutGridContainer};
 
 /// Align the grid tracks within the grid according to the align-content (rows) or
 /// justify-content (columns) property. This only does anything if the size of the
@@ -86,6 +88,59 @@ pub(super) fn align_tracks(
     }
 }
 
+/// Measure a grid item, passing through the subgrid context (adopted tracks) if the item is a subgrid
+fn measure_maybe_subgridded(
+    tree: &mut impl LayoutGridContainer,
+    node: NodeId,
+    subgrid_ctx: Option<&SubgridContext>,
+    known_dimensions: Size<Option<f32>>,
+    parent_size: Size<Option<f32>>,
+    available_space: Size<AvailableSpace>,
+    axis: RequestedAxis,
+) -> Size<f32> {
+    if subgrid_ctx.is_none() {
+        let measure = |tree: &mut _, axis| {
+            LayoutPartialTreeExt::measure_child_size(
+                tree,
+                node,
+                known_dimensions,
+                parent_size,
+                available_space,
+                SizingMode::InherentSize,
+                axis,
+                Line::FALSE,
+            )
+        };
+        return match axis {
+            RequestedAxis::Horizontal => Size { width: measure(tree, AbsoluteAxis::Horizontal), height: 0.0 },
+            RequestedAxis::Vertical => Size { width: 0.0, height: measure(tree, AbsoluteAxis::Vertical) },
+            RequestedAxis::Both => tree.measure_child_size_both(
+                node,
+                known_dimensions,
+                parent_size,
+                available_space,
+                SizingMode::InherentSize,
+                Line::FALSE,
+            ),
+        };
+    }
+    tree.compute_grid_child_layout(
+        node,
+        LayoutInput {
+            known_dimensions,
+            known_dimensions_are_definite: Size { width: true, height: true },
+            parent_size,
+            available_space,
+            sizing_mode: SizingMode::InherentSize,
+            axis,
+            run_mode: RunMode::ComputeSize,
+            vertical_margins_are_collapsible: Line::FALSE,
+        },
+        subgrid_ctx,
+    )
+    .size
+}
+
 /// Align and size a grid item into it's final position
 #[allow(clippy::too_many_arguments)]
 pub(super) fn align_and_position_item(
@@ -102,8 +157,15 @@ pub(super) fn align_and_position_item(
     #[cfg(feature = "content_size")] padding_box_inset: Rect<f32>,
     #[cfg(feature = "content_size")] overflow_container: &ScrollableOverflowContainer,
     bubbled_candidates: &mut OofCandidates,
-) -> (Rect<f32>, f32, f32, Option<f32>) {
+    subgrid_ctx: Option<&SubgridContext>,
+) -> (Rect<f32>, f32, f32, Option<f32>, Option<f32>) {
     let grid_area_size = Size { width: grid_area.right - grid_area.left, height: grid_area.bottom - grid_area.top };
+
+    // Whether the item is itself a grid container which is subgridded in each axis. In a
+    // subgridded axis the item's size styles do not apply and it is always stretched to
+    // cover its grid area. See <https://www.w3.org/TR/css-grid-2/#subgrid-box-alignment>
+    let subgridded_width = subgrid_ctx.is_some_and(|ctx| ctx.columns.is_some());
+    let subgridded_height = subgrid_ctx.is_some_and(|ctx| ctx.rows.is_some());
 
     let style = tree.get_grid_child_style(node);
 
@@ -118,16 +180,24 @@ pub(super) fn align_and_position_item(
     // The horizontal axis is the inline axis (Taffy only supports horizontal-tb); the vertical
     // (block) axis resolves them to plain start/end.
     let item_direction = style.direction();
-    let justify_self = style.justify_self().unwrap_or(container_alignment_styles.horizontal).resolve_self_relative(
-        item_direction,
-        direction,
-        true,
-    );
-    let align_self = style.align_self().unwrap_or(container_alignment_styles.vertical).resolve_self_relative(
-        item_direction,
-        direction,
-        false,
-    );
+    let justify_self = if subgridded_width {
+        AlignSelf::STRETCH
+    } else {
+        style.justify_self().unwrap_or(container_alignment_styles.horizontal).resolve_self_relative(
+            item_direction,
+            direction,
+            true,
+        )
+    };
+    let align_self = if subgridded_height {
+        AlignSelf::STRETCH
+    } else {
+        style.align_self().unwrap_or(container_alignment_styles.vertical).resolve_self_relative(
+            item_direction,
+            direction,
+            false,
+        )
+    };
 
     let position = style.position();
     let inset_horizontal = style
@@ -149,23 +219,39 @@ pub(super) fn align_and_position_item(
     let box_sizing_adjustment =
         if style.box_sizing() == BoxSizing::ContentBox { padding_border_size } else { Size::ZERO };
 
-    let size_style = style.size();
+    // Size styles do not apply to a subgrid in its subgridded axis/axes
+    let mut size_style = style.size();
+    if subgridded_width {
+        size_style.width = Dimension::AUTO;
+    }
+    if subgridded_height {
+        size_style.height = Dimension::AUTO;
+    }
     let inherent_size = size_style
         .maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
-    let min_size = style
+    let mut min_size = style
         .min_size()
         .maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis))
         .maybe_add(box_sizing_adjustment)
         .or(padding_border_size.map(Some))
         .maybe_max(padding_border_size)
         .maybe_apply_aspect_ratio(aspect_ratio);
-    let max_size = style
+    let mut max_size = style
         .max_size()
         .maybe_resolve(containing_block_size, |val, basis| tree.calc(val, basis))
         .maybe_apply_aspect_ratio(aspect_ratio)
         .maybe_add(box_sizing_adjustment);
+
+    if subgridded_width {
+        min_size.width = None;
+        max_size.width = None;
+    }
+    if subgridded_height {
+        min_size.height = None;
+        max_size.height = None;
+    }
 
     // Resolve `normal` alignment (the default if alignment is set on neither the parent or the node itself)
     // Note: if the child has a preferred aspect ratio but neither width or height are set, then the width is stretched
@@ -237,16 +323,16 @@ pub(super) fn align_and_position_item(
         (
             Some(Some(SizingKeywordResolution::Measure(available_width))),
             Some(Some(SizingKeywordResolution::Measure(available_height))),
-        ) if !position.is_out_of_flow() => tree
-            .measure_child_size_both(
-                node,
-                Size::NONE,
-                containing_block_size.map(Option::Some),
-                Size { width: *available_width, height: *available_height },
-                SizingMode::InherentSize,
-                Line::FALSE,
-            )
-            .map(Option::Some),
+        ) if !position.is_out_of_flow() => measure_maybe_subgridded(
+            tree,
+            node,
+            subgrid_ctx,
+            Size::NONE,
+            containing_block_size.map(Option::Some),
+            Size { width: *available_width, height: *available_height },
+            RequestedAxis::Both,
+        )
+        .map(Option::Some),
         _ => Size::NONE,
     };
 
@@ -265,18 +351,19 @@ pub(super) fn align_and_position_item(
             return Some(match resolution {
                 SizingKeywordResolution::Exact(width) => width,
                 SizingKeywordResolution::Measure(available_width) => keyword_measured_size.width.unwrap_or_else(|| {
-                    tree.measure_child_size(
+                    measure_maybe_subgridded(
+                        tree,
                         node,
+                        subgrid_ctx,
                         Size::NONE,
                         containing_block_size.map(Option::Some),
                         Size {
                             width: available_width,
                             height: AvailableSpace::Definite(grid_area_minus_item_margins_size.height),
                         },
-                        SizingMode::InherentSize,
-                        AbsoluteAxis::Horizontal,
-                        Line::FALSE,
+                        RequestedAxis::Horizontal,
                     )
+                    .width
                 }),
             });
         }
@@ -315,8 +402,10 @@ pub(super) fn align_and_position_item(
                 SizingKeywordResolution::Measure(available_height) => {
                     height_is_definite = false;
                     keyword_measured_size.height.unwrap_or_else(|| {
-                        tree.measure_child_size(
+                        measure_maybe_subgridded(
+                            tree,
                             node,
+                            subgrid_ctx,
                             Size { width, height: None },
                             containing_block_size.map(Option::Some),
                             Size {
@@ -325,10 +414,9 @@ pub(super) fn align_and_position_item(
                                     .unwrap_or(AvailableSpace::Definite(grid_area_minus_item_margins_size.width)),
                                 height: available_height,
                             },
-                            SizingMode::InherentSize,
-                            AbsoluteAxis::Vertical,
-                            Line::FALSE,
+                            RequestedAxis::Vertical,
                         )
+                        .height
                     })
                 }
             });
@@ -369,19 +457,21 @@ pub(super) fn align_and_position_item(
         Size { width, height }
     };
 
-    let mut layout_output = tree.compute_child_layout(
-        node,
-        LayoutInput {
-            run_mode: RunMode::PerformLayout,
-            sizing_mode: SizingMode::InherentSize,
-            axis: RequestedAxis::Both,
-            known_dimensions: size,
-            known_dimensions_are_definite: Size { width: true, height: height_is_definite },
-            parent_size: containing_block_size.map(Option::Some),
-            available_space: grid_area_minus_item_margins_size.map(AvailableSpace::Definite),
-            vertical_margins_are_collapsible: Line::FALSE,
-        },
-    );
+    let layout_input = LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        sizing_mode: SizingMode::InherentSize,
+        axis: RequestedAxis::Both,
+        known_dimensions: size,
+        known_dimensions_are_definite: Size { width: true, height: height_is_definite },
+        parent_size: containing_block_size.map(Option::Some),
+        available_space: grid_area_minus_item_margins_size.map(AvailableSpace::Definite),
+        vertical_margins_are_collapsible: Line::FALSE,
+    };
+    let mut layout_output = if subgrid_ctx.is_some() {
+        tree.compute_grid_child_layout(node, layout_input, subgrid_ctx)
+    } else {
+        tree.compute_child_layout(node, layout_input)
+    };
 
     // Resolve final size
     let Size { width, height } = size.unwrap_or(layout_output.size).maybe_clamp(min_size, max_size);
@@ -459,7 +549,9 @@ pub(super) fn align_and_position_item(
     let contribution = Rect::ZERO;
 
     let baseline = child_first_baseline(layout_output.baselines.first, height, overflow.y);
-    (contribution, y_without_relative_offset, height, baseline)
+    let last_baseline =
+        child_first_baseline(layout_output.baselines.last.or(layout_output.baselines.first), height, overflow.y);
+    (contribution, y_without_relative_offset, height, baseline, last_baseline)
 }
 
 /// Align and size a grid item along a single axis

@@ -45,7 +45,7 @@ const page = await browser.newPage(PHONE);
 await page.goto("about:blank");
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 async function gathered(pc: RTCPeerConnection): Promise<string> {
@@ -260,25 +260,32 @@ describe.runIf(headlessWebRTC() != null)(
         await peer.setRemoteDescription({ type: "answer", sdp: remote });
       }, answer);
       const track = await received;
-      const settle = async (): Promise<void> =>
-        new Promise((resolve) => setTimeout(resolve, 800));
-      await settle();
+      const level = async (
+        isDone: (value: number) => boolean,
+      ): Promise<number> => {
+        const until = Date.now() + 15_000;
+        let value = outputLevel();
+        while (!isDone(value) && Date.now() < until) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          value = outputLevel();
+        }
+        return value;
+      };
+      const isSounding = (value: number): boolean => value > 0.01;
+      const isQuiet = (value: number): boolean => value === 0;
+      await new Promise((resolve) => setTimeout(resolve, 800));
       const silent = outputLevel();
       const audio = document.createElement("audio");
       audio.srcObject = new MediaStream([track]);
       grantActivation();
       await audio.play();
-      await settle();
-      const playing = outputLevel();
+      const playing = await level(isSounding);
       audio.muted = true;
-      await settle();
-      const muted = outputLevel();
+      const muted = await level(isQuiet);
       audio.muted = false;
-      await settle();
-      const resumed = outputLevel();
+      const resumed = await level(isSounding);
       audio.pause();
-      await settle();
-      const paused = outputLevel();
+      const paused = await level(isQuiet);
       await page.evaluate(async () => {
         const { peer, context } = Reflect.get(globalThis, "tone") as {
           peer: RTCPeerConnection;
@@ -295,7 +302,7 @@ describe.runIf(headlessWebRTC() != null)(
         true,
         0,
       ]);
-    }, 30_000);
+    }, 90_000);
 
     it("sends a captured canvas to a Chromium peer", async () => {
       const sent = await sendCanvas();

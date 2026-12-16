@@ -405,6 +405,7 @@ dialog:modal {
   max-width: calc(100% - 6px - 2em);
   max-height: calc(100% - 6px - 2em);
   user-select: text;
+  overlay: auto !important;
 }
 
 [popover] {
@@ -426,6 +427,10 @@ dialog:modal {
 
 dialog:popover-open {
   display: block;
+}
+
+[popover]:popover-open {
+  overlay: auto !important;
 }
 
 ::backdrop {
@@ -491,6 +496,7 @@ dialog::backdrop {
   height: 100% !important;
   transform: none !important;
   object-fit: contain;
+  overlay: auto !important;
 }
 
 iframe:fullscreen {
@@ -568,10 +574,34 @@ iframe,
 embed,
 object {
   overflow: clip;
+  overflow-clip-margin: content-box;
+}
+
+input[type="image" i],
+select:not(:-sn-list-box),
+svg|svg:not(:root) {
+  overflow-clip-margin: content-box;
 }
 
 video {
   object-fit: contain;
+}
+
+::cue {
+  color: rgb(255 255 255);
+  background-color: rgb(0 0 0 / 0.8);
+}
+
+::cue(b) {
+  font-weight: bold;
+}
+
+::cue(i) {
+  font-style: italic;
+}
+
+::cue(u) {
+  text-decoration: underline;
 }
 
 audio:not([controls]) {

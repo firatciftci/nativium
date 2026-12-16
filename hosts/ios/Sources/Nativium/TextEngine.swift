@@ -18,6 +18,23 @@ struct TextStyle: Hashable {
   var synthesis: UInt8
   var shaping: String
 
+  init(family: String, size: CGFloat, weight: UInt16, italic: Bool) {
+    self.family = family
+    self.size = size
+    self.weight = weight
+    self.italic = italic
+    letterSpacing = 0
+    numeric = 0
+    features = ""
+    language = ""
+    presentation = ""
+    caps = 0
+    capsSynthesis = true
+    adjust = ""
+    synthesis = 0
+    shaping = ""
+  }
+
   init(_ font: SnFont) {
     family = String(font.family)
     size = CGFloat(font.size)
@@ -67,6 +84,8 @@ final class TextEngine {
   private var stubs: Dictionary<String, Bool> = [:]
   private var capsSupport: Dictionary<String, UInt8> = [:]
   private var bolds: Dictionary<TextStyle, Bool> = [:]
+  private var fallbacks: Dictionary<TextStyle, Dictionary<String, CTFont>> = [:]
+  private var familyLists: Dictionary<String, Array<String>> = [:]
   private(set) var all: Array<WebFace> = []
   private(set) var generation = 0
 
@@ -87,6 +106,7 @@ final class TextEngine {
     bolds = [:]
     webFonts = [:]
     substitutes = [:]
+    fallbacks = [:]
     generation += 1
   }
 
@@ -423,10 +443,13 @@ final class TextEngine {
     return CTFontCreateCopyWithAttributes(font, 0, &matrix, nil)
   }
 
+  private static let quoted = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'"))
+
   private func families(_ style: TextStyle) -> Array<String> {
-    style.family.split(separator: ",").map {
-      $0.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "\"'"))).lowercased()
-    }
+    if let known = familyLists[style.family] { return known }
+    let names = style.family.split(separator: ",").map { $0.trimmingCharacters(in: Self.quoted).lowercased() }
+    familyLists[style.family] = names
+    return names
   }
 
   private func segment(_ family: String, _ style: TextStyle) -> Array<WebFace>? {
@@ -479,8 +502,11 @@ final class TextEngine {
     let names = families(style)
     guard names.contains(where: { faces[$0] != nil }) else { return }
     let primary = font(for: style)
+    var key = style
+    key.letterSpacing = 0
     var installed: Dictionary<String, CTFont?> = [:]
-    var known: Dictionary<String, CTFont> = [:]
+    var known = fallbacks.removeValue(forKey: key) ?? [:]
+    defer { fallbacks[key] = known }
     let text = string.string as NSString
     text.enumerateSubstrings(in: NSRange(location: 0, length: text.length), options: .byComposedCharacterSequences) {
       cluster, range, _, _ in

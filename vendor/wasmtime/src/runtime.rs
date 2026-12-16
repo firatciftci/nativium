@@ -55,8 +55,6 @@ pub(crate) mod module;
 pub(crate) mod native_debug;
 pub(crate) mod resources;
 pub(crate) mod store;
-#[cfg(all(feature = "async", feature = "std"))]
-pub(crate) mod suspend;
 pub(crate) mod trampoline;
 pub(crate) mod trap;
 #[cfg(feature = "component-model-async")]
@@ -110,8 +108,6 @@ pub use store::{
     AsContext, AsContextMut, CallHook, Store, StoreContext, StoreContextMut, StoreHookState,
     UpdateDeadline,
 };
-#[cfg(all(feature = "async", feature = "std"))]
-pub use suspend::{CallOutcome, SuspendedCall};
 pub use trap::*;
 pub use types::*;
 pub use v128::V128;

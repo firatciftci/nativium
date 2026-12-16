@@ -50,8 +50,10 @@ import Clipboard from "#web/clipboard.native";
 import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
+import { installCookieStore } from "#web/cookie-store";
 import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
+import { defineFrom } from "#web/define";
 import {
   deviceInterfaces,
   didOrientationChange,
@@ -190,6 +192,7 @@ import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
+import { installSmil } from "./smil.ts";
 import { installStorageEvents } from "./storage-events.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
@@ -500,10 +503,16 @@ const GENERATED_PSEUDOS = [
   "::marker",
   "::backdrop",
   "::first-letter",
+  "::first-line",
   "::scroll-marker-group",
   "::scroll-marker",
 ];
-const LEGACY_PSEUDOS = new Set(["::before", "::after", "::first-letter"]);
+const LEGACY_PSEUDOS = new Set([
+  "::before",
+  "::after",
+  "::first-letter",
+  "::first-line",
+]);
 
 export function getComputedStyle(
   element: SNElement,
@@ -926,12 +935,20 @@ export function installWindow(): void {
   installFrames();
   installStorageEvents();
   installNamedProperties();
+  installSmil();
   if (Object.getPrototypeOf(globalThis) !== Window.prototype)
     Object.setPrototypeOf(globalThis, Window.prototype);
   Reflect.deleteProperty(globalThis, Symbol.toStringTag);
   exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
+  defineFrom("mse", [
+    "MediaCapabilities",
+    "MediaSource",
+    "MediaSourceHandle",
+    "SourceBuffer",
+    "SourceBufferList",
+  ]);
   installReferrerPolicy();
   installPolicies();
   installScripts();
@@ -995,18 +1012,26 @@ export function installWindow(): void {
   define("location", location);
   define("SharedWorker", SharedWorker);
   define("history", history);
-  Object.defineProperty(globalThis, "navigation", {
-    get: () => navigation,
-    set: (value: unknown) => {
-      Object.defineProperty(globalThis, "navigation", {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
+  const cookies = installCookieStore(() => document.URL);
+  Object.defineProperties(globalThis, {
+    cookieStore: {
+      get: cookies.cookieStore,
+      enumerable: true,
+      configurable: true,
     },
-    enumerable: true,
-    configurable: true,
+    navigation: {
+      get: () => navigation,
+      set: (value: unknown) => {
+        Object.defineProperty(globalThis, "navigation", {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      },
+      enumerable: true,
+      configurable: true,
+    },
   });
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
@@ -1041,6 +1066,11 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
+    ...Object.getOwnPropertyDescriptors({
+      get mediaCapabilities() {
+        return part("mse").mediaCapabilities();
+      },
+    }),
   });
   define("navigator", new Navigator(INTERNAL, fields));
   installWebAssembly();
@@ -1180,6 +1210,7 @@ export function installWindow(): void {
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,
+    ...cookies.globals,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);

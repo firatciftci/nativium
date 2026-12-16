@@ -587,9 +587,16 @@ function viewParts(spec: Spec, chosen?: SwiftView): Array<string> {
   });
   const forwarded = view.methods.map((method) => {
     const params = method.params
-      .map((param) => `${param.name}: ${swiftType(param.type)}`)
+      .map(
+        (param) =>
+          `${param.name}: ${isBorrowed(param.type, method) ? "RawSpan" : swiftType(param.type)}`,
+      )
       .join(", ");
-    const labels = method.params.map((param) => `${param.name}: ${param.name}`);
+    const labels = method.params.map((param) =>
+      isSwiftUI && isBorrowed(param.type, method)
+        ? `${param.name}: ${param.name}.withUnsafeBytes { Data($0) }`
+        : `${param.name}: ${param.name}`,
+    );
     const returns =
       method.returns.kind === "void" ? "" : ` -> ${swiftType(method.returns)}`;
     const effects = method.isAsync ? "async throws" : "throws";

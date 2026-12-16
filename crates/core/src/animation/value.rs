@@ -88,6 +88,11 @@ pub const ANIMATABLE: &[&str] = &[
     "scale",
     "rotate",
     "transform-origin",
+    "offset-path",
+    "offset-distance",
+    "offset-position",
+    "offset-anchor",
+    "offset-rotate",
     "box-shadow",
     "filter",
     "background-position",
@@ -290,6 +295,15 @@ pub fn read(style: &ComputedStyle, name: &str) -> Option<Value> {
         "scale" => Value::Scale(paint.scale),
         "rotate" => Value::Rotate(paint.rotate),
         "transform-origin" => Value::Origin(paint.origin.0, paint.origin.1),
+        "offset-distance" => Value::Length(paint.offset_distance),
+        "offset-position" => match paint.offset_position {
+            crate::motion_path::OffsetPosition::At(at) => Value::Positions(vec![at]),
+            _ => Value::Keyword(style.css_value(name)?),
+        },
+        "offset-anchor" => paint.offset_anchor.map_or_else(
+            || Value::Keyword("auto".to_owned()),
+            |at| Value::Positions(vec![at]),
+        ),
         "box-shadow" => Value::Shadows(
             paint
                 .shadows
@@ -442,6 +456,14 @@ pub fn write(
                     if let Some(first) = positions.first() {
                         style.object_position = *first;
                     }
+                }
+                Value::Positions(positions) if name == "offset-position" => {
+                    if let Some(first) = positions.first() {
+                        paint.offset_position = crate::motion_path::OffsetPosition::At(*first);
+                    }
+                }
+                Value::Positions(positions) if name == "offset-anchor" => {
+                    paint.offset_anchor = positions.first().copied();
                 }
                 Value::Positions(positions) => paint.positions.clone_from(positions),
                 _ => {}

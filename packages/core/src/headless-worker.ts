@@ -3,16 +3,19 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { types } from "node:util";
 import vm from "node:vm";
 import {
   moveMessagePortToContext,
   receiveMessageOnPort,
+  threadId,
   workerData,
 } from "node:worker_threads";
 import type { Host } from "./host.ts";
+import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { codec, codecPush } from "./headless-codec.ts";
-import { fileSystemStub } from "./headless-file-system.ts";
+import { fileSystemStub, workerOwner } from "./headless-file-system.ts";
 import { headlessWebGPU } from "./headless-gl.ts";
 import { hermesGlobals } from "./headless-globals.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
@@ -93,8 +96,9 @@ const host: Host = {
   canvas: canvasRun,
   webgpu: headlessWebGPU,
   wasm: headlessWasm,
+  audio: headlessAudio,
   requestSync,
-  natives: webNatives({ "sn.fs": fileSystemStub() }),
+  natives: webNatives({ "sn.fs": fileSystemStub(workerOwner(threadId)) }),
   scriptTools: {
     analyze: analyzeScript,
     transformModule,
@@ -117,6 +121,7 @@ const context = vm.createContext({
   __nativium: host,
   ...hermesGlobals(report, () => state.isClosed),
   HermesInternal: {
+    isPromise: types.isPromise,
     enablePromiseRejectionTracker: (options: {
       hostPromiseRejectionTracker: Tracker;
     }) => {

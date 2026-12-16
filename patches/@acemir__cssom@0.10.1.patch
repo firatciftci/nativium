@@ -103,6 +103,29 @@ index 44c43300034a0427355ae7bb0fac2c7f82aac84f..49fdb99d0293b286e4b494275530b447
  	value: function(cssText) {
  		// Extract the name from "@counter-style <name> { ... }"
  		var match = cssText.match(/@counter-style\s+([^\s{]+)\s*\{([^]*)\}/);
+diff --git a/lib/CSSImportRule.js b/lib/CSSImportRule.js
+index 5052cef41118435372ab5e08700b6448cf3b68de..21019879dcb16fefa3cdf36c213c26f887ab6d0b 100644
+--- a/lib/CSSImportRule.js
++++ b/lib/CSSImportRule.js
+@@ -162,12 +162,16 @@ Object.defineProperty(CSSOM.CSSImportRule.prototype, "parse", {
+             buffer += character;
+           }
+           if (state === 'url' && cssText.startsWith('url(', i)) {
+-            index = cssText.indexOf(')', i + 1);
++            var open = i + 'url('.length;
++            while (/\s/.test(cssText.charAt(open))) open++;
++            var quote = cssText.charAt(open);
++            var closing = quote === '"' || quote === "'" ? cssText.indexOf(quote, open + 1) : open - 1;
++            index = cssText.indexOf(')', closing + 1);
+             if (index === -1) {
+               throw i + ': ")" not found';
+             }
+             i += 'url('.length;
+-            var url = cssText.slice(i, index);
++            var url = cssText.slice(i, index).trim();
+             if (url[0] === url[url.length - 1]) {
+               if (url[0] === '"' || url[0] === "'") {
+                 url = url.slice(1, -1);
 diff --git a/lib/CSSLayerBlockRule.js b/lib/CSSLayerBlockRule.js
 index 69bed0fe1cb3daa5fe69df6d31ed90599fc137bb..60cb30b5e4b82e7a8565f34e2d76dbecdb6392f0 100644
 --- a/lib/CSSLayerBlockRule.js

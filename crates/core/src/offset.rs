@@ -10,19 +10,19 @@ pub struct Offset {
     pub reference: [f32; 2],
 }
 
-fn contains_fixed(style: &ComputedStyle) -> bool {
+pub(crate) fn contains_fixed(style: &ComputedStyle) -> bool {
     layout::holds_fixed(style)
         || container::used_contain(style, false)
             & (container::CONTAIN_LAYOUT | container::CONTAIN_PAINT)
             != 0
 }
 
-fn contains_absolute(style: &ComputedStyle) -> bool {
+pub(crate) fn contains_absolute(style: &ComputedStyle) -> bool {
     style.position != Position::Static || contains_fixed(style)
 }
 
 impl Core {
-    fn fragment_origin(&self, mut index: usize) -> [f32; 2] {
+    pub(crate) fn fragment_origin(&self, mut index: usize) -> [f32; 2] {
         let mut origin = [0.0, 0.0];
         loop {
             let node = &self.render[index];
@@ -38,7 +38,7 @@ impl Core {
         }
     }
 
-    fn parent_element(&self, id: NodeId) -> Option<NodeId> {
+    pub(crate) fn parent_element(&self, id: NodeId) -> Option<NodeId> {
         let mut current = self.tree.get(id)?.parent;
         while let Some(parent) = current {
             if self.tree.element(parent).is_some() {
@@ -111,6 +111,7 @@ impl Core {
             if contains_absolute(outer)
                 || self.is_body(ancestor)
                 || (!positioned && matches!(tag, "table" | "td" | "th"))
+                || outer.effective_zoom != style.effective_zoom
             {
                 return Some(ancestor);
             }

@@ -149,6 +149,35 @@ describe("hTMLMediaElement", () => {
     expect(MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED).toBe(4);
   });
 
+  it("loads a WAV from a blob URL", async () => {
+    const frames = 4000;
+    const bytes = new DataView(new ArrayBuffer(44 + frames * 2));
+    for (const [offset, text] of [
+      [0, "RIFF"],
+      [8, "WAVE"],
+      [12, "fmt "],
+      [36, "data"],
+    ] as const)
+      for (const [index, character] of [...text].entries())
+        bytes.setUint8(offset + index, character.codePointAt(0) ?? 0);
+    bytes.setUint32(4, 36 + frames * 2, true);
+    bytes.setUint32(16, 16, true);
+    bytes.setUint16(20, 1, true);
+    bytes.setUint16(22, 1, true);
+    bytes.setUint32(24, 8000, true);
+    bytes.setUint32(28, 16_000, true);
+    bytes.setUint16(32, 2, true);
+    bytes.setUint16(34, 16, true);
+    bytes.setUint32(40, frames * 2, true);
+    session.app = render(Media);
+    const audio = new Audio(
+      URL.createObjectURL(new Blob([bytes.buffer], { type: "audio/wav" })),
+    );
+    await event(audio, "loadedmetadata");
+    expect(audio.error).toBeNull();
+    expect(audio.duration).toBe(0.5);
+  });
+
   it("defers loading with preload none like Chromium", async () => {
     session.app = render(Media);
     const clip = document.createElement("video");

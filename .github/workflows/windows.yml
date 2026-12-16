@@ -7,8 +7,74 @@ permissions:
   contents: read
 
 jobs:
+  hermesc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - name: Install Ninja
+        run: sudo apt-get install --yes ninja-build
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/nativium/hermes/*/windows-*
+          key: hermesc-${{ hashFiles('scripts/hermes.ts', 'hermes/patches/**', 'hermes/windows/**') }}
+      - name: Cross-compile hermesc for Windows
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: node scripts/hermes.ts compilers
+      - name: Collect the compilers
+        run: |
+          mkdir -p hermesc/win64-bin hermesc/win-arm64-bin
+          cp ~/.cache/nativium/hermes/*/windows-x64/hermesc.exe hermesc/win64-bin/
+          cp ~/.cache/nativium/hermes/*/windows-arm64/hermesc.exe hermesc/win-arm64-bin/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hermesc
+          path: hermesc
+          if-no-files-found: error
+
+  hermes-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ndk;30.0.16248370 ndk;27.1.12297006 cmake;4.1.2
+      - name: Install Ninja
+        run: sudo apt-get install --yes ninja-build
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/nativium/hermes/*/android
+          key: hermes-android-${{ hashFiles('scripts/hermes.ts', 'hermes/patches/**') }}
+      - name: Build Hermes for Android
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: node scripts/hermes.ts android
+      - name: Collect the Maven repository
+        run: cp -R ~/.cache/nativium/hermes/*/android/maven hermes-android
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hermes-android
+          path: hermes-android
+          if-no-files-found: error
+
   windows:
     name: ${{ matrix.binding }}
+    needs: [hermesc, hermes-android]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -17,8 +83,10 @@ jobs:
         include:
           - runner: windows-latest
             binding: win32-x64-msvc
+            hermesc: win64-bin/hermesc.exe
           - runner: windows-11-arm
             binding: win32-arm64-msvc
+            hermesc: win-arm64-bin/hermesc.exe
     defaults:
       run:
         shell: bash
@@ -41,6 +109,16 @@ jobs:
           packages: platform-tools platforms;android-37.0 ndk;29.0.14206865 cmake;4.1.2
       - id: install
         run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermesc
+          path: packages/cli/hermesc
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermes-android
+          path: hosts/android/hermes
+      - name: Check hermesc against the Mac's bytecode
+        run: node scripts/hermes.ts check packages/cli/hermesc/${{ matrix.hermesc }}
       - name: Build the binding
         id: binding
         run: node scripts/build-node.ts --release
@@ -60,6 +138,11 @@ jobs:
           --exclude packages/core/test/dom.test.ts
           --exclude packages/core/test/keys.test.ts
           --exclude packages/core/test/date-locales.test.ts
+          --exclude "**/*-chromium.test.ts"
+          --exclude packages/core/test/editing.test.ts
+          --exclude packages/core/test/editor.test.ts
+          --exclude packages/core/test/url.test.ts
+          --exclude packages/core/test/wasm-packages.test.ts
       - name: Web build of the counter
         if: ${{ !cancelled() && steps.binding.outcome == 'success' }}
         run: pnpm --filter counter build

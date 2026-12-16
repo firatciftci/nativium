@@ -174,13 +174,6 @@ jsi::Object create(jsi::Runtime &rt, jsi::Function callback, bool canBlock) {
   define(rt, host, "invoke", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     return jsi::Value(static_cast<double>(sn_wasm_invoke(wasm, whole(args, count, 0), whole(args, count, 1))));
   });
-  define(rt, host, "invokeSuspendable", 2, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
-    return jsi::Value(static_cast<double>(sn_wasm_invoke_suspendable(wasm, whole(args, count, 0), whole(args, count, 1))));
-  });
-  define(rt, host, "resume", 4, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
-    return jsi::Value(static_cast<double>(
-        sn_wasm_resume(wasm, whole(args, count, 0), whole(args, count, 1), whole(args, count, 2), whole(args, count, 3))));
-  });
   define(rt, host, "release", 1, [context, wasm = context->wasm](jsi::Runtime &, const jsi::Value *args, size_t count) {
     sn_wasm_release(wasm, whole(args, count, 0));
     return jsi::Value::undefined();

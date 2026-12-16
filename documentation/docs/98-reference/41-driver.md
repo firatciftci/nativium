@@ -30,7 +30,7 @@ nativium drive a11y
 
 ## reader
 
-Prints the accessibility tree the platform's screen reader sees, as the platform's own objects report it. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates.
+Prints the accessibility tree the platform's screen reader sees, as the platform's own objects report it. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates. On iOS, `tables` lists each data table the way VoiceOver's table protocol answers for it: the row and column counts, the cell at each position, the row and column ranges of each cell, and the header cells of each row and column.
 
 ```sh
 nativium drive reader
@@ -58,6 +58,14 @@ Saves a PNG screenshot of the device. With a selector, it first scrolls that con
 
 ```sh
 nativium drive screenshot [selector] [dx] [dy]
+```
+
+## autoplay
+
+Lets media elements and Web Audio start without a user activation until the app reloads, the way Chromium's `--autoplay-policy=no-user-gesture-required` switch does. It's for tests: only dev builds and builds with the driver have it.
+
+```sh
+nativium drive autoplay
 ```
 
 ## tap

@@ -56,7 +56,7 @@ fn config(target: &Target<'_>) -> Config {
     if let Some(triple) = triple {
         config.target(triple).expect("the target is built in");
     }
-    config.wasm_threads(true);
+    config.wasm_threads(!matches!(target, Target::Pulley));
     config.shared_memory(true);
     config
 }
@@ -175,14 +175,12 @@ fn translated(engine: &Engine, bytes: &[u8], error: wasmtime::Error) -> wasmtime
 }
 
 pub fn validate(bytes: &[u8]) -> wasmtime::Result<()> {
-    let engine = if cfg!(target_os = "ios") {
-        crate::native::engine()
-    } else {
-        engine()
-    };
-    Module::validate(engine, bytes).or_else(|error| {
+    if cfg!(target_os = "ios") && crate::native::module(bytes).is_some() {
+        return Ok(());
+    }
+    Module::validate(engine(), bytes).or_else(|error| {
         crate::legacy::translate(bytes).map_or(Err(error), |translated| {
-            Module::validate(engine, &translated)
+            Module::validate(engine(), &translated)
         })
     })
 }
@@ -324,45 +322,9 @@ mod tests {
     }
 
     #[test]
-    fn runs_atomics_on_pulley_across_threads() {
-        use wasmtime::{MemoryType, SharedMemory};
-        let module = Module::new(pulley(), atomics_module()).unwrap();
-        let memory = SharedMemory::new(pulley(), MemoryType::shared(1, 1).unwrap()).unwrap();
-        let threads: Vec<_> = (0..4)
-            .map(|_| {
-                let (module, memory) = (module.clone(), memory.clone());
-                std::thread::spawn(move || {
-                    let mut store = Store::new(pulley(), ());
-                    let instance = Instance::new(&mut store, &module, &[memory.into()]).unwrap();
-                    let add = instance
-                        .get_typed_func::<(i32, i32), i32>(&mut store, "add")
-                        .unwrap();
-                    for _ in 0..10_000 {
-                        add.call(&mut store, (8, 1)).unwrap();
-                    }
-                })
-            })
-            .collect();
-        for thread in threads {
-            thread.join().unwrap();
-        }
-        let mut store = Store::new(pulley(), ());
-        let instance = Instance::new(&mut store, &module, &[memory.into()]).unwrap();
-        let cas = instance
-            .get_typed_func::<(i32, i32, i32), i32>(&mut store, "cas")
-            .unwrap();
-        let xchg8 = instance
-            .get_typed_func::<(i32, i32), i32>(&mut store, "xchg8")
-            .unwrap();
-        let load64 = instance
-            .get_typed_func::<i32, i64>(&mut store, "load64")
-            .unwrap();
-        assert_eq!(cas.call(&mut store, (8, 40_000, 7)).unwrap(), 40_000);
-        assert_eq!(cas.call(&mut store, (8, 40_000, 9)).unwrap(), 7);
-        assert_eq!(xchg8.call(&mut store, (12, 0x1ff)).unwrap(), 0);
-        assert_eq!(xchg8.call(&mut store, (12, 3)).unwrap(), 0xff);
-        assert_eq!(load64.call(&mut store, 8).unwrap(), (3 << 32) | 7);
-        assert!(cas.call(&mut store, (9, 0, 0)).is_err());
+    fn pulley_rejects_threads() {
+        assert!(Module::new(pulley(), atomics_module()).is_err());
+        assert!(Module::new(engine(), atomics_module()).is_ok());
     }
 
     #[test]
@@ -388,191 +350,5 @@ mod tests {
     #[cfg(feature = "all-arch")]
     fn precompiles_for_android() {
         assert!(precompile_native(ANSWER, ANDROID).is_ok());
-    }
-}
-
-#[cfg(test)]
-mod suspend_tests {
-    use wasmtime::{
-        CallOutcome, Config, Engine, ExternRef, Func, FuncType, Global, Instance, Module,
-        RootScope, Store, SuspendedCall, Val, ValType,
-    };
-
-    const SANDWICH: &[u8] = &[
-        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01,
-        0x7f, 0x02, 0x15, 0x02, 0x01, 0x6d, 0x05, 0x6f, 0x75, 0x74, 0x65, 0x72, 0x00, 0x00, 0x01,
-        0x6d, 0x05, 0x69, 0x6e, 0x6e, 0x65, 0x72, 0x00, 0x00, 0x03, 0x04, 0x03, 0x00, 0x00, 0x00,
-        0x07, 0x17, 0x03, 0x03, 0x74, 0x6f, 0x70, 0x00, 0x02, 0x06, 0x62, 0x6f, 0x74, 0x74, 0x6f,
-        0x6d, 0x00, 0x03, 0x04, 0x64, 0x65, 0x65, 0x70, 0x00, 0x04, 0x0a, 0x24, 0x03, 0x09, 0x00,
-        0x20, 0x00, 0x10, 0x00, 0x41, 0x01, 0x6a, 0x0b, 0x09, 0x00, 0x20, 0x00, 0x10, 0x01, 0x41,
-        0x0a, 0x6a, 0x0b, 0x0e, 0x00, 0x20, 0x00, 0x10, 0x04, 0x1a, 0x20, 0x00, 0x41, 0x01, 0x6a,
-        0x10, 0x04, 0x0b,
-    ];
-
-    const KEEP: &[u8] = &[
-        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x09, 0x02, 0x60, 0x00, 0x00, 0x60,
-        0x01, 0x6f, 0x01, 0x6f, 0x02, 0x0b, 0x01, 0x01, 0x6d, 0x05, 0x70, 0x61, 0x75, 0x73, 0x65,
-        0x00, 0x00, 0x03, 0x02, 0x01, 0x01, 0x07, 0x08, 0x01, 0x04, 0x6b, 0x65, 0x65, 0x70, 0x00,
-        0x01, 0x0a, 0x08, 0x01, 0x06, 0x00, 0x10, 0x00, 0x20, 0x00, 0x0b,
-    ];
-
-    #[test]
-    fn a_collection_keeps_the_refs_on_a_suspended_stack() {
-        keeps(&Engine::new(&Config::new()).unwrap());
-        keeps(super::pulley());
-    }
-
-    fn keeps(engine: &Engine) {
-        let mut store = Store::new(engine, ());
-        let pause = Func::new(
-            &mut store,
-            FuncType::new(engine, [], []),
-            |mut caller, _, _| caller.suspend(),
-        );
-        let module = Module::new(engine, KEEP).unwrap();
-        let instance = Instance::new(&mut store, &module, &[pause.into()]).unwrap();
-        let keep = instance.get_func(&mut store, "keep").unwrap();
-        let call = {
-            let mut scope = RootScope::new(&mut store);
-            let value = ExternRef::new(&mut scope, 1234u32).unwrap();
-            let CallOutcome::Suspended(call) = keep
-                .call_suspendable(&mut scope, &[Val::ExternRef(Some(value))])
-                .unwrap()
-            else {
-                panic!("keep should suspend");
-            };
-            call
-        };
-        for _ in 0..3 {
-            store.gc(None).unwrap();
-            let mut scope = RootScope::new(&mut store);
-            for index in 0..1000u32 {
-                ExternRef::new(&mut scope, index).unwrap();
-            }
-        }
-        let mut scope = RootScope::new(&mut store);
-        let CallOutcome::Finished(values) = call.resume(&mut scope).unwrap() else {
-            panic!("keep should finish");
-        };
-        let value = values[0].unwrap_externref().unwrap();
-        let data = value.data(&scope).unwrap().unwrap();
-        assert_eq!(data.downcast_ref::<u32>(), Some(&1234));
-    }
-
-    #[derive(Default)]
-    struct Sandwich {
-        bottom: Option<Func>,
-        inner: Option<SuspendedCall>,
-        value: i32,
-    }
-
-    #[test]
-    fn a_suspendable_call_nests_inside_a_suspended_one() {
-        sandwich(&Engine::new(&Config::new()).unwrap());
-        sandwich(super::pulley());
-    }
-
-    fn sandwich(engine: &Engine) {
-        let mut store = Store::new(engine, Sandwich::default());
-        let ty = FuncType::new(engine, [ValType::I32], [ValType::I32]);
-        let outer = Func::new(&mut store, ty.clone(), |mut caller, params, results| {
-            let bottom = caller.data().bottom.unwrap();
-            let CallOutcome::Suspended(inner) = bottom.call_suspendable(&mut caller, params)?
-            else {
-                panic!("bottom should suspend");
-            };
-            caller.data_mut().inner = Some(inner);
-            caller.suspend()?;
-            results[0] = Val::I32(caller.data().value);
-            Ok(())
-        });
-        let inner = Func::new(&mut store, ty, |mut caller, params, results| {
-            caller.suspend()?;
-            results[0] = Val::I32(params[0].unwrap_i32() * caller.data().value);
-            Ok(())
-        });
-        let module = Module::new(engine, SANDWICH).unwrap();
-        let instance = Instance::new(&mut store, &module, &[outer.into(), inner.into()]).unwrap();
-        let top = instance.get_func(&mut store, "top").unwrap();
-        store.data_mut().bottom = instance.get_func(&mut store, "bottom");
-        let CallOutcome::Suspended(outer_call) =
-            top.call_suspendable(&mut store, &[Val::I32(4)]).unwrap()
-        else {
-            panic!("top should suspend");
-        };
-        store.data_mut().value = 5;
-        let inner_call = store.data_mut().inner.take().unwrap();
-        let CallOutcome::Finished(values) = inner_call.resume(&mut store).unwrap() else {
-            panic!("bottom should finish");
-        };
-        assert_eq!(values[0].unwrap_i32(), 30);
-        store.data_mut().value = 30;
-        let CallOutcome::Finished(values) = outer_call.resume(&mut store).unwrap() else {
-            panic!("top should finish");
-        };
-        assert_eq!(values[0].unwrap_i32(), 31);
-        let deep = instance.get_func(&mut store, "deep").unwrap();
-        assert!(deep.call_suspendable(&mut store, &[Val::I32(0)]).is_err());
-        let CallOutcome::Suspended(_) = top.call_suspendable(&mut store, &[Val::I32(1)]).unwrap()
-        else {
-            panic!("top should suspend");
-        };
-    }
-
-    const TWICE: &[u8] = &[
-        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x60, 0x00, 0x01, 0x7f,
-        0x60, 0x00, 0x00, 0x02, 0x07, 0x01, 0x01, 0x6d, 0x01, 0x66, 0x00, 0x00, 0x03, 0x03, 0x02,
-        0x01, 0x00, 0x06, 0x06, 0x01, 0x7f, 0x01, 0x41, 0x00, 0x0b, 0x07, 0x0d, 0x03, 0x01, 0x67,
-        0x03, 0x00, 0x01, 0x72, 0x00, 0x01, 0x01, 0x76, 0x00, 0x02, 0x0a, 0x1a, 0x02, 0x10, 0x00,
-        0x23, 0x00, 0x10, 0x00, 0x6a, 0x24, 0x00, 0x23, 0x00, 0x10, 0x00, 0x6a, 0x24, 0x00, 0x0b,
-        0x07, 0x00, 0x23, 0x00, 0x41, 0x01, 0x6a, 0x0b,
-    ];
-
-    #[test]
-    fn a_suspended_call_releases_the_store() {
-        suspends(&Engine::new(&Config::new()).unwrap());
-    }
-
-    #[test]
-    fn a_suspended_pulley_call_releases_the_store() {
-        suspends(super::pulley());
-    }
-
-    fn suspends(engine: &Engine) {
-        let engine = engine.clone();
-        let mut store = Store::new(&engine, 0i32);
-        let ty = FuncType::new(&engine, [], [ValType::I32]);
-        let import = Func::new(&mut store, ty, |mut caller, _, results| {
-            caller.suspend()?;
-            results[0] = Val::I32(*caller.data());
-            Ok(())
-        });
-        let module = Module::new(&engine, TWICE).unwrap();
-        let instance = Instance::new(&mut store, &module, &[import.into()]).unwrap();
-        let run = instance.get_func(&mut store, "r").unwrap();
-        let peek = instance.get_func(&mut store, "v").unwrap();
-        let global: Global = instance.get_global(&mut store, "g").unwrap();
-        let CallOutcome::Suspended(first) = run.call_suspendable(&mut store, &[]).unwrap() else {
-            panic!("the call should suspend");
-        };
-        let mut results = [Val::I32(0)];
-        peek.call(&mut store, &[], &mut results).unwrap();
-        assert_eq!(results[0].unwrap_i32(), 1);
-        assert_eq!(global.get(&mut store).unwrap_i32(), 0);
-        *store.data_mut() = 20;
-        let CallOutcome::Suspended(second) = first.resume(&mut store).unwrap() else {
-            panic!("the call should suspend again");
-        };
-        assert_eq!(global.get(&mut store).unwrap_i32(), 20);
-        *store.data_mut() = 3;
-        let CallOutcome::Finished(values) = second.resume(&mut store).unwrap() else {
-            panic!("the call should finish");
-        };
-        assert!(values.is_empty());
-        assert_eq!(global.get(&mut store).unwrap_i32(), 23);
-        assert!(run.call(&mut store, &[], &mut []).is_err());
-        let CallOutcome::Suspended(_) = run.call_suspendable(&mut store, &[]).unwrap() else {
-            panic!("the call should suspend");
-        };
     }
 }

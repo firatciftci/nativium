@@ -32,6 +32,7 @@ import Sockets from "./sockets.native.ts";
 import { trustedString } from "./trusted-types.ts";
 import Uploads from "./uploads.native.ts";
 import { currentIdentity, deviceMemory } from "./user-agent.ts";
+import { WORKLET } from "./worklet-option.ts";
 
 export const SERVICE_WORKER = Symbol("service-worker");
 export const SHARED_WORKER = Symbol("shared-worker");
@@ -54,6 +55,7 @@ type WorkerOptions = {
     permission: NotificationPermission;
   };
   [SHARED_WORKER]?: string;
+  [WORKLET]?: Record<string, unknown>;
 };
 type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
@@ -689,9 +691,13 @@ export class Worker extends EventTarget {
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
     const shared = options[SHARED_WORKER];
-    const href = shared ?? workerScriptURL(url, "Worker", prefix);
+    const worklet = options[WORKLET];
+    const href =
+      worklet == null
+        ? (shared ?? workerScriptURL(url, "Worker", prefix))
+        : String(url);
     const policies = policyState.current();
-    if (!isAllowedURL(policies, "worker-src", href)) {
+    if (worklet == null && !isAllowedURL(policies, "worker-src", href)) {
       workers.slots.set(this, { port: null, id: 0, requests: new Map() });
       setTimeout(() => {
         const event = new Event("error", { cancelable: true });
@@ -727,12 +733,15 @@ export class Worker extends EventTarget {
       identity: currentIdentity(),
       platform: native.platform ?? "",
       crossOriginIsolated: isCrossOriginIsolated(),
+      webrtc:
+        typeof Reflect.get(globalThis, "RTCPeerConnection") === "function",
       policies: /^(?:blob|data):/u.test(href)
         ? serializedPolicies(policies)
         : policyState.response,
       responsePolicies: policyState.response,
       service: options[SERVICE_WORKER],
       shared: shared != null,
+      worklet,
       ...workerDevice((reading) => {
         tellWorkers("network", reading);
       }),

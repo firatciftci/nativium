@@ -231,7 +231,7 @@ export async function startOracle({
     },
     open,
     close: async () => {
-      await (launched == null ? browser.close() : launched.kill());
+      await (launched == null ? browser.close() : launched.close());
       await server.close();
     },
   };

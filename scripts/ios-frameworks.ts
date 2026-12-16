@@ -12,6 +12,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { buildCodecs } from "./build-codecs.ts";
 import { dawnCache, fetchDawn, iosDawn } from "./gpu/dawn.ts";
 import { installHermes } from "./hermes.ts";
 import {
@@ -479,6 +480,116 @@ function buildWasm(units: ReadonlyArray<string>): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
+type Unit = {
+  name: string;
+  crate: string;
+  directory: string;
+  features: Array<string>;
+  frameworks: Array<string>;
+  exports: Array<string>;
+};
+
+const UNITS: Array<Unit> = [
+  {
+    name: "NativiumAudio",
+    crate: "nativium-audio",
+    directory: "audio",
+    features: ["--features", "device"],
+    frameworks: ["AudioToolbox", "AVFAudio", "CoreAudio", "Foundation"],
+    exports: ["sn_unit_install", "sn_unit_set_post", "sn_unit_set_tracks"],
+  },
+  {
+    name: "NativiumRecorder",
+    crate: "nativium-recorder",
+    directory: "recorder",
+    features: [],
+    frameworks: [
+      "AudioToolbox",
+      "CoreFoundation",
+      "CoreMedia",
+      "CoreVideo",
+      "VideoToolbox",
+    ],
+    exports: ["sn_unit_install", "sn_unit_set_post", "sn_unit_set_tracks"],
+  },
+];
+
+async function buildUnits(units: ReadonlyArray<string>): Promise<void> {
+  for (const unit of UNITS) {
+    if (!units.includes(unit.name)) continue;
+    if (unit.crate === "nativium-recorder")
+      await buildCodecs(GL_SLICES.map((slice) => slice.angle));
+    const library = `lib${unit.crate.replaceAll("-", "_")}.a`;
+    const scratch = mkdtempSync(path.join(tmpdir(), `${unit.crate}-`));
+    const built = GL_SLICES.map((slice) => {
+      run("cargo", [
+        "build",
+        "-p",
+        unit.crate,
+        ...unit.features,
+        "--release",
+        "--target",
+        slice.rust,
+      ]);
+      const framework = path.join(
+        scratch,
+        slice.angle,
+        `${unit.name}.framework`,
+      );
+      mkdirSync(framework, { recursive: true });
+      const sdk = execFileSync(
+        "xcrun",
+        ["--sdk", slice.sdk, "--show-sdk-path"],
+        { encoding: "utf8" },
+      ).trim();
+      const crate = path.join(root, "crates", unit.directory);
+      run("xcrun", [
+        "--sdk",
+        slice.sdk,
+        "clang++",
+        "-dynamiclib",
+        "-target",
+        slice.triple,
+        "-isysroot",
+        sdk,
+        "-std=c++20",
+        "-O2",
+        "-fvisibility=hidden",
+        "-I",
+        path.join(crate, "include"),
+        "-I",
+        path.join(root, "crates", "core", "include"),
+        "-I",
+        path.join(hermes, "include"),
+        "-F",
+        path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+        "-framework",
+        "hermesvm",
+        ...unit.frameworks.flatMap((name) => ["-framework", name]),
+        path.join(crate, "cpp", `nativium_${unit.directory}_unit.cpp`),
+        path.join(root, "target", slice.rust, "release", library),
+        "-Wl,-dead_strip",
+        ...unit.exports.map((name) => `-Wl,-exported_symbol,_${name}`),
+        "-install_name",
+        `@rpath/${unit.name}.framework/${unit.name}`,
+        "-o",
+        path.join(framework, unit.name),
+      ]);
+      run("strip", ["-x", path.join(framework, unit.name)]);
+      writeFileSync(
+        path.join(framework, "Info.plist"),
+        frameworkInfo(
+          unit.name,
+          slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+        ),
+      );
+      return framework;
+    });
+    xcframework(unit.name, built);
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 export async function prepareFrameworks(
   units: ReadonlyArray<string>,
 ): Promise<void> {
@@ -487,6 +598,7 @@ export async function prepareFrameworks(
   buildCore();
   buildGL();
   buildWasm(units);
+  await buildUnits(units);
   await buildGPU(units);
   buildWebRTC(units);
 }

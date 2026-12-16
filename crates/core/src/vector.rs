@@ -188,7 +188,7 @@ impl std::fmt::Debug for Sources {
 impl Sources {
     pub fn insert(&mut self, href: &str, picture: &crate::mask::Picture) -> Option<()> {
         let kind = match picture {
-            crate::mask::Picture::Raster(pixmap) => {
+            crate::mask::Picture::Raster(pixmap, _) => {
                 usvg::ImageKind::PNG(std::sync::Arc::new(pixmap.encode_png().ok()?))
             }
             crate::mask::Picture::Vector(tree) => usvg::ImageKind::SVG((**tree).clone()),
@@ -212,6 +212,7 @@ pub struct Picture {
     pub href: String,
     pub align: u8,
     pub slice: bool,
+    pub pixelated: bool,
 }
 
 fn picture(element: &crate::tree::Element) -> Picture {
@@ -239,6 +240,7 @@ fn picture(element: &crate::tree::Element) -> Picture {
             svgtypes::Align::XMaxYMax => 9,
         },
         slice: aspect.slice,
+        pixelated: false,
     }
 }
 
@@ -592,7 +594,13 @@ impl Writer<'_> {
         }
         let is_image = element.tag == "image";
         if is_image {
-            self.markup.images.insert(id, picture(element));
+            self.markup.images.insert(
+                id,
+                Picture {
+                    pixelated: style.svg.image_rendering >= 2,
+                    ..picture(element)
+                },
+            );
         }
         let is_text = element.tag == "text";
         let is_foreign = element.tag == "foreignObject";
@@ -619,11 +627,14 @@ impl Writer<'_> {
         self.markup.ids.insert(name.clone(), id);
         if let Some([width, height]) = size {
             attribute(out, "xmlns", "http://www.w3.org/2000/svg");
-            attribute(out, "width", &width.to_string());
-            attribute(out, "height", &height.to_string());
+            attribute(out, "width", &width.max(EMPTY_EXTENT).to_string());
+            attribute(out, "height", &height.max(EMPTY_EXTENT).to_string());
         }
+        let empty = size.is_some_and(empty_viewport);
         for (key, value) in &element.attrs {
-            let is_root_size = size.is_some() && matches!(key.as_str(), "width" | "height");
+            let is_root_size = size.is_some()
+                && (matches!(key.as_str(), "width" | "height")
+                    || empty && matches!(key.as_str(), "viewBox" | "preserveAspectRatio"));
             if is_root_size
                 || !PASSTHROUGH.contains(&key.as_str())
                 || crate::svg::maps(&element.tag, key)
@@ -733,6 +744,63 @@ impl Writer<'_> {
             attribute(out, "stroke-dasharray", &dashes.join(" "));
             attribute(out, "stroke-dashoffset", &length(svg.dashoffset));
         }
+        if matches!(
+            element.tag.as_str(),
+            "path" | "line" | "polyline" | "polygon"
+        ) {
+            for (name, target) in crate::svg::MARKERS.iter().zip(&svg.markers) {
+                if let Some(target) = target.as_deref().filter(|target| target.starts_with('#')) {
+                    attribute(out, name, &format!("url({target})"));
+                }
+            }
+        }
+        if let Some(order) = svg.paint_order {
+            let words: Vec<&str> = order
+                .iter()
+                .map(|index| crate::svg::PAINT_ORDER[usize::from(*index)])
+                .collect();
+            attribute(out, "paint-order", &words.join(" "));
+        }
+        if svg.shape_rendering != 0 {
+            attribute(
+                out,
+                "shape-rendering",
+                crate::svg::SHAPE_RENDERINGS[usize::from(svg.shape_rendering)],
+            );
+        }
+        if element.tag == "filter" || element.tag.starts_with("fe") {
+            attribute(
+                out,
+                "color-interpolation-filters",
+                if svg.color_interpolation_filters == 1 {
+                    "sRGB"
+                } else {
+                    "linearRGB"
+                },
+            );
+        }
+        if matches!(element.tag.as_str(), "feFlood" | "feDropShadow") {
+            let color = svg.flood_color.resolve(current);
+            attribute(out, "flood-color", &hex(color));
+            attribute(
+                out,
+                "flood-opacity",
+                &(svg.flood_opacity * color.a).to_string(),
+            );
+        }
+        if element.tag == "mask" && svg.alpha_mask {
+            attribute(out, "mask-type", "alpha");
+        }
+        if matches!(
+            element.tag.as_str(),
+            "feDiffuseLighting" | "feSpecularLighting"
+        ) {
+            attribute(
+                out,
+                "lighting-color",
+                &hex(svg.lighting_color.resolve(current)),
+            );
+        }
         if size.is_none() && style.opacity < 1.0 {
             attribute(out, "opacity", &style.opacity.to_string());
         }
@@ -767,7 +835,7 @@ impl Writer<'_> {
                 let matrix = paint::multiply(
                     &paint::multiply(
                         &paint::translation(x, y, 0.0),
-                        &paint::full_matrix(&style.paint, [width, height]),
+                        &paint::full_matrix(&style.paint, [width, height], None),
                     ),
                     &paint::translation(-x, -y, 0.0),
                 );
@@ -912,6 +980,12 @@ fn links(attribute: &str, tag: &str) -> bool {
     }
 }
 
+const EMPTY_EXTENT: f32 = 1e-3;
+
+pub fn empty_viewport([width, height]: [f32; 2]) -> bool {
+    width <= 0.0 || height <= 0.0
+}
+
 pub fn markup(
     tree: &Tree,
     styles: &crate::tree::NodeVec<Option<ComputedStyle>>,
@@ -923,6 +997,7 @@ pub fn markup(
         .element(root)
         .and_then(|element| element.attr("viewBox"))
         .and_then(crate::svg::view_box)
+        .filter(|_| !empty_viewport(size))
         .map_or(size, |[_, _, width, height]| [width, height]);
     let mut writer = Writer {
         tree,
@@ -1172,6 +1247,8 @@ fn object_boxes(text: &str) -> HashMap<String, [[f32; 4]; 2]> {
     }
     out
 }
+
+pub const ALIASED: u8 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shape {
@@ -1860,7 +1937,12 @@ impl Flattener<'_> {
             usvg::FillRule::NonZero => 0,
             usvg::FillRule::EvenOdd => 1,
         });
-        let shape = self.shape(&data, affine(shape_transform), rule);
+        let aliased = if path.rendering_mode().use_shape_antialiasing() {
+            0
+        } else {
+            ALIASED
+        };
+        let shape = self.shape(&data, affine(shape_transform), rule | aliased);
         let fill = |this: &mut Self| {
             let Some(fill) = path.fill() else { return };
             if let Some(paint) = this.paint(
@@ -2544,7 +2626,7 @@ impl DisplayList {
     fn contains(&self, shape: &Shape, x: f32, y: f32) -> bool {
         self.path(shape)
             .and_then(|path| path.transform(skia(&shape.transform)))
-            .is_some_and(|path| crate::canvas::path::contains(&path, x, y, shape.rule == 1))
+            .is_some_and(|path| crate::canvas::path::contains(&path, x, y, shape.rule & 1 == 1))
     }
 
     fn touches(&self, command: &Command, x: f32, y: f32, rule: HitRule) -> bool {
@@ -2834,6 +2916,7 @@ mod tests {
                 href: "cat.png".to_owned(),
                 align: 5,
                 slice: true,
+                pixelated: false,
             },
         );
         let list = build(&markup, [0.0, 0.0], 1.0);

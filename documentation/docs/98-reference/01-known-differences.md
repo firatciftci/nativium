@@ -12,13 +12,19 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 ## CSS
 
-- a box with `clip: rect()` becomes a stacking context, which Chromium doesn't do. The difference shows only when a positioned descendant of the clipped box has a `z-index` meant to place it among the clipped box's siblings (give the clipped box its own `z-index` instead)
+- `:visited` never matches, so links always get their unvisited styles. Chrome matches it only for links to pages in the browser's history. `getComputedStyle` reports unvisited styles for those pages too
+
+## MathML and SVG animation
+
+- MathML doesn't render, so the text inside `<math>` shows as plain inline text. Render formulas with KaTeX or MathJax set to HTML output (which draws them with HTML and CSS)
+- SVG animation runs `<animate>`, `<animateTransform>`, and `<set>`, with time offsets in `begin` and `end`. The compiler warns about `<animateMotion>` and `<mpath>`, which don't move anything, and about `begin` or `end` values that the app ignores while it waits for an event or for another animation. To move an element along a path, use CSS `offset-path` with a CSS animation. To start an animation on an event, call `beginElement()` or `element.animate()` from the event's listener
 
 ## DOM and web APIs
 
 These are the ones you're most likely to see:
 
 - a frame that the app renders itself (one with no `src`, with `src="about:blank"`, with `srcdoc`, or with a `src` on the app's own origin) runs its scripts in its own realm but shares the app's DOM interfaces, so `instanceof` checks against the app's `HTMLElement` and other DOM constructors pass for its nodes
+- cookies differ from Chrome in three ways. On iOS, the platform's cookie store can't keep `SameSite=None`, so `cookieStore` reads such a cookie back with `sameSite` set to `"lax"`. `partitioned` is always `false`, because neither platform has partitioned cookies. When a frame, a worker's `fetch`, or expiry changes a cookie, `cookieStore` fires no `change` event, and a service worker gets no `cookiechange`. Read `cookieStore.getAll()` again to get the current list
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
 - on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
 - on iOS, `navigator.setAppBadge()` with no number clears the badge, as it does in Safari, because an app icon can only show a count. A badge shows only if the user allows notifications for the app
@@ -30,6 +36,8 @@ These are the ones you're most likely to see:
 - on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
 - on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
 - on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin, because Credential Manager reports native apps that way. Your server has to accept that origin too
+- when an async function has resumed after an `await`, its stack traces leave out the `at async` lines that Chromium adds for the async functions awaiting it
+- on iOS, a `PictureInPictureWindow` starts with an estimated size (60 percent of the screen's short side, at the video's aspect ratio), because iOS doesn't tell an app how big the window is. For Media Source Extensions and streams, the window fires `resize` with the real size once the video has rendered and iOS reports it. For other videos, the estimate stays
 
 ## Intl
 
@@ -42,4 +50,5 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 
 ## WebAssembly
 
-- on iOS, in an app that bundles a WebAssembly module, a module compiled at run time (one the app downloads or generates) can't import a shared `WebAssembly.Memory` that JavaScript created, and instantiating it throws a `LinkError`. Bundle that module too, so that the build compiles it ahead of time, or create the shared memory in the module group that's compiled at run time.
+- JavaScript Promise Integration (JSPI) isn't there: `WebAssembly.Suspending`, `WebAssembly.promising`, and `WebAssembly.SuspendError` don't exist, as in Safari on iOS, so code that checks for them falls back as it does in Safari. Builds that use Asyncify instead (Emscripten and wa-sqlite, for example) work, as does Pyodide without its JSPI features.
+- on iOS, a module compiled at run time (one the app downloads or generates) can't use threads or shared memory, because the interpreter that runs it doesn't support them. Compiling a module that has a shared memory or atomic instructions throws a `CompileError`. Bundle the module so the build compiles it ahead of time.

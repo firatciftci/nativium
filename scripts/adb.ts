@@ -83,3 +83,25 @@ export function avdSerial(name: string): string | null {
   }
   return null;
 }
+
+const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
+
+export function prepareChrome(
+  serial: string | undefined,
+  browser: string,
+): void {
+  adb(serial, [
+    "shell",
+    `echo '_ --disable-fre --no-default-browser-check --no-first-run' > ${CHROME_FLAGS}`,
+  ]);
+  adb(serial, ["shell", "am", "set-debug-app", "--persistent", browser]);
+  adb(serial, [
+    "shell",
+    `pm grant ${browser} android.permission.POST_NOTIFICATIONS 2>/dev/null; true`,
+  ]);
+}
+
+export function releaseChrome(serial: string | undefined): void {
+  adb(serial, ["shell", "am", "clear-debug-app"]);
+  adb(serial, ["shell", "rm", "-f", CHROME_FLAGS]);
+}

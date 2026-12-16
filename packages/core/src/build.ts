@@ -1,6 +1,7 @@
 export { binding } from "./binding.ts";
 export { CLIENT_PATH, HUB_PATH, RELEASE_DRIVER } from "./dev/protocol.ts";
 export type { Device, Message } from "./dev/protocol.ts";
+export { SMIL_TAGS, timeList } from "./dom/smil-timing.ts";
 export { SVG_INTERFACES } from "./dom/svg-interfaces.ts";
 export { INTL_APIS, INTL_SCRIPT } from "./intl-specs.ts";
 export { modulePath, SOURCE_ROOT } from "./modules.ts";

@@ -20,6 +20,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -261,7 +262,8 @@ std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
   platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
-                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"}};
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"},
+                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -344,6 +346,8 @@ static void wakePorts(void *context) {
   SNNativeControl _nativeControl;
   void *_nativeContext;
   std::shared_ptr<Scratch> _scratch;
+  std::mutex _policyLock;
+  std::string _loadPolicy;
 }
 
 static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
@@ -798,6 +802,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                           if (strong == nil) return;
                           NSMutableDictionary<NSString *, NSNumber *> *values = [result mutableCopy];
                           values[@"memoryBytes"] = @(footprint());
+                          if (strong->_link != nil) {
+                            values[@"animationFrameRateMaximum"] = @(strong->_link.preferredFrameRateRange.maximum);
+                          }
                           enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
                         }];
     return jsi::Value::undefined();
@@ -965,8 +972,17 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
   });
+  method(host, "cookieList", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineCookieList:string(rt, args[0])]));
+  });
   method(host, "setCookie", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineSetCookie:string(rt, args[1]) url:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "setLoadPolicy", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string policy = args[0].asString(rt).utf8(rt);
+    std::lock_guard<std::mutex> lock(engine->_policyLock);
+    engine->_loadPolicy = std::move(policy);
     return jsi::Value::undefined();
   });
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
@@ -1036,6 +1052,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
   }
   nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
+  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units, sn_media_tracks());
+  nativium::installUnit(rt, host, "recorder", "@rpath/NativiumRecorder.framework/NativiumRecorder", _units, sn_media_tracks());
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
@@ -1123,6 +1141,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     SNFrameTarget *target = [SNFrameTarget new];
     target.engine = self;
     _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   }
   _link.paused = NO;
@@ -1345,12 +1364,25 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url {
-  bool allowed = true;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url));
-    allowed = !result.isBool() || result.getBool();
-  });
-  return allowed;
+  std::string policy;
+  {
+    std::lock_guard<std::mutex> lock(_policyLock);
+    policy = _loadPolicy;
+  }
+  std::string name = directive.UTF8String;
+  std::string href = url.UTF8String;
+  uint32_t flags = sn_csp_check(SnStr{reinterpret_cast<const uint8_t *>(policy.data()), policy.size()},
+                                SnStr{reinterpret_cast<const uint8_t *>(name.data()), name.size()},
+                                SnStr{reinterpret_cast<const uint8_t *>(href.data()), href.size()});
+  if ((flags & 2) != 0) {
+    __weak SNEngine *weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      SNEngine *engine = weak;
+      if (engine == nil || engine->_runtime == nullptr) return;
+      enter(engine, [&](jsi::Runtime &rt) { callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url)); });
+    });
+  }
+  return (flags & 1) == 0;
 }
 
 - (void)keyboard:(double)inset {
@@ -1417,14 +1449,14 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 - (void)images:(NSArray<NSNumber *> *)results {
   _batching = true;
   enter(self, [&](jsi::Runtime &rt) {
-    for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
+    for (NSUInteger i = 0; i + 6 < results.count; i += 7) {
       double id = results[i].doubleValue;
       double width = results[i + 1].doubleValue;
       double height = results[i + 2].doubleValue;
-      double ratio = results[i + 5].doubleValue;
       if (width < 0) callHost(rt, "failed", id);
-      else if (ratio < 0) callHost(rt, "loaded", id, width, height);
-      else callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue, ratio);
+      else
+        callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue,
+                 results[i + 5].doubleValue, results[i + 6].doubleValue);
     }
   });
   _batching = false;
@@ -1539,6 +1571,8 @@ class SwiftWorkerNative final : public nativium::WorkerNative {
   }
 
   double control(jsi::Runtime &, double target, int op) override { return natives_.control(context_, target, op); }
+
+  void release() override { natives_.release(context_); }
 
   void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
     scratch_ = data;
