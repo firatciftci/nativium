@@ -20,6 +20,7 @@ type Shot = {
   probes: Array<Rect>;
   lacking: Array<[number, string]>;
   tolerated: Array<Rect>;
+  emulated: Array<[number, number]>;
   hit?: string;
   panned?: [number, number];
   typed?: [number, number, number];
@@ -58,6 +59,10 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .cols .collapsed { border-collapse: collapse; border: 3px solid rgb(30 60 200); margin-left: 0.4px; }
 .cols.short { height: 44px; }
 .collapsed td { height: 14px; border: 1px solid rgb(30 200 60); }
+.sub { display: grid; grid-template-columns: 1fr 2fr 1.5fr; grid-template-rows: auto auto; gap: 2.3px; }
+.sub > div { grid-column: 1 / 4; grid-row: span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; padding: 1.7px; background: rgb(220 220 220); }
+.sub b { margin: 0; height: 9.4px; }
+.sub b:nth-child(2) { grid-row: 2; grid-column: 2 / 4; height: 6.3px; background: rgb(30 60 200); }
 .collapsed .wide { border: 4px solid rgb(40 40 40); }
 .g > :nth-child(n+5) { order: 1; }
 .g > .list { order: 0; margin: 0; list-style: disc outside; font: 16px/20px sans-serif; }
@@ -73,6 +78,7 @@ b { display: block; height: 14px; margin-bottom: 2px; background: rgb(40 40 40);
 .g > details.marks { order: 3; }
 .g > .lines ~ .cols { order: 4; }
 .g > .lines ~ .cols ~ .cols { order: 5; }
+.g > .sub { position: absolute; top: 358px; left: 360px; width: 24px; }
 .g > .scrolled { order: 1; width: 60px; padding: 2px; border: 0; background: none; font: 16px/20px sans-serif; }
 .carousel { display: flex; width: 60px; height: 24px; overflow: auto; scrollbar-width: none; scroll-marker-group: after; }
 .carousel > b { flex: none; width: 40px; height: 24px; margin: 0; }
@@ -198,6 +204,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
 <div class="probe imaged"><i></i><u></u><s></s></div>
 <div class="probe live"><b id="sn-live"></b><i id="sn-shown"></i></div>
+<div class="probe sub"><div><b></b><b></b><b></b></div></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -251,6 +258,8 @@ const CHROME_TOLERATED = {
     "before 159 marks the last column scroll marker current after the :target probe's fragment navigation, though scrollLeft stays 0",
 };
 
+const EMULATOR_TOLERATED = { ".imaged": 20 };
+
 const TOLERATED_SHIFT = {
   "#sn-paint .vmarks .lr li":
     "the markers of the 15px vertical lists in probe 25 may sit 1 device pixel off on iOS, because Chromium's 15% ascent adjustment lets the override reach a 44 or 46 device-pixel ascent at 15px but not Safari's 45",
@@ -261,6 +270,7 @@ const MEASURE = `JSON.stringify({
   width: innerWidth,
   probes: [document.getElementById("sn-marker"), ...document.querySelectorAll("#sn-paint .probe")].map((element) => { const r = element.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }),
   lacking: [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => element.matches(".svt") && !("startViewTransition" in Element.prototype) ? [[index, "lacks this feature"]] : Number(navigator.userAgent.split("Chrome/")[1]?.split(".")[0] ?? 999) < 159 ? Object.entries(${JSON.stringify(CHROME_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, reason]) => [index, reason]) : []),
+  emulated: (() => { try { const gl = document.createElement("canvas").getContext("webgl"); const info = gl?.getExtension("WEBGL_debug_renderer_info"); return info != null && String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)).includes("SwiftShader"); } catch { return false; } })() ? [...document.querySelectorAll("#sn-paint .probe")].flatMap((element, index) => Object.entries(${JSON.stringify(EMULATOR_TOLERATED)}).filter(([selector]) => element.matches(selector)).map(([, limit]) => [index, limit])) : [],
   tolerated: [...document.querySelectorAll(${JSON.stringify(Object.keys(TOLERATED_SHIFT).join(", "))})].map((item) => { const r = item.getBoundingClientRect(); const top = item.parentElement.getBoundingClientRect().y; const end = item.querySelector("i").getBoundingClientRect().y; return { x: r.x, y: top, width: r.width, height: end - top }; }),
 })`;
 
@@ -399,6 +409,7 @@ function compare(
   got: Array<Rect>,
   dpr: number,
   tolerated: Array<Rect> = [],
+  emulated: Array<[number, number]> = [],
 ): Array<string> {
   const [ax, ay] = origin(a);
   const [bx, by] = origin(b);
@@ -432,8 +443,10 @@ function compare(
       size,
       loose,
     );
+    const allowed = emulated.find(([at]) => at === index)?.[1] ?? 0;
+    const excused = wrong <= allowed ? wrong : 0;
     out.push(
-      `probe ${index}: ${wrong} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}`,
+      `probe ${index}: ${wrong - excused} wrong of ${size[0] * size[1]} device pixels${forgiven > 0 ? ` (${forgiven} within the tolerated shift)` : ""}${excused > 0 ? ` (${excused} within the emulator GPU tolerance)` : ""}`,
     );
   }
   return out;
@@ -761,7 +774,15 @@ try {
       ],
     );
   const b = await decode(page, actual.png);
-  const lines = compare(a, b, expected.probes, actual.probes, actual.dpr);
+  const lines = compare(
+    a,
+    b,
+    expected.probes,
+    actual.probes,
+    actual.dpr,
+    [],
+    expected.emulated,
+  );
   if (fallback != null) {
     const chromium = compare(
       await decode(page, fallback.png),

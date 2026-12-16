@@ -1323,6 +1323,7 @@ pub struct Layout<'a> {
     dropped: Vec<NodeId>,
     fit: inline::LineFit,
     trims: Vec<(usize, [bool; 2])>,
+    subgrid: Option<(usize, taffy::SubgridContext)>,
 }
 
 fn is_out_of_flow(style: &ComputedStyle) -> bool {
@@ -1346,6 +1347,7 @@ impl<'a> Layout<'a> {
             dropped: Vec::new(),
             fit: inline::LineFit::NONE,
             trims: Vec::new(),
+            subgrid: None,
         }
     }
 
@@ -3604,7 +3606,19 @@ impl<'a> Layout<'a> {
             Content::Flow if self.is_multicol(b) => self.compute_multicol(b, inputs),
             Content::Flow => match display {
                 TaffyDisplay::Flex => taffy::compute_flexbox_layout(self, node, inputs),
-                TaffyDisplay::Grid => taffy::compute_grid_layout(self, node, inputs),
+                TaffyDisplay::Grid => {
+                    let context = self
+                        .subgrid
+                        .as_ref()
+                        .filter(|(at, _)| *at == b)
+                        .map(|(_, context)| context.clone());
+                    taffy::compute_grid_layout_with_subgrid_context(
+                        self,
+                        node,
+                        inputs,
+                        context.as_ref(),
+                    )
+                }
                 TaffyDisplay::FlowRoot => taffy::compute_block_layout(self, node, inputs, None),
                 _ => taffy::compute_block_layout(self, node, inputs, block),
             },
@@ -5489,10 +5503,16 @@ impl LayoutPartialTree for Layout<'_> {
 
 impl CacheTree for Layout<'_> {
     fn cache_get(&self, node: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+        if self.is_subgrid_layout(usize::from(node)) {
+            return None;
+        }
         self.state.boxes[usize::from(node)].cache.get(input)
     }
 
     fn cache_store(&mut self, node: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
+        if self.is_subgrid_layout(usize::from(node)) {
+            return;
+        }
         self.state.boxes[usize::from(node)]
             .cache
             .store(input, output);
@@ -5604,6 +5624,12 @@ impl LayoutFlexboxContainer for Layout<'_> {
     }
 }
 
+impl Layout<'_> {
+    fn is_subgrid_layout(&self, b: usize) -> bool {
+        self.subgrid.as_ref().is_some_and(|(at, _)| *at == b)
+    }
+}
+
 impl LayoutGridContainer for Layout<'_> {
     type GridContainerStyle<'b>
         = &'b Style
@@ -5620,6 +5646,23 @@ impl LayoutGridContainer for Layout<'_> {
 
     fn get_grid_child_style(&self, child: taffy::NodeId) -> Self::GridItemStyle<'_> {
         self.item_style(usize::from(child))
+    }
+
+    fn compute_grid_child_layout(
+        &mut self,
+        node: taffy::NodeId,
+        inputs: LayoutInput,
+        subgrid: Option<&taffy::SubgridContext>,
+    ) -> LayoutOutput {
+        let b = usize::from(node);
+        let Some(subgrid) = subgrid else {
+            return self.compute(b, inputs, None);
+        };
+        let outer = self.subgrid.replace((b, subgrid.clone()));
+        let output = self.compute(b, inputs, None);
+        self.subgrid = outer;
+        self.state.boxes[b].cache.mark_uncached_result();
+        output
     }
 
     fn set_detailed_grid_info(&mut self, node: taffy::NodeId, info: DetailedGridInfo) {
