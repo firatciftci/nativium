@@ -55,6 +55,7 @@ struct Node {
   var scrollOrigin: CGPoint
   var image: String
   var imageRect: CGRect
+  var pixelated: Bool
   var svg: UInt64
   var transform: CATransform3D
   var paintOrder: Int
@@ -126,6 +127,7 @@ struct Node {
     image = String(node.image)
     let rect = node.image_rect
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
+    pixelated = node.pixelated
     svg = node.svg
     let t = node.transform
     let p = node.perspective
@@ -779,6 +781,7 @@ final class NodeView: UIView {
       clip.frame = content
       Self.round(clip, radii: contentRadii)
       drawn.frame = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
+      drawn.magnificationFilter = node.pixelated ? .nearest : .linear
     } else if let imageClip {
       imageClip.removeFromSuperlayer()
       self.imageClip = nil

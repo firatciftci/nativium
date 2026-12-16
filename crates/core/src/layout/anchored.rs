@@ -245,7 +245,9 @@ impl Layout<'_> {
             return rect;
         }
         let size = self.state.boxes[b].layout.size;
-        let matrix = crate::paint::full_matrix(&style.paint, [size.width, size.height], None);
+        let motion = self.anchor_motion(b, style);
+        let matrix =
+            crate::paint::full_matrix(&style.paint, [size.width, size.height], motion.as_ref());
         let [a, b2, c, d, e, f] = crate::paint::affine(&matrix);
         let corners = [
             (rect[0], rect[1]),
@@ -271,6 +273,53 @@ impl Layout<'_> {
         let ceil = |value: f32| (value * 64.0).ceil() / 64.0;
         let [left, top] = [floor(bounds[0]), floor(bounds[1])];
         [left, top, ceil(bounds[2]) - left, ceil(bounds[3]) - top]
+    }
+
+    fn anchor_motion(&self, b: usize, style: &ComputedStyle) -> Option<crate::paint::Matrix> {
+        let path = style.paint.offset_path.as_ref()?;
+        let node = &self.state.boxes[b];
+        let parent = if self.is_oof_box(b) {
+            node.laid_in
+        } else {
+            *self.state.anchor_index.parents.get(&b)?
+        };
+        let outer = self.state.boxes.get(parent)?;
+        let outer_style = outer.element.and_then(|element| self.style(element))?;
+        let border: [f32; 4] = std::array::from_fn(|side| outer_style.border(side));
+        let (width, height, padding) = match self.state.oof_area {
+            Some((cb, area)) if cb == parent => (
+                area.width + border[1] + border[3],
+                area.height + border[0] + border[2],
+                std::array::from_fn(|side| super::used(outer_style.padding[side], area.width)),
+            ),
+            _ => {
+                let padding = outer.layout.padding;
+                (
+                    outer.layout.size.width,
+                    outer.layout.size.height,
+                    [padding.top, padding.right, padding.bottom, padding.left],
+                )
+            }
+        };
+        let radii = crate::ffi::corner_radii(outer_style, width, height, |_| false);
+        let url = match path {
+            crate::motion_path::OffsetPath::Url(target, _) => node
+                .element
+                .and_then(|id| crate::motion_path::url_verbs(self.tree, id, target)),
+            _ => None,
+        };
+        crate::motion_path::matrix(
+            &style.paint,
+            &crate::motion_path::Context {
+                element: [node.layout.location.x, node.layout.location.y],
+                size: [node.layout.size.width, node.layout.size.height],
+                container: [width, height],
+                border,
+                padding,
+                radii: std::array::from_fn(|at| [radii[at * 2], radii[at * 2 + 1]]),
+                url: url.unwrap_or_default(),
+            },
+        )
     }
 
     fn anchor_rect(&self, cb: usize, positioned: usize, anchor: NodeId) -> Option<[f32; 4]> {
@@ -378,6 +427,7 @@ impl Layout<'_> {
     ) -> OofBoxLayout {
         let b = usize::from(candidate.node);
         self.state.boxes[b].laid_in = cb;
+        self.state.oof_area = Some((cb, area_size));
         let mut candidate = candidate;
         if self.state.boxes[b]
             .element

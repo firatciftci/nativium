@@ -402,7 +402,7 @@ export const SEEK_FIXTURES = [
   "FontAxes",
   "MotionPathSeek",
 ];
-export const SCROLL_FIXTURES = ["Timelines"];
+export const SCROLL_FIXTURES = ["Timelines", "TimelineScope"];
 export const SCROLL_OFFSETS = [0, 60, 150, 320, 2000];
 export const PAINT_FIXTURES = [
   "Stacking",
@@ -416,6 +416,7 @@ export const PAINT_FIXTURES = [
   "ClipProxies",
   "IntersectingPlanes",
   "SvgForeignOrder",
+  "SvgEmptyViewport",
   "SvgPointerEvents",
   "SvgTextHits",
   "SvgTextOrientation",

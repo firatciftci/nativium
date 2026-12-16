@@ -893,7 +893,7 @@ pub fn compute_grid_layout_with_subgrid_context<Tree: LayoutGridContainer>(
             },
         };
         #[cfg_attr(not(feature = "content_size"), allow(unused_variables))]
-        let (overflow_contribution, y_position, height, baseline) = align_and_position_item(
+        let (overflow_contribution, y_position, height, baseline, last_baseline) = align_and_position_item(
             tree,
             item.node,
             index as u32,
@@ -912,6 +912,7 @@ pub fn compute_grid_layout_with_subgrid_context<Tree: LayoutGridContainer>(
         item.y_position = y_position;
         item.height = height;
         item.baseline = baseline;
+        item.last_baseline = last_baseline;
 
         #[cfg(feature = "content_size")]
         {
@@ -1102,6 +1103,16 @@ pub fn compute_grid_layout_with_subgrid_context<Tree: LayoutGridContainer>(
 
         Some(item.y_position + item.baseline.unwrap_or(item.height))
     };
+    let grid_container_last_baseline: Option<f32> = if contain.suppresses_baseline() {
+        None
+    } else {
+        let last_row = items.iter().map(|item| item.row_indexes.end).max().unwrap();
+        items
+            .iter()
+            .filter(|item| item.row_indexes.end == last_row)
+            .last()
+            .map(|item| item.y_position + item.last_baseline.unwrap_or(item.height))
+    };
 
     // A scroll container's own padding at the end of the content is part of its scrollable
     // overflow region, so it is included in the in-flow overflow rect. Boxes that are not
@@ -1132,7 +1143,7 @@ pub fn compute_grid_layout_with_subgrid_context<Tree: LayoutGridContainer>(
     let mut output = LayoutOutput::from_sizes_and_baselines(
         container_border_box,
         scrollable_overflow_rect,
-        Baselines::from_first(grid_container_baseline),
+        Baselines { first: grid_container_baseline, last: grid_container_last_baseline },
     );
     output.oof_candidates = oof_candidates;
     output.oof_positioning_area = oof_positioning_area;

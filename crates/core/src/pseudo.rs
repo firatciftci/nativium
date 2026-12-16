@@ -578,7 +578,7 @@ impl Core {
                 let mut button = self.styler.compute_pseudo(
                     &lookup,
                     id,
-                    PseudoElement::FileSelectorButton,
+                    PseudoElement::FileSelectorButton(false),
                     style,
                     initial,
                     &self.env,
