@@ -29,7 +29,9 @@ export default defineConfig({
     ...(process.env.NATIVIUM_TEST_WORKERS != null && {
       maxWorkers: process.env.NATIVIUM_TEST_WORKERS,
     }),
-    css: { include: [/@awesome\.me\/webawesome/] },
+    css: {
+      include: [/@awesome\.me\/webawesome/, /\/apps\/[^/]+\/src\/[^/]+\.css/],
+    },
     include: [
       "packages/*/test/**/*.test.ts",
       "tools/*/test/**/*.test.ts",

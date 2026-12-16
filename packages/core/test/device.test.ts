@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Battery = EventTarget & {
   charging: boolean;
@@ -29,7 +29,7 @@ type Connection = EventTarget & {
 };
 
 it("sanitizes vibration patterns as Chromium does", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(navigator.vibrate(200)).toBe(true);
   expect(navigator.vibrate([100, 50, 100, 50])).toBe(true);
   expect(
@@ -56,7 +56,7 @@ it("sanitizes vibration patterns as Chromium does", async () => {
 });
 
 it("holds the screen awake while a wake lock is active and releases it when hidden", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const first = await navigator.wakeLock.request("screen");
   const second = await navigator.wakeLock.request();
   expect(app.device.isAwake).toBe(true);
@@ -87,7 +87,7 @@ it("holds the screen awake while a wake lock is active and releases it when hidd
 });
 
 it("reports and locks the screen orientation, firing change before orientationchange", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const { orientation } = screen;
   expect([orientation.type, orientation.angle, windowOrientation()]).toEqual([
     "portrait-primary",
@@ -120,7 +120,7 @@ it("reports and locks the screen orientation, firing change before orientationch
 });
 
 it("updates the battery and fires its events in Chromium's order", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const battery = (await callNavigator("getBattery", [])) as Battery;
   const pending = [
     callNavigator("getBattery", []),
@@ -165,7 +165,7 @@ it("updates the battery and fires its events in Chromium's order", async () => {
 });
 
 it("rounds the network estimates and fires change then typechange", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const connection = Reflect.get(navigator, "connection") as Connection;
   expect([
     connection.type,
@@ -205,7 +205,7 @@ it("rounds the network estimates and fires change then typechange", async () => 
 });
 
 it("mirrors the network estimates and device memory into a worker", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const evaluate = Reflect.get(globalThis, "eval") as (
     source: string,
   ) => unknown;
@@ -246,7 +246,7 @@ it("mirrors the network estimates and device memory into a worker", async () => 
 });
 
 it("sets and clears the app badge with Chromium's conversions", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   await navigator.setAppBadge(3);
   expect(app.device.badge).toBe(3);
   await navigator.setAppBadge();

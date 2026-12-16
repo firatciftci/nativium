@@ -1,0 +1,55 @@
+<div class="grid" data-pixels>
+  <div class="box dashed"></div>
+  <div class="box dashed thin"></div>
+  <div class="box dashed hair"></div>
+  <div class="box dashed thick"></div>
+  <div class="box dashed odd"></div>
+  <div class="box dotted"></div>
+  <div class="box dotted thin"></div>
+  <div class="box dotted thick"></div>
+  <div class="box dashed mixed"></div>
+  <div class="box dashed wide"></div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+  }
+  .box {
+    width: 40px;
+    height: 24px;
+    background: rgb(250 220 220);
+    border: 3px solid rgb(30 60 200);
+  }
+  .dashed {
+    border-style: dashed;
+  }
+  .dotted {
+    border-style: dotted;
+  }
+  .thin {
+    border-width: 1px;
+  }
+  .hair {
+    border-width: 0.5px;
+  }
+  .thick {
+    border-width: 5px;
+  }
+  .odd {
+    border-width: 2px;
+  }
+  .mixed {
+    border-width: 1px 4px 2px 3px;
+  }
+  .wide {
+    width: 97px;
+    height: 13px;
+  }
+</style>

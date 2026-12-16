@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import * as trusted from "#web/trusted-types";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 type Scenario = () => unknown;
 
@@ -33,7 +33,7 @@ afterAll(async () => {
 
 async function compare(scenario: Scenario): Promise<void> {
   const expected = await page.evaluate(scenario);
-  const app = render(Counter);
+  const app = launch(Counter);
   try {
     expect(scenario()).toEqual(expected);
   } finally {

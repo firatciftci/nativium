@@ -1,5 +1,5 @@
-import type { Event, Int } from "@nativium/svelte/native";
-import { defineView } from "@nativium/svelte/native";
+import type { Event, Int } from "@nativium/core/native";
+import { defineView } from "@nativium/core/native";
 
 export interface MeterPing {
   level: number;
@@ -17,6 +17,6 @@ export interface Meter {
   };
 }
 
-export const { Component: MeterView } = defineView<Meter>("Meter", {
-  web: async () => import("./WebMeter.svelte"),
+export default defineView<Meter>("Meter", {
+  web: async () => import("./meter.web.ts"),
 });

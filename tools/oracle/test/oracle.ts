@@ -1,5 +1,7 @@
+import type { Headless } from "@nativium/core/headless";
 import "#window";
 import type { SNElement } from "@nativium/core/internal/renderer";
+import { installWindow } from "@nativium/core/headless";
 import {
   dom,
   internals,
@@ -8,7 +10,6 @@ import {
   pseudo,
 } from "@nativium/core/internal/headless";
 import { document as nativeDocument } from "@nativium/core/internal/renderer";
-import { installWindow, render } from "@nativium/svelte/headless";
 import process from "node:process";
 import { afterAll, expect } from "vitest";
 import type { Geometry, Measured } from "#properties";
@@ -37,7 +38,7 @@ import {
   TOLERANCE,
 } from "#properties";
 import { seekDifferences } from "#seek";
-import { isolatedFixture, sharded, startOracle } from "./harness.ts";
+import { renderFixture, sharded, startOracle } from "./harness.ts";
 
 installWindow();
 
@@ -292,7 +293,7 @@ function outerSvg(element: SNElement): SNElement | null {
 }
 
 function headlessPseudos(
-  app: ReturnType<typeof render>,
+  app: Headless,
   element: HTMLElement,
   index: number,
 ): Array<Pseudo> {
@@ -322,7 +323,7 @@ function headlessPseudos(
 }
 
 function headlessStyles(
-  app: ReturnType<typeof render>,
+  app: Headless,
   element: HTMLElement,
 ): Record<string, string> {
   app.settle();
@@ -337,13 +338,13 @@ function headlessStyles(
   return styles;
 }
 
-async function settleMicrotasks(app: ReturnType<typeof render>): Promise<void> {
+async function settleMicrotasks(app: Headless): Promise<void> {
   for (let round = 0; round < 10; round++) await Promise.resolve();
   app.settle();
 }
 
 function headlessHit(
-  app: ReturnType<typeof render>,
+  app: Headless,
   elements: Array<Element>,
   ids: Array<number>,
   x: number,
@@ -363,8 +364,10 @@ async function headlessMeasure(
   name: string,
   expected: Array<Measured> = [],
 ): Promise<Measurement> {
-  const component = await isolatedFixture(name);
-  const app = render(component, { url: page.url(), viewport: oracle.viewport });
+  const app = await renderFixture(name, {
+    url: page.url(),
+    viewport: oracle.viewport,
+  });
   nativeDocument.documentElement.setAttribute("lang", "en");
   app.settle();
   await settleMicrotasks(app);
@@ -615,8 +618,7 @@ async function chromiumSeek(name: string, time: number): Promise<Seeked> {
 }
 
 async function headlessSeek(name: string, time: number): Promise<Seeked> {
-  const component = await isolatedFixture(name);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(name, { viewport: oracle.viewport });
   for (const element of app.elements())
     if (Object.hasOwn(element.dataset, "seek")) element.classList.add("on");
   for (const animation of nativeDocument.getAnimations() as Array<Animation>) {
@@ -662,8 +664,7 @@ async function chromiumScroll(name: string, offset: number): Promise<Seeked> {
 }
 
 async function headlessScroll(name: string, offset: number): Promise<Seeked> {
-  const component = await isolatedFixture(name);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(name, { viewport: oracle.viewport });
   app.settle();
   for (const element of app.elements())
     if (Object.hasOwn(element.dataset, "scroll")) element.scrollTop = offset;
@@ -786,8 +787,7 @@ async function headlessPaint(
   name: string,
   expected: Array<Array<number>>,
 ): Promise<Painted> {
-  const component = await isolatedFixture(name);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(name, { viewport: oracle.viewport });
   const ids = [...app.elements()].map((element) => nodeIdOf(element));
   const pairs = internals(app).core.paintLayers();
   const byId = new Map<number, number>();
@@ -938,8 +938,7 @@ async function headlessScrolled(
   dir: string,
   steps: Array<ScrollStep>,
 ): Promise<Scrolled> {
-  const component = await isolatedFixture(name);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(name, { viewport: oracle.viewport });
   const html = dom(nativeDocument.documentElement);
   html.setAttribute("dir", dir);
   app.settle();

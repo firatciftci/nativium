@@ -313,11 +313,11 @@ function ask(
       host.animations(
         JSON.stringify({ ...request, op: "cssom", action: "descriptor" }),
       ),
-    ) as { value: string | null };
+    ) as { name: string | null; value: string | null };
     return fallback(
-      answer.value == null
+      answer.name == null || answer.value == null
         ? { ...request, action: "keep" }
-        : { ...request, value: answer.value },
+        : { ...request, name: answer.name, value: answer.value },
     );
   }
   if (isRaw(style)) return fallback(request);
@@ -619,7 +619,12 @@ export class CSSStyleDeclaration {
       : "";
   }
 
-  setProperty(name: string, value: unknown, priority = ""): void {
+  setProperty(
+    name: string,
+    value: unknown,
+    priority = "",
+    parseError?: unknown,
+  ): void {
     if (stateOf(this).computed != null)
       throw readOnly(executing("setProperty"), name);
     const key = nameOf(this, name);
@@ -635,6 +640,7 @@ export class CSSStyleDeclaration {
       name: key,
       value: text,
       important: priority !== "",
+      parsing: parseError !== undefined,
     });
   }
 

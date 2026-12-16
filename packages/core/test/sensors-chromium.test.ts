@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -228,7 +228,7 @@ async function probe(): Promise<Record<string, unknown>> {
 
 it("exposes sensors and device motion like Chromium on a phone", async () => {
   const expected = await page.evaluate(`(${probe.toString()})()`);
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(await probe()).toEqual(expected);
   await app.destroy();
 });

@@ -26,9 +26,15 @@ fn lerp(a: f32, b: f32, p: f64) -> f32 {
 
 pub fn lerp_len(a: Len, b: Len, p: f64) -> Len {
     if a.expr == 0 && b.expr == 0 {
+        let has_pct = |len: Len| len.pct != 0.0 || len.pct.is_sign_negative();
+        let pct = lerp(a.pct, b.pct, p);
         return Len {
             px: lerp(a.px, b.px, p),
-            pct: lerp(a.pct, b.pct, p),
+            pct: if pct == 0.0 && (has_pct(a) || has_pct(b)) {
+                -0.0
+            } else {
+                pct
+            },
             expr: 0,
         };
     }

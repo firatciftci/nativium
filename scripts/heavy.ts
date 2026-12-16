@@ -14,6 +14,7 @@ import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 import { adb, adbPath, avdSerial, devices } from "./adb.ts";
+import { heavyCapacity } from "./budget.ts";
 import {
   cloneSimulator,
   discardSimulator,
@@ -60,9 +61,7 @@ const leases = path.join(cache, "devices");
 const admission = path.join(holders, ".admit");
 const queue = path.join(holders, "queue");
 const remote = readRemote();
-const capacity = Number(
-  process.env.SN_HEAVY_MEMORY ?? Math.floor(os.totalmem() / 2 / 2 ** 20),
-);
+const capacity = heavyCapacity();
 
 const owned: Array<string> = [];
 process.on("exit", () => {
@@ -205,6 +204,33 @@ function didAdmit(budget: number, ticket: string, platform: string): boolean {
     return true;
   } finally {
     rmSync(admission, { recursive: true, force: true });
+  }
+}
+
+function didRaise(holder: string, budget: number): boolean {
+  if (memoryLevel() < MINIMUM_LEVEL || !didLock()) return false;
+  try {
+    let others = 0;
+    for (const { pid, budget: held } of liveHolders())
+      if (path.join(holders, String(pid)) !== holder) others += held;
+    if (others > 0 && others + budget > capacity) return false;
+    writeFileSync(holder, String(budget));
+    return true;
+  } finally {
+    rmSync(admission, { recursive: true, force: true });
+  }
+}
+
+async function raise(holder: string, budget: number): Promise<void> {
+  let isWaiting = false;
+  while (Number(readText(holder)) < budget && !didRaise(holder, budget)) {
+    if (!isWaiting) {
+      console.warn(
+        `heavy: waiting to raise this job's budget to ${budget} MB of the ${capacity} MB budget (${holders})`,
+      );
+      isWaiting = true;
+    }
+    await delay(2000);
   }
 }
 
@@ -540,10 +566,11 @@ async function run(): Promise<void> {
   const budget = Number(options.get("mem") ?? defaultBudget(device));
   if (!Number.isSafeInteger(budget))
     throw new TypeError("heavy: --mem takes a whole number of megabytes");
+  let holder = process.env.SN_HEAVY_HOLDER;
   if (process.env.SN_HEAVY_LOCK !== "held") {
-    const holder = await acquire(budget, device?.platform ?? "");
+    holder = await acquire(budget, device?.platform ?? "");
     owned.push(holder, `${holder}.protocol`, `${holder}.device`);
-  }
+  } else if (holder != null && options.has("mem")) await raise(holder, budget);
   const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
@@ -556,6 +583,7 @@ async function run(): Promise<void> {
         SN_DEVICE: udid == null ? deviceName : `sn-run-${process.pid}`,
       }),
       SN_HEAVY_LOCK: "held",
+      ...(holder != null && { SN_HEAVY_HOLDER: holder }),
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
     },

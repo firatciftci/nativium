@@ -1,13 +1,13 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { document, flush } from "#renderer";
 import { resetActivation } from "#web/events";
-import Counter from "./fixtures/Counter.svelte";
-import Pickers from "./fixtures/Pickers.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
+import Pickers from "./fixtures/Pickers.ts";
 
 it("takes a textarea's default value from its child text", async () => {
-  const app = render(Pickers);
+  const app = launch(Pickers);
   const { core } = internals(app);
   const area = (id: string): number => {
     const found = document.querySelector(`#${id}`);
@@ -24,7 +24,7 @@ it("takes a textarea's default value from its child text", async () => {
 });
 
 it("asks the native picker and applies its choice like Chromium", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   const web = internals(app).web;
   const input = document.createElement("input");
   input.type = "date";

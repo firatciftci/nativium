@@ -1,10 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import { nativeHost } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
@@ -15,7 +15,7 @@ const session: { app: Headless | null; closed: Array<number> } = {
 };
 
 beforeEach(() => {
-  session.app = render(Counter);
+  session.app = launch(Counter);
   session.closed = [];
   const host = nativeHost();
   const close = host?.portClose;

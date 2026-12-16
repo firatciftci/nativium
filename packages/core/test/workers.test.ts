@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { render } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -15,7 +14,8 @@ import { DOMException } from "#web/events";
 import { createFetch } from "#web/fetch";
 import { Blob } from "#web/form-data";
 import { XMLHttpRequest } from "#web/xhr";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 import { errorProbes } from "./fixtures/error-probes.ts";
 import Echo from "./fixtures/workers/echo.ts?worker";
 import echoURL from "./fixtures/workers/echo.ts?worker&url";
@@ -44,7 +44,7 @@ function cookieJar(request: IncomingMessage, response: ServerResponse): void {
 const session: { app: Headless | null } = { app: null };
 
 beforeEach(() => {
-  session.app = render(Counter);
+  session.app = launch(Counter);
 });
 
 afterEach(async () => {

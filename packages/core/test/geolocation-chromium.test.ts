@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -204,14 +204,14 @@ async function located(): Promise<Record<string, unknown>> {
 
 it("exposes Geolocation like Chromium on a phone", async () => {
   const expected = await prompting.evaluate(`(${shapes.toString()})()`);
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(await shapes()).toEqual(expected);
   await app.destroy();
 });
 
 it("reports a refused permission and a zero timeout like Chromium", async () => {
   const expected = await prompting.evaluate(`(${denied.toString()})()`);
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "denied");
   expect(await denied()).toEqual(expected);
   await app.destroy();
@@ -219,7 +219,7 @@ it("reports a refused permission and a zero timeout like Chromium", async () => 
 
 it("reports positions like Chromium", async () => {
   const expected = await granted.evaluate(`(${located.toString()})()`);
-  const app = render(Counter);
+  const app = launch(Counter);
   app.permissions.set("geolocation", "granted");
   app.geolocation.position = PLACE;
   expect(await located()).toEqual(expected);

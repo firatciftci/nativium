@@ -1,10 +1,10 @@
+import { installWindow } from "@nativium/core/headless";
 import { nativeHost } from "@nativium/core/internal/renderer";
-import { installWindow, render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
 import { fixtureNames } from "#fixtures";
 import {
-  isolatedFixture,
   ORACLE_TIMEOUT,
+  renderFixture,
   startOracle,
   withClipboard,
 } from "./harness.ts";
@@ -168,7 +168,7 @@ const PROBES: Record<string, Probe> = {
   },
 };
 
-const FIXTURE = await isolatedFixture(fixtureNames[0] ?? "");
+const FIXTURE = fixtureNames[0] ?? "";
 
 async function chromium(probe: Probe): Promise<unknown> {
   await page.bringToFront();
@@ -178,7 +178,7 @@ async function chromium(probe: Probe): Promise<unknown> {
 }
 
 async function headless(probe: Probe): Promise<unknown> {
-  const app = render(FIXTURE, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   const host = nativeHost();
   if (host != null) host.url = "http://localhost:5173/";
   installWindow();

@@ -1,11 +1,11 @@
 import { StyleSheet } from "@emotion/sheet";
-import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it, vi } from "vitest";
 import { installWindow } from "#dom/window";
 import { flush, nativeHost, onFlush } from "#renderer";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
-render(Counter);
+launch(Counter);
 const host = nativeHost();
 if (host == null) throw new Error("the headless host is not connected");
 host.url = "http://app.test/";

@@ -46,6 +46,14 @@ These elements warn:
 
 `<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<animateMotion>`, `<mpath>`, `<usermedia>`
 
+These attributes warn:
+
+`drawable`, `<a hreftranslate>`, `<object classid>`
+
+These attribute values warn:
+
+`<area shape="circle">`, `<area shape="default">`, `<area shape="poly">`, `<area shape="rect">`, `<iframe allow="web-share">`, `<img sizes="auto">`, `<link rel="expect">`, `<meta http-equiv="accept-ch">`, `<meta http-equiv="content-language">`, `<meta http-equiv="default-style">`, `<meta http-equiv="refresh">`, `<meta name="application-title">`, `<meta name="color-scheme">`, `<meta name="referrer">`, `<meta name="responsive-embedded-sizing">`, `<meta name="theme-color">`, `<table rules="all">`, `<table rules="groups">`, `<table rules="none">`, `<table rules="rows">`
+
 <!-- end generated -->
 
 SVG animation elements (`<animate>`, `<animateTransform>`, and `<set>`) also warn when a static `begin` or `end` value depends on an event or on another animation, as in `begin="click"` or `end="spin.end"`. The native app ignores those values and runs only the time offsets.

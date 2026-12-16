@@ -1,16 +1,17 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { document } from "#renderer";
-import Pointer from "./fixtures/Pointer.svelte";
+import { launch } from "@nativium/core/headless";
+import Pointer from "./fixtures/Pointer.ts";
 
-function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
+function byClass(app: Headless, name: string): HTMLElement {
   return app.find((element) =>
     (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
 it("fires pointer and compatibility mouse events around a tap, as a mobile browser does", async () => {
-  const app = render(Pointer);
+  const app = launch(Pointer);
   const field = byClass(app, "field");
   const keep = byClass(app, "keep");
   app.tap(field);
@@ -36,7 +37,7 @@ it("fires pointer and compatibility mouse events around a tap, as a mobile brows
 });
 
 it("reports touch coordinates while a finger drags", async () => {
-  const app = render(Pointer);
+  const app = launch(Pointer);
   app.drag(byClass(app, "pad"), [
     { x: 10, y: 20 },
     { x: 30, y: 25 },

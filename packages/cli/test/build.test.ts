@@ -69,9 +69,7 @@ it("compiles the feed to bytecode and runs its release bundle strict from the bu
   const map = JSON.parse(
     readFileSync(path.join(bundle, "main.hbc.map"), "utf8"),
   ) as { sources: Array<string> };
-  expect(map.sources.some((source) => source.endsWith("Post.svelte"))).toBe(
-    true,
-  );
+  expect(map.sources.some((source) => source.endsWith("post.ts"))).toBe(true);
   const requests: Array<string> = [];
   const { promise: imageRequested, resolve } = Promise.withResolvers<void>();
   const { server, port } = await serve(bundle, requests, (pathname) => {

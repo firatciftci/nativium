@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { afterEach, expect, it, vi } from "vitest";
+import { launch } from "@nativium/core/headless";
 import type { Simulation } from "./simulate.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 import { expectReplay, seeds, simulate, trace } from "./simulate.ts";
 
 afterEach(() => {
@@ -12,7 +12,7 @@ async function race(
   { advance }: Simulation,
   order: Array<string>,
 ): Promise<void> {
-  const app = render(Counter);
+  const app = launch(Counter);
   const list = document.createElement("ol");
   document.body.append(list);
   const note = (text: string) => (): void => {

@@ -1,0 +1,143 @@
+<svg width="0" height="0" class="defs" aria-hidden="true">
+  <mask id="unit" maskContentUnits="objectBoundingBox">
+    <rect width="0.5" height="1" fill="white" />
+    <rect x="0.5" width="0.5" height="0.5" fill="rgb(128 128 128)" />
+  </mask>
+  <mask
+    id="user"
+    maskUnits="userSpaceOnUse"
+    x="0"
+    y="0"
+    width="90"
+    height="70"
+    mask-type="alpha"
+  >
+    <circle cx="45" cy="35" r="30" fill="rgb(255 0 0)" />
+  </mask>
+</svg>
+
+<div class="grid" data-pixels>
+  <div class="cell fade"></div>
+  <div class="cell dots"></div>
+  <div class="cell spot"></div>
+  <div class="cell luminance"></div>
+  <div class="cell subtract"></div>
+  <div class="cell intersect"></div>
+  <div class="cell exclude"></div>
+  <div class="cell boxes"></div>
+  <div class="cell image"></div>
+  <div class="cell contain"></div>
+  <div class="cell unit"></div>
+  <div class="cell user"></div>
+  <div class="cell conic"></div>
+  <div class="cell parent"><div class="child"></div></div>
+</div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .defs {
+    position: absolute;
+  }
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .cell {
+    width: 90px;
+    height: 70px;
+    background: rgb(0 120 255);
+  }
+  .fade {
+    mask-image: linear-gradient(to bottom, black, transparent);
+  }
+  .dots {
+    mask: radial-gradient(circle, black 40%, transparent 41%) 0 0 / 18px 14px;
+    background: rgb(255 120 0);
+  }
+  .spot {
+    mask: radial-gradient(black, transparent 70%) center / 60px 50px no-repeat;
+  }
+  .luminance {
+    mask-image: linear-gradient(to right, white, black);
+    mask-mode: luminance;
+    background: rgb(0 160 0);
+  }
+  .subtract {
+    mask-image:
+      linear-gradient(black, black),
+      linear-gradient(
+        to right,
+        black 30%,
+        transparent 30%,
+        transparent 70%,
+        black 70%
+      );
+    mask-size:
+      50% 50%,
+      auto;
+    mask-position: center;
+    mask-repeat: no-repeat;
+    mask-composite: subtract;
+  }
+  .intersect {
+    mask-image:
+      linear-gradient(to right, black 60%, transparent 60%),
+      linear-gradient(transparent 30%, black 30%);
+    mask-composite: intersect;
+    background: rgb(120 0 200);
+  }
+  .exclude {
+    mask-image:
+      linear-gradient(black, black),
+      linear-gradient(to right, transparent 25%, black 25%);
+    mask-size:
+      50% 100%,
+      auto;
+    mask-repeat: no-repeat;
+    mask-composite: exclude;
+  }
+  .boxes {
+    box-sizing: border-box;
+    border: 6px solid rgb(200 0 0);
+    padding: 8px;
+    border-radius: 16px;
+    mask: linear-gradient(black, black) padding-box content-box;
+  }
+  .image {
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Ccircle cx='10' cy='10' r='8'/%3E%3C/svg%3E");
+    mask-position: 5px 5px;
+    mask-repeat: space;
+    background: rgb(0 160 0);
+  }
+  .contain {
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='20'%3E%3Cpath d='M0 20 L20 0 L40 20 Z'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+  }
+  .unit {
+    mask-image: url(#unit);
+  }
+  .user {
+    mask-image: url(#user);
+    background: rgb(255 120 0);
+  }
+  .conic {
+    mask-image: conic-gradient(
+      black 0.25turn,
+      transparent 0.25turn 0.5turn,
+      black 0.5turn 0.75turn,
+      transparent 0.75turn
+    );
+  }
+  .parent {
+    mask-image: linear-gradient(to right, black 50%, transparent 50%);
+    mask-clip: no-clip;
+  }
+  .child {
+    width: 120px;
+    height: 40px;
+    background: rgb(200 0 0);
+  }
+</style>

@@ -1,0 +1,52 @@
+<div class="settings">settings <span class="inherits">inherits</span></div> <div class="repeated">repeated</div> <div class="invalid">invalid</div> <div class="condensed">condensed</div> <div class="percent">percent</div> <div class="zero">zero</div> <div class="optical">optical</div> <div class="shorthand">shorthand</div> <div class="reset">reset</div> <div>axes</div> <div>unmatched</div>
+
+<style>
+  div {
+    width: 120px;
+    height: 20px;
+  }
+
+  .settings {
+    font-variation-settings:
+      "wght" 650,
+      "opsz" 12.5;
+  }
+
+  .repeated {
+    font-variation-settings:
+      "wdth" 75,
+      "wdth" 80;
+  }
+
+  .invalid {
+    font-variation-settings: "abc" 1;
+    font-stretch: -5%;
+  }
+
+  .condensed {
+    font-stretch: condensed;
+  }
+
+  .percent {
+    font-stretch: 87.5%;
+  }
+
+  .zero {
+    font-stretch: 0%;
+  }
+
+  .optical {
+    font-optical-sizing: none;
+  }
+
+  .shorthand {
+    font: ultra-expanded 12px serif;
+  }
+
+  .reset {
+    font-variation-settings: "wdth" 75;
+    font-optical-sizing: none;
+    font-stretch: 75%;
+    font: 12px serif;
+  }
+</style>

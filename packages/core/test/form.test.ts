@@ -1,16 +1,17 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { scrollState } from "#headless-internals";
-import Form from "./fixtures/Form.svelte";
-import Toggles from "./fixtures/Toggles.svelte";
+import { launch } from "@nativium/core/headless";
+import Form from "./fixtures/Form.ts";
+import Toggles from "./fixtures/Toggles.ts";
 
-function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
+function byClass(app: Headless, name: string): HTMLElement {
   return app.find((element) =>
     (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
 }
 
-function field(app: ReturnType<typeof render>, name: string): HTMLInputElement {
+function field(app: Headless, name: string): HTMLInputElement {
   return app.find(
     (element): element is HTMLInputElement =>
       element.localName === "input" &&
@@ -19,7 +20,7 @@ function field(app: ReturnType<typeof render>, name: string): HTMLInputElement {
 }
 
 it("binds text, number, checkbox, radio, and group values through typing and taps", async () => {
-  const app = render(Form);
+  const app = launch(Form);
   const state = byClass(app, "state");
   app.type(byClass(app, "title"), "milk");
   app.type(byClass(app, "amount"), "2");
@@ -36,7 +37,7 @@ it("binds text, number, checkbox, radio, and group values through typing and tap
 });
 
 it("reverts a checkbox when its click is canceled", async () => {
-  const app = render(Form);
+  const app = launch(Form);
   const guarded = field(app, "guarded");
   app.tap(guarded);
   expect(guarded.checked).toBe(false);
@@ -46,7 +47,7 @@ it("reverts a checkbox when its click is canceled", async () => {
 
 it("submits on Enter, fires change on commit, and persists to localStorage", async () => {
   const storage = new Map<string, string>();
-  const app = render(Form, { localStorage: storage });
+  const app = launch(Form, { localStorage: storage });
   const title = field(app, "title");
   app.type(title, "bread\n");
   expect(app.text(byClass(app, "submitted"))).toBe("bread");
@@ -58,13 +59,13 @@ it("submits on Enter, fires change on commit, and persists to localStorage", asy
   expect(storage.get("saved")).toBe("bread");
   await app.destroy();
 
-  const again = render(Form, { localStorage: storage });
+  const again = launch(Form, { localStorage: storage });
   expect(again.text(byClass(again, "saved"))).toBe("bread");
   await again.destroy();
 });
 
 it("focuses a textarea through its label and keeps newlines", async () => {
-  const app = render(Form);
+  const app = launch(Form);
   const notes = app.byTag("textarea");
   app.tap(app.find((element) => element.getAttribute("for") === "notes"));
   expect(app.focused()).toBe(notes);
@@ -74,7 +75,7 @@ it("focuses a textarea through its label and keeps newlines", async () => {
 });
 
 it("scrolls an overflow container and clamps to its range", async () => {
-  const app = render(Form);
+  const app = launch(Form);
   const scroller = byClass(app, "scroller");
   expect(scrollState(app, scroller)).toMatchObject({
     axes: 3,
@@ -88,10 +89,10 @@ it("scrolls an overflow container and clamps to its range", async () => {
 });
 
 it("resolves env(safe-area-inset-*) from the viewport", async () => {
-  const plain = render(Form);
+  const plain = launch(Form);
   expect(plain.style(byClass(plain, "safe"), "padding-top")).toBe("0px");
   await plain.destroy();
-  const notched = render(Form, {
+  const notched = launch(Form, {
     viewport: { width: 390, height: 844, safeArea: [47, 0, 34, 0] },
   });
   expect(notched.style(byClass(notched, "safe"), "padding-top")).toBe("47px");
@@ -99,7 +100,7 @@ it("resolves env(safe-area-inset-*) from the viewport", async () => {
 });
 
 it("resolves system colors and form controls from the used color-scheme", async () => {
-  const light = render(Form, {
+  const light = launch(Form, {
     viewport: { width: 390, height: 844, dark: true },
   });
   expect(light.style(byClass(light, "title"), "background-color")).toBe(
@@ -112,7 +113,7 @@ it("resolves system colors and form controls from the used color-scheme", async 
     "rgb(0, 0, 0)",
   );
   await light.destroy();
-  const day = render(Form, {
+  const day = launch(Form, {
     viewport: { width: 390, height: 844, dark: false },
   });
   expect(day.style(byClass(day, "scheme"), "background-color")).toBe(
@@ -122,7 +123,7 @@ it("resolves system colors and form controls from the used color-scheme", async 
 });
 
 it("binds indeterminate and open both ways", async () => {
-  const app = render(Toggles);
+  const app = launch(Toggles);
   const mixed = field(app, "mixed");
   const state = byClass(app, "state");
   expect(mixed.indeterminate).toBe(true);

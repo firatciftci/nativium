@@ -1,7 +1,7 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -93,7 +93,7 @@ function probe(): string {
 }
 
 it("matches Chromium's Gamepad API surface without a gamepad", async () => {
-  const app = render(Counter);
+  const app = launch(Counter);
   expect(JSON.parse(probe())).toEqual(JSON.parse(await page.evaluate(probe)));
   await app.destroy();
 });
