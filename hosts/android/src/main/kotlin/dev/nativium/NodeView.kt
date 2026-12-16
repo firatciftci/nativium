@@ -114,6 +114,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private var boxHeight = 0f
   private var orientation = 0
   private var pixelated = false
+  private var imageOrientation = 0
   private val lineWidth get() = if (orientation in 1..4) boxHeight else boxWidth
   private val lineBlock get() = if (orientation in 1..4) boxWidth else boxHeight
   var fillColor = 0
@@ -125,6 +126,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val radiusY = FloatArray(4)
   private val borderInner = IntArray(4)
   private val padding = FloatArray(4)
+  private val clipInset = FloatArray(4)
+  private val clipRadii = FloatArray(8)
   private var color = 0
   private var family = ""
   private var fontSize = 0f
@@ -256,6 +259,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     boxHeight = Float.fromBits(frame[at + 5])
     orientation = frame[at + 93] and 0xff
     pixelated = (frame[at + 93] and 0x100) != 0
+    imageOrientation = (frame[at + 93] shr 9) and 0xf
     flags = frame[at + 6]
     opacity = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
@@ -268,7 +272,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       borderInner[side] = frame[at + 80 + side]
       padding[side] = Float.fromBits(frame[at + 27 + side])
       imageRect[side] = Float.fromBits(frame[at + 42 + side])
+      clipInset[side] = Float.fromBits(frame[at + 94 + side])
     }
+    for (k in 0 until 8) clipRadii[k] = Float.fromBits(frame[at + 98 + k])
     color = frame[at + 21]
     fontSize = Float.fromBits(frame[at + 22])
     fontWeight = frame[at + 23]
@@ -922,8 +928,9 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       bitmap = null
       return
     }
-    val width = (imageRect[2] * root.density).roundToInt()
-    val height = (imageRect[3] * root.density).roundToInt()
+    val turned = imageOrientation >= 5
+    val width = (imageRect[if (turned) 3 else 2] * root.density).roundToInt()
+    val height = (imageRect[if (turned) 2 else 3] * root.density).roundToInt()
     if (width <= 0 || height <= 0) return
     val url = root.images.resolve(source)
     val key = "$width $height $url"
@@ -987,7 +994,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       val shift = clip?.takeIf { flags and CLIPS != 0 && scroll == null }
       if (shift == null) return@let drawText(canvas, it, shadows = true)
       val count = canvas.save()
-      clipPadding(canvas)
+      clipOverflow(canvas)
       canvas.translate(-shift.x, -shift.y)
       drawText(canvas, it, shadows = true)
       canvas.restoreToCount(count)
@@ -1099,7 +1106,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     for (clipper in clippers.asReversed()) {
       val (x, y) = offsetIn(clipper, group) ?: return false
       canvas.translate(x, y)
-      if (clipper.flags and CLIPS != 0) clipper.clipPadding(canvas)
+      if (clipper.flags and CLIPS != 0) clipper.clipOverflow(canvas)
       clipper.clipPaths?.forEach(canvas::clipPath)
       canvas.translate(-x, -y)
     }
@@ -1108,12 +1115,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     return true
   }
 
-  private fun clipPadding(canvas: Canvas) {
+  private fun clipOverflow(canvas: Canvas) {
     val w = (frameRight - frameLeft).toFloat()
     val h = (frameBottom - frameTop).toFloat()
-    val border = borders()
-    if (flags and CLIP_CONTENT != 0) for (side in 0..3) border[side] += padding[side] * root.density
-    canvas.clipPath(roundRect(border[3], border[0], w - border[1], h - border[2], insetRadii(outerRadii(), border)))
+    val d = root.density
+    val radii = FloatArray(8) { clipRadii[it] * d }
+    canvas.clipPath(roundRect(clipInset[3] * d, clipInset[0] * d, w - clipInset[1] * d, h - clipInset[2] * d, radii))
   }
 
   private fun offsetIn(view: View, ancestor: View): Pair<Float, Float>? {
@@ -1172,23 +1179,32 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   }
 
   private fun drawImage(canvas: Canvas, image: Bitmap, w: Float, h: Float) {
-    val density = root.density
     canvas.save()
     if (imageKey?.startsWith(SNAPSHOT_SCHEME) != true) clipContent(canvas, w, h)
-    val left = imageRect[0] * density
-    val top = imageRect[1] * density
-    val right = left + imageRect[2] * density
-    val bottom = top + imageRect[3] * density
-    if (imageKey?.startsWith(SNAPSHOT_SCHEME) == true) {
-      val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
-      canvas.drawBitmap(image, null, target, snapshotPaint)
-    } else {
-      if (pixelated) {
-        val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
-        canvas.drawBitmap(image, null, target, pixelPicture)
-      } else {
-        canvas.drawBitmap(image, null, RectF(left, top, right, bottom), picture)
+    val x = px(absoluteX)
+    val y = px(absoluteY)
+    val target =
+      RectF(
+        (px(absoluteX + imageRect[0]) - x).toFloat(),
+        (px(absoluteY + imageRect[1]) - y).toFloat(),
+        (px(absoluteX + imageRect[0] + imageRect[2]) - x).toFloat(),
+        (px(absoluteY + imageRect[1] + imageRect[3]) - y).toFloat(),
+      )
+    val paint =
+      when {
+        imageKey?.startsWith(SNAPSHOT_SCHEME) == true -> snapshotPaint
+        pixelated -> pixelPicture
+        else -> picture
       }
+    val matrix = undo(imageOrientation)
+    if (matrix == null) {
+      canvas.drawBitmap(image, null, target, paint)
+    } else {
+      val (halfWidth, halfHeight) =
+        if (imageOrientation >= 5) target.height() / 2 to target.width() / 2 else target.width() / 2 to target.height() / 2
+      canvas.translate(target.centerX(), target.centerY())
+      canvas.concat(matrix)
+      canvas.drawBitmap(image, null, RectF(-halfWidth, -halfHeight, halfWidth, halfHeight), paint)
     }
     canvas.restore()
   }
@@ -1272,7 +1288,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     val clips = flags and CLIPS != 0 && scroll == null
     if (clips) {
       canvas.save()
-      clipPadding(canvas)
+      clipOverflow(canvas)
       clip?.let { canvas.translate(-it.x, -it.y) }
     }
     super.dispatchDraw(canvas)
@@ -1477,7 +1493,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     private const val RESIZER_DARK = 0x99000000.toInt()
     private const val RESIZER_LIGHT = 0x99ffffff.toInt()
     private val resizerPaint = Paint().apply { style = Paint.Style.STROKE }
-    const val STRIDE = 94
+    const val STRIDE = 106
     private val IDENTITY = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
     const val SLOTS = 6
     const val BOX = 0

@@ -65,6 +65,7 @@ pub struct Svg {
     pub color_interpolation_filters: u8,
     pub color_rendering: u8,
     pub image_rendering: u8,
+    pub image_orientation: u8,
     pub buffered_rendering: u8,
     pub flood_color: ColorValue,
     pub flood_opacity: f32,
@@ -84,6 +85,7 @@ pub const IMAGE_RENDERINGS: [&str; 4] = [
     "pixelated",
     "crisp-edges",
 ];
+pub const IMAGE_ORIENTATIONS: [&str; 2] = ["from-image", "none"];
 pub const BUFFERED_RENDERINGS: [&str; 3] = ["auto", "dynamic", "static"];
 
 fn marker(value: &str) -> Option<Option<Rc<str>>> {
@@ -162,6 +164,7 @@ impl Default for Svg {
             color_interpolation_filters: 2,
             color_rendering: 0,
             image_rendering: 0,
+            image_orientation: 0,
             buffered_rendering: 0,
             flood_color: ColorValue::Rgba(Rgba::BLACK),
             flood_opacity: 1.0,
@@ -219,6 +222,7 @@ impl Svg {
             color_interpolation_filters: parent.color_interpolation_filters,
             color_rendering: parent.color_rendering,
             image_rendering: parent.image_rendering,
+            image_orientation: parent.image_orientation,
             ..Self::default()
         };
         if reset == **parent {
@@ -240,7 +244,7 @@ pub const TRANSFORM_BOXES: [&str; 5] = [
     "border-box",
 ];
 
-pub const INHERITED: [&str; 29] = [
+pub const INHERITED: [&str; 30] = [
     "marker-start",
     "marker-mid",
     "marker-end",
@@ -250,6 +254,7 @@ pub const INHERITED: [&str; 29] = [
     "color-interpolation-filters",
     "color-rendering",
     "image-rendering",
+    "image-orientation",
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -660,6 +665,9 @@ pub fn set(svg: &mut Svg, name: &str, value: &str, units: &Units, dark: bool) ->
         "image-rendering" => keyword(&IMAGE_RENDERINGS, value)
             .map(|v| svg.image_rendering = v)
             .is_some(),
+        "image-orientation" => keyword(&IMAGE_ORIENTATIONS, value)
+            .map(|v| svg.image_orientation = v)
+            .is_some(),
         "color-rendering" => keyword(&COLOR_RENDERINGS, value)
             .map(|v| svg.color_rendering = v)
             .is_some(),
@@ -805,6 +813,7 @@ pub fn copy(svg: &mut Svg, name: &str, from: &Svg) {
         }
         "color-rendering" => svg.color_rendering = from.color_rendering,
         "image-rendering" => svg.image_rendering = from.image_rendering,
+        "image-orientation" => svg.image_orientation = from.image_orientation,
         "buffered-rendering" => svg.buffered_rendering = from.buffered_rendering,
         "flood-color" => svg.flood_color = from.flood_color,
         "flood-opacity" => svg.flood_opacity = from.flood_opacity,
@@ -909,6 +918,7 @@ pub fn css_value(svg: &Svg, name: &str, current: Rgba) -> Option<String> {
             COLOR_INTERPOLATIONS[usize::from(svg.color_interpolation_filters)].to_ascii_lowercase()
         }
         "image-rendering" => IMAGE_RENDERINGS[usize::from(svg.image_rendering)].to_owned(),
+        "image-orientation" => IMAGE_ORIENTATIONS[usize::from(svg.image_orientation)].to_owned(),
         "color-rendering" => {
             COLOR_RENDERINGS[usize::from(svg.color_rendering)].to_ascii_lowercase()
         }

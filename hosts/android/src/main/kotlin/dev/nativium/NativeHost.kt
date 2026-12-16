@@ -237,8 +237,8 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun frame(nanos: Long) { if (handle != 0L) nativeFrame(handle, nanos) }
 
-  fun loaded(id: Int, width: Int, height: Int, intrinsic: FloatArray = NO_INTRINSIC) {
-    if (handle != 0L) nativeLoaded(handle, id, width, height, intrinsic[0], intrinsic[1], intrinsic[2])
+  fun loaded(id: Int, width: Int, height: Int, intrinsic: FloatArray = NO_INTRINSIC, orientation: Int = 1) {
+    if (handle != 0L) nativeLoaded(handle, id, width, height, intrinsic[0], intrinsic[1], intrinsic[2], orientation)
   }
 
   fun failed(id: Int) { if (handle != 0L) nativeFailed(handle, id) }
@@ -572,6 +572,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     intrinsicWidth: Float,
     intrinsicHeight: Float,
     ratio: Float,
+    orientation: Int,
   )
   private external fun nativeFailed(handle: Long, id: Int)
   private external fun nativeResponded(

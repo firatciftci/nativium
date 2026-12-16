@@ -1708,10 +1708,10 @@ impl<'a> Layout<'a> {
                 || element.natural.is_some()
                     && (crate::parts::Widget::of(element) == Some(crate::parts::Widget::Image)
                         || crate::Core::is_transition_image(element))
-                || !element.svg && style.generated.image().is_some()
+                || crate::tree::shows_generated_image(element) && style.generated.image().is_some()
         }) {
             let intrinsic = element.intrinsic().or_else(|| {
-                replaced_natural(element)
+                replaced_natural(element, style)
                     .filter(|&(width, height)| width > 0.0 && height > 0.0)
                     .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
             });
@@ -1787,7 +1787,7 @@ impl<'a> Layout<'a> {
                 if children.is_empty() {
                     natural = element
                         .filter(|element| element.attr(crate::NATIVE_VIEW).is_some())
-                        .and_then(crate::tree::Element::natural_size);
+                        .and_then(|element| element.natural_size(style));
                 }
                 Content::Flow
             }
@@ -2396,6 +2396,9 @@ impl<'a> Layout<'a> {
                 let ascent = self.state.fonts.metrics(font).ascent;
                 -crate::generated::symbol_offset(symbol, style.font_size, ascent)
                     - 8.0 / crate::device::scale()
+            }
+            None if style.generated.marker_image.is_some() => {
+                -size.width - crate::generated::IMAGE_GAP
             }
             None => -size.width,
         };
@@ -5349,7 +5352,7 @@ fn layout_floor(value: f32) -> f32 {
     (value * 64.0 + 1e-3).floor() / 64.0
 }
 
-fn replaced_natural(element: &crate::tree::Element) -> Option<(f32, f32)> {
+fn replaced_natural(element: &crate::tree::Element, style: &ComputedStyle) -> Option<(f32, f32)> {
     let attribute = |name: &str, fallback: f32| {
         element
             .attr(name)
@@ -5364,13 +5367,13 @@ fn replaced_natural(element: &crate::tree::Element) -> Option<(f32, f32)> {
             .map_or(fallback, |value| value as f32)
     };
     let loaded = element
-        .natural_size()
+        .natural_size(style)
         .filter(|&(width, height)| width > 0.0 && height > 0.0);
     match element.tag.as_str() {
         "canvas" => Some((attribute("width", 300.0), attribute("height", 150.0))),
         "video" => loaded.or(Some((300.0, 150.0))),
         "audio" => Some((300.0, 54.0)),
-        _ => element.natural_size(),
+        _ => element.natural_size(style),
     }
 }
 

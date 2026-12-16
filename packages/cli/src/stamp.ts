@@ -11,7 +11,10 @@ export function sourceStamp(platform: NativePlatform): string {
   const { checkout, version } = host(platform);
   if (checkout == null) return version;
   const sources = [
+    "Cargo.lock",
     "crates/core",
+    "crates/crypto",
+    "vendor/taffy",
     "crates/gl",
     "crates/gpu",
     "scripts/gpu/dawn.ts",

@@ -215,6 +215,7 @@ pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
         "legend" => Role::Legend,
         "li" if scope.list_parent => Role::ListItem,
         "::marker" => Role::ListMarker,
+        crate::tree::GENERATED_IMAGE => Role::Image,
         "main" => Role::Main,
         "mark" => Role::Mark,
         "math" => Role::Math,
