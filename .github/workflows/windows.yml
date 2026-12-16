@@ -280,6 +280,8 @@ jobs:
         with:
           name: win32-arm64-msvc
           path: crates/node/npm/win32-arm64-msvc
+      - name: Build the Linux binding that the pack scripts load
+        run: node scripts/build-node.ts
       - name: Pack what Windows users install
         run: pnpm run pack packed --for=windows
       - uses: actions/upload-artifact@v7

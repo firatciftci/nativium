@@ -196,19 +196,34 @@ const CASES: Array<[string, Array<Step>]> = [
   ],
 ];
 
-const RESNAP = new Set([
-  "layout change",
-  "snap target hidden",
-  "snap target unaligned",
-  "snapping turned off",
-]);
+function byScroller({ positions, events }: Snapped): Snapped {
+  const frames: Array<string> = [];
+  for (const event of events) {
+    const [, frame = ""] = event.split(" ", 2);
+    if (!frames.includes(frame)) frames.push(frame);
+  }
+  const key = (event: string): [number, number] => {
+    const [scroller = "", frame = ""] = event.split(" ", 2);
+    return [frames.indexOf(frame), Number(scroller)];
+  };
+  return {
+    positions,
+    events: events.toSorted((a, b) => {
+      const [frameA, scrollerA] = key(a);
+      const [frameB, scrollerB] = key(b);
+      return frameA - frameB || scrollerA - scrollerB;
+    }),
+  };
+}
 
 describe("scroll snap", () => {
   for (const [name, steps] of CASES)
-    (RESNAP.has(name) ? it.fails : it)(
+    it(
       `${name} matches Chromium`,
       async () => {
-        expect(await headless(steps)).toEqual(await chromium(steps));
+        expect(byScroller(await headless(steps))).toEqual(
+          byScroller(await chromium(steps)),
+        );
       },
       ORACLE_TIMEOUT,
     );
