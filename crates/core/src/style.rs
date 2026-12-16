@@ -6465,25 +6465,29 @@ fn table_hints(
     {
         css.push_str(&format!("background-color: {};", color.trim()));
     }
-    if tag != "table" {
-        if let Some(align) = element
-            .attr("valign")
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            && matches!(align.as_str(), "top" | "middle" | "bottom" | "baseline")
-        {
-            css.push_str(&format!("vertical-align: {align};"));
-        }
-        if let Some(align) = element
-            .attr("align")
-            .map(str::trim)
-            .map(str::to_ascii_lowercase)
-            && matches!(align.as_str(), "left" | "right" | "center" | "justify")
-        {
-            css.push_str(&format!("text-align: {align};"));
-        }
+    if let Some(align) = element.attr("valign").and_then(hint_value) {
+        css.push_str(&format!("vertical-align: {align};"));
+    }
+    if tag != "table"
+        && let Some(align) = element.attr("align").and_then(hint_value)
+    {
+        let align = match align.to_ascii_lowercase().as_str() {
+            "middle" | "center" => "-webkit-center",
+            "absmiddle" => "center",
+            "left" => "-webkit-left",
+            "right" => "-webkit-right",
+            _ => align,
+        };
+        css.push_str(&format!("text-align: {align};"));
     }
     if tag == "table" {
+        if let Some(align) = element.attr("align").and_then(hint_value) {
+            if align.eq_ignore_ascii_case("center") {
+                css.push_str("margin-inline-start: auto; margin-inline-end: auto;");
+            } else {
+                css.push_str(&format!("float: {align};"));
+            }
+        }
         if let Some(spacing) = element.attr("cellspacing").and_then(pixels) {
             css.push_str(&format!("border-spacing: {spacing}px;"));
         }
@@ -6523,6 +6527,46 @@ fn table_hints(
         .is_some_and(|value| pixels(value).unwrap_or(1) > 0)
     {
         css.push_str("border-width: 1px; border-style: inset; border-color: inherit;");
+    }
+}
+
+fn hint_value(value: &str) -> Option<&str> {
+    let value = value.trim();
+    (!value.is_empty() && !value.contains([';', '{', '}', '!'])).then_some(value)
+}
+
+fn body_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "body" {
+        return;
+    }
+    let margin = |names: [&str; 2]| {
+        names
+            .iter()
+            .filter_map(|name| element.attr(name).and_then(pixels))
+            .last()
+    };
+    if let Some(width) = margin(["leftmargin", "marginwidth"]) {
+        css.push_str(&format!("margin-right: {width}px; margin-left: {width}px;"));
+    }
+    if let Some(height) = margin(["topmargin", "marginheight"]) {
+        css.push_str(&format!(
+            "margin-bottom: {height}px; margin-top: {height}px;"
+        ));
+    }
+}
+
+fn textarea_hints(element: &crate::tree::Element, css: &mut String) {
+    if element.tag != "textarea" {
+        return;
+    }
+    match element.attr("wrap") {
+        Some(wrap) if wrap.eq_ignore_ascii_case("off") => css.push_str(
+            "white-space-collapse: preserve; text-wrap-mode: nowrap; overflow-wrap: normal;",
+        ),
+        Some(_) => css.push_str(
+            "white-space-collapse: preserve; text-wrap-mode: wrap; overflow-wrap: break-word;",
+        ),
+        None => {}
     }
 }
 
@@ -6674,6 +6718,8 @@ fn hints_of(tree: &crate::tree::Tree, id: NodeId) -> Vec<Declaration> {
         list_hints(element, &mut css);
         font_hints(element, &mut css);
         table_hints(tree, id, element, &mut css);
+        body_hints(element, &mut css);
+        textarea_hints(element, &mut css);
         return css::parse_style_attribute(&css);
     }
     let in_foreign_object = tree

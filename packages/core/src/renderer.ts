@@ -3470,7 +3470,6 @@ reflect(SNElement.prototype, {
   step: "string",
   pattern: "string",
   accept: "string",
-  hidden: "boolean",
   inert: "boolean",
   readOnly: "boolean",
   required: "boolean",
@@ -3479,6 +3478,27 @@ reflect(SNElement.prototype, {
   noValidate: "boolean",
   formNoValidate: "boolean",
   open: "boolean",
+});
+
+function hiddenAttribute(value: unknown): string | null {
+  if (typeof value === "number")
+    return value === 0 || Number.isNaN(value) ? null : "";
+  if (typeof value === "boolean") return value ? "" : null;
+  const text = String(value);
+  if (text.toLowerCase() === "until-found") return "until-found";
+  return text === "" ? null : "";
+}
+
+Object.defineProperty(SNElement.prototype, "hidden", {
+  configurable: true,
+  get(this: SNElement): boolean | string {
+    const value = slots(this).attributes.get("hidden");
+    if (value == null) return false;
+    return value.toLowerCase() === "until-found" ? "until-found" : true;
+  },
+  set(this: SNElement, value: unknown) {
+    writeAttribute(this, "hidden", hiddenAttribute(value));
+  },
 });
 
 export const VOID_TAGS = new Set([

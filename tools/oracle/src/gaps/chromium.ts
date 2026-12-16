@@ -1,13 +1,14 @@
 import { chromium } from "playwright-core";
 import { phone, PHONE_ARGS, PHONE_META } from "#phone";
 import type { Area, ChromiumSide } from "./shared.ts";
-import { AREAS, cachedChromium, storeChromium } from "./shared.ts";
+import { AREAS, cachedChromium, settle, storeChromium } from "./shared.ts";
 
 const ORIGIN = "https://app.test/";
 
 export type AreaProbe<P, R> = {
   plan: () => P;
   chromium: (plan: P) => R | Promise<R>;
+  helpers?: Array<(...args: never) => unknown>;
   side: (plan: P, result: R) => ChromiumSide;
 };
 
@@ -18,8 +19,9 @@ export type AnyProbe = (
 export function areaProbe<P, R>(probe: AreaProbe<P, R>): AnyProbe {
   return async (evaluate) => {
     const plan = probe.plan();
+    const helpers = (probe.helpers ?? []).map(String).join("\n");
     const result = (await evaluate(
-      `(${probe.chromium.toString()})(${JSON.stringify(plan)})`,
+      `(() => {\n${helpers}\nreturn (${probe.chromium.toString()})(${JSON.stringify(plan)});\n})()`,
     )) as R;
     return probe.side(plan, result);
   };
@@ -34,7 +36,7 @@ export async function chromiumSides(
     if (probes[area] == null) continue;
     const cached = cachedChromium(area);
     if (cached == null) missing.push(area);
-    else sides[area] = cached;
+    else sides[area] = settle(area, cached);
   }
   if (missing.length > 0) {
     const browser = await chromium.launch({ args: PHONE_ARGS });
@@ -52,7 +54,7 @@ export async function chromiumSides(
         if (probe == null) continue;
         const side = await probe(async (source) => page.evaluate(source));
         storeChromium(area, side);
-        sides[area] = side;
+        sides[area] = settle(area, side);
         await page.close();
       }
     } finally {
