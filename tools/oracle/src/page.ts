@@ -113,7 +113,13 @@ if (
     return (
       computed.contentVisibility === "auto" ||
       computed.getPropertyValue("scroll-target-group") === "auto" ||
-      computed.getPropertyValue("anchor-name") !== "none"
+      computed.getPropertyValue("scroll-marker-group") !== "none" ||
+      computed.getPropertyValue("anchor-name") !== "none" ||
+      ["left", "right", "up", "down"].some(
+        (direction) =>
+          getComputedStyle(element, `::scroll-button(${direction})`).content !==
+          "normal",
+      )
     );
   })
 )
