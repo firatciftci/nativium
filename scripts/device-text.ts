@@ -1,4 +1,3 @@
-import type { ChildProcess } from "node:child_process";
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -28,10 +27,6 @@ type Result = {
 const root = path.resolve(import.meta.dirname, "..");
 const lab = path.join(root, "apps/lab");
 const adb = adbPath();
-const emulator =
-  process.env.ANDROID_HOME == null
-    ? "emulator"
-    : path.join(process.env.ANDROID_HOME, "emulator", "emulator");
 const serial =
   process.env.ANDROID_SERIAL == null
     ? undefined
@@ -531,33 +526,8 @@ async function native(): Promise<Result> {
   }
 }
 
-async function boot(): Promise<ChildProcess | null> {
-  if (
-    platform === "ios" ||
-    quietly(adb, [
-      "-s",
-      serial ?? "",
-      "shell",
-      "getprop",
-      "sys.boot_completed",
-    ]) === "1"
-  )
-    return null;
-  const child = spawn(
-    emulator,
-    [
-      "-avd",
-      process.env.SN_DEVICE ?? "",
-      "-port",
-      process.env.SN_EMULATOR_PORT ?? "",
-      "-no-window",
-      "-no-audio",
-      "-no-boot-anim",
-      "-memory",
-      "2048",
-    ],
-    { stdio: "ignore" },
-  );
+async function waitForBoot(): Promise<void> {
+  if (platform === "ios") return;
   output(adb, ["-s", serial ?? "", "wait-for-device"]);
   while (
     quietly(adb, [
@@ -569,10 +539,9 @@ async function boot(): Promise<ChildProcess | null> {
     ]) !== "1"
   )
     await delay(2000);
-  return child;
 }
 
-const booted = await boot();
+await waitForBoot();
 let expected: Result;
 let fitBrowser = "Chromium";
 let actual: Result;
@@ -629,10 +598,6 @@ try {
 } finally {
   server.close();
   if (platform === "ios") quietly("xcrun", ["simctl", "shutdown", udid ?? ""]);
-  else if (booted != null) {
-    quietly(adb, ["-s", serial ?? "", "emu", "kill"]);
-    await new Promise((resolve) => booted.once("exit", resolve));
-  }
 }
 const browser = platform === "ios" ? "Safari" : "Chrome";
 const unit = (value: number, dpr: number): number =>
