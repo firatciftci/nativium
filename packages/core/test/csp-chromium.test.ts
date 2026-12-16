@@ -87,6 +87,18 @@ afterAll(async () => {
 
 type Headers = { csp?: string; report?: string };
 
+async function delivered(count: number): Promise<Array<string>> {
+  const deadline = Date.now() + 5000;
+  let seen = -1;
+  while (Date.now() < deadline) {
+    if (reports.length >= count && reports.length === seen)
+      return reports.toSorted();
+    seen = reports.length;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return reports.toSorted();
+}
+
 async function compare(name: string, headers: Headers = {}): Promise<void> {
   const source = readFileSync(
     new URL(`fixtures/csp/${name}.js`, import.meta.url),
@@ -100,7 +112,7 @@ async function compare(name: string, headers: Headers = {}): Promise<void> {
   await page.goto(`${a}/page?${query.toString()}`);
   reports.length = 0;
   const expected: unknown = await page.evaluate(call);
-  const expectedReports = [...reports];
+  const expectedReports = await delivered(0);
   await page.close();
   const app = render(Counter, {
     url: `${a}/page?${query.toString()}`,
@@ -117,7 +129,7 @@ async function compare(name: string, headers: Headers = {}): Promise<void> {
     reports.length = 0;
     const actual = await evaluate(call);
     expect(actual).toEqual(expected);
-    expect(reports).toEqual(expectedReports);
+    expect(await delivered(expectedReports.length)).toEqual(expectedReports);
   } finally {
     clearInterval(settling);
     await app.destroy();
