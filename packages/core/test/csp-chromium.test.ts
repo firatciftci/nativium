@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { render } from "@nativium/svelte/headless";
+import { launch } from "@nativium/svelte/headless";
 import { Buffer } from "node:buffer";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -8,7 +8,6 @@ import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import { SecurityPolicyViolationEvent } from "#web/csp";
 import { trustedTypes } from "#web/trusted-types";
-import Counter from "./fixtures/Counter.svelte";
 
 Reflect.set(globalThis, "trustedTypes", trustedTypes);
 
@@ -114,7 +113,7 @@ async function compare(name: string, headers: Headers = {}): Promise<void> {
   const expected: unknown = await page.evaluate(call);
   const expectedReports = await delivered(0);
   await page.close();
-  const app = render(Counter, {
+  const app = launch(() => async () => {}, {
     url: `${a}/page?${query.toString()}`,
     images: (src) => (src.endsWith(".png") ? [1, 1] : null),
     ...(headers.csp != null && { contentSecurityPolicy: headers.csp }),

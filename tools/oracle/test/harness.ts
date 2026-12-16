@@ -2,10 +2,11 @@ import "#window";
 import type { Page } from "playwright-core";
 import type { Component } from "svelte";
 import {
-  addStyle,
-  removeStyle,
-  styles,
-} from "@nativium/core/internal/renderer";
+  importedStyles,
+  removeImportedStyle,
+  updateImportedStyle,
+} from "@nativium/core/internal/headless";
+import { addStyle } from "@nativium/core/internal/renderer";
 import { nativium } from "@nativium/vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Buffer } from "node:buffer";
@@ -46,27 +47,19 @@ export const IMAGE_DELAY = 1000;
 
 export const AHEM_STYLE = addStyle("* { font-family: Ahem !important; }");
 
-const owned = new Map<string, Array<string>>();
-const active: Array<number> = [];
+const owned = new Map<string, Array<[string, string]>>();
+const active: Array<string> = [];
 
 export async function isolatedFixture(name: string): Promise<Component> {
-  for (const id of active) removeStyle(id);
-  const before = new Set(styles().keys());
+  for (const id of active) removeImportedStyle(id);
+  const before = new Set(importedStyles().keys());
   const component = await loadFixture(name);
-  const added = [...styles()].filter(
-    ([id, { scope }]) => !before.has(id) && scope == null,
-  );
-  for (const [id] of added) removeStyle(id);
-  if (!owned.has(name))
-    owned.set(
-      name,
-      added.map(([, { css }]) => css),
-    );
-  active.splice(
-    0,
-    active.length,
-    ...(owned.get(name) ?? []).map((css) => addStyle(css)),
-  );
+  const added = [...importedStyles()].filter(([id]) => !before.has(id));
+  for (const [id] of added) removeImportedStyle(id);
+  if (!owned.has(name)) owned.set(name, added);
+  const sheets = owned.get(name) ?? [];
+  for (const [id, css] of sheets) updateImportedStyle(id, css);
+  active.splice(0, active.length, ...sheets.map(([id]) => id));
   return component;
 }
 

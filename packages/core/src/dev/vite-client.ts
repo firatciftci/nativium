@@ -8,6 +8,4 @@ export function injectQuery(url: string): string {
   return url;
 }
 
-export function updateStyle(): void {}
-
-export function removeStyle(): void {}
+export { removeStyle, updateStyle } from "#dom/imported-styles";

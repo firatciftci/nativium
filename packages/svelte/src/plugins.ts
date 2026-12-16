@@ -4,9 +4,9 @@ import type { Plugin } from "vite";
 import {
   lowerCss,
   NATIVE,
+  nativeSheet,
   parseSpec,
   scoped,
-  sheetSource,
   warnUnsupported,
 } from "@nativium/vite/integration";
 import { readFileSync } from "node:fs";
@@ -17,7 +17,9 @@ import { unsupported } from "./unsupported.ts";
 import { viewComponent } from "./view-component.ts";
 
 type Handler = (
-  this: { environment?: { name: string; config: { mode: string } } },
+  this: {
+    environment?: { name: string; config: { mode: string; command: string } };
+  },
   ...args: Array<unknown>
 ) => unknown;
 type SvelteApi = {
@@ -53,7 +55,7 @@ const LISTENED = `${DELEGATED}
 		element[handler == null ? "removeEventListener" : "addEventListener"](event_name, __nativium_listened);`;
 const CONFIG = "vite-plugin-svelte:config";
 const COMPILE = "vite-plugin-svelte:compile";
-const VIRTUAL_CSS = /import\s+"[^"]+\?svelte&type=style&lang\.css";?/;
+const VIRTUAL_CSS = /import\s+"([^"]+\?svelte&type=style&lang\.css)";?/;
 
 function inlineStyles(plugin: Plugin): void {
   const hook = plugin.transform;
@@ -71,12 +73,14 @@ function inlineStyles(plugin: Plugin): void {
       (environment?.name !== NATIVE && environment?.config.mode !== "test")
     )
       return result;
+    const id = VIRTUAL_CSS.exec(result.code)?.[1];
+    if (id == null) return result;
     const css = lowerCss(result.meta?.svelte?.css?.code ?? "", String(args[1]));
+    const sheet = nativeSheet(css, id, environment.config.command === "build");
     return {
       ...result,
-      code: result.code.replace(VIRTUAL_CSS, () =>
-        sheetSource(JSON.stringify(css)),
-      ),
+      code: result.code.replace(VIRTUAL_CSS, () => sheet.code),
+      meta: { ...result.meta, ...sheet.meta },
     };
   };
   hook.handler = handler as typeof hook.handler;
