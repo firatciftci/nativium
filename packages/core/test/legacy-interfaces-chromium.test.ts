@@ -45,6 +45,10 @@ it.each([
   ],
   ["pointer", "keeps coalesced and predicted pointer events as Chromium does"],
   ["intersection", "grows scroll containers by scrollMargin as Chromium does"],
+  [
+    "entry",
+    "returns no file system entries for DataTransfer items as Chromium does",
+  ],
 ])("%s: %s", async (name) => {
   const SOURCE = source(name);
   const expected: unknown = await page.evaluate(SOURCE);

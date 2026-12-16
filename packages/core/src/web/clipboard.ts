@@ -519,6 +519,11 @@ export class DataTransferItem {
   getAsFile(): File | null {
     return this.#entry.kind === "file" ? this.#entry.file : null;
   }
+
+  webkitGetAsEntry(): null {
+    if (!(#entry in this)) throw new TypeError("Illegal invocation");
+    return null;
+  }
 }
 
 idl(DataTransferItem);

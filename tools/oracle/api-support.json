@@ -1201,7 +1201,7 @@
     "member:DataTransferItem.getAsString": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:DataTransferItem","group":"window"},
     "member:DataTransferItem.kind": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:DataTransferItem","group":"window"},
     "member:DataTransferItem.type": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:DataTransferItem","group":"window"},
-    "member:DataTransferItem.webkitGetAsEntry": {"chromium":true,"bcd":true,"core":false,"status":"gap","parent":"interface:DataTransferItem","group":"window"},
+    "member:DataTransferItem.webkitGetAsEntry": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:DataTransferItem","group":"window"},
     "interface:DataTransferItemList": {"chromium":true,"bcd":true,"core":true,"status":"supported","group":"window"},
     "member:DataTransferItemList.add": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:DataTransferItemList","group":"window"},
     "member:DataTransferItemList.clear": {"chromium":true,"bcd":true,"core":true,"status":"supported","parent":"interface:DataTransferItemList","group":"window"},
