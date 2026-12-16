@@ -1,8 +1,8 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, expect, it } from "vitest";
 import { parseSms } from "#web/credentials";
+import { launch } from "@nativium/core/headless";
 import { sharedChromium } from "./fixtures/chromium.ts";
-import Counter from "./fixtures/Counter.svelte";
+import Counter from "./fixtures/Counter.ts";
 
 const ORIGIN = "https://app.test";
 
@@ -108,7 +108,7 @@ it("matches Chromium's WebOTP surface, errors, and pending requests", async () =
   await page.goto(`${ORIGIN}/`);
   const expected = await page.evaluate(probe);
   await context.close();
-  const app = render(Counter, { url: `${ORIGIN}/` });
+  const app = launch(Counter, { url: `${ORIGIN}/` });
   try {
     expect(await probe()).toEqual(expected);
   } finally {
@@ -117,7 +117,7 @@ it("matches Chromium's WebOTP surface, errors, and pending requests", async () =
 }, 60_000);
 
 it("reads a one-time code from an SMS bound to the app's origin", async () => {
-  const app = render(Counter, { url: `${ORIGIN}/` });
+  const app = launch(Counter, { url: `${ORIGIN}/` });
   const get = navigator.credentials.get.bind(navigator.credentials) as Get;
   try {
     const wrong = get({ otp: { transport: ["sms"] } });
@@ -185,7 +185,7 @@ it("parses SMS messages with Chromium's WebOTP format", () => {
 });
 
 it("leaves WebOTP out on iOS, as Safari does", async () => {
-  const app = render(Counter, { url: `${ORIGIN}/`, profile: "ios" });
+  const app = launch(Counter, { url: `${ORIGIN}/`, profile: "ios" });
   try {
     expect(Reflect.has(globalThis, "OTPCredential")).toBe(false);
     await expect(
