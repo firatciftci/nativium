@@ -4,6 +4,12 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: PromiseRejectionEvent keeps a promise of any realm
+
+- `PromiseRejectionEventInit.promise` is a Web IDL `Promise<any>`. Blink converts it as V8's `Value::IsPromise` allows, which keeps a promise of any realm or of a subclass unchanged. Any other value goes through `Promise.resolve`. Because we resolved every value, a frame's promise or a subclass's promise came back wrapped, and wrapping a rejected promise marked it as handled.
+- Page code can't check IsPromise without reading the value, so the Hermes patch `0055` adds `HermesInternal.isPromise`, which checks `[[PromiseState]]` through the `promiseState` builtin. On the headless host, `node:util`'s `types.isPromise` does the same check (through `promiseHost` in `packages/core/src/web/events.ts`, and the worker's `HermesInternal` shim).
+- `test/hermes/hermes-internal-is-promise.js` covers both realms, a subclass, look-alikes, and a proxy that counts reads in its traps. `packages/core/test/rejections.test.ts` and a device probe compare the event's `promise` with Chromium.
+
 ### 2026-12-16: The V8 buffer helper builds on Windows
 
 - `crates/node/cpp/nativium_v8.cpp` calls V8's C++ API, which Node exports from `node.exe`. On Windows, linking against it takes Node's import library, `node.lib`, which a Node install doesn't include. The Windows install of Node doesn't include the headers either.
