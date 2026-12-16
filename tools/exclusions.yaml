@@ -404,6 +404,150 @@
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
+- file: scripts/device-a11y.ts
+  match: 'fields: + Spinner "" text="#FF0000" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android shows an input of type color as "#00000000" because it never fills in the color value it reads (kColorValue stays 0), which is a Chrome bug. Nativium shows the real value (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - Spinner "" text="#00000000" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android shows an input of type color as "#00000000" because it never fills in the color value it reads (kColorValue stays 0), which is a Chrome bug. Nativium shows the real value (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="Content"'
+  kind: tolerance
+  reason: Chrome on Android showed the text inside a button named by aria-label in the first capture of the page and not in the next three, so the row stays out of the baseline (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'landmarks: + TextView "" text="Unnamed section text"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'landmarks: + TextView "" text="Search landmark text"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'landmarks: + TextView "" text="Region text"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="ARIA disabled button"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="Pressed toggle"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="Expanded button"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + TextView "" text="Time "'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + TimePicker "" text="09:30" hint="Time" [clickable focusable]'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'selects: + TextView "" text="Option one"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + View "" text="Feed article"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Checked item"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Tool"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Timer text"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="x²"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="Split "'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="across "'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="spans"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'dialog: + TextView "" text="Dialog title"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'dialog: + TextView "" text="Dialog body"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'dialog: + Button "" text="Close" [clickable focusable]'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'live: + TextView "" text="Popover text"'
+  kind: tolerance
+  reason: Chrome on Android shows this row in some captures of the page and not in others, so the baseline keeps only the rows that three captures agree on (coordinator decision, 2026-12-16).
+  track: a11y
+
 - file: packages/core/test/webaudio-chromium.test.ts
   match: square
   kind: known difference

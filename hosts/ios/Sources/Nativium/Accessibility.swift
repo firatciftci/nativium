@@ -675,6 +675,7 @@ final class Accessibility {
       if kind == .text, item.label.isEmpty { return }
       if kind == .textField || kind == .searchField || kind == .adjustable, let field = control(id) {
         field.accessibilityLabel = item.source == nameFromPlaceholder ? nil : item.label
+        (field as? TextField)?.placeholderIsName = item.source == nameFromPlaceholder
         if kind == .searchField, !field.accessibilityTraits.contains(.searchField) {
           field.accessibilityTraits = field.accessibilityTraits.union(.searchField)
         }
