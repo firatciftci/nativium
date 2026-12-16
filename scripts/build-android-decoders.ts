@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
+import { lockDirectory } from "#cli/hosts";
 
 const [outDir, ...abis] = process.argv.slice(2);
 if (outDir == null || abis.length === 0)
@@ -78,6 +79,9 @@ const sources = path.join(
   "decoders",
   "src",
 );
+
+mkdirSync(path.dirname(cache), { recursive: true });
+process.on("exit", lockDirectory(path.dirname(cache)));
 
 async function download(url: string): Promise<Buffer> {
   const response = await fetch(url);
