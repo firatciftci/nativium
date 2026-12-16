@@ -540,6 +540,30 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
         {
             out.pop();
         }
+        if let Some((_, units)) = core.letter_split(id).filter(|&(child, _)| {
+            tree.node(child)
+                .parent
+                .and_then(|pseudo| core.style(pseudo))
+                .is_some_and(|letter| letter.float != crate::style::Float::None)
+        }) {
+            let mut taken = 0;
+            let letters = text
+                .chars()
+                .take_while(|ch| {
+                    taken += ch.len_utf16() as u32;
+                    taken <= units
+                })
+                .filter(|ch| !ch.is_whitespace())
+                .count();
+            let after = out
+                .char_indices()
+                .filter(|&(_, ch)| !ch.is_whitespace())
+                .nth(letters.saturating_sub(1))
+                .map(|(at, ch)| at + ch.len_utf8());
+            if let Some(at) = after.filter(|&at| out[at..].starts_with(' ')) {
+                out.remove(at);
+            }
+        }
     }
     let Some(style) = tree.node(id).parent.and_then(|parent| core.style(parent)) else {
         return out;

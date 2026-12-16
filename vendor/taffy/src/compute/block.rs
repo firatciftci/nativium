@@ -203,6 +203,16 @@ impl BlockContext<'_> {
         pos
     }
 
+    /// The bottoms that `clear` clears past, left in slot 0 and right in slot 1
+    pub fn clear_bottoms(&self) -> [Option<f32>; 2] {
+        self.bfc.float_context.clear_bottoms()
+    }
+
+    /// Replace the bottoms that `clear` clears past, as returned by [`Self::clear_bottoms`]
+    pub fn set_clear_bottoms(&mut self, bottoms: [Option<f32>; 2]) {
+        self.bfc.float_context.set_clear_bottoms(bottoms);
+    }
+
     /// A mark of the floats placed in the Block Formatting Context so far, for [`Self::floats_placed_since`]
     pub fn float_mark(&self) -> FloatMark {
         let float_context = &self.bfc.float_context;
