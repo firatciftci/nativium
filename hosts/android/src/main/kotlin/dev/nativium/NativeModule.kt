@@ -498,6 +498,8 @@ internal class NativeModules(
         "sn.sensors" to ::SensorsHost,
         "sn.geolocation" to ::GeolocationHost,
         "sn.mediasession" to ::MediaSessionHost,
+        "sn.speech" to ::SpeechHost,
+        "sn.recognition" to ::RecognitionHost,
         "sn.notifications" to ::NotificationsHost,
         "sn.push" to ::PushHost,
         "sn.backgroundFetch" to ::BackgroundFetchHost,

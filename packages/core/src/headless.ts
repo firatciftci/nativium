@@ -21,6 +21,7 @@ import type {
 import type { HeadlessNotifications } from "./headless-notifications.ts";
 import type { HeadlessPush } from "./headless-push.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
+import type { HeadlessSpeech } from "./headless-speech.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
@@ -456,6 +457,7 @@ class Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
 
@@ -625,6 +627,7 @@ class Headless {
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
     this.contacts = web.contacts;
+    this.speech = web.speech;
     this.credentials = web.credentials;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
@@ -1397,6 +1400,7 @@ export type {
   HeadlessSensorKind,
   HeadlessSensors,
 } from "./headless-sensors.ts";
+export type { HeadlessSpeech } from "./headless-speech.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";
 
 function focusTarget(
