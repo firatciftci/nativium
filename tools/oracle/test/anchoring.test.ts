@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollAnchoring";
 const FRAMES = 4;
@@ -80,8 +79,7 @@ async function chromium(steps: Array<Step>): Promise<Anchored> {
 }
 
 async function headless(steps: Array<Step>): Promise<Anchored> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const scrollers = [...app.elements()].filter((element) =>
     Object.hasOwn(element.dataset, "scroll"),

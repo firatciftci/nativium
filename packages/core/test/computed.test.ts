@@ -1,10 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { getComputedStyle } from "#dom/window";
 import { own } from "#headless-internals";
-import Computed from "./fixtures/Computed.svelte";
+import { launch } from "@nativium/core/headless";
+import Computed from "./fixtures/Computed.ts";
 
-function byClass(app: ReturnType<typeof render>, name: string): HTMLElement {
+function byClass(app: Headless, name: string): HTMLElement {
   return app.find((element) =>
     (element.getAttribute("class") ?? "").split(" ").includes(name),
   );
@@ -19,7 +20,7 @@ function compare(a: string, b: string): number {
 }
 
 it("serializes every listed property, in Chromium's order", async () => {
-  const app = render(Computed);
+  const app = launch(Computed);
   const style = getComputedStyle(own(byClass(app, "text")));
   const names = [...style];
   expect(names).toHaveLength(style.length);
@@ -42,7 +43,7 @@ it("serializes every listed property, in Chromium's order", async () => {
 });
 
 it("exposes camelCase getters, shorthands, and custom properties", async () => {
-  const app = render(Computed);
+  const app = launch(Computed);
   const style = getComputedStyle(own(byClass(app, "text")));
   const flex = getComputedStyle(own(byClass(app, "flex")));
   expect(read(style, "fontFamily")).toBe('"Helvetica Neue", Inter, sans-serif');

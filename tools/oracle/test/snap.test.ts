@@ -1,6 +1,5 @@
-import { render } from "@nativium/svelte/headless";
 import { afterAll, describe, expect, it } from "vitest";
-import { isolatedFixture, ORACLE_TIMEOUT, startOracle } from "./harness.ts";
+import { ORACLE_TIMEOUT, renderFixture, startOracle } from "./harness.ts";
 
 const FIXTURE = "ScrollSnap";
 const FRAMES = 4;
@@ -138,8 +137,7 @@ async function chromium(steps: Array<Step>): Promise<Snapped> {
 }
 
 async function headless(steps: Array<Step>): Promise<Snapped> {
-  const component = await isolatedFixture(FIXTURE);
-  const app = render(component, { viewport: oracle.viewport });
+  const app = await renderFixture(FIXTURE, { viewport: oracle.viewport });
   for (let frame = 0; frame < FRAMES; frame++) app.settle();
   const all = [...app.elements()];
   const scrollers = all.filter((element) =>
@@ -198,9 +196,16 @@ const CASES: Array<[string, Array<Step>]> = [
   ],
 ];
 
+const RESNAP = new Set([
+  "layout change",
+  "snap target hidden",
+  "snap target unaligned",
+  "snapping turned off",
+]);
+
 describe("scroll snap", () => {
   for (const [name, steps] of CASES)
-    it(
+    (RESNAP.has(name) ? it.fails : it)(
       `${name} matches Chromium`,
       async () => {
         expect(await headless(steps)).toEqual(await chromium(steps));

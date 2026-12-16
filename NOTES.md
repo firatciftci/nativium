@@ -4,6 +4,13 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: Svelte files only in the Svelte integrations
+
+- Svelte files stay only where the Svelte integration is the subject: `packages/svelte`, `frameworks/svelte`, `frameworks/sveltekit`, `apps/kit`, and the starter's `template/svelte` folder. The engine, its tests, the oracle, the CLI fixtures, and the ladder apps use plain HTML and TypeScript, so a failure there points at the engine, not at a framework.
+- Oracle fixtures are `.html` files. A fixture that needs a script has a setup module next to it, which exports `setup(root)`. Before it adds the body, the harness moves a fixture's `<title>` and `<style>` elements into `head`, as Svelte did.
+- The counter, todo, feed, native, and lab apps export `app(body)` from `src/app.ts` and return a cleanup function. Their tests call `launch(app)` from `@nativium/core/headless`. The lab keeps its markup in `lab.html` and `draw.html`, which keeps Tailwind classes on HTML elements. It clones `<template>` elements for its lists.
+- Tests of Svelte behavior moved to `packages/svelte/test`: hot swaps of components, Svelte custom elements, native views as components, transitions, `flip`, foreign content, and observed native properties. Because only a framework's subscriber can observe a native property, the native app reads its tap count again after each tap instead.
+- Svelte's compiler trimmed template whitespace and dropped selectors that only match elements at run time. Plain markup keeps both, which exposed engine differences that the probe track now owns: list item and whitespace-only text in the accessibility tree, line boxes, the dot count of `-webkit-text-security`, scroll snap not snapping again after a layout or style change, and `offset-distance` at 0 ms serializing as `0px`. Until those are fixed, eight oracle fixtures keep Svelte's whitespace. The snap and motion path cases these differences affect run as expected failures.
 ### 2026-12-16: Settled support data, Android features in the oracle, and effect probes
 
 - When the Chromium that the oracle runs disagrees with BCD, `tools/oracle/settled.json` holds the answer, with the reason for each item read from Chromium's source. The report uses that answer in place of both. A test in `web-gaps.test.ts` fails when an entry no longer settles a real disagreement: when Chromium and BCD already agree with it, or when the item has left the report.

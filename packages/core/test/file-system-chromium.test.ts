@@ -1,11 +1,11 @@
 import type { Page } from "playwright-core";
-import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
@@ -47,7 +47,7 @@ afterAll(async () => {
 async function compare(source: string): Promise<void> {
   const expected: unknown = await page.evaluate(source);
   expect(String(expected)).not.toMatch(/"fail"|"THROWN"/u);
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   try {
     expect(JSON.parse(String(await evaluate(source)))).toEqual(
       JSON.parse(String(expected)),
@@ -122,11 +122,11 @@ it("releases a closed window's writables at once, as Chromium does", async () =>
   const expected: unknown = await page.evaluate(
     `${TAKE}(${JSON.stringify(name)})`,
   );
-  const app = render(Counter, { url: ORIGIN });
+  const app = launch(Counter, { url: ORIGIN });
   await evaluate(`${LEAK}(${JSON.stringify(name)})`);
   Reflect.deleteProperty(globalThis, "kept");
   await app.destroy();
-  const next = render(Counter, { url: ORIGIN });
+  const next = launch(Counter, { url: ORIGIN });
   try {
     for (let round = 0; round < 5; round++) {
       gc();

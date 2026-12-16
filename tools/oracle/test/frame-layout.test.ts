@@ -1,7 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
-import Empty from "./Empty.svelte";
+import { renderEmpty } from "./empty.ts";
 
 const { context: PHONE, meta: META } = inject("phone");
 const browser = await chromium.connect(inject("chromium"));
@@ -46,7 +45,7 @@ it("lays out positioned boxes inside a frame as Chromium does", async () => {
     `<!doctype html><html><head>${META}</head><body>${PAGE}</body></html>`,
   );
   const expected = await tab.evaluate(rects);
-  const app = render(Empty);
+  const app = renderEmpty();
   try {
     document.body.innerHTML = PAGE;
     expect(await rects()).toEqual(expected);

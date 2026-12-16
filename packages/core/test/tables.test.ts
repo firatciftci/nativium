@@ -1,10 +1,11 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { internals, nodeIdOf } from "#headless-internals";
-import TableEdit from "./fixtures/TableEdit.svelte";
-import TableEdited from "./fixtures/TableEdited.svelte";
+import { launch } from "@nativium/core/headless";
+import TableEdit from "./fixtures/TableEdit.ts";
+import TableEdited from "./fixtures/TableEdited.ts";
 
-type App = ReturnType<typeof render>;
+type App = Headless;
 
 function geometry(app: App): Array<string> {
   const out: Array<string> = [];
@@ -16,10 +17,10 @@ function geometry(app: App): Array<string> {
 }
 
 it("relays out a table after rows, spans, borders, and text change", async () => {
-  const edited = render(TableEdited);
+  const edited = launch(TableEdited);
   const expected = geometry(edited);
   await edited.destroy();
-  const app = render(TableEdit);
+  const app = launch(TableEdit);
   const before = geometry(app);
   app.tap(app.find((element) => element.localName === "button"));
   expect(geometry(app)).toEqual(expected);
@@ -28,7 +29,7 @@ it("relays out a table after rows, spans, borders, and text change", async () =>
 });
 
 it("hit tests the table through border spacing and cells", async () => {
-  const app = render(TableEdited);
+  const app = launch(TableEdited);
   const cell = app.find((element) => element.localName === "td");
   const { x, y, width, height } = app.rect(cell);
   expect(internals(app).core.hitTest(x + width / 2, y + height / 2)).toBe(

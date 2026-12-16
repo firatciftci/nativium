@@ -1,0 +1,32 @@
+<nav class="toc"><a href="#t1">1</a><a href="#t2">2</a><a href="#t3">3</a><a href="#t4">4</a> <a href="#none">x</a></nav> <div class="s" data-scroll=""><section id="t1">1</section><section id="t2">2</section><section id="t3">3</section><section id="t4">4</section></div>
+
+<style>
+  .toc {
+    scroll-target-group: auto;
+    display: flex;
+    gap: 4px;
+    font: 10px/10px Ahem;
+  }
+
+  a {
+    color: rgb(0 0 255);
+  }
+
+  a:target-current {
+    color: rgb(255 0 0);
+  }
+
+  a:target-before {
+    color: rgb(0 128 0);
+  }
+
+  .s {
+    height: 100px;
+    overflow: auto;
+  }
+
+  section {
+    height: 80px;
+    font: 10px/10px Ahem;
+  }
+</style>

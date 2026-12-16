@@ -1,9 +1,10 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { internals, nodeIdOf } from "#headless-internals";
-import Validation from "./fixtures/Validation.svelte";
+import { launch } from "@nativium/core/headless";
+import Validation from "./fixtures/Validation.ts";
 
-type App = ReturnType<typeof render>;
+type App = Headless;
 
 function byClass(app: App, name: string): HTMLElement {
   return app.find((element) => element.classList.contains(name));
@@ -17,7 +18,7 @@ function field(app: App, name: string): HTMLInputElement {
 }
 
 it("checks lengths only after the user edits, and marks the field user-invalid once the edit is committed", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const name = field(app, "name");
   name.value = "toolong";
   expect(name.validity.tooLong).toBe(false);
@@ -41,7 +42,7 @@ it("checks lengths only after the user edits, and marks the field user-invalid o
 });
 
 it("blocks a submit with invalid fields, fires invalid at each, and focuses the first", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const name = field(app, "name");
   const email = field(app, "email");
   const log = byClass(app, "log");
@@ -64,7 +65,7 @@ it("blocks a submit with invalid fields, fires invalid at each, and focuses the 
 });
 
 it("reports bad input when the user types something that is not a number", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const count = field(app, "count");
   count.value = "x";
   expect([count.value, count.validity.badInput]).toEqual(["", false]);
@@ -78,7 +79,7 @@ it("reports bad input when the user types something that is not a number", async
 });
 
 it("shows the validation bubble next to the first invalid field and hides it when the user types", async () => {
-  const app = render(Validation);
+  const app = launch(Validation);
   const name = field(app, "name");
   const email = field(app, "email");
   app.tap(byClass(app, "save"));

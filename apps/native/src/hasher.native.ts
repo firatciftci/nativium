@@ -1,5 +1,5 @@
-import type { Event } from "@nativium/svelte/native";
-import { defineModule } from "@nativium/svelte/native";
+import type { Event } from "@nativium/core/native";
+import { defineModule } from "@nativium/core/native";
 
 /** Hashes bytes on whichever thread calls it. */
 export interface Hasher {

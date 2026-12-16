@@ -1,12 +1,13 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it, vi } from "vitest";
+import type { Headless } from "@nativium/core/headless";
 import { decode, encode } from "#dom/frame-wire";
 import { installWindow } from "#dom/window";
 import { dom, internals, nodeIdOf } from "#headless-internals";
 import { html, nativeHost } from "#renderer";
-import Frames from "./fixtures/frame/Frames.svelte";
+import { launch } from "@nativium/core/headless";
+import Frames from "./fixtures/Frames.ts";
 
-type App = ReturnType<typeof render>;
+type App = Headless;
 type FrameWindow = {
   postMessage: (
     message: unknown,
@@ -19,7 +20,7 @@ type FrameWindow = {
 };
 
 function setup(): { app: App; remote: HTMLElement } {
-  const app = render(Frames);
+  const app = launch(Frames);
   const host = nativeHost();
   if (host == null) throw new Error("the headless host is not connected");
   host.url = "http://app.test/page";
@@ -254,7 +255,7 @@ it("round-trips structured data through the frame wire format", () => {
 });
 
 it("runs a classic script element with currentScript set", async () => {
-  const app = render(Frames);
+  const app = launch(Frames);
   installWindow();
   const script = document.createElement("script");
   const seen: Array<unknown> = [];
@@ -277,7 +278,7 @@ it("runs a classic script element with currentScript set", async () => {
 });
 
 it("gives a frame with tall content a native scroller unless scrolling is no", () => {
-  const app = render(Frames);
+  const app = launch(Frames);
   try {
     const axes = (scrolling: string | null): number => {
       const frame = document.createElement("iframe");

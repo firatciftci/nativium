@@ -1,0 +1,271 @@
+<main class="mx-auto flex max-w-lg flex-col gap-6 px-4 pt-[calc(env(safe-area-inset-top)+1rem)] pb-[calc(env(safe-area-inset-bottom)+1rem)]">
+<header class="flex flex-col gap-1">
+<h1 class="text-2xl font-semibold">Lab</h1>
+<p class="status text-sm text-muted-foreground">Last action: Nothing yet</p>
+</header>
+
+<section class="editing flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Rich text</h2>
+<div class="rich-note min-h-16 rounded-md border border-border p-2" contenteditable="true"></div>
+<p class="input-type text-sm text-muted-foreground">Last input: Nothing yet</p>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Dialogs</h2>
+<p class="profile-name text-sm text-muted-foreground">Name: Ada Lovelace</p>
+<div class="flex flex-wrap gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background dialog-trigger" commandfor="edit-profile" command="--show">Edit profile</button>
+<nv-dialog id="edit-profile" class="w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background p-6 text-foreground shadow-lg sm:max-w-lg" aria-labelledby="edit-profile-title" aria-describedby="edit-profile-description">
+<div class="grid gap-4">
+<div class="flex flex-col gap-2 text-center sm:text-left">
+<h2 id="edit-profile-title" class="text-lg leading-none font-semibold">Edit profile</h2>
+<p id="edit-profile-description" class="text-sm text-muted-foreground">Change your name, then save.</p>
+</div>
+<label class="flex flex-col gap-2 text-sm font-medium">Name <input class="name h-10 w-full min-w-0 rounded-md border border-border bg-background px-3 text-base" value="Ada Lovelace"></label>
+<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-primary text-primary-foreground save">Save</button>
+</div>
+</div>
+</nv-dialog>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-destructive text-white alert-trigger" commandfor="delete-account" command="--show">Delete account</button>
+<nv-alert-dialog id="delete-account" class="w-full max-w-[calc(100%-2rem)] rounded-lg border border-border bg-background p-6 text-foreground shadow-lg sm:max-w-lg" aria-labelledby="delete-account-title" aria-describedby="delete-account-description">
+<form method="dialog" class="grid gap-4">
+<div class="flex flex-col gap-2 text-center sm:text-left">
+<h2 id="delete-account-title" class="text-lg leading-none font-semibold">Delete your account?</h2>
+<p id="delete-account-description" class="text-sm text-muted-foreground">This removes your profile and all of its data.</p>
+</div>
+<div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background cancel" value="cancel">Cancel</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-destructive text-white confirm" value="delete">Delete</button>
+</div>
+</form>
+</nv-alert-dialog>
+</div>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Sheet</h2>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background drawer-trigger self-start" commandfor="filters" command="--show">Filters</button>
+<nv-sheet id="filters" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="filters-title">
+<div class="flex flex-col gap-4">
+<div class="flex flex-col gap-1.5 pb-2">
+<h2 id="filters-title" class="font-semibold">Filters</h2>
+<p class="text-sm text-muted-foreground">Pick what the feed shows.</p>
+</div>
+<label class="flex items-center gap-3 text-sm"><input type="checkbox" class="size-4" checked> Photos</label>
+<label class="flex items-center gap-3 text-sm"><input type="checkbox" class="size-4"> Videos</label>
+<div id="saved-filter" class="saved rounded-md border border-dashed border-border px-3 py-2 text-sm">Saved filter: Weekend</div>
+<nv-menu for="saved-filter" context class="w-48 rounded-md border border-border bg-popover p-1 text-foreground shadow-md">
+<nv-menuitem data-action="Renamed saved filter">Rename</nv-menuitem>
+</nv-menu>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-primary text-primary-foreground apply" commandfor="filters" command="--close" data-action="Applied filters">Apply</button>
+</div>
+</nv-sheet>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background snap-trigger self-start" commandfor="snaps" command="--show">Snap points</button>
+<nv-sheet id="snaps" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="snaps-title" snap-points="148px 355px 1" snap-point="148px">
+<div class="flex flex-col gap-1.5 pb-2">
+<h2 id="snaps-title" class="font-semibold">Snap points</h2>
+<p class="snap-at text-sm text-muted-foreground">At: 148px</p>
+</div>
+</nv-sheet>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background player-trigger self-start" commandfor="player" command="--show">Mini player</button>
+<nv-sheet id="player" class="w-full rounded-t-[10px] border border-border bg-background p-4 text-foreground" aria-labelledby="player-title" modal="false">
+<div class="flex flex-col gap-1.5 pb-2">
+<h2 id="player-title" class="font-semibold">Now playing</h2>
+<p class="text-sm text-muted-foreground">The page behind stays usable.</p>
+</div>
+</nv-sheet>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Menus</h2>
+<p class="formatting text-sm text-muted-foreground">Bold: off, size: medium</p>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background menu-trigger self-start" id="options">Options</button>
+<nv-menu for="options" class="w-56 rounded-md border border-border bg-popover p-1 text-foreground shadow-md">
+<fieldset>
+<legend>Account</legend>
+<nv-menuitem data-action="Opened profile"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><path d="M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0"></path></svg>Profile <kbd>⌘P</kbd></nv-menuitem>
+<nv-menuitem disabled>Billing</nv-menuitem>
+</fieldset>
+<hr>
+<nv-menuitemcheckbox class="bold" keepopen>Bold</nv-menuitemcheckbox>
+<hr>
+<fieldset>
+<nv-menuitemradio data-size="small">Small</nv-menuitemradio>
+<nv-menuitemradio data-size="medium" checked>Medium</nv-menuitemradio>
+<nv-menuitemradio data-size="large">Large</nv-menuitemradio>
+</fieldset>
+<hr>
+<nv-submenu>
+<nv-menuitem><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v13"></path><path d="m16 6-4-4-4 4"></path><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"></path></svg>Share</nv-menuitem>
+<nv-menu class="w-56 rounded-md border border-border bg-popover p-1 text-foreground shadow-md">
+<nv-menuitem data-action="Shared by email">Email</nv-menuitem>
+<nv-menuitem data-action="Shared by message">Message</nv-menuitem>
+</nv-menu>
+</nv-submenu>
+<hr>
+<nv-menuitem variant="destructive" data-action="Signed out"><svg class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></svg>Sign out</nv-menuitem>
+</nv-menu>
+<div id="press-area" class="area flex h-24 items-center justify-center rounded-md border border-dashed border-border text-sm text-muted-foreground">Press and hold here</div>
+<nv-menu for="press-area" context class="w-48 rounded-md border border-border bg-popover p-1 text-foreground shadow-md">
+<nv-menuitem data-action="Copied">Copy</nv-menuitem>
+<nv-menuitem data-action="Pasted">Paste</nv-menuitem>
+<hr>
+<nv-menuitem variant="destructive" data-action="Removed">Remove</nv-menuitem>
+</nv-menu>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Popovers</h2>
+<p class="breakdown rounded-md bg-muted p-4 text-sm" hidden>Photos use 1.8 GB and documents use 0.6 GB.</p>
+<div class="flex flex-wrap gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background popover-trigger" id="storage-trigger">Details</button>
+<nv-popover id="storage" for="storage-trigger" distance="4" class="popover w-72 rounded-md border border-border bg-popover p-4 text-foreground shadow-md">
+<div class="flex flex-col gap-2">
+<p class="font-medium">Storage</p>
+<p class="text-sm text-muted-foreground">You are using 2.4 GB of 15 GB.</p>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background popover-grow">Show breakdown</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background popover-close" commandfor="storage" command="--close">Done</button>
+</div>
+</nv-popover>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background tooltip-trigger" id="autosave">Autosave</button>
+<nv-tooltip for="autosave" distance="4" class="rounded-md border-0 bg-primary px-3 py-1.5 text-xs text-primary-foreground">Changes save automatically</nv-tooltip>
+<a href="https://svelte.dev" id="svelte-link" class="hover-trigger inline-flex h-10 items-center text-sm font-medium underline">@sveltejs</a>
+<nv-link-preview for="svelte-link" distance="4" class="w-64 rounded-md border border-border bg-popover p-4 text-foreground shadow-md">
+<div class="flex flex-col gap-1">
+<p class="font-medium">Svelte</p>
+<p class="text-sm text-muted-foreground">Web development for the rest of us.</p>
+</div>
+</nv-link-preview>
+</div>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Reading</h2>
+<ul class="inbox list-disc ps-5 text-sm" aria-label="Inbox">
+<li>Water is H<sub>2</sub>O</li>
+<li>Energy is mc<sup>2</sup></li>
+<li>Lunch at noon</li>
+</ul>
+<svg class="chart" width="120" height="48" viewBox="0 0 120 48"><title>Visits</title><rect x="8" y="16" width="24" height="32" fill="currentColor"><title>Monday</title></rect><rect x="48" y="4" width="24" height="44" fill="currentColor"><title>Tuesday</title></rect></svg>
+<p class="message text-sm" aria-actions="lab-reply lab-archive">Message from Grace</p>
+<div class="flex gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background" id="lab-reply" data-action="Replied">Reply</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background" id="lab-archive" data-action="Archived">Archive</button>
+</div>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Pickers</h2>
+<button type="button" id="city" class="select-trigger flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-left text-sm data-placeholder:text-muted-foreground" aria-label="City" data-placeholder><span class="city-label">Pick a city</span><span aria-hidden="true" class="text-muted-foreground">⌄</span></button>
+<nv-select for="city" class="max-h-72 min-w-[8rem] overflow-y-auto rounded-md border border-border bg-popover p-1 text-foreground shadow-md">
+<optgroup label="Cities">
+<option value="Amsterdam">Amsterdam</option><option value="Athens">Athens</option><option value="Berlin">Berlin</option><option value="Lisbon">Lisbon</option><option value="Madrid">Madrid</option><option value="Paris">Paris</option>
+</optgroup>
+</nv-select>
+<input id="country" class="combobox-input h-10 w-full rounded-md border border-border bg-background px-3 text-sm" placeholder="Search countries">
+<nv-combobox for="country" class="max-h-60 overflow-y-auto rounded-md border border-border bg-popover p-1 text-foreground shadow-md"></nv-combobox>
+<template class="no-countries"><p class="px-2 py-2 text-sm text-muted-foreground">No matches</p></template>
+<p class="picked text-sm text-muted-foreground">City: none, country: none</p>
+</section>
+
+<section class="busy flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Animations while busy</h2>
+<p class="text-sm text-muted-foreground">Transform and opacity animations run on the host's render pipeline, so they keep moving while JavaScript is blocked. The color animation pauses, because it runs on the main thread.</p>
+<div class="grid grid-cols-2 gap-3 text-sm">
+<div class="flex items-center gap-2"><div class="busy-spin size-8 rounded-md bg-primary"></div> Transform</div>
+<div class="flex items-center gap-2"><div class="busy-pulse size-8 rounded-full bg-primary"></div> Opacity</div>
+<div class="flex items-center gap-2"><div class="busy-tint size-8 rounded-md"></div> Color (main thread)</div>
+</div>
+<div class="flex flex-col gap-1 text-sm">
+<div class="h-8"><div class="busy-slide size-8 rounded-md bg-primary"></div></div>
+element.animate()
+</div>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-primary text-primary-foreground" id="lab-block">Block JavaScript for 500 ms</button>
+<h3 class="text-sm font-medium">Scroll-driven</h3>
+<p class="text-sm text-muted-foreground">This square's scroll-driven animation cancels out the scroll, so it holds still while the stripes move. If it shakes, the animation is a frame behind the scroll.</p>
+<div class="busy-scroller"><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-stripe"></div><div class="busy-anchor"></div></div>
+</section>
+
+<section class="workers flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Worker</h2>
+<p class="text-sm text-muted-foreground">Search 100,000 items in a Web Worker while the page keeps scrolling.</p>
+<input class="worker-search h-10 rounded-md border border-border bg-background px-3 text-base" placeholder="Search items">
+<div class="flex flex-wrap gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background aria-pressed:border-0 aria-pressed:bg-primary aria-pressed:text-primary-foreground sort-score" aria-pressed="true">Top scores</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background aria-pressed:border-0 aria-pressed:bg-primary aria-pressed:text-primary-foreground sort-name" aria-pressed="false">By name</button>
+</div>
+<label class="flex items-center gap-2 text-sm"><input class="worker-main" type="checkbox"> Run on the main thread</label>
+<p class="worker-status text-sm text-muted-foreground">Searching…</p>
+<ol class="worker-items flex flex-col text-sm"></ol>
+<template class="worker-item-template"><li class="worker-item flex justify-between border-b border-border py-2"><span></span> <span class="text-muted-foreground"></span></li></template>
+<template class="worker-empty"><li class="py-2 text-muted-foreground">No matches</li></template>
+</section>
+
+<section class="frames flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Frames</h2>
+<p class="text-sm text-muted-foreground">Shows a Cloudflare Turnstile widget with its test keys and a srcdoc frame that exchanges messages with the page.</p>
+<div class="flex flex-wrap gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background aria-pressed:border-0 aria-pressed:bg-primary aria-pressed:text-primary-foreground turnstile-pass" aria-pressed="false" data-key="pass">Pass</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background aria-pressed:border-0 aria-pressed:bg-primary aria-pressed:text-primary-foreground turnstile-fail" aria-pressed="false" data-key="fail">Fail</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background aria-pressed:border-0 aria-pressed:bg-primary aria-pressed:text-primary-foreground turnstile-challenge" aria-pressed="false" data-key="challenge">Challenge</button>
+</div>
+<template class="turnstile-template"><div class="turnstile min-h-[65px] mask-[linear-gradient(black,black)]"></div></template>
+<p class="turnstile-status text-sm">Pick a key to load Turnstile.</p>
+<p class="turnstile-token text-sm break-all text-muted-foreground">Token: </p>
+<iframe class="message-frame h-28 w-full rounded-2xl border border-border" title="Message frame"></iframe>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background ping">Send ping</button>
+<p class="frame-messages text-sm text-muted-foreground">From the frame: Nothing yet</p>
+</section>
+
+<section class="graphics flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Canvas</h2>
+<div class="h-56"><canvas class="graphics-chart"></canvas></div>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background graphics-shuffle">Shuffle the data</button>
+<canvas class="graphics-pad h-40 w-full rounded-md border border-border bg-white"></canvas>
+<div class="flex items-center gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background graphics-clear">Clear</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background graphics-save">Save as PNG</button>
+<span class="graphics-strokes text-sm text-muted-foreground">0 strokes</span>
+</div>
+<canvas class="graphics-webgl h-30 w-40 self-start rounded-md"></canvas>
+<span class="graphics-webgl-status text-sm text-muted-foreground">pending</span>
+<canvas class="graphics-webgpu h-30 w-40 self-start rounded-md"></canvas>
+<span class="graphics-webgpu-status text-sm text-muted-foreground">pending</span>
+<img class="saved h-20 self-start rounded-md border border-border" alt="Saved drawing" hidden>
+</section>
+
+<section class="media flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Media</h2>
+<video class="aspect-video w-full rounded-md bg-black object-contain" controls playsinline preload="metadata" poster="/media/poster.jpg"><source src="/media/clip.mp4" type="video/mp4"><source src="/media/clip.webm" type="video/webm"></video>
+<p class="media-status text-sm text-muted-foreground">Not loaded at 0.0 s, 0 frames</p>
+<div class="flex flex-wrap gap-2">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background media-play">Play</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background media-pause">Pause</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background media-seek">Seek to 2 s</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background media-full">Full screen</button>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 border border-border bg-background media-grab">Capture a frame</button>
+</div>
+<canvas class="still h-[90px] w-40 rounded-md border border-border" width="160" height="90"></canvas>
+<audio class="w-full" controls src="/media/tone.mp3"></audio>
+</section>
+
+<section class="peers flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Data channel</h2>
+<p class="text-sm text-muted-foreground">Connect two peers in this app and send a message over a WebRTC data channel.</p>
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-primary text-primary-foreground peers-connect self-start">Connect</button>
+<p class="peers-status text-sm text-muted-foreground">Not connected</p>
+</section>
+
+<section class="flex flex-col gap-3 rounded-lg border border-border p-4">
+<h2 class="font-medium">Notes</h2>
+<p class="text-sm text-muted-foreground">Saved in IndexedDB, so they stay after the app restarts.</p>
+<form class="notes-form flex gap-2">
+<input class="note-input h-10 min-w-0 flex-1 rounded-md border border-border bg-background px-3 text-base" placeholder="Write a note" aria-label="New note" autocomplete="off">
+<button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 bg-primary text-primary-foreground add-note" type="submit">Add</button>
+</form>
+<ul class="notes flex flex-col gap-1" hidden></ul>
+<template class="note-template"><li class="flex items-center justify-between gap-2 text-sm"><span class="note"></span> <button class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-4 py-2 text-center text-sm font-medium disabled:opacity-50 hover:bg-accent">Delete</button></li></template>
+<template class="notes-empty"><li class="text-sm text-muted-foreground">No notes yet.</li></template>
+</section>
+</main>

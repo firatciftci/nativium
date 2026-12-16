@@ -1,0 +1,28 @@
+<title>Layers</title>
+<div class="clip"><div class="behind">Behind</div> <div>Front</div></div> <div class="clip"><div class="behind"><button>Inside</button></div></div> <div class="clip"><div class="behind"><img alt="Picture" src="/x.png"/></div></div> <div class="clip"><div class="behind tall"><button>Overflowing</button></div></div> <div><div class="behind"><button>Unclipped</button></div></div> <div class="clip"><div class="abs"><button>Absolute</button></div></div> <div class="scroll"><div class="behind"><button>Scroller</button></div></div> <div class="scroll"><div class="behind tall"><button>Scrolled</button></div></div>
+
+<style>
+  .clip {
+    overflow: hidden;
+    height: 60px;
+  }
+
+  .scroll {
+    overflow: auto;
+    height: 40px;
+  }
+
+  .behind {
+    position: relative;
+    z-index: -1;
+  }
+
+  .tall {
+    height: 80px;
+  }
+
+  .abs {
+    position: absolute;
+    top: 400px;
+  }
+</style>

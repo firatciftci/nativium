@@ -1,6 +1,6 @@
-import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import Counter from "./fixtures/Counter.svelte";
+import { launch } from "@nativium/core/headless";
+import Counter from "./fixtures/Counter.ts";
 
 const PLACE = { latitude: 41.8919, longitude: -87.6051, accuracy: 15 };
 
@@ -33,7 +33,7 @@ async function outcome(run: () => unknown): Promise<string> {
 }
 
 it("prerenders hidden, answers or defers APIs as Chromium does, and activates in Chromium's order", async () => {
-  const app = render(Counter, { prerendering: true });
+  const app = launch(Counter, { prerendering: true });
   app.permissions.set("geolocation", "granted");
   app.geolocation.position = PLACE;
   const log: Array<string> = [];

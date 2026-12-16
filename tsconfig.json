@@ -22,10 +22,12 @@
   "include": [
     "packages/*/src",
     "packages/*/test",
-    "packages/create/template/*.tsx",
+    "packages/create/template/preact/*.tsx",
     "tools/*/src",
     "tools/*/test",
     "tools/*/*.ts",
+    "tools/oracle/fixtures",
+    "tools/oracle/a11y",
     "apps/*/src",
     "apps/*/*.ts",
     "documentation/docs/*/examples",
