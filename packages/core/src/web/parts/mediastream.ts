@@ -30,6 +30,7 @@ export type TrackHost = {
   unobserve: (track: number, observer: number) => void;
   captureCanvas?: (frameRate: number) => [number, number];
   pushCanvas?: (source: number, canvas: number) => boolean;
+  audioSource?: (sampleRate: number, channels: number) => [number, number];
   isFakeCapture?: boolean;
   fakeCapture?: (
     kind: number,

@@ -9,6 +9,7 @@ import {
   withEventHandlers,
 } from "#web/events";
 import { idl, illegal } from "#web/idl";
+import { mediaTaps } from "#web/media-tap";
 import { MediaStream } from "#web/parts/mediastream";
 import type { AudioEvents } from "./host.ts";
 import type { AudioParam } from "./param.ts";
@@ -79,6 +80,8 @@ import {
 } from "./script.ts";
 import { contextSlot, registerContext, TOKEN } from "./slots.ts";
 import {
+  checkElement,
+  MediaElementAudioSourceNode,
   MediaStreamAudioDestinationNode,
   MediaStreamAudioSourceNode,
 } from "./streams.ts";
@@ -529,6 +532,85 @@ function latencyHint(value: unknown, where: string): number | string {
   return enumValue(value, LATENCY, "AudioContextLatencyCategory", at);
 }
 
+const SINK_TYPES = ["none"] as const;
+const STATS = [
+  "underrunDuration",
+  "underrunEvents",
+  "totalDuration",
+  "averageLatency",
+  "minimumLatency",
+  "maximumLatency",
+] as const;
+const sinkTypes = new WeakMap<object, (typeof SINK_TYPES)[number]>();
+const sinks = new WeakMap<object, string | AudioSinkInfo>();
+const statsContexts = new WeakMap<object, number>();
+const playbackStats = new WeakMap<object, AudioPlaybackStats>();
+
+export class AudioSinkInfo {
+  constructor(token?: symbol, type?: (typeof SINK_TYPES)[number]) {
+    if (token !== TOKEN || type == null)
+      throw new TypeError("Illegal constructor");
+    sinkTypes.set(this, type);
+  }
+
+  get type(): string {
+    const found = sinkTypes.get(this);
+    if (found == null) throw illegal();
+    return found;
+  }
+}
+idl(AudioSinkInfo);
+
+function stat(stats: object, index: number): number {
+  const id = statsContexts.get(stats);
+  if (id == null) throw illegal();
+  return audioHost().call(id, "stats", [index]);
+}
+
+export class AudioPlaybackStats {
+  constructor(token?: symbol, id?: number) {
+    if (token !== TOKEN || id == null)
+      throw new TypeError("Illegal constructor");
+    statsContexts.set(this, id);
+  }
+
+  get underrunDuration(): number {
+    return stat(this, 0);
+  }
+
+  get underrunEvents(): number {
+    return stat(this, 1);
+  }
+
+  get totalDuration(): number {
+    return stat(this, 2);
+  }
+
+  get averageLatency(): number {
+    return stat(this, 3);
+  }
+
+  get minimumLatency(): number {
+    return stat(this, 4);
+  }
+
+  get maximumLatency(): number {
+    return stat(this, 5);
+  }
+
+  resetLatency(): undefined {
+    stat(this, STATS.length);
+  }
+
+  toJSON(): Record<string, number> {
+    const result: Record<string, number> = {};
+    for (const [index, name] of STATS.entries())
+      result[name] = stat(this, index);
+    return result;
+  }
+}
+idl(AudioPlaybackStats);
+
 export class AudioContext extends BaseAudioContext {
   constructor(contextOptions?: unknown) {
     const where = constructing("AudioContext");
@@ -578,8 +660,72 @@ export class AudioContext extends BaseAudioContext {
     return audioHost().call(slot(this).id, "outputLatency", []);
   }
 
+  get sinkId(): string | AudioSinkInfo {
+    slot(this);
+    return sinks.get(this) ?? "";
+  }
+
+  get playbackStats(): AudioPlaybackStats {
+    const self = slot(this);
+    let found = playbackStats.get(this);
+    if (found == null) {
+      found = new AudioPlaybackStats(TOKEN, self.id);
+      playbackStats.set(this, found);
+    }
+    return found;
+  }
+
+  async setSinkId(sinkId: unknown): Promise<undefined> {
+    atLeast(arguments.length, 1, "AudioContext", "setSinkId");
+    const where = executing("setSinkId", "AudioContext");
+    let next: string | AudioSinkInfo = "";
+    if (
+      sinkId == null ||
+      typeof sinkId === "object" ||
+      typeof sinkId === "function"
+    ) {
+      const name = "AudioSinkOptions";
+      const options = dictionary(sinkId, where, name);
+      const type = required(options, "type", where, name);
+      next = new AudioSinkInfo(
+        TOKEN,
+        enumValue(
+          type,
+          SINK_TYPES,
+          "AudioSinkType",
+          reading(where, "type", name),
+        ),
+      );
+    } else if (String(sinkId) !== "") {
+      throw new DOMException(
+        `AudioContext.setSinkId(): failed: the device ${String(sinkId)} is not found.`,
+        "NotFoundError",
+      );
+    }
+    if (slot(this).state === "closed")
+      throw invalidState("Cannot proceed setSinkId on a closed AudioContext.");
+    await request(this, "setSinkId", [typeof next === "string" ? 0 : 1]);
+    sinks.set(this, next);
+    fire(this, new Event("sinkchange"));
+    return undefined;
+  }
+
   createMediaStreamDestination(): MediaStreamAudioDestinationNode {
     return new MediaStreamAudioDestinationNode(this);
+  }
+
+  createMediaElementSource(mediaElement: unknown): MediaElementAudioSourceNode {
+    if (arguments.length === 0)
+      throw missingArguments("AudioContext", 1, 0, "createMediaElementSource");
+    if (!mediaTaps.isMedia(mediaElement))
+      throw new TypeError(
+        "Failed to execute 'createMediaElementSource' on 'AudioContext': parameter 1 is not of type 'HTMLMediaElement'.",
+      );
+    checkElement(
+      mediaElement,
+      "Failed to execute 'createMediaElementSource' on 'AudioContext': ",
+    );
+    return new MediaElementAudioSourceNode(this, { mediaElement });
   }
 
   createMediaStreamSource(mediaStream: unknown): MediaStreamAudioSourceNode {
@@ -645,7 +791,7 @@ export class AudioContext extends BaseAudioContext {
     return undefined;
   }
 }
-withEventHandlers(AudioContext, ["error"]);
+withEventHandlers(AudioContext, ["error", "sinkchange"]);
 idl(AudioContext);
 
 export class OfflineAudioCompletionEvent extends Event {

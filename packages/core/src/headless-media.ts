@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { binding } from "./binding.ts";
+import { trackBinding } from "./headless-tracks.ts";
 import { nodeFetch } from "./headless-web.ts";
 import { imageSize } from "./image-size.ts";
 
@@ -8,8 +9,16 @@ type Send = (type: string, detail: Record<string, unknown> | null) => void;
 type Props = Record<string, unknown>;
 type Probe = { duration: number; width: number; height: number };
 type Span = { id: number; start: number; end: number };
+type Pcm = { channels: number; samples: Int16Array };
+
+const decodePcm = (
+  binding as {
+    audioDecodePcm?: (bytes: Uint8Array, sampleRate: number) => Pcm | null;
+  }
+).audioDecodePcm;
 
 const SPEED = 8;
+const TAP_RATE = 48_000;
 const TICK = 30;
 const FRAME_RATE = 30;
 const PICTURE_WIDTH = 160;
@@ -207,6 +216,10 @@ export class HeadlessMedia {
   private source = 0;
   private sourceEnded = false;
   private spans = new Map<number, Array<Span>>();
+  private tap = 0;
+  private pcm: Pcm | null = null;
+  private volume = 1;
+  private isMuted = false;
 
   constructor(_node: number, props: Props, send: Send) {
     this.send = send;
@@ -221,8 +234,11 @@ export class HeadlessMedia {
     this.stop();
     if (src === "") return;
     let found: Probe | null = null;
+    this.pcm = null;
     try {
-      found = probeMedia(await bytesOf(src));
+      const bytes = await bytesOf(src);
+      found = probeMedia(bytes);
+      if (found != null) this.pcm = decodePcm?.(bytes, TAP_RATE) ?? null;
     } catch {
       found = null;
     }
@@ -313,14 +329,36 @@ export class HeadlessMedia {
   private tick(): void {
     const { probe } = this;
     if (probe == null) return;
+    const from = this.time;
     this.time = Math.min(
       probe.duration,
-      this.time + (TICK / 1000) * SPEED * this.rate,
+      this.time + (TICK / 1000) * (this.tap === 0 ? SPEED : 1) * this.rate,
     );
+    this.pushTap(from, this.time);
     this.send("time", { time: this.time });
     if (this.time < probe.duration) return;
     this.stop();
     this.send("ended", null);
+  }
+
+  private pushTap(from: number, to: number): void {
+    const { pcm } = this;
+    if (pcm == null || this.tap === 0 || to <= from) return;
+    const total = pcm.samples.length / pcm.channels;
+    const start = Math.min(total, Math.round(from * TAP_RATE));
+    const end = Math.min(total, Math.round(to * TAP_RATE));
+    if (end <= start) return;
+    const samples = pcm.samples.slice(start * pcm.channels, end * pcm.channels);
+    const gain = this.isMuted ? 0 : this.volume;
+    for (const [index, sample] of samples.entries())
+      samples[index] = Math.round(sample * gain);
+    trackBinding.trackSourcePushAudio(
+      this.tap,
+      samples,
+      pcm.channels,
+      TAP_RATE,
+      from * 1e6,
+    );
   }
 
   private stop(): void {
@@ -336,6 +374,9 @@ export class HeadlessMedia {
 
   update(_changed: number, props: Props): { width: number; height: number } {
     if (typeof props.rate === "number") this.rate = props.rate;
+    if (typeof props.tap === "number") this.tap = props.tap;
+    if (typeof props.volume === "number") this.volume = props.volume;
+    if (typeof props.muted === "boolean") this.isMuted = props.muted;
     if (typeof props.playing === "boolean") this.isPlaying = props.playing;
     if (typeof props.sourceEnded === "boolean")
       this.sourceEnded = props.sourceEnded;

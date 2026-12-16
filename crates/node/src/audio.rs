@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use napi::bindgen_prelude::{Float32Array, FnArgs, Function, Result, Uint8Array};
+use napi::bindgen_prelude::{Float32Array, FnArgs, Function, Int16Array, Result, Uint8Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi::{Error, Status};
 use napi_derive::napi;
@@ -81,6 +81,22 @@ pub fn audio_read_bytes(id: u32, method: String, mut out: Uint8Array) -> Result<
 #[napi]
 pub fn audio_decode(context: u32, request: u32, bytes: Uint8Array) -> Result<()> {
     nativium_audio::decode(context, request, bytes.to_vec()).map_err(failed)
+}
+
+#[napi(object)]
+pub struct DecodedPcm {
+    pub channels: u32,
+    pub samples: Int16Array,
+}
+
+#[napi]
+pub fn audio_decode_pcm(bytes: Uint8Array, sample_rate: f64) -> Option<DecodedPcm> {
+    nativium_audio::decode_pcm(bytes.to_vec(), sample_rate as f32).map(|(channels, samples)| {
+        DecodedPcm {
+            channels,
+            samples: samples.into(),
+        }
+    })
 }
 
 #[napi]
