@@ -994,7 +994,9 @@ class BlockingFetch {
 std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(const std::shared_ptr<BlockingFetch>& scripts) {
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "android";
-  platform->units = {{"webgpu", "libnativium_gpu.so"}, {"wasm", "libnativium_wasm.so"}};
+  platform->units = {{"webgpu", "libnativium_gpu.so"},
+                     {"wasm", "libnativium_wasm.so"},
+                     {"audio", "libnativium_audio.so"}};
   platform->fetch = [scripts](const std::string& url) -> std::shared_ptr<const facebook::jsi::Buffer> {
     std::optional<std::vector<uint8_t>> bytes = scripts->fetch(url);
     return bytes ? std::make_shared<nativium::detail::Bytes>(std::move(*bytes)) : nullptr;
@@ -2420,7 +2422,7 @@ struct Host {
     nativium::installTracks(rt, bridge, units);
     nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
     nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
-    nativium::installUnit(rt, bridge, "audio", "libnativium_audio.so", units);
+    nativium::installUnit(rt, bridge, "audio", "libnativium_audio.so", units, sn_media_tracks());
     nativium::installUnit(rt, bridge, "recorder", "libnativium_recorder.so", units, sn_media_tracks());
     global.setProperty(rt, "__nativium", bridge);
 

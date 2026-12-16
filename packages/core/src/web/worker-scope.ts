@@ -100,7 +100,7 @@ import {
   setIdentitySource,
 } from "./user-agent.ts";
 import { installWebAssembly } from "./wasm-global.ts";
-import { native, settings } from "./worker-host.ts";
+import { deliverResponse, native, settings } from "./worker-host.ts";
 import {
   shapeWorkerScope,
   workerLocation,
@@ -543,25 +543,6 @@ function network(event: Array<unknown>): void {
       permissionReplied(target, rest[0] === true, rest[1]);
       break;
     }
-    case "responded": {
-      const [status, statusText, url, headers] = rest;
-      native.responded?.(
-        target,
-        Number(status),
-        String(statusText),
-        String(url),
-        headers as Array<[string, string]>,
-      );
-      break;
-    }
-    case "received": {
-      native.received?.(target, rest[0] as ArrayBuffer);
-      break;
-    }
-    case "completed": {
-      native.completed?.(target, rest[0] == null ? null : String(rest[0]));
-      break;
-    }
     case "spec": {
       const [name, member, detail] = rest;
       relayEvent(String(name), String(member), {
@@ -570,7 +551,9 @@ function network(event: Array<unknown>): void {
       });
       break;
     }
-    default:
+    default: {
+      deliverResponse(op, target, rest);
+    }
   }
 }
 

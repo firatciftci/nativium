@@ -1,3 +1,5 @@
-import "./worker-host.ts";
+import { settings } from "./worker-host.ts";
 import "./worker-intl.ts";
-import "./worker-scope.ts";
+
+if ("worklet" in settings) void import("./worklet-scope.ts");
+else void import("./worker-scope.ts");

@@ -27,6 +27,7 @@ export default antfu(
       "packages/core/test/fixtures/mse-worker/**",
       "packages/core/test/fixtures/picture-in-picture/**",
       "packages/core/test/fixtures/recorder/**",
+      "packages/core/test/fixtures/audio-worklet/**",
       "packages/core/test/fixtures/indexeddb/**",
       "packages/core/test/fixtures/file-system/**",
       "packages/core/test/fixtures/cookie-store/**",
@@ -155,6 +156,8 @@ export default antfu(
       "packages/core/test/wasm-wpt.test.ts",
       "packages/core/test/webrtc-wpt.ts",
       "packages/core/test/webrtc-wpt.test.ts",
+      "packages/core/test/webaudio-wpt.ts",
+      "packages/core/test/webaudio-wpt.test.ts",
       "packages/core/test/cts.test.ts",
       "packages/core/test/simulate.ts",
       "packages/cli/test/frameworks/release.ts",
@@ -324,6 +327,10 @@ export default antfu(
       "unicorn/prefer-scoped-selector": "off",
       "unicorn/require-array-sort-compare": "off",
     },
+  },
+  {
+    files: ["packages/core/test/fixtures/webaudio-probes.ts"],
+    rules: { "ts/no-deprecated": "off", "ts/unbound-method": "off" },
   },
   {
     files: ["packages/core/test/fixtures/reflection-probes.ts"],

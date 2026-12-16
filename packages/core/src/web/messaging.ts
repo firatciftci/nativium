@@ -35,6 +35,7 @@ import { currentIdentity, deviceMemory } from "./user-agent.ts";
 
 export const SERVICE_WORKER = Symbol("service-worker");
 export const SHARED_WORKER = Symbol("shared-worker");
+export const WORKLET = Symbol("worklet");
 
 type Receiver = (
   kind: number,
@@ -54,6 +55,7 @@ type WorkerOptions = {
     permission: NotificationPermission;
   };
   [SHARED_WORKER]?: string;
+  [WORKLET]?: Record<string, unknown>;
 };
 type RelayHandler = {
   receive: (worker: Worker, message: Array<unknown>) => void;
@@ -689,9 +691,13 @@ export class Worker extends EventTarget {
         `${prefix}Failed to read the 'type' property from 'WorkerOptions': The provided value '${type}' is not a valid enum value of type WorkerType.`,
       );
     const shared = options[SHARED_WORKER];
-    const href = shared ?? workerScriptURL(url, "Worker", prefix);
+    const worklet = options[WORKLET];
+    const href =
+      worklet == null
+        ? (shared ?? workerScriptURL(url, "Worker", prefix))
+        : String(url);
     const policies = policyState.current();
-    if (!isAllowedURL(policies, "worker-src", href)) {
+    if (worklet == null && !isAllowedURL(policies, "worker-src", href)) {
       workers.slots.set(this, { port: null, id: 0, requests: new Map() });
       setTimeout(() => {
         const event = new Event("error", { cancelable: true });
@@ -735,6 +741,7 @@ export class Worker extends EventTarget {
       responsePolicies: policyState.response,
       service: options[SERVICE_WORKER],
       shared: shared != null,
+      worklet,
       ...workerDevice((reading) => {
         tellWorkers("network", reading);
       }),
