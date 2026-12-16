@@ -1,6 +1,6 @@
 use accesskit::{Role, VerticalOffset};
 
-use crate::tree::Element;
+use crate::tree::{Element, State};
 
 pub fn aria(token: &str) -> Option<Role> {
     Some(match token {
@@ -21,6 +21,7 @@ pub fn aria(token: &str) -> Option<Role> {
         "contentinfo" => Role::ContentInfo,
         "definition" => Role::Definition,
         "deletion" => Role::ContentDeletion,
+        "directory" => Role::List,
         "dialog" => Role::Dialog,
         "document" => Role::Document,
         "doc-abstract" => Role::DocAbstract,
@@ -198,7 +199,10 @@ pub struct Scope {
 
 pub fn implicit(element: &Element, scope: &Scope) -> Option<Role> {
     Some(match element.tag.as_str() {
-        "a" | "area" if element.attr("href").is_some() => Role::Link,
+        "a" if element.attr("href").is_some() || element.state.has(State::CLICK_LISTENER) => {
+            Role::Link
+        }
+        "area" if element.attr("href").is_some() => Role::Link,
         "abbr" => Role::Abbr,
         "address" => Role::Group,
         "article" => Role::Article,

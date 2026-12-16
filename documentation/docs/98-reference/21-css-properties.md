@@ -214,12 +214,12 @@ These properties are not supported:
 
 ## CSS Display
 
-| Property        | Values                                                                                                                                                                                                                                                                                                          | Not supported               |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
-| `display`       | `block`, `contents`, `flex`, `flow`, `flow-root`, `grid`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `inline-table`, `list-item`, `none`, `table`, `table-caption`, `table-cell`, `table-column`, `table-column-group`, `table-footer-group`, `table-header-group`, `table-row`, `table-row-group` | `math`, `ruby`, `ruby-text` |
-| `order`         | `<integer>`                                                                                                                                                                                                                                                                                                     |                             |
-| `reading-flow`  | `flex-flow`, `flex-visual`, `grid-columns`, `grid-order`, `grid-rows`, `normal`, `source-order`                                                                                                                                                                                                                 |                             |
-| `reading-order` | `<integer>`                                                                                                                                                                                                                                                                                                     |                             |
+| Property        | Values                                                                                                                                                                                                                                                                                                                               | Not supported |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `display`       | `block`, `contents`, `flex`, `flow`, `flow-root`, `grid`, `inline`, `inline-block`, `inline-flex`, `inline-grid`, `inline-table`, `list-item`, `none`, `ruby`, `ruby-text`, `table`, `table-caption`, `table-cell`, `table-column`, `table-column-group`, `table-footer-group`, `table-header-group`, `table-row`, `table-row-group` | `math`        |
+| `order`         | `<integer>`                                                                                                                                                                                                                                                                                                                          |               |
+| `reading-flow`  | `flex-flow`, `flex-visual`, `grid-columns`, `grid-order`, `grid-rows`, `normal`, `source-order`                                                                                                                                                                                                                                      |               |
+| `reading-order` | `<integer>`                                                                                                                                                                                                                                                                                                                          |               |
 
 ## CSS Flexible Box Layout
 
@@ -332,15 +332,12 @@ These properties are not supported:
 | `alignment-baseline` | `alphabetic`, `baseline`, `central`, `hanging`, `ideographic`, `mathematical`, `middle` |               |
 | `baseline-shift`     | `<length-percentage>`, `sub`, `super`                                                   |               |
 | `baseline-source`    | `auto`, `first`, `last`                                                                 |               |
+| `initial-letter`     | `<integer>`, `<number>`, `drop`, `normal`, `raise`                                      |               |
 | `line-height`        | `<length-percentage>`, `<number>`, `normal`                                             |               |
 | `text-box`           | `<'text-box-edge'>`, `<'text-box-trim'>`, `normal`                                      |               |
 | `text-box-edge`      | `alphabetic`, `auto`, `cap`, `ex`, `text`                                               |               |
 | `text-box-trim`      | `none`, `trim-both`, `trim-end`, `trim-start`                                           |               |
 | `vertical-align`     | Shorthand for `alignment-baseline`, `baseline-shift`, `baseline-source`                 |               |
-
-These properties are not supported:
-
-`initial-letter`
 
 ## CSS Lists and Counters
 
@@ -513,9 +510,11 @@ These properties are not supported:
 
 ## CSS Ruby
 
-These properties are not supported:
-
-`ruby-align`, `ruby-overhang`, `ruby-position`
+| Property        | Values                                             | Not supported |
+| --------------- | -------------------------------------------------- | ------------- |
+| `ruby-align`    | `center`, `space-around`, `space-between`, `start` |               |
+| `ruby-overhang` | `auto`, `spaces`                                   |               |
+| `ruby-position` | `over`, `under`                                    |               |
 
 ## CSS Scroll Anchoring
 
@@ -738,6 +737,7 @@ These properties are not supported:
 | `-webkit-box-direction`             | `normal`                 |               |
 | `-webkit-font-smoothing`            | Accepted, with no effect |               |
 | `-webkit-line-break`                | `auto`                   |               |
+| `-webkit-ruby-position`             | `before`                 |               |
 | `-webkit-text-combine`              | `none`                   |               |
 | `-webkit-text-orientation`          | `vertical-right`         |               |
 | `-webkit-text-security`             | `none`                   |               |

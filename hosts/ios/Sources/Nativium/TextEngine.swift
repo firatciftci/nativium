@@ -130,7 +130,8 @@ final class TextEngine {
       vertical: Float(isVertical ? built.map { verticalAdvance($0, fallback: resolved) } ?? 0 : 0),
       float_ascent: Float(CTFontGetAscent(resolved) + (rawAscent - (CTFontGetAscent(resolved) * scale).rounded()) / scale), underline_position: Float(-CTFontGetUnderlinePosition(resolved)),
       underline_thickness: Float(CTFontGetUnderlineThickness(resolved)), cap_height: Float(CTFontGetCapHeight(resolved)),
-      used: built.map { used($0, fallback: resolved) } ?? (0, 0))
+      used: built.map { used(fonts($0, fallback: resolved)) } ?? (0, 0),
+      typo: typo(built.map { fonts($0, fallback: resolved) } ?? [resolved]))
   }
 
   func carets(_ text: SnStr, _ font: SnFont, _ rtl: Bool, _ out: UnsafeMutableBufferPointer<Float>) {
@@ -162,19 +163,43 @@ final class TextEngine {
     return (ascent * scale, descent * scale, CTFontGetLeading(font).rounded(.up) * scale)
   }
 
-  private func used(_ line: CTLine, fallback: CTFont) -> (Float, Float) {
-    var above: CGFloat = 0
-    var below: CGFloat = 0
+  private func fonts(_ line: CTLine, fallback: CTFont) -> Array<CTFont> {
     var seen: Array<CTFont> = []
     for run in CTLineGetGlyphRuns(line) as? Array<CTRun> ?? [] {
       let attributes = CTRunGetAttributes(run) as NSDictionary
       let font = attributes[kCTFontAttributeName as String].map { $0 as! CTFont } ?? fallback
-      guard !seen.contains(where: { CFEqual($0, font) }) else { continue }
-      seen.append(font)
+      if !seen.contains(where: { CFEqual($0, font) }) { seen.append(font) }
+    }
+    return seen
+  }
+
+  private func used(_ fonts: Array<CTFont>) -> (Float, Float) {
+    var above: CGFloat = 0
+    var below: CGFloat = 0
+    for font in fonts {
       let (ascent, descent, gap) = metrics(font)
       let top = ascent + (gap / 2).rounded(.down)
       above = max(above, top / scale)
       below = max(below, (ascent + descent + gap - top) / scale)
+    }
+    return (Float(above), Float(below))
+  }
+
+  private func typo(_ fonts: Array<CTFont>) -> (Float, Float) {
+    var above: CGFloat = 0
+    var below: CGFloat = 0
+    for font in fonts {
+      let size = CTFontGetSize(font)
+      var ratio = CTFontGetAscent(font) / max(CTFontGetAscent(font) + CTFontGetDescent(font), .leastNonzeroMagnitude)
+      if let table = CTFontCopyTable(font, CTFontTableTag(kCTFontTableOS2), []) as Data?, table.count >= 72 {
+        let ascender = CGFloat(Int16(bitPattern: UInt16(table[68]) << 8 | UInt16(table[69])))
+        let descender = -CGFloat(Int16(bitPattern: UInt16(table[70]) << 8 | UInt16(table[71])))
+        if ascender > 0, descender >= 0 { ratio = ascender / (ascender + descender) }
+      }
+      let em = (size * scale * 64).rounded() / 64
+      let ascent = (ratio * size * scale * 64).rounded() / 64
+      above = max(above, ascent / scale)
+      below = max(below, (em - ascent) / scale)
     }
     return (Float(above), Float(below))
   }

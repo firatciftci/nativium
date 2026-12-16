@@ -70,6 +70,44 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
+    name: "speech-synthesis",
+    globals: ["speechSynthesis", "SpeechSynthesisUtterance"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          queries: [
+            { intent: { actions: ["android.intent.action.TTS_SERVICE"] } },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "speech-recognition",
+    globals: ["SpeechRecognition", "webkitSpeechRecognition"],
+    elements: [],
+    purposes: [
+      { permission: "microphone", key: "NSMicrophoneUsageDescription" },
+      {
+        permission: "speech-recognition",
+        key: "NSSpeechRecognitionUsageDescription",
+      },
+    ],
+    units: { ios: "NativiumSpeech", hasModules: true },
+    native: {
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECORD_AUDIO"],
+          queries: [
+            { intent: { actions: ["android.speech.RecognitionService"] } },
+          ],
+        },
+      },
+    },
+  },
+  {
     name: "notifications",
     globals: ["Notification", "TimestampTrigger"],
     elements: [],

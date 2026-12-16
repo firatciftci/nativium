@@ -9,6 +9,7 @@ mod hyphenate;
 mod inline;
 mod limits;
 mod phrase;
+mod ruby;
 mod table;
 mod wrap;
 pub mod writing;
@@ -642,6 +643,7 @@ enum Part {
     Cell,
     Column,
     Group,
+    Ruby,
 }
 
 impl Part {
@@ -699,6 +701,7 @@ struct BoxNode {
     cross: bool,
     cell: [f32; 2],
     grown: Vec<[f32; 2]>,
+    ruby: [f32; 4],
 }
 
 impl BoxNode {
@@ -748,6 +751,7 @@ impl BoxNode {
             cross: false,
             cell: [0.0; 2],
             grown: Vec::new(),
+            ruby: [0.0; 4],
         }
     }
 }
@@ -885,6 +889,7 @@ pub struct LayoutState {
     vertical: bool,
     icb: [f32; 2],
     cuts: HashMap<NodeId, u8>,
+    initial_letters: HashMap<u64, (f32, bool)>,
     fragment_lines: HashMap<NodeId, Vec<[f32; 4]>>,
     fragment_tables: HashMap<NodeId, TablePaint>,
     pub remembered: HashMap<NodeId, [f32; 2]>,
@@ -3646,6 +3651,7 @@ impl<'a> Layout<'a> {
                     },
                 )
             }
+            Content::Flow if self.state.boxes[b].part == Part::Ruby => self.compute_ruby(b, inputs),
             Content::Flow if let Some(legend) = self.rendered_legend(b) => {
                 self.compute_fieldset(b, legend, inputs)
             }
@@ -3798,6 +3804,7 @@ impl<'a> Layout<'a> {
                 return output;
             }
             if tree.state.boxes[b].content == Content::Flow
+                && tree.state.boxes[b].part != Part::Ruby
                 && matches!(
                     tree.state.boxes[b].style.display,
                     TaffyDisplay::Block | TaffyDisplay::FlowRoot

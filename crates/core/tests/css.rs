@@ -200,6 +200,7 @@ extern "C" fn measure(
         underline_thickness: 0.0,
         cap_height: 0.0,
         used: [0.0, 0.0],
+        typo: [0.0; 2],
     }
 }
 
@@ -651,6 +652,7 @@ extern "C" fn generational(
         underline_thickness: 0.0,
         cap_height: 0.0,
         used: [0.0, 0.0],
+        typo: [0.0; 2],
     }
 }
 
@@ -744,6 +746,7 @@ extern "C" fn reporting(
         underline_thickness: 0.0,
         cap_height: 0.0,
         used: [0.0, 0.0],
+        typo: [0.0; 2],
     }
 }
 
@@ -2151,6 +2154,7 @@ impl nativium_core::text::TextMeasurer for Proportional {
             underline_thickness: 0.0,
             cap_height: 0.0,
             used: [0.0, 0.0],
+            typo: [0.0; 2],
         }
     }
 }

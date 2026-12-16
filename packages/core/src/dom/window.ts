@@ -144,6 +144,12 @@ import {
 } from "#web/service-workers";
 import { installSharing } from "#web/share";
 import { SharedWorker } from "#web/shared-worker";
+import {
+  installSpeech,
+  speechAliases,
+  speechInterfaces,
+  speechVisibility,
+} from "#web/speech";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
 import {
@@ -1074,6 +1080,10 @@ export function installWindow(): void {
     }),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  Object.defineProperties(
+    globalThis,
+    Object.getOwnPropertyDescriptors(installSpeech()),
+  );
   installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
@@ -1223,11 +1233,13 @@ export function installWindow(): void {
     ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,
+    ...speechInterfaces(),
     ...cookies.globals,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
+  speechAliases();
   if (host == null) return;
   installPrerender(host, () => relativeTime(rawTime()), {
     visible: () => {
@@ -1274,6 +1286,7 @@ function familiesVisibility(isHidden: boolean): void {
   sensorsVisibility(isHidden);
   gamepadVisibility(isHidden);
   geolocationVisibility(isHidden);
+  speechVisibility(isHidden);
 }
 
 function setHidden(isHidden: boolean): void {

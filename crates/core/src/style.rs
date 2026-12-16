@@ -126,6 +126,8 @@ pub enum Display {
     TableCaption,
     TableColumn,
     TableColumnGroup,
+    Ruby,
+    RubyText,
 }
 
 impl Display {
@@ -138,6 +140,7 @@ impl Display {
                 | Self::InlineGrid
                 | Self::InlineTable
                 | Self::WebkitInlineBox
+                | Self::Ruby
         )
     }
 
@@ -189,6 +192,8 @@ impl Display {
             Self::TableCaption => "table-caption",
             Self::TableColumn => "table-column",
             Self::TableColumnGroup => "table-column-group",
+            Self::Ruby => "ruby",
+            Self::RubyText => "ruby-text",
         }
     }
 }
@@ -612,6 +617,7 @@ pub struct ComputedStyle {
     pub float: Float,
     pub clear: Float,
     pub flow_root: bool,
+    pub ruby: bool,
     pub inset: [Option<Len>; 4],
     pub width: Option<Len>,
     pub height: Option<Len>,
@@ -756,6 +762,7 @@ pub struct ComputedStyle {
     pub pointer_events: u8,
     pub touch_action: u8,
     pub field_sizing_content: bool,
+    pub initial_letter: Option<crate::letter::InitialLetter>,
     pub user_select: u8,
     pub user_modify: u8,
     pub user_drag: u8,
@@ -1106,6 +1113,7 @@ impl ComputedStyle {
             float: Float::None,
             clear: Float::None,
             flow_root: false,
+            ruby: false,
             inset: [None; 4],
             width: None,
             height: None,
@@ -1260,6 +1268,7 @@ impl ComputedStyle {
             pointer_events: 0,
             touch_action: TOUCH_AUTO,
             field_sizing_content: false,
+            initial_letter: None,
             user_select: 0,
             user_modify: 0,
             user_drag: 0,
@@ -3153,6 +3162,7 @@ impl ComputedStyle {
             "display" => {
                 self.display = from.display;
                 self.flow_root = from.flow_root;
+                self.ruby = from.ruby;
                 if self.generated.list_item != from.generated.list_item {
                     Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
                 }
@@ -3211,6 +3221,7 @@ impl ComputedStyle {
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
             "field-sizing" => self.field_sizing_content = from.field_sizing_content,
+            "initial-letter" => self.initial_letter = from.initial_letter,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
             "-webkit-user-drag" => self.user_drag = from.user_drag,
@@ -3536,9 +3547,13 @@ impl ComputedStyle {
                     ["inline-grid"] => Display::InlineGrid,
                     ["-webkit-box"] => Display::WebkitBox,
                     ["-webkit-inline-box"] => Display::WebkitInlineBox,
+                    ["ruby"] | ["inline", "ruby"] => Display::Ruby,
+                    ["block", "ruby"] => Display::Block,
+                    ["ruby-text"] => Display::RubyText,
                     _ => return false,
                 };
                 self.flow_root = parts[0] == "flow-root";
+                self.ruby = matches!(parts.as_slice(), ["block", "ruby"]);
                 let list_item = parts.last() == Some(&"list-item");
                 if self.generated.list_item != list_item {
                     Rc::make_mut(&mut self.generated).list_item = list_item;
@@ -4109,6 +4124,13 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
+            "initial-letter" => {
+                let Some(letter) = crate::letter::InitialLetter::parse(value, units) else {
+                    return false;
+                };
+                self.initial_letter = letter;
+                true
+            }
             "field-sizing" => {
                 self.field_sizing_content = match value {
                     "content" => true,
@@ -4645,6 +4667,7 @@ impl ComputedStyle {
                 "flow-root list-item".to_owned()
             }
             "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
+            "display" if self.ruby && self.display == Display::Block => "block ruby".to_owned(),
             "display" if self.generated.list_item && self.display == Display::Block => {
                 "list-item".to_owned()
             }
@@ -4730,6 +4753,9 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "initial-letter" => self
+                .initial_letter
+                .map_or_else(|| "normal".to_owned(), |letter| letter.to_string()),
             "field-sizing" => if self.field_sizing_content {
                 "content"
             } else {
@@ -5046,6 +5072,123 @@ fn parse_clip(value: &str, units: &Units) -> Option<Option<[Option<f32>; 4]>> {
 fn trim_float(value: f32) -> String {
     values::serialize_number(value)
 }
+
+const FIRST_LETTER: &[&str] = &[
+    "-webkit-border-horizontal-spacing",
+    "-webkit-border-image",
+    "-webkit-border-vertical-spacing",
+    "-webkit-font-smoothing",
+    "background-attachment",
+    "background-blend-mode",
+    "background-clip",
+    "background-color",
+    "background-image",
+    "background-origin",
+    "background-position-x",
+    "background-position-y",
+    "background-repeat",
+    "background-size",
+    "border-block-end-color",
+    "border-block-end-style",
+    "border-block-end-width",
+    "border-block-start-color",
+    "border-block-start-style",
+    "border-block-start-width",
+    "border-bottom-color",
+    "border-bottom-left-radius",
+    "border-bottom-right-radius",
+    "border-bottom-style",
+    "border-bottom-width",
+    "border-end-end-radius",
+    "border-end-start-radius",
+    "border-image-outset",
+    "border-image-repeat",
+    "border-image-slice",
+    "border-image-source",
+    "border-image-width",
+    "border-inline-end-color",
+    "border-inline-end-style",
+    "border-inline-end-width",
+    "border-inline-start-color",
+    "border-inline-start-style",
+    "border-inline-start-width",
+    "border-left-color",
+    "border-left-style",
+    "border-left-width",
+    "border-right-color",
+    "border-right-style",
+    "border-right-width",
+    "border-start-end-radius",
+    "border-start-start-radius",
+    "border-top-color",
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-top-style",
+    "border-top-width",
+    "box-shadow",
+    "color",
+    "corner-bottom-left-shape",
+    "corner-bottom-right-shape",
+    "corner-end-end-shape",
+    "corner-end-start-shape",
+    "corner-start-end-shape",
+    "corner-start-start-shape",
+    "corner-top-left-shape",
+    "corner-top-right-shape",
+    "float",
+    "font-family",
+    "font-feature-settings",
+    "font-kerning",
+    "font-optical-sizing",
+    "font-palette",
+    "font-size",
+    "font-size-adjust",
+    "font-stretch",
+    "font-style",
+    "font-synthesis-small-caps",
+    "font-synthesis-style",
+    "font-synthesis-weight",
+    "font-variant-alternates",
+    "font-variant-caps",
+    "font-variant-east-asian",
+    "font-variant-emoji",
+    "font-variant-ligatures",
+    "font-variant-numeric",
+    "font-variant-position",
+    "font-variation-settings",
+    "font-weight",
+    "initial-letter",
+    "letter-spacing",
+    "line-height",
+    "margin-block-end",
+    "margin-block-start",
+    "margin-bottom",
+    "margin-inline-end",
+    "margin-inline-start",
+    "margin-left",
+    "margin-right",
+    "margin-top",
+    "opacity",
+    "padding-bottom",
+    "padding-left",
+    "padding-right",
+    "padding-top",
+    "text-decoration-color",
+    "text-decoration-inset",
+    "text-decoration-line",
+    "text-decoration-skip-ink",
+    "text-decoration-skip-spaces",
+    "text-decoration-style",
+    "text-decoration-thickness",
+    "text-justify",
+    "text-shadow",
+    "text-transform",
+    "text-underline-offset",
+    "text-underline-position",
+    "vertical-align",
+    "visibility",
+    "word-spacing",
+];
 
 const FIRST_LINE: &[&str] = &[
     "background-attachment",
@@ -6010,6 +6153,7 @@ pub struct Styler {
     first_letter: bool,
     first_line: bool,
     first_line_only: std::cell::Cell<bool>,
+    first_letter_only: std::cell::Cell<bool>,
     columns: bool,
     highlight_refs: VarRefs,
     font_generation: u32,
@@ -6757,6 +6901,7 @@ impl Styler {
             first_letter: false,
             first_line: false,
             first_line_only: std::cell::Cell::new(false),
+            first_letter_only: std::cell::Cell::new(false),
             columns: false,
             highlight_refs: VarRefs::default(),
             font_generation: 0,
@@ -7817,6 +7962,8 @@ impl Styler {
             return None;
         }
         self.first_line_only.set(pseudo == PseudoElement::FirstLine);
+        self.first_letter_only
+            .set(pseudo == PseudoElement::FirstLetter);
         let (style, _) = self.resolve(
             lookup,
             id,
@@ -7828,6 +7975,7 @@ impl Styler {
             &HashMap::default(),
         );
         self.first_line_only.set(false);
+        self.first_letter_only.set(false);
         Some(style)
     }
 
@@ -8289,6 +8437,12 @@ impl Styler {
                 if self.first_line_only.get() && !FIRST_LINE.contains(&longhand.as_str()) {
                     continue;
                 }
+                if self.first_letter_only.get()
+                    && !longhand.starts_with("--")
+                    && !FIRST_LETTER.contains(&longhand.as_str())
+                {
+                    continue;
+                }
                 let longhand = if relative {
                     orient(&longhand, mode, rtl)
                 } else {
@@ -8656,7 +8810,11 @@ impl Styler {
             || style.float != Float::None;
         if blockifies {
             style.display = match style.display {
-                Display::Inline | Display::InlineBlock => Display::Block,
+                Display::Inline | Display::InlineBlock | Display::RubyText => Display::Block,
+                Display::Ruby => {
+                    style.ruby = true;
+                    Display::Block
+                }
                 Display::InlineTable => Display::Table,
                 display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,

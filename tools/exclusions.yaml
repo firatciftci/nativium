@@ -18,6 +18,11 @@
   kind: skip
   reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
   track: frameworks
+- file: packages/cli/test/imported-css.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
 - file: packages/core/test/reference-error.test.ts
   match: reports an unresolvable reference in Hermes
   kind: environment guard
@@ -442,18 +447,6 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'fields: + other "Vertical scroll bar, 1 page" value="0%" [adjustable]'
-  kind: known difference
-  reason: The XCUITest dump lists the scroll indicators of the UITextView behind a textarea, which Safari's textarea doesn't have. VoiceOver presents the text view as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'fields: + other "Horizontal scroll bar, 1 page" value="0%" [adjustable]'
-  kind: known difference
-  reason: The XCUITest dump lists the scroll indicators of the UITextView behind a textarea, which Safari's textarea doesn't have. VoiceOver presents the text view as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
   match: 'fields: - staticText "Two\nlines" [staticText]'
   kind: known difference
   reason: Safari's dump repeats a textarea's text as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
@@ -609,6 +602,30 @@
 
 - file: scripts/device-a11y.ts
   match: 'widgets: - button "First tab" [selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + button "Report Close report" [button selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + button "Summary" [button bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - button "Report Close report" [selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - button "Summary" [bit28]'
   kind: known difference
   reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
   track: a11y

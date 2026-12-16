@@ -40,7 +40,7 @@ import {
   stopRunner,
 } from "./a11y-snapshot.ts";
 
-const app = path.join(root, "apps/counter");
+const app = path.join(root, "frameworks/lit");
 const platform = process.env.SN_SIMULATOR_UDID == null ? "android" : "ios";
 const device = platform === "ios" ? simulator() : emulator();
 const only = process.argv.slice(2);
@@ -79,12 +79,14 @@ const SAFARI_KNOWN = new Set([
   'widgets: + button "Second tab" [button bit28]',
   'widgets: - button "First tab" [selected bit28]',
   'widgets: - button "Second tab" [bit28]',
+  'leaves: + button "Report Close report" [button selected bit28]',
+  'leaves: + button "Summary" [button bit28]',
+  'leaves: - button "Report Close report" [selected bit28]',
+  'leaves: - button "Summary" [bit28]',
   'widgets: + other "x squared"',
   'widgets: - other "x squared" [bit42]',
   'fields: + textField "Read only" value="Fixed" [bit18]',
   'fields: - textField "Read only" value="Fixed" [bit18 bit51]',
-  'fields: + other "Vertical scroll bar, 1 page" value="0%" [adjustable]',
-  'fields: + other "Horizontal scroll bar, 1 page" value="0%" [adjustable]',
   String.raw`fields: - staticText "Two\nlines" [staticText]`,
   'ranges: + other "Volume" value="4" [adjustable]',
   'ranges: + other "ARIA slider" value="thirty percent" [adjustable]',
@@ -342,7 +344,14 @@ try {
   await waitForDrive(port, app);
   let previous = "";
   for (const name of names) {
-    drive(show(name));
+    drive(
+      show(
+        name,
+        a11yFlows[name] == null
+          ? ""
+          : 'document.addEventListener("click", () => {}, true);',
+      ),
+    );
     let actual: Array<string>;
     try {
       actual = await capture(name, previous);

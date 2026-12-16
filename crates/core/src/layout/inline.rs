@@ -135,7 +135,7 @@ pub(super) struct Fragment {
 }
 
 pub(super) struct Inline {
-    text: String,
+    pub(super) text: String,
     source: Vec<u32>,
     items: Vec<Item>,
     boxes: Vec<InlineBox>,
@@ -160,6 +160,8 @@ pub(super) struct Inline {
     pub lead: f32,
     pub trim: [bool; 2],
     pub first: Option<Box<Inline>>,
+    pub ruby: Option<Ruby>,
+    pub inset: f32,
 }
 
 pub(super) fn vertical_offset(rise: [Option<Len>; 2], basis: Option<f32>) -> f32 {
@@ -273,6 +275,14 @@ pub(super) struct Atomic {
     baseline: f32,
     margin: [f32; 4],
     size: Size<f32>,
+    annotation: [f32; 2],
+    overhang: [f32; 2],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Ruby {
+    Base,
+    Text,
 }
 
 #[derive(Clone, Copy)]
@@ -350,6 +360,7 @@ struct Unit {
     x: f32,
     hang: bool,
     hyphen: f32,
+    pull: f32,
 }
 
 pub(super) struct Arranged {
@@ -484,6 +495,17 @@ impl Inline {
         self.changed = true;
     }
 
+    pub(super) fn keep_spaces(&mut self) {
+        for piece in &mut self.pieces {
+            if piece.flags & SPACE != 0 {
+                piece.flags &= !(COLLAPSIBLE | HANGS);
+            }
+        }
+        if let Some(first) = self.first.as_mut() {
+            first.keep_spaces();
+        }
+    }
+
     pub(super) fn shift(&mut self, dy: f32) {
         for fragment in &mut self.fragments {
             fragment.y += dy;
@@ -596,13 +618,24 @@ impl Layout<'_> {
         } else {
             (metrics.ascent, metrics.descent)
         };
+        let (ascent, descent, glyph, leading, line_height) =
+            match style.initial_letter.filter(|_| is_root) {
+                Some(letter) => (
+                    -letter.ink[1],
+                    letter.ink[3],
+                    -letter.ink[1],
+                    0.0,
+                    letter.ink[3] - letter.ink[1],
+                ),
+                None => (ascent, descent, metrics.ascent, leading, line_height),
+            };
         InlineBox {
             element,
             parent: parent_index,
             font,
             ascent,
             descent,
-            glyph: metrics.ascent,
+            glyph,
             leading,
             marks,
             line_height,
@@ -711,8 +744,12 @@ impl Layout<'_> {
             };
             builder.push(ItemKind::Control, style_of, style_of, 0, 0, control);
         }
-        for &node in nodes {
-            self.inline_node(&mut builder, node, 0, children);
+        if root_style.ruby && root_style.display == Display::Block {
+            self.ruby_columns(&mut builder, style_of, nodes.to_vec(), 0, children);
+        } else {
+            for &node in nodes {
+                self.inline_node(&mut builder, node, 0, children);
+            }
         }
         let base = (!plaintext).then(|| {
             if root_style.rtl {
@@ -747,6 +784,8 @@ impl Layout<'_> {
             lead: 0.0,
             trim: [false; 2],
             first: None,
+            ruby: None,
+            inset: 0.0,
         };
         self.segment(&mut inline, base);
         Box::new(inline)
@@ -815,6 +854,17 @@ impl Layout<'_> {
                             self.inline_node(builder, child, owner, children);
                         }
                     }
+                    Display::Ruby if !atomic => {
+                        let index = builder.boxes.len() as u16;
+                        let inline_box =
+                            self.inline_box(node, Some(&builder.boxes[usize::from(owner)]), owner);
+                        builder.boxes.push(inline_box);
+                        let (open, close) = controls(style);
+                        builder.push(ItemKind::Open, node, node, index, u32::from(index), open);
+                        let nodes: Vec<NodeId> = self.tree.children(node).collect();
+                        self.ruby_columns(builder, node, nodes, index, children);
+                        builder.push(ItemKind::Close, node, node, index, u32::from(index), close);
+                    }
                     Display::Inline if !atomic => {
                         let index = builder.boxes.len() as u16;
                         let inline_box =
@@ -859,6 +909,47 @@ impl Layout<'_> {
         match &mut builder.reuse {
             Some(reuse) => reuse[list].next(),
             None => self.visit(node),
+        }
+    }
+
+    fn ruby_columns(
+        &mut self,
+        builder: &mut Builder,
+        ruby: NodeId,
+        nodes: Vec<NodeId>,
+        owner: u16,
+        children: &mut Vec<usize>,
+    ) {
+        let mut base = Vec::new();
+        for child in nodes {
+            let annotation = matches!(self.tree.node(child).kind, Kind::Element(_))
+                && self
+                    .style(child)
+                    .is_some_and(|style| style.display == Display::RubyText);
+            if !annotation {
+                base.push(child);
+                continue;
+            }
+            let column = match &mut builder.reuse {
+                Some(reuse) => {
+                    base.clear();
+                    let Some(column) = reuse[0].next() else {
+                        continue;
+                    };
+                    column
+                }
+                None => self.ruby_column(ruby, &std::mem::take(&mut base), child),
+            };
+            children.push(column);
+            let style_of = builder.boxes[usize::from(owner)].element;
+            let aux = builder.atomics.len() as u32;
+            builder.atomics.push(column);
+            builder.push(ItemKind::Atomic, child, style_of, owner, aux, "\u{FFFC}");
+            builder.pending = false;
+            builder.word_start = true;
+        }
+        for child in base {
+            self.inline_node(builder, child, owner, children);
         }
     }
 
@@ -1039,6 +1130,36 @@ impl Layout<'_> {
                 Rules::new(line_break, self.tree.language(item.style_of))
             })
             .collect();
+        let columns: Vec<(usize, char)> = inline
+            .items
+            .iter()
+            .filter(|item| item.kind == ItemKind::Atomic)
+            .filter_map(|item| {
+                let column = &self.state.boxes[*inline.atomics.get(item.aux as usize)?];
+                if column.part != super::Part::Ruby {
+                    return None;
+                }
+                let base = self.state.boxes[*column.children.first()?]
+                    .inline
+                    .as_ref()?;
+                let wide = !base.text.is_empty() && base.text.chars().all(ideographic);
+                Some((
+                    item.start as usize,
+                    if wide { '\u{4e00}' } else { '\u{2c30}' },
+                ))
+            })
+            .collect();
+        let substituted;
+        let text = if columns.is_empty() {
+            text
+        } else {
+            let mut owned = text.to_owned();
+            for (at, ch) in columns {
+                owned.replace_range(at..at + 3, ch.encode_utf8(&mut [0; 4]));
+            }
+            substituted = owned;
+            substituted.as_str()
+        };
         let finder = Breaks::new(text, rules.iter().copied());
         for position in finder.hard() {
             if position < length {
@@ -1497,6 +1618,22 @@ fn map_cut(from: &Inline, to: &Inline, cut: Cut) -> Cut {
         piece: index as u32,
         byte,
     }
+}
+
+fn ideographic(ch: char) -> bool {
+    matches!(
+        u32::from(ch),
+        0x2E80..=0x2FFF
+            | 0x3000..=0x303F
+            | 0x3040..=0x30FF
+            | 0x3100..=0x312F
+            | 0x31A0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x3FFFF
+    )
 }
 
 fn key(piece: Piece) -> u64 {
@@ -2805,12 +2942,19 @@ impl Layout<'_> {
             node.layout.size = size;
             node.layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
         }
+        let ruby = if perform && self.state.boxes[child].part == super::Part::Ruby {
+            self.state.boxes[child].ruby
+        } else {
+            [0.0; 4]
+        };
         Atomic {
             width: size.width + horizontal,
             height: bottom,
             baseline,
             margin,
             size,
+            annotation: [ruby[0], ruby[1]],
+            overhang: [ruby[2], ruby[3]],
         }
     }
 
@@ -3105,7 +3249,8 @@ impl Layout<'_> {
         let marked = inline
             .boxes
             .iter()
-            .any(|inline_box| inline_box.marks != [0.0; 2]);
+            .any(|inline_box| inline_box.marks != [0.0; 2])
+            || atomics.iter().any(|atomic| atomic.annotation != [0.0; 2]);
         let mut space = style.padding[0].resolve(width) + inline.lead.max(0.0);
         let edges = self.trim_edges(inline, style);
         let mut trim_start = inline.trim[0];
@@ -3529,6 +3674,33 @@ impl Layout<'_> {
         ]
     }
 
+    fn cleared_letters(
+        &self,
+        clear: crate::style::Float,
+        origin: (f32, f32),
+        space: &BlockContext<'_>,
+    ) -> f32 {
+        if clear == crate::style::Float::None || self.state.initial_letters.is_empty() {
+            return f32::NEG_INFINITY;
+        }
+        let zero = BlockFormattingContext::new()
+            .root_block_context()
+            .float_mark();
+        space
+            .floats_placed_since(zero)
+            .filter_map(|(id, position)| {
+                let &(height, left) = self.state.initial_letters.get(&id)?;
+                let side = if left {
+                    crate::style::Float::Left
+                } else {
+                    crate::style::Float::Right
+                };
+                (clear == crate::style::Float::Both || clear == side)
+                    .then_some(position.y + height - origin.1)
+            })
+            .fold(f32::NEG_INFINITY, f32::max)
+    }
+
     fn arrange_around(
         &mut self,
         inline: &mut Inline,
@@ -3579,7 +3751,8 @@ impl Layout<'_> {
         let marked = inline
             .boxes
             .iter()
-            .any(|inline_box| inline_box.marks != [0.0; 2]);
+            .any(|inline_box| inline_box.marks != [0.0; 2])
+            || atomics.iter().any(|atomic| atomic.annotation != [0.0; 2]);
         let mut annotation = style.padding[0].resolve(width) + inline.lead.max(0.0);
         let mut twin = inline.first.take();
         if let Some(twin) = twin.as_deref_mut() {
@@ -3641,7 +3814,11 @@ impl Layout<'_> {
                 _ => None,
             };
             let lead = indent.at(index == 0, after_hard);
-            let mut min_y = top;
+            let mut min_y = if index == 0 {
+                top.max(self.cleared_letters(style.clear.physical(inline.rtl), origin, space))
+            } else {
+                top
+            };
             let mut after = None;
             let mut need = guess;
             let mut tries = 0;
@@ -3654,7 +3831,8 @@ impl Layout<'_> {
                 let below = match (after, found.segment_id) {
                     (Some(_), None) => space
                         .cleared_threshold(taffy::Clear::Both)
-                        .map_or(found.y, |bottom| bottom.max(found.y)),
+                        .map_or(found.y, |bottom| bottom.max(found.y))
+                        .max(self.cleared_letters(crate::style::Float::Both, (0.0, 0.0), space)),
                     _ => found.y,
                 };
                 let [mut x, y, mut room] =
@@ -3706,7 +3884,8 @@ impl Layout<'_> {
                         )
                         .width;
                     if before <= EPSILON || before + size <= room + EPSILON {
-                        self.place_float(inline, float, y, width, emit, origin, space);
+                        let adjust = self.place_float(inline, float, y, width, emit, origin, space);
+                        min_y = min_y.max(y + adjust);
                         after = None;
                         mid |= before > EPSILON;
                     } else {
@@ -3954,15 +4133,47 @@ impl Layout<'_> {
         emit: bool,
         origin: (f32, f32),
         space: &mut BlockContext<'_>,
-    ) {
+    ) -> f32 {
         let child = inline.floats[float];
         let atomic = self.atomic(child, AvailableSpace::Definite(width), Some(width), emit);
         let element = self.state.boxes[child]
             .element
             .unwrap_or(self.state.boxes[child].style_of);
         let Some(style) = self.style(element) else {
-            return;
+            return 0.0;
         };
+        let mut height = atomic.height;
+        let mut offset = atomic.margin[0];
+        let mut adjust = 0.0;
+        let mut start = top + origin.1;
+        if let Some(letter) = style.initial_letter {
+            let zero = BlockFormattingContext::new()
+                .root_block_context()
+                .float_mark();
+            let cleared = space
+                .floats_placed_since(zero)
+                .filter(|&(id, _)| id != child as u64)
+                .filter_map(|(id, position)| {
+                    Some(position.y + self.state.initial_letters.get(&id)?.0)
+                })
+                .fold(start, f32::max);
+            adjust = cleared - start;
+            start = cleared;
+            let fixed = |value: f32| (value * 64.0).trunc() / 64.0;
+            let root = &inline.boxes[0];
+            let line = root.line_height;
+            let sink = letter.sink();
+            let baseline = style.border(0) + snap(style.padding[0].resolve(width)) - letter.ink[1];
+            let border = atomic.height - atomic.margin[0] - atomic.margin[2];
+            offset = fixed(line * letter.size) - baseline - root.below() + atomic.margin[0];
+            let below = if letter.size < sink {
+                (line * sink - offset).max(border)
+            } else {
+                adjust += fixed(line * (letter.size - sink));
+                border
+            };
+            height = (offset + below + atomic.margin[2]).max(0.0);
+        }
         let rtl = inline.rtl;
         let direction = match style.float.physical(rtl) {
             crate::style::Float::Right => taffy::FloatDirection::Right,
@@ -3974,23 +4185,209 @@ impl Layout<'_> {
             crate::style::Float::Both => taffy::Clear::Both,
             _ => taffy::Clear::None,
         };
+        let bottoms = space.clear_bottoms();
         let position = space.place_floated_box(
             child as u64,
             Size {
                 width: atomic.width,
-                height: atomic.height,
+                height,
             },
-            top + origin.1,
+            start,
             direction,
             clear,
             false,
         );
+        if style.initial_letter.is_some() {
+            space.set_clear_bottoms(bottoms);
+            self.state.initial_letters.insert(
+                child as u64,
+                (height, direction == taffy::FloatDirection::Left),
+            );
+        }
         if emit {
             let relative = self.relative_offset(element, width, inline.height);
             let x = position.x + atomic.margin[3] + relative.0;
-            let y = position.y + atomic.margin[0] + relative.1;
+            let y = position.y + offset + relative.1;
             self.place_child(child, x, y, &atomic, width, float as u32);
         }
+        adjust
+    }
+
+    fn overhang(&mut self, inline: &Inline, units: &mut [Unit], atomics: &[Atomic]) {
+        let neighbor = |units: &[Unit], mut range: Box<dyn Iterator<Item = usize>>| {
+            range
+                .find(|&position| {
+                    !matches!(
+                        inline.items[units[position].item as usize].kind,
+                        ItemKind::Open | ItemKind::Close
+                    )
+                })
+                .filter(|&position| {
+                    inline.items[units[position].item as usize].kind == ItemKind::Text
+                        && units[position].end > units[position].start
+                })
+        };
+        for position in 0..units.len() {
+            let item = inline.items[units[position].item as usize];
+            if item.kind != ItemKind::Atomic {
+                continue;
+            }
+            let Some(atomic) = atomics.get(item.aux as usize) else {
+                continue;
+            };
+            if atomic.overhang == [0.0; 2] {
+                continue;
+            }
+            let size = self
+                .style(item.style_of)
+                .map_or(0.0, |style| style.font_size);
+            let fit: Vec<bool> = units
+                .iter()
+                .map(|unit| {
+                    self.style(inline.items[unit.item as usize].style_of)
+                        .is_some_and(|style| style.font_size <= size)
+                })
+                .collect();
+            let fits = |position: usize| fit[position];
+            let spaces = self
+                .style(item.style_of)
+                .is_some_and(|style| style.text.keyword("ruby-overhang") == "spaces");
+            let (start, end) = if spaces {
+                let space = |ch: char| matches!(ch, ' ' | '\u{a0}' | '\u{3000}');
+                let mut room = |backward: bool| {
+                    let mut width = 0.0;
+                    let mut positions: Box<dyn Iterator<Item = usize>> = if backward {
+                        Box::new((0..position).rev())
+                    } else {
+                        Box::new(position + 1..units.len())
+                    };
+                    for at in positions.by_ref() {
+                        let unit = units[at];
+                        let kind = inline.items[unit.item as usize].kind;
+                        if matches!(kind, ItemKind::Open | ItemKind::Close) {
+                            continue;
+                        }
+                        if kind != ItemKind::Text || unit.end <= unit.start || !fits(at) {
+                            break;
+                        }
+                        let text = &inline.text[unit.start as usize..unit.end as usize];
+                        let kept = if backward {
+                            text.trim_end_matches(space).len()
+                        } else {
+                            text.len() - text.trim_start_matches(space).len()
+                        } as u32;
+                        let (from, to) = if backward {
+                            (unit.start + kept, unit.end)
+                        } else {
+                            (unit.start, unit.start + kept)
+                        };
+                        if from == unit.start && to == unit.end {
+                            width += unit.width;
+                            continue;
+                        }
+                        if from < to {
+                            width += self.text_width(inline, unit.item, from, to);
+                        }
+                        break;
+                    }
+                    width
+                };
+                (
+                    atomic.overhang[0].min(room(true)),
+                    atomic.overhang[1].min(room(false)),
+                )
+            } else {
+                (
+                    neighbor(units, Box::new((0..position).rev()))
+                        .filter(|&previous| fits(previous))
+                        .map_or(0.0, |previous| {
+                            atomic.overhang[0].min(units[previous].width / 2.0)
+                        }),
+                    neighbor(units, Box::new(position + 1..units.len()))
+                        .filter(|&next| fits(next))
+                        .map_or(0.0, |next| atomic.overhang[1].min(units[next].width / 2.0)),
+                )
+            };
+            units[position].width -= start + end;
+            units[position].pull = start;
+        }
+    }
+
+    fn ruby_spread(
+        &self,
+        inline: &Inline,
+        units: &mut [Unit],
+        space: f32,
+        kind: Ruby,
+        gaps: &mut Vec<(usize, u32, f32)>,
+    ) -> f32 {
+        let texts: Vec<usize> = (0..units.len())
+            .filter(|&position| {
+                !units[position].hang
+                    && units[position].end > units[position].start
+                    && inline.items[units[position].item as usize].kind == ItemKind::Text
+            })
+            .collect();
+        let (Some(&first), Some(&last)) = (texts.first(), texts.last()) else {
+            return 0.0;
+        };
+        let mut spots: Vec<(usize, u32)> = Vec::new();
+        let mut after = true;
+        for &position in &texts {
+            let (start, end) = (units[position].start, units[position].end);
+            for (offset, ch) in inline.text[start as usize..end as usize].char_indices() {
+                let at = start + offset as u32;
+                let next = at + ch.len_utf8() as u32;
+                if matches!(ch, ' ' | '\u{a0}') {
+                    spots.push((position, next));
+                    after = true;
+                } else if ideographic(ch) {
+                    if !after {
+                        spots.push((position, at));
+                    }
+                    spots.push((position, next));
+                    after = true;
+                } else {
+                    after = false;
+                }
+            }
+        }
+        if after {
+            spots.pop();
+        }
+        let root = self.style(inline.boxes[0].element);
+        let align = root.map_or("space-around", |style| style.text.keyword("ruby-align"));
+        let size = root.map_or(0.0, |style| style.font_size);
+        let count = spots.len() as f32;
+        let around = if spots.is_empty() {
+            space / 2.0
+        } else {
+            let mut inset = space / (count + 1.0);
+            if kind == Ruby::Text {
+                inset = inset.min(2.0 * size);
+            }
+            inset / 2.0
+        };
+        let (lead, trail, share) = match align {
+            "center" => (space / 2.0, space / 2.0, 0.0),
+            "start" if inline.rtl => (space, 0.0, 0.0),
+            "start" => (0.0, space, 0.0),
+            "space-between" if !spots.is_empty() => (0.0, 0.0, space / count),
+            _ if spots.is_empty() => (around, around, 0.0),
+            _ => (around, around, (space - 2.0 * around) / count),
+        };
+        let mut add = |units: &mut [Unit], position: usize, at: u32, gap: f32| {
+            if gap > 0.0 {
+                units[position].width += gap;
+                gaps.push((position, at, gap));
+            }
+        };
+        add(units, first, units[first].start, lead);
+        for (position, at) in spots {
+            add(units, position, at, share);
+        }
+        add(units, last, units[last].end, trail);
+        around
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4116,6 +4513,7 @@ impl Layout<'_> {
                     x: 0.0,
                     hang,
                     hyphen: 0.0,
+                    pull: 0.0,
                 });
             } else {
                 after_tab = false;
@@ -4140,6 +4538,7 @@ impl Layout<'_> {
                     x: 0.0,
                     hang: false,
                     hyphen: 0.0,
+                    pull: 0.0,
                 });
             }
         }
@@ -4182,6 +4581,7 @@ impl Layout<'_> {
             units[position].hyphen = hyphen;
             units[position].width += hyphen;
         }
+        self.overhang(inline, &mut units, atomics);
         let boxes = inline.boxes.len();
         let mut open_on = vec![false; boxes];
         let mut close_on = vec![false; boxes];
@@ -4240,6 +4640,20 @@ impl Layout<'_> {
         let align = line_align(root_style, last || line.hard);
         let mut expansion = 0.0;
         let mut spread = 0.0;
+        let mut ruby_gaps = Vec::new();
+        if let Some(kind) = inline.ruby {
+            let inset = if total < slot[1] {
+                let inset =
+                    self.ruby_spread(inline, &mut units, slot[1] - total, kind, &mut ruby_gaps);
+                total = slot[1];
+                inset
+            } else {
+                0.0
+            };
+            if emit {
+                inline.inset = inset;
+            }
+        }
         if align == TextAlign::Justify && total < slot[1] {
             let character = root_style.text.keyword("text-justify") == "inter-character";
             let justified: Vec<usize> = (0..units.len())
@@ -4539,6 +4953,24 @@ impl Layout<'_> {
                     marked[1] |= inline_box.marks[1] > 0.0;
                 }
             }
+            for (position, unit) in units.iter().enumerate() {
+                let item = inline.items[unit.item as usize];
+                if item.kind != ItemKind::Atomic || atomic_shift[position].0 != 0 {
+                    continue;
+                }
+                let Some(atomic) = atomics.get(item.aux as usize) else {
+                    continue;
+                };
+                let top = atomic_shift[position].1 - atomic.baseline;
+                if atomic.annotation[0] > 0.0 {
+                    over = over.min(top - atomic.annotation[0]);
+                    marked[0] = true;
+                }
+                if atomic.annotation[1] > 0.0 {
+                    under = under.max(top + atomic.height + atomic.annotation[1]);
+                    marked[1] = true;
+                }
+            }
             if !marked[0] {
                 over = over.max(line_top);
             }
@@ -4721,7 +5153,7 @@ impl Layout<'_> {
                             let inside = |at: u32| {
                                 at > unit.start && (at < end || (at == end && end == unit.end))
                             };
-                            let gaps: Rc<[(u32, f32)]> = inline
+                            let mut gaps: Vec<(u32, f32)> = inline
                                 .gaps
                                 .iter()
                                 .filter(|&&(at, _)| inside(at) && Some(at) != trimmed)
@@ -4731,7 +5163,17 @@ impl Layout<'_> {
                                         .filter(|&(at, _)| inside(at) && at == end)
                                         .map(|(at, amount)| (at - unit.start, -amount)),
                                 )
+                                .chain(
+                                    ruby_gaps
+                                        .iter()
+                                        .filter(|&&(owner, at, _)| {
+                                            owner == position && at >= unit.start && at <= end
+                                        })
+                                        .map(|&(_, at, gap)| (at - unit.start, gap)),
+                                )
                                 .collect();
+                            gaps.sort_by_key(|&(at, _)| at);
+                            let gaps: Rc<[(u32, f32)]> = gaps.into();
                             let source = source_of(
                                 &inline.text,
                                 &inline.source,
@@ -4746,8 +5188,14 @@ impl Layout<'_> {
                                 x: ox + x + dx,
                                 y: y + combine.map_or(0.0, |(offset, _)| offset),
                                 width: unit_width,
-                                height: combine
-                                    .map_or(owner_box.ascent + owner_box.descent, |(_, size)| size),
+                                height: combine.map_or(
+                                    style
+                                        .initial_letter
+                                        .map_or(owner_box.ascent + owner_box.descent, |letter| {
+                                            letter.face
+                                        }),
+                                    |(_, size)| size,
+                                ),
                                 paint: Paint::Text {
                                     text: Rc::from(&inline.text[unit.start as usize..end as usize]),
                                     source,
@@ -4900,7 +5348,8 @@ impl Layout<'_> {
                             height - atomic.height + atomic.baseline
                         };
                         let relative = self.relative_offset(item.node, width, inline.height);
-                        let x = ox + offset + unit.x + atomic.margin[3] + dx + relative.0;
+                        let x =
+                            ox + offset + unit.x - unit.pull + atomic.margin[3] + dx + relative.0;
                         let y = flip(
                             oy + top + group_baseline + offset_y - atomic.baseline + dy,
                             atomic.height,

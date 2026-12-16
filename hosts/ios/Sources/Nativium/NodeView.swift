@@ -1436,7 +1436,8 @@ final class TextLayer: CALayer {
       mark = nil
     }
     baseline = node.baseline
-    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : 0
+    let lead = paint?.gaps.first { $0.0 == 0 }?.1 ?? 0
+    start = node.rtl ? CTLineGetTrailingWhitespaceWidth(line) : lead
     letterSpacing = node.textStyle.letterSpacing
     turned = (1...4).contains(node.orientation)
     let logical = turned ? CGSize(width: content.height, height: content.width) : content.size
@@ -1456,14 +1457,17 @@ final class TextLayer: CALayer {
           (piece, upright, CTLineGetTypographicBounds(piece, nil, nil, nil), vertical > 0 ? vertical : fallback))
       }
     }
-    let natural = CTLineGetTypographicBounds(line, nil, nil, nil)
+    var (ascent, descent) = (CGFloat(0), CGFloat(0))
+    let natural = CTLineGetTypographicBounds(line, &ascent, &descent, nil)
     compression = node.orientation == 5 && natural > content.width ? content.width / natural : 1
     let scale = contentsScale
     let overhang = (node.textStyle.size / 2).rounded(.up)
+    let grow = { (amount: CGFloat) in (max(0, amount) * scale).rounded(.up) / scale }
     var box = CGRect(origin: .zero, size: logical).insetBy(dx: -overhang / 2, dy: -overhang)
+    let (up, down) = (grow(box.minY - (baseline - ascent - overhang)), grow(baseline + descent + overhang - box.maxY))
+    box = CGRect(x: box.minX, y: box.minY - up, width: box.width, height: box.height + up + down)
     if let paint {
       let ink = paint.ink(around: box, baseline: baseline)
-      let grow = { (amount: CGFloat) in (max(0, amount) * scale).rounded(.up) / scale }
       let (left, top) = (grow(box.minX - ink.minX), grow(box.minY - ink.minY))
       box = CGRect(
         x: box.minX - left, y: box.minY - top, width: box.width + left + grow(ink.maxX - box.maxX),

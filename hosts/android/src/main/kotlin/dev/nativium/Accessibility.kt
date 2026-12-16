@@ -51,6 +51,8 @@ private const val MODAL = 1 shl 4
 private const val SURFACE = 1 shl 8
 private const val ARIA_ROLE = 1 shl 9
 private const val TITLE_DESCRIPTION = 1 shl 10
+private const val EDITABLE = 1 shl 14
+private const val DEFAULT_ACTION = 1 shl 15
 private const val CLICK = 1 shl 0
 private const val FOCUS = 1 shl 1
 private const val COLLAPSE = 1 shl 3
@@ -71,7 +73,7 @@ private const val NAME_FROM_ATTRIBUTE = 2
 private const val NAME_FROM_PLACEHOLDER = 6
 private val PICKER_CLASSES = mapOf(
   "Date" to "android.widget.DatePicker",
-  "DateTime" to "android.widget.DatePicker",
+  "DateTime" to "android.widget.Spinner",
   "InputTime" to "android.widget.TimePicker",
 )
 private val NAMED_FROM_CONTENT_ROLES = setOf(
@@ -79,7 +81,8 @@ private val NAMED_FROM_CONTENT_ROLES = setOf(
   "menuitemradio", "option", "radio", "row", "rowheader", "switch", "tab", "tooltip", "treeitem",
 )
 private val CONTROL_ROLES = setOf("listbox", "treegrid", "treeitem", "scrollbar")
-private val OPEN_LEAVES = setOf(CHECKBOX, RADIO, SWITCH, TAB, OPTION)
+private val OPEN_LEAVES = setOf(CHECKBOX, RADIO, SWITCH, TAB, OPTION, MENU_ITEM)
+private val RANGES = setOf("scrollbar", "separator")
 private const val CUSTOM_ACTION_BASE = 0x00f0_0000
 private const val THROTTLE_MILLIS = 100L
 private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
@@ -102,10 +105,10 @@ private val ROLE_DESCRIPTIONS =
     "document" to "document", "feed" to "feed", "figure" to "graphic", "insertion" to "insertion", "log" to "log", "main" to "main",
     "mark" to "highlight", "marquee" to "marquee", "math" to "math", "menu" to "menu", "menubar" to "menu bar",
     "menuitem" to "menu item", "menuitemcheckbox" to "checkbox", "menuitemradio" to "radio button", "meter" to "meter",
-    "navigation" to "navigation", "note" to "note", "radiogroup" to "radio group", "region" to "region", "search" to "search",
-    "searchbox" to "search text field", "spinbutton" to "spin button", "status" to "status", "tab" to "tab", "tablist" to "tab list",
+    "navigation" to "navigation", "note" to "note", "radiogroup" to "radio group", "region" to "region", "scrollbar" to "scroll bar", "search" to "search",
+    "searchbox" to "search text field", "separator" to "splitter", "spinbutton" to "spin button", "status" to "status", "tab" to "tab", "tablist" to "tab list",
     "tabpanel" to "tab panel", "term" to "term", "timer" to "timer", "toolbar" to "toolbar", "tooltip" to "tooltip", "tree" to "tree",
-    "treegrid" to "tree grid", "treeitem" to "tree item", "doc-abstract" to "abstract",
+    "treeitem" to "tree item", "doc-abstract" to "abstract",
     "doc-acknowledgments" to "acknowledgments", "doc-afterword" to "afterword", "doc-appendix" to "appendix",
     "doc-backlink" to "back link", "doc-biblioentry" to "bibliography entry", "doc-bibliography" to "bibliography",
     "doc-biblioref" to "bibliography reference", "doc-chapter" to "chapter", "doc-colophon" to "colophon",
@@ -374,12 +377,18 @@ internal class Accessibility(
   private fun isLeaf(item: Item): Boolean = item.kind != 0 && !isOpen(item) || collapsedText(item) != null
 
   private fun isOpen(item: Item): Boolean =
-    when {
-      item.kind == HEADING -> hasExposedChild(item)
-      roleName(item.role) == "treeitem" && item.actions and FOCUS == 0 ->
-        item.children.any { child -> items[child]?.let { it.kind != TEXT } == true }
-      else -> false
-    }
+    item.kind == HEADING && hasExposedChild(item) || item.kind == OPTION && item.actions and FOCUS == 0 && doesKeepChildren(item)
+
+  private fun doesKeepChildren(item: Item): Boolean {
+    if (item.children.isEmpty()) return false
+    val texts = item.children.all { items[it]?.kind == TEXT }
+    val role = roleName(item.role)
+    if (texts && item.children.size <= 2 && role != "treeitem") return false
+    val focusable = item.actions and FOCUS != 0
+    if (focusable && item.source == NAME_FROM_ATTRIBUTE && role != "menuitem") return true
+    if (focusable && item.label.isNotEmpty()) return hasExposedChild(item)
+    return !texts
+  }
 
   private fun hasExposedChild(item: Item): Boolean =
     item.children.any { id ->
@@ -637,7 +646,7 @@ internal class Accessibility(
     item.source == NAME_FROM_ATTRIBUTE && (item.kind == IMAGE || roleName(item.role) in NAMED_FROM_CONTENT_ROLES)
 
   private fun isOpenLeaf(item: Item): Boolean =
-    item.kind == LINK || item.kind in OPEN_LEAVES && item.source == NAME_FROM_ATTRIBUTE && item.actions and FOCUS != 0
+    item.kind == LINK || item.kind in OPEN_LEAVES && !isOpen(item) && doesKeepChildren(item)
 
   private fun childText(item: Item): String? =
     item.children.takeIf { it.isNotEmpty() }?.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }?.joinToString("") { it.label }
@@ -683,27 +692,28 @@ internal class Accessibility(
     layouts[surface]?.let { return it }
     val start = if (surface == NodeView.NONE) rootId else surface
     val out = Layout()
-    fun walk(id: Int, into: MutableList<Int>, parent: Int, inherited: Int, quiet: Boolean) {
+    fun walk(id: Int, into: MutableList<Int>, parent: Int, inherited: Int, hushed: Boolean, linked: Boolean) {
       val item = items[id] ?: return
       if (item.flags and SURFACE != 0 && id != start) return
       val owner = if (item.actions and SHOW_CONTEXT_MENU != 0 || item.customActions.isNotEmpty()) id else inherited
+      val quiet = hushed && (linked || item.actions and FOCUS == 0)
       if (isLeaf(item)) {
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
         if (quiet) out.quiet.add(id) else out.leaves.add(id)
         if (owner != HOST) out.owners[id] = owner
-        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, quiet)
+        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, hushed, linked)
         if (isOpenLeaf(item)) {
           val inner = ArrayList<Int>()
-          for (child in item.children) walk(child, inner, id, owner, true)
+          for (child in item.children) walk(child, inner, id, owner, true, linked || item.kind == LINK)
           if (inner.isNotEmpty()) out.children[id] = inner.toIntArray()
         }
         return
       }
       if (id != start && isGroup(item)) {
         val inner = ArrayList<Int>()
-        for (child in item.children) walk(child, inner, id, owner, quiet)
+        for (child in item.children) walk(child, inner, id, owner, hushed, linked)
         if (inner.isEmpty() && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
@@ -715,10 +725,10 @@ internal class Accessibility(
         if (quiet) out.quiet.add(id)
         return
       }
-      for (child in item.children) walk(child, into, parent, owner, quiet)
+      for (child in item.children) walk(child, into, parent, owner, hushed, linked)
     }
     val top = ArrayList<Int>()
-    walk(start, top, HOST, HOST, false)
+    walk(start, top, HOST, HOST, false, false)
     out.children[HOST] = top.toIntArray()
     layouts[surface] = out
     return out
@@ -775,34 +785,26 @@ internal class Accessibility(
       .toString()
   }
 
-  private fun edge(layout: Layout, id: Int, first: Boolean): Int? {
-    val children = layout.children[id]
-    if (children == null || items[id]?.kind == LINK) return id.takeIf { it != HOST }
-    for (child in if (first) children.asList() else children.asList().asReversed()) edge(layout, child, first)?.let { return it }
-    return null
+  private fun preorder(layout: Layout): List<Int> {
+    val out = ArrayList<Int>()
+    fun visit(id: Int) {
+      out.add(id)
+      layout.children[id]?.forEach(::visit)
+    }
+    visit(HOST)
+    return out
   }
 
   private fun step(layout: Layout, id: Int, forward: Boolean): Int? {
-    var current = id
-    while (current != HOST) {
-      val parent = layout.parents[current] ?: HOST
-      val siblings = layout.children[parent] ?: return null
-      val index = siblings.indexOf(current)
-      val rest = if (forward) siblings.drop(index + 1) else siblings.take(index).asReversed()
-      for (sibling in rest) edge(layout, sibling, forward)?.let { return it }
-      current = parent
-    }
-    return null
+    val all = if (forward) preorder(layout) else preorder(layout).asReversed()
+    val leaves = layout.leaves.toHashSet()
+    return all.drop(all.indexOf(id) + 1).firstOrNull { it in leaves }
   }
 
   private fun walk(layout: Layout, forward: Boolean): List<Int> {
-    val out = ArrayList<Int>()
-    var current = edge(layout, HOST, forward)
-    while (current != null && out.size <= layout.leaves.size) {
-      out.add(current)
-      current = step(layout, current, forward)
-    }
-    return out
+    val leaves = layout.leaves.toHashSet()
+    val all = preorder(layout).filter { it in leaves }
+    return if (forward) all else all.asReversed()
   }
 
   fun hover(surface: Int, view: View, event: MotionEvent): Boolean {
@@ -1057,7 +1059,7 @@ internal class Accessibility(
     private fun jump(start: Int, key: String, forwards: Boolean): Boolean {
       val layout = layout(surface)
       if (key.isEmpty()) {
-        val target = (if (start in layout.parents) step(layout, start, forwards) else edge(layout, HOST, forwards)) ?: return false
+        val target = step(layout, if (start in layout.parents) start else HOST, forwards) ?: return false
         return focus(target)
       }
       var from = start
@@ -1102,7 +1104,7 @@ internal class Accessibility(
     }
 
     private fun className(item: Item): String =
-      when (item.kind) {
+      if (item.flags and EDITABLE != 0) "android.widget.EditText" else when (item.kind) {
         TEXT -> "android.widget.TextView"
         HEADING -> if (isOpen(item) || roleName(item.role) != "heading") "android.view.View" else "android.widget.TextView"
         LINK, OPTION -> "android.view.View"
@@ -1128,7 +1130,6 @@ internal class Accessibility(
           when {
             collapsedText(item) != null -> if (role in PLAIN_ROLES && role != "LabelText") "android.widget.TextView" else "android.view.View"
             role in ROLE_CLASSES -> ROLE_CLASSES.getValue(role)
-            role in PLAIN_ROLES && item.actions and SCROLLS == 0 -> "android.view.ViewGroup"
             else -> "android.view.View"
           }
         }
@@ -1201,7 +1202,7 @@ internal class Accessibility(
       info.isSelected = item.selected == 2
       if (item.actions and FOCUS != 0) info.isFocusable = true
       if (focus == id) info.isFocused = true
-      if (item.actions and CLICK != 0 && (item.kind != OPTION || item.flags and ARIA_ROLE == 0) || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
+      if (item.flags and DEFAULT_ACTION != 0 || item.actions and CLICK != 0 && item.kind != OPTION && (item.kind != 0 || roleOf(item) !in PLAIN_ROLES) || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || item.flags and EDITABLE != 0 || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
       if (enabled && item.actions and CLICK != 0) info.addAction(AccessibilityAction.ACTION_CLICK)
       val owner = items[layout(surface).owners[id] ?: id] ?: item
       if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
@@ -1220,7 +1221,7 @@ internal class Accessibility(
       if (enabled && item.actions and COLLAPSE != 0) info.addAction(AccessibilityAction.ACTION_COLLAPSE)
       if (item.kind == PROGRESS && item.numeric.isNaN()) {
         scrollActions(info, item)
-      } else if (item.kind == ADJUSTABLE || item.kind == PROGRESS) {
+      } else if (item.kind == ADJUSTABLE || item.kind == PROGRESS || roleName(item.role) in RANGES && !item.numeric.isNaN()) {
         val min = if (item.min.isNaN()) 0f else item.min.toFloat()
         val max = if (item.max.isNaN()) 100f else item.max.toFloat()
         val current = if (item.numeric.isNaN()) min else item.numeric.toFloat()

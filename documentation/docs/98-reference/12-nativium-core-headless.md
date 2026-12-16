@@ -76,6 +76,7 @@ export interface Headless {
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly speech: HeadlessSpeech;
   readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
@@ -272,6 +273,8 @@ export type HeadlessAXNode = {
     | "caption";
   ariaRole?: true;
   listItem?: true;
+  editable?: true;
+  defaultAction?: true;
   current?: string;
   haspopup?: string;
   roledescription?: string;
@@ -949,6 +952,100 @@ export interface HeadlessSensors {
     values: Array<number>,
   ): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessSpeech
+
+`app.speech` stands in for the platform's speech synthesizer and speech recognizer in a headless test. `voices` holds the voices that `speechSynthesis.getVoices()` returns, and `setVoices(voices)` replaces them and fires `voiceschanged`. `spoken` records every utterance that the app sent to the synthesizer, and `current` is the one being spoken. `word(charIndex, charLength)` fires a word boundary on it, `finish()` ends it, and `fail()` ends it with an error. `listening` is the recognition request that is running. `hear(stage, error)` reports a stage of it, such as `soundstart`, and `recognize(results)` sends results. `availability` maps a language to its on-device status, and a language that isn't in it is `unavailable`. The microphone permission comes from `app.permissions`.
+
+<!-- generated: headless-HeadlessSpeech -->
+
+```ts
+export interface HeadlessSpeech {
+  voices: Array<{
+    voiceURI: string;
+    name: string;
+    lang: string;
+    isLocal: boolean;
+    isDefault: boolean;
+  }>;
+  readonly spoken: Array<{
+    id: number;
+    text: string;
+    lang: string;
+    voiceURI: string;
+    volume: number;
+    rate: number;
+    pitch: number;
+  }>;
+  current: {
+    id: number;
+    text: string;
+    lang: string;
+    voiceURI: string;
+    volume: number;
+    rate: number;
+    pitch: number;
+  } | null;
+  isPaused;
+  readonly listened: Array<{
+    id: number;
+    lang: string;
+    isContinuous: boolean;
+    hasInterimResults: boolean;
+    maxAlternatives: number;
+    isLocal: boolean;
+    hasPunctuation: boolean;
+    quality: "command" | "dictation" | "conversation";
+    phrases: Array<{ phrase: string; boost: number }>;
+  }>;
+  listening: {
+    id: number;
+    lang: string;
+    isContinuous: boolean;
+    hasInterimResults: boolean;
+    maxAlternatives: number;
+    isLocal: boolean;
+    hasPunctuation: boolean;
+    quality: "command" | "dictation" | "conversation";
+    phrases: Array<{ phrase: string; boost: number }>;
+  } | null;
+  availability: Record<string, string>;
+  setVoices(
+    voices: Array<{
+      voiceURI: string;
+      name: string;
+      lang: string;
+      isLocal: boolean;
+      isDefault: boolean;
+    }>,
+  ): void;
+  word(charIndex: number, charLength: number): void;
+  finish(): void;
+  fail(): void;
+  hear(
+    stage:
+      | "start"
+      | "audiostart"
+      | "soundstart"
+      | "soundend"
+      | "audioend"
+      | "result"
+      | "error"
+      | "end",
+    error?: string,
+  ): void;
+  recognize(
+    results: Array<{
+      isFinal: boolean;
+      alternatives: Array<{ transcript: string; confidence: number }>;
+    }>,
+  ): void;
+  speechStubs(): Record<string, (...args: Array<never>) => unknown>;
+  recognitionStubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
 

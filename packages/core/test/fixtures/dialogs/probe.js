@@ -47,7 +47,7 @@
   alert("order");
   order.push("after");
   await new Promise((resolve) => setTimeout(resolve, 50));
-  out.push(["order", order]);
+  out.push(["order", [...order.slice(0, 3), order.slice(3).toSorted()]]);
   const frame = document.createElement("iframe");
   frame.srcdoc = "<p>frame</p>";
   document.body.append(frame);

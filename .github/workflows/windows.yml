@@ -72,9 +72,63 @@ jobs:
           path: hermes-android
           if-no-files-found: error
 
+  android-decoders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global --force corepack@0.37.0
+          corepack enable pnpm
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: ndk;30.0.16248370
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Install Ninja and NASM
+        run: sudo apt-get install --yes ninja-build nasm
+      - id: cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/nativium/decoders/vpx*/arm64-v8a
+            ~/.cache/nativium/decoders/vpx*/x86_64
+            ~/.cache/nativium/codecs/*/android-*
+          key: android-decoders-${{ hashFiles('scripts/build-android-decoders.ts', 'scripts/build-codecs.ts') }}
+      - name: Build the decoders and the recorder's codecs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          export ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/30.0.16248370
+          node scripts/build-android-decoders.ts "$RUNNER_TEMP" arm64-v8a x86_64
+          node scripts/build-codecs.ts android-arm64-v8a android-x86_64
+      - name: Collect the libraries
+        run: |
+          for dir in ~/.cache/nativium/decoders/vpx*; do
+            mkdir -p "android-decoders/$(basename "$dir")"
+            cp -R "$dir/arm64-v8a" "$dir/x86_64" "android-decoders/$(basename "$dir")/"
+          done
+          for dir in ~/.cache/nativium/codecs/*; do
+            mkdir -p "android-codecs/$(basename "$dir")"
+            cp -R "$dir"/android-* "android-codecs/$(basename "$dir")/"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-decoders
+          path: android-decoders
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-codecs
+          path: android-codecs
+          if-no-files-found: error
+
   windows:
     name: ${{ matrix.binding }}
-    needs: [hermesc, hermes-android]
+    needs: [hermesc, hermes-android, android-decoders]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -117,6 +171,14 @@ jobs:
         with:
           name: hermes-android
           path: hosts/android/hermes
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-decoders
+          path: ~/.cache/nativium/decoders
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-codecs
+          path: ~/.cache/nativium/codecs
       - name: Check hermesc against the Mac's bytecode
         run: node scripts/hermes.ts check packages/cli/hermesc/${{ matrix.hermesc }}
       - name: Build the binding
@@ -125,7 +187,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.binding }}
-          path: crates/node/npm/${{ matrix.binding }}/nativium.node
+          path: |
+            crates/node/npm/${{ matrix.binding }}/nativium.node
+            crates/node/npm/${{ matrix.binding }}/nativium-gpu.node
           if-no-files-found: error
       - name: Install Chromium
         run: pnpm exec playwright-core install chromium
@@ -169,3 +233,101 @@ jobs:
       - name: Android host
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm compile-hosts android
+
+  pack:
+    needs: [hermesc, hermes-android, android-decoders, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global --force corepack@0.37.0
+          corepack enable pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platforms;android-37.0 ndk;30.0.16248370 cmake;4.1.2
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermesc
+          path: packages/cli/hermesc
+      - uses: actions/download-artifact@v8
+        with:
+          name: hermes-android
+          path: hosts/android/hermes
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-decoders
+          path: ~/.cache/nativium/decoders
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-codecs
+          path: ~/.cache/nativium/codecs
+      - uses: actions/download-artifact@v8
+        with:
+          name: win32-x64-msvc
+          path: crates/node/npm/win32-x64-msvc
+      - uses: actions/download-artifact@v8
+        with:
+          name: win32-arm64-msvc
+          path: crates/node/npm/win32-arm64-msvc
+      - name: Pack what Windows users install
+        run: pnpm run pack packed --for=windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: packed
+          if-no-files-found: error
+
+  user-path:
+    name: user path on ${{ matrix.runner }}
+    needs: pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Enable pnpm
+        run: |
+          npm install --global --force corepack@0.37.0
+          corepack enable pnpm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools platforms;android-37.0
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: ${{ runner.temp }}/packages
+      - name: Create a project from the packages
+        run: node scripts/try-packages.ts "$RUNNER_TEMP/packages" "$RUNNER_TEMP/app"
+      - name: Install
+        working-directory: ${{ runner.temp }}/app
+        run: pnpm install
+      - name: Web build
+        working-directory: ${{ runner.temp }}/app
+        run: pnpm build
+      - name: Android release build
+        working-directory: ${{ runner.temp }}/app
+        run: pnpm build:android

@@ -445,6 +445,7 @@ pub struct Core {
     anchored: Vec<(NodeId, f32, f32)>,
     autos: rustc_hash::FxHashSet<NodeId>,
     letter_blocks: rustc_hash::FxHashSet<NodeId>,
+    letter_specified: rustc_hash::FxHashMap<NodeId, ComputedStyle>,
     letters: rustc_hash::FxHashMap<NodeId, letter::Letter>,
     line_blocks: rustc_hash::FxHashMap<NodeId, ComputedStyle>,
     lines_stale: bool,
@@ -554,6 +555,7 @@ impl Core {
             anchored: Vec::new(),
             autos: rustc_hash::FxHashSet::default(),
             letter_blocks: rustc_hash::FxHashSet::default(),
+            letter_specified: rustc_hash::FxHashMap::default(),
             line_blocks: rustc_hash::FxHashMap::default(),
             lines_stale: false,
             letters: rustc_hash::FxHashMap::default(),
@@ -1800,6 +1802,9 @@ impl Core {
                         if element.state.has(State::FOCUS) {
                             self.focused.push(args[0]);
                         }
+                    }
+                    if changed & State::CLICK_LISTENER != 0 {
+                        self.a11y.mark(&self.tree, args[0], true);
                     }
                     self.states_changed(args[0], changed);
                     self.theme_changed(args[0]);
@@ -4795,6 +4800,20 @@ impl Core {
                 self.css_longhand_value(id, longhand)
             });
         }
+        if let Some(specified) = self.letter_specified.get(&id).filter(|_| {
+            matches!(
+                name,
+                "font-size"
+                    | "line-height"
+                    | "vertical-align"
+                    | "text-indent"
+                    | "float"
+                    | "display"
+                    | "box-sizing"
+            )
+        }) {
+            return specified.css_value(name);
+        }
         let style = self.styles.get(id).and_then(Option::as_ref)?;
         let px = |value: f32| format!("{}px", values::serialize_number(value));
         if let Some(anchored) = self.layout.anchored(id) {
@@ -4909,7 +4928,10 @@ impl Core {
         } && !matches!(
             style.display,
             style::Display::None | style::Display::Contents
-        ) && (style.display != style::Display::Inline || self.is_atomic_inline(id))
+        ) && (!matches!(
+            style.display,
+            style::Display::Inline | style::Display::Ruby | style::Display::RubyText
+        ) || self.is_atomic_inline(id))
             && let Some(node) = self.render_node(id)
             && let Some(frame) = self.unfragmented(id)
         {
@@ -4941,7 +4963,10 @@ impl Core {
             "transform" | "transform-origin" | "perspective-origin"
         ) && let Some(frame) = self.unfragmented(id)
         {
-            let atomic = style.display != style::Display::Inline || self.is_atomic_inline(id);
+            let atomic = !matches!(
+                style.display,
+                style::Display::Inline | style::Display::Ruby | style::Display::RubyText
+            ) || self.is_atomic_inline(id);
             let size = if atomic {
                 [
                     device::unit_span(frame.x, frame.width),
