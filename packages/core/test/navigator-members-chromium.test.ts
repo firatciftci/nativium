@@ -36,6 +36,7 @@ it.each([
     "exposes plugins, mimeTypes, pdfViewerEnabled, javaEnabled, and sendBeacon as Chromium does",
   ],
   ["keyboard", "exposes navigator.virtualKeyboard as Chromium does"],
+  ["clipboard", "exposes the Clipboard interface as Chromium does"],
 ])("%s: %s", async (name) => {
   const SOURCE = source(name);
   const expected: unknown = await page.evaluate(SOURCE);

@@ -39,6 +39,7 @@ import {
 } from "#web/audio-session";
 import {
   ClipboardEvent,
+  Clipboard as ClipboardInterface,
   ClipboardItem,
   DataTransfer,
   DataTransferItem,
@@ -1314,6 +1315,7 @@ export function installWindow(): void {
     UserActivation,
     ...canvasWindowGlobals,
     ...mediaWindowGlobals,
+    Clipboard: ClipboardInterface,
     ClipboardEvent,
     ClipboardItem,
     DataTransfer,
