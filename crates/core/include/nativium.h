@@ -7,8 +7,6 @@
 
 typedef struct FontBox FontBox;
 
-typedef struct Rect Rect;
-
 typedef struct SnCodec SnCodec;
 
 typedef struct SnCore SnCore;
@@ -126,6 +124,8 @@ typedef struct {
   bool visible;
   bool clips;
   bool clip_content;
+  float clip_inset[4];
+  float clip_radii[8];
   float opacity;
   SnColor background;
   float border_width[4];
@@ -183,6 +183,7 @@ typedef struct {
   uint64_t mask;
   uint8_t text_orientation;
   bool pixelated;
+  uint8_t image_orientation;
 } SnNode;
 
 typedef struct {
@@ -283,6 +284,7 @@ typedef struct {
   float resolution;
   uint8_t blend;
   bool pixelated;
+  bool unoriented;
 } SnLayer;
 
 typedef struct {

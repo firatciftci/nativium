@@ -1896,16 +1896,13 @@ impl Accessibility {
             leaf: ctx.leaf
                 || matches!(
                     tag,
-                    "img"
-                        | "hr"
-                        | "progress"
-                        | "meter"
-                        | "option"
-                        | "input"
-                        | "textarea"
-                        | "map"
-                        | "::marker"
+                    "img" | "hr" | "progress" | "meter" | "option" | "input" | "textarea" | "map"
                 )
+                || tag == "::marker"
+                    && !tree.children(id).any(|child| {
+                        tree.element(child)
+                            .is_some_and(|child| child.tag == crate::tree::GENERATED_IMAGE)
+                    })
                 || tag == "svg" && !exposes,
             in_svg: (ctx.in_svg || tag == "svg") && !(element.svg && tag == "foreignObject"),
             unrendered: match tag {
@@ -2079,6 +2076,14 @@ impl Accessibility {
                 });
                 if is_inside && ends_block {
                     text.truncate(text.trim_end().len());
+                }
+                if !is_custom
+                    && names
+                        .core
+                        .style(id)
+                        .is_some_and(|style| style.generated.marker_image.is_some())
+                {
+                    text = "  ".to_owned();
                 }
                 (text, NameSource::Contents)
             } else {

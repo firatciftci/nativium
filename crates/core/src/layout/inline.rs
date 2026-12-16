@@ -514,7 +514,15 @@ impl Inline {
     fn is_atomic_tag(tag: &str) -> bool {
         matches!(
             tag,
-            "img" | "input" | "textarea" | "button" | "select" | "video" | "canvas" | "iframe"
+            "img"
+                | "input"
+                | "textarea"
+                | "button"
+                | "select"
+                | "video"
+                | "canvas"
+                | "iframe"
+                | crate::tree::GENERATED_IMAGE
         )
     }
 }

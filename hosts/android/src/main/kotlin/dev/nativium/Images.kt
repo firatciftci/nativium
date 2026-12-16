@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
 import coil3.Extras
@@ -126,8 +127,11 @@ internal class Images(
             val intrinsic = (image as? Natural)?.intrinsic
             if (intrinsic != null) vectors.add(data)
             settle(id) {
-              if (intrinsic == null) host().loaded(id, image.width, image.height)
-              else host().loaded(id, image.width, image.height, intrinsic)
+              if (intrinsic == null) {
+                host().loaded(id, image.width, image.height, orientation = (image as? Natural)?.orientation ?: 1)
+              } else {
+                host().loaded(id, image.width, image.height, intrinsic)
+              }
             }
           },
           onError = { _, _ -> settle(id) { host().failed(id) } },
@@ -145,23 +149,30 @@ internal class Images(
     pump()
   }
 
-  fun cachedBitmap(url: String, width: Int, height: Int): Bitmap? {
-    val data = local(url)
+  private fun cachedBytes(data: String): ByteArray? {
     val comma = data.indexOf(',')
-    val bytes =
-      if (data.startsWith("data:", ignoreCase = true)) {
-        if (comma < 0 || !data.substring(0, comma).endsWith(";base64", ignoreCase = true)) return null
-        runCatching { Base64.decode(data.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
-      } else {
-        loader.diskCache?.let { cache ->
-          cache.openSnapshot(data)?.use { snapshot -> cache.fileSystem.read(snapshot.data) { readByteArray() } }
-        }
-      } ?: return null
+    return if (data.startsWith("data:", ignoreCase = true)) {
+      if (comma < 0 || !data.substring(0, comma).endsWith(";base64", ignoreCase = true)) return null
+      runCatching { Base64.decode(data.substring(comma + 1), Base64.DEFAULT) }.getOrNull()
+    } else {
+      loader.diskCache?.let { cache ->
+        cache.openSnapshot(data)?.use { snapshot -> cache.fileSystem.read(snapshot.data) { readByteArray() } }
+      }
+    }
+  }
+
+  fun cachedBitmap(url: String, width: Int, height: Int): Bitmap? {
+    val bytes = cachedBytes(local(url)) ?: return null
+    val orientation = orientationOf(bytes.inputStream())
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    val (rawWidth, rawHeight) = if (orientation >= 5) height to width else width to height
     var sample = 1
-    while (bounds.outWidth / (sample * 2) >= width && bounds.outHeight / (sample * 2) >= height) sample *= 2
-    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    while (bounds.outWidth / (sample * 2) >= rawWidth && bounds.outHeight / (sample * 2) >= rawHeight) sample *= 2
+    val raw =
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+        ?: return null
+    return turn(raw, upright(orientation))
   }
 
   fun fetch(url: String, width: Int, height: Int, onBitmap: (Bitmap) -> Unit): Loading {
@@ -289,12 +300,24 @@ internal class Images(
           }
         }
       } else {
-        layer.place(image.toBitmap(), host()::layerTile)
-        done(image.width.toFloat(), image.height.toFloat())
+        val upright = image.toBitmap()
+        val bitmap =
+          if (layer.unoriented) {
+            turn(upright, undo(cachedBytes(data)?.let { orientationOf(it.inputStream()) } ?: 1))
+          } else {
+            upright
+          }
+        layer.place(bitmap, host()::layerTile)
+        done(bitmap.width.toFloat(), bitmap.height.toFloat())
       }
     }
 
-  private class Natural(override val width: Int, override val height: Int, val intrinsic: FloatArray? = null) : Image {
+  private class Natural(
+    override val width: Int,
+    override val height: Int,
+    val intrinsic: FloatArray? = null,
+    val orientation: Int = 1,
+  ) : Image {
     override val size = 0L
     override val shareable = false
 
@@ -332,12 +355,14 @@ internal class Images(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         result.source.source().peek().inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
         check(bounds.outWidth > 0 && bounds.outHeight > 0) { "the image could not be decoded" }
-        val turned =
-          runCatching {
-            result.source.source().peek().inputStream().use { ExifInterface(it).rotationDegrees % 180 != 0 }
-          }.getOrDefault(false)
+        val orientation = result.source.source().peek().inputStream().use(::orientationOf)
         DecodeResult(
-          image = if (turned) Natural(bounds.outHeight, bounds.outWidth) else Natural(bounds.outWidth, bounds.outHeight),
+          image =
+            if (orientation >= 5) {
+              Natural(bounds.outHeight, bounds.outWidth, orientation = orientation)
+            } else {
+              Natural(bounds.outWidth, bounds.outHeight, orientation = orientation)
+            },
           isSampled = false,
         )
       }
@@ -358,6 +383,39 @@ internal class Images(
     }
   }
 }
+
+internal fun orientationOf(stream: java.io.InputStream): Int =
+  runCatching { stream.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) } }
+    .getOrDefault(1)
+    .takeIf { it in 1..8 } ?: 1
+
+private val ORIENTATIONS =
+  arrayOf(
+    floatArrayOf(-1f, 0f, 0f, 1f),
+    floatArrayOf(-1f, 0f, 0f, -1f),
+    floatArrayOf(1f, 0f, 0f, -1f),
+    floatArrayOf(0f, 1f, 1f, 0f),
+    floatArrayOf(0f, -1f, 1f, 0f),
+    floatArrayOf(0f, -1f, -1f, 0f),
+    floatArrayOf(0f, 1f, -1f, 0f),
+  )
+
+internal fun upright(orientation: Int): Matrix? =
+  ORIENTATIONS.getOrNull(orientation - 2)?.let { (a, b, c, d) ->
+    Matrix().apply { setValues(floatArrayOf(a, b, 0f, c, d, 0f, 0f, 0f, 1f)) }
+  }
+
+internal fun undo(orientation: Int): Matrix? =
+  upright(
+    when (orientation) {
+      6 -> 8
+      8 -> 6
+      else -> orientation
+    },
+  )
+
+internal fun turn(bitmap: Bitmap, matrix: Matrix?): Bitmap =
+  if (matrix == null) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 
 internal fun interface Loading {
   fun dispose()

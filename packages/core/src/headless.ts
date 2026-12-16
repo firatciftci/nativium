@@ -307,6 +307,7 @@ type LoadedImage =
       intrinsicWidth?: number,
       intrinsicHeight?: number,
       ratio?: number,
+      orientation?: number,
     ]
   | null;
 
@@ -401,7 +402,10 @@ function dataImage(src: string): LoadedImage {
   const bytes = dataBytes(src);
   if (bytes == null) return null;
   const svg = native.svgSize(bytes);
-  if (svg == null) return imageSize(bytes);
+  if (svg == null) {
+    const size = imageSize(bytes);
+    return size == null ? null : [size[0], size[1], -1, -1, -1, size[2]];
+  }
   const [
     width = 0,
     height = 0,
@@ -772,13 +776,15 @@ class Headless {
           height,
           intrinsicWidth = -1,
           intrinsicHeight = -1,
-          ratio,
+          ratio = -1,
+          orientation,
         ] = size;
         hostLoaded(
           slots(element).nodeId,
           width,
           height,
-          ratio == null ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
+          ratio < 0 ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
+          orientation,
         );
       }
       hasLoaded = true;

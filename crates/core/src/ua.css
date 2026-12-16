@@ -574,6 +574,13 @@ iframe,
 embed,
 object {
   overflow: clip;
+  overflow-clip-margin: content-box;
+}
+
+input[type="image" i],
+select:not(:-sn-list-box),
+svg|svg:not(:root) {
+  overflow-clip-margin: content-box;
 }
 
 video {
