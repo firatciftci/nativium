@@ -61,7 +61,7 @@ const OWN_TEST_FIXTURES = new Set(["ShapeLoad", "Smil"]);
 const SCALE = Number(process.env.SN_ORACLE_SCALE ?? 1);
 const STYLE_TOLERANCE = SCALE === 1 ? 0 : 1 / (64 * SCALE) + 1e-3;
 const oracle = await startOracle({ scale: SCALE });
-const { fails, group, test } = sharded();
+const { group, test } = sharded();
 const { page } = oracle;
 const cdp = await page.context().newCDPSession(page);
 
@@ -640,8 +640,7 @@ async function headlessSeek(name: string, time: number): Promise<Seeked> {
 group("seeked animations", () => {
   for (const name of SEEK_FIXTURES) {
     for (const time of SEEK_TIMES) {
-      const check = name === "MotionPathSeek" && time === 0 ? fails : test;
-      check(`${name} at ${time}ms`, async () => {
+      test(`${name} at ${time}ms`, async () => {
         const diff = seekDifferences(
           await chromiumSeek(name, time),
           await headlessSeek(name, time),

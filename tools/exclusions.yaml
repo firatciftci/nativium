@@ -148,11 +148,6 @@
   kind: expected failure
   reason: The oracle harness's fails() helper; each known difference that uses it has its own entry.
   track: webapi
-- file: tools/oracle/test/snap.test.ts
-  match: "(RESNAP.has(name) ? it.fails : it)("
-  kind: expected failure
-  reason: Scroll snap doesn't snap again after a layout change, a hidden or moved snap target, or snapping turned off. Chromium snaps again in all four cases.
-  track: css
 - file: tools/oracle/test/selection.ts
   match: fails(name, async () => {
   kind: expected failure
