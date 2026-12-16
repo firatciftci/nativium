@@ -14,6 +14,10 @@
     if (delay > 0) await wait(delay);
     return element;
   };
+  const reloaded = (element) =>
+    new Promise((resolve) => {
+      element.addEventListener("load", resolve, { once: true });
+    });
   const state = (view) => [
     view.navigation.entries().map((entry) => short(entry.url)),
     view.history.length - base,
@@ -44,8 +48,9 @@
   {
     const element = await frame("<p>x</p>", 0);
     const view = element.contentWindow;
+    const loaded = reloaded(element);
     view.location.href = "#h";
-    await wait(100);
+    await loaded;
     out.href = state(element.contentWindow);
     element.contentWindow.location.assign("#h2");
     await wait(100);
@@ -54,8 +59,9 @@
   }
   {
     const element = await frame("<a id=l href='#q'>q</a>", 0);
+    const loaded = reloaded(element);
     element.contentDocument.getElementById("l").click();
-    await wait(100);
+    await loaded;
     out.link = state(element.contentWindow);
     element.remove();
   }
@@ -63,6 +69,7 @@
     const element = await frame("<p>x</p>", 0);
     const view = element.contentWindow;
     let committed = null;
+    const loaded = reloaded(element);
     view.navigation.navigate("#n").committed.then(
       () => {
         committed = "committed";
@@ -71,7 +78,7 @@
         committed = String(error);
       },
     );
-    await wait(300);
+    await loaded;
     out.navigate = [committed, state(element.contentWindow)];
     element.remove();
   }
