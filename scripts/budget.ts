@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import os from "node:os";
 import process from "node:process";
 
-const WORKER_MB = 600;
-const BESIDE_MB = { mac: 1000, linux: 3000 };
+const PARTS = {
+  mac: { beside: 1000, worker: 600 },
+  linux: { beside: 3000, worker: 1200 },
+};
 
 export function heavyCapacity(): number {
   return Number(
@@ -14,12 +16,12 @@ export function heavyCapacity(): number {
 export function fastBudget(
   capacity: number,
   requested: number,
-  part: keyof typeof BESIDE_MB,
+  part: keyof typeof PARTS,
 ): { workers: number; budget: number } {
-  const beside = BESIDE_MB[part];
-  const fitting = Math.floor((capacity / 2 - beside) / WORKER_MB);
+  const { beside, worker } = PARTS[part];
+  const fitting = Math.floor((capacity / 2 - beside) / worker);
   const workers = Math.max(1, Math.min(requested, fitting));
-  return { workers, budget: beside + workers * WORKER_MB };
+  return { workers, budget: beside + workers * worker };
 }
 
 if (import.meta.main) {

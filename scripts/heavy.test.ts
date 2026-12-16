@@ -460,10 +460,10 @@ it.skipIf(process.platform === "win32")(
 );
 
 it("sizes pnpm fast to its workers and caps them at half the heavy capacity", () => {
-  expect(fastBudget(15_000, 23, "linux")).toEqual({ workers: 7, budget: 7200 });
-  expect(fastBudget(15_000, 4, "linux")).toEqual({ workers: 4, budget: 5400 });
+  expect(fastBudget(15_000, 23, "linux")).toEqual({ workers: 3, budget: 6600 });
+  expect(fastBudget(24_000, 4, "linux")).toEqual({ workers: 4, budget: 7800 });
   expect(fastBudget(7000, 23, "mac")).toEqual({ workers: 4, budget: 3400 });
-  expect(fastBudget(2000, 8, "linux")).toEqual({ workers: 1, budget: 3600 });
+  expect(fastBudget(2000, 8, "linux")).toEqual({ workers: 1, budget: 4200 });
   for (const capacity of [15_000, 24_000, 64_000])
     expect(fastBudget(capacity, 64, "linux").budget).toBeLessThanOrEqual(
       capacity / 2,
