@@ -1,4 +1,5 @@
 #import "SNEngine.h"
+#import "SNWorkerPlatform.h"
 #import "SNDateFormats.h"
 #import "SNIntlData.h"
 #import "SNImageCodec.h"
@@ -9,14 +10,17 @@
 #import <os/log.h>
 
 #include <NativiumCore/nativium.h>
+#include <NativiumCore/nativium_tracks.hpp>
 #include <NativiumCore/nativium_units.hpp>
 #include <NativiumCore/nativium_workers.hpp>
 #include <hermes/hermes.h>
 #include <jsi/jsi.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -114,11 +118,15 @@ jsi::Object object(jsi::Runtime &rt, NSDictionary<NSString *, NSNumber *> *value
   return out;
 }
 
-double footprint() {
-  task_vm_info_data_t info;
+task_vm_info_data_t vmInfo() {
+  task_vm_info_data_t info = {};
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
-  return static_cast<double>(info.phys_footprint);
+  if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return {};
+  return info;
+}
+
+double footprint() {
+  return static_cast<double>(vmInfo().phys_footprint);
 }
 
 struct PortsWake {
@@ -132,7 +140,7 @@ NSString *_Nullable bundledFile(NSURL *url, NSURL *_Nullable base, NSString *fil
   NSString *root = files.stringByStandardizingPath;
   NSString *file = [root stringByAppendingPathComponent:url.path].stringByStandardizingPath;
   if (![file hasPrefix:[root stringByAppendingString:@"/"]]) return nil;
-  NSString *bytecode = [file.pathExtension isEqual:@"js"] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
+  NSString *bytecode = [@[ @"js", @"mjs" ] containsObject:file.pathExtension] ? [file.stringByDeletingPathExtension stringByAppendingPathExtension:@"hbc"] : nil;
   for (NSString *candidate in bytecode == nil ? @[ file ] : @[ bytecode, file ]) {
     BOOL isDirectory = NO;
     if ([NSFileManager.defaultManager fileExistsAtPath:candidate isDirectory:&isDirectory] && !isDirectory) return candidate;
@@ -146,13 +154,18 @@ std::optional<std::vector<uint8_t>> bytesOf(NSData *_Nullable data) {
   return std::vector<uint8_t>(start, start + data.length);
 }
 
-std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
+std::shared_ptr<const facebook::jsi::Buffer> bufferOf(NSData *_Nullable data) {
+  return data == nil ? nullptr : std::make_shared<DataBuffer>(data);
+}
+
+std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &address, NSURL *_Nullable base, NSString *files) {
   @autoreleasepool {
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:address.c_str()] ?: @""];
-    if (url == nil) return std::nullopt;
-    if (NSString *file = bundledFile(url, base, files)) return bytesOf([NSData dataWithContentsOfFile:file]);
-    if (url.isFileURL) return bytesOf([NSData dataWithContentsOfURL:url]);
-    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return std::nullopt;
+    if (url == nil) return nullptr;
+    if (NSString *file = bundledFile(url, base, files))
+      return bufferOf([NSData dataWithContentsOfFile:file options:NSDataReadingMappedIfSafe error:nil]);
+    if (url.isFileURL) return bufferOf([NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil]);
+    if (![url.scheme isEqual:@"http"] && ![url.scheme isEqual:@"https"]) return nullptr;
     __block NSData *body = nil;
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     NSURLSessionDataTask *task = [NSURLSession.sharedSession
@@ -164,7 +177,7 @@ std::optional<std::vector<uint8_t>> fetchScript(const std::string &address, NSUR
         }];
     [task resume];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    return bytesOf(body);
+    return bufferOf(body);
   }
 }
 
@@ -228,7 +241,9 @@ nativium::SubtleReply subtleThroughSwift(const std::string &op, const std::vecto
   return reply;
 }
 
-std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> delegate) {
+}
+
+std::shared_ptr<nativium::WorkerPlatform> SNMakeWorkerPlatform(NSString *baseURL, NSString *files, id<SNEngineDelegate> _Nullable delegate) {
   auto platform = std::make_shared<nativium::WorkerPlatform>();
   platform->name = "ios";
   NSURL *base = baseURL.length == 0 ? nil : [NSURL URLWithString:baseURL];
@@ -246,7 +261,9 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL
   };
   platform->subtle = subtleThroughSwift;
   platform->native = swiftWorkerNative;
-  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"}};
+  platform->units = {{"webgpu", "@rpath/NativiumGPU.framework/NativiumGPU"},
+                    {"wasm", "@rpath/NativiumWasm.framework/NativiumWasm"},
+                    {"audio", "@rpath/NativiumAudio.framework/NativiumAudio"}};
   platform->intlData = [](const std::string &kind, const std::string &tag, const std::string &request) {
     @autoreleasepool {
       NSString *text = [SNIntlData dataForKind:[NSString stringWithUTF8String:kind.c_str()] ?: @""
@@ -259,6 +276,8 @@ std::shared_ptr<const nativium::WorkerPlatform> workerPlatform(NSString *baseURL
   };
   return platform;
 }
+
+namespace {
 
 template <typename... Args>
 jsi::Value callHost(jsi::Runtime &rt, const char *name, Args &&...args) {
@@ -279,6 +298,8 @@ constexpr uint32_t TickChanged = 4;
 @interface SNEngine ()
 - (void)tick:(CADisplayLink *)link;
 - (void)drainPorts;
+- (void)drainUnits;
+- (void)resumeAfterDialog;
 @end
 
 static void wakePorts(void *context) {
@@ -298,6 +319,7 @@ static void wakePorts(void *context) {
  @public
   SnCore *_core;
   __weak id<SNEngineDelegate> _delegate;
+  nativium::UnitQueue *_units;
   std::unique_ptr<facebook::hermes::HermesRuntime> _runtime;
   std::unordered_map<uint32_t, Timer> _timers;
   uint32_t _nextTimer;
@@ -308,6 +330,7 @@ static void wakePorts(void *context) {
   std::vector<uint32_t> _pendingScrollEnd;
   std::unordered_map<uint32_t, std::pair<float, float>> _scroll;
   CADisplayLink *_link;
+  uint64_t _dueGeneration;
   double _frameLag;
   bool _following;
   int _depth;
@@ -315,6 +338,11 @@ static void wakePorts(void *context) {
   bool _batching;
   bool _applyPending;
   bool _settling;
+  bool _dialogOpen;
+  bool _dialogPaused;
+  bool _dialogPorts;
+  bool _dialogUnits;
+  std::vector<uint32_t> _dialogTimers;
   double _viewport[2];
   PortsWake *_portsWake;
   uint32_t _ports;
@@ -324,6 +352,8 @@ static void wakePorts(void *context) {
   SNNativeControl _nativeControl;
   void *_nativeContext;
   std::shared_ptr<Scratch> _scratch;
+  std::mutex _policyLock;
+  std::string _loadPolicy;
 }
 
 static void uncaught(jsi::Runtime &rt, const jsi::JSError &error) {
@@ -370,6 +400,7 @@ static bool enter(SNEngine *engine, Body &&body) {
   bool ok = true;
   bool isTask = engine->_depth == 0 && engine->_taskDepth == 0;
   double start = isTask ? CACurrentMediaTime() * 1000 : 0;
+  if (isTask && engine->_core != nullptr && (engine->_link == nil || engine->_link.paused)) sn_core_observe(engine->_core, start);
   engine->_depth++;
   attempt(rt, [&] { body(rt); }, ok);
   if (engine->_depth > 1) {
@@ -625,7 +656,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     SNInstallImageCodec();
     _portsWake = new PortsWake{self};
     _ports = sn_ports_attach(&wakePorts, _portsWake, 0);
-    _workers = std::make_unique<nativium::Workers>(workerPlatform(baseURL, files, delegate), _ports);
+    _workers = std::make_unique<nativium::Workers>(SNMakeWorkerPlatform(baseURL, files, delegate), _ports);
+    __weak SNEngine *weak = self;
+    _units = new nativium::UnitQueue([weak] {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [weak drainUnits];
+      });
+    });
     _runtime = nativium::makeRuntime();
     [self installGlobals:name baseURL:baseURL url:url];
   }
@@ -637,6 +674,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   _workers->terminateAll();
   sn_ports_detach(_ports);
   delete _portsWake;
+  _units->close();
   _frames.clear();
   _timers.clear();
   _runtime.reset();
@@ -644,6 +682,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)drainPorts {
+  if (_dialogPaused) {
+    _dialogPorts = true;
+    return;
+  }
   for (int round = 0; round < 64; round++) {
     bool more = true;
     enter(self, [&](jsi::Runtime &rt) { more = _workers->deliver(rt); });
@@ -655,6 +697,14 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
 }
 
+- (void)drainUnits {
+  if (_dialogPaused) {
+    _dialogUnits = true;
+    return;
+  }
+  _units->drain([self](auto &&body) { enter(self, body); });
+}
+
 - (void)installGlobals:(NSString *)name baseURL:(NSString *)baseURL url:(NSString *)url {
   jsi::Runtime &rt = *_runtime;
   jsi::Object global = rt.global();
@@ -664,7 +714,7 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   };
   static const std::unordered_set<std::string> rendered = {
       "layout", "stats", "sweep", "reader", "screenshot", "tap", "press", "drag", "nativeModule", "nativeObserve",
-      "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload"};
+      "nativeControl", "native", "setEnv", "focus", "blur", "scrollTo", "scrollBy", "type", "reload", "beginPrint"};
   auto method = [&](jsi::Object &target, const char *name, unsigned params,
                     std::function<jsi::Value(SNEngine *, jsi::Runtime &, const jsi::Value *, size_t)> body) {
     bool renders = rendered.contains(name);
@@ -687,6 +737,8 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   jsi::Array languages(rt, preferred.count);
   for (NSUInteger i = 0; i < preferred.count; i++) languages.setValueAtIndex(rt, i, jsString(rt, preferred[i]));
   host.setProperty(rt, "languages", languages);
+  host.setProperty(rt, "hardwareConcurrency", static_cast<double>(NSProcessInfo.processInfo.activeProcessorCount));
+  host.setProperty(rt, "physicalMemory", static_cast<double>(NSProcessInfo.processInfo.physicalMemory / (1024 * 1024)));
   host.setProperty(rt, "dateFormats", function("dateFormats", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     return jsi::Value(jsString(rt, SNDateFormats.json));
   }));
@@ -738,7 +790,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   });
   method(host, "stats", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     NSMutableDictionary<NSString *, NSNumber *> *values = [[engine->_delegate engineStats] mutableCopy];
-    values[@"memoryBytes"] = @(footprint());
+    task_vm_info_data_t info = vmInfo();
+    values[@"memoryBytes"] = @(static_cast<double>(info.phys_footprint));
+    values[@"memoryPeakBytes"] = @(static_cast<double>(info.ledger_phys_footprint_peak));
     SnStats stats = sn_core_stats(engine->_core);
     values[@"restyled"] = @(stats.restyled);
     values[@"built"] = @(stats.built);
@@ -762,6 +816,9 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                           if (strong == nil) return;
                           NSMutableDictionary<NSString *, NSNumber *> *values = [result mutableCopy];
                           values[@"memoryBytes"] = @(footprint());
+                          if (strong->_link != nil) {
+                            values[@"animationFrameRateMaximum"] = @(strong->_link.preferredFrameRateRange.maximum);
+                          }
                           enter(strong, [&](jsi::Runtime &rt) { done->call(rt, object(rt, values)); });
                         }];
     return jsi::Value::undefined();
@@ -794,6 +851,23 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   method(host, "mediaMatches", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     std::string text = args[0].asString(rt).utf8(rt);
     return jsi::Value(sn_core_media_matches(engine->_core, {reinterpret_cast<const uint8_t *>(text.data()), text.size()}, static_cast<uint32_t>(args[1].asNumber())));
+  });
+  method(host, "snapshot", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string text = args[0].asString(rt).utf8(rt);
+    [engine->_delegate engineSnapshot:[[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding]];
+    return jsi::Value::undefined();
+  });
+  method(host, "beginPrint", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineBeginPrintScope:static_cast<uint32_t>(args[0].asNumber()) title:string(rt, args[1])];
+    return jsi::Value::undefined();
+  });
+  method(host, "endPrint", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineEndPrint];
+    return jsi::Value::undefined();
+  });
+  method(host, "loadLazyImages", 0, [](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+    [engine->_delegate engineLoadLazyImages];
+    return jsi::Value::undefined();
   });
   method(host, "a11y", 0, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *, size_t) {
     SnBytes bytes = sn_core_a11y_tree(engine->_core);
@@ -845,6 +919,11 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
                      settle(unretained);
                      return nativeCall(unretained, rt, args, count);
                    }));
+  host.setProperty(rt, "nativeCallDirect",
+                   function("nativeCallDirect", 1, [unretained](jsi::Runtime &rt, const jsi::Value &,
+                                                                 const jsi::Value *args, size_t count) {
+                     return nativeCall(unretained, rt, args, count);
+                   }));
   method(host, "nativeScratch", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     engine->_scratch = std::make_shared<Scratch>(static_cast<size_t>(args[0].asNumber()));
     return jsi::Value(rt, jsi::ArrayBuffer(rt, engine->_scratch));
@@ -855,12 +934,13 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     if (base < 0) nativium::detail::moduleError(rt, name.UTF8String, base);
     return jsi::Value(base);
   });
-  method(host, "nativeObserve", 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
-    if (engine->_nativeObserve != nullptr)
-      engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
-                             args[2].asNumber());
-    return jsi::Value::undefined();
-  });
+  for (const char *name : {"nativeObserve", "nativeObserveDirect"})
+    method(host, name, 3, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+      if (engine->_nativeObserve != nullptr)
+        engine->_nativeObserve(engine->_nativeContext, static_cast<uint32_t>(args[0].asNumber()), args[1].getBool(),
+                               args[2].asNumber());
+      return jsi::Value::undefined();
+    });
   method(host, "nativeControl", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     if (engine->_nativeControl == nullptr) return jsi::Value(0);
     return jsi::Value(engine->_nativeControl(engine->_nativeContext, args[0].asNumber(), static_cast<int>(args[1].asNumber())));
@@ -895,12 +975,45 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     [engine->_delegate engineReload:count >= 1 && args[0].isString() ? string(rt, args[0]) : nil];
     return jsi::Value::undefined();
   });
+  method(host, "prerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate enginePrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
+  method(host, "cancelPrerender", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    [engine->_delegate engineCancelPrerender:string(rt, args[0])];
+    return jsi::Value::undefined();
+  });
   method(host, "cookie", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     return jsi::Value(jsString(rt, [engine->_delegate engineCookie:string(rt, args[0])]));
+  });
+  method(host, "cookieList", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    return jsi::Value(jsString(rt, [engine->_delegate engineCookieList:string(rt, args[0])]));
   });
   method(host, "setCookie", 2, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineSetCookie:string(rt, args[1]) url:string(rt, args[0])];
     return jsi::Value::undefined();
+  });
+  method(host, "setLoadPolicy", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    std::string policy = args[0].asString(rt).utf8(rt);
+    std::lock_guard<std::mutex> lock(engine->_policyLock);
+    engine->_loadPolicy = std::move(policy);
+    return jsi::Value::undefined();
+  });
+  method(host, "dialog", 4, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
+    if (engine->_dialogOpen) return jsi::Value::null();
+    engine->_dialogOpen = true;
+    engine->_dialogPaused = true;
+    callHost(rt, "dialogPause");
+    NSString *answer = [engine->_delegate engineDialog:static_cast<NSInteger>(args[0].asNumber())
+                                               message:string(rt, args[1])
+                                                 value:string(rt, args[2])
+                                                 title:string(rt, args[3])];
+    engine->_dialogOpen = false;
+    __weak SNEngine *weak = engine;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weak resumeAfterDialog];
+    });
+    return answer == nil ? jsi::Value::null() : jsi::Value(jsString(rt, answer));
   });
   method(host, "openURL", 1, [](SNEngine *engine, jsi::Runtime &rt, const jsi::Value *args, size_t) {
     [engine->_delegate engineOpenURL:string(rt, args[0])];
@@ -954,11 +1067,23 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
       [engine->_delegate engineStorageClear:scope];
       return jsi::Value::undefined();
     });
+    method(store, "version", 0, [scope](SNEngine *engine, jsi::Runtime &, const jsi::Value *, size_t) {
+      return jsi::Value([engine->_delegate engineStorageVersion:scope]);
+    });
     host.setProperty(rt, stores[scope], store);
   }
   _workers->install(rt, host);
-  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL");
-  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU");
+  nativium::installUnit(rt, host, "gl", "@rpath/NativiumGL.framework/NativiumGL", _units);
+  nativium::installUnit(rt, host, "webgpu", "@rpath/NativiumGPU.framework/NativiumGPU", _units);
+  nativium::installTracks(rt, host, _units);
+  nativium::installUnit(rt, host, "webrtc", "@rpath/NativiumWebRTC.framework/NativiumWebRTC", _units, sn_media_tracks());
+  if (nativium::unitCacheDirectory().empty()) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    nativium::unitCacheDirectory() = [caches stringByAppendingPathComponent:@"nativium-units"].UTF8String;
+  }
+  nativium::installUnit(rt, host, "wasm", "@rpath/NativiumWasm.framework/NativiumWasm", _units);
+  nativium::installUnit(rt, host, "audio", "@rpath/NativiumAudio.framework/NativiumAudio", _units, sn_media_tracks());
+  nativium::installUnit(rt, host, "recorder", "@rpath/NativiumRecorder.framework/NativiumRecorder", _units, sn_media_tracks());
   global.setProperty(rt, "__nativium", host);
 
   if (!global.hasProperty(rt, "queueMicrotask")) {
@@ -1033,6 +1158,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)fire:(uint32_t)id {
+  if (_dialogPaused) {
+    _dialogTimers.push_back(id);
+    return;
+  }
   auto found = _timers.find(id);
   if (found == _timers.end()) return;
   Timer timer = found->second;
@@ -1041,11 +1170,31 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
   if (timer.repeats && _timers.contains(id)) [self schedule:id after:std::max(timer.interval, 4.0)];
 }
 
+- (void)resumeAfterDialog {
+  if (!_dialogPaused || _dialogOpen) return;
+  _dialogPaused = false;
+  bool more = true;
+  while (more) {
+    more = false;
+    enter(self, [&](jsi::Runtime &rt) {
+      jsi::Value result = callHost(rt, "dialogResume");
+      more = result.isBool() && result.getBool();
+    });
+  }
+  auto timers = std::move(_dialogTimers);
+  _dialogTimers.clear();
+  for (uint32_t id : timers) [self fire:id];
+  if (std::exchange(_dialogPorts, false)) [self drainPorts];
+  if (std::exchange(_dialogUnits, false)) [self drainUnits];
+  if (!_frames.empty() || !_pendingScroll.empty() || !_pendingScrollEnd.empty()) [self wake];
+}
+
 - (void)wake {
   if (_link == nil) {
     SNFrameTarget *target = [SNFrameTarget new];
     target.engine = self;
     _link = [CADisplayLink displayLinkWithTarget:target selector:@selector(tick:)];
+    _link.preferredFrameRateRange = CAFrameRateRangeMake(60, 60, 60);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
   }
   _link.paused = NO;
@@ -1066,6 +1215,10 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
 }
 
 - (void)frame:(CADisplayLink *)link {
+  if (_dialogPaused) {
+    [self advance:link.timestamp * 1000 scrolled:NO];
+    return;
+  }
   auto scrolls = std::move(_pendingScroll);
   _pendingScroll.clear();
   auto ends = std::move(_pendingScrollEnd);
@@ -1089,8 +1242,22 @@ static std::string describe(jsi::Runtime &rt, const jsi::Value *args, size_t cou
     enter(self, [&](jsi::Runtime &rt) { callback.call(rt, now); });
   }
   if (!frames.empty()) enter(self, [&](jsi::Runtime &rt) { callHost(rt, "frameEnd"); });
-  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core))
+  if (_frames.empty() && _pendingScroll.empty() && _pendingScrollEnd.empty() && !sn_core_animating(_core)) {
     link.paused = YES;
+    [self wakeWhenDue];
+  }
+}
+
+- (void)wakeWhenDue {
+  double due = sn_core_next_due(_core);
+  if (!std::isfinite(due)) return;
+  uint64_t generation = ++_dueGeneration;
+  double delay = std::max(0.0, due + 1 - CACurrentMediaTime() * 1000);
+  __weak SNEngine *weak = self;
+  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(delay * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+    SNEngine *strong = weak;
+    if (strong != nil && strong->_dueGeneration == generation) [strong wake];
+  });
 }
 
 - (void)advance:(double)now scrolled:(BOOL)scrolled {
@@ -1254,12 +1421,25 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 }
 
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url {
-  bool allowed = true;
-  enter(self, [&](jsi::Runtime &rt) {
-    jsi::Value result = callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url));
-    allowed = !result.isBool() || result.getBool();
-  });
-  return allowed;
+  std::string policy;
+  {
+    std::lock_guard<std::mutex> lock(_policyLock);
+    policy = _loadPolicy;
+  }
+  std::string name = directive.UTF8String;
+  std::string href = url.UTF8String;
+  uint32_t flags = sn_csp_check(SnStr{reinterpret_cast<const uint8_t *>(policy.data()), policy.size()},
+                                SnStr{reinterpret_cast<const uint8_t *>(name.data()), name.size()},
+                                SnStr{reinterpret_cast<const uint8_t *>(href.data()), href.size()});
+  if ((flags & 2) != 0) {
+    __weak SNEngine *weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      SNEngine *engine = weak;
+      if (engine == nil || engine->_runtime == nullptr) return;
+      enter(engine, [&](jsi::Runtime &rt) { callHost(rt, "allowsLoad", jsString(rt, directive), jsString(rt, url)); });
+    });
+  }
+  return (flags & 1) == 0;
 }
 
 - (void)keyboard:(double)inset {
@@ -1268,6 +1448,15 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 
 - (void)visibility:(BOOL)hidden {
   enter(self, [&](jsi::Runtime &rt) { callHost(rt, "visibility", static_cast<bool>(hidden)); });
+}
+
+- (void)markPrerendering {
+  jsi::Runtime &rt = *_runtime;
+  rt.global().getPropertyAsObject(rt, "__nativium").setProperty(rt, "prerendering", true);
+}
+
+- (void)activate {
+  enter(self, [&](jsi::Runtime &rt) { callHost(rt, "activate"); });
 }
 
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y {
@@ -1317,14 +1506,14 @@ static jsi::Value errorMessage(jsi::Runtime &rt, const SNValue &value) {
 - (void)images:(NSArray<NSNumber *> *)results {
   _batching = true;
   enter(self, [&](jsi::Runtime &rt) {
-    for (NSUInteger i = 0; i + 5 < results.count; i += 6) {
+    for (NSUInteger i = 0; i + 6 < results.count; i += 7) {
       double id = results[i].doubleValue;
       double width = results[i + 1].doubleValue;
       double height = results[i + 2].doubleValue;
-      double ratio = results[i + 5].doubleValue;
       if (width < 0) callHost(rt, "failed", id);
-      else if (ratio < 0) callHost(rt, "loaded", id, width, height);
-      else callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue, ratio);
+      else
+        callHost(rt, "loaded", id, width, height, results[i + 3].doubleValue, results[i + 4].doubleValue,
+                 results[i + 5].doubleValue, results[i + 6].doubleValue);
     }
   });
   _batching = false;
@@ -1439,6 +1628,8 @@ class SwiftWorkerNative final : public nativium::WorkerNative {
   }
 
   double control(jsi::Runtime &, double target, int op) override { return natives_.control(context_, target, op); }
+
+  void release() override { natives_.release(context_); }
 
   void scratch(jsi::Runtime &, uint8_t *data, size_t size) override {
     scratch_ = data;

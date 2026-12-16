@@ -21,7 +21,8 @@ import {
   IntersectionObserver,
   IntersectionObserverEntry,
 } from "#web/intersection";
-import { trackRejection } from "./rejections.ts";
+import { trackRejections } from "#web/rejections";
+import { trackRealmRejection } from "./window-target.ts";
 import { installWindow } from "./window.ts";
 
 export function settle(): void {
@@ -79,14 +80,23 @@ native.scrollEnded = (id) => {
   hostScrollEnded(id);
   settle();
 };
-native.loaded = (id, width, height, intrinsicWidth, intrinsicHeight, ratio) => {
+native.loaded = (
+  id,
+  width,
+  height,
+  intrinsicWidth,
+  intrinsicHeight,
+  ratio,
+  orientation,
+) => {
   hostLoaded(
     id,
     width,
     height,
-    ratio == null
+    ratio == null || ratio < 0
       ? undefined
       : [intrinsicWidth ?? -1, intrinsicHeight ?? -1, ratio],
+    orientation,
   );
   settle();
 };
@@ -96,15 +106,6 @@ native.failed = (id) => {
 };
 installWindow();
 
-const hermes = Reflect.get(globalThis, "HermesInternal") as
-  | {
-      enablePromiseRejectionTracker?: (options: {
-        hostPromiseRejectionTracker: typeof trackRejection;
-      }) => void;
-    }
-  | undefined;
-hermes?.enablePromiseRejectionTracker?.({
-  hostPromiseRejectionTracker: trackRejection,
-});
+trackRejections(trackRealmRejection);
 Object.assign(globalThis, { IntersectionObserver, IntersectionObserverEntry });
 exposeInterfaces();

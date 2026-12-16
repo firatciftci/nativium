@@ -3,22 +3,34 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { buildCodecs } from "./build-codecs.ts";
 
 const PACKAGE_FLAG = "--package=";
+const JSI_ONLY = "--jsi-only";
 const argv = process.argv.slice(2);
+const isJSIOnly = argv.includes(JSI_ONLY);
 const crate =
   argv
     .find((arg) => arg.startsWith(PACKAGE_FLAG))
     ?.slice(PACKAGE_FLAG.length) ?? "nativium-core";
 const [outDir, hermesVersion, ...abis] = argv.filter(
-  (arg) => !arg.startsWith(PACKAGE_FLAG),
+  (arg) => !arg.startsWith(PACKAGE_FLAG) && arg !== JSI_ONLY,
 );
 if (outDir == null || hermesVersion == null || abis.length === 0) {
   throw new Error(
-    "usage: node scripts/build-android-core.ts [--package=<crate>] <out-dir> <hermes-version> <abi...>",
+    "usage: node scripts/build-android-core.ts [--package=<crate> | --jsi-only] <out-dir> <hermes-version> <abi...>",
   );
 }
 const library = `lib${crate.replaceAll("-", "_")}.a`;
+const UNWINDING = new Set([
+  "nativium-audio",
+  "nativium-wasm",
+  "nativium-recorder",
+]);
+const FEATURES: Record<string, Array<string>> = {
+  "nativium-audio": ["--features", "device"],
+};
+const profile = UNWINDING.has(crate) ? "release" : "mobile";
 
 const TRIPLES: Record<string, string> = {
   "arm64-v8a": "aarch64-linux-android",
@@ -43,10 +55,13 @@ const installed = new Set(
   }).split(/\r?\n/),
 );
 const missing = triples.filter((triple) => !installed.has(triple));
-if (missing.length > 0)
+if (!isJSIOnly && missing.length > 0)
   execFileSync("rustup", ["target", "add", ...missing], { stdio: "inherit" });
 
-for (const [index, abi] of abis.entries()) {
+const built = isJSIOnly ? [] : [...abis.entries()];
+if (crate === "nativium-recorder")
+  await buildCodecs(abis.map((abi) => `android-${abi}`));
+for (const [index, abi] of built) {
   const triple = triples[index] ?? "";
   const variable = triple.toUpperCase().replaceAll("-", "_");
   const clang = path.join(
@@ -55,7 +70,16 @@ for (const [index, abi] of abis.entries()) {
   );
   execFileSync(
     "cargo",
-    ["build", "-p", crate, "--release", "--target", triple],
+    [
+      "build",
+      "-p",
+      crate,
+      ...(FEATURES[crate] ?? []),
+      "--profile",
+      profile,
+      "--target",
+      triple,
+    ],
     {
       cwd: root,
       stdio: "inherit",
@@ -72,7 +96,7 @@ for (const [index, abi] of abis.entries()) {
   );
   mkdirSync(path.join(outDir, abi), { recursive: true });
   copyFileSync(
-    path.join(root, "target", triple, "release", library),
+    path.join(root, "target", triple, profile, library),
     path.join(outDir, abi, library),
   );
 }

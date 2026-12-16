@@ -7,9 +7,9 @@ let angle = FileManager.default.fileExists(atPath: Context.packageDirectory + "/
   ? ["libEGL", "libGLESv2"]
   : []
 
-let gpu = FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/NativiumGPU.xcframework")
-  ? ["NativiumGPU"]
-  : []
+let optional = ["NativiumAudio", "NativiumGPU", "NativiumRecorder", "NativiumWasm", "NativiumWebRTC"].filter {
+  FileManager.default.fileExists(atPath: Context.packageDirectory + "/Frameworks/\($0).xcframework")
+}
 
 let package = Package(
   name: "Nativium",
@@ -17,8 +17,10 @@ let package = Package(
   products: [
     .library(name: "Nativium", targets: ["Nativium"]),
     .library(name: "NativiumGeolocation", targets: ["NativiumGeolocation"]),
+    .library(name: "NativiumSpeech", targets: ["NativiumSpeech"]),
+    .library(name: "NativiumServiceExtension", targets: ["NativiumServiceExtension"]),
     .library(name: "NativiumGL", targets: ["NativiumGL"] + angle),
-  ] + gpu.map { .library(name: $0, targets: [$0]) },
+  ] + optional.map { .library(name: $0, targets: [$0]) },
   dependencies: [
     .package(url: "https://github.com/kean/Nuke", exact: "14.0.0")
   ],
@@ -35,8 +37,14 @@ let package = Package(
       linkerSettings: [.linkedFramework("Security"), .linkedLibrary("compression"), .linkedLibrary("icucore")]
     ),
     .target(
+      name: "NativiumServiceExtension",
+      dependencies: ["NativiumEngine"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedLibrary("sqlite3"), .linkedFramework("UserNotifications")]
+    ),
+    .target(
       name: "Nativium",
-      dependencies: ["NativiumEngine", "NativiumCore", .product(name: "Nuke", package: "Nuke")],
+      dependencies: ["NativiumEngine", "NativiumCore", "NativiumServiceExtension", .product(name: "Nuke", package: "Nuke")],
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedLibrary("sqlite3")]
     ),
@@ -46,6 +54,12 @@ let package = Package(
       swiftSettings: [.treatAllWarnings(as: .error)],
       linkerSettings: [.linkedFramework("CoreLocation")]
     ),
-  ] + (angle + gpu).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
+    .target(
+      name: "NativiumSpeech",
+      dependencies: ["Nativium"],
+      swiftSettings: [.treatAllWarnings(as: .error)],
+      linkerSettings: [.linkedFramework("Speech")]
+    ),
+  ] + (angle + optional).map { .binaryTarget(name: $0, path: "Frameworks/\($0).xcframework") },
   cxxLanguageStandard: .cxx20
 )

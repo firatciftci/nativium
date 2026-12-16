@@ -45,4 +45,3 @@ When you run `nativium build`, Nativium opens your app's first page against your
 ## What's different on the phone
 
 - The server renders nothing for a phone, so the app renders every page itself and runs `useFetch` and `useAsyncData` for the first page as a browser does after a client-side navigation.
-- Pages aren't split into chunks on the phone.

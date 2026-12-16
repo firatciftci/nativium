@@ -74,7 +74,7 @@ const chromiumServer = await chromium.launchServer({ args: PHONE_ARGS });
 const browser = await chromium.connect(chromiumServer.wsEndpoint());
 
 afterAll(async () => {
-  await chromiumServer.kill();
+  await chromiumServer.close();
   server.close();
 });
 

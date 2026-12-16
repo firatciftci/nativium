@@ -1,0 +1,23 @@
+{
+  "name": "framework-astro-static",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "nativium dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@astrojs/react": "7.1.10",
+    "@nativium/core": "workspace:*",
+    "astro": "7.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@nativium/astro": "workspace:*",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "nativium": "workspace:*"
+  }
+}

@@ -12,6 +12,13 @@ import UserNotifications
 }
 
 open class NativiumHostController: UIViewController {
+  @_spi(Dev) public var prerenders: Prerenders?
+
+  override open func didReceiveMemoryWarning() {
+    super.didReceiveMemoryWarning()
+    prerenders?.cancelAll()
+  }
+
   override open var supportedInterfaceOrientations: UIInterfaceOrientationMask {
     OrientationLock.mask ?? super.supportedInterfaceOrientations
   }
@@ -41,6 +48,10 @@ final class DeviceHost: SnDeviceSpec {
       OrientationLock.mask = nil
       applyOrientation(nil)
     }
+  }
+
+  func pictureInPicture() throws -> Bool {
+    PictureInPictureSession.isSupported
   }
 
   func setBadge(count: Double?) throws {

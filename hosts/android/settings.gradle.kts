@@ -20,4 +20,10 @@ dependencyResolutionManagement {
 rootProject.name = "nativium"
 include(":gl")
 include(":gpu")
+include(":wasm")
+include(":audio")
+include(":recorder")
 include(":decoders")
+include(":webrtc")
+include(":push")
+include(":credentials")

@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import UIKit
 
 private let log = Logger(subsystem: "dev.nativium", category: "hub")
 
@@ -24,7 +25,9 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
     self.view = view
     self.script = script
     super.init()
-    session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
+    let delegateQueue = OperationQueue()
+    delegateQueue.maxConcurrentOperationCount = 1
+    session = URLSession(configuration: .default, delegate: self, delegateQueue: delegateQueue)
     view.onSend = { [weak self] text in self?.send(text) }
     view.onReload = { [weak self] in self?.start() }
   }
@@ -46,6 +49,15 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
     }
   }
 
+  func stop() {
+    generation += 1
+    socket?.cancel(with: .goingAway, reason: nil)
+    socket = nil
+    isOpen = false
+    queue = []
+    session.invalidateAndCancel()
+  }
+
   private func connect() {
     socket?.cancel(with: .goingAway, reason: nil)
     isOpen = false
@@ -63,15 +75,16 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
 
   private func listen(_ task: URLSessionWebSocketTask) {
     task.receive { [weak self] result in
-      Task { @MainActor in
-        guard let self, task === self.socket else { return }
+      guard let self else { return }
+      self.onMain {
+        guard task === self.socket else { return }
         switch result {
         case .success(.string(let text)):
+          self.listen(task)
           self.view.receive(text)
-          self.listen(task)
         case .success(.data(let data)):
-          self.view.receive(String(decoding: data, as: UTF8.self))
           self.listen(task)
+          self.view.receive(String(decoding: data, as: UTF8.self))
         case .success:
           self.listen(task)
         case .failure:
@@ -116,21 +129,61 @@ private let log = Logger(subsystem: "dev.nativium", category: "hub")
     for text in pending { send(text) }
   }
 
+  private nonisolated func onMain(_ body: @escaping @MainActor () -> Void) {
+    let loop = CFRunLoopGetMain()
+    CFRunLoopPerformBlock(loop, CFRunLoopMode.commonModes.rawValue) { MainActor.assumeIsolated(body) }
+    CFRunLoopWakeUp(loop)
+  }
+
   public nonisolated func urlSession(
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?
   ) {
-    MainActor.assumeIsolated { opened(webSocketTask) }
+    onMain { self.opened(webSocketTask) }
   }
 
   public nonisolated func urlSession(
     _ session: URLSession, webSocketTask: URLSessionWebSocketTask,
     didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?
   ) {
-    MainActor.assumeIsolated { drop(webSocketTask) }
+    onMain { self.drop(webSocketTask) }
   }
 
   public nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
     guard let webSocketTask = task as? URLSessionWebSocketTask else { return }
-    MainActor.assumeIsolated { drop(webSocketTask) }
+    onMain { self.drop(webSocketTask) }
+  }
+}
+
+@MainActor
+@_spi(Dev) public final class HubSessions {
+  private var sessions: [ObjectIdentifier: HubSession] = [:]
+  private let server: URL
+  private let script: @MainActor (URLSession) async throws -> (Data, String)
+  private var prerenders: Prerenders?
+
+  public init(
+    server: URL, controller: NativiumHostController, make: @escaping (URL) -> NativiumView,
+    script: @escaping @MainActor (URLSession) async throws -> (Data, String)
+  ) {
+    self.server = server
+    self.script = script
+    let prerenders = Prerenders(
+      controller: controller,
+      make: { [unowned self] url in open(make(url)) },
+      load: { [unowned self] view in sessions[ObjectIdentifier(view)]?.start() },
+      discard: { [unowned self] view in sessions.removeValue(forKey: ObjectIdentifier(view))?.stop() })
+    self.prerenders = prerenders
+    controller.prerenders = prerenders
+  }
+
+  @discardableResult private func open(_ view: NativiumView) -> NativiumView {
+    sessions[ObjectIdentifier(view)] = HubSession(server: server, view: view, script: script)
+    return view
+  }
+
+  public func start(_ view: NativiumView) {
+    open(view)
+    prerenders?.attach(view)
+    sessions[ObjectIdentifier(view)]?.start()
   }
 }

@@ -12,8 +12,25 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { App, Shell } from "./build.ts";
 import type { Host } from "./hosts.ts";
-import { escapeXml, host, lockHost, run, stage, write } from "./hosts.ts";
+import {
+  escapeXml,
+  host,
+  lockHost,
+  run,
+  stage,
+  write,
+  xcodeCache,
+} from "./hosts.ts";
 import { swiftSpecs } from "./link.ts";
+import { embedNativeWasm, precompileWasm } from "./wasm.ts";
+
+const OPTIONAL_UNITS = new Set([
+  "NativiumAudio",
+  "NativiumGPU",
+  "NativiumRecorder",
+  "NativiumWasm",
+  "NativiumWebRTC",
+]);
 
 async function prepare(ios: Host, shell: Shell): Promise<void> {
   if (ios.checkout != null) {
@@ -329,6 +346,52 @@ function extensionTarget(
   ];
 }
 
+const PUSH_SERVICE = "NativiumPush";
+
+function pushService(
+  shell: Shell,
+  project: string,
+  group: string,
+  isLocal: boolean,
+): [string, XcodegenTarget] {
+  const folder = path.join(project, "Generated", PUSH_SERVICE);
+  return [
+    PUSH_SERVICE,
+    {
+      type: "app-extension",
+      platform: "iOS",
+      sources: [path.join(folder, "Sources")],
+      dependencies: [
+        { package: "Nativium", product: "NativiumServiceExtension" },
+      ],
+      info: {
+        path: path.join(folder, "Info.plist"),
+        properties: {
+          CFBundleDisplayName: PUSH_SERVICE,
+          CFBundleShortVersionString: shell.version,
+          CFBundleVersion: String(shell.build),
+          ...EXTENSIONS["notification-service"].info,
+          nativiumAppGroup: group,
+          ...(isLocal && {
+            NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
+          }),
+        },
+      },
+      entitlements: {
+        path: path.join(folder, `${PUSH_SERVICE}.entitlements`),
+        properties: { "com.apple.security.application-groups": [group] },
+      },
+      settings: {
+        base: {
+          PRODUCT_NAME: PUSH_SERVICE,
+          PRODUCT_BUNDLE_IDENTIFIER: `${shell.id}.${PUSH_SERVICE}`,
+          SWIFT_VERSION: "6.0",
+        },
+      },
+    },
+  ];
+}
+
 function swiftPackages(packages: Array<SwiftPackage>): IosProject["packages"] {
   const out: IosProject["packages"] = {};
   for (const item of packages) {
@@ -347,6 +410,14 @@ function swiftPackages(packages: Array<SwiftPackage>): IosProject["packages"] {
   return out;
 }
 
+function wasmSources(
+  project: string,
+): Array<{ path: string; buildPhase: string }> {
+  return existsSync(path.join(project, "wasm", "code.s"))
+    ? [{ path: "wasm/code.s", buildPhase: "sources" }]
+    : [];
+}
+
 export function iosProject(
   shell: Shell,
   ios: Host,
@@ -358,9 +429,22 @@ export function iosProject(
   const native = linked.ios;
   const generated = path.join(project, "Generated");
   const isLocalized = Object.keys(linked.localized).length > 0;
-  const extensions = (native.extensions ?? []).map((extension) =>
-    extensionTarget(shell, project, extension),
-  );
+  const group = native.appGroup ?? `group.${shell.id}`;
+  const isGrouped = native.pushService === true || native.appGroup != null;
+  const extensions = [
+    ...(native.extensions ?? []).map((extension) =>
+      extensionTarget(shell, project, extension),
+    ),
+    ...(native.pushService === true
+      ? [pushService(shell, project, group, isDev || shell.driver)]
+      : []),
+  ];
+  const entitlements = isGrouped
+    ? {
+        ...native.entitlements,
+        "com.apple.security.application-groups": [group],
+      }
+    : native.entitlements;
   const packages = native.packages ?? [];
   const spec: IosProject = {
     name: shell.product,
@@ -399,14 +483,24 @@ export function iosProject(
             : [
                 "Sources",
                 { path: "app", type: "folder", buildPhase: "resources" },
+                ...wasmSources(project),
               ]),
         ],
         dependencies: [
           { package: "Nativium" },
-          ...linked.units.ios.map((product) => ({
-            package: "Nativium",
-            product,
-          })),
+          ...linked.units.ios
+            .filter(
+              (product) =>
+                !OPTIONAL_UNITS.has(product) ||
+                existsSync(
+                  path.join(
+                    ios.directory,
+                    "Frameworks",
+                    `${product}.xcframework`,
+                  ),
+                ),
+            )
+            .map((product) => ({ package: "Nativium", product })),
           ...packages.flatMap((item) =>
             item.products.map((product) => ({
               package: packageName(item.url),
@@ -426,6 +520,7 @@ export function iosProject(
             CFBundleDisplayName: shell.name,
             CFBundleShortVersionString: shell.version,
             CFBundleVersion: String(shell.build),
+            CADisableMinimumFrameDurationOnPhone: true,
             UILaunchScreen: {
               UIColorName: "LaunchBackground",
               UIImageName: "LaunchImage",
@@ -451,6 +546,7 @@ export function iosProject(
             }),
             ...native.info,
             NSUserActivityTypes: activityTypes(native.info),
+            ...(isGrouped && { nativiumAppGroup: group }),
             ...(shell.origin != null && { nativiumOrigin: shell.origin }),
             ...(shell.updates != null && { nativiumUpdates: shell.updates }),
             ...(shell.stamp != null && { nativiumSourceStamp: shell.stamp }),
@@ -460,10 +556,10 @@ export function iosProject(
             }),
           },
         },
-        ...(native.entitlements != null && {
+        ...(entitlements != null && {
           entitlements: {
             path: path.join(generated, `${shell.product}.entitlements`),
-            properties: native.entitlements,
+            properties: entitlements,
           },
         }),
         settings: {
@@ -509,6 +605,13 @@ function generate(shell: Shell, ios: Host, project: string): void {
         )
         .join(""),
     );
+  const service = path.join(generated, PUSH_SERVICE, "Sources");
+  rmSync(service, { recursive: true, force: true });
+  if (linked.ios.pushService === true)
+    write(
+      path.join(service, "NotificationService.swift"),
+      "import NativiumServiceExtension\n\nfinal class NotificationService: NativiumNotificationService, @unchecked Sendable {}\n",
+    );
   const spec = iosProject(shell, ios, project, {
     modules,
     specs: specs.length > 0 ? specDirectory : null,
@@ -524,6 +627,7 @@ function xcodebuild(
   configuration: string,
   args: Array<string>,
 ): void {
+  const ios = host("ios");
   run(
     "xcodebuild",
     [
@@ -537,6 +641,7 @@ function xcodebuild(
       path.join(project, "build"),
       "-quiet",
       "ARCHS=arm64",
+      ...xcodeCache([ios.checkout ?? ios.directory, shell.root]),
       ...args,
     ],
     project,
@@ -567,6 +672,14 @@ async function buildIosApp(
   await prepare(ios, app);
   const project = path.join(app.root, ".nativium", "ios");
   stage(app.bundle, path.join(project, "app"), "ios");
+  if (app.linked.families.includes("wasm")) {
+    precompileWasm(app.bundle, path.join(project, "app"));
+    embedNativeWasm(
+      app.bundle,
+      project,
+      simulator ? "aarch64-apple-ios-sim" : "aarch64-apple-ios",
+    );
+  }
   write(
     path.join(project, "Sources", "main.swift"),
     "import Nativium\nimport UIKit\n\nregisterAppModules()\nUIApplicationMain(\n  CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(NativiumAppDelegate.self))\n",

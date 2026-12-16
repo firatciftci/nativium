@@ -3,7 +3,14 @@ import type {
   AndroidProject,
   IntentFilter,
 } from "@nativium/core/internal/specs";
-import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
@@ -20,11 +27,31 @@ import {
   write,
 } from "./hosts.ts";
 import { kotlinSpecs } from "./link.ts";
+import { precompileAndroidWasm } from "./wasm.ts";
 
 const ABIS =
   'providers.gradleProperty("nativiumAbis").getOrElse("arm64-v8a,x86_64").split(",")';
 
+const LOCATION = path.join(".gradle", "nativium-location");
+const BUILD_STATE = [".gradle", ".kotlin", ".cxx", "build"];
+
+export function forgetMovedBuild(project: string): void {
+  const location = path.resolve(project);
+  const stamp = path.join(location, LOCATION);
+  if (existsSync(stamp) && readFileSync(stamp, "utf8") !== location) {
+    const modules = readdirSync(location, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => path.join(location, entry.name));
+    for (const directory of [location, ...modules])
+      for (const state of BUILD_STATE)
+        rmSync(path.join(directory, state), { recursive: true, force: true });
+  }
+  write(stamp, location);
+}
+
 function gradle(android: Host, project: string, tasks: Array<string>): void {
+  forgetMovedBuild(project);
+  if (android.checkout != null) forgetMovedBuild(android.directory);
   run(
     path.join(
       android.directory,
@@ -255,7 +282,7 @@ function appBuild(
   const plugins = project.gradle.plugins
     .map((plugin) => `\n  id(${JSON.stringify(plugin.id)})`)
     .join("");
-  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "29.0.14206865"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
+  return `plugins {\n  id("com.android.application")${plugins}\n}\n\nval keystore = providers.gradleProperty("nativiumKeystore").orNull\n\nandroid {\n  namespace = ${JSON.stringify(isDev ? DEV_APP : shell.id)}\n  compileSdk = 37\n  ndkVersion = "30.0.16248370"\n\n  defaultConfig {\n    applicationId = ${JSON.stringify(shell.id)}\n    minSdk = 28\n    targetSdk = 37\n    versionCode = ${shell.build}\n    versionName = ${JSON.stringify(shell.stamp ?? shell.version)}\n    ndk {\n      abiFilters += ${ABIS}\n    }\n  }\n${sources}${compose}${release}\n  packaging {\n    jniLibs {\n      pickFirsts += "**/libc++_shared.so"\n    }\n  }\n\n  compileOptions {\n    sourceCompatibility = JavaVersion.VERSION_17\n    targetCompatibility = JavaVersion.VERSION_17\n  }\n}\n\ndependencies {\n  implementation(${JSON.stringify(dependency)})${dependencies}\n}\n`;
 }
 
 export function appManifest(shell: Shell): string {
@@ -268,6 +295,7 @@ export function appManifest(shell: Shell): string {
       ? ""
       : '\n      <meta-data\n        android:name="android.app.shortcuts"\n        android:resource="@xml/shortcuts" />';
   const metadata = [
+    ...(shell.driver ? ['    <profileable android:shell="true" />'] : []),
     `    <meta-data\n      android:name="dev.nativium.origin"\n      android:value="${escapeXml(shell.origin ?? "")}" />`,
     ...(shell.driver
       ? [
@@ -305,6 +333,55 @@ function shortcutsXml(shell: Shell): Record<string, string> {
   };
 }
 
+type GoogleServices = {
+  project_info?: {
+    project_number?: string;
+    project_id?: string;
+    storage_bucket?: string;
+    firebase_url?: string;
+  };
+  client?: Array<{
+    client_info?: {
+      mobilesdk_app_id?: string;
+      android_client_info?: { package_name?: string };
+    };
+    api_key?: Array<{ current_key?: string }>;
+  }>;
+};
+
+function googleServices(shell: Shell): Record<string, string> {
+  const file = shell.linked.android.googleServices;
+  if (file == null) return {};
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as GoogleServices;
+  const client = parsed.client?.find(
+    (item) => item.client_info?.android_client_info?.package_name === shell.id,
+  );
+  if (client == null)
+    throw new Error(
+      `${path.basename(file)} has no Android app with the package name ${shell.id}`,
+    );
+  const project = parsed.project_info ?? {};
+  const values: Record<string, string | undefined> = {
+    google_app_id: client.client_info?.mobilesdk_app_id,
+    gcm_defaultSenderId: project.project_number,
+    project_id: project.project_id,
+    google_api_key: client.api_key?.[0]?.current_key,
+    google_crash_reporting_api_key: client.api_key?.[0]?.current_key,
+    google_storage_bucket: project.storage_bucket,
+    firebase_database_url: project.firebase_url,
+  };
+  const strings = Object.entries(values)
+    .filter((entry): entry is [string, string] => entry[1] != null)
+    .map(
+      ([name, value]) =>
+        `  <string name="${name}" translatable="false">${escapeXml(value)}</string>\n`,
+    )
+    .join("");
+  return {
+    "values/google-services.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n${strings}</resources>\n`,
+  };
+}
+
 export function resources(shell: Shell): Record<string, string> {
   const labels = (shell.web?.shortcuts ?? [])
     .map(
@@ -318,6 +395,7 @@ export function resources(shell: Shell): Record<string, string> {
       : `    <item name="android:colorPrimary">${shell.web.theme}</item>\n`;
   return {
     ...shortcutsXml(shell),
+    ...googleServices(shell),
     "values/strings.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">${resourceText(shell.name)}</string>\n${labels}</resources>\n`,
     "values/colors.xml": `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <color name="launch_background">${escapeXml(shell.splash.background)}</color>\n</resources>\n`,
     "values/themes.xml": theme(
@@ -396,11 +474,10 @@ function buildAndroidApp(app: App): Array<string> {
   const android = host("android");
   const project = path.join(app.root, ".nativium", "android");
   generate(app, android, project);
-  stage(
-    app.bundle,
-    path.join(project, "app", "src", "main", "assets", "app"),
-    "android",
-  );
+  const assets = path.join(project, "app", "src", "main", "assets", "app");
+  stage(app.bundle, assets, "android");
+  if (app.linked.families.includes("wasm"))
+    precompileAndroidWasm(app.bundle, assets);
   gradle(android, project, [":app:assembleRelease", ":app:bundleRelease"]);
   const outputs = path.join(project, "app", "build", "outputs");
   const out = path.join(app.root, "dist", "android");

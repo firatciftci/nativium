@@ -8,13 +8,23 @@ import type { DeviceSystem } from "./web/user-agent.ts";
 import { connection } from "./connection.ts";
 import { directionOf } from "./dom/selection.ts";
 import { HeadlessAudioSession } from "./headless-audio-session.ts";
+import { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import { HeadlessContacts } from "./headless-contacts.ts";
+import { HeadlessCredentials } from "./headless-credentials.ts";
 import { dataStore, HeadlessData } from "./headless-data.ts";
 import { HeadlessDevice } from "./headless-device.ts";
+import {
+  closeFileSystem,
+  fileSystemStub,
+  windowOwner,
+} from "./headless-file-system.ts";
 import { HeadlessGamepads } from "./headless-gamepad.ts";
 import { HeadlessGeolocation } from "./headless-geolocation.ts";
 import { HeadlessMediaSession } from "./headless-media-session.ts";
+import { HeadlessNotifications } from "./headless-notifications.ts";
+import { HeadlessPush } from "./headless-push.ts";
 import { HeadlessSensors } from "./headless-sensors.ts";
+import { HeadlessSpeech } from "./headless-speech.ts";
 import { decodeEntries, decodeWrite, encodeEntries } from "./web/data-store.ts";
 
 export type HeadlessBubble = { id: number; message: string; limit: number };
@@ -97,6 +107,27 @@ export async function transfer(
   }
 }
 
+export function cookieList(jar: CookieJar, url: string): string {
+  return JSON.stringify(
+    jar.getCookiesSync(url, { http: false }).map((cookie) => {
+      const expires = cookie.expiryTime(
+        cookie.creation instanceof Date ? cookie.creation : undefined,
+      );
+      return {
+        domain: cookie.hostOnly === true ? null : cookie.domain,
+        expires: expires != null && Number.isFinite(expires) ? expires : null,
+        name: cookie.key,
+        path: cookie.path,
+        sameSite: ["strict", "lax", "none"].includes(cookie.sameSite ?? "")
+          ? cookie.sameSite
+          : undefined,
+        secure: cookie.secure,
+        value: cookie.value,
+      };
+    }),
+  );
+}
+
 export class HeadlessWeb {
   private host: Host | null = null;
   private emitter: Emit | null = null;
@@ -104,6 +135,8 @@ export class HeadlessWeb {
   private readonly sockets = new Map<number, WebSocket>();
   private readonly session: Map<string, Map<string, string>>;
   private readonly sharing: Array<(isDone: boolean) => void> = [];
+  private readonly owner = windowOwner();
+  private readonly fileSystem = fileSystemStub(this.owner);
   readonly device = new HeadlessDevice(
     (event, detail) => this.emit("sn.device", event, detail),
     () => {
@@ -121,10 +154,26 @@ export class HeadlessWeb {
     this.emit("sn.audiosession", "state", { state }),
   );
 
+  readonly push = new HeadlessPush((event, detail) => {
+    this.emit("sn.push", event, detail);
+  });
+
+  readonly notifications = new HeadlessNotifications((event, detail) => {
+    this.emit("sn.notifications", event, detail);
+  });
+
+  readonly backgroundFetch = new HeadlessBackgroundFetch((event, detail) => {
+    this.emit("sn.backgroundFetch", event, detail);
+  });
+
   readonly geolocation = new HeadlessGeolocation((event, detail) =>
     this.emit("sn.geolocation", event, detail),
   );
   readonly contacts = new HeadlessContacts();
+  readonly speech = new HeadlessSpeech((module, event, detail) =>
+    this.emit(module, event, detail),
+  );
+  readonly credentials = new HeadlessCredentials();
   readonly gamepads = new HeadlessGamepads((event, detail) =>
     this.emit("sn.gamepad", event, detail),
   );
@@ -319,6 +368,7 @@ export class HeadlessWeb {
 
   stubs(): Record<string, HeadlessStub> {
     return {
+      "sn.fs": this.fileSystem,
       "sn.system": {
         version: () =>
           this.system[this.host?.profile ?? "android"] ?? { model: "" },
@@ -435,9 +485,15 @@ export class HeadlessWeb {
       "sn.device": this.device.stubs(),
       "sn.sensors": this.sensors.stubs(),
       "sn.geolocation": this.geolocation.stubs(),
+      "sn.notifications": this.notifications.stubs(),
+      "sn.push": this.push.stubs(),
+      "sn.backgroundFetch": this.backgroundFetch.stubs(),
       "sn.mediasession": this.mediaSession.stubs(),
       "sn.audiosession": this.audioSession.stubs(),
       "sn.contacts": this.contacts.stubs(),
+      "sn.speech": this.speech.speechStubs(),
+      "sn.recognition": this.speech.recognitionStubs(),
+      "sn.credentials": this.credentials.stubs(),
       "sn.gamepad": this.gamepads.stubs(),
       "sn.share": {
         share: async (
@@ -532,6 +588,10 @@ export class HeadlessWeb {
         },
       },
     };
+  }
+
+  close(): void {
+    closeFileSystem(this.owner);
   }
 
   serve(host: Host): void {

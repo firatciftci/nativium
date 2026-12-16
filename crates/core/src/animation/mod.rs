@@ -72,6 +72,8 @@ pub struct Scroll {
     pub end: Edge,
     pub progress: Option<Progress>,
     pub specified: Option<(Timing, bool)>,
+    pub detached: bool,
+    pub instant: bool,
 }
 
 pub fn progress_timing(specified: &Timing, is_auto: bool) -> Timing {
@@ -115,6 +117,7 @@ pub struct Transition {
 #[derive(Debug, Clone)]
 pub enum Kind {
     Script,
+    Smil,
     Css {
         name: String,
         index: usize,
@@ -174,6 +177,7 @@ struct Base {
 #[derive(Default)]
 pub struct Tick {
     pub changed: Vec<NodeId>,
+    pub moved: Vec<NodeId>,
     pub active: bool,
     pub events: bool,
 }
@@ -213,6 +217,7 @@ fn column<'a>(motion: &'a motion::Motion, name: &str, index: usize) -> &'a str {
 
 fn transition_properties(list: &[String]) -> Vec<(String, usize)> {
     let mut out: Vec<(String, usize)> = Vec::new();
+    let mut slots: rustc_hash::FxHashMap<String, usize> = rustc_hash::FxHashMap::default();
     for (index, name) in list.iter().enumerate() {
         let names: Vec<String> = match name.as_str() {
             "none" => continue,
@@ -227,9 +232,12 @@ fn transition_properties(list: &[String]) -> Vec<(String, usize)> {
             }
         };
         for name in names {
-            match out.iter_mut().find(|(n, _)| *n == name) {
-                Some(slot) => slot.1 = index,
-                None => out.push((name, index)),
+            match slots.get(&name) {
+                Some(&slot) => out[slot].1 = index,
+                None => {
+                    slots.insert(name.clone(), out.len());
+                    out.push((name, index));
+                }
             }
         }
     }
@@ -361,6 +369,16 @@ impl Animation {
     }
 
     pub fn current_time(&self, now: f64) -> Option<f64> {
+        if let Some(scroll) = &self.scroll
+            && scroll.progress.is_none()
+        {
+            if scroll.detached {
+                return Some(if scroll.instant { self.end() } else { 0.0 });
+            }
+            if self.pending == Pending::Play {
+                return None;
+            }
+        }
         self.hold_time.or_else(|| self.unheld_time(now))
     }
 
@@ -410,7 +428,7 @@ impl Animation {
 
     pub fn name(&self) -> &str {
         match &self.kind {
-            Kind::Script => "",
+            Kind::Script | Kind::Smil => "",
             Kind::Css { name, .. } => name,
             Kind::Transition(transition) => &transition.property,
         }
@@ -612,11 +630,15 @@ impl Engine {
     }
 
     pub fn animating(&self) -> bool {
+        self.animating_except(&rustc_hash::FxHashSet::default())
+    }
+
+    pub fn animating_except(&self, played: &rustc_hash::FxHashSet<NodeId>) -> bool {
         let now = self.time();
         self.animations.iter().any(|a| {
             a.pending != Pending::None
                 || (a.play_state(now) == PlayState::Running
-                    && a.target.is_some()
+                    && a.target.is_some_and(|target| !played.contains(&target))
                     && a.scroll.is_none())
         })
     }
@@ -676,6 +698,7 @@ impl Engine {
             Kind::Transition(_) => (0, a.sequence),
             Kind::Css { index, .. } => (1, a.target.map_or(0, u64::from) << 16 | index as u64),
             Kind::Script => (2, a.sequence),
+            Kind::Smil => return,
         };
         let time = a
             .start_time
@@ -948,7 +971,7 @@ impl Engine {
         let kind = match a.kind {
             Kind::Css { .. } => "animationcancel",
             Kind::Transition(_) => "transitioncancel",
-            Kind::Script => return,
+            Kind::Script | Kind::Smil => return,
         };
         if !matches!(a.last_phase, Some(Phase::Before | Phase::Active)) {
             return;
@@ -1122,8 +1145,9 @@ impl Engine {
             .filter(|(_, a)| a.target == Some(id) && !a.removed)
             .filter(|(_, a)| matches!(a.kind, Kind::Transition(_)) == transitions)
             .map(|(i, a)| match a.kind {
-                Kind::Css { index, .. } => (0, index as u64, i),
-                _ => (1, a.sequence, i),
+                Kind::Smil => (0, a.sequence, i),
+                Kind::Css { index, .. } => (1, index as u64, i),
+                _ => (2, a.sequence, i),
             })
             .collect();
         order.sort_unstable();
@@ -1214,6 +1238,8 @@ impl Engine {
                         }),
                     progress: None,
                     specified: None,
+                    detached: false,
+                    instant: timing.duration == 0.0,
                 });
             let timing = if scroll.is_some() {
                 let iterations = if timing.iterations.is_finite() && timing.iterations > 0.0 {
@@ -1330,6 +1356,14 @@ impl Engine {
         after: &ComputedStyle,
         hidden: bool,
     ) {
+        if before == Some(after)
+            && !self
+                .animations
+                .iter()
+                .any(|a| a.target == Some(id) && a.transition().is_some())
+        {
+            return;
+        }
         let now = self.time();
         let motion = after.motion.clone();
         let list = &motion.0[motion::index("transition-property").expect("transition-property")];
@@ -1376,8 +1410,6 @@ impl Engine {
             let duration = seconds(column(&motion, "transition-duration", index)).max(0.0);
             let delay = seconds(column(&motion, "transition-delay", index));
             let discrete = column(&motion, "transition-behavior", index) == "allow-discrete";
-            let easing_text = column(&motion, "transition-timing-function", index);
-            let easing = Easing::parse(easing_text).unwrap_or_else(Easing::ease);
             let combined = duration + delay;
             let interpolable = |a: &Value, b: &Value| {
                 discrete || value::interpolate(&property, a, b, 0.5).is_some()
@@ -1415,6 +1447,8 @@ impl Engine {
             if combined <= 0.0 || from == to || !interpolable(&from, &to) {
                 continue;
             }
+            let easing = Easing::parse(column(&motion, "transition-timing-function", index))
+                .unwrap_or_else(Easing::ease);
             let timing = Timing {
                 delay,
                 duration,
@@ -1497,7 +1531,9 @@ impl Engine {
                 .animations
                 .iter()
                 .enumerate()
-                .filter(|(_, a)| a.target == Some(id) && !matches!(a.kind, Kind::Script))
+                .filter(|(_, a)| {
+                    a.target == Some(id) && !matches!(a.kind, Kind::Script | Kind::Smil)
+                })
                 .map(|(i, _)| i)
                 .collect();
             if !doomed.is_empty() {
@@ -1555,16 +1591,22 @@ impl Engine {
             .collect()
     }
 
-    pub fn set_scroll_time(&mut self, i: usize, progress: Option<Progress>) -> bool {
+    pub fn set_scroll_time(
+        &mut self,
+        i: usize,
+        progress: Option<Progress>,
+        detached: bool,
+    ) -> bool {
         let now = self.time();
         let before = self.animations[i].sample(now);
         let Some(scroll) = self.animations[i].scroll.as_mut() else {
             return false;
         };
-        if scroll.progress == progress {
+        if scroll.progress == progress && scroll.detached == detached {
             return false;
         }
         scroll.progress = progress;
+        scroll.detached = detached;
         if self.animations[i].sample(now) == before {
             return false;
         }
@@ -1589,6 +1631,8 @@ impl Engine {
             end,
             progress: None,
             specified: Some((specified, is_auto)),
+            detached: false,
+            instant: false,
         });
         self.touch(i);
         self.update_finished(i, false);
@@ -1659,7 +1703,7 @@ impl Engine {
         let (start, end, iteration_event) = match a.kind {
             Kind::Css { .. } => ("animationstart", "animationend", Some("animationiteration")),
             Kind::Transition(_) => ("transitionstart", "transitionend", None),
-            Kind::Script => return,
+            Kind::Script | Kind::Smil => return,
         };
         let sample = a.sample(now);
         let phase = sample.map(|sample| sample.phase);
@@ -1748,6 +1792,7 @@ impl Engine {
         self.observe(now);
         let now = self.time();
         let mut changed: Vec<NodeId> = Vec::new();
+        let mut moved: Vec<NodeId> = Vec::new();
         for i in 0..self.animations.len() {
             let before = self.animations[i].play_state(now);
             match self.animations[i].pending {
@@ -1794,11 +1839,17 @@ impl Engine {
                 self.touch(i);
             }
             let a = &self.animations[i];
-            if let Some(target) = a.target
-                && ((before == PlayState::Running && a.scroll.is_none()) || after != before)
-                && !changed.contains(&target)
-            {
-                changed.push(target);
+            if let Some(target) = a.target {
+                if after != before {
+                    if !changed.contains(&target) {
+                        changed.push(target);
+                    }
+                } else if before == PlayState::Running
+                    && a.scroll.is_none()
+                    && !moved.contains(&target)
+                {
+                    moved.push(target);
+                }
             }
         }
         self.remove_replaced();
@@ -1819,8 +1870,10 @@ impl Engine {
                 changed.push(id);
             }
         }
+        moved.retain(|id| !changed.contains(id));
         Tick {
             changed,
+            moved,
             active: self.animating(),
             events: self.has_events(),
         }

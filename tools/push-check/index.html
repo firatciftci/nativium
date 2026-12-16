@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      body {
+        font: 16px system-ui;
+        margin: 0;
+        padding: env(safe-area-inset-top) 16px 16px;
+      }
+      button {
+        display: block;
+        width: 100%;
+        margin: 8px 0;
+        padding: 12px;
+        font: inherit;
+      }
+      pre {
+        white-space: pre-wrap;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Push Check</h1>
+    <button id="allow">Allow notifications</button>
+    <button id="sync">Start the sync check</button>
+    <button id="create">Create a passkey</button>
+    <button id="get">Sign in with the passkey</button>
+    <p id="passkey"></p>
+    <pre id="status"></pre>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

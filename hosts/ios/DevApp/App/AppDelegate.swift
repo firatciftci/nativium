@@ -23,7 +23,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
 final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
-  private var session: HubSession?
+  private var session: HubSessions?
 
   func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
     guard let scene = scene as? UIWindowScene else { return }
@@ -36,19 +36,21 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     origin.port = server.port
     let name = origin.string ?? server.absoluteString
     origin.path = "/"
-    let view = NativiumView(origin: name, baseURL: origin.url, url: server)
-    let dev = HubSession(server: server, view: view) { session in
+    let base = origin.url
+    let make = { (url: URL) in NativiumView(origin: name, baseURL: base, url: url) }
+    let view = make(server)
+    let controller = NativiumHostController()
+    controller.view = view
+    let dev = HubSessions(server: server, controller: controller, make: make) { session in
       let (client, response) = try await session.data(from: server.appending(path: "__nativium/client.js"))
       guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
       return (client, "nativium-client.js")
     }
-    let controller = NativiumHostController()
-    controller.view = dev.view
     let window = UIWindow(windowScene: scene)
     window.rootViewController = controller
     window.makeKeyAndVisible()
     self.window = window
     self.session = dev
-    dev.start()
+    dev.start(view)
   }
 }

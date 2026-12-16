@@ -2,6 +2,7 @@ use rustc_hash::FxHashMap as HashMap;
 use std::rc::Rc;
 
 use crate::generated::{self, Content, Item, ListStyle, Marker};
+use crate::paint::Image;
 use crate::select::{ButtonArg, Generated, PseudoElement, Virtual};
 use crate::style::{ChangedVars, ComputedStyle, Display, Profile, TextAlign, WhiteSpace};
 use crate::tree::{Element, Kind, LabeledInput, NodeId, Pseudo, State, is_pseudo};
@@ -269,12 +270,22 @@ impl Core {
         pseudo: &str,
         name: &str,
     ) -> Option<String> {
+        if pseudo.starts_with("::view-transition") {
+            if let Some(style) = self.absent_transition_style(id, pseudo) {
+                return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
+            }
+            let parent = self.styles.get(id).and_then(Option::as_ref)?;
+            let initial = ComputedStyle::initial(&self.env);
+            let style = ComputedStyle::inheriting(parent, &initial);
+            return boxless_value(&style, PseudoElement::Unrendered("view-transition"), name);
+        }
         let pseudo = match pseudo {
             "::before" => PseudoElement::Before,
             "::after" => PseudoElement::After,
             "::marker" => PseudoElement::Marker,
             "::backdrop" => PseudoElement::Backdrop,
             "::first-letter" => PseudoElement::FirstLetter,
+            "::first-line" => PseudoElement::FirstLine,
             _ => return None,
         };
         let initial = ComputedStyle::initial(&self.env);
@@ -304,6 +315,120 @@ impl Core {
                 });
         }
         boxless_value(&style, pseudo, name)
+    }
+
+    pub(crate) fn cue_styles(
+        &mut self,
+        id: NodeId,
+        runs: &[Vec<crate::select::CueNode>],
+    ) -> Option<serde_json::Value> {
+        self.update();
+        let node = self.fragments(id).first()?;
+        let [width, height] = self.client_size(node);
+        let padding = node.padding;
+        let size = (width - padding[1] - padding[3]).min(height - padding[0] - padding[2]) * 0.05;
+        let initial = ComputedStyle::initial(&self.env);
+        let video = self.styles.get(id).and_then(Option::as_ref)?;
+        let rem = self.styles[crate::tree::HTML]
+            .as_ref()
+            .map_or(self.env.medium(), |style| style.font_size);
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            rlh: self.rlh,
+            viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let mut base = ComputedStyle::inheriting(video, &initial);
+        base.font_size = size;
+        base.font_family = std::rc::Rc::from("sans-serif");
+        let style_of = |pseudo: PseudoElement, parent: &ComputedStyle| {
+            self.styler
+                .compute_pseudo(&lookup, id, pseudo, parent, &initial, &self.env)
+                .unwrap_or_else(|| ComputedStyle::inheriting(parent, &initial))
+        };
+        let root = style_of(PseudoElement::Cue(0), &base);
+        let over = |top: [f32; 4], bottom: [f32; 4]| {
+            let alpha = top[3] + bottom[3] * (1.0 - top[3]);
+            if alpha <= 0.0 {
+                return [0.0; 4];
+            }
+            let mix = |index: usize| {
+                (top[index] * top[3] + bottom[index] * bottom[3] * (1.0 - top[3])) / alpha
+            };
+            [mix(0), mix(1), mix(2), alpha]
+        };
+        let rgba = |color: crate::values::Rgba, opacity: f32| {
+            [color.r, color.g, color.b, color.a * opacity]
+        };
+        let outline = |style: &ComputedStyle, opacity: f32, shown: bool| {
+            let paint = &style.paint;
+            if !shown || paint.outline_style == 0 || paint.outline_width <= 0.0 {
+                return serde_json::Value::Null;
+            }
+            serde_json::json!({
+                "width": paint.outline_width,
+                "offset": paint.outline_offset,
+                "style": crate::paint::OUTLINE_STYLES[usize::from(paint.outline_style)],
+                "color": rgba(paint.outline_color.resolve(style.color), opacity),
+            })
+        };
+        let mut out = Vec::with_capacity(runs.len());
+        for path in runs {
+            let mut style = root.clone();
+            let mut opacity = root.opacity;
+            let mut lines = root.text_decoration_line;
+            let mut shown = root.visible;
+            let mut background = if root.visible {
+                rgba(root.background_color.resolve(root.color), opacity)
+            } else {
+                [0.0; 4]
+            };
+            let mut outlines = vec![outline(&root, opacity, shown)];
+            for node in path {
+                style = crate::select::with_cue_node(node, || {
+                    style_of(PseudoElement::Cue(crate::select::CUE_NODE), &style)
+                });
+                opacity *= style.opacity;
+                lines |= style.text_decoration_line;
+                shown = style.visible;
+                outlines.push(outline(&style, opacity, shown));
+                if shown {
+                    background = over(
+                        rgba(style.background_color.resolve(style.color), opacity),
+                        background,
+                    );
+                }
+            }
+            out.push(serde_json::json!({
+                "color": rgba(style.color, if shown { opacity } else { 0.0 }),
+                "background": background,
+                "size": style.font_size,
+                "weight": style.font_weight,
+                "italic": style.italic,
+                "underline": lines & crate::style::Decoration::UNDERLINE != 0,
+                "through": lines & crate::style::Decoration::LINE_THROUGH != 0,
+                "family": style.font_family.as_ref(),
+                "shadows": style
+                    .text
+                    .shadows
+                    .iter()
+                    .filter(|_| shown)
+                    .map(|shadow| {
+                        serde_json::json!({
+                            "x": shadow.x,
+                            "y": shadow.y,
+                            "blur": shadow.blur,
+                            "color": rgba(shadow.color.resolve(style.color), opacity),
+                        })
+                    })
+                    .collect::<Vec<_>>(),
+                "outlines": outlines,
+            }));
+        }
+        Some(serde_json::Value::Array(out))
     }
 
     fn pseudo_style(
@@ -373,7 +498,9 @@ impl Core {
         if element.svg || NO_GENERATED.contains(&element.tag.as_str()) {
             return None;
         }
-        let is_listed = is_marker && style.generated.list_style_type != ListStyle::None;
+        let is_listed = is_marker
+            && (style.generated.list_style_type != ListStyle::None
+                || style.generated.list_style_image.0 != Image::None);
         if !is_listed && !self.styler.may_generate(&self.tree, id, pseudo, None) {
             return None;
         }
@@ -400,12 +527,31 @@ impl Core {
             return wants_box(&resolved).then_some(resolved);
         }
         let mut marker = marker_style(resolved, style, initial);
+        if marker.generated.content == Content::Normal {
+            let image = match &marker.generated.list_style_image.0 {
+                Image::None => None,
+                Image::Url(url) => self.image_usable(url),
+                Image::Set(set) => self.image_usable(&set.url),
+                Image::Gradient(_) => Some(()),
+            }
+            .map(|()| marker.generated.list_style_image.clone());
+            if image.is_some() && marker.generated.marker == Some(Marker::Inside) {
+                let mode = crate::layout::writing::Mode::of(&marker);
+                let (start, end) = if marker.rtl { (1, 3) } else { (3, 1) };
+                marker.margin[mode.side(start)] = Some(Len::px(0.0));
+                marker.margin[mode.side(end)] = Some(Len::px(generated::IMAGE_GAP));
+            }
+            Rc::make_mut(&mut marker.generated).marker_image = image;
+        }
         if let Some(symbol) = marker.generated.symbol().map(str::to_owned) {
             let ascent = self.layout.ascent(&marker, &*self.measurer);
             size_symbol(&mut marker, &symbol, ascent);
         }
         let shown = match &marker.generated.content {
-            Content::Normal => marker.generated.list_style_type != ListStyle::None,
+            Content::Normal => {
+                marker.generated.list_style_type != ListStyle::None
+                    || marker.generated.marker_image.is_some()
+            }
             Content::None => false,
             Content::Items(..) => true,
         };
@@ -569,7 +715,7 @@ impl Core {
                 let mut button = self.styler.compute_pseudo(
                     &lookup,
                     id,
-                    PseudoElement::FileSelectorButton,
+                    PseudoElement::FileSelectorButton(false),
                     style,
                     initial,
                     &self.env,
@@ -685,7 +831,9 @@ impl Core {
             match (node, wanted) {
                 (None, None) => {}
                 (Some(node), None) => self.drop_pseudo(id, Pseudo::ColumnMarker, node),
-                (node, Some(style)) => self.place_pseudo(id, Pseudo::ColumnMarker, node, style),
+                (node, Some(style)) => {
+                    self.place_pseudo(id, Pseudo::ColumnMarker, node, style, initial);
+                }
             }
         }
         self.tree.pseudos(id, Pseudo::ColumnMarker).len() != existing.len()
@@ -766,11 +914,8 @@ impl Core {
             if pseudo != Pseudo::ColumnMarker
                 && let Some(node) = self.tree.pseudo(id, pseudo)
                 && let Some(style) = self.styles[node].as_mut()
-                && let Some(inherited) = change.inherit(style)
+                && change.inherit(style).is_some()
             {
-                if inherited.is_some() {
-                    self.changes.styles.push(node);
-                }
                 continue;
             }
             self.generate_one(id, pseudo, rem, initial);
@@ -789,7 +934,7 @@ impl Core {
         match (existing, wanted) {
             (None, None) => {}
             (Some(node), None) => self.drop_pseudo(id, pseudo, node),
-            (existing, Some(style)) => self.place_pseudo(id, pseudo, existing, style),
+            (existing, Some(style)) => self.place_pseudo(id, pseudo, existing, style, initial),
         }
     }
 
@@ -810,9 +955,11 @@ impl Core {
         pseudo: Pseudo,
         existing: Option<NodeId>,
         mut style: ComputedStyle,
+        initial: &ComputedStyle,
     ) {
         style.settle_flow();
         let node = existing.unwrap_or_else(|| self.attach_pseudo(id, pseudo));
+        self.place_image_child(id, node, &style, initial);
         self.styles.ensure(&self.tree, None);
         self.restyle.ensure(&self.tree, 0);
         let initial = if pseudo == Pseudo::ScrollMarkerGroup
@@ -840,7 +987,7 @@ impl Core {
         let count = self
             .tree
             .children(node)
-            .filter(|&child| !self.tree.is_first_letter(child))
+            .filter(|&child| self.tree.is_text_slot(child))
             .count();
         if existing.is_none() || !self.is_ordered_node(node) || count != initial.len() {
             self.set_pseudo_texts(node, initial);
@@ -881,6 +1028,104 @@ impl Core {
         node
     }
 
+    fn place_image_child(
+        &mut self,
+        id: NodeId,
+        node: NodeId,
+        style: &ComputedStyle,
+        initial: &ComputedStyle,
+    ) {
+        let existing = self.tree.children(node).find(|&child| {
+            self.tree
+                .element(child)
+                .is_some_and(|element| element.tag == crate::tree::GENERATED_IMAGE)
+        });
+        let (image, listed) = match (&style.generated.marker_image, style.generated.image()) {
+            (Some(image), _) => (Some(image.0.clone()), true),
+            (None, Some(url)) => (Some(Image::Url(url.clone())), false),
+            (None, None) => (None, false),
+        };
+        let url = match &image {
+            Some(Image::Url(url)) => Some(url.clone()),
+            Some(Image::Set(set)) => Some(set.url.clone()),
+            _ => None,
+        };
+        let loaded = url.as_ref().and_then(|url| {
+            if self.pending_images.contains(url) {
+                self.image_users.entry(url.clone()).or_default().insert(id);
+            }
+            let readable = self.is_readable(url);
+            self.image(url).map(|picture| {
+                (
+                    picture.natural(),
+                    if readable { picture.orientation() } else { 1 },
+                )
+            })
+        });
+        let wanted = image.filter(|_| listed || loaded.is_some());
+        let Some(image) = wanted else {
+            if let Some(child) = existing {
+                self.a11y.detach(&self.tree, child);
+                self.layout.forget([child]);
+                self.tree.destroy(child);
+                self.layout.restructure();
+                self.pseudo_changed(node);
+            }
+            return;
+        };
+        let child = existing.unwrap_or_else(|| {
+            let child = self
+                .tree
+                .create_pseudo(Kind::Element(Element::new(crate::tree::GENERATED_IMAGE)));
+            self.tree.insert_flat(node, child, None);
+            self.layout.restructure();
+            self.pseudo_changed(node);
+            child
+        });
+        let mut boxed = ComputedStyle::inheriting(style, initial);
+        if loaded.is_some() {
+            boxed.display = Display::Inline;
+            Rc::make_mut(&mut boxed.generated).content =
+                Content::Items(vec![Item::Image(url)], None);
+        } else {
+            let side = (self.layout.ascent(style, &*self.measurer).round() / 2.0).max(0.0);
+            boxed.display = Display::InlineBlock;
+            boxed.width = Some(Len::px(side));
+            boxed.height = Some(Len::px(side));
+            if matches!(image, Image::Gradient(_)) {
+                Rc::make_mut(&mut boxed.paint).images = vec![image];
+            }
+        }
+        let natural = loaded.map(|([width, height], orientation)| ((width, height), orientation));
+        if let Some(element) = self.tree.element_mut(child)
+            && element
+                .natural
+                .as_ref()
+                .map(|natural| (natural.size, natural.orientation))
+                != natural
+        {
+            element.natural = natural.map(|(size, orientation)| {
+                Box::new(crate::tree::Natural {
+                    size,
+                    intrinsic: None,
+                    orientation,
+                })
+            });
+            self.layout.invalidate(&self.tree, child);
+        }
+        self.styles.ensure(&self.tree, None);
+        self.restyle.ensure(&self.tree, 0);
+        if self.styles[child].as_ref() != Some(&boxed) {
+            self.changes.styles.push(child);
+            self.styles[child] = Some(boxed);
+            self.pseudo_changed(child);
+        }
+    }
+
+    fn image_usable(&mut self, url: &Rc<str>) -> Option<()> {
+        (self.image(url).is_some() || self.pending_images.contains(url)).then_some(())
+    }
+
     pub(crate) fn pseudo_changed(&mut self, id: NodeId) {
         self.layout.invalidate(&self.tree, id);
         let originating = self.tree.originating(id);
@@ -894,7 +1139,7 @@ impl Core {
         let mut children: Vec<NodeId> = self
             .tree
             .children(node)
-            .filter(|&child| !self.tree.is_first_letter(child))
+            .filter(|&child| self.tree.is_text_slot(child))
             .collect();
         let mut is_changed = false;
         while children.len() > texts.len() {
@@ -1110,6 +1355,9 @@ pub(crate) fn runs(style: &ComputedStyle) -> Vec<Run> {
 fn texts(style: &ComputedStyle, counters: &mut Counters) -> Vec<String> {
     let generated = &style.generated;
     let Content::Items(items, _) = &generated.content else {
+        if generated.marker_image.is_some() {
+            return Vec::new();
+        }
         let text = match &generated.list_style_type {
             ListStyle::Text(text) => text.to_string(),
             kind => generated::marker_text(kind, counters.value("list-item")),

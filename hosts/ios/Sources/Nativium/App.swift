@@ -1,9 +1,43 @@
+import NativiumServiceExtension
 import OSLog
 import UIKit
+@preconcurrency import UserNotifications
 
 private let log = Logger(subsystem: "dev.nativium", category: "app")
 
 open class NativiumAppDelegate: UIResponder, UIApplicationDelegate {
+  open func application(
+    _ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    NotificationResponses.shared.install()
+    BackgroundSync.register()
+    return true
+  }
+
+  open func application(
+    _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+  ) {
+    PushRegistration.shared.registered(deviceToken)
+  }
+
+  open func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    PushRegistration.shared.failed(error)
+  }
+
+  open func application(
+    _ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+    fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+  ) {
+    PushRegistration.shared.received(userInfo, completion: completionHandler)
+  }
+
+  open func application(
+    _ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+    completionHandler: @escaping () -> Void
+  ) {
+    BackgroundFetches.shared.resume(completion: completionHandler)
+  }
+
   open func application(
     _ application: UIApplication,
     configurationForConnecting session: UISceneSession,
@@ -97,7 +131,7 @@ public final class NativiumViewController: NativiumHostController {
   private let origin: URL
   private let server: URL?
   private var script: Data?
-  private var hub: HubSession?
+  private var hub: HubSessions?
   private let web: WebAppLaunch
   private let launch: URL?
 
@@ -132,25 +166,31 @@ public final class NativiumViewController: NativiumHostController {
     fatalError("init(coder:) is not supported")
   }
 
+  private func makeView(_ url: URL?) -> NativiumView {
+    NativiumView(
+      origin: origin.absoluteString, baseURL: URL(string: "/", relativeTo: origin)!.absoluteURL, url: url,
+      files: files)
+  }
+
   override public func loadView() {
-    let base = URL(string: "/", relativeTo: origin)!.absoluteURL
-    let view = NativiumView(
-      origin: origin.absoluteString, baseURL: base, url: launch ?? web.start, files: files)
+    let view = makeView(launch ?? web.start)
     self.view = view
     if let server {
       let file = files.appending(path: "main.hbc")
-      let hub = HubSession(server: server, view: view) { _ in
+      let hub = HubSessions(server: server, controller: self, make: makeView) { _ in
         (try Data(contentsOf: file, options: .alwaysMapped), "main.js")
       }
       self.hub = hub
-      hub.start()
+      hub.start(view)
+      if let push = UserDefaults.standard.string(forKey: "nativiumServicePush") { ServiceProbe.run(push) }
       return
     }
-    view.onReload = { [weak view, weak self] in
-      guard let view, let self else { return }
+    let prerenders = Prerenders(controller: self, make: makeView) { [weak self] view in
       view.reset()
-      run(view)
+      self?.run(view)
     }
+    self.prerenders = prerenders
+    prerenders.attach(view)
     run(view)
   }
 
@@ -164,6 +204,24 @@ public final class NativiumViewController: NativiumHostController {
       log.error(
         "\(file.path, privacy: .public) could not be read: \(error.localizedDescription, privacy: .public)"
       )
+    }
+  }
+}
+
+@MainActor
+enum ServiceProbe {
+  private static var service: NativiumNotificationService?
+
+  static func run(_ json: String) {
+    guard let data = Data(base64Encoded: json), let info = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return }
+    let service = NativiumNotificationService()
+    self.service = service
+    service.serve(info) { @Sendable content in
+      log.notice("service probe: \(content.title, privacy: .public) | \(content.body, privacy: .public)")
+      guard !content.title.isEmpty else { return }
+      let id = content.userInfo[NotificationContents.keyKey] as? String ?? UUID().uuidString
+      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
   }
 }

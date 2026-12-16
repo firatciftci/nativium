@@ -1,9 +1,8 @@
 import type { SubtleBackend } from "#host";
 import type { SubtleCrypto } from "./parts/subtle.ts";
-import { DOMException } from "./events.ts";
+import { DOMException, QuotaExceededError } from "./events.ts";
 import { idl, slotted } from "./idl.ts";
 import { part } from "./parts.ts";
-import { QuotaExceededError } from "./storage.ts";
 import { backends } from "./subtle-backend.ts";
 
 const MAX_BYTES = 65_536;

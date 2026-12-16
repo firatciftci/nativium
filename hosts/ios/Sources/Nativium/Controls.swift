@@ -246,6 +246,14 @@ final class TextField: UITextField, UITextFieldDelegate, TextControl {
 
   var isUsable: Bool { isEnabled }
 
+  override var accessibilityValue: String? {
+    get {
+      guard text?.isEmpty ?? true, let placeholder, !placeholder.isEmpty else { return super.accessibilityValue }
+      return placeholder
+    }
+    set { super.accessibilityValue = newValue }
+  }
+
   func configure(_ next: FieldConfig) {
     guard next != config else { return }
     let previous = config
@@ -372,6 +380,11 @@ final class TextArea: UITextView, UITextViewDelegate, TextControl {
   }
 
   var isUsable: Bool { config?.isDisabled != true }
+
+  override var automationElements: Array<Any>? {
+    get { [] }
+    set {}
+  }
 
   override func paste(_ sender: Any?) {
     guard owner?.textControlShouldPaste(self) ?? true, let text = UIPasteboard.general.string else { return }

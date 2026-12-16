@@ -3,6 +3,8 @@ import { copyFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { platform } from "#core/platform";
+import { buildCodecs, hostSlice } from "./build-codecs.ts";
+import { refreshHeadless } from "./webrtc/unit.ts";
 
 const DARWIN = "libnativium_node.dylib";
 const LINUX = "libnativium_node.so";
@@ -87,6 +89,10 @@ if (requested.length === 0) {
   )?.[1];
   const isCross = host !== target.triple;
   if (isCross) run("rustup", ["target", "add", target.triple]);
+  else {
+    const slice = hostSlice();
+    if (slice != null) await buildCodecs([slice]);
+  }
   const profile = isRelease ? "release" : "debug";
   run(
     "cargo",
@@ -103,6 +109,7 @@ if (requested.length === 0) {
     path.join(root, "target", ...(isCross ? [target.triple] : []), profile),
     target.library,
   );
+  refreshHeadless();
 }
 
 for (const name of requested) {

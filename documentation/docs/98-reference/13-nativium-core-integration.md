@@ -12,6 +12,7 @@ import {
   createRef,
   onObserve,
   onSettle,
+  registerModules,
   serverData,
 } from "@nativium/core/integration";
 ```
@@ -69,6 +70,20 @@ Registers a function that applies the framework's pending updates to the DOM. Na
 
 ```ts
 export function onSettle(flush: () => void): void;
+```
+
+<!-- end generated -->
+
+## registerModules
+
+Registers the modules that the framework bundled for the specifiers it loads with `import()` (such as route modules). In the app's realm, a call to `import()` with one of these specifiers runs its loader instead of fetching the module. React Router's integration passes its route modules keyed by the paths that React Router imports.
+
+<!-- generated: integration-registerModules -->
+
+```ts
+export function registerModules(
+  loaders: Record<string, () => Promise<unknown>>,
+): void;
 ```
 
 <!-- end generated -->

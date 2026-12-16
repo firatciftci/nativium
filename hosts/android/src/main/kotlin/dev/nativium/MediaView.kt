@@ -1,13 +1,17 @@
 package dev.nativium
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Rational
 import android.view.TextureView
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -42,7 +46,10 @@ import dev.nativium.specs.MediaFrame
 import dev.nativium.specs.MediaFullscreen
 import dev.nativium.specs.MediaLevel
 import dev.nativium.specs.MediaMetadata
+import dev.nativium.specs.MediaPicture
 import dev.nativium.specs.MediaPoster
+import dev.nativium.specs.MediaQuality
+import dev.nativium.specs.MediaSourceFormat
 import dev.nativium.specs.MediaTime
 import dev.nativium.specs.SnMediaChanges
 import dev.nativium.specs.SnMediaEvents
@@ -59,13 +66,15 @@ internal class SnMediaView(
   private val events: SnMediaEvents,
 ) : FrameLayout(context), Player.Listener, TextureView.SurfaceTextureListener, SnMediaViewSpec {
   private val failedDecoders = HashSet<String>()
+  private val tap = AudioTap()
+  private var tapSource = 0
   private var hasRenderedFrame = false
 
   @Suppress("DEPRECATION")
   private val player =
     ExoPlayer.Builder(
       context,
-      ChromiumRenderers(context, failedDecoders),
+      ChromiumRenderers(context, failedDecoders, tap),
       DefaultMediaSourceFactory(
         DataSource.Factory { BlobDataSource(DefaultDataSource.Factory(context).createDataSource()) },
         ExtractorsFactory {
@@ -83,6 +92,7 @@ internal class SnMediaView(
       ),
     ).build()
   private val texture = TextureView(context)
+  private val stream = TrackSurface(context) { fitVideo() }
   private val posterView = ImageView(context)
   private val cueOverlay = CueOverlay(context)
   private val controls = PlayerControlView(context)
@@ -97,6 +107,9 @@ internal class SnMediaView(
   private var posterBitmap: Bitmap? = null
   private var posterLoading: Loading? = null
   private var dialog: Dialog? = null
+  private var pictureSession: PictureInPictureSession? = null
+  private var sourcePlayer: SourcePlayer? = null
+  private val activePlayer: ExoPlayer get() = sourcePlayer?.exo ?: player
   private val ticker = object : Runnable {
     override fun run() {
       if (hasMetadata && !isSeeking) {
@@ -144,18 +157,23 @@ internal class SnMediaView(
     set(value) {
       field = value
       player.volume = if (value) 0f else volume
+      updateTaps()
+      sourcePlayer?.setVolume(player.volume)
     }
 
   var volume = 1f
     set(value) {
       field = value
       player.volume = if (isMuted) 0f else value
+      updateTaps()
+      sourcePlayer?.setVolume(player.volume)
     }
 
   var rate = 1f
     set(value) {
       field = value
       if (value > 0) player.setPlaybackSpeed(value)
+      sourcePlayer?.setRate(value)
     }
 
   var fit = "contain"
@@ -177,6 +195,8 @@ internal class SnMediaView(
     texture.surfaceTextureListener = this
     player.setVideoTextureView(texture)
     addView(texture, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    stream.visibility = INVISIBLE
+    addView(stream, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     posterView.scaleType = ImageView.ScaleType.FIT_CENTER
     posterView.visibility = GONE
     addView(posterView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -193,6 +213,7 @@ internal class SnMediaView(
   override fun update(props: SnMediaProps, changed: SnMediaChanges) {
     if (changed.kind) kind = props.kind
     if (changed.controls) showsControls = props.controls
+    if (changed.controlsList) applyControlsList(props.controlsList)
     if (changed.poster) poster = props.poster
     if (changed.showPoster) showsPoster = props.showPoster
     if (changed.muted) isMuted = props.muted
@@ -201,8 +222,61 @@ internal class SnMediaView(
     if (changed.fit) fit = props.fit
     if (changed.position) position = props.position
     if (changed.cues) cueOverlay.cues = props.cues
+    if (changed.tap) {
+      tapSource = props.tap
+      updateTaps()
+    }
     if (changed.src) load(props.src)
+    if (changed.source) attachSource(props.source)
+    sourcePlayer?.let { source ->
+      if (changed.source || changed.sourceDuration) source.setDuration(props.sourceDuration)
+      if (changed.source || changed.sourceEnded) source.setEnded(props.sourceEnded)
+      if (changed.source || changed.sourceTracks) source.setExpected(props.sourceTracks)
+    }
+    if (changed.track) stream.track = props.track
     if (changed.playing) wantsPlaying = props.playing
+  }
+
+  private fun updateTaps() {
+    for (each in listOfNotNull(tap, sourcePlayer?.tap)) {
+      each.source = tapSource
+      each.gain = player.volume
+    }
+  }
+
+  private fun attachSource(id: Int) {
+    sourcePlayer?.close(texture)
+    sourcePlayer = null
+    if (id == 0) {
+      player.setVideoTextureView(texture)
+      controls.player = player
+      return
+    }
+    player.clearVideoTextureView(texture)
+    val source = SourcePlayer(context, texture)
+    source.onTime = { time -> events.time(MediaTime(time)) }
+    source.onSeeked = { time -> events.seeked(MediaTime(time)) }
+    source.onEnded = { events.ended() }
+    source.onError = { message -> events.error(MediaFailure(3, message)) }
+    source.onSize = { fitVideo() }
+    source.setVolume(if (isMuted) 0f else volume)
+    source.setRate(rate)
+    sourcePlayer = source
+    updateTaps()
+    controls.player = source.exo
+    apply()
+  }
+
+  override fun sourceFormat(track: Int, format: Int, described: MediaSourceFormat) {
+    sourcePlayer?.format(track, format, described)
+  }
+
+  override fun sourceFrames(track: Int, packed: ByteBuffer) {
+    sourcePlayer?.frames(track, packed)
+  }
+
+  override fun sourceRemove(track: Int, ids: ByteBuffer) {
+    sourcePlayer?.remove(track, ids)
   }
 
   private fun load(src: String) {
@@ -221,6 +295,11 @@ internal class SnMediaView(
   }
 
   private fun apply() {
+    sourcePlayer?.let { source ->
+      if (wantsPlaying) source.exo.setAudioAttributes(AudioSessionPolicy.attributes, false)
+      source.setPlaying(wantsPlaying)
+      return
+    }
     isApplying = true
     if (wantsPlaying) player.setAudioAttributes(AudioSessionPolicy.attributes, false)
     player.playWhenReady = wantsPlaying && hasMetadata
@@ -324,6 +403,10 @@ internal class SnMediaView(
   }
 
   override fun seek(time: Double) {
+    sourcePlayer?.let { source ->
+      source.seek(time)
+      return
+    }
     isSeeking = true
     player.seekTo((time * 1000).toLong())
   }
@@ -353,25 +436,83 @@ internal class SnMediaView(
     events.fullscreen(MediaFullscreen(true))
   }
 
+  private fun applyControlsList(value: String) {
+    val tokens = value.lowercase().split(Regex("\\s+")).toSet()
+    @Suppress("DEPRECATION")
+    controls.setOnFullScreenModeChangedListener(
+      if ("nofullscreen" in tokens) null else PlayerControlView.OnFullScreenModeChangedListener { isFull -> fullscreen(isFull) },
+    )
+  }
+
+  override fun pictureInPicture(isActive: Boolean) {
+    val activity = context as? Activity
+    val current = pictureSession
+    if (!isActive) {
+      if (current == null) events.picture(MediaPicture(false, 0.0, 0.0)) else PictureInPictureActivity.close(current)
+      return
+    }
+    if (activity == null || Build.VERSION.SDK_INT < 30 || kind != "video" || stream.track != 0) {
+      events.picture(MediaPicture(false, 0.0, 0.0))
+      return
+    }
+    if (current != null && PictureInPictureActivity.report(current)) return
+    val session =
+      current
+        ?: PictureInPictureSession(
+          attach = { surface -> activePlayer.setVideoTextureView(surface) },
+          detach = { activePlayer.setVideoTextureView(texture) },
+          changed = { active, width, height ->
+            if (!active) pictureSession = null
+            events.picture(MediaPicture(active, width, height))
+          },
+          dismissed = { events.user(MediaAction("pause")) },
+          aspect = { pictureAspect() },
+        )
+    pictureSession = session
+    val bounds = Rect()
+    getGlobalVisibleRect(bounds)
+    PictureInPictureActivity.open(activity, session, bounds)
+  }
+
+  private fun pictureAspect(): Rational {
+    val size = activePlayer.videoSize
+    if (size.width <= 0 || size.height <= 0) return Rational(16, 9)
+    val value = size.width.toFloat() * size.pixelWidthHeightRatio / size.height
+    return when {
+      value > 2.39f -> Rational(239, 100)
+      value < 1 / 2.39f -> Rational(100, 239)
+      else -> Rational((value * 1000).toInt(), 1000)
+    }
+  }
+
+  override fun quality(): MediaQuality {
+    val counters = activePlayer.videoDecoderCounters ?: return MediaQuality(0, 0)
+    counters.ensureUpdated()
+    val dropped = counters.droppedBufferCount
+    return MediaQuality(counters.renderedOutputBufferCount + counters.skippedOutputBufferCount + dropped, dropped)
+  }
+
   override fun frame(previous: Int): MediaFrame? {
     val id = previous
-    val size = player.videoSize
-    if (size.width <= 0 || size.height <= 0 || !texture.isAvailable) return null
-    val bitmap = texture.getBitmap(size.width, size.height) ?: return null
+    if (stream.isAttached) return stream.frame(id)
+    val frameWidth = activePlayer.videoSize.width
+    val frameHeight = activePlayer.videoSize.height
+    if (frameWidth <= 0 || frameHeight <= 0 || !texture.isAvailable) return null
+    val bitmap = texture.getBitmap(frameWidth, frameHeight) ?: return null
     val buffer = ByteBuffer.allocateDirect(bitmap.byteCount)
     bitmap.copyPixelsToBuffer(buffer)
     bitmap.recycle()
-    val stored = CanvasBridge.putImage(id, size.width, size.height, buffer)
-    return if (stored == 0) null else MediaFrame(stored, size.width, size.height)
+    val stored = CanvasBridge.putImage(id, frameWidth, frameHeight, buffer)
+    return if (stored == 0) null else MediaFrame(stored, frameWidth, frameHeight)
   }
 
   private fun fitVideo() {
-    val size = player.videoSize
+    val size = activePlayer.videoSize
     val boxWidth = width.toFloat()
     val boxHeight = height.toFloat()
-    if (size.width <= 0 || size.height <= 0 || boxWidth <= 0 || boxHeight <= 0) return
-    val videoWidth = size.width * size.pixelWidthHeightRatio
-    val videoHeight = size.height.toFloat()
+    val videoWidth = if (stream.isAttached) stream.videoWidth.toFloat() else size.width * size.pixelWidthHeightRatio
+    val videoHeight = if (stream.isAttached) stream.videoHeight.toFloat() else size.height.toFloat()
+    if (videoWidth <= 0 || videoHeight <= 0 || boxWidth <= 0 || boxHeight <= 0) return
     val contain = min(boxWidth / videoWidth, boxHeight / videoHeight)
     val density = resources.displayMetrics.density
     val scale = when (fit) {
@@ -388,6 +529,7 @@ internal class SnMediaView(
     transform.setScale(drawnWidth / boxWidth, drawnHeight / boxHeight)
     transform.postTranslate(left, top)
     texture.setTransform(transform)
+    stream.setTransform(transform)
     posterView.scaleType = when (fit) {
       "fill" -> ImageView.ScaleType.FIT_XY
       "cover" -> ImageView.ScaleType.CENTER_CROP
@@ -440,6 +582,10 @@ internal class SnMediaView(
   override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
 
   override fun close() {
+    pictureSession?.let { PictureInPictureActivity.close(it) }
+    sourcePlayer?.close(texture)
+    sourcePlayer = null
+    stream.close()
     posterLoading?.dispose()
     main.removeCallbacks(ticker)
     dialog?.dismiss()

@@ -21,6 +21,7 @@ import {
 import { idl, slotted } from "#web/idl";
 import { clockBase, rawTime } from "#web/performance";
 import { pumpTiming, setTimingCore } from "#web/rendering";
+import { registerProperty } from "./css-rules.ts";
 import { highlightRegistry } from "./highlight.ts";
 import {
   cssNamespace,
@@ -46,6 +47,7 @@ type State = {
   kind: "script" | "css-animation" | "css-transition";
   name: string;
   target: number | null;
+  pseudo?: string;
   playState: AnimationPlayState;
   pending: boolean;
   currentTime: Wire;
@@ -609,6 +611,7 @@ class AnimationEffect {
 
 type EffectSlot = {
   element: SNElement | null;
+  pseudo: string | null;
   frames: Array<WireFrame>;
   timing: Partial<Record<string, unknown>>;
   composite: CompositeOperation;
@@ -650,6 +653,7 @@ class KeyframeEffect extends AnimationEffect {
     const { context } = creating;
     const slot: EffectSlot = {
       element: target,
+      pseudo: null,
       frames: framesOf(keyframes, context),
       timing: timingOf(options),
       composite: "replace",
@@ -677,8 +681,7 @@ class KeyframeEffect extends AnimationEffect {
   }
 
   get pseudoElement(): string | null {
-    effects.slot(this);
-    return null;
+    return effects.slot(this).pseudo;
   }
 
   get composite(): CompositeOperation {
@@ -1202,7 +1205,9 @@ function adopt(state: State): SNAnimation {
   const existing = wrapperOf(state.id);
   if (existing != null) return existing;
   const target = state.target == null ? null : elementById(state.target);
-  const animation = wrap(new KeyframeEffect(target ?? null, null), state);
+  const effect = new KeyframeEffect(target ?? null, null);
+  effects.slot(effect).pseudo = state.pseudo ?? null;
+  const animation = wrap(effect, state);
   bind(animation, state.id);
   refresh(animations.slot(animation), state);
   if (state.playState === "finished")
@@ -1334,6 +1339,34 @@ function list(scope: SNElement | null, isSubtree: boolean): Array<SNAnimation> {
   return states.map((state) => adopt(state));
 }
 
+export function timelineTime(): number {
+  return (call({ op: "time", raw: rawTime() }) as { now: number }).now;
+}
+
+export function smilAnimate(
+  target: SNElement,
+  keyframes: Array<Record<string, string | number>>,
+  options: Record<string, unknown>,
+): number | null {
+  if (nativeHost()?.animations == null) return null;
+  try {
+    const effect = new KeyframeEffect(target, keyframes, options);
+    const state = call({
+      op: "animate",
+      play: false,
+      smil: true,
+      ...effectWire(effect),
+    }) as State;
+    return state.id;
+  } catch {
+    return null;
+  }
+}
+
+export function smilControl(id: number, op: string, value?: number): void {
+  call({ op, id, value: encode(value) });
+}
+
 export function installAnimations(): Record<string, unknown> {
   setAnimator({ animate, list });
   Object.defineProperty(SNDocument.prototype, "timeline", {
@@ -1359,15 +1392,18 @@ export function installAnimations(): Record<string, unknown> {
     CSSNumericValue,
     CSSUnitValue,
     CSS: Object.defineProperty(
-      cssNamespace(
-        (name, value) =>
-          nativeHost()?.animations != null &&
-          (call(
-            value === undefined
-              ? { op: "supports", condition: name }
-              : { op: "supports", name, value },
-          ) as boolean),
-      ),
+      {
+        ...cssNamespace(
+          (name, value) =>
+            nativeHost()?.animations != null &&
+            (call(
+              value === undefined
+                ? { op: "supports", condition: name }
+                : { op: "supports", name, value },
+            ) as boolean),
+        ),
+        registerProperty,
+      },
       "highlights",
       { get: () => highlightRegistry, enumerable: true, configurable: true },
     ),

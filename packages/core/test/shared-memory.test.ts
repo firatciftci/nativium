@@ -1,4 +1,5 @@
 import { render } from "@nativium/svelte/headless";
+import process from "node:process";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Headless } from "@nativium/core/headless";
 import Counter from "./fixtures/Counter.svelte";
@@ -19,7 +20,7 @@ function failure(run: () => unknown): string {
   }
 }
 
-describe("cross-origin isolation", () => {
+describe.skipIf(process.platform === "win32")("cross-origin isolation", () => {
   it("hides SharedArrayBuffer from a document that isn't isolated", () => {
     session.app = render(Counter);
     expect(typeof Reflect.get(globalThis, "SharedArrayBuffer")).toBe(

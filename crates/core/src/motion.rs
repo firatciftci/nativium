@@ -30,7 +30,7 @@ pub const NAMES: [&str; 22] = [
 ];
 
 const INITIAL: [&str; 22] = [
-    "all", "0s", "ease", "0s", "normal", "none", "0s", "ease", "0s", "1", "normal", "none",
+    "all", "0s", "ease", "0s", "normal", "none", "auto", "ease", "0s", "1", "normal", "none",
     "running", "replace", "auto", "normal", "normal", "none", "block", "none", "block", "auto",
 ];
 
@@ -43,6 +43,19 @@ const EASINGS: [&str; 5] = ["ease", "linear", "ease-in", "ease-out", "ease-in-ou
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Motion(pub [Vec<String>; 22]);
+
+impl Motion {
+    pub fn may_animate_independent(&self) -> bool {
+        let column = |name: &str| &self.0[index(name).expect("motion name")];
+        column("animation-name").iter().any(|name| name != "none")
+            || (column("transition-duration")
+                .iter()
+                .any(|value| value != "0s")
+                && column("transition-property")
+                    .iter()
+                    .any(|name| matches!(name.as_str(), "all" | "visibility" | "pointer-events")))
+    }
+}
 
 impl Default for Motion {
     fn default() -> Self {
@@ -207,6 +220,7 @@ fn normalize(kind: usize, item: &str) -> Option<String> {
     let keyword = |list: &[&str]| list.contains(&item).then(|| item.to_owned());
     match kind {
         0 => is_name(item).then(|| item.to_ascii_lowercase()),
+        6 if item.eq_ignore_ascii_case("auto") => Some("auto".to_owned()),
         1 | 6 => time(item).filter(|t| *t >= 0.0).map(time_css),
         3 | 8 => time(item).map(time_css),
         2 | 7 => easing(item),
@@ -275,7 +289,17 @@ pub fn copy(motion: &mut Motion, name: &str, from: &Motion) {
 }
 
 pub fn css_value(motion: &Motion, name: &str) -> Option<String> {
-    index(name).map(|kind| motion.0[kind].join(", "))
+    let kind = index(name)?;
+    if kind == 6 && motion.0[14] == ["auto"] {
+        return Some(
+            motion.0[6]
+                .iter()
+                .map(|value| if value == "auto" { "0s" } else { value })
+                .collect::<Vec<&str>>()
+                .join(", "),
+        );
+    }
+    Some(motion.0[kind].join(", "))
 }
 
 fn shorthand_item(first: usize, item: &str) -> Option<Vec<String>> {
@@ -288,6 +312,8 @@ fn shorthand_item(first: usize, item: &str) -> Option<Vec<String>> {
                 || (word.starts_with("--") && slots[0].is_some()));
         let (slot, value) = if is_timeline {
             (8, normalize(14, word)?)
+        } else if first != 0 && word.eq_ignore_ascii_case("auto") && slots[1].is_none() {
+            (1, "auto".to_owned())
         } else if let Some(seconds) = time(word) {
             (if slots[1].is_none() { 1 } else { 3 }, time_css(seconds))
         } else if let Some(curve) = easing(word) {

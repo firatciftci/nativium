@@ -39,6 +39,7 @@ NS_SWIFT_SENDABLE
 typedef struct {
   void *_Nullable (*_Nonnull open)(SNWorkerLink *link);
   void (*_Nonnull close)(void *context);
+  void (*_Nonnull release)(void *context);
   double (*_Nonnull bind)(void *context, const char *name, const char *hash);
   SNNativeCall call;
   SNNativeObserve observe;
@@ -54,6 +55,10 @@ NS_SWIFT_UI_ACTOR
 - (void)engineDidApply;
 - (NSData *)engineLayout;
 - (NSString *)engineScreenshot;
+- (void)engineSnapshot:(NSString *)request NS_SWIFT_NAME(engineSnapshot(_:));
+- (void)engineBeginPrintScope:(uint32_t)scope title:(NSString *)title NS_SWIFT_NAME(engineBeginPrint(scope:title:));
+- (void)engineEndPrint;
+- (void)engineLoadLazyImages;
 - (NSString *)engineReader;
 - (void)engineTapAtX:(double)x y:(double)y surface:(uint32_t)surface NS_SWIFT_NAME(engineTap(x:y:surface:));
 - (void)enginePress:(NSString *)keys held:(BOOL)held NS_SWIFT_NAME(enginePress(_:held:));
@@ -67,9 +72,16 @@ NS_SWIFT_UI_ACTOR
 - (void)engineSetEnv:(NSDictionary<NSString *, NSNumber *> *)env;
 - (void)engineSend:(NSString *)text;
 - (void)engineReload:(nullable NSString *)url;
+- (void)enginePrerender:(NSString *)url;
+- (void)engineCancelPrerender:(NSString *)url;
 - (NSString *)engineCookie:(NSString *)url;
+- (NSString *)engineCookieList:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
+- (nullable NSString *)engineDialog:(NSInteger)kind
+                            message:(NSString *)message
+                              value:(NSString *)value
+                              title:(NSString *)title NS_SWIFT_NAME(engineDialog(_:message:value:title:));
 - (void)engineFocus:(uint32_t)target;
 - (void)engineBlur:(uint32_t)target;
 - (void)engineScrollTo:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(engineScrollTo(_:x:y:));
@@ -79,6 +91,7 @@ NS_SWIFT_UI_ACTOR
 - (NSString *)engineStorageLoad:(NSInteger)scope NS_SWIFT_NAME(engineStorageLoad(_:));
 - (void)engineStorageSet:(NSString *)key value:(nullable NSString *)value scope:(NSInteger)scope NS_SWIFT_NAME(engineStorageSet(_:value:scope:));
 - (void)engineStorageClear:(NSInteger)scope NS_SWIFT_NAME(engineStorageClear(_:));
+- (double)engineStorageVersion:(NSInteger)scope NS_SWIFT_NAME(engineStorageVersion(_:));
 - (void)engineRequest:(uint32_t)request
                method:(NSString *)method
                   url:(NSString *)url
@@ -140,6 +153,8 @@ NS_SWIFT_UI_ACTOR
 - (BOOL)back;
 - (BOOL)allowsLoad:(NSString *)directive url:(NSString *)url NS_SWIFT_NAME(allowsLoad(_:url:));
 - (void)visibility:(BOOL)hidden;
+- (void)markPrerendering;
+- (void)activate;
 - (void)keyboard:(double)inset;
 @property(nonatomic, readonly) double frameLag;
 - (void)setScroll:(uint32_t)target x:(double)x y:(double)y NS_SWIFT_NAME(setScroll(_:x:y:));

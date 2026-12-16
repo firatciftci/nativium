@@ -1,5 +1,6 @@
 import { host } from "#host";
 import { FAMILY_REPORTER } from "#native/linked";
+import { beforeActivation, isPrerendering } from "#web/prerender";
 import type { Log, Message, Platform } from "./protocol.ts";
 import type { Clock, DevState } from "./state.ts";
 import { setDevState } from "./state.ts";
@@ -127,7 +128,7 @@ class VirtualClock implements Clock {
 
 const clock = new VirtualClock();
 const intervals = new Map<number, number>();
-export const state: DevState = { logs, clock };
+export const state: DevState = { logs, clock, waiting: [] };
 setDevState(state);
 performance.now = () => clock.now();
 Object.assign(globalThis, {
@@ -187,6 +188,10 @@ export function listen(receive: (message: Message) => void): void {
       platform,
       name: native.name ?? platform,
       ...(native.app != null && { app: native.app }),
+      ...(isPrerendering() && { isPrerendering: true }),
     },
+  });
+  beforeActivation(() => {
+    send({ channel: "activated" });
   });
 }

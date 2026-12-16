@@ -123,6 +123,10 @@ function resolvePaths(config: NativeConfig, directory: string): Tree {
     ...config.android,
     proguard: config.android?.proguard?.map((file) => resolve(file)),
     resources: config.android?.resources?.map((file) => resolve(file)),
+    googleServices:
+      config.android?.googleServices == null
+        ? undefined
+        : resolve(config.android.googleServices),
   };
   Reflect.deleteProperty(ios, "sources");
   Reflect.deleteProperty(android, "sources");

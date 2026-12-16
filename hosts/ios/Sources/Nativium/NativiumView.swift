@@ -11,12 +11,21 @@ private let measure: SnMeasure = { context, text, font in
   return Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue().measure(text, font.pointee)
 }
 
+private let carets: SnCarets = { context, text, font, rtl, out, count in
+  guard let context, let font, let out else { return }
+  Unmanaged<TextEngine>.fromOpaque(context).takeUnretainedValue()
+    .carets(text, font.pointee, rtl, UnsafeMutableBufferPointer(start: out, count: count))
+}
+
 @MainActor
 @_spi(Dev) public final class NativiumView: UIView, SNEngineDelegate, TextControlOwner, UIScrollViewDelegate,
   UIGestureRecognizerDelegate
 {
   public var onSend: ((String) -> Void)?
   public var onReload: (() -> Void)?
+  public var onPrerender: ((URL) -> Void)?
+  public var onCancelPrerender: ((URL) -> Void)?
+  public private(set) var isPrerendering = false
   let baseURL: URL?
   let files: URL?
   public private(set) var url: URL?
@@ -45,6 +54,7 @@ private let measure: SnMeasure = { context, text, font in
     container: { [unowned self] surface in surface == noNode ? self : overlays.container(surface) })
   private var sweep: FrameProbe?
   private var core: OpaquePointer
+  private var staleCaptures: Set<UInt32> = []
   private var engine: SNEngine?
   private var script: (data: Data, sourceURL: String)?
   private var isEvaluated = false
@@ -66,18 +76,19 @@ private let measure: SnMeasure = { context, text, font in
   public init(
     origin: String = Bundle.main.bundleIdentifier ?? "app", baseURL: URL? = nil, url: URL? = nil, files: URL? = nil
   ) {
-    stores = [Storage(origin: origin), Storage(origin: "\(origin) cache")]
+    stores = [Storage.of(origin: origin), Storage.of(origin: "\(origin) cache", isShared: true)]
     data = DataStore.of(origin: "\(origin) data")
+    BackgroundSync.pages += 1
     self.baseURL = baseURL
     self.url = url ?? baseURL
     self.files = files
     fonts = FontLoader(base: baseURL)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     super.init(frame: .zero)
     textEngine.want = { [weak self] face in self?.want(face) }
     CanvasText.install(textEngine)
     fonts.local = { [weak self] url in self?.bundled(url) }
-    transport.local = { [weak self] url in self?.bundled(url) }
+    transport.local = { [weak self] url, method in self?.route(url, method: method) }
     fonts.decode = { [weak self] data in self?.decodeFont(data) ?? Data() }
     fonts.onLoad = { [weak self] in self?.fontsLoaded() }
     fonts.onStatus = { [weak self] face in self?.fontStatus(face) }
@@ -89,6 +100,7 @@ private let measure: SnMeasure = { context, text, font in
     isMultipleTouchEnabled = false
     root.delegate = self
     addSubview(root)
+    addSubview(renderer.transitions.layer)
     touches.onBegan = { [weak self] point in self?.pressed = self?.press(at: point) }
     touches.onMoved = { [weak self] point in
       guard let self, let target = pressed else { return }
@@ -106,8 +118,6 @@ private let measure: SnMeasure = { context, text, font in
     selectionOverlay.module = { [unowned self] in modules.instance(EditorHost.self) }
     contentEditor.module = selectionOverlay.module
     selectionOverlay.presenter = { [unowned self] in overlays.presenter() }
-    selectionOverlay.fragment = { [unowned self] id in renderer.entries[id].map { ($0.node, $0.effects.text) } }
-    selectionOverlay.engine = textEngine
     touches.ignores = { [unowned self] touch in selectionOverlay.handle(at: touch.location(in: selectionOverlay)) != nil }
     longPress.cancelsTouchesInView = false
     longPress.delegate = self
@@ -171,6 +181,7 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   isolated deinit {
+    BackgroundSync.pages -= 1
     modules.reset()
     transport.invalidate()
     engine = nil
@@ -184,7 +195,27 @@ private let measure: SnMeasure = { context, text, font in
       files: files?.path ?? "", delegate: self)
     transport.engine = engine
     modules.attach(engine)
+    if isPrerendering { engine.markPrerendering() }
     return engine
+  }
+
+  public func prerender() {
+    isPrerendering = true
+    engine?.markPrerendering()
+  }
+
+  public func activate() {
+    guard isPrerendering else { return }
+    isPrerendering = false
+    engine?.activate()
+  }
+
+  nonisolated func route(_ url: URL, method: String) -> LocalRoute? {
+    guard files != nil, let baseURL, url.scheme == baseURL.scheme, url.host == baseURL.host, url.port == baseURL.port
+    else { return nil }
+    if method == "GET" || method == "HEAD", let file = bundled(url) { return .file(file) }
+    let isServed = !(baseURL.scheme == "https" && baseURL.host == "localhost" && baseURL.port == nil)
+    return isServed ? nil : .missing
   }
 
   nonisolated func bundled(_ url: URL) -> URL? {
@@ -213,7 +244,7 @@ private let measure: SnMeasure = { context, text, font in
     modules.reset()
     engine = nil
     sn_core_free(core)
-    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure)
+    core = sn_core_new(Unmanaged.passUnretained(textEngine).toOpaque(), measure, carets)
     engine = makeEngine()
     renderer.reset()
     accessibility.reset()
@@ -230,12 +261,38 @@ private let measure: SnMeasure = { context, text, font in
   }
 
   public func receive(_ text: String) {
+    if text.contains("\"op\":\"answer\"") {
+      answerDialog(text)
+      return
+    }
     engine?.receive(text)
+  }
+
+  private func answerDialog(_ text: String) {
+    guard let message = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+      let id = message["id"] as? Int
+    else { return }
+    let args = message["args"] as? [String] ?? []
+    var reply: [String: Any] = ["channel": "result", "id": id]
+    if let open = openDialog {
+      if args.first == "accept" {
+        let typed = args.count > 1 ? args[1] : open.controller.textFields?.first?.text ?? ""
+        open.state.answer = open.kind == 2 ? typed : ""
+      }
+      open.state.isAnswered = true
+      open.controller.dismiss(animated: false)
+      reply["value"] = ["answered": args.first ?? ""]
+    } else {
+      reply["error"] = "no dialog is open"
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: reply) else { return }
+    engineSend(String(decoding: data, as: UTF8.self))
   }
 
   override public func layoutSubviews() {
     super.layoutSubviews()
     if root.frame != bounds { root.frame = bounds }
+    if renderer.transitions.layer.frame != bounds { renderer.transitions.layer.frame = bounds }
     if selectionOverlay.frame != bounds { selectionOverlay.frame = bounds }
     if contentEditor.frame != bounds { contentEditor.frame = bounds }
     syncEnv()
@@ -437,10 +494,14 @@ private let measure: SnMeasure = { context, text, font in
     syncFonts()
     let start = CACurrentMediaTime()
     let changes = sn_core_changes(core)
+    let stale = sn_core_stale_captures(core)
+    if let base = stale.ptr { staleCaptures.formUnion(UnsafeBufferPointer(start: base, count: stale.len)) }
     let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
+    renderer.transitions.damage(changes, renderer: renderer)
     let canvas = renderer.apply(changes)
+    renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()
@@ -545,7 +606,15 @@ private let measure: SnMeasure = { context, text, font in
   func allowsPan(at point: CGPoint, along delta: CGPoint) -> Bool {
     let id = hit(at: point, surface: noNode)
     guard id != noNode else { return true }
-    return sn_core_touch_action(core, id) & (abs(delta.x) > abs(delta.y) ? 1 : 2) != 0
+    let needed: UInt8 =
+      switch (abs(delta.x) > abs(delta.y), delta.x > 0, delta.y > 0) {
+      case _ where delta == .zero: 15
+      case (true, true, _): 1
+      case (true, false, _): 2
+      case (false, _, true): 4
+      case (false, _, false): 8
+      }
+    return sn_core_touch_action(core, id) & needed != 0
   }
 
   func hitView(at point: CGPoint, surface: UInt32) -> UIView? {
@@ -696,6 +765,7 @@ private let measure: SnMeasure = { context, text, font in
 
   @objc private func didEnterBackground() {
     flushStorage()
+    BackgroundSync.schedule()
     engine?.visibility(true)
     Restoration.save()
   }
@@ -818,6 +888,8 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineDidApply() {
     render()
+    renderer.transitions.refresh(renderer: renderer, stale: staleCaptures)
+    staleCaptures.removeAll()
     if !isDrawn, renderer.entries.count > 3 {
       isDrawn = true
       DispatchQueue.main.async { log.notice("first frame \(Self.sinceLaunch(), privacy: .public) ms") }
@@ -849,7 +921,7 @@ private let measure: SnMeasure = { context, text, font in
   ) -> Array<Any> {
     Transport.requestSync(
       method, url: url, headers: headers, body: body, timeout: timeout, credentials: credentials,
-      file: URL(string: url).flatMap(bundled))
+      local: URL(string: url).flatMap { route($0, method: method) })
   }
 
   public func engineCancelRequest(_ request: UInt32) {
@@ -1018,6 +1090,131 @@ private let measure: SnMeasure = { context, text, font in
     if !rest.isEmpty { super.pressesCancelled(rest, with: event) }
   }
 
+  public func engineSnapshot(_ request: String) {
+    renderer.transitions.request(request, renderer: renderer)
+  }
+
+  private var printTitle = ""
+
+  public func engineBeginPrint(scope: UInt32, title: String) {
+    let paper = printPaper()
+    var margins = Array(repeating: Float(96 / 2.54), count: 4)
+    printTitle = title
+    sn_core_begin_print(core, Float(paper.width), Float(paper.height), &margins, scope)
+  }
+
+  public func engineLoadLazyImages() {
+    renderer.images.startAll()
+  }
+
+  public func engineEndPrint() {
+    let job = printJob()
+    sn_core_end_print(core)
+    scheduleRender()
+    guard let job else { return }
+    let title = printTitle
+    Task { @MainActor in
+      let deadline = Date().addingTimeInterval(10)
+      while Date() < deadline {
+        job.printer.showImages()
+        if job.printer.images.isSettled { break }
+        try? await Task.sleep(for: .milliseconds(50))
+      }
+      job.target.layoutIfNeeded()
+      let info = UIPrintInfo(dictionary: nil)
+      info.jobName = title
+      info.outputType = .general
+      let controller = UIPrintInteractionController.shared
+      controller.printInfo = info
+      controller.printingItem = job.pdf()
+      controller.present(animated: true)
+    }
+  }
+
+  private struct PrintJob {
+    let printer: Renderer
+    let target: UIView
+    let origin: CGPoint
+    let pages: Array<Array<CGFloat>>
+    let repeated: Array<UInt32>
+    let margins: Array<(page: Int, line: CTLine, origin: CGPoint, color: CGColor?)>
+
+    @MainActor func pdf() -> Data {
+      let first = pages[0]
+      let points = 72.0 / 96.0
+      let bounds = CGRect(x: 0, y: 0, width: first[1] * points, height: first[2] * points)
+      return UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+        for (index, page) in pages.enumerated() {
+          context.beginPage(withBounds: CGRect(x: 0, y: 0, width: page[1] * points, height: page[2] * points), pageInfo: [:])
+          let canvas = context.cgContext
+          canvas.scaleBy(x: points, y: points)
+          canvas.clip(to: CGRect(x: 0, y: 0, width: page[1], height: page[2]))
+          canvas.saveGState()
+          canvas.translateBy(x: origin.x, y: origin.y - page[0])
+          target.layer.render(in: canvas)
+          canvas.restoreGState()
+          for margin in margins where margin.page == index {
+            guard let color = margin.color else { continue }
+            canvas.saveGState()
+            canvas.setFillColor(color)
+            canvas.translateBy(x: margin.origin.x, y: margin.origin.y)
+            canvas.scaleBy(x: 1, y: -1)
+            canvas.textPosition = .zero
+            CTLineDraw(margin.line, canvas)
+            canvas.restoreGState()
+          }
+          guard page[0] > first[0] else { continue }
+          for id in repeated {
+            guard let view = printer.view(id) else { continue }
+            let frame = view.convert(view.bounds, to: target)
+            canvas.saveGState()
+            canvas.translateBy(x: origin.x + frame.minX, y: origin.y + frame.minY - first[0])
+            view.layer.render(in: canvas)
+            canvas.restoreGState()
+          }
+        }
+      }
+    }
+  }
+
+  private func printJob() -> PrintJob? {
+    let geometry = sn_core_page_geometry(core)
+    let values = UnsafeBufferPointer(start: geometry.ptr, count: geometry.len).map { CGFloat($0) }
+    let pages = stride(from: 0, to: values.count - 6, by: 7).map { Array(values[$0 ..< $0 + 7]) }
+    guard let first = pages.first, let last = pages.last else { return nil }
+    let repeats = sn_core_page_repeats(core)
+    let repeated = Array(UnsafeBufferPointer(start: repeats.ptr, count: repeats.len))
+    let root = sn_core_print_root(core)
+    let placed = sn_core_page_margins(core)
+    let margins = UnsafeBufferPointer(start: placed.ptr, count: placed.len).map { margin in
+      (
+        page: Int(margin.page), line: textEngine.line(String(margin.text), style: TextStyle(margin.font)),
+        origin: CGPoint(x: CGFloat(margin.x), y: CGFloat(margin.baseline)), color: margin.color.cgColor
+      )
+    }
+    let sheet = Scroller(nodeID: 0)
+    sheet.frame = CGRect(x: 0, y: 0, width: pages.map { $0[1] }.max() ?? first[1], height: last[0] + last[2])
+    let printer = Renderer(owner: self, root: sheet, text: textEngine)
+    _ = printer.apply(sn_core_print_changes(core))
+    sheet.layoutIfNeeded()
+    guard root.node != UInt32.max else {
+      return PrintJob(
+        printer: printer, target: sheet, origin: .zero, pages: pages, repeated: repeated, margins: margins)
+    }
+    guard let target = printer.view(root.node) else { return nil }
+    return PrintJob(
+      printer: printer, target: target, origin: CGPoint(x: CGFloat(root.x), y: CGFloat(root.y)), pages: pages,
+      repeated: repeated, margins: margins)
+  }
+
+  private func printPaper() -> CGSize {
+    let letter: Set<String> = ["US", "CA", "MX", "PH", "CL", "CO", "VE", "PR"]
+    if let region = Locale.current.region?.identifier, letter.contains(region) {
+      return CGSize(width: 816, height: 1056)
+    }
+    return CGSize(width: 210 / 25.4 * 96, height: 297 / 25.4 * 96)
+  }
+
   public func engineScreenshot() -> String {
     let format = UIGraphicsImageRendererFormat(for: traitCollection)
     format.preferredRange = .standard
@@ -1128,22 +1325,71 @@ private let measure: SnMeasure = { context, text, font in
     engineReload(url.absoluteString)
   }
 
+  private func sameOrigin(_ url: String) -> URL? {
+    guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
+      baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
+    else { return nil }
+    return next
+  }
+
   public func engineReload(_ url: String?) {
     if let url {
-      guard let next = URL(string: url, relativeTo: baseURL)?.absoluteURL,
-        baseURL.map({ $0.scheme == next.scheme && $0.host == next.host && $0.port == next.port }) ?? true
-      else { return }
+      guard let next = sameOrigin(url) else { return }
       self.url = next
     }
     DispatchQueue.main.async { [weak self] in self?.onReload?() }
+  }
+
+  public func enginePrerender(_ url: String) {
+    guard let next = sameOrigin(url) else { return }
+    DispatchQueue.main.async { [weak self] in self?.onPrerender?(next) }
+  }
+
+  public func engineCancelPrerender(_ url: String) {
+    guard let next = sameOrigin(url) else { return }
+    DispatchQueue.main.async { [weak self] in self?.onCancelPrerender?(next) }
   }
 
   public func engineCookie(_ url: String) -> String {
     Transport.cookie(for: url)
   }
 
+  public func engineCookieList(_ url: String) -> String {
+    Transport.cookieList(for: url)
+  }
+
   public func engineSetCookie(_ cookie: String, url: String) {
     Transport.setCookie(cookie, for: url)
+  }
+
+  private var openDialog: (controller: UIAlertController, state: DialogState, kind: Int)?
+
+  public func engineDialog(_ kind: Int, message: String, value: String, title: String) -> String? {
+    guard let presenter = presenter() else { return nil }
+    let strings = Bundle(for: UIApplication.self)
+    let controller = UIAlertController(title: title.isEmpty ? nil : title, message: message, preferredStyle: .alert)
+    let state = DialogState()
+    if kind == 2 {
+      controller.addTextField { field in field.text = value }
+    }
+    if kind != 0 {
+      controller.addAction(
+        UIAlertAction(title: strings.localizedString(forKey: "Cancel", value: "Cancel", table: nil), style: .cancel) { _ in
+          state.isAnswered = true
+        })
+    }
+    controller.addAction(
+      UIAlertAction(title: strings.localizedString(forKey: "OK", value: "OK", table: nil), style: .default) { [weak controller] _ in
+        state.answer = kind == 2 ? controller?.textFields?.first?.text ?? "" : ""
+        state.isAnswered = true
+      })
+    presenter.present(controller, animated: !UIAccessibility.isReduceMotionEnabled)
+    openDialog = (controller, state, kind)
+    defer { openDialog = nil }
+    while !state.isAnswered, controller.presentingViewController != nil || controller.isBeingPresented {
+      _ = CFRunLoopRunInMode(.defaultMode, 0.1, true)
+    }
+    return state.answer
   }
 
   public func engineOpenURL(_ url: String) {
@@ -1222,6 +1468,10 @@ private let measure: SnMeasure = { context, text, font in
 
   public func engineStorageSet(_ key: String, value: String?, scope: Int) {
     stores[scope].set(key, value: value)
+  }
+
+  public func engineStorageVersion(_ scope: Int) -> Double {
+    stores[scope].version
   }
 
   public func engineStorageClear(_ scope: Int) {
@@ -1424,4 +1674,10 @@ private final class Drag {
     send(point, step < steps ? .moved : .ended)
     if step >= steps { timer?.invalidate() }
   }
+}
+
+@MainActor
+private final class DialogState {
+  var answer: String?
+  var isAnswered = false
 }

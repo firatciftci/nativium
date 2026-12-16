@@ -147,6 +147,19 @@ internal object BundleUpdates {
     return (chosen ?: base).also { source = it }
   }
 
+  fun peek(context: Context, assets: String): BundleSource {
+    source?.let { return it }
+    val base = BundleSource.Assets(context, assets)
+    val root = File(context.filesDir, UPDATES)
+    val baseManifest = manifest(base)
+    val chosen =
+      load(root).active?.let { BundleSource.Folder(File(root, it)) }?.takeIf { folder ->
+        val next = manifest(folder)
+        next != null && baseManifest != null && next.runtime == baseManifest.runtime && next.created > baseManifest.created
+      }
+    return chosen ?: base
+  }
+
   fun ready() {
     val root = root ?: return
     val state = load(root)

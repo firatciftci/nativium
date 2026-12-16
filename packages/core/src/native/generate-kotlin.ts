@@ -688,7 +688,8 @@ function viewParts(spec: Spec, chosen?: KotlinView): Array<string> {
     const params = [
       ...leading,
       ...method.params.map(
-        (param) => `${name(param.name)}: ${kotlinType(param.type)}`,
+        (param) =>
+          `${name(param.name)}: ${isBorrowed(param.type, method) ? "java.nio.ByteBuffer" : kotlinType(param.type)}`,
       ),
     ].join(", ");
     const returns =

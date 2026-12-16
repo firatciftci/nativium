@@ -13,6 +13,85 @@ pub(crate) struct Letter {
     pub units: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Sink {
+    Omitted,
+    Drop,
+    Raise,
+    Lines(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct InitialLetter {
+    pub size: f32,
+    pub sink: Sink,
+    pub ink: [f32; 4],
+    pub face: f32,
+}
+
+impl InitialLetter {
+    pub(crate) fn parse(value: &str, units: &crate::values::Units) -> Option<Option<Self>> {
+        if value.eq_ignore_ascii_case("normal") {
+            return Some(None);
+        }
+        let words = crate::values::split_top_level(value, ' ');
+        let words: Vec<&str> = words.into_iter().filter(|word| !word.is_empty()).collect();
+        let keyword = |word: &str| {
+            if word.eq_ignore_ascii_case("drop") {
+                Some(Sink::Drop)
+            } else if word.eq_ignore_ascii_case("raise") {
+                Some(Sink::Raise)
+            } else {
+                None
+            }
+        };
+        let (size, sink) = match words.as_slice() {
+            [size] => (*size, Sink::Omitted),
+            [first, second] => {
+                if let Some(sink) = keyword(first) {
+                    (*second, sink)
+                } else if let Some(sink) = keyword(second) {
+                    (*first, sink)
+                } else {
+                    let lines = crate::values::integer(second, units)?;
+                    if lines < 1 {
+                        return None;
+                    }
+                    (*first, Sink::Lines(lines as u32))
+                }
+            }
+            _ => return None,
+        };
+        let size = crate::values::number(size, units)?;
+        (size >= 1.0).then_some(Some(Self {
+            size,
+            sink,
+            ink: [0.0; 4],
+            face: 0.0,
+        }))
+    }
+
+    pub(crate) fn sink(self) -> f32 {
+        match self.sink {
+            Sink::Omitted | Sink::Drop => self.size.floor(),
+            Sink::Raise => 1.0,
+            Sink::Lines(lines) => lines as f32,
+        }
+    }
+}
+
+impl std::fmt::Display for InitialLetter {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str(&crate::values::serialize_number(self.size))?;
+        match self.sink {
+            Sink::Omitted => Ok(()),
+            Sink::Drop => out.write_str(" drop"),
+            Sink::Raise => out.write_str(" raise"),
+            Sink::Lines(lines) => write!(out, " {lines}"),
+        }
+    }
+}
+
 fn is_punctuation(ch: char) -> bool {
     let code = u32::from(ch);
     PUNCTUATION
@@ -67,7 +146,7 @@ fn letter_length(text: &str) -> Extent {
     Extent::Letter(units(rest))
 }
 
-fn is_atomic(element: &Element) -> bool {
+pub(crate) fn is_atomic(element: &Element) -> bool {
     element.svg && element.tag == "svg"
         || !element.svg
             && matches!(
@@ -117,7 +196,7 @@ impl Core {
         parent: NodeId,
         rem: f32,
         initial: &ComputedStyle,
-    ) -> Option<ComputedStyle> {
+    ) -> Option<(ComputedStyle, ComputedStyle)> {
         let parent = self.styles[parent].as_ref()?;
         let lookup = container::Lookup {
             tree: &self.tree,
@@ -128,7 +207,7 @@ impl Core {
             viewport: [self.env.width, self.env.height],
             measurer: self.measurer.as_ref(),
         };
-        let mut style = self.styler.compute_pseudo(
+        let specified = self.styler.compute_pseudo(
             &lookup,
             block,
             PseudoElement::FirstLetter,
@@ -136,13 +215,84 @@ impl Core {
             initial,
             &self.env,
         )?;
+        let mut style = specified.clone();
+        if style.initial_letter.is_some() {
+            style.float = Float::Left;
+            if self.styles[block]
+                .as_ref()
+                .is_some_and(|paragraph| paragraph.rtl)
+            {
+                style.float = Float::Right;
+            }
+        }
         style.display = if style.float == Float::None {
             Display::Inline
         } else {
             Display::Block
         };
         style.position = Position::Static;
-        Some(style)
+        Some((specified, style))
+    }
+
+    fn size_initial_letter(&self, block: NodeId, text: &str, style: &mut ComputedStyle) {
+        let Some(mut letter) = style.initial_letter else {
+            return;
+        };
+        let Some(paragraph) = self.styles[block].as_ref() else {
+            return;
+        };
+        let measurer = self.measurer.as_ref();
+        let face = measurer.measure("", style);
+        letter.face = face.ascent + face.descent;
+        let metrics = measurer.measure("", paragraph);
+        let line = paragraph.used_line_height(metrics.line_height);
+        let desired = line * (letter.size - 1.0) + metrics.cap_height;
+        let cap = face.cap_height;
+        if cap > 0.0 {
+            let mut probe = style.clone();
+            probe.font_size = desired * style.font_size / cap;
+            while probe.font_size > 1.0 {
+                if measurer.measure("", &probe).cap_height <= desired + 1e-3 {
+                    style.font_size = probe.font_size;
+                    break;
+                }
+                probe.font_size -= 1.0;
+            }
+        }
+        let font = measurer.measure(text, style);
+        let bounds = crate::canvas::text::source()
+            .run(&crate::canvas::text::TextRequest {
+                text,
+                font: &crate::canvas::text::FontSpec {
+                    family: style.font_family.to_string(),
+                    size: style.font_size,
+                    weight: style.font_weight.round() as u16,
+                    italic: style.italic,
+                    ..crate::canvas::text::FontSpec::default()
+                },
+                letter_spacing: style.letter_spacing,
+                word_spacing: 0.0,
+                kerning: true,
+                rtl: style.rtl,
+            })
+            .path
+            .map(|path| path.bounds());
+        letter.ink = bounds.map_or([0.0, -font.ascent, font.width, font.descent], |bounds| {
+            [
+                (bounds.left() * 64.0).floor() / 64.0,
+                bounds.top().floor(),
+                (bounds.right() * 64.0).ceil() / 64.0,
+                (bounds.bottom() * 64.0).ceil() / 64.0,
+            ]
+        });
+        style.initial_letter = Some(letter);
+        style.line_height = crate::style::LineHeight::Px(letter.ink[3] - letter.ink[1]);
+        style.vertical_align = crate::style::VerticalAlign::Baseline;
+        style.text_indent = crate::values::Len::px(-letter.ink[0]);
+        if style.width.is_none() {
+            style.width = Some(crate::values::Len::px(letter.ink[2] - letter.ink[0]));
+            style.box_sizing = taffy::BoxSizing::ContentBox;
+        }
     }
 
     fn letter_text(&self, block: NodeId) -> Option<(NodeId, u32)> {
@@ -230,7 +380,8 @@ impl Core {
             let Some(parent) = self.tree.node(text).parent else {
                 continue;
             };
-            let Some(mut style) = self.letter_style(block, parent, rem, initial) else {
+            let Some((specified, mut style)) = self.letter_style(block, parent, rem, initial)
+            else {
                 self.drop_letter(block);
                 continue;
             };
@@ -256,12 +407,6 @@ impl Core {
             };
             self.styles.ensure(&self.tree, None);
             self.restyle.ensure(&self.tree, 0);
-            if self.styles[pseudo].as_ref() != Some(&style) {
-                style.settle_flow();
-                self.changes.styles.push(pseudo);
-                self.styles[pseudo] = Some(style);
-                self.pseudo_changed(pseudo);
-            }
             let Kind::Text(raw) = &self.tree.node(text).kind else {
                 continue;
             };
@@ -273,6 +418,18 @@ impl Core {
                     taken <= units
                 })
                 .collect();
+            if style.initial_letter.is_some() {
+                self.letter_specified.insert(pseudo, specified);
+            } else {
+                self.letter_specified.remove(&pseudo);
+            }
+            self.size_initial_letter(block, &prefix, &mut style);
+            if self.styles[pseudo].as_ref() != Some(&style) {
+                style.settle_flow();
+                self.changes.styles.push(pseudo);
+                self.styles[pseudo] = Some(style);
+                self.pseudo_changed(pseudo);
+            }
             self.set_pseudo_texts(pseudo, vec![prefix]);
             if kept.is_none_or(|letter| letter.units != units) {
                 self.layout.letters.insert(text, units);
@@ -293,6 +450,7 @@ impl Core {
         let Some(letter) = self.letters.remove(&block) else {
             return;
         };
+        self.letter_specified.remove(&letter.pseudo);
         if self.tree.get(letter.pseudo).is_some() {
             self.pseudo_changed(letter.pseudo);
             self.a11y.detach(&self.tree, letter.pseudo);

@@ -80,6 +80,25 @@
     style="margin-top: auto; margin-bottom: auto; height: 80px; width: 20px; background: plum"
   ></div>
 </div>
+<div class="row" style="width: 100px; height: 40px; overflow: auto">
+  <div
+    style="margin-top: auto; height: 60px; width: 20px; background: tan"
+  ></div>
+  <div
+    style="margin-bottom: auto; height: 70px; width: 20px; background: plum"
+  ></div>
+  <div
+    style="margin-block: auto; height: 90px; width: 20px; background: tan"
+  ></div>
+</div>
+<div class="column" style="width: 40px; height: 100px; overflow: auto">
+  <div
+    style="margin-left: auto; width: 60px; height: 20px; background: tan"
+  ></div>
+  <div
+    style="margin-right: auto; width: 70px; height: 20px; background: plum"
+  ></div>
+</div>
 <div
   class="row"
   style="width: 100px; justify-content: space-between; flex-wrap: nowrap"

@@ -1,4 +1,4 @@
-import type { ReadableStream } from "web-streams-polyfill";
+import type { ReadableStream, TransformStream } from "web-streams-polyfill";
 import { idl, slotted } from "./idl.ts";
 import { part } from "./parts.ts";
 
@@ -64,6 +64,70 @@ function fileOf(file: File): { name: string; lastModified: number } {
   return fields;
 }
 
+function streamClass(): typeof ReadableStream {
+  const global: unknown = Reflect.get(globalThis, "ReadableStream");
+  return typeof global === "function"
+    ? (global as typeof ReadableStream)
+    : part("streams").ReadableStream;
+}
+
+export function transformClass(): typeof TransformStream {
+  const global: unknown = Reflect.get(globalThis, "TransformStream");
+  return typeof global === "function"
+    ? (global as typeof TransformStream)
+    : part("streams").TransformStream;
+}
+
+export function fileWithRawType(
+  bytes: Uint8Array,
+  name: string,
+  type: string,
+): File {
+  const file = new File([new Uint8Array(bytes)], name);
+  blobs.slot(file).type = type;
+  return file;
+}
+
+export function decodeStream(
+  source: ReadableStream<Uint8Array>,
+): ReadableStream<string> {
+  const reader = source.getReader();
+  let pending: ReturnType<typeof reader.read> | null = reader.read();
+  void pending.catch(() => {});
+  const decoder = new TextDecoder();
+  const Stream = streamClass();
+  return new Stream<string>({
+    async pull(controller) {
+      for (;;) {
+        const { done, value }: { done: boolean; value?: unknown } =
+          await (pending ?? reader.read());
+        pending = null;
+        if (done) {
+          const tail = decoder.decode();
+          if (tail !== "") controller.enqueue(tail);
+          controller.close();
+          return;
+        }
+        if (!isBufferSource(value)) {
+          const error = new TypeError(
+            "The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.",
+          );
+          await reader.cancel(error);
+          throw error;
+        }
+        const text = decoder.decode(value, { stream: true });
+        if (text !== "") {
+          controller.enqueue(text);
+          return;
+        }
+      }
+    },
+    async cancel(reason) {
+      await reader.cancel(reason);
+    },
+  });
+}
+
 export class Blob {
   constructor(parts: Iterable<BlobPart> = [], options: { type?: string } = {}) {
     const chunks: Array<Uint8Array> = Array.from(parts, (part) =>
@@ -93,12 +157,18 @@ export class Blob {
 
   stream(): ReadableStream<Uint8Array> {
     const { bytes } = blobs.slot(this);
-    return new (part("streams").ReadableStream)({
+    const Stream = streamClass();
+    return new Stream({
       start(controller) {
         if (bytes.byteLength > 0) controller.enqueue(new Uint8Array(bytes));
         controller.close();
       },
     });
+  }
+
+  textStream(): ReadableStream<string> {
+    blobs.slot(this);
+    return decodeStream(this.stream());
   }
 
   async text(): Promise<string> {

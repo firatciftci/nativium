@@ -1,0 +1,8 @@
+# Patches
+
+This folder holds Wasmtime 51.0.1 from crates.io (Apache-2.0 with the LLVM exception, see LICENSE), which `crates/wasm` uses through `[patch.crates-io]` in the workspace Cargo.toml. The patches let the embedder keep wasm's atomic waiters in its JavaScript engine's waiter list (so that wasm and `Atomics` wake each other) and let shared memories grow. Drop this folder once a Wasmtime release ships an equivalent.
+
+- `Cargo.toml`: the `readme` key is removed, so the copy needs no README. The `tests` folder and `proptest-regressions` aren't copied.
+- `src/runtime/vm/memory/shared_memory.rs`: `AtomicsHooks` and `set_atomics_hooks` let the embedder handle `memory.atomic.wait32`, `memory.atomic.wait64`, and `memory.atomic.notify` on shared memories after Wasmtime checks the address. When the wait hook returns `None`, the wait falls back to Wasmtime's parking spot. A notify wakes the hook's waiters first, then up to the rest of `count` from the parking spot. `src/runtime/vm/memory.rs`, `src/runtime/vm.rs`, and `src/runtime/memory.rs` export both from the crate root.
+- `src/runtime/vm/memory/shared_memory.rs`: `SharedMemory::new` asks the engine's `MemoryCreator` for the memory when the embedder has configured one, as instantiation already does, instead of always mapping its own. Without this, a shared memory that the embedder creates directly skips the creator's reservation and can't grow.
+- `src/runtime/vm/memory.rs`: when the memory reservation is 0, growth of a memory that can't move is no longer capped at the reservation. Cranelift only assumes a static bound when the reservation covers the access (which never happens with a reservation of 0), so the cap only stopped a shared memory with a minimum of 0 from ever growing.

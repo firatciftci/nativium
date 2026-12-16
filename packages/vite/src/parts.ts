@@ -12,13 +12,20 @@ import { build } from "vite";
 const PARTS_MODULE = modulePath("web/parts");
 const LOADER = modulePath("web/part-loader");
 const PART_NAMES = [
+  "capture",
   "eventsource",
+  "mediastream",
+  "mse",
+  "recorder",
   "streams",
   "subtle",
   "timing",
   "urlpattern",
+  "wasm",
+  "webaudio",
   "webgl",
   "webgpu",
+  "webrtc",
 ];
 const ENTRY = "\0nativium:part";
 

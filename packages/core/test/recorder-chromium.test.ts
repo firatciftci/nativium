@@ -1,0 +1,125 @@
+import { chromium } from "playwright-core";
+import { afterAll, describe, expect, inject, it } from "vitest";
+import { installWindow } from "#dom/window";
+import { headlessRecorder } from "#headless-recorder";
+import { headlessTracks, trackBinding } from "#headless-tracks";
+import { ConstructedDOMException, ErrorEvent } from "#web/events";
+import { exposeInterfaces } from "#web/idl";
+import * as mediastream from "#web/parts/mediastream";
+import * as recorder from "#web/parts/recorder";
+import {
+  attempt,
+  controls,
+  playBytes,
+  record,
+  recordBytes,
+  sessions,
+  slices,
+  surface,
+  TYPES,
+  wait,
+} from "./fixtures/recorder/probes.ts";
+
+installWindow();
+Reflect.set(globalThis, "__nativium", {
+  tracks: headlessTracks,
+  recorder: headlessRecorder,
+});
+for (const name of ["MediaStream", "MediaStreamTrack"] as const)
+  Reflect.set(globalThis, name, mediastream[name]);
+for (const name of ["MediaRecorder", "BlobEvent"] as const)
+  Reflect.set(globalThis, name, recorder[name]);
+Reflect.set(globalThis, "ErrorEvent", ErrorEvent);
+Reflect.set(globalThis, "DOMException", ConstructedDOMException);
+exposeInterfaces();
+const helpers = { attempt, wait, record, TYPES };
+for (const [name, value] of Object.entries(helpers))
+  Reflect.set(globalThis, name, value);
+
+Reflect.set(
+  globalThis,
+  "makeStream",
+  async (hasAudio: boolean, hasVideo: boolean) => {
+    const tracks: Array<mediastream.MediaStreamTrack> = [];
+    if (hasAudio)
+      tracks.push(
+        mediastream.trackFromHost(
+          trackBinding.trackFakeCapture(0, 0, 0, 0, 48_000, 1),
+        ),
+      );
+    if (hasVideo)
+      tracks.push(
+        mediastream.trackFromHost(
+          trackBinding.trackFakeCapture(1, 640, 480, 30, 0, 0),
+        ),
+      );
+    return new mediastream.MediaStream(tracks);
+  },
+);
+
+const { args, context: PHONE } = inject("phone");
+const server = await chromium.launchServer({
+  args: [
+    ...args,
+    "--use-fake-ui-for-media-stream",
+    "--use-fake-device-for-media-stream",
+    "--autoplay-policy=no-user-gesture-required",
+  ],
+});
+const browser = await chromium.connect(server.wsEndpoint());
+const context = await browser.newContext(PHONE);
+const page = await context.newPage();
+await page.route("http://localhost/recorder", async (route) =>
+  route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+);
+await page.goto("http://localhost/recorder");
+await page.evaluate(
+  `globalThis.attempt = ${String(attempt)}; globalThis.wait = ${String(wait)}; globalThis.record = ${String(record)}; globalThis.TYPES = ${JSON.stringify(TYPES)};
+  globalThis.makeStream = async (audio, video) => navigator.mediaDevices.getUserMedia({ audio, video });`,
+);
+
+afterAll(async () => {
+  await server.close();
+});
+
+describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {
+  it("answers types, options, and errors as Chromium does", async () => {
+    expect(await surface()).toEqual(await page.evaluate(surface));
+  });
+
+  it("starts and stops sessions as Chromium does", async () => {
+    expect(await sessions()).toEqual(await page.evaluate(sessions));
+  });
+
+  it("pauses, flushes, and reacts to track changes as Chromium does", async () => {
+    expect(await controls()).toEqual(await page.evaluate(controls));
+  });
+
+  it("slices with timecodes as Chromium does", async () => {
+    expect(await slices()).toEqual(await page.evaluate(slices));
+  });
+
+  it.each([
+    ["video/webm", null],
+    ["video/webm", 200],
+    ["video/webm;codecs=vp9,opus", null],
+    ["video/webm;codecs=av1,opus", null],
+    ["video/x-matroska;codecs=avc1,opus", null],
+    ["video/mp4", null],
+    ["video/mp4", 200],
+    ["video/mp4;codecs=avc1,mp4a.40.2", null],
+    ["video/mp4;codecs=av01,opus", 200],
+  ])(
+    "records %s (slice %s) that Chromium plays",
+    async (mimeType, timeslice) => {
+      const ours = await recordBytes([mimeType, timeslice]);
+      const theirs = await page.evaluate(recordBytes, [
+        mimeType,
+        timeslice,
+      ] as const);
+      expect(await page.evaluate(playBytes, [ours, mimeType] as const)).toEqual(
+        await page.evaluate(playBytes, [theirs, mimeType] as const),
+      );
+    },
+  );
+});

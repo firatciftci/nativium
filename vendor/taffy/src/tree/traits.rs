@@ -141,6 +141,8 @@ use crate::{BlockContainerStyle, BlockContext, BlockItemStyle};
 
 #[cfg(feature = "grid")]
 use crate::compute::grid::DetailedGridInfo;
+#[cfg(feature = "grid")]
+use crate::compute::grid::SubgridContext;
 
 /// Taffy's abstraction for downward tree traversal.
 ///
@@ -253,6 +255,37 @@ pub trait LayoutContainingBlock: LayoutPartialTree {
         let _ = node_id;
         &DetailedLayoutInfo::None
     }
+
+    /// Lay out one out-of-flow box for its containing block `containing_block`. The default
+    /// positions it with [`layout_oof_box`](crate::compute::layout_oof_box); an implementation can
+    /// override it to adjust the box's styles or its inset-resolution area first.
+    #[allow(clippy::too_many_arguments)]
+    fn layout_oof_child(
+        &mut self,
+        containing_block: NodeId,
+        candidate: crate::tree::OofCandidate,
+        area_size: crate::geometry::Size<f32>,
+        area_offset: crate::geometry::Point<f32>,
+        direction: crate::Direction,
+        container_overflow: crate::geometry::Point<crate::style::Overflow>,
+        grid_owner: Option<NodeId>,
+    ) -> crate::compute::OofBoxLayout
+    where
+        Self: Sized,
+    {
+        let _ = containing_block;
+        crate::compute::layout_oof_box(
+            self,
+            candidate,
+            area_size,
+            area_offset,
+            direction,
+            container_overflow,
+            #[cfg(feature = "grid")]
+            grid_owner,
+            |_, _| {},
+        )
+    }
 }
 
 /// Trait used by the `compute_cached_layout` method which allows cached layout results to be stored and retrieved.
@@ -344,6 +377,33 @@ pub trait LayoutGridContainer: LayoutPartialTree {
     ///
     /// Interpreted in the container's axes (see [`LayoutPartialTree::get_core_container_style`]).
     fn get_grid_child_style(&self, child_node_id: NodeId) -> Self::GridItemStyle<'_>;
+
+    /// Compute the specified node's size or full layout given the specified constraints,
+    /// passing through subgrid track-adoption information (see [`SubgridContext`]).
+    ///
+    /// This is called (with `subgrid_ctx` set to `Some`) instead of
+    /// [`compute_child_layout`](LayoutPartialTree::compute_child_layout) when a grid container
+    /// lays out a child which is a subgrid, so that the child can adopt the parent's tracks.
+    ///
+    /// The default implementation ignores the context (which causes subgridded axes of the child
+    /// to behave as if their template were `none`). Implementations should override this method
+    /// and pass the context through to [`compute_grid_layout_with_subgrid_context`](crate::compute_grid_layout_with_subgrid_context)
+    /// when dispatching layout for grid nodes.
+    ///
+    /// Note: layout results computed with a `SubgridContext` should NOT be stored in or retrieved
+    /// from a layout cache keyed only on [`LayoutInput`], as the adopted track sizes (which affect
+    /// the layout result) are not part of the cache key. Implementations which skip the cache for
+    /// such layouts must still ensure that invalidating a descendant of the subgrid invalidates the
+    /// subgrid's ancestors (see [`Cache::mark_uncached_result`](crate::Cache::mark_uncached_result)).
+    fn compute_grid_child_layout(
+        &mut self,
+        node_id: NodeId,
+        inputs: LayoutInput,
+        subgrid_ctx: Option<&SubgridContext>,
+    ) -> LayoutOutput {
+        let _ = subgrid_ctx;
+        self.compute_child_layout(node_id, inputs)
+    }
 
     /// Set the node's detailed grid information
     ///

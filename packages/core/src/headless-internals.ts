@@ -8,6 +8,12 @@ import type { Profile } from "./profile.ts";
 import { decode } from "./a11y.ts";
 import { activate, slots, SNElement } from "./renderer.ts";
 
+export {
+  importedStyles,
+  removeStyle as removeImportedStyle,
+  updateStyle as updateImportedStyle,
+} from "./dom/imported-styles.ts";
+
 export type SvgCommand = {
   kind:
     | "fill"
@@ -83,8 +89,12 @@ export type NativeCore = {
     width: number,
     height: number,
     margins: Array<number>,
-  ) => Array<number>;
+    scope: number | null,
+  ) => void;
+  pageGeometry: () => Array<number>;
+  printRoot: () => Array<number> | null;
   pageRepeats: () => Array<number>;
+  pageMargins: () => Array<PageMargin>;
   endPrint: () => void;
   svg: (id: number) => SvgDrawing | null;
   paint: (
@@ -100,7 +110,9 @@ export type NativeCore = {
   fonts: () => string;
   fontFaces: () => Array<{ sources: Array<{ url: string; local: boolean }> }>;
   setFontStatus: (index: number, status: number) => void;
+  wantedFonts: () => Array<number>;
   wantedImages: () => Array<string>;
+  replacedImages: () => Array<{ node: number; url: string }>;
   setImageData: (url: string, data: Uint8Array | null) => void;
   frame: () => number;
   stats: () => CoreStats;
@@ -213,14 +225,44 @@ export type { DeviceSystem } from "./web/user-agent.ts";
 
 const CENTIMETER = 96 / 2.54;
 
+export type PageMargin = {
+  page: number;
+  text: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  baseline: number;
+  size: number;
+};
+
+export const dialogAnswers: {
+  answer:
+    | ((
+        kind: "alert" | "confirm" | "prompt",
+        message: string,
+        value: string,
+      ) => string | null)
+    | null;
+} = { answer: null };
+
 export const printing: {
   paper: { width: number; height: number; margins: Array<number> };
-  inspect: ((pages: Array<number>, repeats: Array<number>) => void) | null;
+  title: string;
+  inspect:
+    | ((
+        pages: Array<number>,
+        repeats: Array<number>,
+        root: Array<number> | null,
+        margins: Array<PageMargin>,
+      ) => void)
+    | null;
 } = {
   paper: {
     width: 816,
     height: 1056,
     margins: [CENTIMETER, CENTIMETER, CENTIMETER, CENTIMETER],
   },
+  title: "",
   inspect: null,
 };

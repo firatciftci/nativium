@@ -131,10 +131,12 @@ export function successor(prefix: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 const MANAGER = Symbol("StorageManager");
-const managers = slotted<DataStore>();
+type Estimator = { estimate: () => Estimate | Promise<Estimate> };
+
+const managers = slotted<Estimator>();
 
 export class StorageManager {
-  constructor(token?: symbol, store?: DataStore) {
+  constructor(token?: symbol, store?: Estimator) {
     if (token !== MANAGER || store == null)
       throw new TypeError(
         "Failed to construct 'StorageManager': Illegal constructor",
@@ -159,6 +161,6 @@ export class StorageManager {
 
 idl(StorageManager);
 
-export function createStorageManager(store: DataStore): StorageManager {
+export function createStorageManager(store: Estimator): StorageManager {
   return new StorageManager(MANAGER, store);
 }

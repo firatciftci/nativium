@@ -84,6 +84,12 @@ impl Pseudo {
 }
 
 pub const FIRST_LETTER: &str = "::first-letter";
+pub const FIRST_LINE: &str = "::first-line";
+pub const GENERATED_IMAGE: &str = "::image";
+
+pub fn shows_generated_image(element: &Element) -> bool {
+    !element.svg && (!element.tag.starts_with("::") || element.tag == GENERATED_IMAGE)
+}
 
 pub fn is_pseudo(id: NodeId) -> bool {
     id & PSEUDO != 0
@@ -178,6 +184,8 @@ impl State {
     pub const TARGET_BEFORE: u32 = 8388608;
     pub const TARGET_AFTER: u32 = 16777216;
     pub const DISABLED: u32 = 33554432;
+    pub const TARGET: u32 = 67108864;
+    pub const CLICK_LISTENER: u32 = 134217728;
 
     pub fn has(self, flag: u32) -> bool {
         self.0 & flag != 0
@@ -188,6 +196,7 @@ impl State {
 pub struct Natural {
     pub size: (f32, f32),
     pub intrinsic: Option<crate::svg_image::Intrinsic>,
+    pub orientation: u8,
 }
 
 #[derive(Debug, Clone)]
@@ -268,8 +277,24 @@ impl Element {
         }
     }
 
-    pub fn natural_size(&self) -> Option<(f32, f32)> {
-        self.natural.as_ref().map(|natural| natural.size)
+    pub fn natural_size(&self, style: &crate::style::ComputedStyle) -> Option<(f32, f32)> {
+        self.natural.as_ref().map(|natural| {
+            let (width, height) = if self.unoriented(style) >= 5 {
+                (natural.size.1, natural.size.0)
+            } else {
+                natural.size
+            };
+            (width * style.effective_zoom, height * style.effective_zoom)
+        })
+    }
+
+    pub fn unoriented(&self, style: &crate::style::ComputedStyle) -> u8 {
+        match &self.natural {
+            Some(natural) if style.svg.image_orientation == 1 && natural.orientation > 1 => {
+                natural.orientation
+            }
+            _ => 0,
+        }
     }
 
     pub fn intrinsic(&self) -> Option<crate::svg_image::Intrinsic> {
@@ -417,6 +442,7 @@ pub struct Node {
     pub slot: Option<NodeId>,
     pub host: Option<NodeId>,
     pub anchors: std::cell::Cell<u8>,
+    pub positional: std::cell::Cell<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -431,6 +457,10 @@ pub struct Links {
 pub const ANCHORS_HAS: u8 = 1;
 pub const ANCHORS_HAS_NON_SUBJECT: u8 = 2;
 
+pub const POSITIONAL_ALL: u8 = 1;
+pub const POSITIONAL_LATER: u8 = 2;
+pub const POSITIONAL_EDGE: u8 = 4;
+
 impl Node {
     fn new(kind: Kind) -> Self {
         Self {
@@ -444,6 +474,7 @@ impl Node {
             slot: None,
             host: None,
             anchors: std::cell::Cell::new(0),
+            positional: std::cell::Cell::new(0),
         }
     }
 
@@ -465,6 +496,14 @@ pub struct Tree {
     shadows: u32,
     frames: Vec<NodeId>,
     namespaces: Vec<String>,
+    pub transitions: Vec<Transition>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Transition {
+    pub scope: NodeId,
+    pub types: Vec<String>,
+    pub names: Vec<(String, Vec<String>)>,
 }
 
 impl Default for Tree {
@@ -484,6 +523,7 @@ impl Tree {
             shadows: 0,
             frames: Vec::new(),
             namespaces: Vec::new(),
+            transitions: Vec::new(),
         };
         tree.create(HTML, Kind::Element(Element::new("html")));
         tree.create(BODY, Kind::Element(Element::new("body")));
@@ -612,6 +652,13 @@ impl Tree {
         std::iter::successors(self.get(id)?.last_child, |&child| self.node(child).prev)
             .take_while(|&child| self.is_trailing(child))
             .last()
+    }
+
+    pub fn is_text_slot(&self, id: NodeId) -> bool {
+        !is_pseudo(id)
+            || self
+                .element(id)
+                .is_none_or(|element| element.tag != FIRST_LETTER && element.tag != GENERATED_IMAGE)
     }
 
     pub fn is_first_letter(&self, id: NodeId) -> bool {
@@ -930,18 +977,25 @@ impl Tree {
     }
 
     pub fn document_mode(&self, root: NodeId) -> crate::style::Mode {
-        let state = self
-            .element_children(root)
+        mode_of_state(
+            self.document_element(root)
+                .and_then(|html| self.element(html))
+                .map(|element| element.state),
+        )
+    }
+
+    pub fn document_element(&self, root: NodeId) -> Option<NodeId> {
+        self.element_children(root)
             .chain(
                 self.node(root)
                     .host
                     .into_iter()
                     .flat_map(|host| self.element_children(host)),
             )
-            .filter_map(|child| self.element(child))
-            .map(|element| element.state)
-            .find(|state| state.has(State::DOCUMENT_ROOT));
-        mode_of_state(state)
+            .find(|&child| {
+                self.element(child)
+                    .is_some_and(|element| element.state.has(State::DOCUMENT_ROOT))
+            })
     }
 
     pub fn mode_of(&self, id: NodeId) -> crate::style::Mode {
@@ -1175,6 +1229,12 @@ impl Tree {
         out
     }
 
+    pub fn transition_of(&self, scope: NodeId) -> Option<&Transition> {
+        self.transitions
+            .iter()
+            .find(|transition| transition.scope == scope)
+    }
+
     pub fn element_children(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.children(id)
             .filter(|&child| !is_pseudo(child) && self.element(child).is_some())
@@ -1215,6 +1275,24 @@ impl Tree {
             if is_pseudo(current) {
                 self.retired.push(current);
             }
+        }
+    }
+
+    pub fn unproxied(&self, id: NodeId) -> NodeId {
+        match self.get(id) {
+            Some(node)
+                if is_pseudo(id)
+                    && matches!(&node.kind, Kind::Element(element) if element.tag == FIRST_LINE) =>
+            {
+                node.parent.unwrap_or(id)
+            }
+            _ => id,
+        }
+    }
+
+    pub fn set_owner(&mut self, id: NodeId, owner: Option<NodeId>) {
+        if let Some(node) = self.get_mut(id) {
+            node.parent = owner;
         }
     }
 

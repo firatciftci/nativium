@@ -81,6 +81,46 @@ it("fires change on every live status when a test sets the state", async () => {
   await app.destroy();
 });
 
+it("answers a worker's queries from the page and fires change there", async () => {
+  const app = render(Native, STUBS);
+  app.permissions.set("geolocation", "granted");
+  const evaluate = Reflect.get(globalThis, "eval") as (
+    source: string,
+  ) => unknown;
+  const body = `
+    const status = await navigator.permissions.query({ name: "geolocation" });
+    const storage = await navigator.permissions.query({ name: "persistent-storage" });
+    status.onchange = () => postMessage(["change", status.state, Notification.permission]);
+    postMessage(["start", status.state, storage.state, Notification.permission]);
+  `;
+  const messages: Array<unknown> = [];
+  const worker = evaluate(
+    `new Worker(URL.createObjectURL(new Blob([${JSON.stringify(body)}], { type: "text/javascript" })), { type: "module" })`,
+  ) as Worker;
+  const waiting: { count: number; resolve: () => void } = {
+    count: 0,
+    resolve: () => {},
+  };
+  worker.addEventListener("message", (event) => {
+    messages.push(event.data);
+    if (messages.length === waiting.count) waiting.resolve();
+  });
+  const received = async (count: number): Promise<void> =>
+    new Promise((resolve) => {
+      Object.assign(waiting, { count, resolve });
+    });
+  await received(1);
+  app.permissions.set("notifications", "granted");
+  app.permissions.set("geolocation", "denied");
+  await received(2);
+  worker.terminate();
+  expect(messages).toEqual([
+    ["start", "granted", "granted", "denied"],
+    ["change", "denied", "granted"],
+  ]);
+  await app.destroy();
+});
+
 it("asks for a spec's permission before a member that requires it runs", async () => {
   const app = render(Native, STUBS);
   const status = await navigator.permissions.query({

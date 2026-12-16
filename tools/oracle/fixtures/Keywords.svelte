@@ -22,6 +22,10 @@
 </div>
 <div class="touch-manipulation"></div>
 <div class="touch-full"></div>
+<div class="touch-left"></div>
+<div class="touch-corner"></div>
+<div class="touch-up"></div>
+<div class="touch-twice"></div>
 <div class="resize-auto"></div>
 <div class="resize-x"></div>
 <div class="resize-block" dir="rtl"></div>
@@ -99,6 +103,22 @@
 
   .touch-full {
     touch-action: pan-x pan-y pinch-zoom;
+  }
+
+  .touch-left {
+    touch-action: pan-left;
+  }
+
+  .touch-corner {
+    touch-action: pinch-zoom pan-down pan-right;
+  }
+
+  .touch-up {
+    touch-action: pan-up pan-x;
+  }
+
+  .touch-twice {
+    touch-action: pan-left pan-right;
   }
 
   .row {

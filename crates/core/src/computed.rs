@@ -479,13 +479,19 @@ pub fn is_shorthand(name: &str) -> bool {
             "text-decoration"
                 | "column-rule"
                 | "columns"
+                | "offset"
+                | "marker"
                 | "-webkit-column-break-before"
                 | "-webkit-column-break-after"
                 | "-webkit-column-break-inside"
+                | "page-break-before"
+                | "page-break-after"
+                | "page-break-inside"
                 | "text-emphasis"
                 | "-webkit-text-stroke"
                 | "text-box"
                 | "font"
+                | "position-try"
                 | "font-variant"
                 | "font-synthesis"
                 | "container"
@@ -557,7 +563,7 @@ fn track_tokens(list: &str) -> Vec<String> {
 
 fn grid_template(style: &ComputedStyle, resolved_rows: &str, resolved_columns: &str) -> String {
     let specified = |template: &crate::grid::Template, resolved: &str| {
-        if template.components.is_empty() {
+        if template.components.is_empty() && !template.subgrid {
             resolved.to_owned()
         } else {
             crate::grid::merged_template_css(template)
@@ -603,6 +609,9 @@ pub fn shorthand(
     style: &ComputedStyle,
     mut get: impl FnMut(&str) -> Option<String>,
 ) -> Option<String> {
+    if name == "position-try" {
+        return Some(crate::anchored::try_css(&style.anchoring));
+    }
     let mut read =
         |names: &[&str]| -> Option<Vec<String>> { names.iter().map(|name| get(name)).collect() };
     if let Some((shape, names)) = longhands(name) {
@@ -662,6 +671,17 @@ pub fn shorthand(
                 values.join(" ")
             })
         }
+        "marker" => {
+            let values = read(&crate::svg::MARKERS)?;
+            Some(if values.iter().all(|value| *value == values[0]) {
+                values[0].clone()
+            } else {
+                String::new()
+            })
+        }
+        "offset" => Some(crate::motion_path::shorthand_css(&read(
+            &crate::motion_path::NAMES,
+        )?)),
         "columns" => {
             let values = read(&["column-width", "column-count", "column-height"])?;
             let main: Vec<&str> = values[..2]
@@ -686,6 +706,17 @@ pub fn shorthand(
             let longhand = name.strip_prefix("-webkit-column-")?;
             Some(crate::multicol::legacy_value(&get(longhand)?).to_owned())
         }
+        "page-break-before" | "page-break-after" | "page-break-inside" => Some(
+            match get(name.strip_prefix("page-")?)?.as_str() {
+                "page" => "always",
+                "left" => "left",
+                "right" => "right",
+                "avoid" | "avoid-page" => "avoid",
+                "auto" => "auto",
+                _ => "",
+            }
+            .to_owned(),
+        ),
         "grid-row" | "grid-column" => {
             let names = [format!("{name}-start"), format!("{name}-end")];
             Some(grid_lines(&read(&[&names[0], &names[1]])?))
@@ -972,16 +1003,24 @@ pub fn shorthand(
                 "background-size",
                 "background-origin",
                 "background-clip",
+                "background-attachment",
+                "background-blend-mode",
             ])?;
             let color = values[0].clone();
-            let lists = layers(values[1..].to_vec());
+            let count = values[1..]
+                .iter()
+                .map(|value| split_top_level(value, ',').len())
+                .max()
+                .unwrap_or(0);
+            let lists = layers_of(values[1..8].to_vec(), count);
             let last = lists.len().saturating_sub(1);
             let mut index = 0;
             Some(joined(
                 &lists,
-                |[image, repeat, position, size, origin, clip]| {
-                    let layer =
-                        format!("{image} {repeat} scroll {position} / {size} {origin} {clip}");
+                |[image, repeat, position, size, origin, clip, attachment]| {
+                    let layer = format!(
+                        "{image} {repeat} {attachment} {position} / {size} {origin} {clip}"
+                    );
                     index += 1;
                     if index - 1 == last {
                         format!("{color} {layer}")
@@ -1039,6 +1078,13 @@ pub fn shorthand(
 }
 
 fn layers<const N: usize>(values: Vec<String>) -> Vec<[String; N]> {
+    let count = values
+        .first()
+        .map_or(0, |value| split_top_level(value, ',').len());
+    layers_of(values, count)
+}
+
+fn layers_of<const N: usize>(values: Vec<String>, count: usize) -> Vec<[String; N]> {
     let lists: Vec<Vec<String>> = values
         .iter()
         .map(|value| {
@@ -1048,7 +1094,6 @@ fn layers<const N: usize>(values: Vec<String>) -> Vec<[String; N]> {
                 .collect()
         })
         .collect();
-    let count = lists.first().map_or(0, Vec::len);
     (0..count)
         .map(|index| {
             std::array::from_fn(|slot| {

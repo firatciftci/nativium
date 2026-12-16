@@ -10,13 +10,21 @@ This page doesn't list missing features. Those are in the references for [CSS pr
 
 - animations run on the main thread with your JavaScript, which means a long task can stall them (break heavy work into smaller pieces). On iOS, `transform` and `opacity` animations keep running through a long task, except on an element with a `filter` or a `backdrop-filter` (and in a few rarer cases)
 
+## CSS
+
+- `:visited` never matches, so links always get their unvisited styles. Chrome matches it only for links to pages in the browser's history. `getComputedStyle` reports unvisited styles for those pages too
+
+## MathML and SVG animation
+
+- MathML doesn't render, so the text inside `<math>` shows as plain inline text. Render formulas with KaTeX or MathJax set to HTML output (which draws them with HTML and CSS)
+- SVG animation runs `<animate>`, `<animateTransform>`, and `<set>`, with time offsets in `begin` and `end`. The compiler warns about `<animateMotion>` and `<mpath>`, which don't move anything, and about `begin` or `end` values that the app ignores while it waits for an event or for another animation. To move an element along a path, use CSS `offset-path` with a CSS animation. To start an animation on an event, call `beginElement()` or `element.animate()` from the event's listener
+
 ## DOM and web APIs
 
 These are the ones you're most likely to see:
 
 - a frame that the app renders itself (one with no `src`, with `src="about:blank"`, with `srcdoc`, or with a `src` on the app's own origin) runs its scripts in its own realm but shares the app's DOM interfaces, so `instanceof` checks against the app's `HTMLElement` and other DOM constructors pass for its nodes
-- in a module script, `error.stack` reports shifted columns on line one and after an imported name on the same line, though the `lineno` and `colno` of an `error` event match Chromium
-- a syntax error in code passed to `eval`, or to the async and generator function constructors, reports Hermes's message (such as `1:3:';' expected`) instead of Chromium's
+- cookies differ from Chrome in three ways. On iOS, the platform's cookie store can't keep `SameSite=None`, so `cookieStore` reads such a cookie back with `sameSite` set to `"lax"`. `partitioned` is always `false`, because neither platform has partitioned cookies. When a frame, a worker's `fetch`, or expiry changes a cookie, `cookieStore` fires no `change` event, and a service worker gets no `cookiechange`. Read `cookieStore.getAll()` again to get the current list
 - `navigator.connection` reports typical values for the connection type (Wi-Fi, cellular, or Ethernet) in `rtt`, `downlink`, and `effectiveType`, because the platforms don't measure network quality the way Chromium's estimator does. Like Chrome on Android, it also has `type`, `downlinkMax`, and `ontypechange`, which desktop Chromium lacks
 - on iOS, `navigator.vibrate()` plays its pattern with Core Haptics, so a device without haptics (an iPad, for example) doesn't vibrate, though the call still returns `true`
 - on iOS, `navigator.setAppBadge()` with no number clears the badge, as it does in Safari, because an app icon can only show a count. A badge shows only if the user allows notifications for the app
@@ -27,6 +35,9 @@ These are the ones you're most likely to see:
 - `BatteryManager.dischargingTime` is always `Infinity`, as in Chrome on Android. On iOS, `chargingTime` is `Infinity` while the device charges, because iOS doesn't estimate that value
 - on iOS, a contact's address lists its street lines in `addressLine` and gives its ISO country code in `country`, while Chrome on Android puts the whole formatted address in one `addressLine` entry
 - on Android 17 and later, `navigator.contacts.select()` returns the contacts the user picks in the system contact picker, while Chrome then shows its own screen to confirm what it shares. Below Android 17, the app asks for the contacts permission and lists the contacts in a plain dialog, while Chrome's own picker also has search and lets the user leave out properties
+- on Android, the `origin` in a passkey's `clientDataJSON` is `android:apk-key-hash:` followed by the hash of the app's signing key, not the page's origin, because Credential Manager reports native apps that way. Your server has to accept that origin too
+- when an async function has resumed after an `await`, its stack traces leave out the `at async` lines that Chromium adds for the async functions awaiting it
+- on iOS, a `PictureInPictureWindow` starts with an estimated size (60 percent of the screen's short side, at the video's aspect ratio), because iOS doesn't tell an app how big the window is. For Media Source Extensions and streams, the window fires `resize` with the real size once the video has rendered and iOS reports it. For other videos, the estimate stays
 
 ## Intl
 
@@ -36,3 +47,8 @@ On Android, `Intl` formats with the system's ICU data. Chrome on Android ships i
 - spacing in date ranges and in how Android's ICU joins dates and times: Android's ICU puts spaces around the dash in some ranges (`10 – 14 Dec` where Chrome writes `10–14 Dec` in `en-GB`) and joins some dates and times differently (`a las` in `es-MX`). Compare dates with `formatToParts`, not with formatted strings
 - locales: Chrome on Android leaves out the collation data for 41 languages (such as `cy`, `eo`, and `mt`) and sorts them as `en-US`, while the app uses the data Android has for those locales. Chrome also resolves some locales to `en-US` for `NumberFormat`. If you need to sort in Chrome's order, pass `"en-US"` to `Intl.Collator` or `localeCompare`
 - CLDR versions: Because `PluralRules` comes from newer CLDR data than either browser has, Spanish ordinals have a `"one"` category on iOS and Android that neither Chrome nor Safari reports. Check for `"other"` as well as `"one"` when you pick an ordinal suffix
+
+## WebAssembly
+
+- JavaScript Promise Integration (JSPI) isn't there: `WebAssembly.Suspending`, `WebAssembly.promising`, and `WebAssembly.SuspendError` don't exist, as in Safari on iOS, so code that checks for them falls back as it does in Safari. Builds that use Asyncify instead (Emscripten and wa-sqlite, for example) work, as does Pyodide without its JSPI features.
+- on iOS, a module compiled at run time (one the app downloads or generates) can't use threads or shared memory, because the interpreter that runs it doesn't support them. Compiling a module that has a shared memory or atomic instructions throws a `CompileError`. Bundle the module so the build compiles it ahead of time.

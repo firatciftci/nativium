@@ -1,6 +1,6 @@
 import { render } from "@nativium/svelte/headless";
-import { describe, expect, it } from "vitest";
-import { own, stats } from "#headless-internals";
+import { describe, expect, it, vi } from "vitest";
+import { internals, own, stats } from "#headless-internals";
 import { document, slots } from "#renderer";
 import Counter from "./fixtures/Counter.svelte";
 import Posts from "./fixtures/Posts.svelte";
@@ -41,6 +41,48 @@ describe("incremental updates", () => {
       expect(count).toBeLessThan(40);
     await app.destroy();
   }, 30_000);
+
+  it("queries selectors without running style or layout", async () => {
+    const app = render(Counter);
+    stats(app);
+    for (let index = 0; index < 20; index++) {
+      const item = document.createElement("p");
+      item.className = "item";
+      document.body.append(item);
+      expect(document.querySelectorAll(".item")).toHaveLength(index + 1);
+      expect(item.matches("body > .item")).toBe(true);
+    }
+    expect(internals(app).core.stats().restyled).toBe(0);
+    expect(document.body.lastElementChild?.clientWidth).toBe(
+      document.body.clientWidth,
+    );
+    expect(internals(app).core.stats().restyled).toBeGreaterThanOrEqual(20);
+    for (const item of document.querySelectorAll(".item")) item.remove();
+    await app.destroy();
+  });
+
+  it("inserts nodes without revisiting the meta elements already inserted", async () => {
+    const app = render(Counter);
+    const list = document.createElement("div");
+    for (let index = 0; index < 300; index++) {
+      const meta = document.createElement("meta");
+      meta.setAttribute("itemprop", "position");
+      list.append(meta);
+    }
+    document.body.append(list);
+    let owner = Object.getPrototypeOf(list) as Node | null;
+    while (owner != null && !Object.hasOwn(owner, "parentNode"))
+      owner = Object.getPrototypeOf(owner) as Node | null;
+    if (owner == null) throw new Error("no parentNode getter");
+    const parentNodeGetter = vi.spyOn(owner, "parentNode", "get");
+    for (let index = 0; index < 50; index++)
+      document.body.append(document.createElement("p"));
+    const count = parentNodeGetter.mock.calls.length;
+    parentNodeGetter.mockRestore();
+    expect(count).toBeLessThan(300);
+    list.remove();
+    await app.destroy();
+  });
 
   it("removes list items without walking the items that stay", async () => {
     const app = render(Counter);

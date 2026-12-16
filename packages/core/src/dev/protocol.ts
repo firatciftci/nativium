@@ -19,7 +19,7 @@ export const OPERATIONS = {
   reader: {
     args: "",
     summary:
-      "Prints the accessibility tree the platform's screen reader sees, as the platform's own objects report it. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates.",
+      "Prints the accessibility tree the platform's screen reader sees, as the platform's own objects report it. For each surface, `next` and `previous` list the elements in the order that swiping forward and back reaches them. An iframe's entry is named from its `title`. When the frame's page has the app's origin (or comes from `srcdoc`), the entry's `contents` lists the headings, links, and controls in that page, with their boxes in viewport coordinates. On iOS, `tables` lists each data table the way VoiceOver's table protocol answers for it: the row and column counts, the cell at each position, the row and column ranges of each cell, and the header cells of each row and column.",
   },
   layout: {
     args: "[selector]",
@@ -35,6 +35,11 @@ export const OPERATIONS = {
     args: "[selector] [dx] [dy]",
     summary:
       "Saves a PNG screenshot of the device. With a selector, it first scrolls that container by the given distances, as `scroll` does. It then takes the screenshot in the same frame, so that the image shows the page at that exact offset, even when the offset is fractional.",
+  },
+  autoplay: {
+    args: "",
+    summary:
+      "Lets media elements and Web Audio start without a user activation until the app reloads, the way Chromium's `--autoplay-policy=no-user-gesture-required` switch does. It's for tests: only dev builds and builds with the driver have it.",
   },
   tap: {
     args: "<selector> | <x> <y>",
@@ -121,6 +126,11 @@ export const OPERATIONS = {
     summary:
       "Completes a date, time, color, or contact picker that is already open with this value, the same way the host handles the user's own choice. For a contact picker, the value is a JSON array of contacts, each with an optional `name` string and optional `email` and `tel` arrays. `[]` cancels the picker.",
   },
+  answer: {
+    args: "<accept|dismiss> [text]",
+    summary:
+      "Answers the open alert, confirm, or prompt dialog the same way a user would. When it accepts a prompt, the prompt returns the text if one is given, or else what its field holds.",
+  },
   goto: {
     args: "<url>",
     summary:
@@ -140,6 +150,7 @@ export type Device = {
   platform: Platform;
   app?: string;
   id?: string;
+  isPrerendering?: boolean;
 };
 
 export type Log = { level: string; text: string; time: number };
@@ -166,7 +177,8 @@ export type Message =
   | { channel: "result"; id: number; value: unknown }
   | { channel: "result"; id: number; error: string }
   | { channel: "log"; device?: string; log: Log }
-  | { channel: "family"; name: string };
+  | { channel: "family"; name: string }
+  | { channel: "activated" };
 
 export function isOp(name: string): name is Op {
   return Object.hasOwn(OPERATIONS, name);

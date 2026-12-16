@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use crate::motion_path::{self, OffsetPath, OffsetPosition};
 use crate::values::{self, ColorValue, Len, Rgba, Units};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -242,10 +243,17 @@ pub enum Size {
 
 pub const REPEATS: [&str; 4] = ["repeat", "space", "round", "no-repeat"];
 pub const BOXES: [&str; 4] = ["border-box", "padding-box", "content-box", "text"];
+pub const ATTACHMENTS: [&str; 3] = ["scroll", "fixed", "local"];
+pub const FIXED: u8 = 1;
+pub const LOCAL: u8 = 2;
 pub const OUTLINE_STYLES: [&str; 10] = [
     "none", "auto", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
 ];
 const OVERSCROLL: [&str; 3] = ["auto", "contain", "none"];
+const SCROLLBAR_GUTTER: [&str; 3] = ["auto", "stable", "stable both-edges"];
+const SCROLLBAR_WIDTH: [&str; 3] = ["auto", "thin", "none"];
+const SCROLL_BEHAVIOR: [&str; 2] = ["auto", "smooth"];
+pub const BORDER_REPEATS: [&str; 4] = ["stretch", "repeat", "round", "space"];
 const RESIZE: [&str; 6] = ["none", "both", "horizontal", "vertical", "block", "inline"];
 pub const BLEND_MODES: [&str; 18] = [
     "normal",
@@ -274,9 +282,12 @@ pub struct Paint {
     pub images: Vec<Image>,
     pub sizes: Vec<Size>,
     pub positions: Vec<[Len; 2]>,
+    pub position_counts: [usize; 2],
     pub repeats: Vec<[u8; 2]>,
     pub clips: Vec<u8>,
     pub origins: Vec<u8>,
+    pub attachments: Vec<u8>,
+    pub blends: Vec<u8>,
     pub transform: Vec<Transform>,
     pub translate: Option<(Len, Len, f32)>,
     pub scale: Option<[f32; 3]>,
@@ -288,16 +299,26 @@ pub struct Paint {
     pub outline_style: u8,
     pub outline_color: ColorValue,
     pub outline_offset: f32,
+    pub clip_margin: (u8, f32),
     pub filters: Vec<Filter>,
     pub backdrop: Vec<Filter>,
     pub blend: u8,
     pub will_change: Rc<str>,
     pub overscroll: [u8; 2],
     pub resize: u8,
+    pub scrollbar_gutter: u8,
+    pub scrollbar_width: u8,
+    pub smooth_scroll: bool,
+    pub border_image: BorderImage,
     pub isolate: bool,
     pub animated: bool,
     pub preserve_3d: bool,
     pub backface_hidden: bool,
+    pub offset_path: Option<OffsetPath>,
+    pub offset_distance: Len,
+    pub offset_position: OffsetPosition,
+    pub offset_anchor: Option<[Len; 2]>,
+    pub offset_rotate: (bool, f32),
 }
 
 impl Default for Paint {
@@ -312,9 +333,12 @@ impl Default for Paint {
             images: vec![Image::None],
             sizes: vec![Size::Explicit(None, None)],
             positions: vec![[Len::ZERO_PERCENT; 2]],
+            position_counts: [1, 1],
             repeats: vec![[0, 0]],
             clips: vec![0],
             origins: vec![1],
+            attachments: vec![0],
+            blends: vec![0],
             transform: Vec::new(),
             translate: None,
             scale: None,
@@ -326,17 +350,313 @@ impl Default for Paint {
             outline_style: 0,
             outline_color: ColorValue::Current,
             outline_offset: 0.0,
+            clip_margin: (0, 0.0),
             filters: Vec::new(),
             backdrop: Vec::new(),
             blend: 0,
             will_change: Rc::from("auto"),
             overscroll: [0, 0],
             resize: 0,
+            scrollbar_gutter: 0,
+            scrollbar_width: 0,
+            smooth_scroll: false,
+            border_image: BorderImage::default(),
             isolate: false,
             animated: false,
             preserve_3d: false,
             backface_hidden: false,
+            offset_path: None,
+            offset_distance: Len::ZERO,
+            offset_position: OffsetPosition::Normal,
+            offset_anchor: None,
+            offset_rotate: (true, 0.0),
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BorderExtent {
+    Number(f32),
+    Length(Len),
+    Auto,
+}
+
+impl BorderExtent {
+    fn css(self) -> String {
+        match self {
+            Self::Number(number) => values::serialize_number(number),
+            Self::Length(len) => len.css(),
+            Self::Auto => "auto".to_owned(),
+        }
+    }
+
+    pub fn resolve(self, border: f32, basis: f32) -> Option<f32> {
+        match self {
+            Self::Number(number) => Some(number * border),
+            Self::Length(len) => Some(len.resolve(basis)),
+            Self::Auto => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderImage {
+    pub source: Image,
+    pub slice: [(f32, bool); 4],
+    pub fill: bool,
+    pub width: [BorderExtent; 4],
+    pub outset: [BorderExtent; 4],
+    pub repeat: [u8; 2],
+}
+
+impl Default for BorderImage {
+    fn default() -> Self {
+        Self {
+            source: Image::None,
+            slice: [(100.0, true); 4],
+            fill: false,
+            width: [BorderExtent::Number(1.0); 4],
+            outset: [BorderExtent::Number(0.0); 4],
+            repeat: [0, 0],
+        }
+    }
+}
+
+fn border_slice(value: &str, units: &Units) -> Option<([(f32, bool); 4], bool)> {
+    let mut parts = words(value);
+    let fill = if parts.first() == Some(&"fill") {
+        parts.remove(0);
+        true
+    } else if parts.last() == Some(&"fill") {
+        parts.pop();
+        true
+    } else {
+        false
+    };
+    let each = |word: &&str| match word.strip_suffix('%') {
+        Some(pct) => values::number(pct, units)
+            .filter(|pct| *pct >= 0.0)
+            .map(|pct| (pct, true)),
+        None => values::number(word, units)
+            .filter(|number| *number >= 0.0)
+            .map(|number| (number.round(), false)),
+    };
+    let parsed: Vec<(f32, bool)> = parts.iter().map(each).collect::<Option<_>>()?;
+    Some((crate::shape::four(&parsed)?, fill))
+}
+
+fn border_extents(value: &str, units: &Units, outset: bool) -> Option<[BorderExtent; 4]> {
+    let each = |word: &&str| match values::number_or_length(word, units)? {
+        Ok(number) => (number >= 0.0).then_some(BorderExtent::Number(number)),
+        Err(len) if outset && len.pct != 0.0 => None,
+        Err(len) => (len.px >= 0.0 && len.pct >= 0.0).then_some(BorderExtent::Length(len)),
+    };
+    let parsed: Vec<BorderExtent> = words(value)
+        .iter()
+        .map(|word| {
+            if !outset && *word == "auto" {
+                Some(BorderExtent::Auto)
+            } else {
+                each(word)
+            }
+        })
+        .collect::<Option<_>>()?;
+    crate::shape::four(&parsed)
+}
+
+fn sides_css<T: PartialEq>(sides: &[T; 4], each: impl Fn(&T) -> String) -> String {
+    let count = if sides[1] != sides[3] {
+        4
+    } else if sides[0] != sides[2] {
+        3
+    } else if sides[0] != sides[1] {
+        2
+    } else {
+        1
+    };
+    sides[..count]
+        .iter()
+        .map(each)
+        .collect::<Vec<String>>()
+        .join(" ")
+}
+
+fn border_slice_css(image: &BorderImage) -> String {
+    let slices = sides_css(&image.slice, |(value, pct)| {
+        let number = values::serialize_number(*value);
+        if *pct { format!("{number}%") } else { number }
+    });
+    if image.fill {
+        format!("{slices} fill")
+    } else {
+        slices
+    }
+}
+
+fn border_repeat_css(repeat: [u8; 2]) -> String {
+    let name = |index: u8| BORDER_REPEATS[usize::from(index.min(3))];
+    if repeat[0] == repeat[1] {
+        name(repeat[0]).to_owned()
+    } else {
+        format!("{} {}", name(repeat[0]), name(repeat[1]))
+    }
+}
+
+pub fn border_image_css(image: &BorderImage, current: Rgba) -> String {
+    if image.source == Image::None {
+        return "none".to_owned();
+    }
+    format!(
+        "{} {} / {} / {} {}",
+        image_css(&image.source, current),
+        border_slice_css(image),
+        sides_css(&image.width, |extent| extent.css()),
+        sides_css(&image.outset, |extent| extent.css()),
+        border_repeat_css(image.repeat)
+    )
+}
+
+const BORDER_IMAGE_LONGHANDS: [(&str, &str); 5] = [
+    ("border-image-source", "none"),
+    ("border-image-slice", "100%"),
+    ("border-image-width", "1"),
+    ("border-image-outset", "0"),
+    ("border-image-repeat", "stretch"),
+];
+
+pub fn reset_border_image(value: &str, keyword: bool) -> Vec<(String, String)> {
+    BORDER_IMAGE_LONGHANDS
+        .iter()
+        .map(|(name, initial)| {
+            let value = if keyword { value } else { initial };
+            ((*name).to_owned(), value.to_owned())
+        })
+        .collect()
+}
+
+pub fn expand_border_image(value: &str, keyword: bool, webkit: bool) -> Vec<(String, String)> {
+    if keyword {
+        return reset_border_image(value, true);
+    }
+    let Some(mut parts) = border_image_parts(value) else {
+        return Vec::new();
+    };
+    if webkit && let Some(slice) = &mut parts[1] {
+        *slice = fill_slice(slice);
+    }
+    BORDER_IMAGE_LONGHANDS
+        .iter()
+        .zip(parts)
+        .map(|((name, initial), part)| {
+            (
+                (*name).to_owned(),
+                part.unwrap_or_else(|| (*initial).to_owned()),
+            )
+        })
+        .collect()
+}
+
+fn fill_slice(slice: &str) -> String {
+    let numbers: Vec<&str> = words(slice)
+        .into_iter()
+        .filter(|word| *word != "fill")
+        .collect();
+    format!("{} fill", numbers.join(" "))
+}
+
+pub fn webkit_border_image_css(value: &str) -> Option<String> {
+    let [source, slice, width, outset, repeat] = border_image_parts(value)?;
+    let mut out: Vec<String> = Vec::new();
+    out.extend(source);
+    out.extend(slice.as_deref().map(fill_slice));
+    for part in [width, outset].into_iter().flatten() {
+        out.push(format!("/ {part}"));
+    }
+    out.extend(repeat);
+    Some(out.join(" "))
+}
+
+pub fn border_image_parts(value: &str) -> Option<[Option<String>; 5]> {
+    let units = &crate::style::NO_UNITS;
+    let mut spaced = String::new();
+    let mut last = 0;
+    for (index, ch) in values::top_level(value) {
+        if ch == '/' {
+            spaced.push_str(&value[last..index]);
+            spaced.push_str(" / ");
+            last = index + 1;
+        }
+    }
+    spaced.push_str(&value[last..]);
+    let tokens = words(&spaced);
+    let is_slice = |word: &str| {
+        word == "fill" || values::number(word.strip_suffix('%').unwrap_or(word), units).is_some()
+    };
+    let mut parts: [Option<String>; 5] = Default::default();
+    let mut at = 0;
+    while at < tokens.len() {
+        let token = tokens[at];
+        if parts[0].is_none() && image(token, units, false).is_some() {
+            parts[0] = Some(token.to_owned());
+            at += 1;
+        } else if parts[4].is_none() && BORDER_REPEATS.contains(&token) {
+            let mut end = at + 1;
+            if tokens
+                .get(end)
+                .is_some_and(|next| BORDER_REPEATS.contains(next))
+            {
+                end += 1;
+            }
+            parts[4] = Some(tokens[at..end].join(" "));
+            at = end;
+        } else if parts[1].is_none() && is_slice(token) {
+            let mut end = at;
+            while end < tokens.len() && is_slice(tokens[end]) {
+                end += 1;
+            }
+            let slice = tokens[at..end].join(" ");
+            border_slice(&slice, units)?;
+            parts[1] = Some(if tokens[at..end].contains(&"fill") {
+                fill_slice(&slice)
+            } else {
+                slice
+            });
+            at = end;
+            for slot in [2, 3] {
+                if tokens.get(at) != Some(&"/") {
+                    break;
+                }
+                at += 1;
+                let mut end = at;
+                while end < tokens.len()
+                    && tokens[end] != "/"
+                    && border_extents(tokens[end], units, slot == 3).is_some()
+                {
+                    end += 1;
+                }
+                if end > at {
+                    border_extents(&tokens[at..end].join(" "), units, slot == 3)?;
+                    parts[slot] = Some(tokens[at..end].join(" "));
+                } else if slot == 3 || tokens.get(end) != Some(&"/") {
+                    return None;
+                }
+                at = end;
+            }
+        } else {
+            return None;
+        }
+    }
+    if let Some(repeat) = &parts[4] {
+        border_repeats(repeat)?;
+    }
+    parts.iter().any(Option::is_some).then_some(parts)
+}
+
+fn border_repeats(value: &str) -> Option<[u8; 2]> {
+    match words(value).as_slice() {
+        [one] => keyword(&BORDER_REPEATS, one).map(|index| [index, index]),
+        [x, y] => Some([keyword(&BORDER_REPEATS, x)?, keyword(&BORDER_REPEATS, y)?]),
+        _ => None,
     }
 }
 
@@ -359,6 +679,7 @@ impl Paint {
                             | "transform-style"
                             | "filter"
                             | "backdrop-filter"
+                            | "offset-path"
                     )
                 })
     }
@@ -368,6 +689,7 @@ impl Paint {
             || self.translate.is_some()
             || self.scale.is_some()
             || self.rotate.is_some()
+            || self.offset_path.is_some()
     }
 
     pub fn places_like(&self, other: &Self) -> bool {
@@ -387,6 +709,25 @@ impl Paint {
 
 pub(crate) fn words(value: &str) -> Vec<&str> {
     values::split_top_level(value, ' ')
+}
+
+pub const CLIP_BOXES: [&str; 3] = ["padding-box", "content-box", "border-box"];
+
+fn clip_margin(value: &str, units: &Units) -> Option<(u8, f32)> {
+    let (mut reference, mut margin) = (None, None);
+    for part in value.split_ascii_whitespace() {
+        if let Some(found) = keyword(&CLIP_BOXES, part) {
+            if reference.replace(found).is_some() {
+                return None;
+            }
+        } else if part.contains('(') || margin.replace(px(part, units)?).is_some() {
+            return None;
+        }
+    }
+    if reference.is_none() && margin.is_none() {
+        return None;
+    }
+    Some((reference.unwrap_or(0), margin.unwrap_or(0.0)))
 }
 
 fn px(value: &str, units: &Units) -> Option<f32> {
@@ -1068,9 +1409,13 @@ pub fn is_longhand(name: &str) -> bool {
             | "background-image"
             | "background-size"
             | "background-position"
+            | "background-position-x"
+            | "background-position-y"
             | "background-repeat"
             | "background-clip"
+            | "background-blend-mode"
             | "background-origin"
+            | "background-attachment"
             | "transform"
             | "translate"
             | "scale"
@@ -1082,6 +1427,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "outline-style"
             | "outline-color"
             | "outline-offset"
+            | "overflow-clip-margin"
             | "filter"
             | "backdrop-filter"
             | "mix-blend-mode"
@@ -1089,9 +1435,22 @@ pub fn is_longhand(name: &str) -> bool {
             | "overscroll-behavior-x"
             | "overscroll-behavior-y"
             | "resize"
+            | "scrollbar-gutter"
+            | "scrollbar-width"
+            | "scroll-behavior"
+            | "border-image-source"
+            | "border-image-slice"
+            | "border-image-width"
+            | "border-image-outset"
+            | "border-image-repeat"
             | "isolation"
             | "transform-style"
             | "backface-visibility"
+            | "offset-path"
+            | "offset-distance"
+            | "offset-position"
+            | "offset-anchor"
+            | "offset-rotate"
     )
 }
 
@@ -1113,17 +1472,41 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             .map(|sizes| paint.sizes = sizes)
             .is_some(),
         "background-position" => list(value, |item| position(item, units))
-            .map(|positions| paint.positions = positions)
+            .map(|positions| {
+                paint.position_counts = [positions.len(); 2];
+                paint.positions = positions;
+            })
             .is_some(),
+        "background-position-x" | "background-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            axis_list(value, units, axis == 0)
+                .map(|values| {
+                    set_axis(
+                        &mut paint.positions,
+                        &mut paint.position_counts,
+                        axis,
+                        &values,
+                    )
+                })
+                .is_some()
+        }
         "background-repeat" => list(value, repeat)
             .map(|repeats| paint.repeats = repeats)
             .is_some(),
         "background-clip" => list(value, |item| keyword(&BOXES, item))
             .map(|clips| paint.clips = clips)
             .is_some(),
+        "background-blend-mode" => list(value, |item| keyword(&BLEND_MODES[..16], item))
+            .map(|blends| paint.blends = blends)
+            .is_some(),
         "background-origin" => list(value, |item| keyword(&BOXES[..3], item))
             .map(|origins| paint.origins = origins)
             .is_some(),
+        "background-attachment" => list(value, |item| {
+            keyword(&ATTACHMENTS, &item.to_ascii_lowercase())
+        })
+        .map(|attachments| paint.attachments = attachments)
+        .is_some(),
         "transform" => {
             if value == "none" {
                 paint.transform.clear();
@@ -1219,6 +1602,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "outline-offset" => px(value, units)
             .map(|offset| paint.outline_offset = crate::device::trunc(offset))
             .is_some(),
+        "overflow-clip-margin" => clip_margin(value, units)
+            .map(|margin| paint.clip_margin = margin)
+            .is_some(),
         "filter" | "backdrop-filter" => {
             let parsed = if value == "none" {
                 Some(Vec::new())
@@ -1275,6 +1661,50 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "resize" => keyword(&RESIZE, if value == "auto" { "both" } else { value })
             .map(|resize| paint.resize = resize)
             .is_some(),
+        "border-image-source" => image(value, units, dark)
+            .map(|source| paint.border_image.source = source)
+            .is_some(),
+        "border-image-slice" => border_slice(value, units)
+            .map(|(slice, fill)| {
+                paint.border_image.slice = slice;
+                paint.border_image.fill = fill;
+            })
+            .is_some(),
+        "border-image-width" => border_extents(value, units, false)
+            .map(|width| paint.border_image.width = width)
+            .is_some(),
+        "border-image-outset" => border_extents(value, units, true)
+            .map(|outset| paint.border_image.outset = outset)
+            .is_some(),
+        "border-image-repeat" => border_repeats(value)
+            .map(|repeat| paint.border_image.repeat = repeat)
+            .is_some(),
+        "scroll-behavior" => keyword(&SCROLL_BEHAVIOR, &value.to_ascii_lowercase())
+            .map(|behavior| paint.smooth_scroll = behavior == 1)
+            .is_some(),
+        "scrollbar-width" => keyword(&SCROLLBAR_WIDTH, &value.to_ascii_lowercase())
+            .map(|width| paint.scrollbar_width = width)
+            .is_some(),
+        "scrollbar-gutter" => {
+            let words: Vec<String> = value
+                .split_whitespace()
+                .map(str::to_ascii_lowercase)
+                .collect();
+            let gutter = match words
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .as_slice()
+            {
+                ["auto"] => Some(0),
+                ["stable"] => Some(1),
+                ["stable", "both-edges"] | ["both-edges", "stable"] => Some(2),
+                _ => None,
+            };
+            gutter
+                .map(|gutter| paint.scrollbar_gutter = gutter)
+                .is_some()
+        }
         "isolation" => {
             paint.isolate = match value {
                 "auto" => false,
@@ -1299,6 +1729,29 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             };
             true
         }
+        "offset-path" => motion_path::parse_path(value, units)
+            .map(|path| paint.offset_path = path)
+            .is_some(),
+        "offset-distance" => values::length(value, units)
+            .map(|len| paint.offset_distance = len)
+            .is_some(),
+        "offset-position" => motion_path::parse_position(value, units, false)
+            .map(|at| paint.offset_position = at)
+            .is_some(),
+        "offset-anchor" => match motion_path::parse_position(value, units, true) {
+            Some(OffsetPosition::At(at)) => {
+                paint.offset_anchor = Some(at);
+                true
+            }
+            Some(_) => {
+                paint.offset_anchor = None;
+                true
+            }
+            None => false,
+        },
+        "offset-rotate" => motion_path::parse_rotate(value)
+            .map(|rotate| paint.offset_rotate = rotate)
+            .is_some(),
         _ => false,
     }
 }
@@ -1308,14 +1761,34 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "box-shadow" => paint.shadows = from.shadows.clone(),
         "background-image" => paint.images = from.images.clone(),
         "background-size" => paint.sizes = from.sizes.clone(),
-        "background-position" => paint.positions = from.positions.clone(),
+        "background-position" => {
+            paint.positions = from.positions.clone();
+            paint.position_counts = from.position_counts;
+        }
+        "background-position-x" | "background-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            let values = own_axis(&from.positions, from.position_counts, axis);
+            set_axis(
+                &mut paint.positions,
+                &mut paint.position_counts,
+                axis,
+                &values,
+            );
+        }
         "background-repeat" => paint.repeats = from.repeats.clone(),
         "background-clip" => paint.clips = from.clips.clone(),
+        "background-blend-mode" => paint.blends = from.blends.clone(),
         "background-origin" => paint.origins = from.origins.clone(),
+        "background-attachment" => paint.attachments = from.attachments.clone(),
         "transform" => paint.transform = from.transform.clone(),
         "translate" => paint.translate = from.translate,
         "scale" => paint.scale = from.scale,
         "rotate" => paint.rotate = from.rotate,
+        "offset-path" => paint.offset_path = from.offset_path.clone(),
+        "offset-distance" => paint.offset_distance = from.offset_distance,
+        "offset-position" => paint.offset_position = from.offset_position,
+        "offset-anchor" => paint.offset_anchor = from.offset_anchor,
+        "offset-rotate" => paint.offset_rotate = from.offset_rotate,
         "transform-origin" => paint.origin = from.origin,
         "perspective" => paint.perspective = from.perspective,
         "perspective-origin" => paint.perspective_origin = from.perspective_origin,
@@ -1323,6 +1796,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "outline-style" => paint.outline_style = from.outline_style,
         "outline-color" => paint.outline_color = from.outline_color,
         "outline-offset" => paint.outline_offset = from.outline_offset,
+        "overflow-clip-margin" => paint.clip_margin = from.clip_margin,
         "filter" => paint.filters = from.filters.clone(),
         "backdrop-filter" => paint.backdrop = from.backdrop.clone(),
         "mix-blend-mode" => paint.blend = from.blend,
@@ -1330,6 +1804,17 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "overscroll-behavior-x" => paint.overscroll[0] = from.overscroll[0],
         "overscroll-behavior-y" => paint.overscroll[1] = from.overscroll[1],
         "resize" => paint.resize = from.resize,
+        "scrollbar-gutter" => paint.scrollbar_gutter = from.scrollbar_gutter,
+        "scrollbar-width" => paint.scrollbar_width = from.scrollbar_width,
+        "scroll-behavior" => paint.smooth_scroll = from.smooth_scroll,
+        "border-image-source" => paint.border_image.source = from.border_image.source.clone(),
+        "border-image-slice" => {
+            paint.border_image.slice = from.border_image.slice;
+            paint.border_image.fill = from.border_image.fill;
+        }
+        "border-image-width" => paint.border_image.width = from.border_image.width,
+        "border-image-outset" => paint.border_image.outset = from.border_image.outset,
+        "border-image-repeat" => paint.border_image.repeat = from.border_image.repeat,
         "isolation" => paint.isolate = from.isolate,
         "transform-style" => paint.preserve_3d = from.preserve_3d,
         "backface-visibility" => paint.backface_hidden = from.backface_hidden,
@@ -1349,13 +1834,14 @@ pub(crate) fn is_position_word(word: &str, units: &Units) -> bool {
 pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
     let units = &crate::style::NO_UNITS;
     let dark = false;
-    const NAMES: [&str; 7] = [
+    const NAMES: [&str; 8] = [
         "background-image",
         "background-position",
         "background-size",
         "background-repeat",
         "background-origin",
         "background-clip",
+        "background-attachment",
         "background-color",
     ];
     if keyword {
@@ -1365,7 +1851,7 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
             .collect();
     }
     let layers = values::split_top_level(value, ',');
-    let mut columns: [Vec<String>; 6] = Default::default();
+    let mut columns: [Vec<String>; 7] = Default::default();
     let mut color_value = "transparent".to_owned();
     for (index, layer) in layers.iter().enumerate() {
         let mut image_value = "none".to_owned();
@@ -1374,6 +1860,7 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut repeat_words: Vec<&str> = Vec::new();
         let mut boxes: Vec<&str> = Vec::new();
         let mut clip_text: Option<&str> = None;
+        let mut attachment: Option<&str> = None;
         let mut after_slash = false;
         for part in words(layer) {
             let slash_at = values::top_level(part).find(|&(_, ch)| ch == '/');
@@ -1403,7 +1890,8 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
                 } else {
                     boxes.push(part);
                 }
-            } else if part == "scroll" {
+            } else if ATTACHMENTS.contains(&part) && attachment.is_none() {
+                attachment = Some(part);
             } else if is_position_word(part, units) {
                 position_words.push(part);
             } else if part == "none" || image(part, units, dark).is_some() {
@@ -1433,8 +1921,9 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
                 .unwrap_or("border-box")
                 .to_owned(),
         );
+        columns[6].push(attachment.unwrap_or("scroll").to_owned());
     }
-    let mut out: Vec<(String, String)> = NAMES[..6]
+    let mut out: Vec<(String, String)> = NAMES[..7]
         .iter()
         .zip(columns)
         .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
@@ -1464,6 +1953,58 @@ pub fn shadow_css(shadow: &Shadow, current: Rgba, filter: bool) -> String {
         parts.push("inset".to_owned());
     }
     parts.join(" ")
+}
+
+pub(crate) fn axis_list(value: &str, units: &Units, horizontal: bool) -> Option<Vec<Len>> {
+    list(value, |item| match words(item).as_slice() {
+        [only] => match edge(only) {
+            Some((axis, len)) => axis.is_none_or(|axis| axis == horizontal).then_some(len),
+            None => offset(only, units),
+        },
+        [keyword, shift] => {
+            let (axis, base) = edge(keyword)?;
+            let shift = offset(shift, units)?;
+            (axis == Some(horizontal)).then_some(if base.pct == 100.0 {
+                Len {
+                    px: -shift.px,
+                    pct: 100.0 - shift.pct,
+                    expr: 0,
+                }
+            } else {
+                shift
+            })
+        }
+        _ => None,
+    })
+}
+
+pub(crate) fn own_axis(positions: &[[Len; 2]], counts: [usize; 2], axis: usize) -> Vec<Len> {
+    positions
+        .iter()
+        .take(counts[axis].max(1))
+        .map(|at| at[axis])
+        .collect()
+}
+
+pub(crate) fn set_axis(
+    positions: &mut Vec<[Len; 2]>,
+    counts: &mut [usize; 2],
+    axis: usize,
+    values: &[Len],
+) {
+    let other = own_axis(positions, *counts, 1 - axis);
+    if values.is_empty() || other.is_empty() {
+        return;
+    }
+    *positions = (0..values.len().max(other.len()))
+        .map(|at| {
+            let mut pair = [values[at % values.len()]; 2];
+            pair[1 - axis] = other[at % other.len()];
+            pair
+        })
+        .collect();
+    counts[axis] = values.len();
+    counts[1 - axis] = other.len();
 }
 
 pub(crate) fn position_css(at: [Len; 2]) -> String {
@@ -1633,7 +2174,7 @@ pub fn transform_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
     out
 }
 
-pub fn full_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
+pub fn full_matrix(paint: &Paint, size: [f32; 2], motion: Option<&Matrix>) -> Matrix {
     let ([ox, oy], oz) = paint.origin;
     let (ox, oy, oz) = (
         f64::from(ox.resolve(size[0])),
@@ -1656,6 +2197,9 @@ pub fn full_matrix(paint: &Paint, size: [f32; 2]) -> Matrix {
     }
     if let Some([x, y, z]) = paint.scale {
         out = multiply(&out, &scaling(f64::from(x), f64::from(y), f64::from(z)));
+    }
+    if let Some(motion) = motion {
+        out = multiply(&out, motion);
     }
     out = multiply(&out, &transform_matrix(paint, size));
     multiply(&out, &translation(-ox, -oy, -oz))
@@ -1713,10 +2257,23 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "background-image" => joined(&paint.images, |image| image_css(image, current)),
         "background-size" => joined(&paint.sizes, |size| size_css(*size)),
         "background-position" => joined(&paint.positions, |at| position_css(*at)),
+        "background-position-x" | "background-position-y" => {
+            let axis = usize::from(name.ends_with('y'));
+            joined(
+                &own_axis(&paint.positions, paint.position_counts, axis),
+                |len| Len::css(*len),
+            )
+        }
         "background-repeat" => joined(&paint.repeats, |repeat| repeat_css(*repeat)),
         "background-clip" => joined(&paint.clips, |clip| BOXES[usize::from(*clip)].to_owned()),
+        "background-blend-mode" => joined(&paint.blends, |blend| {
+            BLEND_MODES[usize::from(*blend)].to_owned()
+        }),
         "background-origin" => joined(&paint.origins, |origin| {
             BOXES[usize::from(*origin)].to_owned()
+        }),
+        "background-attachment" => joined(&paint.attachments, |attachment| {
+            ATTACHMENTS[usize::from(*attachment)].to_owned()
         }),
         "transform" => transform_css(paint, [0.0, 0.0]),
         "transform-origin" => {
@@ -1743,6 +2300,13 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
             ),
             Some(scale) => scale.map(values::serialize_number).join(" "),
         },
+        "offset-path" => motion_path::path_css(paint.offset_path.as_ref()),
+        "offset-distance" => paint.offset_distance.css(),
+        "offset-position" => motion_path::position_value_css(paint.offset_position),
+        "offset-anchor" => paint
+            .offset_anchor
+            .map_or_else(|| "auto".to_owned(), position_css),
+        "offset-rotate" => motion_path::rotate_css(paint.offset_rotate),
         "rotate" => match paint.rotate {
             None => "none".to_owned(),
             Some((axis, degrees)) => {
@@ -1763,6 +2327,15 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "outline-style" => OUTLINE_STYLES[usize::from(paint.outline_style)].to_owned(),
         "outline-color" => paint.outline_color.resolve(current).to_css(),
         "outline-offset" => format!("{}px", values::serialize_number(paint.outline_offset)),
+        "overflow-clip-margin" => {
+            let (reference, margin) = paint.clip_margin;
+            let length = format!("{}px", values::serialize_number(margin));
+            match reference {
+                0 => length,
+                _ if margin == 0.0 => CLIP_BOXES[usize::from(reference)].to_owned(),
+                _ => format!("{} {length}", CLIP_BOXES[usize::from(reference)]),
+            }
+        }
         "mix-blend-mode" => BLEND_MODES[usize::from(paint.blend)].to_owned(),
         "filter" | "backdrop-filter" => {
             let list = if name == "filter" {
@@ -1805,6 +2378,15 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "overscroll-behavior-x" => OVERSCROLL[usize::from(paint.overscroll[0])].to_owned(),
         "overscroll-behavior-y" => OVERSCROLL[usize::from(paint.overscroll[1])].to_owned(),
         "resize" => RESIZE[usize::from(paint.resize)].to_owned(),
+        "scrollbar-gutter" => SCROLLBAR_GUTTER[usize::from(paint.scrollbar_gutter)].to_owned(),
+        "scrollbar-width" => SCROLLBAR_WIDTH[usize::from(paint.scrollbar_width)].to_owned(),
+        "scroll-behavior" => SCROLL_BEHAVIOR[usize::from(paint.smooth_scroll)].to_owned(),
+        "border-image-source" => image_css(&paint.border_image.source, current),
+        "border-image-slice" => border_slice_css(&paint.border_image),
+        "border-image-width" => sides_css(&paint.border_image.width, |extent| extent.css()),
+        "border-image-outset" => sides_css(&paint.border_image.outset, |extent| extent.css()),
+        "border-image-repeat" => border_repeat_css(paint.border_image.repeat),
+        "border-image" | "-webkit-border-image" => border_image_css(&paint.border_image, current),
         "isolation" => if paint.isolate { "isolate" } else { "auto" }.to_owned(),
         "transform-style" => if paint.preserve_3d {
             "preserve-3d"
@@ -1864,6 +2446,10 @@ pub fn shift(x: f32, y: f32) -> Projective {
 
 pub fn is_affine(m: &Projective) -> bool {
     m[2] == 0.0 && m[5] == 0.0 && m[8] == 1.0
+}
+
+pub fn is_translation(m: &Projective) -> bool {
+    m[..6] == [1.0, 0.0, 0.0, 0.0, 1.0, 0.0] && m[8] == 1.0
 }
 
 pub fn affine_part(m: &Projective) -> Affine {
@@ -2796,4 +3382,162 @@ pub fn rounded_dashes(
         round: dash.round,
         pieces,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NinePiece {
+    pub source: [f32; 4],
+    pub dest: [f32; 4],
+    pub tile: [f32; 2],
+    pub start: [f32; 2],
+    pub step: [f32; 2],
+}
+
+fn border_axis(rule: u8, start: f32, length: f32, tile: f32) -> Option<[f32; 3]> {
+    if tile <= 0.0 || !tile.is_finite() {
+        return None;
+    }
+    match rule {
+        1 => {
+            let centered = start + (length - tile) / 2.0;
+            let first = centered - ((centered - start) / tile).ceil() * tile;
+            Some([tile, first, tile])
+        }
+        2 => {
+            let count = (length / tile).round().max(1.0);
+            let tile = length / count;
+            Some([tile, start, tile])
+        }
+        3 => {
+            let count = (length / tile).floor();
+            if count < 1.0 {
+                return None;
+            }
+            let gap = (length - count * tile) / (count + 1.0);
+            Some([tile, start + gap, tile + gap])
+        }
+        _ => Some([length, start, length]),
+    }
+}
+
+pub fn snap_edge_widths(widths: [f32; 4], area: [f32; 4]) -> [f32; 4] {
+    let mut fit = 1.0f32;
+    for (sum, room) in [
+        (widths[0] + widths[2], area[3]),
+        (widths[1] + widths[3], area[2]),
+    ] {
+        if sum > 0.0 {
+            fit = fit.min(room / sum);
+        }
+    }
+    let mut out = widths.map(|width| width * fit);
+    for (start, end, extent) in [(0, 2, area[3]), (3, 1, area[2])] {
+        if (out[start] + out[end] - extent).abs() < 1e-3 {
+            out[start] = out[start].round();
+            out[end] = extent - out[start];
+        } else {
+            out[start] = out[start].floor();
+            out[end] = out[end].floor();
+        }
+    }
+    out
+}
+
+pub fn border_image_pieces(
+    size: [f32; 2],
+    slice: [f32; 4],
+    fill: bool,
+    widths: [f32; 4],
+    area: [f32; 4],
+    repeat: [u8; 2],
+) -> Vec<NinePiece> {
+    let [iw, ih] = size;
+    let [x, y, w, h] = area;
+    let [t, r, b, l] = [
+        slice[0].min(ih),
+        slice[1].min(iw),
+        slice[2].min(ih),
+        slice[3].min(iw),
+    ];
+    let mut fit = 1.0f32;
+    for (sum, room) in [(widths[0] + widths[2], h), (widths[1] + widths[3], w)] {
+        if sum > 0.0 {
+            fit = fit.min(room / sum);
+        }
+    }
+    let [wt, wr, wb, wl] = widths.map(|width| width * fit);
+    let (source_w, source_h) = (iw - l - r, ih - t - b);
+    let (middle_w, middle_h) = (w - wl - wr, h - wt - wb);
+    let ratio = |dest: f32, source: f32| {
+        let scale = dest / source;
+        (scale.is_finite() && scale > 0.0).then_some(scale)
+    };
+    let mut pieces = Vec::new();
+    let mut push =
+        |source: [f32; 4], dest: [f32; 4], across: Option<[f32; 3]>, down: Option<[f32; 3]>| {
+            if source[2] <= 0.0 || source[3] <= 0.0 || dest[2] <= 0.0 || dest[3] <= 0.0 {
+                return;
+            }
+            let (Some([tile_w, start_x, step_x]), Some([tile_h, start_y, step_y])) = (across, down)
+            else {
+                return;
+            };
+            pieces.push(NinePiece {
+                source,
+                dest,
+                tile: [tile_w, tile_h],
+                start: [start_x, start_y],
+                step: [step_x, step_y],
+            });
+        };
+    let stretched = |start: f32, length: f32| Some([length, start, length]);
+    for (source, dest) in [
+        ([0.0, 0.0, l, t], [x, y, wl, wt]),
+        ([iw - r, 0.0, r, t], [x + w - wr, y, wr, wt]),
+        ([iw - r, ih - b, r, b], [x + w - wr, y + h - wb, wr, wb]),
+        ([0.0, ih - b, l, b], [x, y + h - wb, wl, wb]),
+    ] {
+        push(
+            source,
+            dest,
+            stretched(dest[0], dest[2]),
+            stretched(dest[1], dest[3]),
+        );
+    }
+    for (source, dest) in [
+        ([l, 0.0, source_w, t], [x + wl, y, middle_w, wt]),
+        ([l, ih - b, source_w, b], [x + wl, y + h - wb, middle_w, wb]),
+    ] {
+        let tile = ratio(dest[3], source[3]).map_or(0.0, |scale| source[2] * scale);
+        push(
+            source,
+            dest,
+            border_axis(repeat[0], dest[0], dest[2], tile),
+            stretched(dest[1], dest[3]),
+        );
+    }
+    for (source, dest) in [
+        ([0.0, t, l, source_h], [x, y + wt, wl, middle_h]),
+        ([iw - r, t, r, source_h], [x + w - wr, y + wt, wr, middle_h]),
+    ] {
+        let tile = ratio(dest[2], source[2]).map_or(0.0, |scale| source[3] * scale);
+        push(
+            source,
+            dest,
+            stretched(dest[0], dest[2]),
+            border_axis(repeat[1], dest[1], dest[3], tile),
+        );
+    }
+    if fill {
+        let across = ratio(wt, t).or(ratio(wb, b)).unwrap_or(1.0);
+        let down = ratio(wl, l).or(ratio(wr, r)).unwrap_or(1.0);
+        let dest = [x + wl, y + wt, middle_w, middle_h];
+        push(
+            [l, t, source_w, source_h],
+            dest,
+            border_axis(repeat[0], dest[0], dest[2], source_w * across),
+            border_axis(repeat[1], dest[1], dest[3], source_h * down),
+        );
+    }
+    pieces
 }

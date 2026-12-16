@@ -33,8 +33,11 @@
 
 namespace nativium {
 
-inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false) {
+inline std::unique_ptr<facebook::hermes::HermesRuntime> makeRuntime(bool isWorker = false, bool isMemoryLimited = false) {
+  auto gc = ::hermes::vm::GCConfig::Builder();
+  if (isMemoryLimited) gc.withInitHeapSize(4 << 20).withAllocInYoung(false);
   auto runtime = facebook::hermes::makeHermesRuntime(::hermes::vm::RuntimeConfig::Builder()
+                                                 .withGCConfig(gc.build())
                                                  .withMicrotaskQueue(true)
                                                  .withES6BlockScoping(true)
                                                  .withEnableTDZ(true)
@@ -83,13 +86,15 @@ class WorkerNative {
   virtual void observe(facebook::jsi::Runtime &rt, uint32_t slot, bool active, double object) = 0;
   virtual double control(facebook::jsi::Runtime &rt, double target, int op) = 0;
   virtual void scratch(facebook::jsi::Runtime &rt, uint8_t *data, size_t size) = 0;
+  virtual void release() {}
 };
 
 class WorkerPort;
 
 struct WorkerPlatform {
   std::string name;
-  std::function<std::optional<std::vector<uint8_t>>(const std::string &url)> fetch;
+  std::function<std::shared_ptr<const facebook::jsi::Buffer>(const std::string &url)> fetch;
+  bool isMemoryLimited = false;
   SyncTransport request;
   std::function<void(LogLevel level, const std::string &message)> log;
   std::function<bool(uint8_t *bytes, size_t length)> random;
@@ -98,6 +103,7 @@ struct WorkerPlatform {
   std::function<void()> enterThread;
   std::function<void()> leaveThread;
   std::function<std::unique_ptr<WorkerNative>(std::shared_ptr<WorkerPort> port)> native;
+  std::function<void(facebook::jsi::Runtime &rt, facebook::jsi::Object &host, std::shared_ptr<WorkerPort> port)> extend;
   std::vector<std::pair<std::string, std::string>> units;
 };
 
@@ -304,6 +310,11 @@ class WorkerPort {
     });
   }
 
+  void post(Task task) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (post_) post_(std::move(task));
+  }
+
   std::optional<std::vector<uint8_t>> emit(uint32_t slot, double object, const uint8_t *bytes, size_t length) {
     if (std::this_thread::get_id() == thread_ && runtime_ != nullptr) return emitHere(*runtime_, slot, object, bytes, length);
     std::optional<std::vector<uint8_t>> data;
@@ -316,11 +327,6 @@ class WorkerPort {
 
  private:
   friend class Worker;
-
-  void post(Task task) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (post_) post_(std::move(task));
-  }
 
   std::optional<std::vector<uint8_t>> emitHere(facebook::jsi::Runtime &rt, uint32_t slot, double object,
                                                const uint8_t *bytes, size_t length) {
@@ -405,6 +411,8 @@ class Worker {
     }
     wakeup_.notify_all();
     sn_ports_detach(runtime_);
+    std::lock_guard<std::mutex> lock(nativeLock_);
+    if (native_ != nullptr) native_->release();
   }
 
  private:
@@ -448,17 +456,28 @@ class Worker {
   void run() {
     if (platform_->enterThread) platform_->enterThread();
     {
-      auto runtime = makeRuntime(true);
+      auto runtime = makeRuntime(true, platform_->isMemoryLimited);
       {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!stopping_) active_ = runtime.get();
       }
+      units_ = new UnitQueue([this] {
+        post([this](facebook::jsi::Runtime &rt) {
+          units_->drain([&](auto &&body) { call(rt, [&] { body(rt); }); });
+        });
+      });
       {
         Workers children(platform_, runtime_);
         if (active_ != nullptr) loop(*runtime, children);
+        units_->close();
         children.terminateAll();
         timers_.clear();
-        native_.reset();
+        std::unique_ptr<WorkerNative> native;
+        {
+          std::lock_guard<std::mutex> lock(nativeLock_);
+          native = std::move(native_);
+        }
+        native.reset();
         if (port_ != nullptr) port_->detach();
         std::lock_guard<std::mutex> lock(mutex_);
         tasks_.clear();
@@ -500,17 +519,19 @@ class Worker {
     }
   }
 
-  std::optional<std::vector<uint8_t>> fetchScript(const std::string &url) {
-    if (url.rfind("blob:", 0) == 0) return detail::blobBytes(url);
-    if (url.rfind("data:", 0) == 0) return detail::dataBytes(url);
-    if (platform_->fetch) return platform_->fetch(url);
-    return std::nullopt;
+  std::shared_ptr<const facebook::jsi::Buffer> fetchScript(const std::string &url) {
+    bool isBlob = url.rfind("blob:", 0) == 0;
+    if (isBlob || url.rfind("data:", 0) == 0) {
+      std::optional<std::vector<uint8_t>> bytes = isBlob ? detail::blobBytes(url) : detail::dataBytes(url);
+      return bytes ? std::make_shared<detail::Bytes>(std::move(*bytes)) : nullptr;
+    }
+    return platform_->fetch ? platform_->fetch(url) : nullptr;
   }
 
   bool load(facebook::jsi::Runtime &rt, const std::string &url) {
-    std::optional<std::vector<uint8_t>> bytes = fetchScript(url);
-    if (!bytes) return false;
-    rt.evaluateJavaScript(std::make_shared<detail::Bytes>(std::move(*bytes)), url);
+    std::shared_ptr<const facebook::jsi::Buffer> buffer = fetchScript(url);
+    if (buffer == nullptr) return false;
+    rt.evaluateJavaScript(buffer, url);
     return true;
   }
 
@@ -527,9 +548,9 @@ class Worker {
     }));
     host.setProperty(rt, "read", detail::hostFunction(rt, "read", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1) return jsi::Value::null();
-      std::optional<std::vector<uint8_t>> bytes = fetchScript(args[0].asString(rt).utf8(rt));
+      std::shared_ptr<const jsi::Buffer> bytes = fetchScript(args[0].asString(rt).utf8(rt));
       auto *root = jsi::castInterface<facebook::hermes::IHermesRootAPI>(facebook::hermes::makeHermesRootAPI());
-      if (!bytes || (root != nullptr && root->isHermesBytecode(bytes->data(), bytes->size()))) return jsi::Value::null();
+      if (bytes == nullptr || (root != nullptr && root->isHermesBytecode(bytes->data(), bytes->size()))) return jsi::Value::null();
       return jsi::Value(jsi::String::createFromUtf8(rt, bytes->data(), bytes->size()));
     }));
     if (platform_->request) host.setProperty(rt, "requestSync", requestSync(rt, platform_->request));
@@ -558,7 +579,8 @@ class Worker {
       return detail::arrayBuffer(rt, bytes.data(), bytes.size());
     }));
     installNative(rt, host);
-    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library);
+    for (const auto &[name, library] : platform_->units) installUnit(rt, host, name.c_str(), library, units_);
+    if (platform_->extend) platform_->extend(rt, host, port_);
     global.setProperty(rt, "__nativium", host);
 
     auto timer = [this](bool repeats) {
@@ -644,7 +666,11 @@ class Worker {
     port_->thread_ = std::this_thread::get_id();
     port_->runtime_ = &rt;
     port_->post_ = [this](WorkerPort::Task task) { post(std::move(task)); };
-    if (platform_->native) native_ = platform_->native(port_);
+    if (platform_->native) {
+      auto native = platform_->native(port_);
+      std::lock_guard<std::mutex> lock(nativeLock_);
+      native_ = std::move(native);
+    }
     if (native_ == nullptr) return;
     host.setProperty(rt, "nativeModule", detail::hostFunction(rt, "nativeModule", 2, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t) {
       return native_->bind(rt, args);
@@ -744,7 +770,9 @@ class Worker {
   std::map<uint32_t, Timer> timers_;
   uint32_t nextTimer_ = 0;
   std::deque<WorkerPort::Task> tasks_;
+  UnitQueue *units_ = nullptr;
   std::shared_ptr<WorkerPort> port_;
+  std::mutex nativeLock_;
   std::unique_ptr<WorkerNative> native_;
 };
 
@@ -801,10 +829,13 @@ inline SharedBlocks &sharedBlocks() {
   return *blocks;
 }
 
-inline facebook::jsi::Value evaluateSource(facebook::jsi::Runtime &rt, const facebook::jsi::Value &code, const facebook::jsi::Value &url) {
+inline facebook::jsi::Value evaluateSource(facebook::jsi::Runtime &rt, const facebook::jsi::Value &code, const facebook::jsi::Value &url, const facebook::jsi::Value &map) {
   namespace jsi = facebook::jsi;
   auto source = std::make_shared<jsi::StringBuffer>(code.asString(rt).utf8(rt));
   try {
+    auto *hermes = jsi::castInterface<facebook::hermes::IHermes>(&rt);
+    if (hermes != nullptr && map.isString())
+      return hermes->evaluateJavaScriptWithSourceMap(source, std::make_shared<jsi::StringBuffer>(map.getString(rt).utf8(rt)), url.asString(rt).utf8(rt));
     return rt.evaluateJavaScript(source, url.asString(rt).utf8(rt));
   } catch (const jsi::JSINativeException &error) {
     std::string message = error.what();
@@ -825,9 +856,8 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
   host.setProperty(rt, "load", detail::hostFunction(rt, "load", 1, [this](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 1 || !platform_->fetch) return jsi::Value(false);
     std::string url = args[0].asString(rt).utf8(rt);
-    std::optional<std::vector<uint8_t>> bytes = platform_->fetch(url);
-    if (!bytes) return jsi::Value(false);
-    auto buffer = std::make_shared<detail::Bytes>(std::move(*bytes));
+    std::shared_ptr<const jsi::Buffer> buffer = platform_->fetch(url);
+    if (buffer == nullptr) return jsi::Value(false);
     auto *realms = jsi::castInterface<facebook::hermes::IHermesRealms>(&rt);
     if (realms != nullptr && count >= 2 && args[1].isObject() && !jsi::Object::strictEquals(rt, args[1].getObject(rt), rt.global()))
       realms->runInRealm(args[1].getObject(rt), [&] { rt.evaluateJavaScript(buffer, url); });
@@ -837,7 +867,8 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
   }));
   host.setProperty(rt, "evaluate", detail::hostFunction(rt, "evaluate", 2, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     if (count < 2) return jsi::Value::undefined();
-    return detail::evaluateSource(rt, args[0], args[1]);
+    jsi::Value none;
+    return detail::evaluateSource(rt, args[0], args[1], count >= 3 ? args[2] : none);
   }));
   host.setProperty(rt, "createRealm", detail::hostFunction(rt, "createRealm", 0, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *, size_t) {
     auto *realms = jsi::castInterface<facebook::hermes::IHermesRealms>(&rt);
@@ -848,7 +879,8 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
     auto *realms = jsi::castInterface<facebook::hermes::IHermesRealms>(&rt);
     if (realms == nullptr || count < 3 || !args[0].isObject()) return jsi::Value::undefined();
     jsi::Value result;
-    realms->runInRealm(args[0].getObject(rt), [&] { result = detail::evaluateSource(rt, args[1], args[2]); });
+    jsi::Value none;
+    realms->runInRealm(args[0].getObject(rt), [&] { result = detail::evaluateSource(rt, args[1], args[2], count >= 4 ? args[3] : none); });
     return result;
   }));
   host.setProperty(rt, "setPromiseJobCallbacks", detail::hostFunction(rt, "setPromiseJobCallbacks", 3, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
@@ -867,6 +899,11 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
   host.setProperty(rt, "setIsHTMLDDA", detail::hostFunction(rt, "setIsHTMLDDA", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
     auto *dda = jsi::castInterface<facebook::hermes::IHermesHTMLDDA>(&rt);
     if (dda != nullptr && count >= 1 && args[0].isObject()) dda->setIsHTMLDDA(args[0].getObject(rt));
+    return jsi::Value::undefined();
+  }));
+  host.setProperty(rt, "setOpaque", detail::hostFunction(rt, "setOpaque", 1, [](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+    auto *objects = jsi::castInterface<facebook::hermes::IHermesOpaqueObjects>(&rt);
+    if (objects != nullptr && count >= 1 && args[0].isObject()) objects->setOpaque(args[0].getObject(rt));
     return jsi::Value::undefined();
   }));
   if (auto *indices = jsi::castInterface<facebook::hermes::IHermesGlobalIndices>(&rt)) {
@@ -890,6 +927,12 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
       return jsi::Value::undefined();
     }));
   }
+  if (auto *errors = jsi::castInterface<facebook::hermes::IHermesSyntaxErrors>(&rt)) {
+    host.setProperty(rt, "setSyntaxErrorCallback", detail::hostFunction(rt, "setSyntaxErrorCallback", 1, [errors](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      errors->setSyntaxErrorCallback(count >= 1 ? jsi::Value(rt, args[0]) : jsi::Value::undefined());
+      return jsi::Value::undefined();
+    }));
+  }
   if (auto *windows = jsi::castInterface<facebook::hermes::IHermesWindowProxy>(&rt)) {
     host.setProperty(rt, "createWindowProxy", detail::hostFunction(rt, "createWindowProxy", 1, [windows](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
       if (count < 1 || !args[0].isObject()) throw jsi::JSError(rt, "createWindowProxy needs a global object");
@@ -899,6 +942,13 @@ inline void Workers::install(facebook::jsi::Runtime &rt, facebook::jsi::Object &
       if (count < 2 || !args[0].isObject() || !args[1].isObject()) throw jsi::JSError(rt, "setWindowProxyTarget needs a WindowProxy and a global object");
       windows->setWindowProxyTarget(args[0].getObject(rt), args[1].getObject(rt));
       return jsi::Value::undefined();
+    }));
+  }
+  if (auto *buffers = jsi::castInterface<facebook::hermes::IHermesDetachableBuffers>(&rt)) {
+    host.setProperty(rt, "isDetachable", detail::hostFunction(rt, "isDetachable", 1, [buffers](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args, size_t count) {
+      if (count < 1 || !args[0].isObject()) return jsi::Value(true);
+      jsi::Object object = args[0].getObject(rt);
+      return jsi::Value(!object.isArrayBuffer(rt) || buffers->isDetachable(object.getArrayBuffer(rt)));
     }));
   }
   if (auto *memory = jsi::castInterface<facebook::hermes::IHermesSharedMemory>(&rt)) {

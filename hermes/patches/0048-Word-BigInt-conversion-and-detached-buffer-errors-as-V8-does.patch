@@ -1,0 +1,379 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Firat Ciftci <2052855+firatciftci@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:31:36 -0500
+Subject: [PATCH] Word BigInt conversion and detached buffer errors as V8 does
+
+---
+ include/hermes/VM/JSTypedArray.h      |  7 +++++
+ include/hermes/VM/Operations.h        |  4 ++-
+ lib/VM/Interpreter-slowpaths.cpp      |  3 +-
+ lib/VM/JSLib/DataView.cpp             | 25 +++------------
+ lib/VM/JSLib/HermesBuiltin.cpp        |  4 +--
+ lib/VM/JSLib/TypedArray.cpp           | 14 +++------
+ lib/VM/JSTypedArray.cpp               | 40 +++++++++++++++++++++---
+ lib/VM/Operations.cpp                 | 44 +++++++++++++++++++++------
+ test/hermes/bigint-binary-addition.js |  2 +-
+ test/shermes/regress-bigint-dce.js    |  4 +--
+ 10 files changed, 96 insertions(+), 51 deletions(-)
+
+diff --git a/include/hermes/VM/JSTypedArray.h b/include/hermes/VM/JSTypedArray.h
+index 1cb83e9e..b33068ff 100644
+--- a/include/hermes/VM/JSTypedArray.h
++++ b/include/hermes/VM/JSTypedArray.h
+@@ -44,6 +44,13 @@ class JSTypedArrayBase : public JSObject {
+       Handle<> thisArg,
+       bool checkAttached = true);
+ 
++  /// Raise V8's TypeError for the running built-in, a method or getter of
++  /// %TypedArray%.prototype or DataView.prototype, when \p self views a
++  /// detached or out-of-bounds buffer. Never runs JavaScript.
++  static ExecutionStatus raiseDetachedError(
++      Runtime &runtime,
++      Handle<JSObject> self);
++
+   /// \return whether \p key is a CanonicalNumericIndexString, or a number
+   /// whose string is one, that is not an array index. Such a key never names
+   /// a property of a typed array. Never runs JavaScript.
+diff --git a/include/hermes/VM/Operations.h b/include/hermes/VM/Operations.h
+index 78f87bbb..db044c5e 100644
+--- a/include/hermes/VM/Operations.h
++++ b/include/hermes/VM/Operations.h
+@@ -591,7 +591,9 @@ bool isIntegralNumber(double number);
+ /// ES2022 21.2.1.1.1 NumberToBigInt(number)
+ inline CallResult<HermesValue> numberToBigInt(Runtime &runtime, double number) {
+   if (!isIntegralNumber(number)) {
+-    return runtime.raiseRangeError("number is not integral");
++    return runtime.raiseRangeError(
++        TwineChar16("The number ") + number +
++        " cannot be converted to a BigInt because it is not an integer");
+   }
+ 
+   return BigIntPrimitive::fromDouble(runtime, number);
+diff --git a/lib/VM/Interpreter-slowpaths.cpp b/lib/VM/Interpreter-slowpaths.cpp
+index a67c1009..afe30fb5 100644
+--- a/lib/VM/Interpreter-slowpaths.cpp
++++ b/lib/VM/Interpreter-slowpaths.cpp
+@@ -1063,7 +1063,8 @@ static CallResult<HermesValue> doBigIntBinOp(
+     return ExecutionStatus::EXCEPTION;
+   }
+   if (!res->isBigInt()) {
+-    return runtime.raiseTypeErrorForValue("Cannot convert ", rhs, " to BigInt");
++    return runtime.raiseTypeError(
++        "Cannot mix BigInt and other types, use explicit conversions");
+   }
+   return Oper(runtime, lhs, runtime.makeHandle(res->getBigInt()));
+ }
+diff --git a/lib/VM/JSLib/DataView.cpp b/lib/VM/JSLib/DataView.cpp
+index 0629537f..922450b5 100644
+--- a/lib/VM/JSLib/DataView.cpp
++++ b/lib/VM/JSLib/DataView.cpp
+@@ -38,11 +38,7 @@ CallResult<HermesValue> dataViewPrototypeByteLength(void *, Runtime &runtime) {
+         "DataView.prototype.byteLength called on a non DataView object");
+   }
+   if (self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime)
+-            ? "DataView.prototype.byteLength called on an out of bounds "
+-              "DataView"
+-            : "DataView.prototype.byteLength called on a detached ArrayBuffer");
++    return JSTypedArrayBase::raiseDetachedError(runtime, self);
+   }
+   return HermesValue::encodeTrustedNumberValue(self->byteLength(runtime));
+ }
+@@ -56,11 +52,7 @@ CallResult<HermesValue> dataViewPrototypeByteOffset(void *, Runtime &runtime) {
+         "DataView.prototype.byteOffset called on a non DataView object");
+   }
+   if (self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime)
+-            ? "DataView.prototype.byteOffset called on an out of bounds "
+-              "DataView"
+-            : "DataView.prototype.byteOffset called on a detached ArrayBuffer");
++    return JSTypedArrayBase::raiseDetachedError(runtime, self);
+   }
+   return HermesValue::encodeTrustedNumberValue(self->byteOffset());
+ }
+@@ -99,12 +91,7 @@ CallResult<HermesValue> dataViewPrototypeGet(void *, Runtime &runtime) {
+   auto byteOffset = res->getNumberAs<uint64_t>();
+   auto littleEndian = toBoolean(args.getArg(1));
+   if (self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime)
+-            ? "DataView.prototype.get<Type>() called on an out of bounds "
+-              "DataView"
+-            : "DataView.prototype.get<Type>() called on a detached "
+-              "ArrayBuffer");
++    return JSTypedArrayBase::raiseDetachedError(runtime, self);
+   }
+   if (byteOffset + sizeof(T) > self->byteLength(runtime)) {
+     return runtime.raiseRangeError(
+@@ -147,11 +134,7 @@ CallResult<HermesValue> dataViewPrototypeSet(void *, Runtime &runtime) {
+     return ExecutionStatus::EXCEPTION;
+   }
+   if (self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime)
+-            ? "DataView.prototype.set<Type> called on an out of bounds "
+-              "DataView"
+-            : "DataView.prototype.set<Type> called on a detached ArrayBuffer");
++    return JSTypedArrayBase::raiseDetachedError(runtime, self);
+   }
+   T value = JSTypedArray<T, C>::toDestType(*res);
+   if (byteOffset + sizeof(T) > self->byteLength(runtime)) {
+diff --git a/lib/VM/JSLib/HermesBuiltin.cpp b/lib/VM/JSLib/HermesBuiltin.cpp
+index e13dfb21..a4a71180 100644
+--- a/lib/VM/JSLib/HermesBuiltin.cpp
++++ b/lib/VM/JSLib/HermesBuiltin.cpp
+@@ -1045,8 +1045,8 @@ CallResult<HermesValue> hermesBuiltinExponentiate(void *ctx, Runtime &runtime) {
+   }
+ 
+   if (!res->isBigInt()) {
+-    return runtime.raiseTypeErrorForValue(
+-        "Cannot convert ", args.getArgHandle(1), " to BigInt");
++    return runtime.raiseTypeError(
++        "Cannot mix BigInt and other types, use explicit conversions");
+   }
+ 
+   lv.rhs.castAndSetHermesValue<BigIntPrimitive>(
+diff --git a/lib/VM/JSLib/TypedArray.cpp b/lib/VM/JSLib/TypedArray.cpp
+index ec880817..5cce3f7e 100644
+--- a/lib/VM/JSLib/TypedArray.cpp
++++ b/lib/VM/JSLib/TypedArray.cpp
+@@ -216,8 +216,7 @@ CallResult<HermesValue> typedArrayConstructorFromTypedArray(
+   // a TypeError exception.
+   if (other->isOutOfBounds(runtime)) {
+     return runtime.raiseTypeError(
+-        "Cannot construct a TypedArray from a detached or out of bounds "
+-        "TypedArray");
++        "Cannot perform Construct on a detached or out-of-bounds ArrayBuffer");
+   }
+   if (JSTypedArray<T, C>::createBuffer(runtime, self, other->getLength(runtime)) ==
+       ExecutionStatus::EXCEPTION) {
+@@ -267,7 +266,7 @@ CallResult<HermesValue> typedArrayConstructorFromArrayBuffer(
+   // 6. If IsDetachedBuffer(buffer) is true, throw a TypeError exception.
+   if (!buffer->attached()) {
+     return runtime.raiseTypeError(
+-        "Cannot construct a TypedArray on a detached ArrayBuffer");
++        "Cannot perform Construct on a detached ArrayBuffer");
+   }
+   // 7. Let bufferByteLength be ArrayBufferByteLength(buffer, seq-cst).
+   uint64_t bufferByteLength = buffer->size();
+@@ -1253,9 +1252,7 @@ CallResult<HermesValue> typedArrayPrototypeFill(void *, Runtime &runtime) {
+   // throw a TypeError exception, and let endIndex be min(endIndex,
+   // TypedArrayLength(taRecord)).
+   if (self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime) ? "Cannot fill an out of bounds TypedArray"
+-                                : "Cannot fill a detached TypedArray");
++    return JSTypedArrayBase::raiseDetachedError(runtime, self);
+   }
+   last = std::min<int64_t>(last, self->getLength(runtime));
+ 
+@@ -1872,10 +1869,7 @@ CallResult<HermesValue> typedArrayPrototypeSet(void *, Runtime &runtime) {
+     return runtime.raiseRangeError("Offset must not be negative if supplied");
+   }
+   if (self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime)
+-            ? "TypedArray.prototype.set called on an out of bounds TypedArray"
+-            : "TypedArray.prototype.set called on a detached TypedArray");
++    return JSTypedArrayBase::raiseDetachedError(runtime, self);
+   }
+   // Detect the type of the first argument to determine which version to call.
+   auto arr = args.getArgHandle(0);
+diff --git a/lib/VM/JSTypedArray.cpp b/lib/VM/JSTypedArray.cpp
+index 05b0d88e..841d0307 100644
+--- a/lib/VM/JSTypedArray.cpp
++++ b/lib/VM/JSTypedArray.cpp
+@@ -7,6 +7,8 @@
+ 
+ #include "hermes/VM/JSTypedArray.h"
+ 
++#include "hermes/VM/JSDataView.h"
++
+ #include "hermes/VM/BuildMetadata.h"
+ #include "hermes/VM/Callable.h"
+ 
+@@ -126,10 +128,7 @@ ExecutionStatus JSTypedArrayBase::validateTypedArray(
+         "A TypedArray function was called on a non TypedArray");
+   }
+   if (checkAttached && self->isOutOfBounds(runtime)) {
+-    return runtime.raiseTypeError(
+-        self->attached(runtime)
+-            ? "A TypedArray function was called on an out of bounds TypedArray"
+-            : "A TypedArray function was called on a detached TypedArray");
++    return raiseDetachedError(runtime, self);
+   }
+   return ExecutionStatus::RETURNED;
+ }
+@@ -160,6 +159,39 @@ CallResult<Handle<JSTypedArrayBase>> JSTypedArrayBase::allocate(
+       runtime, length);
+ }
+ 
++ExecutionStatus JSTypedArrayBase::raiseDetachedError(
++    Runtime &runtime,
++    Handle<JSObject> self) {
++  llvh::StringRef prefix = vmisa<JSDataView>(*self)
++      ? "DataView.prototype."
++      : "%TypedArray%.prototype.";
++  SmallU16String<32> name;
++  if (auto *callee = dyn_vmcast<Callable>(
++          runtime.getCurrentFrame().getCalleeClosureOrCBRef())) {
++    NamedPropertyDescriptor desc;
++    if (JSObject::getOwnNamedDescriptor(
++            runtime.makeHandle(callee),
++            runtime,
++            Predefined::getSymbolID(Predefined::name),
++            desc) &&
++        !desc.flags.accessor) {
++      HermesValue value =
++          JSObject::getNamedSlotValueUnsafe(callee, runtime, desc)
++              .unboxToHV(runtime);
++      if (value.isString())
++        value.getString()->appendUTF16String(name);
++    }
++  }
++  UTF16Ref method = name.arrayRef();
++  bool getter = method.size() > 4 && method[0] == u'g' &&
++      method[1] == u'e' && method[2] == u't' && method[3] == u' ';
++  if (getter)
++    method = method.drop_front(4);
++  return runtime.raiseTypeError(
++      TwineChar16("Cannot perform ") + (getter ? "get " : "") + prefix +
++      TwineChar16(method) + " on a detached or out-of-bounds ArrayBuffer");
++}
++
+ static bool isArrayIndexNumber(double value) {
+   return value >= 0 && value < 4294967295.0 && value == (uint32_t)value;
+ }
+diff --git a/lib/VM/Operations.cpp b/lib/VM/Operations.cpp
+index 60790582..54827763 100644
+--- a/lib/VM/Operations.cpp
++++ b/lib/VM/Operations.cpp
+@@ -560,7 +560,7 @@ CallResult<HermesValue> toNumber_RJS(Runtime &runtime, Handle<> valueHandle) {
+       break;
+     case HermesValue::ETag::BigInt1:
+     case HermesValue::ETag::BigInt2:
+-      return runtime.raiseTypeError("Cannot convert BigInt to number");
++      return runtime.raiseTypeError("Cannot convert a BigInt value to a number");
+     case HermesValue::ETag::Undefined:
+       result = std::numeric_limits<double>::quiet_NaN();
+       break;
+@@ -1328,8 +1328,8 @@ addOp_RJS(Runtime &runtime, Handle<> xHandle, Handle<> yHandle) {
+   // yPrim is a primitive; therefore it is already a BigInt, or it will never be
+   // one.
+   if (!yPrim->isBigInt()) {
+-    return runtime.raiseTypeErrorForValue(
+-        "Cannot convert ", yHandle, " to BigInt");
++    return runtime.raiseTypeError(
++        "Cannot mix BigInt and other types, use explicit conversions");
+   }
+ 
+   return BigIntPrimitive::add(
+@@ -2443,19 +2443,44 @@ bool isIntegralNumber(double number) {
+   return true;
+ }
+ 
++/// Raise V8's error for a value that ToBigInt can't convert: a SyntaxError
++/// for a string, else a TypeError.
++static ExecutionStatus raiseCannotConvertToBigInt(
++    Runtime &runtime,
++    Handle<> value) {
++  MutableHandle<StringPrimitive> text{runtime};
++  if (value->isSymbol()) {
++    auto str = symbolDescriptiveString(runtime, Handle<SymbolID>::vmcast(value));
++    if (LLVM_UNLIKELY(str == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    text = str->get();
++  } else {
++    auto str = toString_RJS(runtime, value);
++    if (LLVM_UNLIKELY(str == ExecutionStatus::EXCEPTION))
++      return ExecutionStatus::EXCEPTION;
++    text = str->get();
++  }
++  if (value->isString())
++    return runtime.raiseSyntaxError(
++        TwineChar16("Cannot convert ") + text.get() + " to a BigInt");
++  return runtime.raiseTypeError(
++      TwineChar16("Cannot convert ") + text.get() + " to a BigInt");
++}
++
+ CallResult<HermesValue> toBigInt_RJS(Runtime &runtime, Handle<> value) {
+   auto prim = toPrimitive_RJS(runtime, value, PreferredType::NUMBER);
+   if (LLVM_UNLIKELY(prim == ExecutionStatus::EXCEPTION)) {
+     return ExecutionStatus::EXCEPTION;
+   }
+ 
++  Handle<> primHandle = runtime.makeHandle(*prim);
+   switch (prim->getETag()) {
+     default:
+       break;
+     case HermesValue::ETag::Undefined:
+-      return runtime.raiseTypeError("invalid argument to BigInt()");
++      return raiseCannotConvertToBigInt(runtime, primHandle);
+     case HermesValue::ETag::Null:
+-      return runtime.raiseTypeError("invalid argument to BigInt()");
++      return raiseCannotConvertToBigInt(runtime, primHandle);
+     case HermesValue::ETag::Bool:
+       return BigIntPrimitive::fromSigned(runtime, prim->getBool() ? 1 : 0);
+     case HermesValue::ETag::BigInt1:
+@@ -2468,15 +2493,15 @@ CallResult<HermesValue> toBigInt_RJS(Runtime &runtime, Handle<> value) {
+         return ExecutionStatus::EXCEPTION;
+       }
+       if (n->isUndefined()) {
+-        return runtime.raiseSyntaxError("can't convert string to bigint");
++        return raiseCannotConvertToBigInt(runtime, primHandle);
+       }
+       return *n;
+     }
+     case HermesValue::ETag::Symbol:
+-      return runtime.raiseTypeError("invalid argument to BigInt()");
++      return raiseCannotConvertToBigInt(runtime, primHandle);
+   }
+ 
+-  return runtime.raiseTypeError("invalid argument to BigInt()");
++  return raiseCannotConvertToBigInt(runtime, primHandle);
+ }
+ 
+ CallResult<HermesValue> stringToBigInt(Runtime &runtime, Handle<> value) {
+@@ -3094,7 +3119,8 @@ CallResult<HermesValue> doBigIntBinOp(
+     return ExecutionStatus::EXCEPTION;
+   }
+   if (!res->isBigInt()) {
+-    return runtime.raiseTypeErrorForValue("Cannot convert ", rhs, " to BigInt");
++    return runtime.raiseTypeError(
++        "Cannot mix BigInt and other types, use explicit conversions");
+   }
+   return Oper(runtime, lhs, runtime.makeHandle(res->getBigInt()));
+ }
+diff --git a/test/hermes/bigint-binary-addition.js b/test/hermes/bigint-binary-addition.js
+index 50b0eeb8..2917e16d 100644
+--- a/test/hermes/bigint-binary-addition.js
++++ b/test/hermes/bigint-binary-addition.js
+@@ -86,4 +86,4 @@ function numberPlusBigInt() {
+ }
+ 
+ try { 11n + NaN; } catch (err) { print(err); }
+-// CHECK-NEXT: TypeError: Cannot convert NaN to BigInt
++// CHECK-NEXT: TypeError: Cannot mix BigInt and other types, use explicit conversions
+diff --git a/test/shermes/regress-bigint-dce.js b/test/shermes/regress-bigint-dce.js
+index ed7e30b1..b266a8d5 100644
+--- a/test/shermes/regress-bigint-dce.js
++++ b/test/shermes/regress-bigint-dce.js
+@@ -19,14 +19,14 @@ try {
+ } catch (e) {
+     print(e);
+ }
+-//CHECK: TypeError: Cannot convert 1 to BigInt
++//CHECK: TypeError: Cannot mix BigInt and other types, use explicit conversions
+ 
+ try {
+     1 << 1n;
+ } catch (e) {
+     print(e);
+ }
+-//CHECK-NEXT: TypeError: Cannot convert BigInt to number
++//CHECK-NEXT: TypeError: Cannot convert a BigInt value to a number
+ 
+ // Verify that BigInt operations that may throw are not eliminated:
+ // unsigned right shift, division, modulo.

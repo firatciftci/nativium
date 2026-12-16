@@ -2,13 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import {
-  apiSections,
-  ENTRIES,
-  exportedNames,
-  exportsOf,
-  UI_BUILDS,
-} from "./api.ts";
+import { apiSections, ENTRIES, exportsOf } from "./api.ts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const reference = path.join(root, "documentation", "docs", "98-reference");
@@ -16,7 +10,7 @@ const GENERATED =
   /<!-- generated: ([\w-]+) -->\n([\s\S]*?)<!-- end generated -->/g;
 const PROPER_NOUNS = new Set(["Chrome", "Hermes", "Safari"]);
 const WEB_API =
-  /^packages\/core\/src\/(?:web\/|dom\/|intl[^/]*\.ts$|renderer\.ts$)/;
+  /^packages\/(?:core\/src\/(?:web\/|dom\/|intl[^/]*\.ts$|renderer\.ts$)|vite\/src\/chunks\.ts$)/;
 
 function files(directory: string, pattern: RegExp): Array<string> {
   return execFileSync("git", ["ls-files", directory], {
@@ -47,8 +41,6 @@ describe("the public API", () => {
           exportsOf(first),
         );
     }
-    const [native = "", web = ""] = UI_BUILDS;
-    expect(exportedNames(web)).toEqual(exportedNames(native));
   });
 
   it("documents every export with its current signature", async () => {

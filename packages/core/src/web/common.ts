@@ -1,9 +1,5 @@
 import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
-import "core-js/modules/es.array.to-sorted.js";
-import "core-js/modules/es.typed-array.to-reversed.js";
-import "core-js/modules/es.typed-array.to-sorted.js";
-import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
@@ -12,6 +8,7 @@ import { installConsole } from "./console.ts";
 import { createCrypto, Crypto, subtlePart } from "./crypto.ts";
 import { define, defineFrom } from "./define.ts";
 import {
+  QuotaExceededError,
   TaskController,
   TaskPriorityChangeEvent,
   TaskSignal,
@@ -22,6 +19,7 @@ import { Blob, File, FormData } from "./form-data.ts";
 import { registerLazyHostType } from "./host-types.ts";
 import { Lock, LockManager } from "./locks.ts";
 import { connectMessaging, messagingGlobals } from "./messaging.ts";
+import { part } from "./parts.ts";
 import { installPerformance } from "./performance.ts";
 import { installScheduler, Scheduler } from "./scheduling.ts";
 import {
@@ -68,6 +66,7 @@ installObjectURLs(URL);
 if (globalThis.URL !== URL) installObjectURLs(globalThis.URL);
 define("URLSearchParams", URLSearchParams);
 defineFrom("urlpattern", ["URLPattern"]);
+registerLazyHostType("MediaSourceHandle", () => part("mse"));
 define("structuredClone", structuredClone);
 define("Headers", Headers);
 define("Request", Request);
@@ -89,6 +88,7 @@ defineFrom("streams", [
 ]);
 define("scheduler", installScheduler(native != null));
 define("Lock", Lock);
+define("QuotaExceededError", QuotaExceededError);
 define("LockManager", LockManager);
 define("TrustedHTML", TrustedHTML);
 define("TrustedScript", TrustedScript);
@@ -175,6 +175,89 @@ defineFrom("webgpu", [
   "GPUValidationError",
   "WGSLLanguageFeatures",
 ]);
+
+if (native?.tracks != null) {
+  defineFrom("mediastream", [
+    "CanvasCaptureMediaStreamTrack",
+    "MediaStream",
+    "MediaStreamTrack",
+    "MediaStreamTrackEvent",
+  ]);
+  defineFrom("capture", [
+    "InputDeviceInfo",
+    "MediaDeviceInfo",
+    "MediaDevices",
+    "OverconstrainedError",
+  ]);
+}
+
+if (native?.tracks != null && native.recorder != null)
+  defineFrom("recorder", ["BlobEvent", "MediaRecorder"]);
+
+if (native?.audio != null)
+  defineFrom("webaudio", [
+    "AnalyserNode",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioListener",
+    "AudioNode",
+    "AudioParam",
+    "AudioParamMap",
+    "AudioPlaybackStats",
+    "AudioProcessingEvent",
+    "AudioScheduledSourceNode",
+    "AudioSinkInfo",
+    "AudioWorklet",
+    "AudioWorkletNode",
+    "BaseAudioContext",
+    "BiquadFilterNode",
+    "ChannelMergerNode",
+    "ChannelSplitterNode",
+    "ConstantSourceNode",
+    "ConvolverNode",
+    "DelayNode",
+    "DynamicsCompressorNode",
+    "GainNode",
+    "IIRFilterNode",
+    "MediaElementAudioSourceNode",
+    "MediaStreamAudioDestinationNode",
+    "MediaStreamAudioSourceNode",
+    "OfflineAudioCompletionEvent",
+    "OfflineAudioContext",
+    "OscillatorNode",
+    "PannerNode",
+    "PeriodicWave",
+    "ScriptProcessorNode",
+    "StereoPannerNode",
+    "WaveShaperNode",
+    "Worklet",
+  ]);
+
+if (native?.webrtc != null)
+  defineFrom("webrtc", [
+    "RTCCertificate",
+    "RTCDTMFSender",
+    "RTCDTMFToneChangeEvent",
+    "RTCDataChannel",
+    "RTCDataChannelEvent",
+    "RTCDtlsTransport",
+    "RTCError",
+    "RTCErrorEvent",
+    "RTCIceCandidate",
+    "RTCIceTransport",
+    "RTCPeerConnection",
+    "RTCPeerConnectionIceErrorEvent",
+    "RTCPeerConnectionIceEvent",
+    "RTCRtpReceiver",
+    "RTCRtpSender",
+    "RTCRtpTransceiver",
+    "RTCSctpTransport",
+    "RTCSessionDescription",
+    "RTCStatsReport",
+    "RTCTrackEvent",
+  ]);
 
 if (native?.request != null) {
   define("fetch", createFetch(native));

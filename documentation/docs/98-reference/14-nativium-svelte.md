@@ -6,7 +6,7 @@ The Svelte integration for Nativium.
 
 ## @nativium/svelte/vite
 
-`nativium` loads this entry itself when `@nativium/svelte` is in your `package.json`, so you don't import it. It pairs with `svelte` from `@sveltejs/vite-plugin-svelte` and compiles your components for the native app with the same options. When [`@nativium/ui`](nativium-ui) is installed, it also swaps Bits UI and Vaul for their native components in the native build.
+`nativium` loads this entry itself when `@nativium/svelte` is in your `package.json`, so you don't import it. It pairs with `svelte` from `@sveltejs/vite-plugin-svelte` and compiles your components for the native app with the same options.
 
 ## @nativium/svelte/native
 

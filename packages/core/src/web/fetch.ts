@@ -6,20 +6,24 @@ import type { Host } from "#host";
 import type { AbortSignal } from "./events.ts";
 import type { ResourceRecord } from "./performance.ts";
 import { resolveBlobURL } from "./blob-url.ts";
+import { cookiesChanged } from "./cookie-store.ts";
 import {
   isAllowedURL,
   isConnectExempt,
   policyState,
   sourceLocation,
 } from "./csp.ts";
+import { parseFormBody } from "./form-body.ts";
 import {
   Blob,
   blobBytes,
   bytesOfView,
+  decodeStream,
   encodeMultipart,
   FormData,
   isBufferSource,
   join,
+  transformClass,
 } from "./form-data.ts";
 import { idl, slotted } from "./idl.ts";
 import { isPartLoaded, part } from "./parts.ts";
@@ -279,9 +283,10 @@ function bytesOf(body: Exclude<BodyInit, ReadableStream | null>): {
 }
 
 function isStream(value: unknown): value is ReadableStream<Uint8Array> {
-  return (
-    isPartLoaded("streams") && value instanceof part("streams").ReadableStream
-  );
+  if (!isPartLoaded("streams")) return false;
+  if (value instanceof part("streams").ReadableStream) return true;
+  const global = Reflect.get(globalThis, "ReadableStream") as unknown;
+  return typeof global === "function" && value instanceof global;
 }
 
 function streamOf(bytes: Uint8Array): ReadableStream<Uint8Array> {
@@ -364,8 +369,10 @@ type RequestInit = {
   redirect?: string;
   referrer?: string;
   referrerPolicy?: string;
-  keepalive?: boolean;
-  duplex?: "half";
+  keepalive?: unknown;
+  duplex?: unknown;
+  integrity?: unknown;
+  targetAddressSpace?: unknown;
 };
 
 const NORMALIZED = new Set(["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"]);
@@ -548,6 +555,9 @@ function checkMode(request: Request, init: RequestInit): void {
 }
 
 type RequestSlot = BodySlot & {
+  keepalive: boolean;
+  integrity: string;
+  targetAddressSpace: string;
   url: string;
   method: string;
   signal: AbortSignal | null;
@@ -595,17 +605,93 @@ function requestHeaders(init: RequestInit, from: RequestSlot | null): Headers {
   return headers;
 }
 
+const ADDRESS_SPACES = new Map([
+  ["public", "public"],
+  ["private", "local"],
+  ["local", "local"],
+  ["loopback", "loopback"],
+  ["unknown", "unknown"],
+]);
+
+function initEnum(
+  value: unknown,
+  member: string,
+  type: string,
+  isAllowed: (text: string) => boolean,
+): string | undefined {
+  if (value === undefined) return undefined;
+  const text = String(value);
+  if (!isAllowed(text))
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}Failed to read the '${member}' property from 'RequestInit': The provided value '${text}' is not a valid enum value of type ${type}.`,
+    );
+  return text;
+}
+
+function requestFlags(
+  init: RequestInit,
+  from: RequestSlot | null,
+): Pick<RequestSlot, "keepalive" | "integrity" | "targetAddressSpace"> {
+  initEnum(init.duplex, "duplex", "RequestDuplex", (text) => text === "half");
+  const space = initEnum(
+    init.targetAddressSpace,
+    "targetAddressSpace",
+    "IPAddressSpace",
+    (text) => ADDRESS_SPACES.has(text),
+  );
+  return {
+    keepalive:
+      init.keepalive === undefined
+        ? (from?.keepalive ?? false)
+        : Boolean(init.keepalive),
+    integrity:
+      init.integrity === undefined
+        ? (from?.integrity ?? "")
+        : String(init.integrity),
+    targetAddressSpace: ADDRESS_SPACES.get(space ?? "unknown") ?? "unknown",
+  };
+}
+
+function checkStreamBody(init: RequestInit, isKeepalive: boolean): void {
+  if (init.duplex !== "half")
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}The \`duplex\` member must be specified for a request with a streaming body`,
+    );
+  if (isKeepalive)
+    throw new TypeError(
+      `${CONSTRUCT_REQUEST}Keepalive request cannot have a ReadableStream body.`,
+    );
+}
+
+function bodySlot<T>(
+  store: { slots: WeakMap<object, T> },
+  self: object,
+  method: string,
+  owner: string,
+): T {
+  const found = store.slots.get(self);
+  if (found == null)
+    throw new TypeError(`${executing(method, owner)}Illegal invocation`);
+  return found;
+}
+
+function textStreamOf(slot: BodySlot): ReadableStream<string> {
+  if (isUnusable(slot))
+    throw new TypeError(
+      `${executing("textStream", slot.owner)}body stream ${isBodyUsed(slot) ? "already read" : "is locked"}`,
+    );
+  return decodeStream(slot.stream ?? streamOf(new Uint8Array(0)));
+}
+
 export class Request {
   constructor(input: string | URL | Request, init: RequestInit = {}) {
     const from = input instanceof Request ? requests.slot(input) : null;
+    const flags = requestFlags(init, from);
     let stream: ReadableStream<Uint8Array> | null = null;
     let payload: Uint8Array<ArrayBuffer> | null = null;
     let type: string | null = null;
     if (isStream(init.body)) {
-      if (init.duplex !== "half")
-        throw new TypeError(
-          `${CONSTRUCT_REQUEST}The \`duplex\` member must be specified for a request with a streaming body`,
-        );
+      checkStreamBody(init, flags.keepalive);
       stream = init.body;
     } else if (init.body != null) {
       ({ bytes: payload, type } = bytesOf(init.body));
@@ -615,7 +701,12 @@ export class Request {
         throw new TypeError(
           `${CONSTRUCT_REQUEST}Cannot construct a Request with a Request object that has already been used.`,
         );
-      stream = from.stream.pipeThrough(new (part("streams").TransformStream)());
+      const streams = part("streams");
+      const Transform =
+        from.stream instanceof streams.ReadableStream
+          ? streams.TransformStream
+          : transformClass();
+      stream = from.stream.pipeThrough(new Transform());
       payload = payloads.get(input as Request) ?? null;
     }
     const headers = requestHeaders(init, from);
@@ -624,6 +715,7 @@ export class Request {
       owner: "Request",
       headers,
       stream,
+      ...flags,
       url: from?.url ?? requestURL(String(input)),
       method: NORMALIZED.has(method.toUpperCase())
         ? method.toUpperCase()
@@ -664,6 +756,11 @@ export class Request {
     return requests.slot(this).mode;
   }
 
+  get destination(): string {
+    requests.slot(this);
+    return "";
+  }
+
   get credentials(): string {
     return requests.slot(this).credentials;
   }
@@ -688,6 +785,33 @@ export class Request {
     return requests.slot(this).signal;
   }
 
+  get keepalive(): boolean {
+    return requests.slot(this).keepalive;
+  }
+
+  get integrity(): string {
+    return requests.slot(this).integrity;
+  }
+
+  get duplex(): string {
+    requests.slot(this);
+    return "half";
+  }
+
+  get isHistoryNavigation(): boolean {
+    requests.slot(this);
+    return false;
+  }
+
+  get isReloadNavigation(): boolean {
+    requests.slot(this);
+    return false;
+  }
+
+  get targetAddressSpace(): string {
+    return requests.slot(this).targetAddressSpace;
+  }
+
   get body(): ReadableStream<Uint8Array> | null {
     return requests.slot(this).stream;
   }
@@ -697,26 +821,37 @@ export class Request {
   }
 
   async arrayBuffer(): Promise<ArrayBuffer> {
-    const bytes = await consume(requests.slot(this), "arrayBuffer");
+    const slot = bodySlot(requests, this, "arrayBuffer", "Request");
+    const bytes = await consume(slot, "arrayBuffer");
     return bytes.buffer;
   }
 
   async blob(): Promise<Blob> {
-    return consumeBlob(requests.slot(this));
+    return consumeBlob(bodySlot(requests, this, "blob", "Request"));
   }
 
   async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    return consume(requests.slot(this), "bytes");
+    return consume(bodySlot(requests, this, "bytes", "Request"), "bytes");
   }
 
   async json(): Promise<unknown> {
     return JSON.parse(
-      await consumeText(requests.slot(this), "json"),
+      await consumeText(bodySlot(requests, this, "json", "Request"), "json"),
     ) as unknown;
   }
 
   async text(): Promise<string> {
-    return consumeText(requests.slot(this), "text");
+    return consumeText(bodySlot(requests, this, "text", "Request"), "text");
+  }
+
+  async formData(): Promise<FormData> {
+    const slot = bodySlot(requests, this, "formData", "Request");
+    const bytes = await consume(slot, "formData");
+    return parseFormBody(bytes, slot.headers.get("content-type"));
+  }
+
+  textStream(): ReadableStream<string> {
+    return textStreamOf(requests.slot(this));
   }
 
   clone(): Request {
@@ -735,6 +870,8 @@ export class Request {
     copied.stream = stream;
     copied.referrer = slot.referrer;
     copied.referrerPolicy = slot.referrerPolicy;
+    copied.keepalive = slot.keepalive;
+    copied.integrity = slot.integrity;
     inheritUserAgentHeaders(this, copy);
     if (blobs.has(this)) blobs.set(copy, blobs.get(this) ?? null);
     const payload = payloads.get(this);
@@ -861,26 +998,37 @@ export class Response {
   }
 
   async arrayBuffer(): Promise<ArrayBuffer> {
-    const bytes = await consume(responses.slot(this), "arrayBuffer");
+    const slot = bodySlot(responses, this, "arrayBuffer", "Response");
+    const bytes = await consume(slot, "arrayBuffer");
     return bytes.buffer;
   }
 
   async blob(): Promise<Blob> {
-    return consumeBlob(responses.slot(this));
+    return consumeBlob(bodySlot(responses, this, "blob", "Response"));
   }
 
   async bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    return consume(responses.slot(this), "bytes");
+    return consume(bodySlot(responses, this, "bytes", "Response"), "bytes");
   }
 
   async json(): Promise<unknown> {
     return JSON.parse(
-      await consumeText(responses.slot(this), "json"),
+      await consumeText(bodySlot(responses, this, "json", "Response"), "json"),
     ) as unknown;
   }
 
   async text(): Promise<string> {
-    return consumeText(responses.slot(this), "text");
+    return consumeText(bodySlot(responses, this, "text", "Response"), "text");
+  }
+
+  async formData(): Promise<FormData> {
+    const slot = bodySlot(responses, this, "formData", "Response");
+    const bytes = await consume(slot, "formData");
+    return parseFormBody(bytes, slot.headers.get("content-type"));
+  }
+
+  textStream(): ReadableStream<string> {
+    return textStreamOf(responses.slot(this));
   }
 
   clone(): Response {
@@ -1335,7 +1483,10 @@ function lastPolicy(header: string | null): string {
 const REFERRER_LIMIT = 4096;
 const LOOPBACK = /^127(?:\.\d{1,3}){3}$/;
 
-function isTrustworthy(url: URL): boolean {
+export function isTrustworthy(url: {
+  protocol: string;
+  hostname: string;
+}): boolean {
   if (url.protocol === "https:" || url.protocol === "wss:") return true;
   const host = url.hostname;
   return (
@@ -1610,6 +1761,25 @@ type Pending = {
   resource: ResourceRecord;
 };
 
+export const serviceFetch: {
+  handle: ((request: Request) => Promise<Response | null>) | null;
+  bypassed: WeakSet<object>;
+} = { handle: null, bypassed: new WeakSet() };
+
+function answeredLocally(
+  input: unknown,
+  request: Request,
+): Response | Promise<Response | null> | null {
+  if (blobs.has(request)) return blobResponse(request, true).response;
+  if (request.url.startsWith("data:"))
+    return dataResponse(request, true).response;
+  const { handle, bypassed } = serviceFetch;
+  if (handle == null || !/^https?:/u.test(request.url)) return null;
+  if (typeof input === "object" && input != null && bypassed.has(input))
+    return null;
+  return handle(request);
+}
+
 export function createFetch(
   native: Transport & Pick<Host, "responded" | "received" | "completed">,
 ) {
@@ -1627,6 +1797,8 @@ export function createFetch(
     const entry = pending.get(id);
     if (entry == null) return;
     respondResource(entry.resource, status, url, headers);
+    if (headers.some(([name]) => name.toLowerCase() === "set-cookie"))
+      cookiesChanged();
     const body = NULL_BODY_STATUS.has(status)
       ? null
       : new (part("streams").ReadableStream)<Uint8Array>({
@@ -1718,9 +1890,9 @@ export function createFetch(
       throw failed(
         `Fetch API cannot load ${request.url}. Refused to connect because it violates the document's Content Security Policy.`,
       );
-    if (blobs.has(request)) return blobResponse(request, true).response;
-    if (request.url.startsWith("data:"))
-      return dataResponse(request, true).response;
+    const local = answeredLocally(input, request);
+    const answered = local == null ? null : await local;
+    if (answered != null) return answered;
     const stream =
       Uploads.supported && !payloads.has(request) ? request.body : null;
     const body =

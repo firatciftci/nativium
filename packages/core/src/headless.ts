@@ -1,10 +1,13 @@
 import "./dom/html-element.ts";
 import { Buffer } from "node:buffer";
+import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
 import type { HeadlessAudioSession } from "./headless-audio-session.ts";
+import type { HeadlessBackgroundFetch } from "./headless-background-fetch.ts";
 import type { HeadlessContacts } from "./headless-contacts.ts";
+import type { HeadlessCredentials } from "./headless-credentials.ts";
 import type { HeadlessDevice } from "./headless-device.ts";
 import type { HeadlessGamepads } from "./headless-gamepad.ts";
 import type { HeadlessGeolocation } from "./headless-geolocation.ts";
@@ -15,7 +18,10 @@ import type {
   HeadlessStub,
   HeadlessSurface,
 } from "./headless-natives.ts";
+import type { HeadlessNotifications } from "./headless-notifications.ts";
+import type { HeadlessPush } from "./headless-push.ts";
 import type { HeadlessSensors } from "./headless-sensors.ts";
+import type { HeadlessSpeech } from "./headless-speech.ts";
 import type { Host, HostStorage } from "./host.ts";
 import type { Profile } from "./profile.ts";
 import type { SNShadowRoot } from "./renderer.ts";
@@ -26,17 +32,23 @@ import { connection } from "./connection.ts";
 import { installAnimations, pumpEvents } from "./dom/animation.ts";
 import { setDeclaredPolicies } from "./dom/csp.ts";
 import { installFonts } from "./dom/fonts.ts";
-import { flushTextSelection } from "./dom/text-selection.ts";
+import { flushTextSelection, paintedParts } from "./dom/text-selection.ts";
 import {
   installWindow,
   keyboardChanged,
   viewportResized,
 } from "./dom/window.ts";
+import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
-import { loadFontFace } from "./headless-fonts.ts";
-import { headlessGL, headlessWebGPU } from "./headless-gl.ts";
 import {
+  canHostLoad,
+  loadFontFace,
+  trackLoadPolicy,
+} from "./headless-fonts.ts";
+import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
+import {
+  dialogAnswers,
   dom,
   expose,
   isElement,
@@ -47,9 +59,17 @@ import {
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
+import { headlessRecorder } from "./headless-recorder.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
-import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
+import { headlessTracks } from "./headless-tracks.ts";
+import { headlessWasm } from "./headless-wasm.ts";
+import {
+  cookieList,
+  HeadlessWeb,
+  nodeFetch,
+  transfer,
+} from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
 import { imageSize } from "./image-size.ts";
@@ -83,6 +103,7 @@ import {
   shouldInsertKey,
   slots,
   SNElement,
+  textQuery,
 } from "./renderer.ts";
 import { installObjectURLs } from "./web/blob-url.ts";
 import { createCacheStorage } from "./web/caches.ts";
@@ -90,7 +111,13 @@ import { connectCanvas } from "./web/canvas-commands.ts";
 import { scriptHost } from "./web/classic-script.ts";
 import { structuredClone } from "./web/clone.ts";
 import { createCrypto, Crypto } from "./web/crypto.ts";
-import { ProgressEvent, report } from "./web/events.ts";
+import {
+  ConstructedDOMException,
+  ProgressEvent,
+  promiseHost,
+  QuotaExceededError,
+  report,
+} from "./web/events.ts";
 import { createFetch, Headers, Request, Response } from "./web/fetch.ts";
 import { FileReader } from "./web/file-reader.ts";
 import { Blob, File, FormData } from "./web/form-data.ts";
@@ -120,19 +147,7 @@ import {
 export type HeadlessAction = AXAction | "escape";
 
 type TextSelectionState = {
-  pieces: Array<{
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    background: string | null;
-    color: string;
-    fragment: number;
-    left: number;
-    top: number;
-    baseline: number;
-    text: string;
-  }>;
+  pieces: Array<{ x: number; y: number; width: number; height: number }>;
   handles: [[number, number, number], [number, number, number]] | null;
   menu: Array<string> | null;
   text: string;
@@ -151,23 +166,14 @@ type HeadlessEditor = {
   spellcheck?: string | null;
 };
 
-type SelectionPaint =
-  | {
-      kind: "background";
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      color: string | null;
-    }
-  | {
-      kind: "text";
-      text: string;
-      x: number;
-      baseline: number;
-      clip: [number, number, number, number];
-      color: string;
-    };
+type SelectionPaint = {
+  kind: "background" | "text";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  color: string;
+};
 
 export type HeadlessViewport = {
   width: number;
@@ -303,6 +309,7 @@ type LoadedImage =
       intrinsicWidth?: number,
       intrinsicHeight?: number,
       ratio?: number,
+      orientation?: number,
     ]
   | null;
 
@@ -319,6 +326,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 
 function forbidMainThreadWait(): void {
@@ -396,7 +404,10 @@ function dataImage(src: string): LoadedImage {
   const bytes = dataBytes(src);
   if (bytes == null) return null;
   const svg = native.svgSize(bytes);
-  if (svg == null) return imageSize(bytes);
+  if (svg == null) {
+    const size = imageSize(bytes);
+    return size == null ? null : [size[0], size[1], -1, -1, -1, size[2]];
+  }
   const [
     width = 0,
     height = 0,
@@ -428,6 +439,7 @@ class Headless {
     | undefined;
   private readonly pendingImages = new Set<string>();
   private readonly loaded = new WeakMap<SNElement, string>();
+  private readonly replaced = new Map<number, string>();
   private readonly requests = new Map<number, AbortController>();
   private viewport: HeadlessViewport;
   private time: number;
@@ -438,10 +450,15 @@ class Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
+  readonly push: HeadlessPush;
 
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly speech: HeadlessSpeech;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
 
   constructor(
@@ -459,6 +476,7 @@ class Headless {
       crossOriginIsolated,
       contentSecurityPolicy,
       contentSecurityPolicyReportOnly,
+      prerendering,
     }: HeadlessOptions = {},
   ) {
     const web = new HeadlessWeb(undefined, data ?? new HeadlessData());
@@ -495,6 +513,7 @@ class Headless {
       });
     const host: Host = {
       ...(url != null && { url }),
+      ...(prerendering === true && { prerendering }),
       profile,
       apply: (words, strings) => this.core.apply(words, strings),
       rect: (id) => this.core.rect(id),
@@ -505,11 +524,30 @@ class Headless {
       query: (scope, selector) => this.core.query(scope, selector),
       matches: (id, selector, scope) => this.core.matches(id, selector, scope),
       mediaMatches: (query, scope) => this.core.mediaMatches(query, scope),
-      print: () => {
+      dialog: (kind, message, value) =>
+        dialogAnswers.answer?.(
+          (["alert", "confirm", "prompt"] as const)[kind] ?? "alert",
+          message,
+          value,
+        ) ?? null,
+      beginPrint: (scope, title) => {
         const { width, height, margins } = printing.paper;
-        const page = this.core.beginPrint(width, height, margins);
+        printing.title = title;
+        this.core.beginPrint(
+          width,
+          height,
+          margins,
+          scope === 0xff_ff_ff_ff ? null : scope,
+        );
+      },
+      endPrint: () => {
         try {
-          printing.inspect?.(page, this.core.pageRepeats());
+          printing.inspect?.(
+            this.core.pageGeometry(),
+            this.core.pageRepeats(),
+            this.core.printRoot(),
+            this.core.pageMargins(),
+          );
         } finally {
           this.core.endPrint();
         }
@@ -542,6 +580,7 @@ class Headless {
         ).finally(() => this.requests.delete(id));
       },
       cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      cookieList: (url) => cookieList(web.cookies, url),
       setCookie: (url, line) => {
         web.cookies.setCookieSync(line, url, {
           http: false,
@@ -556,6 +595,11 @@ class Headless {
       canvas: canvasRun,
       gl: headlessGL,
       webgpu: headlessWebGPU,
+      webrtc: headlessWebRTC,
+      tracks: headlessTracks,
+      wasm: headlessWasm,
+      audio: headlessAudio,
+      recorder: headlessRecorder,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -564,6 +608,7 @@ class Headless {
         return [json, data];
       },
     };
+    trackLoadPolicy(host);
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
@@ -576,9 +621,14 @@ class Headless {
     this.device = web.device;
     this.sensors = web.sensors;
     this.geolocation = web.geolocation;
+    this.notifications = web.notifications;
+    this.backgroundFetch = web.backgroundFetch;
+    this.push = web.push;
     this.mediaSession = web.mediaSession;
     this.audioSession = web.audioSession;
     this.contacts = web.contacts;
+    this.speech = web.speech;
+    this.credentials = web.credentials;
     this.gamepads = web.gamepads;
     expose(this, this.internal);
     Object.assign(host, workers.host());
@@ -586,6 +636,7 @@ class Headless {
       vm.runInThisContext(source, { filename: url });
     scriptHost.realms = nodeRealms();
     promiseJobHost.set = setPromiseJobCallbacks;
+    promiseHost.isPromise = types.isPromise;
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,
@@ -609,6 +660,8 @@ class Headless {
       XMLHttpRequest,
       WebSocket,
       structuredClone,
+      DOMException: ConstructedDOMException,
+      QuotaExceededError,
       crypto: createCrypto(randomBuffer, subtle),
       Crypto,
       SubtleCrypto: part("subtle").SubtleCrypto,
@@ -677,6 +730,7 @@ class Headless {
       this.core,
       index,
       nativeHost()?.url ?? "http://localhost/",
+      nativeHost(),
     );
     nativeHost()?.fontsChanged?.();
   }
@@ -693,10 +747,11 @@ class Headless {
 
   private allowsImage(url: string): boolean {
     const href = new URL(url, nativeHost()?.url ?? "http://localhost/").href;
-    return nativeHost()?.allowsLoad?.("img-src", href) ?? true;
+    return canHostLoad(nativeHost(), "img-src", href);
   }
 
   private loadCssImages(): boolean {
+    for (const index of this.core.wantedFonts()) void this.loadFont(index);
     let hasLoaded = false;
     for (const url of this.core.wantedImages()) this.pendingImages.add(url);
     for (const url of this.pendingImages) {
@@ -724,26 +779,41 @@ class Headless {
       const src = isImage ? slots(element).attributes.get("src") : null;
       if (src == null || this.loaded.get(element) === src) continue;
       this.loaded.set(element, src);
-      const size = isBlockedImage(element) ? null : this.images(src);
-      if (size == null) hostFailed(slots(element).nodeId);
-      else {
-        const [
-          width,
-          height,
-          intrinsicWidth = -1,
-          intrinsicHeight = -1,
-          ratio,
-        ] = size;
-        hostLoaded(
-          slots(element).nodeId,
-          width,
-          height,
-          ratio == null ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
-        );
-      }
+      this.report(
+        slots(element).nodeId,
+        isBlockedImage(element) ? null : this.images(src),
+      );
+      hasLoaded = true;
+    }
+    for (const { node, url } of this.core.replacedImages()) {
+      if (this.replaced.get(node) === url) continue;
+      this.replaced.set(node, url);
+      this.report(node, this.allowsImage(url) ? this.images(url) : null);
       hasLoaded = true;
     }
     return hasLoaded;
+  }
+
+  private report(id: number, size: LoadedImage): void {
+    if (size == null) {
+      hostFailed(id);
+      return;
+    }
+    const [
+      width,
+      height,
+      intrinsicWidth = -1,
+      intrinsicHeight = -1,
+      ratio = -1,
+      orientation,
+    ] = size;
+    hostLoaded(
+      id,
+      width,
+      height,
+      ratio < 0 ? undefined : [intrinsicWidth, intrinsicHeight, ratio],
+      orientation,
+    );
   }
 
   private fragments(id: number): Array<Rect> {
@@ -1071,6 +1141,11 @@ class Headless {
     }
   }
 
+  activate(): void {
+    this.host.activate?.();
+    this.settle();
+  }
+
   setHidden(isHidden: boolean): void {
     this.host.visibility?.(isHidden);
     this.settle();
@@ -1118,21 +1193,23 @@ class Headless {
   }
 
   selectionPaint(): Array<SelectionPaint> {
+    this.textSelection();
     const drawn: Array<SelectionPaint> = [];
-    const pieces = this.textSelection()?.pieces ?? [];
-    for (const piece of pieces) {
-      const { x, y, width, height } = piece;
-      drawn.push(
-        { kind: "background", x, y, width, height, color: piece.background },
-        {
-          kind: "text",
-          text: piece.text,
-          x: piece.left,
-          baseline: piece.top + piece.baseline,
-          clip: [x, y, width, height],
-          color: piece.color,
-        },
-      );
+    for (const [node] of paintedParts()) {
+      const spans =
+        textQuery<Array<[number, number, number, number, number, string]>>({
+          op: "highlightSpans",
+          node,
+        }) ?? [];
+      for (const [kind, x, y, width, height, color] of spans)
+        drawn.push({
+          kind: kind === 1 ? "text" : "background",
+          x,
+          y,
+          width,
+          height,
+          color,
+        });
     }
     return drawn;
   }
@@ -1255,6 +1332,7 @@ class Headless {
     this.settle();
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
+    this.internal.web.close();
   }
 }
 
@@ -1281,7 +1359,12 @@ export type {
   HeadlessAudioSession,
   HeadlessAudioSessionState,
 } from "./headless-audio-session.ts";
+export type {
+  HeadlessBackgroundFetch,
+  HeadlessBackgroundFetchJob,
+} from "./headless-background-fetch.ts";
 export type { HeadlessContact, HeadlessContacts } from "./headless-contacts.ts";
+export type { HeadlessCredentials } from "./headless-credentials.ts";
 export { HeadlessData } from "./headless-data.ts";
 export type {
   HeadlessBattery,
@@ -1307,11 +1390,17 @@ export type {
   HeadlessView,
   HeadlessViewContext,
 } from "./headless-natives.ts";
+export type {
+  HeadlessNotification,
+  HeadlessNotifications,
+} from "./headless-notifications.ts";
 export type { HeadlessPermissions } from "./headless-permissions.ts";
+export type { HeadlessPush } from "./headless-push.ts";
 export type {
   HeadlessSensorKind,
   HeadlessSensors,
 } from "./headless-sensors.ts";
+export type { HeadlessSpeech } from "./headless-speech.ts";
 export type { MenuEntry as HeadlessMenuEntry } from "./native-types.ts";
 
 function focusTarget(

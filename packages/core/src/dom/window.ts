@@ -50,7 +50,10 @@ import Clipboard from "#web/clipboard.native";
 import { markPlatform } from "#web/clone";
 import { exposeMemory } from "#web/console";
 import { contactsInterfaces, installContacts } from "#web/contacts";
+import { installCookieStore } from "#web/cookie-store";
+import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
+import { defineFrom } from "#web/define";
 import {
   deviceInterfaces,
   didOrientationChange,
@@ -60,6 +63,7 @@ import {
   releaseWakeLocks,
   screenOrientation,
 } from "#web/device";
+import { dialogs, installDialogHost } from "#web/dialogs";
 import {
   CompositionEvent,
   ContentVisibilityAutoStateChangeEvent,
@@ -95,6 +99,7 @@ import {
   WheelEvent,
   withEventHandlers,
 } from "#web/events";
+import { installFileSystem } from "#web/file-system";
 import { FileList } from "#web/form-data";
 import {
   gamepadVisibility,
@@ -114,7 +119,9 @@ import {
   installMediaSession,
   mediaSessionInterfaces,
 } from "#web/media-session";
+import { tellWorkers } from "#web/messaging";
 import { part } from "#web/parts";
+import { installMediaDevices } from "#web/parts/capture";
 import {
   installWindowPerformance,
   rawTime,
@@ -123,18 +130,37 @@ import {
   visibilityChanged,
 } from "#web/performance";
 import { installPermissions } from "#web/permissions";
+import {
+  gatePrerender,
+  installPrerender,
+  isPrerendering,
+  whenActivated,
+} from "#web/prerender";
 import { installRenderTiming, runScript } from "#web/rendering";
 import { installSensors, sensorsVisibility } from "#web/sensors";
+import {
+  installServiceWorkers,
+  serviceWorkerInterfaces,
+} from "#web/service-workers";
 import { installSharing } from "#web/share";
+import { SharedWorker } from "#web/shared-worker";
+import {
+  installSpeech,
+  speechAliases,
+  speechInterfaces,
+  speechVisibility,
+} from "#web/speech";
 import { hostDataStore, StorageEvent } from "#web/storage";
 import System from "#web/system.native";
 import {
   browserIdentity,
   DEVICE_SYSTEMS,
+  deviceMemory,
   NavigatorUAData,
   navigatorUAData,
   setIdentitySource,
 } from "#web/user-agent";
+import { installWebAssembly } from "#web/wasm-global";
 import { installAnimations } from "./animation.ts";
 import { canvasWindowGlobals, installCanvas } from "./canvas.ts";
 import { stagedHtml } from "./clipboard-html.ts";
@@ -149,7 +175,9 @@ import { installDialogs } from "./dialog.ts";
 import { PermissionsPolicy } from "./document-members.ts";
 import { methodGlobals } from "./documents.ts";
 import { installFonts } from "./fonts.ts";
+import { frameHold } from "./frame-hold.ts";
 import { childFrames, installFrames, postMessage } from "./frame.ts";
+import { installIdleCallbacks } from "./idle.ts";
 import { installMedia, mediaWindowGlobals } from "./media.ts";
 import { MutationObserver, MutationRecord } from "./mutation.ts";
 import {
@@ -167,10 +195,12 @@ import {
   navigationGlobals,
   persistPageState,
 } from "./navigation.ts";
-import { printDocument } from "./print.ts";
+import { onPrintMedia, printDocument } from "./print.ts";
 import { installReferrerPolicy } from "./referrer.ts";
 import { installScripts } from "./script.ts";
 import { CaretPosition, Range, Selection } from "./selection.ts";
+import { installSmil } from "./smil.ts";
+import { installStorageEvents } from "./storage-events.ts";
 import { DOMStringMap } from "./string-map.ts";
 import { installStyleMaps } from "./style-map.ts";
 import { computedStyle } from "./style.ts";
@@ -280,6 +310,11 @@ export function matchMediaIn(
 }
 
 const screenScale: { value: number | null } = { value: null };
+
+function readScale(): number | null {
+  screenScale.value ??= (System.supported && System.scale()) || null;
+  return screenScale.value;
+}
 const lastOrientation = { angle: 0 };
 export const WINDOW_EVENTS =
   "abort afterprint animationcancel animationend animationiteration animationstart appinstalled auxclick beforeinput beforeinstallprompt beforematch beforeprint beforetoggle beforeunload beforexrselect blur cancel canplay canplaythrough change click close command contentvisibilityautostatechange contextlost contextmenu contextrestored cuechange dblclick devicemotion deviceorientation deviceorientationabsolute drag dragend dragenter dragleave dragover dragstart drop durationchange emptied ended error focus formdata gamepadconnected gamepaddisconnected gotpointercapture hashchange input installresult invalid keydown keypress keyup languagechange load loadeddata loadedmetadata loadstart lostpointercapture message messageerror mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup mousewheel offline online orientationchange pagehide pagereveal pageshow pageswap pause play playing pointercancel pointerdown pointerenter pointerleave pointermove pointerout pointerover pointerrawupdate pointerup popstate progress ratechange rejectionhandled reset resize scroll scrollend scrollsnapchange scrollsnapchanging search securitypolicyviolation seeked seeking select selectionchange selectstart slotchange stalled storage submit suspend timeupdate toggle touchcancel touchend touchmove touchstart transitioncancel transitionend transitionrun transitionstart unhandledrejection unload volumechange waiting webkitanimationend webkitanimationiteration webkitanimationstart webkittransitionend wheel";
@@ -305,6 +340,7 @@ function updateNavigator(changes: Record<string, unknown>, type: string): void {
 
 System.on("online", (isOnline) => {
   updateNavigator({ onLine: isOnline }, isOnline ? "online" : "offline");
+  tellWorkers("online", isOnline);
 });
 
 System.on("languages", (list) => {
@@ -313,6 +349,7 @@ System.on("languages", (list) => {
     { language: list[0], languages: Object.freeze([...list]) },
     "languagechange",
   );
+  tellWorkers("languages", [...list]);
 });
 
 System.on("scaled", (scale) => {
@@ -454,6 +491,8 @@ idl(ResizeObserver);
 
 const rendering = { isQueued: false };
 
+onPrintMedia(refreshMedia);
+
 onLayout(() => {
   if (rendering.isQueued) return;
   rendering.isQueued = true;
@@ -471,10 +510,16 @@ const GENERATED_PSEUDOS = [
   "::marker",
   "::backdrop",
   "::first-letter",
+  "::first-line",
   "::scroll-marker-group",
   "::scroll-marker",
 ];
-const LEGACY_PSEUDOS = new Set(["::before", "::after", "::first-letter"]);
+const LEGACY_PSEUDOS = new Set([
+  "::before",
+  "::after",
+  "::first-letter",
+  "::first-line",
+]);
 
 export function getComputedStyle(
   element: SNElement,
@@ -488,11 +533,16 @@ export function getComputedStyle(
       ? "::before"
       : lowered.startsWith("::scroll-button(")
         ? lowered.replaceAll(" ", "")
-        : GENERATED_PSEUDOS.find(
-            (candidate) =>
-              lowered === candidate ||
-              (LEGACY_PSEUDOS.has(candidate) && lowered === candidate.slice(1)),
-          );
+        : lowered.startsWith("::view-transition")
+          ? (pseudo ?? "")
+              .replaceAll(" ", "")
+              .replace(/^::[\w-]+/u, (head) => head.toLowerCase())
+          : GENERATED_PSEUDOS.find(
+              (candidate) =>
+                lowered === candidate ||
+                (LEGACY_PSEUDOS.has(candidate) &&
+                  lowered === candidate.slice(1)),
+            );
   return computedStyle((name) => {
     flush();
     const slot = HIGHLIGHTED.indexOf(name);
@@ -780,6 +830,7 @@ function installStorageManager(): { storage?: StorageManager } {
     writable: true,
     configurable: true,
   });
+  installFileSystem(false);
   return { storage: createStorageManager(store) };
 }
 
@@ -792,29 +843,123 @@ function paintLevel(): number {
     : 1;
 }
 
+function define(name: string, value: unknown): void {
+  markPlatform(name, value);
+  Object.defineProperty(globalThis, name, {
+    value,
+    writable: true,
+    configurable: true,
+  });
+}
+
+const pendingFrames = new Set<number>();
+
+function beginFrame(
+  frame: (callback: FrameRequestCallback) => number,
+  callback: FrameRequestCallback,
+): number {
+  const handle = frame(function held(time) {
+    if (frameHold.isHeld) {
+      frameHold.moved.set(handle, frame(held));
+      return;
+    }
+    frameHold.moved.delete(handle);
+    pendingFrames.delete(handle);
+    const run = (): void => {
+      runScript("FrameRequestCallback", "user-callback", callback, [
+        relativeTime(time),
+      ]);
+    };
+    if (didBeginFrame()) queueMicrotask(run);
+    else run();
+  });
+  pendingFrames.add(handle);
+  return handle;
+}
+
+function installFrameRequests(): void {
+  if (!("requestAnimationFrame" in globalThis)) {
+    define("requestAnimationFrame", (callback: (time: number) => void) =>
+      setTimeout(() => {
+        callback(rawTime());
+      }, 16),
+    );
+    define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
+      clearTimeout(handle);
+    });
+  }
+  const frame = requestAnimationFrame;
+  if (framed.has(frame)) return;
+  frameHold.request = frame;
+  const cancel = cancelAnimationFrame;
+  const waiting = new Map<number, () => void>();
+  const started = new Map<number, number>();
+  let next = 0x40_00_00_00;
+  const startingFrame = (callback: FrameRequestCallback): number => {
+    if (!isPrerendering()) return beginFrame(frame, callback);
+    next += 1;
+    const id = next;
+    waiting.set(
+      id,
+      whenActivated(() => {
+        waiting.delete(id);
+        started.set(id, beginFrame(frame, callback));
+      }),
+    );
+    return id;
+  };
+  framed.add(startingFrame);
+  define("requestAnimationFrame", startingFrame);
+  define("cancelAnimationFrame", (handle: number) => {
+    waiting.get(handle)?.();
+    waiting.delete(handle);
+    const native = started.get(handle) ?? handle;
+    started.delete(handle);
+    pendingFrames.delete(native);
+    cancel(frameHold.moved.get(native) ?? native);
+    frameHold.moved.delete(native);
+  });
+}
+
+function hardwareFields(host: ReturnType<typeof nativeHost>): object {
+  const languages = Object.freeze(
+    host?.languages != null && host.languages.length > 0
+      ? [...host.languages]
+      : ["en-US"],
+  );
+  const memory = deviceMemory(host?.physicalMemory);
+  return {
+    language: languages[0],
+    languages,
+    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
+    ...(memory != null && { deviceMemory: memory }),
+  };
+}
+
 export function installWindow(): void {
   const host = nativeHost();
   installNavigation();
   installFrames();
+  installStorageEvents();
   installNamedProperties();
+  installSmil();
   if (Object.getPrototypeOf(globalThis) !== Window.prototype)
     Object.setPrototypeOf(globalThis, Window.prototype);
   Reflect.deleteProperty(globalThis, Symbol.toStringTag);
   exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
+  defineFrom("mse", [
+    "MediaCapabilities",
+    "MediaSource",
+    "MediaSourceHandle",
+    "SourceBuffer",
+    "SourceBufferList",
+  ]);
   installReferrerPolicy();
   installPolicies();
   installScripts();
   installCrossOriginIsolated();
-  const define = (name: string, value: unknown): void => {
-    markPlatform(name, value);
-    Object.defineProperty(globalThis, name, {
-      value,
-      writable: true,
-      configurable: true,
-    });
-  };
   const getter = (name: string, get: () => unknown): void => {
     Object.defineProperty(globalThis, name, { get, configurable: true });
   };
@@ -872,35 +1017,37 @@ export function installWindow(): void {
   getter("orientation", orientation);
   define("document", document);
   define("location", location);
+  define("SharedWorker", SharedWorker);
   define("history", history);
-  Object.defineProperty(globalThis, "navigation", {
-    get: () => navigation,
-    set: (value: unknown) => {
-      Object.defineProperty(globalThis, "navigation", {
-        value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      });
+  const cookies = installCookieStore(() => document.URL);
+  Object.defineProperties(globalThis, {
+    cookieStore: {
+      get: cookies.cookieStore,
+      enumerable: true,
+      configurable: true,
     },
-    enumerable: true,
-    configurable: true,
+    navigation: {
+      get: () => navigation,
+      set: (value: unknown) => {
+        Object.defineProperty(globalThis, "navigation", {
+          value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+      },
+      enumerable: true,
+      configurable: true,
+    },
   });
-  const languages = Object.freeze(
-    host?.languages != null && host.languages.length > 0
-      ? [...host.languages]
-      : ["en-US"],
-  );
   const kind = profile();
   if (kind === "android") define("NavigatorUAData", NavigatorUAData);
   else Reflect.deleteProperty(globalThis, "NavigatorUAData");
   const fields = Object.assign(navigatorFields(kind), {
-    language: languages[0],
-    languages,
+    ...hardwareFields(host),
     onLine: !System.supported || System.isOnline(),
     cookieEnabled: true,
     maxTouchPoints: 5,
-    hardwareConcurrency: host?.hardwareConcurrency ?? 1,
     locks: lockManager,
     webdriver: false,
     userActivation,
@@ -920,49 +1067,44 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installDevice()),
     ...Object.getOwnPropertyDescriptors(installGeolocation()),
     ...Object.getOwnPropertyDescriptors(installContacts()),
+    ...Object.getOwnPropertyDescriptors(installMediaDevices()),
+    ...Object.getOwnPropertyDescriptors(installCredentials()),
+    ...Object.getOwnPropertyDescriptors(installServiceWorkers()),
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
+    ...Object.getOwnPropertyDescriptors({
+      get mediaCapabilities() {
+        return part("mse").mediaCapabilities();
+      },
+    }),
   });
   define("navigator", new Navigator(INTERNAL, fields));
+  Object.defineProperties(
+    globalThis,
+    Object.getOwnPropertyDescriptors(installSpeech()),
+  );
+  installWebAssembly();
   installUpdates();
   define("screen", new Screen(INTERNAL));
+  readScale();
   Object.defineProperty(globalThis, "devicePixelRatio", {
-    get: () => {
-      screenScale.value ??= (System.supported && System.scale()) || null;
-      return screenScale.value ?? 1;
-    },
+    get: () => readScale() ?? 1,
     set: (value: unknown) => {
       define("devicePixelRatio", value);
     },
     configurable: true,
   });
-  if (!("requestAnimationFrame" in globalThis)) {
-    define("requestAnimationFrame", (callback: (time: number) => void) =>
-      setTimeout(() => {
-        callback(rawTime());
-      }, 16),
-    );
-    define("cancelAnimationFrame", (handle: ReturnType<typeof setTimeout>) => {
-      clearTimeout(handle);
-    });
-  }
-  const frame = requestAnimationFrame;
-  if (!framed.has(frame)) {
-    const startingFrame = (callback: FrameRequestCallback): number =>
-      frame((time) => {
-        const run = (): void => {
-          runScript("FrameRequestCallback", "user-callback", callback, [
-            relativeTime(time),
-          ]);
-        };
-        if (didBeginFrame()) queueMicrotask(run);
-        else run();
-      });
-    framed.add(startingFrame);
-    define("requestAnimationFrame", startingFrame);
-  }
+  installFrameRequests();
   const request = requestAnimationFrame;
+  installIdleCallbacks(define, {
+    has: () => pendingFrames.size > 0,
+    after: (run) => {
+      request(() => {
+        setTimeout(run, 0);
+      });
+    },
+  });
   installWindowPerformance({
     request: (callback) => request(callback),
     state: paintLevel,
@@ -999,8 +1141,21 @@ export function installWindow(): void {
   define("reportError", reportError);
   define("postMessage", postMessage);
   define("print", print);
+  const windowDialogs = dialogs({
+    isClosed: () => false,
+    isSandboxed: () => false,
+  });
+  for (const [name, value] of Object.entries(windowDialogs))
+    Object.defineProperty(globalThis, name, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  if (host != null) installDialogHost(host);
   define("open", (url: string) => {
-    connected().openURL?.(new URL(url, location.href).href);
+    if (!isPrerendering())
+      connected().openURL?.(new URL(url, location.href).href);
     return null;
   });
   for (const [name, axis] of [
@@ -1074,31 +1229,45 @@ export function installWindow(): void {
     ...installSensors(windowTarget, watchWindowListeners),
     ...geolocationInterfaces(),
     ...contactsInterfaces(),
+    ...credentialsInterfaces(),
+    ...serviceWorkerInterfaces(),
     ...mediaSessionInterfaces,
     ...audioSessionInterfaces,
+    ...speechInterfaces(),
+    ...cookies.globals,
     ...installGamepad(windowTarget, watchWindowListeners),
   };
   for (const [name, value] of Object.entries(globals)) define(name, value);
   exposeInterfaces();
+  speechAliases();
   if (host == null) return;
+  installPrerender(host, () => relativeTime(rawTime()), {
+    visible: () => {
+      setHidden(false);
+    },
+    changed: () => {
+      const event = new Event("prerenderingchange");
+      trust(event);
+      dispatch(document, event);
+    },
+    focus: () => {
+      fireOnWindow(new FocusEvent("focus"));
+    },
+  });
+  gatePrerender(globalThis);
+  if (isPrerendering()) {
+    slots(document).visibilityState = "hidden";
+    familiesVisibility(true);
+  }
   host.back = () => didRequestClose() || didNavigateBack();
   host.allowsLoad = canLoad;
   host.keyboard = keyboardChanged;
   host.resized = viewportResized;
   setPermissionControls(host.permissions ?? null);
+  if (!isPrerendering()) startVisible();
   host.visibility = (isHidden) => {
-    sensorsVisibility(isHidden);
-    gamepadVisibility(isHidden);
-    geolocationVisibility(isHidden);
-    if (isHidden) {
-      releaseWakeLocks();
-      persistPageState();
-    } else permissionsChanged(null);
-    slots(document).visibilityState = isHidden ? "hidden" : "visible";
-    visibilityChanged(isHidden ? "hidden" : "visible");
-    const event = new Event("visibilitychange", { bubbles: true });
-    trust(event);
-    dispatch(document, event);
+    if (isPrerendering()) return;
+    setHidden(isHidden);
     fireOnWindow(
       new PageTransitionEvent(isHidden ? "pagehide" : "pageshow", {
         persisted: true,
@@ -1107,6 +1276,33 @@ export function installWindow(): void {
   };
 }
 
+function startVisible(): void {
+  if (document.visibilityState === "visible") return;
+  familiesVisibility(false);
+  slots(document).visibilityState = "visible";
+}
+
+function familiesVisibility(isHidden: boolean): void {
+  sensorsVisibility(isHidden);
+  gamepadVisibility(isHidden);
+  geolocationVisibility(isHidden);
+  speechVisibility(isHidden);
+}
+
+function setHidden(isHidden: boolean): void {
+  familiesVisibility(isHidden);
+  if (isHidden) {
+    releaseWakeLocks();
+    persistPageState();
+  } else permissionsChanged(null);
+  slots(document).visibilityState = isHidden ? "hidden" : "visible";
+  visibilityChanged(isHidden ? "hidden" : "visible");
+  const event = new Event("visibilitychange", { bubbles: true });
+  trust(event);
+  dispatch(document, event);
+}
+
 function print(): void {
+  if (isPrerendering()) return;
   printDocument(document);
 }

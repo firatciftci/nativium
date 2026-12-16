@@ -4,6 +4,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.URLSpan
@@ -14,6 +15,7 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import android.view.accessibility.AccessibilityNodeProvider
+import android.widget.TextView
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,8 +46,13 @@ private val KIND_NAMES =
     "adjustable", "progress", "popupButton", "tab", "option", "menuItem", "embedded",
   )
 private const val DISABLED = 1
+private const val MULTISELECTABLE = 1 shl 5
 private const val MODAL = 1 shl 4
 private const val SURFACE = 1 shl 8
+private const val ARIA_ROLE = 1 shl 9
+private const val TITLE_DESCRIPTION = 1 shl 10
+private const val EDITABLE = 1 shl 14
+private const val DEFAULT_ACTION = 1 shl 15
 private const val CLICK = 1 shl 0
 private const val FOCUS = 1 shl 1
 private const val COLLAPSE = 1 shl 3
@@ -62,10 +69,82 @@ private const val RELEVANT_ADDITIONS = 1
 private const val RELEVANT_REMOVALS = 2
 private const val RELEVANT_TEXT = 4
 private const val RELEVANT_ALL = 8
+private const val NAME_FROM_ATTRIBUTE = 2
+private const val NAME_FROM_PLACEHOLDER = 6
+private val PICKER_CLASSES = mapOf(
+  "Date" to "android.widget.DatePicker",
+  "DateTime" to "android.widget.Spinner",
+  "InputTime" to "android.widget.TimePicker",
+)
+private val NAMED_FROM_CONTENT_ROLES = setOf(
+  "button", "cell", "checkbox", "columnheader", "gridcell", "heading", "link", "menuitem", "menuitemcheckbox",
+  "menuitemradio", "option", "radio", "row", "rowheader", "switch", "tab", "tooltip", "treeitem",
+)
+private val CONTROL_ROLES = setOf("listbox", "treegrid", "treeitem", "scrollbar")
+private val OPEN_LEAVES = setOf(CHECKBOX, RADIO, SWITCH, TAB, OPTION, MENU_ITEM)
+private val RANGES = setOf("scrollbar", "separator")
 private const val CUSTOM_ACTION_BASE = 0x00f0_0000
+private const val THROTTLE_MILLIS = 100L
+private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
+private const val SCROLL_SHARE = "0.8"
+private const val ELEMENT_KEYS = "ACTION_ARGUMENT_HTML_ELEMENT_STRING_VALUES"
+private const val GRANULARITIES =
+  AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD or
+    AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE or AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH
 private val LISTS = setOf("list", "listbox", "menu", "menubar", "tree", "tablist", "radiogroup")
 private val COLLECTIONS = setOf("list", "listbox", "grid", "table", "treegrid", "tablist", "radiogroup", "menu", "menubar", "tree")
 private val ITEMS = setOf("listitem", "row", "treeitem")
+private val PLAIN_ROLES = setOf("generic", "paragraph", "LabelText", "StaticText", "RootWebArea", "LayoutTable", "LayoutTableRow", "LayoutTableCell", "Unknown", "none")
+private val LANDMARK_ROLES = setOf("banner", "navigation", "main", "complementary", "contentinfo", "region", "form", "search")
+private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
+private val ROLE_DESCRIPTIONS =
+  mapOf(
+    "alert" to "alert", "application" to "application", "article" to "article", "banner" to "banner",
+    "blockquote" to "blockquote", "caption" to "caption", "comment" to "comment", "complementary" to "complementary",
+    "contentinfo" to "footer", "definition" to "definition", "deletion" to "deletion", "DisclosureTriangle" to "disclosure triangle",
+    "document" to "document", "feed" to "feed", "figure" to "graphic", "insertion" to "insertion", "log" to "log", "main" to "main",
+    "mark" to "highlight", "marquee" to "marquee", "math" to "math", "menu" to "menu", "menubar" to "menu bar",
+    "menuitem" to "menu item", "menuitemcheckbox" to "checkbox", "menuitemradio" to "radio button", "meter" to "meter",
+    "navigation" to "navigation", "note" to "note", "radiogroup" to "radio group", "region" to "region", "scrollbar" to "scroll bar", "search" to "search",
+    "searchbox" to "search text field", "separator" to "splitter", "spinbutton" to "spin button", "status" to "status", "tab" to "tab", "tablist" to "tab list",
+    "tabpanel" to "tab panel", "term" to "term", "timer" to "timer", "toolbar" to "toolbar", "tooltip" to "tooltip", "tree" to "tree",
+    "treeitem" to "tree item", "doc-abstract" to "abstract",
+    "doc-acknowledgments" to "acknowledgments", "doc-afterword" to "afterword", "doc-appendix" to "appendix",
+    "doc-backlink" to "back link", "doc-biblioentry" to "bibliography entry", "doc-bibliography" to "bibliography",
+    "doc-biblioref" to "bibliography reference", "doc-chapter" to "chapter", "doc-colophon" to "colophon",
+    "doc-conclusion" to "conclusion", "doc-cover" to "cover", "doc-credit" to "credit", "doc-credits" to "credits",
+    "doc-dedication" to "dedication", "doc-endnote" to "endnote", "doc-endnotes" to "endnotes", "doc-epigraph" to "epigraph",
+    "doc-epilogue" to "epilogue", "doc-errata" to "errata", "doc-example" to "example", "doc-footnote" to "footnote",
+    "doc-foreword" to "foreword", "doc-glossary" to "glossary", "doc-glossref" to "glossary reference", "doc-index" to "index",
+    "doc-introduction" to "introduction", "doc-noteref" to "note reference", "doc-notice" to "notice",
+    "doc-pagebreak" to "page break", "doc-pagefooter" to "page footer", "doc-pageheader" to "page header",
+    "doc-pagelist" to "page list", "doc-part" to "part", "doc-preface" to "preface", "doc-prologue" to "prologue",
+    "doc-pullquote" to "pullquote", "doc-qna" to "Q&A", "doc-subtitle" to "subtitle", "doc-tip" to "tip",
+    "doc-toc" to "table of contents",
+  )
+private val UNCOLLAPSED_ROLES = setOf("tabpanel", "tablist", "listbox")
+private val TABLES = setOf("table", "grid", "treegrid")
+private val CELLS = setOf("cell", "gridcell", "columnheader", "rowheader")
+private val SET_ROLES = setOf("DescriptionList", "list", "listbox", "tree", "menu", "menubar", "MenuListPopup", "tablist")
+private val SET_ITEMS = setOf("listitem", "option", "term", "treeitem", "menuitem", "menuitemcheckbox", "menuitemradio", "tab")
+private val SELECTABLE = setOf("option", "menuitem", "menuitemradio")
+private val STATIC_LISTS = setOf("list", "DescriptionList")
+private val SINGLE_COLUMN = setOf("list", "listbox", "menu", "menubar", "MenuListPopup", "tablist")
+private val TABLE_PARTS = setOf("table", "cell", "gridcell", "row", "LayoutTable", "LayoutTableCell", "LayoutTableRow")
+private val ROLE_CLASSES = mapOf(
+  "list" to "android.widget.ListView",
+  "listbox" to "android.widget.ListView",
+  "DescriptionList" to "android.widget.ListView",
+  "grid" to "android.widget.GridView",
+  "table" to "android.widget.GridView",
+  "treegrid" to "android.widget.GridView",
+  "tablist" to "android.view.ViewGroup",
+  "radiogroup" to "android.widget.RadioGroup",
+  "navigation" to "com.google.android.material.navigation.NavigationView",
+  "search" to "android.widget.SearchView",
+  "dialog" to "android.app.AlertDialog",
+  "alertdialog" to "android.app.AlertDialog",
+)
 
 private class Item {
   var role = 0
@@ -90,7 +169,14 @@ private class Item {
   var translateX = 0f
   var translateY = 0f
   var kind = 0
+  var offset = 0
   var relevant = 0
+  var source = 0
+  var roleDescription = ""
+  var level = 0
+  var hasPopup = 0
+  var rowSpan = 1
+  var columnSpan = 1
   var customActions: List<Pair<Int, String>> = emptyList()
 
   fun changes(previous: Item): Int {
@@ -107,16 +193,25 @@ private class Item {
 
   fun sameContent(other: Item): Boolean =
     role == other.role && toggled == other.toggled && expanded == other.expanded && selected == other.selected &&
-      flags == other.flags && kind == other.kind && label == other.label && value == other.value &&
+      flags == other.flags && kind == other.kind && source == other.source && label == other.label && value == other.value &&
       description == other.description && numeric == other.numeric && children.contentEquals(other.children) &&
+      roleDescription == other.roleDescription && level == other.level && hasPopup == other.hasPopup &&
+      rowSpan == other.rowSpan && columnSpan == other.columnSpan &&
       customActions == other.customActions && actions and SHOW_CONTEXT_MENU == other.actions and SHOW_CONTEXT_MENU
+
+  fun samePlace(other: Item): Boolean = bounds == other.bounds && translateX == other.translateX && translateY == other.translateY
 }
+
+private class Cell(val row: Int, val rowSpan: Int, val column: Int, val columnSpan: Int)
+
+private class Grid(val rows: Int, val columns: Int, val cells: Map<Int, Cell>)
 
 private class Layout {
   val children = HashMap<Int, IntArray>()
   val parents = HashMap<Int, Int>()
   val leaves = ArrayList<Int>()
   val owners = HashMap<Int, Int>()
+  val quiet = HashSet<Int>()
 }
 
 internal class Accessibility(
@@ -124,11 +219,15 @@ internal class Accessibility(
   private val read: (Boolean) -> ByteArray,
   private val act: (Int, String, String) -> Boolean,
   private val roleName: (Int) -> String,
+  private val find: (Int, String, Boolean) -> Int,
+  private val findKeys: () -> String,
 ) {
+  private val elementKeys by lazy(findKeys)
   private val manager = root.context.getSystemService(AccessibilityManager::class.java)
   private val items = HashMap<Int, Item>()
   private val parents = HashMap<Int, Int>()
   private val layouts = HashMap<Int, Layout>()
+  private val grids = HashMap<Int, Grid>()
   private val providers = HashMap<Int, Provider>()
   private val collections by lazy { roleCodes(COLLECTIONS) }
   private val listItems by lazy { roleCodes(ITEMS) }
@@ -172,6 +271,7 @@ internal class Accessibility(
     items.clear()
     parents.clear()
     layouts.clear()
+    grids.clear()
     providers.clear()
     accessibilityFocus = HOST
   }
@@ -188,8 +288,11 @@ internal class Accessibility(
       "readerMilliseconds" to refreshNanos / 1e6,
     )
 
-  fun scrolled() {
-    if (isActive) isStale = true
+  fun scrolled(id: Int) {
+    if (!isActive) return
+    isStale = true
+    val target = if (id != rootId && isPresented(id)) id else HOST
+    providerFor(id)?.send(target, AccessibilityEvent.TYPE_VIEW_SCROLLED)
   }
 
   private fun catchUp() {
@@ -203,25 +306,37 @@ internal class Accessibility(
     val start = System.nanoTime()
     val previousFocus = focus
     val previousSurfaces = surfaces()
-    val (structure, live) = apply(read(false), false)
+    val (structure, live, moved) = apply(read(false), false)
     refreshes += 1
     refreshNanos += System.nanoTime() - start
-    if (!structure && focus == previousFocus) return
+    if (!structure && focus == previousFocus) {
+      if (moved.any(::isPresented)) for (provider in providers.values) provider.changed()
+      return
+    }
     layouts.clear()
+    grids.clear()
     val surfaces = surfaces()
     for (surface in surfaces - previousSurfaces) {
       val provider = providers[surface] ?: continue
       provider.send(HOST, AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
     }
     for (provider in providers.values) provider.changed()
-    if (focus != previousFocus && focus != rootId) providerFor(focus)?.send(target(focus), AccessibilityEvent.TYPE_VIEW_FOCUSED)
+    if (focus != previousFocus && focus != rootId) {
+      val focused = target(focus)
+      providerFor(focus)?.let { provider ->
+        provider.send(focused, AccessibilityEvent.TYPE_VIEW_FOCUSED)
+        if (focused != HOST && field(focused) == null) {
+          provider.performAction(focused, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        }
+      }
+    }
     for ((text, _) in announcements(live)) root.announceForAccessibility(text)
   }
 
   private fun surfaces(): Set<Int> = items.filterValues { it.flags and SURFACE != 0 }.keys
 
-  private fun apply(bytes: ByteArray, full: Boolean): Pair<Boolean, List<Pair<Int, Int>>> {
-    if (bytes.size < 24) return false to emptyList()
+  private fun apply(bytes: ByteArray, full: Boolean): Triple<Boolean, List<Pair<Int, Int>>, List<Int>> {
+    if (bytes.size < 24) return Triple(false, emptyList(), emptyList())
     val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
     buffer.int
     val isFull = buffer.int != 0 || full
@@ -235,6 +350,7 @@ internal class Accessibility(
     }
     var structure = isFull || removed.isNotEmpty()
     val live = ArrayList<Pair<Int, Int>>()
+    val moved = ArrayList<Int>()
     for (id in removed) items.remove(id)
     repeat(count) {
       val (id, item) = item(buffer)
@@ -242,14 +358,42 @@ internal class Accessibility(
       if (previous == null || !previous.sameContent(item)) {
         structure = true
         if (previous != null) live.add(id to item.changes(previous))
+      } else if (!previous.samePlace(item)) {
+        moved.add(id)
       }
       items[id] = item
       for (child in item.children) parents[child] = id
     }
     val title = items[rootId]?.label?.ifEmpty { null }
     if (root.accessibilityPaneTitle?.toString() != title) root.accessibilityPaneTitle = title
-    return structure to live
+    return Triple(structure, live, moved)
   }
+
+  private fun isPresented(id: Int): Boolean {
+    val item = items[id] ?: return false
+    return item.kind != 0 || collapsedText(item) != null || isGroup(item)
+  }
+
+  private fun isLeaf(item: Item): Boolean = item.kind != 0 && !isOpen(item) || collapsedText(item) != null
+
+  private fun isOpen(item: Item): Boolean =
+    item.kind == HEADING && hasExposedChild(item) || item.kind == OPTION && item.actions and FOCUS == 0 && doesKeepChildren(item)
+
+  private fun doesKeepChildren(item: Item): Boolean {
+    if (item.children.isEmpty()) return false
+    val texts = item.children.all { items[it]?.kind == TEXT }
+    val role = roleName(item.role)
+    if (texts && item.children.size <= 2 && role != "treeitem") return false
+    val focusable = item.actions and FOCUS != 0
+    if (focusable && item.source == NAME_FROM_ATTRIBUTE && role != "menuitem") return true
+    if (focusable && item.label.isNotEmpty()) return hasExposedChild(item)
+    return !texts
+  }
+
+  private fun hasExposedChild(item: Item): Boolean =
+    item.children.any { id ->
+      items[id]?.let { it.actions and FOCUS != 0 || roleName(it.role) in TABLE_PARTS || hasExposedChild(it) } == true
+    }
 
   private fun text(buffer: ByteBuffer): String {
     val length = buffer.int
@@ -285,11 +429,12 @@ internal class Accessibility(
         7 -> item.min = buffer.double
         8 -> item.max = buffer.double
         9 -> buffer.double
-        10 -> buffer.int
+        10 -> item.level = buffer.int
         11 -> item.posinset = buffer.int
         12 -> item.setsize = buffer.int
         13 -> item.live = buffer.get().toInt()
-        14, 15, 16, 17 -> buffer.get()
+        15 -> item.hasPopup = buffer.get().toInt()
+        14, 16, 17 -> buffer.get()
         18 -> buffer.position(buffer.position() + 4 * buffer.int)
         19 -> {
           repeat(4) { buffer.float }
@@ -299,8 +444,15 @@ internal class Accessibility(
         20 -> repeat(4) { buffer.float }
         21 -> item.kind = buffer.get().toInt()
         22 -> item.relevant = buffer.get().toInt()
-        23 -> buffer.get()
+        23 -> item.offset = buffer.get().toInt()
         24 -> item.customActions = List(buffer.int) { buffer.int to text(buffer) }
+        25 -> item.source = buffer.get().toInt()
+        26 -> item.roleDescription = text(buffer)
+        27 -> buffer.int
+        28 -> {
+          item.rowSpan = buffer.int
+          item.columnSpan = buffer.int
+        }
         else -> break
       }
     }
@@ -358,39 +510,225 @@ internal class Accessibility(
   }
 
   private fun isGroup(item: Item): Boolean =
-    item.role in collections || item.role in listItems || item.actions and SCROLLS != 0
+    item.role in collections || item.role in listItems || item.actions and SCROLLS != 0 || isOpen(item) ||
+      item.kind == 0 && (item.label.isNotEmpty() || roleName(item.role).let { it in ROLE_CLASSES || it in LANDMARK_ROLES || it in ROLE_DESCRIPTIONS })
+
+  private fun roleOf(item: Item): String =
+    when (item.offset) {
+      1 -> "subscript"
+      2 -> "superscript"
+      else -> roleName(item.role).let { if (it == "StaticText" && item.kind == 0 && item.children.isNotEmpty()) "LabelText" else it }
+    }
+
+  private fun headingLink(id: Int, item: Item): Boolean =
+    roleName(item.role) == "heading" &&
+      (parents[id]?.let { items[it] }?.let { roleName(it.role) == "link" } == true ||
+        item.children.singleOrNull()?.let { items[it] }?.let { roleName(it.role) == "link" } == true)
+
+  private fun headingRole(id: Int, item: Item): String =
+    (if (item.level in 1..6) "heading ${item.level}" else "heading") + if (headingLink(id, item)) " link" else ""
+
+  private fun roleDescription(id: Int, item: Item): String {
+    if (item.roleDescription.isNotEmpty()) return item.roleDescription
+    val role = roleName(item.role)
+    if (role == "heading") return headingRole(id, item)
+    if (role == "link") {
+      val parent = parents[id]
+      val heading = parent?.let { items[it] }
+      return if (parent != null && heading != null && headingLink(parent, heading)) headingRole(parent, heading) else "link"
+    }
+    if (role == "button" || role == "combobox") {
+      when (item.hasPopup) {
+        1 -> return "menu pop up button"
+        5 -> return "dialog pop up button"
+        2, 3, 4 -> if (role == "button") return "pop up button"
+      }
+    }
+    return ROLE_DESCRIPTIONS[role] ?: ""
+  }
+
+  private fun grid(table: Int): Grid {
+    grids[table]?.let { return it }
+    val rows = ArrayList<Int>()
+    fun findRows(id: Int) {
+      val item = items[id] ?: return
+      val role = roleName(item.role)
+      if (role == "row") rows.add(id)
+      if (role == "row" || role in TABLES || role in CELLS) return
+      for (child in item.children) findRows(child)
+    }
+    for (child in items[table]?.children ?: IntArray(0)) findRows(child)
+    val cells = HashMap<Int, Cell>()
+    val taken = HashSet<Long>()
+    var rowCount = 0
+    var columnCount = 0
+    for ((row, id) in rows.withIndex()) {
+      var column = 0
+      for (child in items[id]?.children ?: IntArray(0)) {
+        val cell = items[child]?.takeIf { roleName(it.role) in CELLS } ?: continue
+        while ((row.toLong() shl 32 or column.toLong()) in taken) column += 1
+        val placed = Cell(row, maxOf(cell.rowSpan, 1), column, maxOf(cell.columnSpan, 1))
+        for (r in row until row + placed.rowSpan) for (c in column until column + placed.columnSpan) taken.add(r.toLong() shl 32 or c.toLong())
+        cells[child] = placed
+        rowCount = maxOf(rowCount, row + placed.rowSpan)
+        columnCount = maxOf(columnCount, column + placed.columnSpan)
+        column += placed.columnSpan
+      }
+      rowCount = maxOf(rowCount, row + 1)
+    }
+    return Grid(rowCount, columnCount, cells).also { grids[table] = it }
+  }
+
+  private fun enclosing(id: Int, roles: Set<String>): Int? {
+    var current = parents[id]
+    while (current != null) {
+      val item = items[current] ?: return null
+      if (roleName(item.role) in roles) return current
+      current = parents[current]
+    }
+    return null
+  }
+
+  private fun setMembers(container: Int): List<Int> {
+    val out = ArrayList<Int>()
+    fun visit(id: Int) {
+      val item = items[id] ?: return
+      val role = roleName(item.role)
+      if (role in SET_ITEMS) out.add(id)
+      if (role in SET_ITEMS || role in SET_ROLES || role in TABLES || role == "group") return
+      for (child in item.children) visit(child)
+    }
+    for (child in items[container]?.children ?: IntArray(0)) visit(child)
+    return out
+  }
+
+  @Suppress("DEPRECATION")
+  private fun collectionInfo(id: Int, item: Item): AccessibilityNodeInfo.CollectionInfo? {
+    val role = roleName(item.role)
+    if (role in TABLES) {
+      val grid = grid(id)
+      return AccessibilityNodeInfo.CollectionInfo.obtain(grid.rows, grid.columns, false, selectionMode(item))
+    }
+    if (role !in SET_ROLES) return null
+    val members = setMembers(id)
+    val size = members.firstNotNullOfOrNull { member -> items[member]?.setsize?.takeIf { it > 0 } } ?: members.size
+    val hierarchical = role == "tree" || role in STATIC_LISTS && (hasList(item) || enclosing(id, STATIC_LISTS) != null)
+    return AccessibilityNodeInfo.CollectionInfo.obtain(size, if (role in SINGLE_COLUMN) 1 else 0, hierarchical, selectionMode(item))
+  }
+
+  private fun hasList(item: Item): Boolean =
+    item.children.any { child -> items[child]?.let { roleName(it.role) in STATIC_LISTS || hasList(it) } == true }
+
+  private fun selectionMode(item: Item): Int =
+    when {
+      item.flags and MULTISELECTABLE != 0 -> AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_MULTIPLE
+      item.children.any { child -> items[child]?.let { roleName(it.role) in SELECTABLE } == true } ->
+        AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE
+      else -> AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_NONE
+    }
+
+  @Suppress("DEPRECATION")
+  private fun collectionItemInfo(id: Int, item: Item): AccessibilityNodeInfo.CollectionItemInfo? {
+    val role = roleName(item.role)
+    if (role in CELLS) {
+      val cell = enclosing(id, TABLES)?.let { grid(it).cells[id] } ?: return null
+      return AccessibilityNodeInfo.CollectionItemInfo.obtain(cell.row, cell.rowSpan, cell.column, cell.columnSpan, false, false)
+    }
+    if (role !in SET_ITEMS) return null
+    val position =
+      item.posinset.takeIf { it > 0 }
+        ?: enclosing(id, SET_ROLES + SET_ITEMS + "group")?.let { setMembers(it).indexOf(id) + 1 }?.takeIf { it > 0 } ?: 1
+    val span = if (role == "listitem" || role == "option") 1 else 0
+    return AccessibilityNodeInfo.CollectionItemInfo.obtain(position - 1, span, 0, span, false, false)
+  }
+
+  private fun isDescribed(item: Item): Boolean =
+    item.source == NAME_FROM_ATTRIBUTE && (item.kind == IMAGE || roleName(item.role) in NAMED_FROM_CONTENT_ROLES)
+
+  private fun isOpenLeaf(item: Item): Boolean =
+    item.kind == LINK || item.kind in OPEN_LEAVES && !isOpen(item) && doesKeepChildren(item)
+
+  private fun childText(item: Item): String? =
+    item.children.takeIf { it.isNotEmpty() }?.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }?.joinToString("") { it.label }
+
+  private fun urlBase(url: String): String {
+    val trimmed = url.trimEnd('/')
+    val segment = trimmed.substring(trimmed.lastIndexOf('/') + 1)
+    val dot = segment.lastIndexOf('.')
+    return if (dot < 0) segment else segment.substring(0, dot)
+  }
+
+  private fun isValueShown(item: Item): Boolean =
+    item.kind == POPUP_BUTTON ||
+      item.value.isNotEmpty() && item.kind !in setOf(TEXT, TEXT_FIELD, SEARCH_FIELD, ADJUSTABLE, PROGRESS) && roleName(item.role) != "ColorWell"
+
+  private fun fileName(item: Item): String =
+    if (item.kind == BUTTON && item.label.isNotEmpty()) "${item.label}: ${item.value}" else item.label
+
+  private fun fieldHint(item: Item): String =
+    listOf(
+      item.label,
+      item.placeholder.takeIf { item.source != NAME_FROM_PLACEHOLDER } ?: "",
+      item.description.takeIf { item.flags and TITLE_DESCRIPTION == 0 } ?: "",
+    ).filter { it.isNotEmpty() }.joinToString(" ")
+
+  private fun isCheckable(item: Item): Boolean =
+    item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0
+
+  private fun doesJoinText(role: String, item: Item) = role == "LabelText" || role == "paragraph" && item.children.size > 1
+
+  private fun collapsedText(item: Item): String? {
+    if (item.kind != 0) return null
+    val role = roleOf(item)
+    if (role == "ListMarker") return item.label.ifEmpty { null }
+    if (item.children.isEmpty()) return null
+    if (role in UNCOLLAPSED_ROLES || item.label.isEmpty() && role in PLAIN_ROLES && !doesJoinText(role, item)) return null
+    val texts = item.children.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }
+    return item.label.ifEmpty { texts.joinToString("") { it.label } }
+  }
 
   private fun layout(surface: Int): Layout {
     catchUp()
     layouts[surface]?.let { return it }
     val start = if (surface == NodeView.NONE) rootId else surface
     val out = Layout()
-    fun walk(id: Int, into: MutableList<Int>, parent: Int, inherited: Int) {
+    fun walk(id: Int, into: MutableList<Int>, parent: Int, inherited: Int, hushed: Boolean, linked: Boolean) {
       val item = items[id] ?: return
       if (item.flags and SURFACE != 0 && id != start) return
       val owner = if (item.actions and SHOW_CONTEXT_MENU != 0 || item.customActions.isNotEmpty()) id else inherited
-      if (item.kind != 0) {
+      val quiet = hushed && (linked || item.actions and FOCUS == 0)
+      if (isLeaf(item)) {
         if (item.kind == TEXT && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
-        out.leaves.add(id)
+        if (quiet) out.quiet.add(id) else out.leaves.add(id)
         if (owner != HOST) out.owners[id] = owner
-        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner)
+        if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, hushed, linked)
+        if (isOpenLeaf(item)) {
+          val inner = ArrayList<Int>()
+          for (child in item.children) walk(child, inner, id, owner, true, linked || item.kind == LINK)
+          if (inner.isNotEmpty()) out.children[id] = inner.toIntArray()
+        }
         return
       }
       if (id != start && isGroup(item)) {
         val inner = ArrayList<Int>()
-        for (child in item.children) walk(child, inner, id, owner)
-        if (inner.isEmpty()) return
+        for (child in item.children) walk(child, inner, id, owner, hushed, linked)
+        if (inner.isEmpty() && item.label.isEmpty()) return
         into.add(id)
         out.parents[id] = parent
+        if (inner.isEmpty()) {
+          if (quiet) out.quiet.add(id) else out.leaves.add(id)
+          return
+        }
         out.children[id] = inner.toIntArray()
+        if (quiet) out.quiet.add(id)
         return
       }
-      for (child in item.children) walk(child, into, parent, owner)
+      for (child in item.children) walk(child, into, parent, owner, hushed, linked)
     }
     val top = ArrayList<Int>()
-    walk(start, top, HOST, HOST)
+    walk(start, top, HOST, HOST, false, false)
     out.children[HOST] = top.toIntArray()
     layouts[surface] = out
     return out
@@ -414,7 +752,7 @@ internal class Accessibility(
   private fun field(id: Int): View? {
     val kind = items[id]?.kind ?: return null
     if (kind == EMBEDDED) return root.embedded(id)?.takeIf { it.isAttachedToWindow }
-    if (kind != TEXT_FIELD && kind != SEARCH_FIELD) return null
+    if (kind != TEXT_FIELD && kind != SEARCH_FIELD && kind != ADJUSTABLE) return null
     return root.nodeView(id)?.field?.takeIf { it.isAttachedToWindow }
   }
 
@@ -441,38 +779,32 @@ internal class Accessibility(
     }
     return JSONObject()
       .put("active", isActive)
+      .put("collapsesText", true)
       .put("title", root.accessibilityPaneTitle?.toString() ?: "")
       .put("containers", containers)
       .toString()
   }
 
-  private fun edge(layout: Layout, id: Int, first: Boolean): Int? {
-    val children = layout.children[id] ?: return id.takeIf { it != HOST }
-    for (child in if (first) children.asList() else children.asList().asReversed()) edge(layout, child, first)?.let { return it }
-    return null
+  private fun preorder(layout: Layout): List<Int> {
+    val out = ArrayList<Int>()
+    fun visit(id: Int) {
+      out.add(id)
+      layout.children[id]?.forEach(::visit)
+    }
+    visit(HOST)
+    return out
   }
 
   private fun step(layout: Layout, id: Int, forward: Boolean): Int? {
-    var current = id
-    while (current != HOST) {
-      val parent = layout.parents[current] ?: HOST
-      val siblings = layout.children[parent] ?: return null
-      val index = siblings.indexOf(current)
-      val rest = if (forward) siblings.drop(index + 1) else siblings.take(index).asReversed()
-      for (sibling in rest) edge(layout, sibling, forward)?.let { return it }
-      current = parent
-    }
-    return null
+    val all = if (forward) preorder(layout) else preorder(layout).asReversed()
+    val leaves = layout.leaves.toHashSet()
+    return all.drop(all.indexOf(id) + 1).firstOrNull { it in leaves }
   }
 
   private fun walk(layout: Layout, forward: Boolean): List<Int> {
-    val out = ArrayList<Int>()
-    var current = edge(layout, HOST, forward)
-    while (current != null && out.size <= layout.leaves.size) {
-      out.add(current)
-      current = step(layout, current, forward)
-    }
-    return out
+    val leaves = layout.leaves.toHashSet()
+    val all = preorder(layout).filter { it in leaves }
+    return if (forward) all else all.asReversed()
   }
 
   fun hover(surface: Int, view: View, event: MotionEvent): Boolean {
@@ -497,26 +829,73 @@ internal class Accessibility(
       val parent = layouts[provider.surface]?.parents?.get(id) ?: HOST
       if (parent == HOST) info.setParent(provider.view) else info.setParent(provider.view, parent)
       val item = items[id] ?: return
-      if (item.label.isNotEmpty()) info.hintText = item.label
-      if (item.description.isNotEmpty()) info.tooltipText = item.description
+      info.isLongClickable = false
+      info.removeAction(AccessibilityAction.ACTION_LONG_CLICK)
+      if ((host as? TextView)?.text.isNullOrEmpty()) info.text = null
+      if (item.kind == ADJUSTABLE) {
+        info.className = "android.widget.EditText"
+        info.text = item.value.ifEmpty { item.label }
+        info.hintText = null
+      } else {
+        fieldHint(item).takeIf { it.isNotEmpty() }?.let { info.hintText = it }
+        PICKER_CLASSES[roleName(item.role)]?.let { info.className = it }
+      }
+      if (item.description.isNotEmpty() && item.flags and TITLE_DESCRIPTION != 0) info.tooltipText = item.description
+      roleDescription(id, item).takeIf { it.isNotEmpty() }?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
+      info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
+      info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
     }
+
+    override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean =
+      when (action) {
+        AccessibilityNodeInfo.ACTION_SET_TEXT ->
+          perform(id, "setValue", args?.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)?.toString().orEmpty())
+        AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT -> provider.jump(id, args, true)
+        AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT -> provider.jump(id, args, false)
+        else -> super.performAccessibilityAction(host, action, args)
+      }
   }
 
   inner class Provider(val surface: Int, val view: View) : AccessibilityNodeProvider() {
     private val density get() = root.density
     private val location = IntArray(2)
+    private val fired = HashMap<Long, Long>()
+    private val pending = HashMap<Long, Runnable>()
+
+    fun send(id: Int, type: Int) {
+      if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && type != AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+        dispatch(id, type)
+        return
+      }
+      val key = id.toLong() shl 32 or type.toLong()
+      val now = SystemClock.elapsedRealtime()
+      val last = fired[key]
+      pending.remove(key)?.let(view::removeCallbacks)
+      if (last == null || now - last >= THROTTLE_MILLIS) {
+        if (dispatch(id, type)) fired[key] = now
+        return
+      }
+      val task = Runnable {
+        pending.remove(key)
+        if (dispatch(id, type)) fired[key] = SystemClock.elapsedRealtime()
+      }
+      pending[key] = task
+      view.postDelayed(task, last + THROTTLE_MILLIS - now)
+    }
 
     @Suppress("DEPRECATION")
-    fun send(id: Int, type: Int) {
-      val parent = view.parent ?: return
-      if (!manager.isEnabled) return
+    private fun dispatch(id: Int, type: Int): Boolean {
+      val parent = view.parent ?: return false
+      if (!manager.isEnabled) return false
       val event = AccessibilityEvent.obtain(type)
       event.packageName = view.context.packageName
       event.setSource(view, id)
+      event.className = if (id == HOST) view.accessibilityClassName else items[id]?.let(::className) ?: return false
       if (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
         event.contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
       }
       parent.requestSendAccessibilityEvent(view, event)
+      return true
     }
 
     fun changed() = send(HOST, AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
@@ -559,6 +938,9 @@ internal class Accessibility(
         val start = if (surface == NodeView.NONE) rootId else surface
         items[start]?.let { scrollActions(info, it) }
         if (surface != NodeView.NONE && isModal()) info.addAction(AccessibilityAction.ACTION_DISMISS)
+        info.extras.putString(ELEMENT_KEYS, elementKeys)
+        info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
+        info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
         return info
       }
       val item = items[virtualViewId] ?: return null
@@ -568,11 +950,25 @@ internal class Accessibility(
       if (parent == HOST) info.setParent(view) else info.setParent(view, parent)
       layout.children[virtualViewId]?.let { children -> for (child in children) addChild(info, child) }
       val rect = hostRect(virtualViewId)
+      if (rect.isEmpty || !Rect.intersects(rect, Rect(0, 0, view.width, view.height))) info.extras.putBoolean(OFFSCREEN, true)
+      rect.set(
+        rect.left.coerceIn(0, view.width),
+        rect.top.coerceIn(0, view.height),
+        rect.right.coerceIn(0, view.width),
+        rect.bottom.coerceIn(0, view.height),
+      )
       info.setBoundsInParent(rect)
       view.getLocationOnScreen(location)
       info.setBoundsInScreen(Rect(rect).apply { offset(location[0], location[1]) })
-      info.isVisibleToUser = !rect.isEmpty && Rect.intersects(rect, Rect(0, 0, view.width, view.height))
+      info.isVisibleToUser = true
       describe(info, item, virtualViewId, parent)
+      info.addAction(AccessibilityAction.ACTION_NEXT_HTML_ELEMENT)
+      info.addAction(AccessibilityAction.ACTION_PREVIOUS_HTML_ELEMENT)
+      if (!info.text.isNullOrEmpty() && !info.isEditable) {
+        info.movementGranularities = GRANULARITIES
+        info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY, null))
+        info.addAction(AccessibilityAction(AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY, null))
+      }
       if (accessibilityFocus == virtualViewId) {
         info.isAccessibilityFocused = true
         info.addAction(AccessibilityAction.ACTION_CLEAR_ACCESSIBILITY_FOCUS)
@@ -581,6 +977,104 @@ internal class Accessibility(
       }
       return info
     }
+
+    private var granularityNode = HOST
+    private var granularityIndex = 0
+
+    @Suppress("DEPRECATION")
+    private fun traverse(id: Int, arguments: Bundle?, action: Int): Boolean {
+      val forwards = action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY
+      val granularity = arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_MOVEMENT_GRANULARITY_INT) ?: return false
+      val text = createAccessibilityNodeInfo(id)?.text?.toString().orEmpty()
+      if (text.isEmpty()) return false
+      if (granularityNode != id) {
+        granularityNode = id
+        granularityIndex = if (forwards) 0 else text.length
+      }
+      val cursor = granularityIndex
+      val range =
+        when (granularity) {
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_CHARACTER ->
+            if (forwards) {
+              if (cursor >= text.length) null else cursor to text.offsetByCodePoints(cursor, 1)
+            } else {
+              if (cursor <= 0) null else text.offsetByCodePoints(cursor, -1) to cursor
+            }
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_WORD -> segment(words(text), cursor, forwards)
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_LINE -> segment(listOf(0 to text.length), cursor, forwards)
+          AccessibilityNodeInfo.MOVEMENT_GRANULARITY_PARAGRAPH -> return jump(id, "PARAGRAPH", forwards)
+          else -> null
+        } ?: return false
+      granularityIndex = if (forwards) range.second else range.first
+      if (!manager.isEnabled) return true
+      val parent = view.parent ?: return true
+      val event = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_VIEW_TEXT_TRAVERSED_AT_MOVEMENT_GRANULARITY)
+      event.packageName = view.context.packageName
+      event.setSource(view, id)
+      event.className = items[id]?.let(::className)
+      event.fromIndex = range.first
+      event.toIndex = range.second
+      event.movementGranularity = granularity
+      event.action = action
+      event.text.add(text)
+      parent.requestSendAccessibilityEvent(view, event)
+      return true
+    }
+
+    private fun words(text: String): List<Pair<Int, Int>> {
+      val iterator = android.icu.text.BreakIterator.getWordInstance()
+      iterator.setText(text)
+      val out = ArrayList<Pair<Int, Int>>()
+      var start = iterator.first()
+      var end = iterator.next()
+      while (end != android.icu.text.BreakIterator.DONE) {
+        if (text.substring(start, end).isNotBlank()) out.add(start to end)
+        start = end
+        end = iterator.next()
+      }
+      return out
+    }
+
+    private fun segment(segments: List<Pair<Int, Int>>, cursor: Int, forwards: Boolean): Pair<Int, Int>? =
+      if (forwards) segments.firstOrNull { it.first >= cursor } else segments.lastOrNull { it.first < cursor }
+
+    private fun presentedAround(id: Int, presented: Map<Int, Int>): Int? {
+      var current: Int? = id
+      while (current != null) {
+        if (presented.containsKey(current)) return current
+        current = parents[current]
+      }
+      val stack = ArrayDeque(listOf(id))
+      while (stack.isNotEmpty()) {
+        val next = stack.removeFirst()
+        if (presented.containsKey(next)) return next
+        items[next]?.children?.reversed()?.forEach(stack::addFirst)
+      }
+      return null
+    }
+
+    fun jump(start: Int, arguments: Bundle?, forwards: Boolean): Boolean =
+      arguments?.getString(AccessibilityNodeInfo.ACTION_ARGUMENT_HTML_ELEMENT_STRING)?.let { jump(start, it, forwards) } ?: false
+
+    private fun jump(start: Int, key: String, forwards: Boolean): Boolean {
+      val layout = layout(surface)
+      if (key.isEmpty()) {
+        val target = step(layout, if (start in layout.parents) start else HOST, forwards) ?: return false
+        return focus(target)
+      }
+      var from = start
+      while (true) {
+        val found = find(from, key, forwards)
+        if (found == 0 || items[found] == null) return false
+        val target = presentedAround(found, layout.parents) ?: return false
+        if (target != start && target != accessibilityFocus) return focus(target)
+        from = found
+      }
+    }
+
+    private fun focus(target: Int): Boolean =
+      field(target)?.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        ?: performAction(target, AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
 
     private fun isModal(): Boolean {
       val item = items[surface] ?: return false
@@ -610,24 +1104,35 @@ internal class Accessibility(
     }
 
     private fun className(item: Item): String =
-      when (item.kind) {
-        TEXT, HEADING, LINK -> "android.widget.TextView"
-        BUTTON, OPTION, MENU_ITEM -> "android.widget.Button"
-        IMAGE -> "android.widget.ImageView"
-        CHECKBOX -> "android.widget.CheckBox"
-        RADIO -> "android.widget.RadioButton"
-        SWITCH -> "android.widget.Switch"
-        TEXT_FIELD, SEARCH_FIELD -> "android.widget.EditText"
-        ADJUSTABLE -> "android.widget.SeekBar"
-        PROGRESS -> "android.widget.ProgressBar"
-        POPUP_BUTTON -> "android.widget.Spinner"
-        TAB -> "android.app.ActionBar\$Tab"
-        else ->
+      if (item.flags and EDITABLE != 0) "android.widget.EditText" else when (item.kind) {
+        TEXT -> "android.widget.TextView"
+        HEADING -> if (isOpen(item) || roleName(item.role) != "heading") "android.view.View" else "android.widget.TextView"
+        LINK, OPTION -> "android.view.View"
+        MENU_ITEM -> "android.view.MenuItem"
+        BUTTON ->
           when {
-            item.role in collections -> if (roleName(item.role) in setOf("grid", "table", "treegrid")) "android.widget.GridView" else "android.widget.ListView"
-            item.actions and SCROLLS != 0 -> "android.widget.ScrollView"
-            else -> "android.view.ViewGroup"
+            item.toggled != 0 -> "android.widget.ToggleButton"
+            roleName(item.role) == "DisclosureTriangle" -> "android.view.View"
+            roleName(item.role) == "ColorWell" -> "android.widget.Spinner"
+            else -> "android.widget.Button"
           }
+        IMAGE -> if (roleName(item.role) == "doc-cover") "android.view.View" else "android.widget.Image"
+        CHECKBOX -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.CheckBox"
+        RADIO -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.RadioButton"
+        SWITCH -> "android.widget.Switch"
+        TEXT_FIELD, SEARCH_FIELD -> PICKER_CLASSES[roleName(item.role)] ?: "android.widget.EditText"
+        ADJUSTABLE -> if (roleOf(item) == "spinbutton") "android.widget.EditText" else "android.widget.SeekBar"
+        PROGRESS -> "android.widget.ProgressBar"
+        POPUP_BUTTON -> if (item.flags and ARIA_ROLE != 0) "android.widget.Spinner" else "android.view.View"
+        TAB -> "android.view.View"
+        else -> {
+          val role = roleOf(item)
+          when {
+            collapsedText(item) != null -> if (role in PLAIN_ROLES && role != "LabelText") "android.widget.TextView" else "android.view.View"
+            role in ROLE_CLASSES -> ROLE_CLASSES.getValue(role)
+            else -> "android.view.View"
+          }
+        }
       }
 
     @Suppress("DEPRECATION")
@@ -635,37 +1140,70 @@ internal class Accessibility(
       info.className = className(item)
       val enabled = item.flags and DISABLED == 0
       info.isEnabled = enabled
-      when (item.kind) {
-        IMAGE -> info.contentDescription = item.label
-        LINK -> info.text = SpannableString(item.label).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+      if (roleName(item.role) == "ColorWell") {
+        info.text = item.value.uppercase()
+      } else if (isValueShown(item)) {
+        info.text = item.value
+        listOf(fileName(item).takeUnless { isDescribed(item) } ?: "", item.description).filter { it.isNotEmpty() }.joinToString(" ")
+          .takeIf { it.isNotEmpty() }?.let { info.hintText = it }
+      } else when (item.kind) {
+        IMAGE -> {
+          if (isDescribed(item)) info.contentDescription = item.label
+          (item.label.takeUnless { isDescribed(item) } ?: "").ifEmpty { childText(item) ?: urlBase(item.url) }
+            .takeIf { it.isNotEmpty() }?.let { info.text = it }
+        }
+        LINK ->
+          if (isDescribed(item)) {
+            info.contentDescription = item.label
+            info.text = SpannableString(urlBase(item.url)).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+          } else {
+            info.contentDescription =
+              SpannableString(item.label.ifEmpty { urlBase(item.url) }).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+          }
         TEXT_FIELD, SEARCH_FIELD -> {
           info.text = item.value
-          info.hintText = item.placeholder
+          fieldHint(item).takeIf { it.isNotEmpty() }?.let { info.hintText = it }
           info.isEditable = true
-          info.contentDescription = item.label
         }
-        0 -> {}
-        else -> if (item.label.isNotEmpty()) info.text = item.label
+        0 ->
+          if (isDescribed(item)) {
+            info.contentDescription = item.label
+          } else {
+            (collapsedText(item) ?: item.label.takeUnless { roleName(item.role) in LANDMARK_ROLES }?.ifEmpty { null }
+              ?: childText(item)?.takeIf { roleName(item.role) in UNCOLLAPSED_ROLES })?.takeIf { it.isNotEmpty() }?.let { info.text = it }
+          }
+        else ->
+          if (isDescribed(item)) {
+            info.contentDescription = item.label
+          } else if (item.label.isNotEmpty()) {
+            info.text = item.label
+          }
       }
-      if (item.description.isNotEmpty() && item.kind != TEXT_FIELD) info.hintText = item.description
+      if (item.description.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD && !isValueShown(item)) info.hintText = item.description
       if (item.kind == HEADING) info.isHeading = true
-      if (item.kind != 0) info.isScreenReaderFocusable = true
+      roleDescription(id, item).takeIf { it.isNotEmpty() }?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
+      if ((isLeaf(item) || id !in layout(surface).children) && id !in layout(surface).quiet) info.isScreenReaderFocusable = true
       info.isImportantForAccessibility = true
-      val value = item.value.takeIf { it.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD }
-      if (value != null && item.kind != ADJUSTABLE && item.kind != PROGRESS) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription = value else info.text = "${item.label}, $value"
-      }
-      if (item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0) {
-        info.isCheckable = true
-        info.isChecked = item.toggled == 2
+      if (isCheckable(item)) {
+        if (Build.VERSION.SDK_INT >= 36) {
+          info.isCheckable = true
+          info.setChecked(
+            when (item.toggled) {
+              2 -> AccessibilityNodeInfo.CHECKED_STATE_TRUE
+              3 -> AccessibilityNodeInfo.CHECKED_STATE_PARTIAL
+              else -> AccessibilityNodeInfo.CHECKED_STATE_FALSE
+            },
+          )
+        } else {
+          info.isCheckable = true
+          info.isChecked = item.toggled == 2
+        }
       }
       info.isSelected = item.selected == 2
       if (item.actions and FOCUS != 0) info.isFocusable = true
       if (focus == id) info.isFocused = true
-      if (enabled && item.actions and CLICK != 0) {
-        info.isClickable = true
-        info.addAction(AccessibilityAction.ACTION_CLICK)
-      }
+      if (item.flags and DEFAULT_ACTION != 0 || item.actions and CLICK != 0 && item.kind != OPTION && (item.kind != 0 || roleOf(item) !in PLAIN_ROLES) || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || item.flags and EDITABLE != 0 || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
+      if (enabled && item.actions and CLICK != 0) info.addAction(AccessibilityAction.ACTION_CLICK)
       val owner = items[layout(surface).owners[id] ?: id] ?: item
       if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
         info.isLongClickable = true
@@ -683,7 +1221,7 @@ internal class Accessibility(
       if (enabled && item.actions and COLLAPSE != 0) info.addAction(AccessibilityAction.ACTION_COLLAPSE)
       if (item.kind == PROGRESS && item.numeric.isNaN()) {
         scrollActions(info, item)
-      } else if (item.kind == ADJUSTABLE || item.kind == PROGRESS) {
+      } else if (item.kind == ADJUSTABLE || item.kind == PROGRESS || roleName(item.role) in RANGES && !item.numeric.isNaN()) {
         val min = if (item.min.isNaN()) 0f else item.min.toFloat()
         val max = if (item.max.isNaN()) 100f else item.max.toFloat()
         val current = if (item.numeric.isNaN()) min else item.numeric.toFloat()
@@ -696,17 +1234,8 @@ internal class Accessibility(
       } else {
         scrollActions(info, item)
       }
-      val children = layout(surface).children[id]
-      if (item.role in collections && children != null) {
-        info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(children.size, 1, false)
-      }
-      val parentItem = items[parent]
-      if (parentItem != null && parentItem.role in collections) {
-        val siblings = layout(surface).children[parent] ?: IntArray(0)
-        val index = if (item.posinset > 0) item.posinset - 1 else siblings.indexOf(id)
-        info.collectionItemInfo =
-          AccessibilityNodeInfo.CollectionItemInfo.obtain(index, 1, 0, 1, false, item.selected == 2)
-      }
+      collectionInfo(id, item)?.let { info.collectionInfo = it }
+      collectionItemInfo(id, item)?.let { info.collectionItemInfo = it }
       if (item.live != 0) {
         info.liveRegion = if (item.live == 2) View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE else View.ACCESSIBILITY_LIVE_REGION_POLITE
       }
@@ -716,17 +1245,26 @@ internal class Accessibility(
       if (virtualViewId == HOST) {
         val start = if (surface == NodeView.NONE) rootId else surface
         return when (action) {
-          AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(start, "scrollDown")
-          AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(start, "scrollUp")
+          AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(start, "scrollDown", SCROLL_SHARE)
+          AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(start, "scrollUp", SCROLL_SHARE)
           AccessibilityNodeInfo.ACTION_DISMISS -> root.overlays.dismiss(surface)
+          AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT -> jump(start, arguments, true)
+          AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT -> jump(start, arguments, false)
           else -> view.performAccessibilityAction(action, arguments)
         }
+      }
+      if (action == AccessibilityNodeInfo.ACTION_NEXT_AT_MOVEMENT_GRANULARITY || action == AccessibilityNodeInfo.ACTION_PREVIOUS_AT_MOVEMENT_GRANULARITY) {
+        return traverse(virtualViewId, arguments, action)
+      }
+      if (action == AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT || action == AccessibilityNodeInfo.ACTION_PREVIOUS_HTML_ELEMENT) {
+        return jump(virtualViewId, arguments, action == AccessibilityNodeInfo.ACTION_NEXT_HTML_ELEMENT)
       }
       val item = items[virtualViewId] ?: return false
       val isRange = item.kind == ADJUSTABLE
       return when (action) {
         AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> {
           if (accessibilityFocus == virtualViewId) return false
+          granularityNode = HOST
           val previous = accessibilityFocus
           accessibilityFocus = virtualViewId
           if (previous != HOST) send(previous, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED)
@@ -749,8 +1287,10 @@ internal class Accessibility(
         AccessibilityNodeInfo.ACTION_CLEAR_FOCUS -> perform(virtualViewId, "blur")
         AccessibilityNodeInfo.ACTION_EXPAND -> perform(virtualViewId, "expand")
         AccessibilityNodeInfo.ACTION_COLLAPSE -> perform(virtualViewId, "collapse")
-        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> perform(virtualViewId, if (isRange) "increment" else "scrollDown")
-        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> perform(virtualViewId, if (isRange) "decrement" else "scrollUp")
+        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ->
+          if (isRange) perform(virtualViewId, "increment") else perform(virtualViewId, "scrollDown", SCROLL_SHARE)
+        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ->
+          if (isRange) perform(virtualViewId, "decrement") else perform(virtualViewId, "scrollUp", SCROLL_SHARE)
         android.R.id.accessibilityActionSetProgress -> {
           val value = arguments?.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE) ?: return false
           perform(virtualViewId, "setValue", if (value % 1f == 0f) value.toInt().toString() else value.toString())
@@ -788,15 +1328,21 @@ internal class Accessibility(
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)
-        val label = (if (item.kind == IMAGE || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
+        val label =
+          when {
+            isValueShown(item) || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || roleName(item.role) == "ColorWell" -> item.label
+            isDescribed(item) || item.kind == LINK -> info.contentDescription
+            else -> info.text
+          }?.toString() ?: ""
         out.put("label", label)
+        if (isValueShown(item) && item.value.isNotEmpty()) out.put("value", item.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription?.let { out.put("value", it.toString()) }
         info.rangeInfo?.let { range ->
           val current = range.current
           out.put("value", if (current % 1f == 0f) current.toLong().toString() else current.toString())
         }
-        if (info.isCheckable) {
-          val checked = if (item.toggled == 3) "mixed" else info.isChecked.toString()
+        if (isCheckable(item)) {
+          val checked = if (item.toggled == 3) "mixed" else (item.toggled == 2).toString()
           out.put("checked", checked)
         }
         if (info.isSelected) out.put("selected", true)

@@ -19,8 +19,9 @@ import {
   setReadyState,
   slots,
 } from "#renderer";
-import { fixRealm, installRealmRuntime, realmHost } from "#web/classic-script";
+import { installRealmRuntime, realmHost } from "#web/classic-script";
 import { internalFetch } from "#web/csp";
+import { dialogs, whileUnloading } from "#web/dialogs";
 import {
   dispatch,
   Event,
@@ -33,8 +34,9 @@ import {
   setHandler,
   trust,
 } from "#web/events";
-import { exposeInterfaces, replaceable } from "#web/idl";
+import { exposeInterfaces, installToString, replaceable } from "#web/idl";
 import { installDynamicImport, modulesOf } from "#web/modules";
+import { documentStorage } from "#web/storage";
 import type { FrameNavigable } from "./navigation.ts";
 import { renderDocument } from "./document-members.ts";
 import { frameMembers, newDocument } from "./documents.ts";
@@ -68,6 +70,8 @@ const OWN = new Set([
   "length",
   "name",
   "origin",
+  "localStorage",
+  "sessionStorage",
   "innerWidth",
   "innerHeight",
   "outerWidth",
@@ -88,6 +92,9 @@ const OWN = new Set([
   "blur",
   "close",
   "print",
+  "alert",
+  "confirm",
+  "prompt",
 ]);
 
 const EVENT_TARGET = [
@@ -200,7 +207,7 @@ function realmWindow(frame: FrameWindow): object | null {
   descriptors.origin = replaceable(global, "origin", () => frame.origin);
   Object.defineProperties(global, descriptors);
   installRealmRuntime(global);
-  fixRealm(global);
+  installToString(global);
   const type = windowInterface(() => frame.document);
   Object.defineProperty(global, "Window", {
     value: type,
@@ -246,6 +253,18 @@ export class FrameWindow extends EventTarget {
     }
   }
 
+  #dialogs(): ReturnType<typeof dialogs> {
+    const { element } = this.#context;
+    return dialogs({
+      isClosed: () => this.closed,
+      isSandboxed: () =>
+        element.hasAttribute("sandbox") &&
+        !(element.getAttribute("sandbox") ?? "")
+          .split(/[\t\n\f\r ]+/u)
+          .includes("allow-modals"),
+    });
+  }
+
   get #scroller(): SNElement | null {
     return this.#context.document.scrollingElement;
   }
@@ -280,6 +299,14 @@ export class FrameWindow extends EventTarget {
 
   get document(): SNDocument {
     return this.#context.document;
+  }
+
+  get localStorage(): Storage {
+    return documentStorage(this.#context.document, localStorage);
+  }
+
+  get sessionStorage(): Storage {
+    return documentStorage(this.#context.document, sessionStorage);
   }
 
   get location(): object {
@@ -404,6 +431,18 @@ export class FrameWindow extends EventTarget {
   print(): void {
     printDocument(this.#context.document);
   }
+
+  alert(...args: Array<unknown>): void {
+    this.#dialogs().alert(...args);
+  }
+
+  confirm(...args: Array<unknown>): boolean {
+    return this.#dialogs().confirm(...args);
+  }
+
+  prompt(...args: Array<unknown>): string | null {
+    return this.#dialogs().prompt(...args);
+  }
 }
 
 export class FrameContext {
@@ -506,10 +545,12 @@ export class FrameContext {
     const { document: owner } = this;
     this.isUnloading = true;
     try {
-      this.fire(
-        new PageTransitionEvent("pagehide", { persisted: false }),
-        true,
-      );
+      whileUnloading("pagehide", () => {
+        this.fire(
+          new PageTransitionEvent("pagehide", { persisted: false }),
+          true,
+        );
+      });
       if (slots(owner).visibilityState !== "visible") return;
       slots(owner).visibilityState = "hidden";
       fireAt(owner, "visibilitychange", true);
@@ -591,7 +632,9 @@ export class FrameContext {
         new PageTransitionEvent("pageshow", { persisted: false }),
         true,
       );
-      this.isComplete = true;
+      setTimeout(() => {
+        if (this.document === next) this.isComplete = true;
+      }, 0);
     });
   }
 
@@ -660,6 +703,11 @@ function frameHit(owner: SNDocument, args: Array<unknown>): SNElement | null {
   return found instanceof ElementClass && ownerOf(found) === owner
     ? found
     : null;
+}
+
+export function frameWindowOf(owner: SNDocument): FrameWindow | null {
+  const context = contexts.get(owner);
+  return context?.document === owner ? context.window : null;
 }
 
 frameMembers.defaultView = {

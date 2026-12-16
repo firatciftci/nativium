@@ -1,0 +1,77 @@
+import { appendFileSync } from "node:fs";
+import process from "node:process";
+import vm from "node:vm";
+import { afterAll, expect, inject, it } from "vitest";
+import { installWindow } from "#dom/window";
+import { canvasRun } from "#headless-canvas";
+import { headlessWebRTC } from "#headless-gl";
+import { headlessTracks } from "#headless-tracks";
+import { connectCanvas } from "#web/canvas-commands";
+import { ConstructedDOMException } from "#web/events";
+import { FileReader } from "#web/file-reader";
+import { Blob, File } from "#web/form-data";
+import * as capture from "#web/parts/capture";
+import * as mediastream from "#web/parts/mediastream";
+import * as webrtc from "#web/parts/webrtc";
+import type { WptResult } from "./wasm-wpt.ts";
+import { wptDifferences } from "./wasm-wpt.ts";
+import {
+  hasWebRTCWpt,
+  WEBRTC_SUBSET,
+  webrtcBrowser,
+  webrtcBundle,
+  webrtcCases,
+  webrtcPage,
+} from "./webrtc-wpt.ts";
+
+installWindow();
+Reflect.set(globalThis, "__nativium", {
+  webrtc: headlessWebRTC,
+  tracks: headlessTracks,
+});
+connectCanvas(canvasRun);
+const globals = Object.entries({
+  DOMException: ConstructedDOMException,
+  Blob,
+  File,
+  FileReader,
+  ...webrtc,
+  ...mediastream,
+  ...capture,
+});
+for (const [name, value] of globals)
+  if (/^[A-Z]/.test(name)) Reflect.set(globalThis, name, value);
+
+const report = process.env.SN_WPT_REPORT;
+const isReady = hasWebRTCWpt() && headlessWebRTC() != null;
+const only = process.env.SN_WPT_ONLY ?? "";
+const cases = isReady
+  ? (report == null ? WEBRTC_SUBSET : webrtcCases()).filter((name) =>
+      name.includes(only),
+    )
+  : ["(no checkout; run pnpm webrtc:wpt)"];
+const { args, context } = inject("phone");
+const browser = await webrtcBrowser(args);
+
+afterAll(async () => {
+  await browser.close();
+});
+
+it.skipIf(!isReady).for(cases)(
+  "wPT %s matches Chromium",
+  { timeout: 60_000 },
+  async (name) => {
+    const bundle = webrtcBundle(name);
+    const page = await webrtcPage(browser, context);
+    const expected = await page.evaluate<WptResult>(bundle);
+    await page.close();
+    const actual = (await vm.runInThisContext(bundle)) as WptResult;
+    const differences = wptDifferences(actual, expected);
+    if (report != null)
+      appendFileSync(
+        report,
+        `${JSON.stringify({ name, total: expected.tests.length, differences })}\n`,
+      );
+    else expect(differences).toEqual([]);
+  },
+);

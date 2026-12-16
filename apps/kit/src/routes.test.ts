@@ -1,4 +1,5 @@
 import type { Op } from "@nativium/core/internal/dev";
+import type { ServerResponse } from "node:http";
 import type { Page } from "playwright-core";
 import type { ViteDevServer } from "vite";
 import { Controller, HeadlessHost } from "@nativium/core/internal/dev";
@@ -13,10 +14,31 @@ type Tree = { tag: string; text?: string; children?: Array<Tree> };
 type Location = { url: string };
 
 const root = appCopy("routes");
-const PORTS = [5884, 5885, 5886];
 const STARTUP = 180_000;
 const requests: Array<string> = [];
 const network = { isOffline: false };
+const gate: {
+  current: { path: string; isWhole: boolean; until: Promise<void> } | null;
+} = { current: null };
+
+function hold(response: ServerResponse, held: Promise<void>): void {
+  type Call = (...args: Array<unknown>) => unknown;
+  const write = response.write.bind(response) as Call;
+  const end = response.end.bind(response) as Call;
+  let isFirst = true;
+  response.write = ((...args: Array<unknown>) => {
+    if (isFirst) {
+      isFirst = false;
+      return write(...args) !== false;
+    }
+    void held.then(() => write(...args));
+    return true;
+  }) as typeof response.write;
+  response.end = ((...args: Array<unknown>) => {
+    void held.then(() => end(...args));
+    return response;
+  }) as typeof response.end;
+}
 
 function textOf(tree: Tree): string {
   return [
@@ -28,40 +50,42 @@ function textOf(tree: Tree): string {
 }
 
 async function serve(): Promise<ViteDevServer> {
-  for (const port of PORTS) {
-    const server = await createServer({
-      root,
-      mode: "development",
-      logLevel: "silent",
-      server: { port, strictPort: true },
-      plugins: [
-        {
-          name: "requests",
-          configureServer(dev) {
-            dev.middlewares.use((request, _response, next) => {
-              const purpose = request.headers["sec-purpose"];
-              const tags = request.headers["sec-speculation-tags"];
-              requests.push(
-                [request.url ?? "", purpose, tags]
-                  .filter((part) => part != null)
-                  .join(" "),
-              );
-              if (network.isOffline && request.url?.includes("__data.json"))
-                request.socket.destroy();
-              else next();
-            });
-          },
+  const server = await createServer({
+    root,
+    mode: "development",
+    logLevel: "silent",
+    server: { port: 0 },
+    plugins: [
+      {
+        name: "requests",
+        configureServer(dev) {
+          dev.middlewares.use((request, response, next) => {
+            const purpose = request.headers["sec-purpose"];
+            const tags = request.headers["sec-speculation-tags"];
+            requests.push(
+              [request.url ?? "", purpose, tags]
+                .filter((part) => part != null)
+                .join(" "),
+            );
+            if (network.isOffline && request.url?.includes("__data.json")) {
+              request.socket.destroy();
+              return;
+            }
+            const held = gate.current;
+            if (held == null || request.url?.startsWith(held.path) !== true)
+              next();
+            else if (held.isWhole) void held.until.then(next);
+            else {
+              hold(response, held.until);
+              next();
+            }
+          });
         },
-      ],
-    });
-    try {
-      await server.listen();
-      return server;
-    } catch {
-      await server.close();
-    }
-  }
-  throw new Error(`ports ${PORTS.join(", ")} are all taken`);
+      },
+    ],
+  });
+  await server.listen();
+  return server;
 }
 
 const cwd = process.cwd();
@@ -99,6 +123,21 @@ async function shows(
   wait?: number,
 ): Promise<void> {
   await until(async () => (await text(selector)) === expected, wait);
+}
+
+async function holding(
+  path: string,
+  isWhole: boolean,
+  run: () => Promise<void>,
+): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  gate.current = { path, isWhole, until: promise };
+  try {
+    await run();
+  } finally {
+    gate.current = null;
+    resolve();
+  }
 }
 
 async function path(): Promise<string> {
@@ -280,8 +319,10 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
   });
 
   it("streams promises from server loads", async () => {
-    await goto("/stream");
-    expect(await text("main")).toBe("Ready Waiting");
+    await holding("/stream/__data.json", false, async () => {
+      await goto("/stream");
+      await shows("main", "Ready Waiting");
+    });
     await shows(".later", "Streamed");
   });
 
@@ -425,7 +466,6 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
       await drive("eval", ['HTMLScriptElement.supports("speculationrules")']),
     ).toBe(true);
     const plain = count("/plain/__data.json");
-    const stream = count("/stream/__data.json");
     await drive("eval", [
       `(() => { const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prefetch: [{ urls: ["/plain", "https://example.com/"] }], prerender: [{ urls: ["/stream"] }] }); document.body.append(script); })()`,
     ]);
@@ -435,7 +475,7 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await until(async () => (await path()) === "/plain");
     await shows("button.add", "Add");
     expect(count("/plain/__data.json")).toBe(plain + 1);
-    expect(count("/stream/__data.json")).toBe(stream);
+    expect(count("/stream/__data.json prefetch")).toBe(0);
     await drive("eval", [
       `(() => { const link = document.createElement("a"); link.href = "/form"; link.className = "spec"; link.textContent = "Form"; link.dataset.sveltekitPreloadData = "off"; const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prefetch: [{ where: { selector_matches: ".spec" } }] }); document.body.append(link, script); })()`,
     ]);
@@ -445,6 +485,26 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
       `(() => { const box = document.querySelector(".spec").getBoundingClientRect(); const [id] = __nativium.query(0, ".spec"); return __nativium.dispatch(id, "pointerdown", box.x + 2, box.y + 2); })()`,
     ]);
     await until(async () => count("/form/__data.json prefetch") === 1);
+  });
+
+  it("prerenders a same-app page in a second engine and activates it on navigation", async () => {
+    await goto("/about");
+    const before = count("/plain/__data.json");
+    await drive("eval", [
+      `(() => { const script = document.createElement("script"); script.type = "speculationrules"; script.textContent = JSON.stringify({ prerender: [{ urls: ["/plain"] }] }); document.body.append(script); })()`,
+    ]);
+    await until(async () => count("/plain/__data.json") === before + 1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await drive("eval", ["document.prerendering"])).toBe(false);
+    await drive("eval", ['setTimeout(() => { location.href = "/plain"; }, 0)']);
+    await until(async () => (await path()) === "/plain");
+    await shows("button.add", "Add");
+    expect(
+      await drive("eval", [
+        'JSON.stringify([document.prerendering, document.visibilityState, performance.getEntriesByType("navigation")[0].activationStart > 0, navigation.activation.from?.url.endsWith("/about"), history.length > 1])',
+      ]),
+    ).toBe('[false,"visible",true,true,true]');
+    expect(count("/plain/__data.json")).toBe(before + 1);
   });
 
   it("preloads link data on touchstart", async () => {
@@ -474,8 +534,10 @@ describe("the kit app on the headless host", { timeout: 30_000 }, () => {
     await shows("main h1", "Offline");
     expect(await text(".visits")).toBe(String(visits));
     network.isOffline = false;
-    await reload();
-    await shows(".visits", String(visits));
+    await holding("/offline/__data.json", true, async () => {
+      await reload();
+      await shows(".visits", String(visits));
+    });
     await shows(".visits", String(visits + 1));
     expect(await path()).toBe("/offline");
   });

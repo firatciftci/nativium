@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { formatPattern, intervalPattern, SAMPLE_ENDS } from "#intl-data";
 import { factsFrom, rawDate } from "./intl-host.ts";
 
@@ -284,6 +284,24 @@ it("derives interval patterns from the formatted samples a platform gives back",
       SAMPLE_ENDS.y ?? 0,
     ),
   ).toBe("dd.MM.y – dd.MM.y");
+});
+
+it("formats each sample field once per locale while deriving interval patterns", () => {
+  const raw = rawDate("tr");
+  const facts = factsFrom(raw, { skeletons: Object.keys(raw.formats.gregory) });
+  const derive = (): Array<string | null> =>
+    ["d MMM", "d MMMM y", "d.MM.y", "HH:mm"].flatMap((pattern) =>
+      Object.values(SAMPLE_ENDS).map((end) =>
+        intervalPattern(facts, pattern, "4 Mar – 27 May", end),
+      ),
+    );
+  const first = derive();
+  const formatted = vi.spyOn(Date.prototype, "getUTCFullYear");
+  const second = derive();
+  const count = formatted.mock.calls.length;
+  formatted.mockRestore();
+  expect(second).toEqual(first);
+  expect(count).toBe(0);
 });
 
 const NativeDateTimeFormat = Intl.DateTimeFormat;

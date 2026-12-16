@@ -118,14 +118,19 @@ final class Images {
 
   var deliver: ((Array<NSNumber>) -> Void)?
   var backgroundLoaded: ((URL) -> Void)?
+  var displayed: (() -> Void)?
+  var measured: ((UInt32) -> Void)?
   private var loading: Set<URL> = []
   private var failed: Set<URL> = []
   private var rendering: Set<String> = []
   private var sources: Dictionary<UInt32, Source> = [:]
   private var pending: Array<NSNumber> = []
   private var isScheduled = false
+  private var displaying = 0
+  private var measuring = 0
   private let pipeline = ImagePipeline.shared
   private let vectors = NSCache<NSURL, Vector>()
+  private let uprights = NSCache<NSURL, CGImage>()
   private let rasters: NSCache<NSString, CGImage> = {
     let cache = NSCache<NSString, CGImage>()
     cache.totalCostLimit = 64 * 1024 * 1024
@@ -134,6 +139,8 @@ final class Images {
   private let latest = NSCache<NSURL, CGImage>()
 
   var count: Int { sources.count }
+
+  var isSettled: Bool { displaying == 0 && measuring == 0 && loading.isEmpty && rendering.isEmpty }
 
   private static func request(_ url: URL) -> ImageRequest {
     ImageRequest(id: url.absoluteString) { try await Downloads.shared.data(url) }
@@ -151,6 +158,10 @@ final class Images {
     remove(id)
     sources[id] = Source(url: url)
     if eager { start(id) }
+  }
+
+  func startAll() {
+    for id in Array(sources.keys) { start(id) }
   }
 
   func remove(_ id: UInt32) {
@@ -189,10 +200,13 @@ final class Images {
       return
     }
     view.showImage(nil)
-    source.display = Task { [weak view, pipeline] in
+    displaying += 1
+    source.display = Task { [weak self, weak view, pipeline] in
+      defer { self?.displaying -= 1 }
       guard let image = try? await pipeline.image(for: request), !Task.isCancelled, let view, view.imageKey == key
       else { return }
       view.showImage(image.cgImage)
+      self?.displayed?()
     }
     sources[id] = source
   }
@@ -208,18 +222,21 @@ final class Images {
       view.showImage(cached)
       return
     }
+    displaying += 1
     sources[id]?.display = Task { [weak self, weak view] in
+      defer { self?.displaying -= 1 }
       guard let image = await Self.render(vector, size, pixels), !Task.isCancelled else { return }
       self?.store(image, key: key, url: url)
       guard let view, view.imageKey == key else { return }
       view.showImage(image)
+      self?.displayed?()
     }
   }
 
   func background(_ url: URL) -> Picture? {
     if let vector = vectors.object(forKey: url as NSURL) { return .vector(vector) }
     let request = Self.request(url)
-    if let cached = pipeline.cache[request]?.image.cgImage { return .bitmap(cached) }
+    if let cached = pipeline.cache[request]?.image, let image = upright(cached, url: url) { return .bitmap(image) }
     guard !loading.contains(url), !failed.contains(url) else { return nil }
     loading.insert(url)
     Task { [weak self, pipeline] in
@@ -237,6 +254,24 @@ final class Images {
       self.backgroundLoaded?(url)
     }
     return nil
+  }
+
+  func unoriented(_ url: URL) -> CGImage? {
+    pipeline.cache[Self.request(url)]?.image.cgImage
+  }
+
+  private func upright(_ image: UIImage, url: URL) -> CGImage? {
+    guard let raw = image.cgImage, image.imageOrientation != .up else { return image.cgImage }
+    if let cached = uprights.object(forKey: url as NSURL) { return cached }
+    let isTurned = [.left, .right, .leftMirrored, .rightMirrored].contains(image.imageOrientation)
+    let size = isTurned ? CGSize(width: raw.height, height: raw.width) : CGSize(width: raw.width, height: raw.height)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let drawn = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+      UIImage(cgImage: raw, scale: 1, orientation: image.imageOrientation).draw(in: CGRect(origin: .zero, size: size))
+    }.cgImage
+    if let drawn { uprights.setObject(drawn, forKey: url as NSURL) }
+    return drawn
   }
 
   func didFail(_ url: URL) -> Bool {
@@ -283,8 +318,10 @@ final class Images {
       finish(id, nil, vector: nil)
       return
     }
+    measuring += 1
     source.load = Task { [weak self] in
-      let measured: (size: CGSize, vector: Vector?)?
+      defer { self?.measuring -= 1 }
+      let measured: (size: CGSize, vector: Vector?, orientation: UInt32)?
       do {
         let data = try await Downloads.shared.data(url)
         measured = await Self.measure(data)
@@ -295,15 +332,17 @@ final class Images {
       self.sources[id]?.natural = measured?.size
       self.sources[id]?.vector = measured?.vector
       if let vector = measured?.vector { self.vectors.setObject(vector, forKey: url as NSURL) }
-      self.finish(id, measured?.size, vector: measured?.vector)
+      self.finish(id, measured?.size, vector: measured?.vector, orientation: measured?.orientation ?? 1)
+      if measured != nil { self.measured?(id) }
     }
     sources[id] = source
   }
 
-  private func finish(_ id: UInt32, _ size: CGSize?, vector: Vector?) {
+  private func finish(_ id: UInt32, _ size: CGSize?, vector: Vector?, orientation: UInt32 = 1) {
     pending.append(contentsOf: [
       NSNumber(value: id), NSNumber(value: Double(size?.width ?? -1)), NSNumber(value: Double(size?.height ?? -1)),
       NSNumber(value: vector?.width ?? -1), NSNumber(value: vector?.height ?? -1), NSNumber(value: vector?.ratio ?? -1),
+      NSNumber(value: orientation),
     ])
     guard !isScheduled else { return }
     isScheduled = true
@@ -329,18 +368,20 @@ final class Images {
   }
 
   @concurrent
-  private nonisolated static func measure(_ data: Data) async -> (size: CGSize, vector: Vector?)? {
-    if let vector = Vector(data) { return (vector.natural, vector) }
-    return naturalSize(of: data).map { ($0, nil) }
+  private nonisolated static func measure(_ data: Data) async -> (size: CGSize, vector: Vector?, orientation: UInt32)? {
+    if let vector = Vector(data) { return (vector.natural, vector, 1) }
+    return naturalSize(of: data).map { ($0.size, nil, $0.orientation) }
   }
 
-  private nonisolated static func naturalSize(of data: Data) -> CGSize? {
+  private nonisolated static func naturalSize(of data: Data) -> (size: CGSize, orientation: UInt32)? {
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
       let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? Dictionary<CFString, Any>,
       let width = properties[kCGImagePropertyPixelWidth] as? CGFloat,
       let height = properties[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0
     else { return nil }
     let orientation = properties[kCGImagePropertyOrientation] as? UInt32 ?? 1
-    return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    return (
+      orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height), orientation
+    )
   }
 }

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ afterAll(() => {
 
 it("takes the app's name, icons, colors, and start URL from the manifest", () => {
   expect(app.name).toBe("Notes");
-  expect(path.relative(ROOT, app.icon)).toBe("public/icons/any.png");
+  expect(app.icon).toBe(path.join(ROOT, "public/icons/any.png"));
   expect(app.splash.background).toBe("#fafafa");
   expect(app.web).toMatchObject({
     name: "Field Notes",
@@ -37,9 +37,7 @@ it("takes the app's name, icons, colors, and start URL from the manifest", () =>
     display: "fullscreen",
     orientation: "portrait",
   });
-  expect(path.relative(ROOT, app.web?.maskable ?? "")).toBe(
-    "public/icons/maskable.png",
-  );
+  expect(app.web?.maskable).toBe(path.join(ROOT, "public/icons/maskable.png"));
 });
 
 it("writes the manifest's settings into the iOS project", () => {
@@ -73,8 +71,21 @@ it("writes the manifest's settings into the iOS project", () => {
     ],
   });
   expect(target?.entitlements?.properties).toEqual({
-    "com.apple.developer.associated-domains": ["applinks:app.example.com"],
+    "com.apple.developer.associated-domains": [
+      "applinks:app.example.com",
+      "webcredentials:app.example.com",
+    ],
   });
+});
+
+it("lets an iPhone app animate at a ProMotion display's full rate", () => {
+  const target = iosProject(app, HOST, "/project", {
+    modules: "/project/Modules.swift",
+    specs: null,
+  }).targets[app.product];
+  expect(target?.info.properties.CADisableMinimumFrameDurationOnPhone).toBe(
+    true,
+  );
 });
 
 it("writes the manifest's settings into the Android project", () => {
@@ -130,4 +141,60 @@ it("reads CSS colors and rejects what isn't one", () => {
   expect(() => cssColor("currentcolor", "theme_color")).toThrow(
     'theme_color is "currentcolor"; use a hex, rgb(), hsl(), or named color',
   );
+});
+
+it("writes the Firebase values for the app's package from google-services.json", () => {
+  const file = path.join(out, "google-services.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      project_info: {
+        project_number: "123",
+        project_id: "check",
+        storage_bucket: "check.app",
+      },
+      client: [
+        {
+          client_info: {
+            mobilesdk_app_id: "1:123:android:other",
+            android_client_info: { package_name: "com.example.other" },
+          },
+          api_key: [{ current_key: "other" }],
+        },
+        {
+          client_info: {
+            mobilesdk_app_id: "1:123:android:abc",
+            android_client_info: { package_name: app.id },
+          },
+          api_key: [{ current_key: "key" }],
+        },
+      ],
+    }),
+  );
+  const linked = {
+    ...app.linked,
+    android: { ...app.linked.android, googleServices: file },
+  };
+  const values = resources({ ...app, linked })["values/google-services.xml"];
+  expect(values).toContain(
+    '<string name="google_app_id" translatable="false">1:123:android:abc</string>',
+  );
+  expect(values).toContain(
+    '<string name="gcm_defaultSenderId" translatable="false">123</string>',
+  );
+  expect(values).toContain(
+    '<string name="google_api_key" translatable="false">key</string>',
+  );
+  expect(values).not.toContain("firebase_database_url");
+  const other = { ...app, id: "com.example.missing", linked };
+  expect(() => resources(other)).toThrow(
+    "google-services.json has no Android app with the package name com.example.missing",
+  );
+});
+
+it("lets the shell profile driver builds and only those", () => {
+  expect(appManifest({ ...app, driver: true })).toContain(
+    '<profileable android:shell="true" />',
+  );
+  expect(appManifest({ ...app, driver: false })).not.toContain("profileable");
 });

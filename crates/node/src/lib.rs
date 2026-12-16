@@ -1,9 +1,17 @@
+pub mod audio;
+pub mod recorder;
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 use napi::bindgen_prelude::{Buffer, Float64Array, Function, Result, Uint32Array};
 use napi::threadsafe_function::ThreadsafeFunctionCallMode;
 use napi_derive::napi;
 use nativium_core::ports;
 use nativium_core::style::{Env, Profile, supports_declaration};
 use nativium_core::text::Ahem;
+
+#[cfg(not(windows))]
+pub mod v8;
 
 #[napi(object)]
 pub struct RenderNode {
@@ -14,6 +22,12 @@ pub struct RenderNode {
     pub width: f64,
     pub height: f64,
     pub text: Option<String>,
+}
+
+#[napi(object)]
+pub struct ReplacedImage {
+    pub node: u32,
+    pub url: String,
 }
 
 #[napi(object)]
@@ -183,6 +197,18 @@ fn css(paint: &nativium_core::vector::Paint) -> String {
 }
 
 #[napi(object)]
+pub struct PageMargin {
+    pub page: u32,
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub baseline: f64,
+    pub size: f64,
+}
+
+#[napi(object)]
 pub struct Painted {
     pub pixels: Buffer,
     pub glyph_edges: Buffer,
@@ -248,16 +274,48 @@ impl Core {
     }
 
     #[napi]
-    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>) -> Vec<f64> {
-        self.inner.begin_print(nativium_core::page::Paper {
-            size: [width as f32, height as f32],
-            margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
-        });
+    pub fn begin_print(&mut self, width: f64, height: f64, margins: Vec<f64>, scope: Option<u32>) {
+        self.inner.begin_print(
+            nativium_core::page::Paper {
+                size: [width as f32, height as f32],
+                margins: std::array::from_fn(|i| margins.get(i).copied().unwrap_or(0.0) as f32),
+            },
+            scope,
+        );
+    }
+
+    #[napi]
+    pub fn print_root(&self) -> Option<Vec<f64>> {
+        self.inner
+            .print_root()
+            .map(|(id, [x, y])| vec![f64::from(id), f64::from(x), f64::from(y)])
+    }
+
+    #[napi]
+    pub fn page_geometry(&self) -> Vec<f64> {
         self.inner
             .page_geometry()
             .iter()
             .flatten()
             .map(|&value| f64::from(value))
+            .collect()
+    }
+
+    #[napi]
+    pub fn page_margins(&self) -> Vec<PageMargin> {
+        self.inner
+            .page_margins()
+            .into_iter()
+            .map(|margin| PageMargin {
+                page: margin.page as u32,
+                text: margin.text,
+                x: f64::from(margin.x),
+                y: f64::from(margin.y),
+                width: f64::from(margin.width),
+                height: f64::from(margin.height),
+                baseline: f64::from(margin.baseline),
+                size: f64::from(margin.style.font_size),
+            })
             .collect()
     }
 
@@ -314,11 +372,28 @@ impl Core {
     }
 
     #[napi]
+    pub fn wanted_fonts(&mut self) -> Vec<u32> {
+        self.inner.take_wanted_fonts()
+    }
+
+    #[napi]
     pub fn wanted_images(&mut self) -> Vec<String> {
         self.inner
             .take_wanted_images()
             .iter()
             .map(|url| url.to_string())
+            .collect()
+    }
+
+    #[napi]
+    pub fn replaced_images(&self) -> Vec<ReplacedImage> {
+        self.inner
+            .replaced_images()
+            .into_iter()
+            .map(|(node, url)| ReplacedImage {
+                node,
+                url: url.to_string(),
+            })
             .collect()
     }
 
@@ -505,7 +580,7 @@ impl Core {
 
     #[napi]
     pub fn svg(&mut self, id: u32) -> Option<Svg> {
-        let list = self.inner.drawing(id)?.clone();
+        let list = self.inner.svg_geometry(id)?.clone();
         Some(Svg {
             key: self.inner.drawing_key(id).to_string(),
             commands: list
@@ -636,6 +711,11 @@ pub fn a11y_roles() -> Vec<String> {
 #[napi]
 pub fn supports(name: String, value: String) -> bool {
     supports_declaration(&name, &value)
+}
+
+#[napi]
+pub fn csp_check(policy: String, directive: String, url: String) -> u32 {
+    nativium_core::csp::check(&policy, &directive, &url)
 }
 
 #[napi(object)]
@@ -936,5 +1016,395 @@ impl NodeCodec {
             .push(input, finish)
             .map(|()| Buffer::from(self.0.output.clone()))
             .map_err(|error| napi::Error::from_reason(error.0))
+    }
+}
+
+pub mod tracks {
+    use napi::bindgen_prelude::{Function, Result};
+    use napi::threadsafe_function::{ThreadsafeFunction, ThreadsafeFunctionCallMode};
+    use napi_derive::napi;
+    use nativium_core::tracks as core;
+    use std::collections::HashMap;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    #[derive(Default)]
+    struct Probes {
+        stopped: Vec<u32>,
+        frames: HashMap<u32, (u32, u32)>,
+        next: u32,
+    }
+
+    fn probes() -> MutexGuard<'static, Probes> {
+        static PROBES: OnceLock<Mutex<Probes>> = OnceLock::new();
+        PROBES
+            .get_or_init(Mutex::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    extern "C" fn stopped(context: *mut c_void) {
+        let source = unsafe { &*context.cast::<AtomicU32>() }.load(Ordering::Acquire);
+        probes().stopped.push(source);
+    }
+
+    extern "C" fn released(context: *mut c_void) {
+        drop(unsafe { Box::from_raw(context.cast::<AtomicU32>()) });
+    }
+
+    extern "C" fn counted(context: *mut c_void, frame: *const core::SnVideoFrame) {
+        let is_black = unsafe { (*frame).format } == core::FORMAT_BLACK;
+        let mut probes = probes();
+        let entry = probes.frames.entry(context as usize as u32).or_default();
+        entry.0 += 1;
+        if is_black {
+            entry.1 += 1;
+        }
+    }
+
+    type Observer = ThreadsafeFunction<u32, (), u32, napi::Status, false, true>;
+
+    extern "C" fn observed(context: *mut c_void, event: u32) {
+        let observer = unsafe { &*context.cast::<Observer>() };
+        observer.call(event, ThreadsafeFunctionCallMode::NonBlocking);
+    }
+
+    extern "C" fn forget(context: *mut c_void) {
+        drop(unsafe { Box::from_raw(context.cast::<Observer>()) });
+    }
+
+    #[napi(object)]
+    pub struct TrackSettings {
+        pub width: u32,
+        pub height: u32,
+        pub frame_rate: f64,
+        pub sample_rate: u32,
+        pub channel_count: u32,
+    }
+
+    #[napi]
+    pub fn tracks_table() -> f64 {
+        core::sn_media_tracks() as usize as f64
+    }
+
+    #[napi]
+    pub fn track_source(kind: u32, width: Option<u32>, height: Option<u32>) -> u32 {
+        let id = Box::into_raw(Box::new(AtomicU32::new(0)));
+        let source = core::sn_source_create(
+            kind,
+            core::SnTrackSource {
+                context: id.cast::<c_void>(),
+                stop: Some(stopped),
+                release: Some(released),
+            },
+        );
+        unsafe { &*id }.store(source, Ordering::Release);
+        let is_video = kind == core::KIND_VIDEO;
+        core::sn_source_set_settings(
+            source,
+            core::SnTrackSettings {
+                width: width.unwrap_or(0),
+                height: height.unwrap_or(0),
+                frame_rate: if is_video { 30.0 } else { 0.0 },
+                sample_rate: if is_video { 0 } else { 48000 },
+                channel_count: u32::from(!is_video),
+            },
+        );
+        source
+    }
+
+    #[napi]
+    pub fn track_source_push(source: u32, width: u32, height: u32) {
+        static PHASE: AtomicU32 = AtomicU32::new(0);
+        core::fake_push_video(
+            source,
+            width,
+            height,
+            PHASE.fetch_add(7, Ordering::Relaxed),
+            0,
+        );
+    }
+
+    #[napi]
+    pub fn track_audio_source(sample_rate: u32, channels: u32) -> Vec<u32> {
+        let source = core::sn_source_create(
+            core::KIND_AUDIO,
+            core::SnTrackSource {
+                context: std::ptr::null_mut(),
+                stop: None,
+                release: None,
+            },
+        );
+        core::sn_source_set_settings(
+            source,
+            core::SnTrackSettings {
+                width: 0,
+                height: 0,
+                frame_rate: 0.0,
+                sample_rate,
+                channel_count: channels,
+            },
+        );
+        vec![source, core::sn_track_create(source)]
+    }
+
+    #[napi]
+    pub fn track_source_push_audio(
+        source: u32,
+        samples: napi::bindgen_prelude::Int16Array,
+        channels: u32,
+        sample_rate: u32,
+        timestamp_us: f64,
+    ) {
+        if channels == 0 {
+            return;
+        }
+        let frame = core::SnAudioFrame {
+            samples: samples.as_ptr(),
+            frames: samples.len() as u32 / channels,
+            channels,
+            sample_rate,
+            timestamp_us: timestamp_us as i64,
+        };
+        unsafe { core::sn_source_push_audio(source, &frame) };
+    }
+
+    #[napi]
+    pub fn track_source_muted(source: u32, muted: bool) {
+        core::sn_source_set_muted(source, muted);
+    }
+
+    #[napi]
+    pub fn track_source_end(source: u32) {
+        core::sn_source_end(source);
+    }
+
+    #[napi]
+    pub fn track_fake_capture(
+        kind: u32,
+        width: u32,
+        height: u32,
+        frame_rate: f64,
+        sample_rate: u32,
+        channels: u32,
+    ) -> u32 {
+        core::sn_fake_capture(kind, width, height, frame_rate, sample_rate, channels)
+    }
+
+    #[napi]
+    pub fn track_create(source: u32) -> u32 {
+        core::sn_track_create(source)
+    }
+
+    #[napi]
+    pub fn track_capture_canvas(frame_rate: f64) -> Vec<u32> {
+        let source = core::sn_canvas_capture(frame_rate);
+        vec![source, core::sn_track_create(source)]
+    }
+
+    #[napi]
+    pub fn track_push_canvas(source: u32, canvas: u32) -> bool {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_micros() as i64);
+        core::sn_canvas_capture_push(source, canvas, now)
+    }
+
+    #[napi]
+    pub fn track_clone(track: u32) -> u32 {
+        core::sn_track_clone(track)
+    }
+
+    #[napi]
+    pub fn track_stop(track: u32) {
+        core::sn_track_stop(track);
+    }
+
+    #[napi]
+    pub fn track_release(track: u32) {
+        core::sn_track_release(track);
+    }
+
+    #[napi]
+    pub fn track_set_enabled(track: u32, enabled: bool) {
+        core::sn_track_set_enabled(track, enabled);
+    }
+
+    #[napi]
+    pub fn track_state(track: u32) -> u32 {
+        core::sn_track_state(track)
+    }
+
+    #[napi]
+    pub fn track_kind(track: u32) -> u32 {
+        core::sn_track_kind(track)
+    }
+
+    #[napi]
+    pub fn track_settings(track: u32) -> TrackSettings {
+        let settings = core::sn_track_settings(track);
+        TrackSettings {
+            width: settings.width,
+            height: settings.height,
+            frame_rate: settings.frame_rate,
+            sample_rate: settings.sample_rate,
+            channel_count: settings.channel_count,
+        }
+    }
+
+    #[napi]
+    pub fn track_observe(track: u32, callback: Function<u32, ()>) -> Result<u32> {
+        let observer: Observer = callback
+            .build_threadsafe_function::<u32>()
+            .callee_handled::<false>()
+            .weak::<true>()
+            .build()?;
+        let sink = core::SnTrackSink {
+            context: Box::into_raw(Box::new(observer)).cast::<c_void>(),
+            video: None,
+            audio: None,
+            event: Some(observed),
+            release: Some(forget),
+        };
+        Ok(core::sn_track_add_sink(track, sink))
+    }
+
+    #[napi]
+    pub fn track_unobserve(track: u32, sink: u32) {
+        core::sn_track_remove_sink(track, sink);
+    }
+
+    #[napi]
+    pub fn track_count_frames(track: u32) -> u32 {
+        let key = {
+            let mut probes = probes();
+            probes.next += 1;
+            probes.next
+        };
+        core::sn_track_add_sink(
+            track,
+            core::SnTrackSink {
+                context: key as usize as *mut c_void,
+                video: Some(counted),
+                audio: None,
+                event: None,
+                release: None,
+            },
+        );
+        key
+    }
+
+    #[napi]
+    pub fn track_frames(key: u32) -> Vec<u32> {
+        let (count, black) = probes().frames.get(&key).copied().unwrap_or_default();
+        vec![count, black]
+    }
+
+    #[napi]
+    pub fn track_stopped_sources() -> Vec<u32> {
+        probes().stopped.clone()
+    }
+}
+
+#[cfg(not(windows))]
+pub mod buffers {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use napi::bindgen_prelude::Result;
+    use napi::{Env, JsValue, Unknown};
+    use napi_derive::napi;
+
+    use crate::v8;
+
+    static RELEASED_SHARED_BLOCKS: AtomicU32 = AtomicU32::new(0);
+
+    struct SharedBlock(Box<[u8]>);
+
+    impl Drop for SharedBlock {
+        fn drop(&mut self) {
+            RELEASED_SHARED_BLOCKS.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[napi]
+    pub fn external_shared_array_buffer(env: &Env, length: u32) -> Unknown<'_> {
+        let mut block = SharedBlock(vec![0; length as usize].into_boxed_slice());
+        let data = block.0.as_mut_ptr();
+        unsafe {
+            Unknown::from_raw_unchecked(
+                env.raw(),
+                v8::external_shared_array_buffer(data, length as usize, block),
+            )
+        }
+    }
+
+    #[napi]
+    pub fn set_detachable(buffer: Unknown<'_>, detachable: bool) -> bool {
+        unsafe { v8::set_detachable(buffer.raw(), detachable) }
+    }
+
+    #[napi]
+    pub fn is_detachable(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::is_detachable(buffer.raw()) }
+    }
+
+    #[napi]
+    pub fn detach_buffer(buffer: Unknown<'_>) -> bool {
+        unsafe { v8::detach(buffer.raw()) }
+    }
+
+    #[napi]
+    pub fn released_shared_blocks() -> u32 {
+        RELEASED_SHARED_BLOCKS.load(Ordering::SeqCst)
+    }
+
+    #[napi(js_name = "ResizableArrayBuffer")]
+    pub struct NodeResizableBuffer(v8::ResizableBuffer);
+
+    #[napi]
+    impl NodeResizableBuffer {
+        #[napi(constructor)]
+        pub fn new(length: u32, max_length: u32) -> Result<Self> {
+            unsafe { v8::ResizableBuffer::new(length as usize, max_length as usize) }
+                .map(Self)
+                .ok_or_else(|| napi::Error::from_reason("Invalid array buffer length"))
+        }
+
+        #[napi(getter)]
+        pub fn buffer<'env>(&self, env: &'env Env) -> Unknown<'env> {
+            unsafe { Unknown::from_raw_unchecked(env.raw(), self.0.value()) }
+        }
+
+        #[napi(getter)]
+        pub fn address(&self) -> f64 {
+            self.0.data() as usize as f64
+        }
+
+        #[napi(getter)]
+        pub fn byte_length(&self) -> f64 {
+            self.0.len() as f64
+        }
+
+        #[napi]
+        pub fn resize(&mut self, length: u32) -> bool {
+            self.0.resize(length as usize)
+        }
+
+        #[napi]
+        pub fn byte(&self, offset: u32) -> Option<u32> {
+            let offset = offset as usize;
+            (offset < self.0.len()).then(|| u32::from(unsafe { *self.0.data().add(offset) }))
+        }
+
+        #[napi]
+        pub fn set_byte(&mut self, offset: u32, value: u8) -> bool {
+            let offset = offset as usize;
+            let inside = offset < self.0.len();
+            if inside {
+                unsafe { *self.0.data().add(offset) = value };
+            }
+            inside
+        }
     }
 }

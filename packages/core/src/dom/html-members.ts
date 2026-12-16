@@ -441,6 +441,13 @@ export function reference(
   };
 }
 
+const CONTROLS_TOKENS = new Set([
+  "nodownload",
+  "nofullscreen",
+  "noplaybackrate",
+  "noremoteplayback",
+]);
+
 function tokens(
   attribute: string,
   supported: ReadonlySet<string> | null,
@@ -664,6 +671,9 @@ export function installHTMLMembers(): void {
   });
   define("HTMLScriptElement", {
     blocking: tokens("blocking", BLOCKING_TOKENS),
+  });
+  define("HTMLMediaElement", {
+    controlsList: tokens("controlslist", CONTROLS_TOKENS),
   });
   Object.defineProperty(
     interfaces.named("HTMLScriptElement"),

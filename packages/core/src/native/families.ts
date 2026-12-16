@@ -5,6 +5,7 @@ export type Family = {
   globals: Array<string>;
   elements: Array<string>;
   contexts?: Array<string>;
+  members?: Array<string>;
   purposes: Array<{ permission: string; key: string }>;
   native: NativeConfig;
   units?: { ios?: string; android?: string; hasModules?: boolean };
@@ -51,11 +52,7 @@ export const FAMILIES: Array<Family> = [
   },
   {
     name: "media-capture",
-    globals: [
-      "navigator.mediaDevices.getUserMedia",
-      "MediaRecorder",
-      "ImageCapture",
-    ],
+    globals: ["navigator.mediaDevices.getUserMedia", "ImageCapture"],
     elements: ["usermedia"],
     purposes: [
       { permission: "camera", key: "NSCameraUsageDescription" },
@@ -73,15 +70,149 @@ export const FAMILIES: Array<Family> = [
     },
   },
   {
-    name: "notifications",
-    globals: ["Notification", "PushManager"],
+    name: "speech-synthesis",
+    globals: ["speechSynthesis", "SpeechSynthesisUtterance"],
     elements: [],
     purposes: [],
     native: {
       android: {
+        manifest: {
+          queries: [
+            { intent: { actions: ["android.intent.action.TTS_SERVICE"] } },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "speech-recognition",
+    globals: ["SpeechRecognition", "webkitSpeechRecognition"],
+    elements: [],
+    purposes: [
+      { permission: "microphone", key: "NSMicrophoneUsageDescription" },
+      {
+        permission: "speech-recognition",
+        key: "NSSpeechRecognitionUsageDescription",
+      },
+    ],
+    units: { ios: "NativiumSpeech", hasModules: true },
+    native: {
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECORD_AUDIO"],
+          queries: [
+            { intent: { actions: ["android.speech.RecognitionService"] } },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "notifications",
+    globals: ["Notification", "TimestampTrigger"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+          ],
+          receivers: [
+            {
+              name: "dev.nativium.NotificationRescheduleReceiver",
+              exported: false,
+              intentFilters: [
+                {
+                  actions: [
+                    "android.intent.action.BOOT_COMPLETED",
+                    "android.intent.action.MY_PACKAGE_REPLACED",
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "push",
+    globals: ["PushManager"],
+    members: ["pushManager"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: {
+        entitlements: { "aps-environment": "development" },
+        backgroundModes: ["remote-notification"],
+        pushService: true,
+      },
+      android: {
         manifest: { permissions: ["android.permission.POST_NOTIFICATIONS"] },
       },
     },
+    units: { android: "push" },
+  },
+  {
+    name: "background-fetch",
+    globals: ["BackgroundFetchManager", "BackgroundFetchRegistration"],
+    members: ["backgroundFetch"],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+          ],
+          services: [
+            {
+              name: "dev.nativium.BackgroundFetchService",
+              exported: false,
+              foregroundServiceType: "dataSync",
+            },
+          ],
+        },
+      },
+    },
+  },
+  {
+    name: "credentials",
+    globals: ["navigator.credentials", "PublicKeyCredential"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { android: "credentials" },
+  },
+  {
+    name: "background-sync",
+    globals: ["SyncManager", "PeriodicSyncManager"],
+    members: ["sync", "periodicSync"],
+    elements: [],
+    purposes: [],
+    native: {
+      ios: {
+        backgroundModes: ["fetch"],
+        info: { BGTaskSchedulerPermittedIdentifiers: ["dev.nativium.sync"] },
+      },
+      android: {
+        manifest: {
+          permissions: ["android.permission.RECEIVE_BOOT_COMPLETED"],
+        },
+      },
+    },
+  },
+  {
+    name: "picture-in-picture",
+    globals: [],
+    members: ["requestPictureInPicture", "pictureInPictureEnabled"],
+    elements: [],
+    purposes: [],
+    native: { ios: { backgroundModes: ["audio"] } },
   },
   {
     name: "media",
@@ -115,5 +246,56 @@ export const FAMILIES: Array<Family> = [
     purposes: [],
     native: {},
     units: { ios: "NativiumGPU", android: "gpu" },
+  },
+  {
+    name: "webrtc",
+    globals: [
+      "RTCPeerConnection",
+      "RTCSessionDescription",
+      "RTCIceCandidate",
+      "RTCDataChannel",
+      "RTCRtpSender",
+      "RTCRtpReceiver",
+      "RTCRtpTransceiver",
+      "RTCTrackEvent",
+    ],
+    elements: [],
+    purposes: [],
+    native: {
+      android: {
+        manifest: {
+          permissions: [
+            "android.permission.INTERNET",
+            "android.permission.ACCESS_NETWORK_STATE",
+            "android.permission.CHANGE_NETWORK_STATE",
+          ],
+        },
+      },
+    },
+    units: { ios: "NativiumWebRTC", android: "webrtc" },
+  },
+  {
+    name: "audio",
+    globals: ["AudioContext", "OfflineAudioContext"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumAudio", android: "audio" },
+  },
+  {
+    name: "media-recorder",
+    globals: ["MediaRecorder", "BlobEvent"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumRecorder", android: "recorder" },
+  },
+  {
+    name: "wasm",
+    globals: ["WebAssembly"],
+    elements: [],
+    purposes: [],
+    native: {},
+    units: { ios: "NativiumWasm", android: "wasm" },
   },
 ];

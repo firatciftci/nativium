@@ -1,7 +1,18 @@
-import { document, SNDocument, SNElement } from "#renderer";
-import { DOMException } from "#web/events";
+import type { EventInit } from "#web/events";
+import {
+  document,
+  flush,
+  nativeHost,
+  slots,
+  SNDocument,
+  SNElement,
+} from "#renderer";
+import { DOMException, Event, missingArguments } from "#web/events";
+import type { NavigationActivation } from "./navigation.ts";
+import { holdFrames, unheldFrame } from "./frame-hold.ts";
 
 const TOKEN = Symbol("ViewTransition");
+const UPDATE_TIMEOUT = 4000;
 
 type Phase = "pending" | "updated" | "done";
 
@@ -21,7 +32,71 @@ type TransitionState = {
   rejectUpdate: (reason: unknown) => void;
   waits: Array<Promise<unknown>>;
   isSkipped: boolean;
+  isCaptured: boolean;
+  isHolding: boolean;
+  image: string | null;
 };
+
+type Shot = {
+  id: number;
+  image: string;
+  exclude: Array<number>;
+  viewport: boolean;
+};
+
+function coreCall(root: SNElement, body: Record<string, unknown>): unknown {
+  const host = nativeHost();
+  if (host?.animations == null) return null;
+  flush();
+  return JSON.parse(
+    host.animations(JSON.stringify({ ...body, scope: slots(root).nodeId })),
+  ) as unknown;
+}
+
+function transitionCall(
+  state: TransitionState,
+  body: Record<string, unknown>,
+): unknown {
+  return coreCall(state.root, body);
+}
+
+function hold(state: TransitionState, isHolding: boolean): void {
+  if (state.isHolding === isHolding) return;
+  state.isHolding = isHolding;
+  holdFrames(isHolding);
+}
+
+function duplicate(result: unknown): DOMException | null {
+  if (result == null || typeof result !== "object" || Array.isArray(result))
+    return null;
+  const name = (result as { error?: string }).error;
+  return name == null
+    ? null
+    : new DOMException(
+        `Unexpected duplicate view-transition-name: ${name}`,
+        "InvalidStateError",
+      );
+}
+
+function shoot(state: TransitionState, result: unknown, isLive: boolean): void {
+  if (!Array.isArray(result)) return;
+  const host = nativeHost();
+  for (const shot of result as Array<Shot>) {
+    state.image ??= shot.image.slice(0, shot.image.indexOf("/") + 1);
+    host?.snapshot?.(JSON.stringify({ op: "capture", ...shot, live: isLive }));
+  }
+}
+
+function release(state: TransitionState): void {
+  hold(state, false);
+  if (!state.isCaptured) return;
+  state.isCaptured = false;
+  transitionCall(state, { op: "transitionEnd" });
+  if (state.image != null)
+    nativeHost()?.snapshot?.(
+      JSON.stringify({ op: "release", image: state.image }),
+    );
+}
 
 const transitions = new WeakMap<object, TransitionState>();
 const active = new WeakMap<object, ViewTransition>();
@@ -145,6 +220,7 @@ function skip(transition: ViewTransition, reason: unknown): void {
   if (state.phase === "done" || state.isSkipped) return;
   state.isSkipped = true;
   state.rejectReady(reason);
+  release(state);
   settle(transition);
   void finishAfterUpdate(state);
 }
@@ -166,20 +242,10 @@ async function markHandled(promise: Promise<unknown>): Promise<void> {
   } catch {}
 }
 
-function nextFrame(run: () => void): void {
-  const request: unknown = Reflect.get(globalThis, "requestAnimationFrame");
-  if (typeof request === "function") Reflect.apply(request, globalThis, [run]);
-  else setTimeout(run, 0);
-}
-
-function start(
+function create(
   scope: SNDocument | SNElement,
-  argument: unknown,
+  listed: Iterable<unknown>,
 ): ViewTransition {
-  const options =
-    typeof argument === "function"
-      ? { update: argument, types: [] }
-      : ((argument ?? {}) as { update?: unknown; types?: Iterable<unknown> });
   const previous = active.get(scope);
   if (previous != null)
     skip(
@@ -191,7 +257,6 @@ function start(
     );
   const transition = new ViewTransition(TOKEN);
   const types = new ViewTransitionTypeSet(TOKEN);
-  const listed = options.types ?? [];
   for (const type of listed) types.add(String(type));
   const ready = Promise.withResolvers<void>();
   const finished = Promise.withResolvers<void>();
@@ -213,9 +278,39 @@ function start(
     rejectUpdate: update.reject,
     waits: [],
     isSkipped: false,
+    isCaptured: true,
+    isHolding: false,
+    image: null,
   });
   active.set(scope, transition);
-  nextFrame(() => {
+  transitionCall(stateOf(transition), {
+    op: "transitionBegin",
+    types: [...types],
+  });
+  return transition;
+}
+
+function start(
+  scope: SNDocument | SNElement,
+  argument: unknown,
+): ViewTransition {
+  const options =
+    typeof argument === "function"
+      ? { update: argument, types: [] }
+      : ((argument ?? {}) as { update?: unknown; types?: Iterable<unknown> });
+  const transition = create(scope, options.types ?? []);
+  const state = stateOf(transition);
+  unheldFrame(() => {
+    if (state.isCaptured && !state.isSkipped) {
+      const result = transitionCall(state, { op: "transitionCapture" });
+      const error = duplicate(result);
+      if (error == null) {
+        shoot(state, result, false);
+        hold(state, true);
+      } else {
+        skip(transition, error);
+      }
+    }
     void runUpdate(transition, options.update);
   });
   return transition;
@@ -226,6 +321,16 @@ async function runUpdate(
   update: unknown,
 ): Promise<void> {
   const state = stateOf(transition);
+  const timeout = setTimeout(() => {
+    if (state.phase === "pending")
+      skip(
+        transition,
+        new DOMException(
+          "Transition was aborted because of timeout in DOM update. DOM update timed out",
+          "TimeoutError",
+        ),
+      );
+  }, UPDATE_TIMEOUT);
   try {
     if (typeof update === "function")
       await Reflect.apply(update, undefined, []);
@@ -233,6 +338,8 @@ async function runUpdate(
     state.rejectUpdate(error);
     skip(transition, error);
     return;
+  } finally {
+    clearTimeout(timeout);
   }
   state.phase = "updated";
   state.resolveUpdate();
@@ -240,10 +347,162 @@ async function runUpdate(
 }
 
 function animate(transition: ViewTransition): void {
+  unheldFrame(() => {
+    begin(transition);
+  });
+}
+
+function begin(transition: ViewTransition): void {
   const state = stateOf(transition);
+  if (state.isSkipped) return;
+  if (state.isCaptured) {
+    const result = transitionCall(state, { op: "transitionStart" });
+    const error = duplicate(result);
+    if (error != null) {
+      skip(transition, error);
+      return;
+    }
+    hold(state, false);
+    shoot(state, result, true);
+  }
   state.resolveReady();
-  nextFrame(() => {
-    void finish(transition);
+  watch(transition);
+}
+
+type Carried = { image: string } & Record<string, unknown>;
+
+function navigationTypes(): Array<string> | null {
+  const rule = coreCall(document.documentElement, {
+    op: "transitionNavigation",
+  }) as { types: Array<string> } | null;
+  return rule?.types ?? null;
+}
+
+export function outgoingTransition(): ViewTransition | null {
+  const types = navigationTypes();
+  return types == null ? null : create(document, types);
+}
+
+export function carryTransition(
+  transition: ViewTransition | null,
+): string | null {
+  if (transition == null) return null;
+  const state = stateOf(transition);
+  if (state.isSkipped) return null;
+  const result = transitionCall(state, { op: "transitionCapture" });
+  const error = duplicate(result);
+  if (error != null) {
+    skip(transition, error);
+    return null;
+  }
+  shoot(state, result, false);
+  const carried = transitionCall(state, { op: "transitionExport" });
+  state.isCaptured = false;
+  settle(transition);
+  return carried == null ? null : JSON.stringify(carried);
+}
+
+export function holdIncoming(text: string): void {
+  const root = document.documentElement;
+  coreCall(root, { op: "transitionBegin", types: [] });
+  coreCall(root, { ...(JSON.parse(text) as Carried), op: "transitionImport" });
+}
+
+export function incomingTransition(text: string | null): ViewTransition | null {
+  if (text == null) return null;
+  const carried = JSON.parse(text) as Carried;
+  const types = navigationTypes();
+  if (types == null) {
+    coreCall(document.documentElement, { op: "transitionEnd" });
+    nativeHost()?.snapshot?.(
+      JSON.stringify({ op: "release", image: carried.image }),
+    );
+    return null;
+  }
+  const transition = create(document, types);
+  const state = stateOf(transition);
+  transitionCall(state, { ...carried, op: "transitionImport" });
+  state.image = carried.image;
+  state.phase = "updated";
+  state.resolveUpdate();
+  return transition;
+}
+
+export function revealTransition(transition: ViewTransition | null): void {
+  if (transition != null) begin(transition);
+}
+
+const swaps = new WeakMap<
+  object,
+  {
+    activation: NavigationActivation | null;
+    viewTransition: ViewTransition | null;
+  }
+>();
+
+function swapOf(event: object): {
+  activation: NavigationActivation | null;
+  viewTransition: ViewTransition | null;
+} {
+  const found = swaps.get(event);
+  if (found == null) throw new TypeError("Illegal invocation");
+  return found;
+}
+
+export class PageSwapEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & {
+      activation?: NavigationActivation | null;
+      viewTransition?: ViewTransition | null;
+    } = {},
+  ) {
+    if (arguments.length === 0) throw missingArguments("PageSwapEvent", 1, 0);
+    super(type, init);
+    swaps.set(this, {
+      activation: init.activation ?? null,
+      viewTransition: init.viewTransition ?? null,
+    });
+  }
+
+  get activation(): NavigationActivation | null {
+    return swapOf(this).activation;
+  }
+
+  get viewTransition(): ViewTransition | null {
+    return swapOf(this).viewTransition;
+  }
+}
+
+const reveals = new WeakMap<object, ViewTransition | null>();
+
+export class PageRevealEvent extends Event {
+  constructor(
+    type: string,
+    init: EventInit & { viewTransition?: ViewTransition | null } = {},
+  ) {
+    if (arguments.length === 0) throw missingArguments("PageRevealEvent", 1, 0);
+    super(type, init);
+    reveals.set(this, init.viewTransition ?? null);
+  }
+
+  get viewTransition(): ViewTransition | null {
+    const found = reveals.get(this);
+    if (found === undefined) throw new TypeError("Illegal invocation");
+    return found;
+  }
+}
+
+function watch(transition: ViewTransition): void {
+  unheldFrame(() => {
+    const state = stateOf(transition);
+    if (state.isSkipped || state.phase === "done") return;
+    if (
+      state.isCaptured &&
+      transitionCall(state, { op: "transitionBusy" }) === true
+    )
+      watch(transition);
+    else void finish(transition);
   });
 }
 
@@ -252,6 +511,7 @@ async function finish(transition: ViewTransition): Promise<void> {
   await Promise.allSettled(state.waits);
   if (state.phase === "done") return;
   state.phase = "done";
+  release(state);
   settle(transition);
   state.resolveFinished();
 }
@@ -294,4 +554,9 @@ export function installViewTransitions(): void {
   }
 }
 
-export const viewTransitionGlobals = { ViewTransition, ViewTransitionTypeSet };
+export const viewTransitionGlobals = {
+  ViewTransition,
+  ViewTransitionTypeSet,
+  PageSwapEvent,
+  PageRevealEvent,
+};

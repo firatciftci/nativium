@@ -283,10 +283,11 @@ impl Core {
             .parent
             .and_then(|parent| self.style(parent))
             .is_some_and(|parent| {
-                matches!(
-                    parent.display,
-                    Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
-                )
+                parent.is_legacy_box()
+                    || matches!(
+                        parent.display,
+                        Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid
+                    )
             });
         let z = style.z_index.filter(|_| positioned || item);
         let paint = &style.paint;
@@ -295,8 +296,12 @@ impl Core {
                 && paint.will_change.split(", ").any(creates_stacking));
         let clips = node.id != BODY
             && node.id != HTML
-            && (container::clips(style) || style.overflow_y != Overflow::Visible);
+            && (container::clips(style)
+                || style.overflow_y != Overflow::Visible
+                || style.clip_rect().is_some());
+        let captured = self.transition_hides(node.id);
         let grouped = clips
+            || captured
             || style.opacity < 1.0
             || !paint.filters.is_empty()
             || !paint.backdrop.is_empty()
@@ -306,6 +311,7 @@ impl Core {
             && !grouped
             && !matches!(style.display, Display::Inline | Display::None);
         let stacking = node.id == HTML
+            || captured
             || z.is_some()
             || self
                 .tree()
@@ -347,7 +353,7 @@ impl Core {
         let mut current = if primary || node.paint == Paint::Box {
             tree.get(node.node).and_then(|item| item.parent)
         } else {
-            Some(node.style_of)
+            Some(tree.unproxied(node.style_of))
         };
         while let Some(id) = current.filter(|&id| id != owner) {
             if let Some(style) = self.style(id)
@@ -371,6 +377,9 @@ impl Core {
             return None;
         }
         let tree = self.tree();
+        if self.is_transition_root(node.node) {
+            return Some(i32::MAX);
+        }
         let is_backdrop = is_pseudo(node.node)
             && tree
                 .element(node.node)
@@ -380,7 +389,7 @@ impl Core {
         }
         let rank = self.top_layer_rank(tree.originating(node.node))?;
         let above = 2 * (self.top_layer_len() - 1 - rank) + usize::from(is_backdrop);
-        Some(i32::MAX - i32::try_from(above).unwrap_or(i32::MAX))
+        Some(i32::MAX - 1 - i32::try_from(above).unwrap_or(i32::MAX - 1))
     }
 
     pub fn paint_order(&self, node: &RenderNode) -> i32 {
@@ -410,7 +419,8 @@ impl Core {
                         | Display::InlineBlock
                         | Display::InlineFlex
                         | Display::InlineGrid
-                        | Display::InlineTable,
+                        | Display::InlineTable
+                        | Display::WebkitInlineBox,
                     ) => Flow::Inline,
                     Some(Display::TableColumn | Display::TableColumnGroup | Display::None)
                     | None => Flow::Other,
@@ -441,14 +451,21 @@ impl Core {
         }
         let mut parent = self.tree().get(id).and_then(|item| item.parent);
         while let Some(at) = parent {
-            match self.style(at).map(|style| style.display) {
-                Some(Display::Contents) => {
-                    parent = self.tree().get(at).and_then(|item| item.parent)
+            match self.style(at) {
+                Some(style) if style.display == Display::Contents => {
+                    parent = self.tree().get(at).and_then(|item| item.parent);
                 }
-                Some(Display::Flex | Display::InlineFlex | Display::Grid | Display::InlineGrid) => {
-                    return true;
+                Some(style) => {
+                    return style.is_legacy_box()
+                        || matches!(
+                            style.display,
+                            Display::Flex
+                                | Display::InlineFlex
+                                | Display::Grid
+                                | Display::InlineGrid
+                        );
                 }
-                _ => return false,
+                None => return false,
             }
         }
         false
@@ -499,6 +516,7 @@ impl Core {
         let mut reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
         let mut contents: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut absolutes: Vec<Option<usize>> = Vec::with_capacity(length);
+        let mut fixeds: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut roots3: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut flow_roots: Vec<Option<usize>> = Vec::with_capacity(length);
         let mut flow_reaches: Vec<[f32; 2]> = Vec::with_capacity(length);
@@ -523,6 +541,10 @@ impl Core {
                 layer.layered = true;
                 layer.stacking = true;
             }
+            if self.is_scoped_transition_root(node.id) {
+                layer.layered = true;
+                layer.stacking = true;
+            }
             let stacking = parent.and_then(|parent| {
                 if layers[local(parent)].stacking {
                     Some(parent)
@@ -539,7 +561,7 @@ impl Core {
             };
             let mut chain = parent.and_then(|parent| match self.position_of(node) {
                 Position::Absolute => absolutes[local(parent)],
-                Position::Fixed => None,
+                Position::Fixed => fixeds[local(parent)],
                 _ => contents[local(parent)],
             });
             let content = if layer.stacking {
@@ -558,6 +580,18 @@ impl Core {
                 content
             } else {
                 parent.and_then(|parent| absolutes[local(parent)])
+            };
+            let fixed = if layer.stacking {
+                None
+            } else if node.id == node.node
+                && node.paint == Paint::Box
+                && self
+                    .style(node.node)
+                    .is_some_and(|style| style.clip_rect().is_some())
+            {
+                Some(index)
+            } else {
+                parent.and_then(|parent| fixeds[local(parent)])
             };
             let participant = self.participates(index, &layers, start);
             let root3 = participant.map(|parent| roots3[local(parent)].unwrap_or(parent));
@@ -668,6 +702,15 @@ impl Core {
                     (Some(parent), frame, Some(parent), frame);
             }
             let mut clip = clip.filter(|_| !member);
+            if let Some(scope) = parent.filter(|_| self.is_scoped_transition_root(node.id)) {
+                let base = offsets[local(scope)];
+                paint_parent = parents[local(scope)];
+                offset = [base[0] + frame[0], base[1] + frame[1]];
+                clip = clips[local(scope)];
+                chain = chains[local(scope)];
+                reference = Some(scope);
+                step = frame;
+            }
             let depth = match matrix {
                 Some(matrix) if layer.layered => {
                     depth_of(&matrix, [node.frame.width, node.frame.height])
@@ -785,6 +828,7 @@ impl Core {
             reaches.push(reach);
             contents.push(content);
             absolutes.push(absolute);
+            fixeds.push(fixed);
             roots3.push(root3);
             planes.push(matrix.filter(|_| layer.layered));
             spaces.push(full);
@@ -877,7 +921,9 @@ impl Core {
         let mut host_offsets = Vec::with_capacity(length);
         for at in 0..length {
             let anchor = anchors[at];
-            host_parents.push(if proxies[at] > 0 {
+            host_parents.push(if self.is_transition_root(self.render[start + at].id) {
+                None
+            } else if proxies[at] > 0 {
                 clips[at]
             } else {
                 parents[at]
@@ -1106,13 +1152,13 @@ impl Core {
             let mut layer_of: Vec<u32> = vec![0; range.len()];
             for index in tree.painted() {
                 let layer = tree.layer(index);
-                let replaced = self
-                    .tree()
-                    .element(self.render[index].node)
-                    .is_some_and(|element| !element.svg && element.tag == "img");
+                let element = self.tree().element(self.render[index].node);
+                let replaced = element.is_some_and(|element| !element.svg && element.tag == "img");
+                let svg_root = element.is_some_and(|element| element.svg && element.tag == "svg");
                 let starts = (tree.parent(index).is_none()
                     || layer.layered
                     || layer.stacking
+                    || svg_root
                     || layer.clips && !replaced)
                     && !self.is_svg_part(self.render[index].id);
                 layer_of[index - range.start] = if starts {

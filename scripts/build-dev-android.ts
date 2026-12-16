@@ -1,9 +1,9 @@
 import { buildAndroidDevApp } from "nativium/internal/android";
 import { devShell } from "nativium/internal/build";
-import { execFileSync } from "node:child_process";
 import path from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
+import { adb, avdSerial } from "./adb.ts";
 
 const { values, positionals } = parseArgs({
   options: { device: { type: "string" } },
@@ -16,27 +16,8 @@ const root =
     ? path.resolve(import.meta.dirname, "..")
     : path.resolve(target);
 process.chdir(root);
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
-
-function adbOutput(args: Array<string>): string {
-  return execFileSync(adb, args, { encoding: "utf8" });
-}
-
-function serial(): string {
-  for (const line of adbOutput(["devices"]).split(/\r?\n/)) {
-    const [id = "", state] = line.split("\t", 2);
-    if (state !== "device" || !id.startsWith("emulator-")) continue;
-    const [name] = adbOutput(["-s", id, "emu", "avd", "name"]).split(
-      /\r?\n/,
-      1,
-    );
-    if (name?.trim() === emulator) return id;
-  }
-  throw new Error(`the ${emulator} emulator is not running`);
-}
-
-const apk = buildAndroidDevApp(await devShell(root, "android"), ["arm64-v8a"]);
-execFileSync(adb, ["-s", serial(), "install", "-r", apk], { stdio: "inherit" });
+const serial = process.env.ANDROID_SERIAL ?? avdSerial(emulator);
+if (serial == null) throw new Error(`the ${emulator} emulator is not running`);
+const abi = adb(serial, ["shell", "getprop", "ro.product.cpu.abi"]).trim();
+const apk = buildAndroidDevApp(await devShell(root, "android"), [abi]);
+adb(serial, ["install", "-r", apk], { stdio: "inherit" });

@@ -1,10 +1,13 @@
 import type { ChildProcess } from "node:child_process";
+import { DEV_APP } from "nativium/internal/hosts";
+import { sourceStamp } from "nativium/internal/stamp";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { adbPath, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Release = "dev" | "preview" | "vinext" | "nuxt" | "astro";
@@ -21,8 +24,11 @@ const CLI = path.join(root, "packages/cli/src/cli.ts");
 const VITE = path.join(root, "node_modules/vite/bin/vite.js");
 const sdk =
   process.env.ANDROID_HOME ?? path.join(homedir(), "Library/Android/sdk");
-const adb = path.join(sdk, "platform-tools", "adb");
-const serial = process.env.ANDROID_SERIAL;
+const adb = adbPath();
+const serial =
+  process.env.ANDROID_SERIAL == null
+    ? undefined
+    : emulator(process.env.ANDROID_SERIAL);
 const udid = process.env.SN_SIMULATOR_UDID;
 const device = process.env.SN_DEVICE;
 if (device == null || (serial == null && udid == null))
@@ -66,6 +72,12 @@ const APPS: Record<string, App> = {
     release: "preview",
   },
   astro: { title: "Astro", routes: true, port: 5350, release: "astro" },
+  "astro-static": {
+    title: "Astro",
+    routes: true,
+    port: 5355,
+    release: "astro",
+  },
 };
 
 function run(command: string, args: Array<string>, cwd = root): string {
@@ -447,16 +459,8 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
   } finally {
     await stop(dev);
   }
-  if (platform === "ios") terminate("dev.nativium.devapp");
-  else
-    run(adb, [
-      "-s",
-      serial ?? "",
-      "shell",
-      "am",
-      "force-stop",
-      "dev.nativium.devapp",
-    ]);
+  if (platform === "ios") terminate(DEV_APP);
+  else run(adb, ["-s", serial ?? "", "shell", "am", "force-stop", DEV_APP]);
   if (app.routes) results.push(await isWorkingOffline(name, app, cwd));
   const release = await releaseServer(name, app, cwd);
   try {
@@ -481,7 +485,37 @@ if (unknown.length > 0)
   throw new Error(
     `${unknown.join(", ")} isn't in frameworks/; use ${Object.keys(APPS).join(", ")}`,
   );
-if (process.env.DEVAPP === "1")
+function installedDevStamp(): string {
+  try {
+    if (platform === "ios") {
+      const container = simctl([
+        "get_app_container",
+        udid ?? "",
+        DEV_APP,
+        "app",
+      ]).trim();
+      return run("plutil", [
+        "-extract",
+        "nativiumSourceStamp",
+        "raw",
+        path.join(container, "Info.plist"),
+      ]).trim();
+    }
+    const dump = run(adb, [
+      "-s",
+      serial ?? "",
+      "shell",
+      "dumpsys",
+      "package",
+      DEV_APP,
+    ]);
+    return /versionName=(\S+)/.exec(dump)?.[1] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+if (process.env.DEVAPP === "1" || installedDevStamp() !== sourceStamp(platform))
   run(process.execPath, [
     path.join(root, "scripts", `build-dev-${platform}.ts`),
     "--device",

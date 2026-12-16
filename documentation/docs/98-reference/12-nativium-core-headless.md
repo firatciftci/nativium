@@ -70,9 +70,14 @@ export interface Headless {
   readonly device: HeadlessDevice;
   readonly sensors: HeadlessSensors;
   readonly geolocation: HeadlessGeolocation;
+  readonly notifications: HeadlessNotifications;
+  readonly backgroundFetch: HeadlessBackgroundFetch;
+  readonly push: HeadlessPush;
   readonly mediaSession: HeadlessMediaSession;
   readonly audioSession: HeadlessAudioSession;
   readonly contacts: HeadlessContacts;
+  readonly speech: HeadlessSpeech;
+  readonly credentials: HeadlessCredentials;
   readonly gamepads: HeadlessGamepads;
   profile: "android" | "ios";
   readonly natives: HeadlessNativeTools;
@@ -123,6 +128,7 @@ export interface Headless {
     handle: "start" | "end",
     path: Array<{ x: number; y: number }>,
   ): void;
+  activate(): void;
   setHidden(isHidden: boolean): void;
   setOnline(isOnline: boolean): void;
   setLanguages(languages: Array<string>): void;
@@ -140,42 +146,20 @@ export interface Headless {
   ime(op: string, detail?: Record<string, unknown>): unknown;
   textMenu(action: string): void;
   textSelection(): {
-    pieces: Array<{
-      x: number;
-      y: number;
-      width: number;
-      height: number;
-      background: string | null;
-      color: string;
-      fragment: number;
-      left: number;
-      top: number;
-      baseline: number;
-      text: string;
-    }>;
+    pieces: Array<{ x: number; y: number; width: number; height: number }>;
     handles: [[number, number, number], [number, number, number]] | null;
     menu: Array<string> | null;
     text: string;
     caret?: [number, number, number, number, string];
   } | null;
-  selectionPaint(): Array<
-    | {
-        kind: "background";
-        x: number;
-        y: number;
-        width: number;
-        height: number;
-        color: string | null;
-      }
-    | {
-        kind: "text";
-        text: string;
-        x: number;
-        baseline: number;
-        clip: [number, number, number, number];
-        color: string;
-      }
-  >;
+  selectionPaint(): Array<{
+    kind: "background" | "text";
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    color: string;
+  }>;
   copied(): { text: string; html: string } | null;
   setClipboard(items: Record<string, string | Uint8Array>): void;
   denyPaste(isDenied: boolean): void;
@@ -278,8 +262,22 @@ export type HeadlessAXNode = {
   invalid?: "true" | "grammar" | "spelling";
   live?: "off" | "polite" | "assertive";
   relevant?: string;
+  nameFrom?:
+    | "none"
+    | "related"
+    | "attribute"
+    | "value"
+    | "contents"
+    | "title"
+    | "placeholder"
+    | "caption";
+  ariaRole?: true;
+  listItem?: true;
+  editable?: true;
+  defaultAction?: true;
   current?: string;
   haspopup?: string;
+  roledescription?: string;
   orientation?: "horizontal" | "vertical";
   level?: number;
   posinset?: number;
@@ -409,6 +407,27 @@ export interface HeadlessContacts {
   choose(contacts: Array<HeadlessContact>): void;
   cancel(): void;
   fail(): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessCredentials
+
+`app.credentials` stands in for the passkey provider in a headless test. It creates and uses ES256 passkeys in memory, the way Chromium's virtual authenticator does, so that `navigator.credentials.create()` and `get()` work without a device. `passkeys` lists the passkeys it holds, and setting `isAvailable` to `false` makes `PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()` resolve with `false`.
+
+<!-- generated: headless-HeadlessCredentials -->
+
+```ts
+export interface HeadlessCredentials {
+  isAvailable;
+  readonly passkeys: Array<{
+    id: string;
+    rpId: string;
+    userId: string;
+    isDiscoverable: boolean;
+  }>;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
@@ -582,6 +601,113 @@ export interface HeadlessMediaSession {
 
 <!-- end generated -->
 
+### HeadlessNotification
+
+One notification that the app showed through `registration.showNotification()`, as the system received it. `id` names the notification for `click()` and `dismiss()`. `key` is the tag that replaces an earlier notification, and `buttons` holds the actions the system shows (at most `Notification.maxActions` of them).
+
+<!-- generated: headless-HeadlessNotification -->
+
+```ts
+export type HeadlessNotification = {
+  id: string;
+  key: string;
+  title: string;
+  body: string;
+  isSilent: boolean;
+  isRenotify: boolean;
+  icon: string;
+  image: string;
+  badge: string;
+  vibrate: Array<number>;
+  buttons: Array<{ action: string; title: string; icon: string }>;
+  timestamp: number;
+  showAt: number;
+  record: string;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessNotifications
+
+`app.notifications` stands in for the system's notification center in a headless test. `shown` lists the notifications on screen, oldest first, and `scheduled` lists the ones still waiting for their `showTrigger` time. `trigger()` moves every scheduled notification whose time has come into `shown`, so that a test can call it once that time has passed. When `click(id, action)` taps a notification, or one of its buttons (if `action` names it), the app's service worker gets a `notificationclick` event. When `dismiss(id)` swipes it away, the worker gets a `notificationclose` event. Showing a notification takes the `notifications` permission, which a test grants through `app.permissions`.
+
+<!-- generated: headless-HeadlessNotifications -->
+
+```ts
+export interface HeadlessNotifications {
+  readonly shown: Array<HeadlessNotification>;
+  readonly scheduled: Array<HeadlessNotification>;
+  permission;
+  click(id: string, action?: string): void;
+  trigger(now?: number): void;
+  dismiss(id: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetch
+
+`app.backgroundFetch` stands in for the system's download service in a headless test. When a page calls `registration.backgroundFetch.fetch()`, the requests download one after another with Node's `fetch`, and the page and the service worker get the same progress and events that they get on a device. `jobs` lists the background fetches the app still keeps, with the title and icon the system shows for each. `click(key)` taps a fetch's download notification, which sends the service worker a `backgroundfetchclick` event.
+
+<!-- generated: headless-HeadlessBackgroundFetch -->
+
+```ts
+export interface HeadlessBackgroundFetch {
+  readonly jobs: Array<HeadlessBackgroundFetchJob>;
+  click(key: string): void;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessBackgroundFetchJob
+
+As the system sees it, one background fetch has its `key`, the `title` and `icon` that its notification shows (a worker's `updateUI()` changes them), its `downloadTotal`, and its requests.
+
+<!-- generated: headless-HeadlessBackgroundFetchJob -->
+
+```ts
+export type HeadlessBackgroundFetchJob = {
+  key: string;
+  title: string;
+  icon: string;
+  downloadTotal: number;
+  requests: Array<{
+    url: string;
+    method: string;
+    headers: Array<Array<string>>;
+    body: ArrayBuffer | null;
+  }>;
+};
+```
+
+<!-- end generated -->
+
+### HeadlessPush
+
+`app.push` stands in for the push service in a headless test. When a page subscribes through `pushManager.subscribe()`, the subscription's endpoint starts with `headless:push`. `send(subscription, data)` encrypts `data` for that subscription the way a push server does (RFC 8291, `aes128gcm`), delivers it, and resolves once the service worker's `push` event has finished. Pass the result of `subscription.toJSON()`. If you leave out `data`, the worker's event has `data` set to `null`. `isRegistered` tells you whether the app holds a registration with the push service. Set `isAvailable` to `false` to make `subscribe()` fail the way it does on a device that has no push service linked.
+
+<!-- generated: headless-HeadlessPush -->
+
+```ts
+export interface HeadlessPush {
+  isAvailable;
+  isRegistered;
+  send(
+    subscription: { endpoint: string; keys: { p256dh: string; auth: string } },
+    data?: string | Uint8Array,
+  ): Promise<void>;
+  deliver(subscription: string, payload: string): Promise<void>;
+  stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
 ### HeadlessMediaSessionCommand
 
 The control that `app.mediaSession.act()` presses. `seekTime` applies to `seekto`, and `seekOffset` applies to `seekbackward` and `seekforward`.
@@ -699,7 +825,7 @@ export type HeadlessNativeTools = {
 
 ### HeadlessOptions
 
-The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views.
+The options of `launch`. `viewport` describes the screen, and `localStorage` backs `localStorage`, so that a test can start with saved data and read what the app wrote. `data` backs IndexedDB and Cache Storage. `images` gives each `src` a natural size (or `null` for an image that fails to load), since nothing is downloaded. `cssImages` gives the bytes of each image that CSS asks for by URL, such as a `shape-outside` image. Return `undefined` while the image is still loading and `null` when it fails; the harness asks again on every `settle`. `modules` and `views` hold stubs that answer the calls to native modules and views. `prerendering` starts the app as a prerendered page that stays hidden until the test calls `activate()` on the harness, the same way a navigation to the page would.
 
 <!-- generated: headless-HeadlessOptions -->
 
@@ -717,6 +843,7 @@ export type HeadlessOptions = {
   crossOriginIsolated?: boolean;
   contentSecurityPolicy?: string;
   contentSecurityPolicyReportOnly?: string;
+  prerendering?: boolean;
 };
 ```
 
@@ -825,6 +952,100 @@ export interface HeadlessSensors {
     values: Array<number>,
   ): void;
   stubs(): Record<string, (...args: Array<never>) => unknown>;
+}
+```
+
+<!-- end generated -->
+
+### HeadlessSpeech
+
+`app.speech` stands in for the platform's speech synthesizer and speech recognizer in a headless test. `voices` holds the voices that `speechSynthesis.getVoices()` returns, and `setVoices(voices)` replaces them and fires `voiceschanged`. `spoken` records every utterance that the app sent to the synthesizer, and `current` is the one being spoken. `word(charIndex, charLength)` fires a word boundary on it, `finish()` ends it, and `fail()` ends it with an error. `listening` is the recognition request that is running. `hear(stage, error)` reports a stage of it, such as `soundstart`, and `recognize(results)` sends results. `availability` maps a language to its on-device status, and a language that isn't in it is `unavailable`. The microphone permission comes from `app.permissions`.
+
+<!-- generated: headless-HeadlessSpeech -->
+
+```ts
+export interface HeadlessSpeech {
+  voices: Array<{
+    voiceURI: string;
+    name: string;
+    lang: string;
+    isLocal: boolean;
+    isDefault: boolean;
+  }>;
+  readonly spoken: Array<{
+    id: number;
+    text: string;
+    lang: string;
+    voiceURI: string;
+    volume: number;
+    rate: number;
+    pitch: number;
+  }>;
+  current: {
+    id: number;
+    text: string;
+    lang: string;
+    voiceURI: string;
+    volume: number;
+    rate: number;
+    pitch: number;
+  } | null;
+  isPaused;
+  readonly listened: Array<{
+    id: number;
+    lang: string;
+    isContinuous: boolean;
+    hasInterimResults: boolean;
+    maxAlternatives: number;
+    isLocal: boolean;
+    hasPunctuation: boolean;
+    quality: "command" | "dictation" | "conversation";
+    phrases: Array<{ phrase: string; boost: number }>;
+  }>;
+  listening: {
+    id: number;
+    lang: string;
+    isContinuous: boolean;
+    hasInterimResults: boolean;
+    maxAlternatives: number;
+    isLocal: boolean;
+    hasPunctuation: boolean;
+    quality: "command" | "dictation" | "conversation";
+    phrases: Array<{ phrase: string; boost: number }>;
+  } | null;
+  availability: Record<string, string>;
+  setVoices(
+    voices: Array<{
+      voiceURI: string;
+      name: string;
+      lang: string;
+      isLocal: boolean;
+      isDefault: boolean;
+    }>,
+  ): void;
+  word(charIndex: number, charLength: number): void;
+  finish(): void;
+  fail(): void;
+  hear(
+    stage:
+      | "start"
+      | "audiostart"
+      | "soundstart"
+      | "soundend"
+      | "audioend"
+      | "result"
+      | "error"
+      | "end",
+    error?: string,
+  ): void;
+  recognize(
+    results: Array<{
+      isFinal: boolean;
+      alternatives: Array<{ transcript: string; confidence: number }>;
+    }>,
+  ): void;
+  speechStubs(): Record<string, (...args: Array<never>) => unknown>;
+  recognitionStubs(): Record<string, (...args: Array<never>) => unknown>;
 }
 ```
 

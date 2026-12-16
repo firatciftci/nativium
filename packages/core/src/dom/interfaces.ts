@@ -110,7 +110,7 @@ const MEMBERS: Record<string, string> = {
   HTMLBaseElement: "href target",
   HTMLButtonElement: `${LISTED} ${SUBMITTER}`,
   HTMLCanvasElement:
-    "getContext height toBlob toDataURL transferControlToOffscreen width",
+    "captureStream getContext height toBlob toDataURL transferControlToOffscreen width",
   HTMLDataElement: "value",
   HTMLDataListElement: "options",
   HTMLDetailsElement: "name open",
@@ -152,7 +152,7 @@ const MEMBERS: Record<string, string> = {
   HTMLTrackElement: "label src",
   HTMLUListElement: "type",
   HTMLVideoElement:
-    "cancelVideoFrameCallback playsInline poster requestVideoFrameCallback videoHeight videoWidth",
+    "cancelVideoFrameCallback getVideoPlaybackQuality playsInline poster requestPictureInPicture requestVideoFrameCallback videoHeight videoWidth webkitDecodedFrameCount webkitDroppedFrameCount",
   SVGAElement: "download href referrerPolicy rel relList type",
   SVGFEImageElement: "href",
   SVGFilterElement: "href",

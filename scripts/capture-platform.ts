@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import { chromium, webkit } from "playwright-core";
 import { platformProbes } from "#oracle/platform-probes";
+import { adbPath, devices, emulator } from "./adb.ts";
 
 type Capture = {
   browser: string;
@@ -17,10 +18,7 @@ type Capture = {
 };
 
 const root = path.resolve(import.meta.dirname, "..");
-const adb =
-  process.env.ANDROID_HOME == null
-    ? "adb"
-    : path.join(process.env.ANDROID_HOME, "platform-tools", "adb");
+const adb = adbPath();
 const CHROME = "com.android.chrome";
 const CHROME_FLAGS = "/data/local/tmp/chrome-command-line";
 const TIMEOUT = 90_000;
@@ -143,8 +141,10 @@ const LINUX_KEYS: Record<string, number> = {
 
 const META =
   '<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1">';
-const methods = Object.values(platformProbes)
-  .map((probe) => probe.toString())
+const only = process.argv.slice(2);
+const methods = Object.entries(platformProbes)
+  .filter(([name]) => only.length === 0 || only.includes(name))
+  .map(([, probe]) => probe.toString())
   .join(",\n");
 const runner = `async (tools) => {
   const probes = {
@@ -246,8 +246,15 @@ function output(command: string, args: Array<string>): string {
   return execFileSync(command, args, { encoding: "utf8" }).trim();
 }
 
-function write(platform: string, result: Capture): void {
+function write(platform: string, capture: Capture): void {
   const file = path.join(root, "tools/oracle/platform", `${platform}.json`);
+  const kept: Partial<Capture> =
+    only.length > 0 ? (JSON.parse(readFileSync(file, "utf8")) as Capture) : {};
+  const result = {
+    ...kept,
+    ...capture,
+    probes: { ...kept.probes, ...capture.probes },
+  };
   const json = JSON.stringify(result, null, 2).replaceAll(
     /[^\n\u{20}-\u{7E}]/gu,
     (symbol) =>
@@ -331,22 +338,19 @@ function uinputKeyboard(serial: string): Keyboard {
 }
 
 function androidSerial(): string | null {
-  let devices: Array<string>;
+  let serials: Array<string>;
   try {
-    devices = output(adb, ["devices"])
-      .split("\n")
-      .slice(1)
-      .filter((line) => line.endsWith("\tdevice"))
-      .map((line) => line.split("\t", 1)[0] ?? "")
-      .filter((serial) => (process.env.ANDROID_SERIAL ?? serial) === serial);
+    serials = devices().filter(
+      (serial) => (process.env.ANDROID_SERIAL ?? serial) === serial,
+    );
   } catch {
     return null;
   }
-  if (devices.length > 1)
+  if (serials.length > 1)
     throw new Error(
       "more than one Android device is connected, so set ANDROID_SERIAL",
     );
-  return devices[0] ?? null;
+  return serials[0] == null ? null : emulator(serials[0]);
 }
 
 async function captureAndroid(serial: string): Promise<void> {
@@ -579,7 +583,8 @@ try {
   if (sim == null)
     process.stdout.write("no simulator is booted, so Safari was skipped\n");
   else await captureIos(sim);
-  await captureWebKitKeys();
+  if (only.length === 0 || only.includes("hardwareKeys"))
+    await captureWebKitKeys();
 } finally {
   server.close();
 }

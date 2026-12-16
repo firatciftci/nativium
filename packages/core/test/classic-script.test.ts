@@ -74,3 +74,25 @@ it("adds the inserting call to a lexical redeclaration's message", () => {
     "SyntaxError: Identifier 'a' has already been declared",
   );
 });
+
+it("words the syntax errors of every dynamic function constructor as V8 does", () => {
+  expect([
+    functionFailure("async function", "", "a b"),
+    functionFailure("async function", "a,b c", "x"),
+    functionFailure("async function", "a //", "return a"),
+    functionFailure("async function", "", "await += 1"),
+    functionFailure("function*", "", "yield = 1"),
+    functionFailure("function*", "a)", "{"),
+    functionFailure("function*", "", "})"),
+    functionFailure("async function*", "", "a b"),
+  ]).toEqual([
+    "Unexpected identifier 'b'",
+    "Arg string terminates parameters early",
+    "",
+    "Unexpected token '+='",
+    "Unexpected token '='",
+    "Arg string terminates parameters early",
+    "Unexpected token '}'",
+    "Unexpected identifier 'b'",
+  ]);
+});

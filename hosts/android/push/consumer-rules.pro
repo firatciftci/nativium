@@ -1,0 +1,1 @@
+-keep class dev.nativium.push.FcmProvider { public <init>(); }

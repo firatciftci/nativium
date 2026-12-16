@@ -89,6 +89,46 @@ export class DOMException {
 Object.setPrototypeOf(DOMException.prototype, Error.prototype);
 idl(DOMException, LEGACY_CODES);
 
+const QUOTA = "Failed to construct 'QuotaExceededError': ";
+const quotas = slotted<{ quota: number | null; requested: number | null }>();
+
+function quotaOption(options: object, key: string): number | null {
+  const value: unknown = Reflect.get(options, key);
+  if (value === undefined) return null;
+  const number = Number(value);
+  if (!Number.isFinite(number))
+    throw new TypeError(
+      `${QUOTA}Failed to read the '${key}' property from 'QuotaExceededErrorOptions': The provided double value is non-finite.`,
+    );
+  return number;
+}
+
+export class QuotaExceededError extends DOMException {
+  constructor(message: unknown = "", options?: unknown) {
+    super(message, "QuotaExceededError");
+    if (
+      options != null &&
+      typeof options !== "object" &&
+      typeof options !== "function"
+    )
+      throw new TypeError(
+        `${QUOTA}The provided value is not of type 'QuotaExceededErrorOptions'.`,
+      );
+    quotas.slots.set(this, {
+      quota: options == null ? null : quotaOption(options, "quota"),
+      requested: options == null ? null : quotaOption(options, "requested"),
+    });
+  }
+
+  get quota(): number | null {
+    return quotas.slot(this).quota;
+  }
+
+  get requested(): number | null {
+    return quotas.slot(this).requested;
+  }
+}
+
 export function ConstructedDOMException(
   this: object | undefined,
   message: unknown = "",
@@ -113,6 +153,8 @@ Object.defineProperty(DOMException.prototype, "constructor", {
   writable: true,
   configurable: true,
 });
+Object.setPrototypeOf(QuotaExceededError, ConstructedDOMException);
+idl(QuotaExceededError);
 
 export type EventInit = {
   bubbles?: boolean;
@@ -520,6 +562,10 @@ export function handlerTarget(owner: object, target: EventTarget): void {
   handlerTargets.set(owner, target);
 }
 
+export function handlerTargetOf(owner: object): EventTarget | null {
+  return handlerTargets.get(owner) ?? null;
+}
+
 export function getHandler(owner: object, name: string, context = ""): unknown {
   const state = handlerStates.get(owner)?.get(name);
   if (state == null) return null;
@@ -612,19 +658,18 @@ export function isHandlerProperty(target: object, name: string): boolean {
 export function handlerAccessor(
   name: string,
   context: string,
+  owner?: object,
 ): PropertyDescriptor {
   const get = function (this: object): unknown {
-    return getHandler(this, name, context);
+    return getHandler(owner ?? this, name, context);
   };
+  const set = function (this: object, value: unknown): void {
+    setHandler(owner ?? this, name, value);
+  };
+  Object.defineProperty(get, "name", { value: `get ${name}` });
+  Object.defineProperty(set, "name", { value: `set ${name}` });
   handlerGetters.add(get);
-  return {
-    get,
-    set(this: object, value: unknown) {
-      setHandler(this, name, value);
-    },
-    enumerable: true,
-    configurable: true,
-  };
+  return { get, set, enumerable: true, configurable: true };
 }
 
 export function withEventHandlers(
@@ -752,6 +797,8 @@ export class EventTarget {
   }
 }
 
+idl(EventTarget);
+
 type Step = {
   item: EventTarget;
   target: EventTarget | null;
@@ -850,6 +897,16 @@ export class UserActivation {
 idl(UserActivation);
 
 export const userActivation = new UserActivation();
+
+const autoplay = { isAllowed: false };
+
+export function allowAutoplay(isAllowed: boolean): void {
+  autoplay.isAllowed = isAllowed;
+}
+
+export function isAutoplayAllowed(): boolean {
+  return autoplay.isAllowed || userActivation.hasBeenActive;
+}
 
 export function grantActivation(): void {
   const state = activation();
@@ -2461,6 +2518,17 @@ const rejection = family<{ promise: Promise<unknown>; reason: unknown }>(
   "promise",
 );
 
+export const promiseHost: { isPromise: ((value: unknown) => boolean) | null } =
+  { isPromise: null };
+
+function isPromise(value: unknown): value is Promise<unknown> {
+  const internal = Reflect.get(globalThis, "HermesInternal") as
+    | { isPromise?: (value: unknown) => boolean }
+    | undefined;
+  const check = promiseHost.isPromise ?? internal?.isPromise;
+  return check == null ? value instanceof Promise : check(value);
+}
+
 export class PromiseRejectionEvent extends Event {
   constructor(
     type: string,
@@ -2478,7 +2546,9 @@ export class PromiseRejectionEvent extends Event {
       );
     super(type, init);
     rejection.init(this, {
-      promise: Promise.resolve(init.promise),
+      promise: isPromise(init.promise)
+        ? init.promise
+        : Promise.resolve(init.promise),
       reason: init.reason,
     });
   }

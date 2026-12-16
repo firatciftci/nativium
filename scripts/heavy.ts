@@ -1,3 +1,4 @@
+import type { ChildProcess } from "node:child_process";
 import { spawn } from "cross-spawn";
 import { execFileSync } from "node:child_process";
 import {
@@ -12,9 +13,21 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
-import { simctl } from "./simctl.ts";
+import { adb, adbPath, avdSerial, devices } from "./adb.ts";
+import {
+  cloneSimulator,
+  discardSimulator,
+  holdClone,
+  simctl,
+  sweepClones,
+} from "./simctl.ts";
 
-type Holder = { pid: number; budget: number; protocol: number };
+type Holder = {
+  pid: number;
+  budget: number;
+  protocol: number;
+  platform: string;
+};
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
 
 const argv = process.argv.slice(2);
@@ -37,6 +50,7 @@ if (
 
 const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
+const DEVICES_AT_ONCE = 2;
 const MINIMUM_LEVEL = 40;
 const STALE_MINUTES = 30;
 const BOOT_SECONDS = 300;
@@ -92,11 +106,11 @@ function holderOf(name: string, isDirectory: boolean): Holder | null {
   const file = path.join(holders, name);
   if (isDirectory) {
     const pid = Number(readText(path.join(file, "pid")));
-    if (isAlive(pid)) return { pid, budget: 0, protocol: 1 };
+    if (isAlive(pid)) return { pid, budget: 0, protocol: 1, platform: "" };
     rmSync(file, { recursive: true, force: true });
     return null;
   }
-  const [, id, extension] = /^(\d+)(\.protocol)?$/.exec(name) ?? [];
+  const [, id, extension] = /^(\d+)(\.protocol|\.device)?$/.exec(name) ?? [];
   const pid = Number(id);
   if (!isAlive(pid)) {
     rmSync(file, { force: true });
@@ -104,14 +118,15 @@ function holderOf(name: string, isDirectory: boolean): Holder | null {
   }
   if (extension != null) return null;
   const protocol = Number(readText(`${file}.protocol`) || 2);
-  return { pid, budget: Number(readText(file)), protocol };
+  const platform = readText(`${file}.device`);
+  return { pid, budget: Number(readText(file)), protocol, platform };
 }
 
 function liveHolders(): Array<Holder> {
   const found: Array<Holder> = [];
   const entries = readdirSync(holders, { withFileTypes: true });
   for (const entry of entries) {
-    if (!/^\d+(?:\.protocol)?$/.test(entry.name)) continue;
+    if (!/^\d+(?:\.protocol|\.device)?$/.test(entry.name)) continue;
     const holder = holderOf(entry.name, entry.isDirectory());
     if (holder != null) found.push(holder);
   }
@@ -154,28 +169,37 @@ function didLock(): boolean {
   }
 }
 
-function isFirst(ticket: string): boolean {
+function isFirst(ticket: string, full: Set<string>): boolean {
   const tickets = readdirSync(queue).toSorted((a, b) => a.localeCompare(b));
   for (const name of tickets) {
     if (name === ticket) return true;
-    if (isAlive(Number(name.split("-", 2)[1]))) return false;
-    rmSync(path.join(queue, name), { force: true });
+    if (!isAlive(Number(name.split("-", 2)[1])))
+      rmSync(path.join(queue, name), { force: true });
+    else if (!full.has(readText(path.join(queue, name)))) return false;
   }
   return true;
 }
 
-function didAdmit(budget: number, ticket: string): boolean {
+function didAdmit(budget: number, ticket: string, platform: string): boolean {
   if (memoryLevel() < MINIMUM_LEVEL || !didLock()) return false;
   try {
-    if (!isFirst(ticket)) return false;
     const live = liveHolders();
     const foreign = live.filter(({ protocol }) => protocol !== PROTOCOL);
     if (foreign.length > 0) throw foreignError(foreign);
+    const full = new Set(
+      ["ios", "android"].filter(
+        (kind) =>
+          live.filter((holder) => holder.platform === kind).length >=
+          DEVICES_AT_ONCE,
+      ),
+    );
+    if (full.has(platform) || !isFirst(ticket, full)) return false;
     let held = 0;
     for (const holder of live) held += holder.budget;
     if (held > 0 && held + budget > capacity) return false;
     const file = path.join(holders, String(process.pid));
     writeFileSync(`${file}.protocol`, String(PROTOCOL));
+    if (platform !== "") writeFileSync(`${file}.device`, platform);
     writeFileSync(file, String(budget));
     rmSync(path.join(queue, ticket), { force: true });
     return true;
@@ -200,17 +224,21 @@ function reportStale(reported: Set<number>): void {
   }
 }
 
-async function acquire(budget: number): Promise<string> {
+async function acquire(budget: number, platform: string): Promise<string> {
   mkdirSync(queue, { recursive: true });
   const ticket = `${String(Date.now()).padStart(15, "0")}-${process.pid}`;
-  writeFileSync(path.join(queue, ticket), "");
+  writeFileSync(path.join(queue, ticket), platform);
   owned.push(path.join(queue, ticket));
   let isWaiting = false;
   const reported = new Set<number>();
-  while (!didAdmit(budget, ticket)) {
+  while (!didAdmit(budget, ticket, platform)) {
     if (!isWaiting) {
+      const slot =
+        platform === ""
+          ? ""
+          : `, one of the ${DEVICES_AT_ONCE} ${platform} device slots,`;
       console.warn(
-        `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
+        `heavy: waiting for ${budget} MB of the ${capacity} MB budget${slot} and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
       );
       isWaiting = true;
     }
@@ -226,8 +254,9 @@ function didLease(file: string): boolean {
     writeFileSync(file, lease, { flag: "wx" });
     return true;
   } catch {
-    const [, owner] = readText(file).split(/\s+/, 2);
-    if (isAlive(Number(owner))) return false;
+    const [, owner, , child] = readText(file).split(/\s+/, 4);
+    if (isAlive(Number(owner)) || (child != null && isAlive(Number(child))))
+      return false;
     rmSync(file, { force: true });
     return didLease(file);
   }
@@ -292,14 +321,26 @@ function bootSimulator(udid: string): void {
     );
 }
 
-function readRemote(): { host: string; ports: Record<string, number> } | null {
+function readRemote(): {
+  host: string;
+  start: string;
+  stop: string;
+  wait?: string;
+  ports: Record<string, number>;
+} | null {
   try {
     return JSON.parse(
       readFileSync(
         path.join(os.homedir(), ".config", "nativium", "emulators.json"),
         "utf8",
       ),
-    ) as { host: string; ports: Record<string, number> };
+    ) as {
+      host: string;
+      start: string;
+      stop: string;
+      wait?: string;
+      ports: Record<string, number>;
+    };
   } catch {
     return null;
   }
@@ -315,20 +356,11 @@ function emulatorSerial(name: string): string | null {
     sdk == null ? "emulator" : path.join(sdk, "emulator", "emulator");
   if (!output(emulator, ["-list-avds"]).split(/\s+/).includes(name))
     return null;
-  const ports: Array<number> = [];
-  for (const line of output("adb", ["devices"]).split("\n")) {
-    const port = /^emulator-(\d+)\s/.exec(line)?.[1];
-    if (port == null) continue;
-    const serial = `emulator-${port}`;
-    const [avd] = output("adb", ["-s", serial, "emu", "avd", "name"]).split(
-      /\s+/,
-      1,
-    );
-    if (avd === name) return serial;
-    ports.push(Number(port));
-  }
+  const running = avdSerial(name);
+  if (running != null) return running;
+  const serials = devices();
   for (let port = 5584; port <= 5682; port += 2)
-    if (!ports.includes(port)) return `emulator-${port}`;
+    if (!serials.includes(`emulator-${port}`)) return `emulator-${port}`;
   throw new Error("heavy: every emulator port from 5584 to 5682 is taken");
 }
 
@@ -359,7 +391,7 @@ const STALE_APP = /^package:((?:dev\.nativium|com\.example)\.\S+)$/gm;
 
 function isBooted(serial: string): boolean {
   return (
-    output("adb", [
+    output(adbPath(), [
       "-s",
       serial,
       "shell",
@@ -369,25 +401,62 @@ function isBooted(serial: string): boolean {
   );
 }
 
-function stopStaleApps(serial: string): void {
-  const listed = output("adb", [
-    "-s",
-    serial,
-    "shell",
-    "pm",
-    "list",
-    "packages",
-  ]);
+function prepareAndroid(serial: string): void {
+  const listed = adb(serial, ["shell", "pm", "list", "packages"]);
   for (const [, id = ""] of listed.matchAll(STALE_APP))
-    output("adb", ["-s", serial, "shell", "am", "force-stop", id]);
+    adb(serial, ["shell", "am", "force-stop", id]);
+  try {
+    adb(serial, [
+      "shell",
+      "pm",
+      "grant",
+      "com.android.chrome",
+      "android.permission.POST_NOTIFICATIONS",
+    ]);
+  } catch {}
+}
+
+function isBusy(command: string): boolean {
+  try {
+    execFileSync("sh", ["-c", command], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function tunnelHost(port: number): string | undefined {
+  const pid = /^p(\d+)$/m.exec(
+    output("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"]),
+  )?.[1];
+  if (pid == null) return undefined;
+  const words = output("ps", ["-o", "command=", "-p", pid]).trim().split(/\s+/);
+  return words[0]?.endsWith("/ssh") === true ? words.at(-1) : undefined;
 }
 
 async function bootRemote(name: string, serial: string): Promise<void> {
-  if (remote == null || isBooted(serial)) return;
-  output("ssh", [
-    remote.host,
-    `launchctl kickstart gui/$(id -u)/dev.nativium.emu.${name}`,
-  ]);
+  if (remote == null) return;
+  const { host, start, stop, wait } = remote;
+  const port = remote.ports[name];
+  const via = port == null ? undefined : tunnelHost(port);
+  if (via != null && via !== host)
+    throw new Error(
+      `heavy: ${name}'s port ${port} is forwarded to ${via}, but emulators.json names ${host}`,
+    );
+  if (wait != null) {
+    let isSaid = false;
+    while (isBusy(wait)) {
+      if (!isSaid)
+        console.warn(`heavy: ${host} is busy, waiting to boot ${name}`);
+      isSaid = true;
+      await delay(10_000);
+    }
+  }
+  if (isBooted(serial)) return;
+  process.on("exit", () => {
+    output("ssh", [host, stop.split("{name}").join(name)]);
+  });
+  output("ssh", [host, start.split("{name}").join(name)]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {
     if (Date.now() > deadline)
@@ -396,13 +465,13 @@ async function bootRemote(name: string, serial: string): Promise<void> {
   }
 }
 
-async function stopStaleAppsOnBoot(
+async function prepareAndroidOnBoot(
   serial: string,
   isRunning: () => boolean,
 ): Promise<void> {
   while (isRunning()) {
     if (isBooted(serial)) {
-      stopStaleApps(serial);
+      prepareAndroid(serial);
       return;
     }
     await delay(500);
@@ -415,46 +484,91 @@ function defaultBudget(device: Device | undefined): number {
   return DEVICE_BUDGETS[device.platform];
 }
 
-async function run(): Promise<void> {
-  if (deviceName != null) owned.push(await lease(deviceName));
-  const device = deviceName == null ? undefined : resolveDevice(deviceName);
-  const budget = Number(options.get("mem") ?? defaultBudget(device));
-  if (!Number.isSafeInteger(budget))
-    throw new TypeError("heavy: --mem takes a whole number of megabytes");
-  if (process.env.SN_HEAVY_LOCK !== "held") {
-    const holder = await acquire(budget);
-    owned.push(holder, `${holder}.protocol`);
+function hold(child: ChildProcess, leased: string | undefined): void {
+  const { pid } = child;
+  if (pid == null) return;
+  if (leased != null)
+    writeFileSync(leased, `${readText(leased).trim()} ${pid}\n`);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.on(signal, () => {
+      try {
+        process.kill(-pid, signal);
+      } catch {}
+    });
   }
-  const udid = device?.env.SN_SIMULATOR_UDID;
+}
+
+function freshSimulator(golden: string): string {
+  const all = listSimulators();
+  sweepClones(all);
+  if (
+    all.some((device) => device.udid === golden && device.state !== "Shutdown")
+  )
+    throw new Error(
+      `heavy: ${deviceName ?? golden} is a golden simulator and must stay shut down; each run gets its own clone`,
+    );
+  const udid = cloneSimulator(golden, `sn-run-${process.pid}`);
+  process.on("exit", () => discardSimulator(udid));
+  return udid;
+}
+
+async function prepare(
+  device: Device | undefined,
+): Promise<{
+  udid: string | undefined;
+  serial: string | undefined;
+  isBootedFirst: boolean;
+}> {
+  const golden = device?.env.SN_SIMULATOR_UDID;
+  const udid = golden == null ? undefined : freshSimulator(golden);
   if (udid != null) bootSimulator(udid);
   const serial = device?.env.ANDROID_SERIAL;
   if (serial != null && deviceName != null)
     await bootRemote(deviceName, serial);
   const isBootedFirst = serial != null && isBooted(serial);
-  if (serial != null && isBootedFirst) stopStaleApps(serial);
+  if (serial != null && isBootedFirst) prepareAndroid(serial);
+  return { udid, serial, isBootedFirst };
+}
+
+async function run(): Promise<void> {
+  const device = deviceName == null ? undefined : resolveDevice(deviceName);
+  const leased =
+    deviceName == null || device?.platform === "ios"
+      ? undefined
+      : await lease(deviceName);
+  if (leased != null) owned.push(leased);
+  const budget = Number(options.get("mem") ?? defaultBudget(device));
+  if (!Number.isSafeInteger(budget))
+    throw new TypeError("heavy: --mem takes a whole number of megabytes");
+  if (process.env.SN_HEAVY_LOCK !== "held") {
+    const holder = await acquire(budget, device?.platform ?? "");
+    owned.push(holder, `${holder}.protocol`, `${holder}.device`);
+  }
+  const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
     stdio: "inherit",
+    detached: true,
     env: {
       ...process.env,
       ...device?.env,
-      ...(deviceName != null && { SN_DEVICE: deviceName }),
+      ...(udid != null && { SN_SIMULATOR_UDID: udid }),
+      ...(deviceName != null && {
+        SN_DEVICE: udid == null ? deviceName : `sn-run-${process.pid}`,
+      }),
       SN_HEAVY_LOCK: "held",
       NODE_OPTIONS:
         `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim(),
     },
   });
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
-      child.kill(signal);
-    });
-  }
+  hold(child, leased);
+  if (udid != null && child.pid != null) holdClone(udid, child.pid);
   let isRunning = true;
   child.on("exit", (code, signal) => {
     isRunning = false;
     process.exitCode = code ?? (signal == null ? 1 : 128);
   });
   if (serial != null && !isBootedFirst)
-    await stopStaleAppsOnBoot(serial, () => isRunning);
+    await prepareAndroidOnBoot(serial, () => isRunning);
 }
 
 try {

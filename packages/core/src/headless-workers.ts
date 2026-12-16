@@ -1,5 +1,5 @@
 import type { MessagePort } from "node:worker_threads";
-import { availableParallelism } from "node:os";
+import { availableParallelism, totalmem } from "node:os";
 import {
   MessageChannel,
   receiveMessageOnPort,
@@ -8,6 +8,11 @@ import {
 import { binding } from "#binding";
 import type { SyncCall } from "./headless-sync.ts";
 import type { Host } from "./host.ts";
+import {
+  fileSystemRoot,
+  unlockFileSystem,
+  workerOwner,
+} from "./headless-file-system.ts";
 import { answerRelays } from "./headless-sync.ts";
 
 type Delivery = {
@@ -52,6 +57,7 @@ export type WorkerHost = Required<
     | "portStart"
     | "portClose"
     | "portJoin"
+    | "isDetachable"
     | "shareBuffer"
     | "sharedBuffer"
     | "workerStart"
@@ -60,6 +66,7 @@ export type WorkerHost = Required<
     | "blobRevoke"
     | "blobRead"
     | "hardwareConcurrency"
+    | "physicalMemory"
   >
 >;
 
@@ -70,9 +77,11 @@ type Entry = {
   child: number;
   thread: Thread | null;
   shares: MessagePort | null;
+  owner: string | null;
 };
 
 const ports = binding as Ports;
+const buffers = binding as { isDetachable?: (buffer: ArrayBuffer) => boolean };
 const nodeClone = structuredClone;
 const shared = new Map<number, SharedArrayBuffer>();
 const sharePorts = new Set<MessagePort>();
@@ -227,7 +236,7 @@ export class HeadlessWorkers {
     const child = ports.portsAttach(undefined, this.runtime);
     ports.portsTransfer(this.runtime, port, child);
     const id = ++this.nextId;
-    const entry: Entry = { child, thread: null, shares: null };
+    const entry: Entry = { child, thread: null, shares: null, owner: null };
     this.threads.set(id, entry);
     void this.spawn(id, entry, options);
     return id;
@@ -262,10 +271,16 @@ export class HeadlessWorkers {
         source,
         relay: port2,
         shares: shares.port2,
+        fileSystem: fileSystemRoot(),
       },
       transferList: [port2, shares.port2],
     });
     entry.thread = thread;
+    const owner = workerOwner(thread.threadId);
+    entry.owner = owner;
+    thread.once("exit", () => {
+      unlockFileSystem(owner);
+    });
     thread.on("error", (error) => {
       this.report(error);
     });
@@ -279,6 +294,7 @@ export class HeadlessWorkers {
     if (entry == null) return;
     this.threads.delete(id);
     void entry.thread?.terminate();
+    if (entry.owner != null) unlockFileSystem(entry.owner);
     if (entry.shares != null) {
       sharePorts.delete(entry.shares);
       entry.shares.close();
@@ -307,6 +323,7 @@ export class HeadlessWorkers {
         ports.portsClose(runtime, port);
       },
       portJoin: (name) => ports.portsJoin(runtime, name),
+      isDetachable: (buffer) => buffers.isDetachable?.(buffer) ?? true,
       shareBuffer: (buffer) => {
         const id = shareId(runtime);
         shared.set(id, buffer as SharedArrayBuffer);
@@ -332,6 +349,7 @@ export class HeadlessWorkers {
           : [found.kind, arrayBuffer(found.data) ?? new ArrayBuffer(0)];
       },
       hardwareConcurrency: availableParallelism(),
+      physicalMemory: totalmem() / (1024 * 1024),
     };
   }
 

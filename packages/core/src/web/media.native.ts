@@ -46,6 +46,17 @@ export interface MediaFrame {
   height: Int;
 }
 
+export interface MediaPicture {
+  active: boolean;
+  width: number;
+  height: number;
+}
+
+export interface MediaQuality {
+  total: Int;
+  dropped: Int;
+}
+
 export interface MediaPoster {
   width: number;
   height: number;
@@ -56,10 +67,33 @@ export interface MediaCueRun {
   bold: boolean;
   italic: boolean;
   underline: boolean;
+  through: boolean;
+  color: Array<number>;
+  background: Array<number>;
+  size: number;
+  family: string;
+  shadows: Array<MediaCueShadow>;
+}
+
+export interface MediaCueShadow {
+  x: number;
+  y: number;
+  blur: number;
+  color: Array<number>;
+}
+
+export interface MediaCueOutline {
+  start: number;
+  end: number;
+  width: number;
+  offset: number;
+  style: string;
+  color: Array<number>;
 }
 
 export interface MediaCue {
   runs: Array<MediaCueRun>;
+  outlines: Array<MediaCueOutline>;
   left: number;
   width: number;
   textAlign: string;
@@ -68,11 +102,23 @@ export interface MediaCue {
   lineAlign: string;
 }
 
+export interface MediaSourceFormat {
+  kind: string;
+  codec: string;
+  config: ArrayBuffer;
+  width: number;
+  height: number;
+  channels: number;
+  rate: number;
+}
+
 export interface Media {
   props: {
     kind: string;
     src: string;
+    track: Int;
     controls: boolean;
+    controlsList: string;
     poster: string;
     showPoster: boolean;
     playing: boolean;
@@ -84,6 +130,11 @@ export interface Media {
     position: Array<number>;
     rendering: string;
     cues: Array<MediaCue>;
+    source: Int;
+    tap: Int;
+    sourceDuration: number;
+    sourceEnded: boolean;
+    sourceTracks: Int;
   };
   events: {
     metadata: Event<MediaMetadata>;
@@ -98,11 +149,17 @@ export interface Media {
     seek: Event<MediaTime>;
     fullscreen: Event<MediaFullscreen>;
     poster: Event<MediaPoster>;
+    picture: Event<MediaPicture>;
   };
   methods: {
     seek(time: number): void;
     fullscreen(isActive: boolean): void;
     frame(previous: Int): MediaFrame | null;
+    pictureInPicture(isActive: boolean): void;
+    quality(): MediaQuality;
+    sourceFormat(track: Int, format: Int, described: MediaSourceFormat): void;
+    sourceFrames(track: Int, packed: ArrayBuffer): void;
+    sourceRemove(track: Int, ids: ArrayBuffer): void;
   };
 }
 

@@ -9,7 +9,7 @@ pub enum TabSize {
     Px(f32),
 }
 
-const KEYWORDS: [(&str, &[&str]); 10] = [
+const KEYWORDS: [(&str, &[&str]); 13] = [
     (
         "forced-color-adjust",
         &["auto", "none", "preserve-parent-color"],
@@ -30,6 +30,12 @@ const KEYWORDS: [(&str, &[&str]); 10] = [
         &["normal", "space-all", "space-first", "trim-start"],
     ),
     ("math-style", &["normal", "compact"]),
+    ("ruby-position", &["over", "under"]),
+    ("ruby-overhang", &["auto", "spaces"]),
+    (
+        "ruby-align",
+        &["space-around", "start", "center", "space-between"],
+    ),
     ("math-shift", &["normal", "compact"]),
     (
         "-webkit-text-security",
@@ -140,6 +146,11 @@ impl Emphasis {
 }
 
 fn keyword_slot(name: &str) -> Option<usize> {
+    let name = if name == "-webkit-ruby-position" {
+        "ruby-position"
+    } else {
+        name
+    };
     KEYWORDS.iter().position(|(known, _)| *known == name)
 }
 
@@ -190,7 +201,7 @@ impl Default for Typography {
     }
 }
 
-pub const INHERITED: [&str; 26] = [
+pub const INHERITED: [&str; 30] = [
     "tab-size",
     "forced-color-adjust",
     "text-decoration-skip-ink",
@@ -210,6 +221,10 @@ pub const INHERITED: [&str; 26] = [
     "math-style",
     "math-shift",
     "math-depth",
+    "ruby-position",
+    "-webkit-ruby-position",
+    "ruby-align",
+    "ruby-overhang",
     "text-fit",
     "-webkit-text-fill-color",
     "-webkit-text-stroke-color",
@@ -255,10 +270,13 @@ impl Typography {
 }
 
 pub fn set(text: &mut Typography, name: &str, value: &str, units: &Units, dark: bool) -> bool {
-    let value = if name == "text-justify" && value.eq_ignore_ascii_case("distribute") {
-        "inter-character"
-    } else {
-        value
+    let value = match name {
+        "text-justify" if value.eq_ignore_ascii_case("distribute") => "inter-character",
+        "-webkit-ruby-position" if value.eq_ignore_ascii_case("before") => "over",
+        "-webkit-ruby-position" if value.eq_ignore_ascii_case("after") => "under",
+        "-webkit-ruby-position" => return false,
+        "ruby-overhang" if value.eq_ignore_ascii_case("none") => "spaces",
+        _ => value,
     };
     if let Some(slot) = keyword_slot(name) {
         let Some(index) = KEYWORDS[slot]
@@ -515,6 +533,10 @@ pub fn copy(text: &mut Typography, name: &str, from: &Typography) {
 }
 
 pub fn css_value(text: &Typography, name: &str, current: Rgba) -> Option<String> {
+    if name == "-webkit-ruby-position" {
+        let under = text.keyword(name) == "under";
+        return Some(if under { "after" } else { "before" }.to_owned());
+    }
     if keyword_slot(name).is_some() {
         return Some(text.keyword(name).to_owned());
     }

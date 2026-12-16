@@ -30,6 +30,22 @@ const steps: Array<{
     ],
     env: { SN_ORACLE_SCALE: ORACLE_SCALE },
   },
+  { name: "corpus headless", command: ["pnpm", "run", "corpus", "headless"] },
+  ...[
+    ["ios", "sn-ios"],
+    ["android", "sn-android"],
+  ].map(([lane = "", device = ""]) => ({
+    name: `corpus ${lane}`,
+    command: [
+      "node",
+      "scripts/heavy.ts",
+      `--device=${device}`,
+      "--mem=6000",
+      "node",
+      "scripts/corpus.ts",
+      lane,
+    ],
+  })),
 ];
 
 const results: Array<[string, boolean, number]> = [];

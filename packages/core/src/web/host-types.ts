@@ -4,7 +4,11 @@ export type HostHook = {
   clone?: (value: object) => Array<number>;
   transfer?: (value: object) => Array<number>;
   isDetached?: (value: object) => boolean;
-  create: (values: Array<number>) => object;
+  refuse?: (value: object) => string | null;
+  ports?: (value: object) => Array<object>;
+  untransferred?: string;
+  detached?: (index: number) => string;
+  create: (values: Array<number>, ports: Array<object>) => object;
 };
 
 const hostHooks = new Map<string, HostHook>();

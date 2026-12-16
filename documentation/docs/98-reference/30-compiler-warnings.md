@@ -16,11 +16,11 @@ The plugin checks every declaration in a component's `<style>` block, and the st
 
 These selectors warn:
 
-`::-webkit-input-placeholder`, `::checkmark`, `::cue`, `::cue()`, `::details-content`, `::first-line`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:active-view-transition`, `:active-view-transition-type()`, `:autofill`, `:buffering`, `:current`, `:default`, `:first`, `:first-line`, `:future`, `:interest-source`, `:interest-target`, `:left`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:right`, `:seeking`, `:stalled`, `:target`, `:visited`, `:volume-locked`, `:xr-overlay`
+`::checkmark`, `::details-content`, `::grammar-error`, `::interest-button`, `::picker-icon`, `::picker()`, `::search-text`, `::spelling-error`, `::target-text`, `:autofill`, `:buffering`, `:current`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`, `:xr-overlay`
 
 These at-rules warn:
 
-`@counter-style`, `@function`, `@import`, `@position-try`, `@scope`, `@view-transition`
+`@counter-style`, `@function`
 
 These container features warn:
 
@@ -44,10 +44,8 @@ In a component's markup, the plugin checks each element against the [supported e
 
 These elements warn:
 
-`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<ruby>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<mpath>`, `<set>`, `<usermedia>`
-
-These attributes warn:
-
-`<audio controlslist>`, `<video controlslist>`
+`<camera>`, `<fencedframe>`, `<frame>`, `<frameset>`, `<install>`, `<marquee>`, `<annotation>`, `<annotation-xml>`, `<maction>`, `<math>`, `<merror>`, `<mfrac>`, `<mi>`, `<mmultiscripts>`, `<mn>`, `<mo>`, `<mover>`, `<mpadded>`, `<mphantom>`, `<mprescripts>`, `<mroot>`, `<mrow>`, `<ms>`, `<mspace>`, `<msqrt>`, `<mstyle>`, `<msub>`, `<msubsup>`, `<msup>`, `<mtable>`, `<mtd>`, `<mtext>`, `<mtr>`, `<munder>`, `<munderover>`, `<semantics>`, `<microphone>`, `<animateMotion>`, `<mpath>`, `<usermedia>`
 
 <!-- end generated -->
+
+SVG animation elements (`<animate>`, `<animateTransform>`, and `<set>`) also warn when a static `begin` or `end` value depends on an event or on another animation, as in `begin="click"` or `end="spin.end"`. The native app ignores those values and runs only the time offsets.

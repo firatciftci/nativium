@@ -38,6 +38,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
   private val usedMetrics = Paint.FontMetrics()
+  private val standards = HashMap<Int, Typeface>()
+  private val fontMetrics = java.util.IdentityHashMap<TextPaint, HashMap<Long, Paint.FontMetrics>>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
   private val capsSupport = HashMap<Typeface, Int>()
@@ -53,6 +55,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     variants.clear()
     precise.clear()
     unspaced.clear()
+    fontMetrics.clear()
   }
 
   private fun precise(paint: TextPaint): TextPaint =
@@ -167,7 +170,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       }
     }
 
-  private fun used(segment: Segment, rtl: Boolean, out: FloatArray) {
+  private fun used(segment: Segment, rtl: Boolean, out: FloatArray, primary: () -> Float?) {
     val source = segment.mapped ?: segment.source
     val start = if (segment.mapped == null) segment.start else 0
     val end = segment.mapped?.length ?: segment.end
@@ -175,6 +178,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
       segment.paint.getFontMetrics(usedMetrics)
       extend(usedMetrics, out)
+      typo(usedMetrics, segment.paint.textSize, primary(), out)
       return
     }
     val count = end - start
@@ -184,8 +188,10 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
       val font = glyphs.getFont(index)
       if (font === last) continue
       last = font
-      font.getMetrics(segment.paint, usedMetrics)
-      extend(usedMetrics, out)
+      val key = (font.sourceIdentifier.toLong() shl 32) or ((font.ttcIndex * 31 + (font.axes?.contentHashCode() ?: 0)).toLong() and 0xffffffffL)
+      val known = fontMetrics.getOrPut(segment.paint) { HashMap() }.getOrPut(key) { Paint.FontMetrics().also { font.getMetrics(segment.paint, it) } }
+      extend(known, out)
+      typo(known, segment.paint.textSize, font.file?.let { FontTables.read(it, font.ttcIndex) }?.getOrNull(4), out)
     }
   }
 
@@ -202,11 +208,51 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     out[13] = maxOf(out[13], (ascent + descent + gap - above) / density)
   }
 
+  private fun typo(metrics: Paint.FontMetrics, size: Float, ratio: Float?, out: FloatArray) {
+    if (out.size < 16) return
+    val share = ratio?.takeIf { it > 0f } ?: (-metrics.ascent / (metrics.descent - metrics.ascent))
+    val em = (size * 64).roundToInt() / 64f
+    val ascent = (share * size * 64).roundToInt() / 64f
+    out[14] = maxOf(out[14], ascent / density)
+    out[15] = maxOf(out[15], (em - ascent) / density)
+  }
+
   private fun outlineHeight(paint: TextPaint, glyph: String): Float {
     capPath.reset()
     paint.getTextPath(glyph, 0, 1, 0f, 0f, capPath)
     capPath.computeBounds(capBounds, true)
     return -capBounds.top
+  }
+
+  fun carets(
+    text: String,
+    family: String,
+    size: Float,
+    weight: Int,
+    italic: Boolean,
+    letterSpacing: Float,
+    numeric: Int,
+    features: String,
+    rtl: Boolean,
+    out: FloatArray,
+  ) {
+    val paint = paint(family, size, weight, italic, letterSpacing, numeric, features)
+    var base = 0f
+    for (segment in segments(text, paint, family, weight, italic)) {
+      val width = advance(segment, rtl)
+      val count = segment.end - segment.start
+      val measuring = precise(segment.paint)
+      val raw = if (segment.mapped == null && count > 0) measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, rtl, segment.end) else 0f
+      for (offset in segment.start..segment.end) {
+        val part = when {
+          raw > 0f -> measuring.getRunAdvance(segment.source, segment.start, segment.end, segment.start, segment.end, rtl, offset) / raw * width
+          count > 0 -> width * (offset - segment.start) / count
+          else -> 0f
+        }
+        if (offset < out.size) out[offset] = (base + part) / density
+      }
+      base += width
+    }
   }
 
   fun measure(
@@ -224,14 +270,12 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     if (text.isNotEmpty()) {
       var width = 0f
       val extents = out.size > 13
-      if (extents) {
-        out[12] = 0f
-        out[13] = 0f
-      }
+      if (extents) out.fill(0f, 12, minOf(out.size, 16))
+      val primary by lazy { widths(family, weight, italic, keys[paint])?.getOrNull(4) }
       val rtl = java.text.Bidi(text, java.text.Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT).isRightToLeft
       for (segment in segments(text, paint, family, weight, italic)) {
         width += advance(segment, rtl)
-        if (extents) used(segment, rtl, out)
+        if (extents) used(segment, rtl, out) { primary }
       }
       out[0] = width / density
       if (out.size > 11) {
@@ -273,6 +317,11 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     out[8] = if (modern) paint.underlinePosition / density else 0f
     out[9] = if (modern) paint.underlineThickness / density else 0f
     out[10] = widths?.getOrNull(3)?.takeIf { it > 0f }?.let { it * size } ?: (outlineHeight(paint, "H") / density)
+    if (out.size > 15) {
+      out[14] = 0f
+      out[15] = 0f
+      typo(metrics, paint.textSize, widths?.getOrNull(4), out)
+    }
   }
 
   fun draw(
@@ -427,7 +476,8 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     gapSizes: FloatArray,
     action: (TextPaint, String, Int, Int, Int, Float, Float, Float) -> Unit,
   ) {
-    var cursor = if (rtl) width else 0f
+    val lead = gaps.indexOf(0).let { if (it >= 0) gapSizes[it] else 0f }
+    var cursor = if (rtl) width - lead else lead
     for (segment in segments(text, paint, family, weight, italic)) {
       var start = segment.start
       while (start < segment.end) {
@@ -660,7 +710,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private fun faceSegments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {
     val names = names(family)
-    if (names.none { fonts.faces.containsKey(it) }) return listOf(Segment(0, text.length, paint))
+    if (names.none { fonts.faces.containsKey(it) }) return standard(text, paint, names, weight, italic)
     val out = ArrayList<Segment>()
     var index = 0
     while (index < text.length) {
@@ -679,6 +729,27 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
     return out
   }
+
+  private fun standard(text: String, paint: TextPaint, names: List<String>, weight: Int, italic: Boolean): List<Segment> {
+    val whole = listOf(Segment(0, text.length, paint))
+    val listed = names.filter { resolve(it) != null }.map(::system)
+    if (listed.isEmpty() || listed.first() == "serif" || text.all { it.code < 0x80 }) return whole
+    val serif = variants.getOrPut(paint to standardFace(weight, italic)) { TextPaint(paint).apply { typeface = standardFace(weight, italic) } }
+    val out = ArrayList<Segment>()
+    var index = 0
+    while (index < text.length) {
+      val point = text.codePointAt(index)
+      val next = index + Character.charCount(point)
+      val covered = point < 0x80 || listed.any { FontTables.covers(it, weight, italic, point) != false } || FontTables.covers("serif", weight, italic, point) != true
+      val chosen = if (covered) paint else serif
+      val last = out.lastOrNull()
+      if (last != null && (last.paint === chosen || Character.getType(point) == Character.NON_SPACING_MARK.toInt())) out[out.size - 1] = Segment(last.start, next, last.paint) else out.add(Segment(index, next, chosen))
+      index = next
+    }
+    return if (out.size == 1 && out[0].paint === paint) whole else out
+  }
+
+  private fun standardFace(weight: Int, italic: Boolean): Typeface = standards.getOrPut(weight * 2 + if (italic) 1 else 0) { Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic) }
 
   private fun isSpace(char: Char) = char == ' ' || char == '\u00A0'
 

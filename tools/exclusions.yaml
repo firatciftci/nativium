@@ -1,0 +1,811 @@
+- match: runIf(process.platform === "darwin")
+  kind: environment guard
+  reason: The simulator tests in scripts/heavy.test.ts run only on macOS, where simctl exists. They skip nothing on the Macs that run pnpm fast.
+  track: release
+
+- file: packages/cli/test/frameworks/vm.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: hermes
+- file: packages/cli/test/frameworks/vm.ts
+  match: "(hasVm ? it.concurrent : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: hermes
+- file: packages/cli/test/css-export.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
+- file: packages/cli/test/imported-css.test.ts
+  match: "(hasVm ? it : it.skip)"
+  kind: skip
+  reason: Release bundles run on the Hermes VM only when our Hermes build is installed on macOS (pnpm hermes).
+  track: frameworks
+- file: packages/core/test/reference-error.test.ts
+  match: reports an unresolvable reference in Hermes
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+- file: packages/core/test/resource-management.test.ts
+  match: runs using declarations and disposable stacks in Hermes
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+- file: packages/core/test/stack.test.ts
+  match: shows built-in frames in Hermes stacks
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+- file: packages/core/test/stack.test.ts
+  match: names the receiver of a method call in Hermes stacks
+  kind: environment guard
+  reason: Needs the Hermes VM from our Hermes build (pnpm hermes).
+  track: hermes
+
+- file: packages/core/test/wasm-wpt.test.ts
+  match: it.skipIf(!hasWpt())
+  kind: environment guard
+  reason: Needs the WPT checkout that pnpm wasm:wpt makes in ~/.cache/nativium/wpt-src, or SN_WPT.
+  track: wasm
+- file: packages/core/test/wasm-wpt.test.ts
+  match: gc/exported-object.tentative.any.js
+  kind: known difference
+  reason: Node V8 can't make a proxy refuse private fields, so headless WebAssembly GC objects accept them; the Hermes hosts match Chromium.
+  track: hermes
+- file: packages/core/test/wasm-wpt.ts
+  match: esm-integration
+  kind: dropped WPT file
+  reason: Needs module loading from a server, which the WPT runner doesn't provide.
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: idlharness.any.js
+  kind: dropped WPT file
+  reason: Fetches IDL files, which the WPT runner doesn't serve.
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/js-promise-integration.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/notraps.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/rejects.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: scripts/wasm-device.ts
+  match: atomics
+  kind: known difference
+  reason: On iOS, Pulley runs modules compiled at run time (every module in the dev app) and rejects threads, as upstream Wasmtime does, so the dev passes expect the CompileError; the release pass compiles the module ahead of time and matches Chromium.
+  track: wasm
+- file: scripts/wasm-device.ts
+  match: threads
+  kind: known difference
+  reason: On iOS, Pulley runs modules compiled at run time (every module in the dev app) and rejects threads, as upstream Wasmtime does, so the dev passes expect the CompileError; the release pass compiles the module ahead of time and matches Chromium.
+  track: wasm
+
+- file: packages/core/test/webgl-chromium.test.ts
+  match: describe.skipIf(!hasAngle)
+  kind: environment guard
+  reason: Needs the ANGLE build (pnpm gpu:angle).
+  track: gpu
+- file: packages/core/test/webgpu-chromium.test.ts
+  match: describe.skipIf(headlessWebGPU() == null)
+  kind: environment guard
+  reason: Needs the Dawn build (pnpm gpu:dawn).
+  track: gpu
+- file: packages/core/test/cts.test.ts
+  match: the WebGPU CTS against Chromium
+  kind: environment guard
+  reason: Needs the WebGPU CTS checkout (pnpm gpu:cts).
+  track: gpu
+- file: packages/core/test/khronos.test.ts
+  match: khronos WebGL conformance against Chromium
+  kind: environment guard
+  reason: Needs the Khronos WebGL conformance checkout (pnpm gpu:khronos).
+  track: gpu
+- file: packages/core/test/webgpu-chromium.test.ts
+  match: '.filter((name) => name !== "fragment_depth")'
+  kind: fixture filter
+  reason: fragment_depth is the one extra WGSL feature that Chromium's --enable-unsafe-webgpu flag turns on.
+  track: gpu
+
+- file: packages/core/test/webrtc-chromium.test.ts
+  match: describe.runIf(isAvailable)
+  kind: environment guard
+  reason: Needs the libwebrtc build (pnpm webrtc:build).
+  track: webrtc
+- file: packages/core/test/webrtc-media-chromium.test.ts
+  match: describe.runIf(headlessWebRTC() != null)
+  kind: environment guard
+  reason: Needs the libwebrtc build (pnpm webrtc:build).
+  track: webrtc
+- file: packages/core/test/webrtc-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the libwebrtc build and the WebRTC WPT checkout (pnpm webrtc:wpt).
+  track: webrtc
+- file: packages/core/test/webaudio-wpt.test.ts
+  match: it.skipIf(!isReady)
+  kind: environment guard
+  reason: Needs the WPT webaudio checkout (pnpm webaudio:wpt).
+  track: media
+
+- file: packages/ui/test/dialog.test.ts
+  match: names the dialog from the host's aria-labelledby
+  kind: expected failure
+  reason: The dialog doesn't take its accessible name from aria-labelledby on its host element yet.
+  track: ui
+
+- file: tools/oracle/test/harness.ts
+  match: it.fails(name, body, timeout)
+  kind: expected failure
+  reason: The oracle harness's fails() helper; each known difference that uses it has its own entry.
+  track: webapi
+- file: tools/oracle/test/selection.ts
+  match: fails(name, async () => {
+  kind: expected failure
+  reason: Runs the DIFFERENT map of known selection differences; each has its own entry.
+  track: webapi
+- file: tools/oracle/test/selection.ts
+  match: caret from point on a submit input
+  kind: known difference
+  reason: caretPositionFromPoint on a submit input answers differently from Chromium.
+  track: webapi
+- file: tools/oracle/test/platform.test.ts
+  match: it.skipIf(probes[name] === undefined)
+  kind: environment guard
+  reason: Skips the probes that a profile's Safari or Chrome capture doesn't have; pnpm capture-platform records them.
+  track: webapi
+- file: tools/oracle/test/platform.test.ts
+  match: it.runIf(profile === "ios" && probes.hardwareKeys !== undefined)
+  kind: environment guard
+  reason: Runs only for the iOS profile when its capture has the hardware key table.
+  track: webapi
+
+- file: packages/core/test/fixtures/indexeddb/shape.js
+  match: '.filter((n) => !n.startsWith("_"))'
+  kind: fixture filter
+  reason: Leaves out the engine's underscore-prefixed internal members, which Chromium doesn't have.
+  track: webapi
+- file: packages/core/test/fixtures/indexeddb/shape.js
+  match: '(n) => n !== "constructor" && !n.startsWith("_")'
+  kind: fixture filter
+  reason: Leaves out the engine's underscore-prefixed internal members, which Chromium doesn't have.
+  track: webapi
+- file: packages/core/test/fixtures/indexeddb/shape.js
+  match: 'shape(upgrade, "IDBVersionChangeEvent", ['
+  kind: fixture filter
+  reason: Compares only newVersion and oldVersion, leaving out IDBVersionChangeEvent's own properties.
+  track: webapi
+- file: packages/core/test/fixtures/worker-scope/sync.js
+  match: '.filter((n) => n !== "paymentManager")'
+  kind: fixture filter
+  reason: ServiceWorkerRegistration.paymentManager is after 1.0.
+  track: webapi
+- file: packages/core/test/fixtures/worker-scope/shared.js
+  match: '.filter((n) => n !== "PERSISTENT" && n !== "TEMPORARY")'
+  kind: fixture filter
+  reason: The legacy FileSystem constants that Chromium still puts on worker scopes, which Nativium doesn't ship.
+  track: webapi
+
+- file: crates/core/tests/restyle.rs
+  match: fn class_toggle_benchmark
+  kind: ignored
+  reason: A benchmark, run by hand with cargo test --release --test restyle -- --ignored --nocapture.
+  track: perf
+- file: crates/core/tests/restyle.rs
+  match: fn root_custom_property_benchmark
+  kind: ignored
+  reason: A benchmark, run by hand with cargo test --release --test restyle -- --ignored --nocapture.
+  track: perf
+- file: crates/core/tests/restyle.rs
+  match: fn container_size_benchmark
+  kind: ignored
+  reason: A benchmark, run by hand with cargo test --release --test restyle -- --ignored --nocapture.
+  track: perf
+- file: crates/core/tests/animation.rs
+  match: fn measure_frame_cost
+  kind: ignored
+  reason: A release-mode frame cost measurement, run by hand.
+  track: perf
+- file: scripts/device-paint.ts
+  match: .paged
+  kind: tolerance
+  reason: "On Android, probe 15 (::column::scroll-marker) compares against Chromium while Chrome on the device is older than 159. Chrome 145 marks the last column marker current after the :target probe's fragment navigation, though the scroller's scrollLeft stays 0. Without the navigation it marks the first, as Chromium 159 and the core do."
+  track: css
+- file: scripts/device-paint.ts
+  match: "#sn-paint .vmarks .lr li"
+  kind: tolerance
+  reason: "On iOS, probe 25 compares against Chromium with Safari's font metrics forced through @font-face overrides. At 15px, Chromium's 15% ascent adjustment lets the override reach an ascent of 44 or 46 device pixels but not Safari's 45, so the markers of the two 15px vertical lists may sit 1 device pixel off in either direction. Only those marker areas get the shift; everything else in the probe compares exactly."
+  track: css
+- file: scripts/device-paint.ts
+  match: .imaged
+  kind: tolerance
+  reason: "On Android emulators whose Chrome draws through SwiftShader, probe 38 allows up to 20 wrong pixels. Chrome there draws border-image space and round tiles at fractional positions with antialiased edges, while Chrome on a GPU (real phones and the host-GPU emulators) draws them on whole pixels, as the Android host does. Other renderers compare exactly."
+  track: css
+- file: scripts/device-paint.ts
+  match: .bio
+  kind: tolerance
+  reason: "On Android emulators whose Chrome draws through SwiftShader, the probe for image-orientation on border-image and mask images allows up to 16 wrong pixels. Chrome there draws the stretched border-image slices at fractional device positions with jagged edges, while the Android host draws them on whole pixels. The mask in the same probe, and every other renderer, compare exactly."
+  track: css
+- file: scripts/device-paint.ts
+  match: .mp
+  kind: tolerance
+  reason: "On Android emulators whose Chrome draws through SwiftShader, the motion path probe allows up to 30 wrong pixels. Chrome there draws the box that offset-rotate turns by 90 degrees at a fractional device position with antialiased edges, while the Android host draws it on whole pixels. The translated box in the same probe, and every other renderer, compare exactly."
+  track: css
+- file: tools/oracle/test/smil.test.ts
+  match: getBoundingClientRect()
+  kind: tolerance
+  reason: "Chromium samples SMIL animations in single precision, so boxes that an animation moves or transforms can sit up to 0.0001px away from the core's double-precision sample. Computed values and every other box compare exactly."
+  track: css
+
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform-readable.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc-encoded-transform/sframe-transform-buffer-source.html
+  kind: dropped WPT file
+  reason: Its iframe loads the dev app on devices (deferred bug in NOTES).
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RollbackEvents.https.html
+  kind: dropped WPT file
+  reason: Times out with real tracks, because rollback doesn't remove the transceiver a remote offer created, and remote tracks don't mute.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpEncodingParameters-codec-opus-stereo.https.html
+  kind: dropped WPT file
+  reason: Times out once fake audio flows.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpReceiver-audio-jitterBufferTarget-stats.https.html
+  kind: dropped WPT file
+  reason: Passes headless, but the harness errors on both devices.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCCertificate-postMessage.html
+  kind: dropped WPT file
+  reason: The harness errors on iOS.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCPeerConnection-video-element-loadedmetadata-event.html
+  kind: dropped WPT file
+  reason: The harness errors on iOS.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCCertificate.html
+  kind: dropped WPT file
+  reason: The harness errors on Android.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpReceiver-video-anyCodec.html
+  kind: dropped WPT file
+  reason: Needs H264, which the Android emulator doesn't have.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCSctpTransport-maxChannels.html
+  kind: dropped WPT file
+  reason: Races on Android, where maxChannels is null after the transport connects once.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: webrtc/RTCRtpSender-maxFramerate.https.html
+  kind: dropped WPT file
+  reason: The frame rate it measures depends on the machine's load.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/BrowserCaptureMediaStreamTrack-cropTo.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/BrowserCaptureMediaStreamTrack-restrictTo.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/enumerateDevices-with-navigation.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-iframe-transfer.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrack-iframe-audio-transfer.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/parallel-capture-requests.https.html
+  kind: dropped WPT file
+  reason: Chromium times out or needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/historical.https.html
+  kind: dropped WPT file
+  reason: Chromium still has webkitMediaStream.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaDevices-after-discard.https.html
+  kind: dropped WPT file
+  reason: Needs iframes.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStream-MediaElement-preload-none.https.html
+  kind: dropped WPT file
+  reason: The video element path, not looked at yet.
+  track: webrtc
+- file: packages/core/test/fixtures/webrtc-wpt-subset.json
+  match: mediacapture-streams/MediaStreamTrackEvent-constructor.https.html
+  kind: dropped WPT file
+  reason: Needs AudioContext.
+  track: webrtc
+
+- file: packages/core/test/fixtures/file-system/behavior.js
+  match: '"closedAfterFail",'
+  kind: fixture filter
+  reason: Logs only the error's name for close() on a stream that a bad write errored, not its message.
+  track: webapi
+
+- file: scripts/device-text.ts
+  match: '`"Times New Roman", serif`,'
+  kind: fixture filter
+  reason: The real-font structure probe names Times New Roman in place of the generic serif, which maps to different faces on each platform.
+  track: css
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Checked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Unchecked box" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio one" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Radio two" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: - staticText "Input switch" [staticText]'
+  kind: known difference
+  reason: Safari also exposes the text of a label that wraps a checkbox, radio, or switch as static text after the control, so VoiceOver reads the name twice; Chrome and desktop Chromium drop it, and Nativium follows them (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: + button "Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details, Closed details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Closed details" value="▶ Closed details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details, Open details" [button]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'lists: - button "Open details" value="▼ Open details" [button staticText]'
+  kind: known difference
+  reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
+  track: a11y
+- file: scripts/device-a11y.ts
+  match: 'fields: + Spinner "" text="#FF0000" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android shows an input of type color as "#00000000" because it never fills in the color value it reads (kColorValue stays 0), which is a Chrome bug. Nativium shows the real value (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - Spinner "" text="#00000000" [clickable focusable]'
+  kind: known difference
+  reason: Chrome 145 on Android shows an input of type color as "#00000000" because it never fills in the color value it reads (kColorValue stays 0), which is a Chrome bug. Nativium shows the real value (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - staticText "Two\nlines" [staticText]'
+  kind: known difference
+  reason: Safari's dump repeats a textarea's text as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: + other "Volume" value="4" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: + other "ARIA slider" value="thirty percent" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: + other "Spinner" value="3" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - slider "Volume" value="4" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - slider "ARIA slider" value="thirty percent" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - slider "Spinner" value="3" [adjustable]'
+  kind: known difference
+  reason: XCUITest types Safari's ranges as slider from a private attribute and the host's as other. Both carry the adjustable trait with the same label and value, so VoiceOver announces and adjusts them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + other "Color" value="dark red" [bit40]'
+  kind: known difference
+  reason: XCUITest types Safari's color input as colorWell from a private attribute and the host's as other. Both have the pop-up button trait that WebKit gives a color well and the same label and color name (UIColor.accessibilityName), so VoiceOver announces them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - colorWell "Color" value="dark red" [bit40]'
+  kind: known difference
+  reason: XCUITest types Safari's color input as colorWell from a private attribute and the host's as other. Both have the pop-up button trait that WebKit gives a color well and the same label and color name (UIColor.accessibilityName), so VoiceOver announces them the same way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: square
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: sawtooth
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: triangle
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: curve
+  kind: tolerance
+  reason: A setValueCurveAtTime curve that ends between two sample frames ends one frame early in the Web Audio engine, so the last frame inside the curve reads its final value where Chromium still interpolates (2.3e-4 in the probe). Every other offline render compares within 1e-4.
+  track: media
+- file: packages/core/test/mse-chromium.test.ts
+  match: canConstructInDedicatedWorker
+  kind: fixture filter
+  reason: MediaSource doesn't run in dedicated workers yet (MediaSourceHandle), so MediaSource.canConstructInDedicatedWorker is false where Chromium returns true. The surface test leaves that line out until the media track adds worker MSE.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source webm
+  kind: fixture filter
+  reason: Media Source Extensions accept fragmented MP4 only, so decodingInfo reports WebM for media-source as unsupported where Chromium supports it. The test leaves that line out until SourceBuffer parses WebM.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source mp3
+  kind: fixture filter
+  reason: Media Source Extensions accept fragmented MP4 only, so decodingInfo reports MP3 for media-source as unsupported where Chromium supports it. The test leaves that line out until SourceBuffer parses MPEG audio.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: key system
+  kind: fixture filter
+  reason: There is no Encrypted Media Extensions support, so a decodingInfo request with a keySystemConfiguration answers unsupported where Chromium grants Clear Key access.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source hevc
+  kind: fixture filter
+  reason: Chrome on Android reports HEVC as supported when the phone has a hardware HEVC decoder, and the hosts decode HEVC in hardware, so decodingInfo answers supported. The Chromium build that the tests drive has no HEVC decoder and answers unsupported.
+  track: media
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + android.app.ActionBar$Tab "" text="First tab" [clickable focusable selected]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + android.app.ActionBar$Tab "" text="Second tab" [clickable focusable]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - View "" text="First tab" [clickable focusable selected]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - View "" text="Second tab" [clickable focusable]'
+  kind: known difference
+  reason: Chrome presents a tab as a plain View with a role description from its own localized strings; Nativium keeps android.app.ActionBar$Tab, which TalkBack announces as a tab in the user's language without shipping Chrome's translations.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + EditText "" text="••••••" hint="Password" [clickable focusable password]'
+  kind: known difference
+  reason: Chrome hands a password field's clear text to accessibility services and also exposes the masked inner text; Nativium's field is Android's own EditText, which withholds a password's text unless the user turns on spoken passwords.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - EditText "" text="secret" hint="Password" [clickable focusable password]'
+  kind: known difference
+  reason: Chrome hands a password field's clear text to accessibility services and also exposes the masked inner text; Nativium's field is Android's own EditText, which withholds a password's text unless the user turns on spoken passwords.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - TextView "" text="••••••"'
+  kind: known difference
+  reason: Chrome hands a password field's clear text to accessibility services and also exposes the masked inner text; Nativium's field is Android's own EditText, which withholds a password's text unless the user turns on spoken passwords.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + button "First tab" [button selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + button "Second tab" [button bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - button "First tab" [selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + button "Report Close report" [button selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + button "Summary" [button bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - button "Report Close report" [selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - button "Summary" [bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - button "Second tab" [bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + other "x squared"'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: - other "x squared" [bit42]'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + textField "Read only" value="Fixed" [bit18]'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - textField "Read only" value="Fixed" [bit18 bit51]'
+  kind: known difference
+  reason: Safari's accessibility runtime adds this trait bit (1 << 42 for math, 1 << 51 for read-only fields) outside WebKit's wrapper; Nativium uses public traits and sets only the four bits WebKit defines (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="ARIA button"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="Button"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'controls: + TextView "" text="Mixed box"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: + TextView "" text="9:30 AM"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'selects: + TextView "" text="Option two"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Alert text"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Described button"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'widgets: + TextView "" text="Status text"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="Before "'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text="Generated"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'names: + TextView "" text=" after"'
+  kind: tolerance
+  reason: Chrome 145 on Android showed this inline text row in only one of the last three captures of the page with full renderer accessibility, so the baseline leaves it out and accepts the host either way (coordinator decision, 2026-12-16).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'fields: - TextView ""'
+  kind: known difference
+  reason: Chrome on Android exposes the space between two inline fields as an empty TextView where the line wraps. The row has no text and can't take focus, so TalkBack never reaches it, and Nativium leaves it out.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'ranges: - TextView "" text="Output text"'
+  kind: known difference
+  reason: Chromium makes a node whose children are all text a leaf on Android (BrowserAccessibilityAndroid::ComputeIsLeaf), so an output element should expose no text child. Chrome 145 still showed the child in two of three captures, and it showed the same child for role=status in one of three, so Nativium follows the source.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: "flow closing: +   toggle dialog"
+  kind: tolerance
+  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: "flow closing: -   toggle dialog"
+  kind: tolerance
+  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: "flow closing: +   close dialog"
+  kind: tolerance
+  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: "flow closing: -   close dialog"
+  kind: tolerance
+  reason: The HTML standard queues the toggle and close events of a closing dialog on different task sources, and Chrome 145 fired them in either order across captures, so either order is accepted.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app counter: + click on "Reset": ok focus=Button "Reset" input=page'
+  kind: tolerance
+  reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'app counter: - click on "Reset": ok focus=page input=page'
+  kind: tolerance
+  reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/corpus.ts
+  match: d3
+  kind: upstream
+  reason: "In a release build the d3 route fails identically in the web production build: d3 7.9.2 declares sideEffects false, so Rolldown, Rollup, webpack, and esbuild all drop its re-export of d3-transition, and selection.transition is undefined. https://github.com/d3/d3/issues/4151"
+  track: corpus
+- file: packages/core/test/shared-memory.test.ts
+  match: describe.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The Windows headless host has no V8 buffer helper, so a shared memory's SharedArrayBuffer doesn't grow in place there (NOTES, 2026-12-16).
+  track: hermes
+- file: packages/core/test/v8-buffers.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The Windows headless host has no V8 buffer helper for resizable, growable, or non-detachable buffers (NOTES, 2026-12-16).
+  track: hermes
+- file: packages/core/test/wasm-resize.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The Windows headless host has no V8 buffer helper for resizable, growable, or non-detachable buffers (NOTES, 2026-12-16).
+  track: hermes
+- file: scripts/adb.test.ts
+  match: describe.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The test stands in for adb with a shell script, which Windows can't run, and scripts/adb.ts serves the Macs and the Linux machine that drive emulators.
+  track: perf
+- file: scripts/simctl.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The test stands in for xcrun with a shell script, which Windows can't run, and simctl exists only on macOS.
+  track: perf
+- file: scripts/heavy.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: These tests send POSIX signals to heavy.ts and its child and read the lease's process group, which Windows doesn't have; heavy.ts runs on the Macs and the Linux machine.
+  track: perf

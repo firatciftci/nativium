@@ -59,6 +59,7 @@ struct Placement {
     size: [f32; 2],
     offset: [f32; 2],
     perspective: Option<Matrix>,
+    motion: Option<Matrix>,
 }
 
 fn value_of(style: &ComputedStyle, property: u8, placement: &Placement) -> Vec<f32> {
@@ -68,7 +69,7 @@ fn value_of(style: &ComputedStyle, property: u8, placement: &Placement) -> Vec<f
     if !style.paint.has_transform() || style.display == Display::Inline {
         return paint::IDENTITY_PROJECTIVE.to_vec();
     }
-    let local = paint::full_matrix(&style.paint, placement.size);
+    let local = paint::full_matrix(&style.paint, placement.size, placement.motion.as_ref());
     let placed = stack::placed(&local, placement.offset, placement.perspective.as_ref());
     let shifted: Projective = paint::project(
         &paint::shift(-placement.offset[0], -placement.offset[1]),
@@ -169,14 +170,20 @@ impl Core {
             size: [node.frame.width, node.frame.height],
             offset: [node.frame.x, node.frame.y],
             perspective: self.perspective_of(index),
+            motion: self.style(id).and_then(|style| self.motion(node, style)),
         })
     }
 
     pub fn compositor(&mut self) -> Vec<Track> {
-        self.update();
+        self.frame_update();
         let mut current: Vec<((NodeId, u8), Exported, Span)> = Vec::new();
         if !self.animation.frozen() {
             for id in self.animation.targets() {
+                if self.styles[id].as_ref().is_some_and(|style| {
+                    !style.paint.filters.is_empty() || !style.paint.backdrop.is_empty()
+                }) {
+                    continue;
+                }
                 let Some(placement) = self.placement(id) else {
                     continue;
                 };
@@ -224,6 +231,15 @@ impl Core {
             }
         }
         out.sort_by_key(|track| (track.node, track.property));
+        self.host_played = self
+            .animation
+            .targets()
+            .into_iter()
+            .filter(|&id| {
+                self.animation
+                    .plays_on_host(id, |group| self.exported.contains_key(&(id, group)))
+            })
+            .collect();
         out
     }
 
@@ -233,10 +249,12 @@ impl Core {
         exported: &Exported,
         span: Span,
     ) -> Option<Track> {
+        let motion = self.placement(id).and_then(|placement| placement.motion);
         let placement = Placement {
             size: exported.size,
             offset: exported.offset,
             perspective: exported.perspective,
+            motion,
         };
         let parent = self.tree.node(id).parent.filter(|_| id != HTML);
         let initial;

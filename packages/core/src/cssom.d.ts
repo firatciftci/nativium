@@ -23,9 +23,9 @@ declare module "@acemir/cssom" {
   }
 
   export class CSSRule {
-    readonly cssText: string;
     readonly parentRule: CSSRule | null;
     readonly parentStyleSheet: CSSStyleSheet | null;
+    get cssText(): string;
   }
 
   export class CSSKeyframeRule extends CSSRule {}
@@ -35,6 +35,36 @@ declare module "@acemir/cssom" {
   export class CSSPropertyRule extends CSSRule {}
 
   export class CSSStyleRule extends CSSRule {}
+
+  export class CSSGroupingRule extends CSSRule {
+    get cssRules(): CSSRuleList;
+  }
+
+  export class CSSConditionRule extends CSSGroupingRule {}
+
+  export class CSSMediaRule extends CSSConditionRule {
+    get media(): MediaList;
+  }
+
+  export class CSSSupportsRule extends CSSConditionRule {
+    conditionText: string;
+  }
+
+  export class CSSCounterStyleRule extends CSSRule {}
+
+  export class CSSLayerBlockRule extends CSSGroupingRule {}
+
+  export class CSSLayerStatementRule extends CSSRule {}
+
+  export class CSSImportRule extends CSSRule {
+    readonly href: string;
+    readonly media: MediaList;
+    readonly layerName: string | null;
+    readonly supportsText: string | null;
+    readonly styleSheet: CSSStyleSheet | null;
+  }
+
+  export class CSSPositionTryRule extends CSSRule {}
 
   export class CSSStyleSheet extends StyleSheet {
     readonly ownerRule: CSSRule | null;
@@ -53,4 +83,12 @@ declare module "@acemir/cssom" {
   ): CSSStyleSheet;
 
   export function setCSSStyleDeclaration(type: new () => object): void;
+
+  export function setOpaqueAtRule(
+    parse: (
+      text: string,
+      context: "top" | "group" | "style",
+      sheet: CSSStyleSheet,
+    ) => CSSRule | null,
+  ): void;
 }
