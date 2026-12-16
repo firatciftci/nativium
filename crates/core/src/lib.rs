@@ -1073,6 +1073,10 @@ impl Core {
         &self.title
     }
 
+    pub fn base_url(&self) -> Option<&url::Url> {
+        self.base_url.as_ref()
+    }
+
     pub fn set_env(&mut self, env: Env) {
         let old = std::mem::replace(&mut self.env, env);
         device::set_env(&env);
@@ -1815,7 +1819,10 @@ impl Core {
                     self.a11y.mark(&self.tree, args[0], false);
                     self.layout.invalidate(&self.tree, args[0]);
                 }
-                op::SET_BASE_URL => self.base_url = url::Url::parse(text(args[0])?).ok(),
+                op::SET_BASE_URL => {
+                    self.base_url = url::Url::parse(text(args[0])?).ok();
+                    self.a11y.invalidate();
+                }
                 op::SET_TITLE => {
                     text(args[0])?.clone_into(&mut self.title);
                     self.a11y.mark(&self.tree, HTML, false);

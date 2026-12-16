@@ -561,7 +561,7 @@ fn track_tokens(list: &str) -> Vec<String> {
 
 fn grid_template(style: &ComputedStyle, resolved_rows: &str, resolved_columns: &str) -> String {
     let specified = |template: &crate::grid::Template, resolved: &str| {
-        if template.components.is_empty() {
+        if template.components.is_empty() && !template.subgrid {
             resolved.to_owned()
         } else {
             crate::grid::merged_template_css(template)

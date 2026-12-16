@@ -77,3 +77,5 @@
 <datalist id="dl"><option value="A"></option></datalist>
 <details open><summary>More</summary>Inner</details>
 <details><summary>Closed</summary></details>
+<div draggable="true">Draggable</div>
+<div popover="manual" {@attach (node) => node.showPopover()}>Popover text</div>

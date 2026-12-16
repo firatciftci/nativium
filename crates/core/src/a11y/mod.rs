@@ -1510,7 +1510,9 @@ impl Accessibility {
                 let header = children.remove(index);
                 let at = children
                     .iter()
-                    .position(|&child| display(child) != Some(Display::TableCaption))
+                    .position(|&child| {
+                        display(child).is_some_and(|display| display != Display::TableCaption)
+                    })
                     .unwrap_or(children.len());
                 children.insert(at, header);
             }
@@ -1724,6 +1726,14 @@ impl Accessibility {
                 Some(Role::Row) if ctx.layout_table => Some(Role::LayoutTableRow),
                 Some(Role::Cell | Role::ColumnHeader | Role::RowHeader) if ctx.layout_table => {
                     Some(Role::LayoutTableCell)
+                }
+                Some(Role::GenericContainer)
+                    if element.aria("role").is_none()
+                        && ["popover", "autofocus", "draggable"]
+                            .iter()
+                            .any(|attr| element.attr(attr).is_some()) =>
+                {
+                    Some(Role::Group)
                 }
                 role => role,
             };
@@ -2123,7 +2133,10 @@ impl Accessibility {
             (Role::Image, "img") => element.attr("src"),
             _ => None,
         } {
-            node.set_url(url);
+            match names.core.base_url().and_then(|base| base.join(url).ok()) {
+                Some(resolved) => node.set_url(String::from(resolved)),
+                None => node.set_url(url),
+            }
         }
         if let Some(range) = range_of(element, role) {
             if range.has_now {
