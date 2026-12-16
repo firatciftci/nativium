@@ -34,7 +34,8 @@ type Recorded = {
   files: Record<string, { deps: Array<number> }>;
 };
 
-const VERSION = 1;
+const VERSION = 2;
+const BUILT = /^crates\/node\/npm\/[^/]+\/[^/]+\.(?:node|dylib|so|dll)$/;
 const PROVIDED: Record<string, (() => string) | null> = {
   chromium: null,
   chromiumLauncher: null,
@@ -61,16 +62,54 @@ function digest(data: string | Buffer): string {
   return createHash("sha256").update(data).digest("hex").slice(0, 24);
 }
 
+function sourcesOfBuilt(): string {
+  const known = memo.get("built");
+  if (known != null) return known;
+  const value = digest(
+    filesOf([
+      "crates",
+      "vendor",
+      "Cargo.toml",
+      "Cargo.lock",
+      "scripts/build-node.ts",
+      "scripts/webrtc",
+    ]) + execFileSync("rustc", ["-V"], { cwd: root, encoding: "utf8" }),
+  );
+  memo.set("built", value);
+  return value;
+}
+
+function ignoredOf(names: Array<string>): Set<string> {
+  try {
+    return new Set(
+      execFileSync("git", ["check-ignore", "--stdin"], {
+        cwd: root,
+        encoding: "utf8",
+        input: names.join("\n"),
+      }).split("\n"),
+    );
+  } catch {
+    return new Set();
+  }
+}
+
 function pathPrint(name: string): string {
   const full = path.join(root, name);
   const stat = statSync(full, { throwIfNoEntry: false });
   if (stat == null) return "absent";
   if (!stat.isFile() && !stat.isDirectory()) return "other";
-  if (stat.isFile()) return digest(readFileSync(full));
+  if (stat.isFile())
+    return BUILT.test(name)
+      ? `built ${sourcesOfBuilt()}`
+      : digest(readFileSync(full));
   const names = readdirSync(full, { withFileTypes: true }).map(
     (entry) => `${entry.name}${entry.isDirectory() ? "/" : ""}`,
   );
-  return `dir ${digest(names.toSorted(byName).join("\n"))}`;
+  const skipped = ignoredOf(names.map((entry) => path.posix.join(name, entry)));
+  const kept = names.filter(
+    (entry) => !skipped.has(path.posix.join(name, entry)),
+  );
+  return `dir ${digest(kept.toSorted(byName).join("\n"))}`;
 }
 
 function fingerprint(key: string): string {

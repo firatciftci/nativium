@@ -304,6 +304,7 @@ function bootSimulator(udid: string): void {
 function readRemote(): {
   host: string;
   start: string;
+  stop: string;
   ports: Record<string, number>;
 } | null {
   try {
@@ -312,7 +313,12 @@ function readRemote(): {
         path.join(os.homedir(), ".config", "nativium", "emulators.json"),
         "utf8",
       ),
-    ) as { host: string; start: string; ports: Record<string, number> };
+    ) as {
+      host: string;
+      start: string;
+      stop: string;
+      ports: Record<string, number>;
+    };
   } catch {
     return null;
   }
@@ -380,8 +386,13 @@ function stopStaleApps(serial: string): void {
 }
 
 async function bootRemote(name: string, serial: string): Promise<void> {
-  if (remote == null || isBooted(serial)) return;
-  output("ssh", [remote.host, remote.start.split("{name}").join(name)]);
+  if (remote == null) return;
+  const { host, start, stop } = remote;
+  process.on("exit", () => {
+    output("ssh", [host, stop.split("{name}").join(name)]);
+  });
+  if (isBooted(serial)) return;
+  output("ssh", [host, start.split("{name}").join(name)]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {
     if (Date.now() > deadline)
