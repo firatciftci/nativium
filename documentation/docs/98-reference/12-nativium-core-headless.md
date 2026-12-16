@@ -273,6 +273,7 @@ export type HeadlessAXNode = {
   ariaRole?: true;
   current?: string;
   haspopup?: string;
+  roledescription?: string;
   orientation?: "horizontal" | "vertical";
   level?: number;
   posinset?: number;

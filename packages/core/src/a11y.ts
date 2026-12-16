@@ -20,6 +20,7 @@ export type AXState = {
   ariaRole?: true;
   current?: string;
   haspopup?: string;
+  roledescription?: string;
   orientation?: "horizontal" | "vertical";
   level?: number;
   posinset?: number;
@@ -301,6 +302,14 @@ function tags(reader: Reader, record: AXRecord): void {
       }
       case 25: {
         record.nameFrom = pick(NAME_SOURCES, reader.u8());
+        break;
+      }
+      case 26: {
+        record.roledescription = reader.text();
+        break;
+      }
+      case 27: {
+        reader.u32();
         break;
       }
       case 23: {
