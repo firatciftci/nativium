@@ -10,7 +10,6 @@ import {
   childElements,
   document,
   interfaces,
-  nativeHost,
   onFlush,
   setNaturalSize,
   slots,
@@ -29,9 +28,16 @@ import {
 } from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
-import { setRangesFactory, sourceAt } from "#web/media-source-link";
+import {
+  handleLink,
+  newTimeRanges,
+  sizeAt,
+  sourceAt,
+  TimeRanges,
+} from "#web/media-source-link";
 import MediaView from "#web/media.native";
 import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
+import { playability } from "#web/playability";
 import { imageLoaded } from "#web/rendering";
 import { presentation } from "./canvas.ts";
 import { elementPolicies } from "./csp.ts";
@@ -78,67 +84,6 @@ const CONSTANTS = {
   HAVE_ENOUGH_DATA: ENOUGH,
 };
 
-const COMMON_TYPES = new Set([
-  "video/mp4",
-  "audio/mp4",
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/aac",
-  "audio/x-m4a",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/wave",
-  "application/vnd.apple.mpegurl",
-  "application/x-mpegurl",
-]);
-const OPEN_TYPES = new Set([
-  "video/webm",
-  "audio/webm",
-  "video/ogg",
-  "audio/ogg",
-  "audio/flac",
-]);
-const APPLE_TYPES = new Set(["video/quicktime", "video/x-m4v"]);
-const ANDROID_TYPES = new Set([
-  "video/mp4",
-  "audio/mp4",
-  "audio/x-m4a",
-  "video/x-m4v",
-  "video/3gpp",
-  "video/webm",
-  "audio/webm",
-  "video/x-matroska",
-  "audio/x-matroska",
-  "video/ogg",
-  "audio/ogg",
-  "application/ogg",
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/aac",
-  "audio/wav",
-  "audio/x-wav",
-  "audio/flac",
-  "application/vnd.apple.mpegurl",
-  "application/x-mpegurl",
-  "audio/mpegurl",
-  "audio/x-mpegurl",
-]);
-const ANDROID_IMPLIED = new Set([
-  "audio/mpeg",
-  "audio/mp3",
-  "audio/aac",
-  "audio/flac",
-]);
-const CODECS = [/^avc[13]\./, /^mp4a\./, /^mp3$/, /^flac$/, /^hvc1|^hev1/];
-const OPEN_CODECS = [
-  /^opus$/,
-  /^vorbis$/,
-  /^vp8(?:\.|$)/,
-  /^vp0?9/,
-  /^av01\./,
-  /^1$/,
-];
-
 type Range = [number, number];
 type Task = { media: Media; run: () => void };
 type Waiter = { resolve: () => void; reject: (error: unknown) => void };
@@ -146,7 +91,6 @@ type Frame = { id: number; width: number; height: number };
 
 const MEDIA = Symbol("media");
 const mediaErrors = slotted<{ code: number; message: string }>();
-const timeRanges = slotted<Array<Range>>();
 
 function illegalConstructor(name: string): TypeError {
   return new TypeError(`Failed to construct '${name}': Illegal constructor`);
@@ -182,43 +126,6 @@ idl(MediaError, {
   MEDIA_ERR_DECODE: 3,
   MEDIA_ERR_SRC_NOT_SUPPORTED: 4,
 });
-
-function rangeAt(ranges: TimeRanges, index: number, method: string): Range {
-  const list = timeRanges.slot(ranges);
-  const range = list[index];
-  if (range == null)
-    throw new DOMException(
-      `Failed to execute '${method}' on 'TimeRanges': The index provided (${index}) is greater than or equal to the maximum bound (${list.length}).`,
-      "IndexSizeError",
-    );
-  return range;
-}
-
-class TimeRanges {
-  constructor(token?: symbol, ranges: Array<Range> = []) {
-    if (token !== MEDIA) throw illegalConstructor("TimeRanges");
-    timeRanges.slots.set(
-      this,
-      ranges.map(([start, end]): Range => [start, end]),
-    );
-  }
-
-  get length(): number {
-    return timeRanges.slot(this).length;
-  }
-
-  start(index: number): number {
-    return rangeAt(this, index, "start")[0];
-  }
-
-  end(index: number): number {
-    return rangeAt(this, index, "end")[1];
-  }
-}
-
-idl(TimeRanges);
-
-setRangesFactory((ranges) => new TimeRanges(MEDIA, ranges));
 
 const sourceIds = { next: 0 };
 
@@ -310,34 +217,6 @@ function rangesOf(value: Array<Array<number>>): Array<Range> {
   return ranges;
 }
 
-function isKnownCodec(codec: string, isOpen: boolean): boolean {
-  if (CODECS.some((pattern) => pattern.test(codec))) return true;
-  return isOpen && OPEN_CODECS.some((pattern) => pattern.test(codec));
-}
-
-function playability(type: string): "" | "maybe" | "probably" {
-  const [head = "", ...parameters] = type.toLowerCase().split(";");
-  const mime = head.trim();
-  const platform = nativeHost()?.platform ?? "headless";
-  const isOpen = platform !== "ios";
-  const isAndroid = platform === "android";
-  const isKnown = isAndroid
-    ? ANDROID_TYPES.has(mime)
-    : COMMON_TYPES.has(mime) ||
-      (isOpen && OPEN_TYPES.has(mime)) ||
-      (!isOpen && APPLE_TYPES.has(mime));
-  if (!isKnown) return "";
-  let codecs: string | null = null;
-  for (const parameter of parameters) {
-    const [key = "", value = ""] = parameter.split("=", 2);
-    if (key.trim() === "codecs") codecs = value.trim().replaceAll('"', "");
-  }
-  if (codecs == null)
-    return isAndroid && ANDROID_IMPLIED.has(mime) ? "probably" : "maybe";
-  const list = codecs.split(",").map((codec) => codec.trim());
-  return list.every((codec) => isKnownCodec(codec, isOpen)) ? "probably" : "";
-}
-
 class Media {
   private view: View | null = null;
   private handlers: object | null = null;
@@ -372,6 +251,7 @@ class Media {
   private hasNativeSeeked = true;
   readonly element: SNElement;
   stream: MediaStream | null = null;
+  handle: object | null = null;
   networkState = EMPTY;
   readyState = NOTHING;
   paused = true;
@@ -780,12 +660,6 @@ class Media {
   private sink(): SourceSink {
     const media = new WeakRef(this);
     return {
-      get currentTime() {
-        return media.deref()?.currentTime ?? 0;
-      },
-      get readyState() {
-        return media.deref()?.readyState ?? NOTHING;
-      },
       output: () => {
         const view = media.deref()?.view;
         if (view == null) return null;
@@ -813,7 +687,7 @@ class Media {
       initialized: (duration) => {
         const self = media.deref();
         if (self?.source == null || self.readyState !== NOTHING) return;
-        const size = self.source.videoSize(0);
+        const size = sizeAt(self.source.videoSizes(), 0);
         self.metadata({
           duration,
           live: false,
@@ -887,7 +761,7 @@ class Media {
   }
 
   private sourceResized(source: SourceLink, time: number): void {
-    const size = source.videoSize(time);
+    const size = sizeAt(source.videoSizes(), time);
     if (
       size == null ||
       slots(this.element).tag !== "video" ||
@@ -910,6 +784,13 @@ class Media {
       if (generation !== this.generation) return;
       if (this.stream != null) {
         this.loadStream(this.stream, generation);
+        return;
+      }
+      const link = handleLink(this.handle);
+      if (link != null) {
+        this.networkState = LOADING;
+        this.queueEvent("loadstart");
+        this.attachSource(link);
         return;
       }
       const { element } = this;
@@ -1072,8 +953,9 @@ class Media {
     this.push();
   }
 
-  assignStream(stream: MediaStream | null): void {
-    this.stream = stream;
+  assignObject(value: MediaStream | object | null): void {
+    this.stream = value instanceof MediaStream ? value : null;
+    this.handle = value instanceof MediaStream ? null : value;
     this.load();
   }
 
@@ -1323,19 +1205,23 @@ function defineProperties(): void {
     ended: { get: (media) => media.hasEnded },
     seeking: { get: (media) => media.seeking },
     duration: { get: (media) => media.duration },
-    buffered: { get: (media) => new TimeRanges(MEDIA, media.buffered) },
-    seekable: { get: (media) => new TimeRanges(MEDIA, media.seekable) },
-    played: { get: (media) => new TimeRanges(MEDIA, media.played) },
+    buffered: { get: (media) => newTimeRanges(media.buffered) },
+    seekable: { get: (media) => newTimeRanges(media.seekable) },
+    played: { get: (media) => newTimeRanges(media.played) },
     videoWidth: { get: (media) => media.videoWidth },
     videoHeight: { get: (media) => media.videoHeight },
     srcObject: {
-      get: (media) => media.stream,
+      get: (media) => media.stream ?? media.handle,
       set: (media, value) => {
-        if (value !== null && !(value instanceof MediaStream))
+        if (
+          value !== null &&
+          !(value instanceof MediaStream) &&
+          handleLink(value) == null
+        )
           throw new TypeError(
             "Failed to set the 'srcObject' property on 'HTMLMediaElement': The provided value is not of type '(MediaSourceHandle or MediaStream)'.",
           );
-        media.assignStream(value);
+        media.assignObject(value as object | null);
       },
     },
     preload: {
@@ -1465,6 +1351,7 @@ function dimensions(track: MediaStreamTrack): {
 function hasSources(element: SNElement): boolean {
   return (
     states.get(element)?.stream != null ||
+    states.get(element)?.handle != null ||
     childElements(element).some((child) => slots(child).tag === "source")
   );
 }
@@ -1473,7 +1360,7 @@ function attributeChanged(element: SNElement, name: string): void {
   if (name === "src") {
     if (!element.hasAttribute("src")) return;
     const media = mediaOf(element);
-    if (media.stream == null) media.load();
+    if (media.stream == null && media.handle == null) media.load();
     return;
   }
   const media = states.get(element);
