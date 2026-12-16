@@ -4,13 +4,14 @@ mod stream;
 
 pub use stream::{SnMediaTracks, set_tracks};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::Cursor;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::task::{Context as TaskContext, Poll, Waker};
+use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use serde_json::Value;
@@ -156,6 +157,7 @@ enum Object {
 struct Registry {
     next: u32,
     objects: HashMap<u32, Object>,
+    suspended: HashSet<u32>,
 }
 
 impl Registry {
@@ -802,11 +804,15 @@ pub fn context(options: &str, events: Events) -> Result<u32, String> {
             ..AudioContextOptions::default()
         })
         .map_err(|error| error.to_string())?;
-        if options.get("suspended").and_then(Value::as_bool) == Some(true) {
+        let is_suspended = options.get("suspended").and_then(Value::as_bool) == Some(true);
+        if is_suspended {
             context.suspend_sync();
         }
         let mut registry = registry();
         let id = registry.next + 1;
+        if is_suspended {
+            registry.suspended.insert(id);
+        }
         watch_state(&context, id, &events);
         Ok(registry.insert(Object::Context(Context::Online(Arc::new(context)), events)))
     })
@@ -945,10 +951,18 @@ fn context_call(
             std::thread::spawn(move || {
                 match method.as_str() {
                     "resume" => {
-                        let _registry = registry();
-                        context.resume_sync();
+                        let mut registry = registry();
+                        if registry.suspended.remove(&id) {
+                            context.resume_sync();
+                        } else {
+                            drop(registry);
+                            await_start(&context);
+                        }
                     }
-                    "suspend" => context.suspend_sync(),
+                    "suspend" => {
+                        registry().suspended.insert(id);
+                        context.suspend_sync();
+                    }
                     _ => context.close_sync(),
                 }
                 finish();
@@ -974,6 +988,13 @@ fn context_call(
             Ok(0.)
         }
         _ => Err(format!("unknown audio context method {method}")),
+    }
+}
+
+fn await_start(context: &AudioContext) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while context.state() == AudioContextState::Suspended && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
