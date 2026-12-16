@@ -53,6 +53,7 @@ import { contactsInterfaces, installContacts } from "#web/contacts";
 import { installCookieStore } from "#web/cookie-store";
 import { credentialsInterfaces, installCredentials } from "#web/credentials";
 import { createStorageManager, StorageManager } from "#web/data-store";
+import { defineFrom } from "#web/define";
 import {
   deviceInterfaces,
   didOrientationChange,
@@ -933,6 +934,12 @@ export function installWindow(): void {
   exposeMemory(Reflect.get(globalThis, "console"));
   installCanvas();
   installMedia();
+  defineFrom("mse", [
+    "MediaCapabilities",
+    "MediaSource",
+    "SourceBuffer",
+    "SourceBufferList",
+  ]);
   installReferrerPolicy();
   installPolicies();
   installScripts();
@@ -1050,6 +1057,11 @@ export function installWindow(): void {
     ...Object.getOwnPropertyDescriptors(installMediaSession()),
     ...Object.getOwnPropertyDescriptors(installAudioSession()),
     ...Object.getOwnPropertyDescriptors(navigatorGPU(host, kind)),
+    ...Object.getOwnPropertyDescriptors({
+      get mediaCapabilities() {
+        return part("mse").mediaCapabilities();
+      },
+    }),
   });
   define("navigator", new Navigator(INTERNAL, fields));
   installWebAssembly();

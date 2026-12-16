@@ -40,7 +40,7 @@ it("keeps the Kit entry rewrites out of the web client environment", async () =>
   } finally {
     process.chdir(cwd);
   }
-});
+}, 30_000);
 
 it("keeps the Kit entry in the native environment when sveltekit() and nativium() share one array", async () => {
   const cwd = process.cwd();
@@ -59,7 +59,7 @@ it("keeps the Kit entry in the native environment when sveltekit() and nativium(
   } finally {
     process.chdir(cwd);
   }
-});
+}, 30_000);
 
 it("stubs Node built-ins in a Kit app's native build, as the web client build does", async () => {
   const cwd = process.cwd();

@@ -42,7 +42,7 @@ function git(args: Array<string>): string {
   });
 }
 
-function filesOf(paths: Array<string>): string {
+export function filesOf(paths: Array<string>): string {
   const hash = createHash("sha256");
   hash.update(git(["ls-files", "-s", "--", ...paths]));
   const changed = git([
@@ -67,12 +67,15 @@ declare module "vitest" {
   }
 }
 
-export function setup(project: TestProject): void {
-  project.provide(
-    "releaseTooling",
+export function releaseTooling(): string {
+  return (
     filesOf(["packages", "pnpm-lock.yaml", ":!packages/*/test/**"]) +
-      filesOf(["packages/cli/test/fixtures/vm/bundle.ts"]),
+    filesOf(["packages/cli/test/fixtures/vm/bundle.ts"])
   );
+}
+
+export function setup(project: TestProject): void {
+  project.provide("releaseTooling", releaseTooling());
 }
 
 export function inputHash(app: string): string {

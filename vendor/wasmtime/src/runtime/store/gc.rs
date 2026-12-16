@@ -817,19 +817,6 @@ impl StoreOpaque {
                 .trace_fiber_roots(modules, unwind, gc_roots_list);
         }
 
-        #[cfg(feature = "async")]
-        {
-            let unwind = self.unwinder();
-            let StoreOpaque {
-                modules,
-                async_state,
-                ..
-            } = self;
-            for fiber in async_state.suspended.iter_mut().flatten() {
-                fiber.trace_gc_roots(modules, unwind, gc_roots_list);
-            }
-        }
-
         log::trace!("End trace GC roots :: Wasm stack");
     }
 
@@ -1058,14 +1045,6 @@ impl StoreOpaque {
     #[inline]
     pub(crate) fn enter_gc_lifo_scope(&self) -> usize {
         self.gc_data.gc_roots.enter_lifo_scope()
-    }
-
-    pub(crate) fn raise_gc_lifo_floor(&mut self) -> usize {
-        self.gc_data.gc_roots.raise_lifo_floor()
-    }
-
-    pub(crate) fn restore_gc_lifo_floor(&mut self, floor: usize) {
-        self.gc_data.gc_roots.restore_lifo_floor(floor);
     }
 
     #[inline]

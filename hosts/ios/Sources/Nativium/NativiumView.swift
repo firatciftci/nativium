@@ -474,7 +474,9 @@ private let carets: SnCarets = { context, text, font, rtl, out, count in
     let maskImages = String(sn_core_wanted_images(core))
     let applied = CACurrentMediaTime()
     CATransaction.begin()
+    renderer.transitions.damage(changes, renderer: renderer)
     let canvas = renderer.apply(changes)
+    renderer.transitions.damage(changes, renderer: renderer)
     if !maskImages.isEmpty { renderer.want(maskImages) }
     renderer.compositor.sync(core, lag: engine?.frameLag ?? 0, renderer: renderer)
     CATransaction.commit()

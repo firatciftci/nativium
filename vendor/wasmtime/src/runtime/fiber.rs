@@ -9,12 +9,12 @@ use core::pin::Pin;
 use core::ptr::{self, NonNull};
 use core::task::{Context, Poll};
 use wasmtime_fiber::{Fiber, FiberStack, Suspend};
-#[cfg(feature = "gc")]
+#[cfg(all(feature = "component-model-async", feature = "gc"))]
 use wasmtime_unwinder::Unwind;
 
-#[cfg(feature = "gc")]
+#[cfg(all(feature = "component-model-async", feature = "gc"))]
 use super::module::ModuleRegistry;
-#[cfg(feature = "gc")]
+#[cfg(all(feature = "component-model-async", feature = "gc"))]
 use super::vm::GcRootsList;
 
 type WasmtimeResume = Result<NonNull<Context<'static>>>;
@@ -92,10 +92,6 @@ pub(crate) struct AsyncState {
     // stack at a time and making the number tunable via `Config`.
     last_fiber_stack: Option<wasmtime_fiber::FiberStack>,
 
-    /// Core wasm calls suspended through `Caller::suspend`, which released the
-    /// store. Their stacks hold GC roots, so the store traces them.
-    pub(crate) suspended: Vec<Option<StoreFiber<'static>>>,
-
     // Bookkeeping for keeping track of the number of fiber stacks (aka fibers)
     // actively in use within this store.
     pub(crate) live_fibers: u32,
@@ -124,7 +120,6 @@ impl Default for AsyncState {
             current_suspend: None,
             current_future_cx: None,
             last_fiber_stack: None,
-            suspended: Vec::new(),
             live_fibers: 0,
             max_fibers: 64,
             async_required: false,
@@ -420,6 +415,7 @@ pub(crate) enum StoreFiberYield {
     /// Indicates the fiber does _not_ need exclusive access across the
     /// suspend/resume interval, meaning the store may be used as needed until
     /// the fiber is resumed.
+    #[cfg(feature = "component-model-async")]
     ReleaseStore,
 }
 
@@ -478,7 +474,7 @@ impl<'a> StoreFiber<'a> {
         false
     }
 
-    #[cfg(feature = "gc")]
+    #[cfg(all(feature = "component-model-async", feature = "gc"))]
     pub(crate) fn trace_gc_roots(
         &mut self,
         modules: &ModuleRegistry,
@@ -938,6 +934,7 @@ where
         let fiber = FiberFuture {
             store: store.as_store_opaque(),
             fiber: Some(fiber),
+            #[cfg(feature = "component-model-async")]
             on_release: OnRelease::ReturnPending,
         }
         .await
@@ -954,6 +951,7 @@ where
 ///
 /// This will return `Some` if the fiber suspends with
 /// `StoreFiberYield::ReleaseStore` or else `None` if it resolves.
+#[cfg(feature = "component-model-async")]
 pub(crate) async fn resolve_or_release<'a>(
     store: &mut StoreOpaque,
     fiber: StoreFiber<'a>,
@@ -968,6 +966,7 @@ pub(crate) async fn resolve_or_release<'a>(
 
 /// Tells a `FiberFuture` what to do if `poll_fiber` returns
 /// `Err(StoreFiberYield::ReleaseStore)`.
+#[cfg(feature = "component-model-async")]
 enum OnRelease {
     /// Return `Poll::Pending` from `FiberFuture::poll`
     ReturnPending,
@@ -981,6 +980,7 @@ enum OnRelease {
 struct FiberFuture<'a, 'b> {
     store: &'a mut StoreOpaque,
     fiber: Option<StoreFiber<'b>>,
+    #[cfg(feature = "component-model-async")]
     on_release: OnRelease,
 }
 
@@ -1009,6 +1009,7 @@ impl<'b> Future for FiberFuture<'_, 'b> {
             Ok(Ok(())) => Poll::Ready(Ok(None)),
             Ok(Err(e)) => Poll::Ready(Err(e)),
             Err(StoreFiberYield::KeepStore) => Poll::Pending,
+            #[cfg(feature = "component-model-async")]
             Err(StoreFiberYield::ReleaseStore) => match &me.on_release {
                 OnRelease::ReturnPending => Poll::Pending,
                 OnRelease::ReturnReady => Poll::Ready(Ok(me.fiber.take())),

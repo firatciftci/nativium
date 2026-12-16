@@ -15,6 +15,7 @@ const PART_NAMES = [
   "capture",
   "eventsource",
   "mediastream",
+  "mse",
   "streams",
   "subtle",
   "timing",

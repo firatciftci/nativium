@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
+import { xcodeCache } from "#cli/hosts";
 import { a11yPages } from "#oracle/a11y-pages";
 import { adb as run } from "./adb.ts";
 import { simctl } from "./simctl.ts";
@@ -197,6 +198,7 @@ function xctestrun(): string {
     "-derivedDataPath",
     path.join(build, "derived"),
     "-quiet",
+    ...xcodeCache([root]),
     "build-for-testing",
   ]);
   const products = path.join(build, "derived/Build/Products");

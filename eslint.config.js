@@ -13,6 +13,7 @@ export default antfu(
       "target/**",
       ".oracle/**",
       "tools/oracle/*-support.json",
+      "apps/corpus/public/fixtures/hls/**",
       "packages/core/src/dom/frame-relay.js",
       "packages/core/src/vendor/**",
       "packages/core/src/web/parts/webgl/idl.ts",

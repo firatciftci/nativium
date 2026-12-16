@@ -40,6 +40,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   private var reported = (time: 0.0, stamp: CACurrentMediaTime(), rate: 0.0)
   private var level = 0
   private weak var presented: FullscreenPlayer?
+  private var sourcePlayer: SourcePlayer?
 
   var kind = "video" {
     didSet { layoutKind() }
@@ -64,6 +65,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
 
   var wantsPlaying = false {
     didSet {
+      sourcePlayer?.wantsPlaying = wantsPlaying
       guard wantsPlaying != oldValue else { return }
       apply()
     }
@@ -71,6 +73,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
 
   var rate: Float = 1 {
     didSet {
+      sourcePlayer?.rate = rate
+      guard sourcePlayer == nil else { return }
       player.defaultRate = rate
       if wantsPlaying { player.rate = rate }
     }
@@ -81,6 +85,7 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
       let gravity: AVLayerVideoGravity = fit == "fill" ? .resize : fit == "cover" ? .resizeAspectFill : .resizeAspect
       screen.videoGravity = gravity
       stream.layer.videoGravity = gravity
+      sourcePlayer?.layer.videoGravity = gravity
       posterView.contentMode = fit == "fill" ? .scaleToFill : fit == "cover" ? .scaleAspectFill : .scaleAspectFit
       setNeedsLayout()
     }
@@ -95,10 +100,15 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     let fitted = fittedVideo()
     screen.view.frame = fitted
     stream.place(in: fitted)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    sourcePlayer?.layer.frame = fitted
+    CATransaction.commit()
   }
 
   private func fittedVideo() -> CGRect {
-    let size = stream.isAttached ? streamSize : player.currentItem?.presentationSize ?? .zero
+    let size =
+      sourcePlayer?.size ?? (stream.isAttached ? streamSize : player.currentItem?.presentationSize ?? .zero)
     guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
     let contain = min(bounds.width / size.width, bounds.height / size.height)
     let scale: CGFloat
@@ -246,8 +256,16 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     if changed.contains(.controls) { showsControls = props.controls }
     if changed.contains(.poster) { poster = props.poster }
     if changed.contains(.showPoster) { showsPoster = props.showPoster }
-    if changed.contains(.muted) { player.isMuted = props.muted }
-    if changed.contains(.volume) { player.volume = Float(props.volume) }
+    if changed.contains(.source) { attachSource(props.source) }
+    if changed.contains(.muted) {
+      player.isMuted = props.muted
+      sourcePlayer?.isMuted = props.muted
+    }
+    if changed.contains(.volume) {
+      player.volume = Float(props.volume)
+      sourcePlayer?.volume = Float(props.volume)
+    }
+    if changed.contains(.source) || changed.contains(.sourceEnded) { sourcePlayer?.isEnded = props.sourceEnded }
     if changed.contains(.rate) { rate = Float(props.rate) }
     if changed.contains(.fit) { fit = props.fit }
     if changed.contains(.position) { position = props.position }
@@ -259,6 +277,37 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
     }
     if changed.contains(.playing) { wantsPlaying = props.playing }
     if changed.contains(.cues) { cueOverlay.cues = props.cues }
+  }
+
+  private func attachSource(_ id: Int) {
+    sourcePlayer?.close()
+    sourcePlayer = nil
+    guard id != 0 else { return }
+    let source = SourcePlayer()
+    source.layer.videoGravity = screen.videoGravity
+    source.isMuted = player.isMuted
+    source.volume = player.volume
+    source.rate = rate
+    source.onTime = { [weak self] time in self?.events.time(MediaTime(time: time)) }
+    source.onSeeked = { [weak self] time in self?.events.seeked(MediaTime(time: time)) }
+    source.onEnded = { [weak self] in self?.events.ended() }
+    source.onSize = { [weak self] _ in self?.setNeedsLayout() }
+    layer.insertSublayer(source.layer, above: screen.view.layer)
+    sourcePlayer = source
+    source.wantsPlaying = wantsPlaying
+    setNeedsLayout()
+  }
+
+  func sourceFormat(track: Int, format: Int, described: MediaSourceFormat) {
+    sourcePlayer?.format(track: track, format: format, described: described)
+  }
+
+  func sourceFrames(track: Int, packed: RawSpan) {
+    sourcePlayer?.frames(track: track, packed: packed)
+  }
+
+  func sourceRemove(track: Int, ids: RawSpan) {
+    sourcePlayer?.remove(track: track, ids: ids)
   }
 
   private func load(_ src: String) {
@@ -396,6 +445,10 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   }
 
   func seek(time: Double) {
+    if let sourcePlayer {
+      sourcePlayer.seek(time)
+      return
+    }
     isSeeking = true
     let target = CMTime(seconds: time, preferredTimescale: 600)
     player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] isFinished in
@@ -548,6 +601,8 @@ final class SnMediaView: UIView, @MainActor AVPlayerViewControllerDelegate, SnMe
   }
 
   func close() {
+    sourcePlayer?.close()
+    sourcePlayer = nil
     stream.detach()
     posterTask?.cancel()
     presented?.dismiss(animated: false)

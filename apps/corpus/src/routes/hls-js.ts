@@ -6,8 +6,15 @@ const route: Route = async (root, probe) => {
   if (!Hls.isSupported()) return;
   const video = document.createElement("video");
   video.muted = true;
+  video.playsInline = true;
+  video.style.width = "320px";
+  video.style.height = "180px";
   root.append(video);
-  const hls = new Hls({ autoStartLoad: true });
+  const hls = new Hls({ startLevel: 0, capLevelToPlayerSize: false });
+  const errors: Array<string> = [];
+  hls.on(Hls.Events.ERROR, (_, data) => {
+    if (data.fatal) errors.push(`${data.type} ${data.details}`);
+  });
   const parsed = new Promise<number>((resolve) => {
     hls.on(Hls.Events.MANIFEST_PARSED, (_, data) =>
       resolve(data.levels.length),
@@ -18,8 +25,18 @@ const route: Route = async (root, probe) => {
       resolve(data.details.fragments.length),
     );
   });
+  const levels: Array<number> = [];
+  const switches: Array<number> = [];
+  hls.on(Hls.Events.FRAG_BUFFERED, (_, data) => {
+    levels.push(data.frag.level);
+  });
+  hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
+    switches.push(data.level);
+  });
   const attached = new Promise<void>((resolve) => {
-    hls.on(Hls.Events.MEDIA_ATTACHED, () => resolve());
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+      resolve();
+    });
   });
   hls.attachMedia(video);
   await attached;
@@ -32,6 +49,20 @@ const route: Route = async (root, probe) => {
     hls.levels.map((level) => level.height),
     [360, 720],
   );
+  await probe.waitFor("fragment buffered", () => levels.length > 0, 8000);
+  probe.ok("buffered", video.buffered.length > 0, video.buffered.length);
+  await probe.waitFor("metadata", () => video.readyState >= 1, 5000);
+  probe.equal("low size", [video.videoWidth, video.videoHeight], [640, 360]);
+  await video.play();
+  await probe.waitFor("playing", () => video.currentTime > 0.5, 8000);
+  hls.nextLevel = 1;
+  await probe.waitFor("switched", () => switches.includes(1), 8000);
+  await probe.waitFor("high buffered", () => levels.includes(1), 8000);
+  await probe.waitFor("high size", () => video.videoHeight === 720, 8000);
+  probe.equal("high width", video.videoWidth, 1280);
+  await probe.waitFor("ended", () => video.ended, 8000);
+  probe.equal("errors", errors, []);
+  probe.equal("media error", video.error, null);
   hls.destroy();
 };
 

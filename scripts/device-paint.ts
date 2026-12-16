@@ -126,6 +126,13 @@ details.marks[open] { anchor-name: --opened; }
 .g > .svt { position: absolute; top: 0; left: 66px; width: 40px; height: 12px; padding: 1px; border-width: 2px; border-radius: 3px; }
 .svt b { position: absolute; left: 3px; top: 3px; width: 8px; height: 5px; margin: 0; background: rgb(40 40 40); }
 .svt b.moved { left: 26px; top: 6px; width: 14px; height: 7px; background: rgb(30 200 60); }
+.g > .live { position: absolute; top: 34px; left: 238px; width: 40px; height: 12px; padding: 0; border: 0; background: rgb(250 220 220); view-transition-name: sn-live; }
+.live b { position: absolute; left: 2px; top: 2px; width: 10px; height: 8px; margin: 0; background: rgb(40 40 40); }
+.live b.moved { left: 28px; }
+.live i { position: absolute; left: 16px; top: 2px; width: 8px; height: 8px; background: rgb(200 30 30); }
+.live i.shown { background: rgb(30 200 60); }
+::view-transition-old(sn-live) { animation: none; opacity: 0; }
+::view-transition-new(sn-live) { animation: none; }
 .g > .cliprect { position: absolute; top: 0; left: 358px; width: 30px; height: 30px; padding: 0; border: 0; }
 .cliprect b { position: absolute; left: 2.4px; top: 3.3px; width: 30px; height: 22px; margin: 0; background: rgb(40 40 40); clip: rect(3px, 25px, 17px, 4px); }
 .cliprect i { position: absolute; left: 10px; top: 10px; width: 30px; height: 20px; background: rgb(30 60 200); z-index: 2; }
@@ -191,6 +198,7 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe shut" id="sn-hidden"><b></b><b></b></div>
 <div class="probe scoped"><b></b><div class="stop"><b></b></div><div><style>@scope { b { background: rgb(30 60 200); } }</style><b></b></div></div>
 <div class="probe imaged"><i></i><u></u><s></s></div>
+<div class="probe live"><b id="sn-live"></b><i id="sn-shown"></i></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
@@ -231,6 +239,10 @@ const SETUP = `(() => {
           animation.pause();
           animation.currentTime = 125;
         }
+        requestAnimationFrame(() => {
+          document.getElementById("sn-live").classList.add("moved");
+          requestAnimationFrame(() => document.getElementById("sn-shown").classList.add("shown"));
+        });
       });
     }, 150);
   }));
