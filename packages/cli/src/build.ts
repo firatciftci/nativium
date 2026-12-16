@@ -18,7 +18,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
@@ -63,9 +62,11 @@ const ICON = fileURLToPath(new URL("../assets/icon.png", import.meta.url));
 const SPLASH = fileURLToPath(new URL("../assets/splash.png", import.meta.url));
 const PLUGIN = "nativium:native";
 const HERMESC: Partial<Record<string, string>> = {
-  darwin: "osx-bin/hermesc",
-  linux: "linux64-bin/hermesc",
-  win32: "win64-bin/hermesc.exe",
+  "darwin-arm64": "osx-bin/hermesc",
+  "darwin-x64": "osx-bin/hermesc",
+  "linux-x64": "linux64-bin/hermesc",
+  "win32-x64": "win64-bin/hermesc.exe",
+  "win32-arm64": "win-arm64-bin/hermesc.exe",
 };
 
 function slug(name: string): string {
@@ -94,26 +95,20 @@ function buildNumber(version: string): number {
 const hermesCheckouts = new Set<string>();
 
 export function hermesc(): string {
-  const bin = HERMESC[process.platform];
-  if (bin == null)
-    throw new Error(`hermesc has no build for ${process.platform}`);
+  const platform = `${process.platform}-${process.arch}`;
+  const bin = HERMESC[platform];
+  if (bin == null) throw new Error(`hermesc has no build for ${platform}`);
   const { checkout } = host("android");
-  if (
-    checkout != null &&
-    process.platform !== "win32" &&
-    !hermesCheckouts.has(checkout)
-  ) {
+  if (checkout != null && !hermesCheckouts.has(checkout)) {
     installHermes(checkout);
     hermesCheckouts.add(checkout);
   }
   const own = fileURLToPath(new URL(`../hermesc/${bin}`, import.meta.url));
-  if (existsSync(own)) return own;
-  const require = createRequire(import.meta.url);
-  return path.join(
-    path.dirname(require.resolve("hermes-compiler/package.json")),
-    "hermesc",
-    bin,
-  );
+  if (!existsSync(own))
+    throw new Error(
+      `hermesc for ${platform} isn't installed at ${own}; a Mac's pnpm hermes builds it`,
+    );
+  return own;
 }
 
 const WORKERS = "__nativium/workers.json";
