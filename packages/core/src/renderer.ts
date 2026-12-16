@@ -3191,7 +3191,7 @@ export class SNElement extends SNNode {
   }
 
   get currentCSSZoom(): number {
-    return 1;
+    return cssZoom(this);
   }
 
   getBoundingClientRect(): DOMRect {
@@ -3260,19 +3260,19 @@ export class SNElement extends SNNode {
   get scrollWidth(): number {
     return Math.max(
       this.clientWidth,
-      zoomedInt(scrollSize(this)[0], this === roots().html),
+      zoomedInt(scrollSize(this)[0] / cssZoom(this), this === roots().html),
     );
   }
 
   get scrollHeight(): number {
     return Math.max(
       this.clientHeight,
-      zoomedInt(scrollSize(this)[1], this === roots().html),
+      zoomedInt(scrollSize(this)[1] / cssZoom(this), this === roots().html),
     );
   }
 
   get scrollTop(): number {
-    return scrollPositionOf(this).y;
+    return scrollPositionOf(this).y / cssZoom(this);
   }
 
   set scrollTop(y: number) {
@@ -3280,13 +3280,13 @@ export class SNElement extends SNNode {
     if (scroller == null) return;
     scrollWith(
       scroller,
-      { x: slots(scroller).scrollPosition.x, y },
+      { x: slots(scroller).scrollPosition.x, y: y * cssZoom(this) },
       { kind: "end", x: false, y: true },
     );
   }
 
   get scrollLeft(): number {
-    return scrollPositionOf(this).x;
+    return scrollPositionOf(this).x / cssZoom(this);
   }
 
   set scrollLeft(x: number) {
@@ -3294,7 +3294,7 @@ export class SNElement extends SNNode {
     if (scroller == null) return;
     scrollWith(
       scroller,
-      { x, y: slots(scroller).scrollPosition.y },
+      { x: x * cssZoom(this), y: slots(scroller).scrollPosition.y },
       { kind: "end", x: true, y: false },
     );
   }
@@ -3305,15 +3305,20 @@ export class SNElement extends SNNode {
   ): void {
     const scroller = scrollerOf(this);
     if (scroller == null) return;
+    const zoom = cssZoom(this);
     if (typeof x === "number") {
-      scrollWith(scroller, { x, y }, { kind: "end", x: true, y: true });
+      scrollWith(
+        scroller,
+        { x: x * zoom, y: y * zoom },
+        { kind: "end", x: true, y: true },
+      );
       return;
     }
     scrollWith(
       scroller,
       {
-        x: x.left ?? slots(scroller).scrollPosition.x,
-        y: x.top ?? slots(scroller).scrollPosition.y,
+        x: x.left == null ? slots(scroller).scrollPosition.x : x.left * zoom,
+        y: x.top == null ? slots(scroller).scrollPosition.y : x.top * zoom,
       },
       { kind: "end", x: x.left != null, y: x.top != null },
       x.behavior,
@@ -3334,8 +3339,9 @@ export class SNElement extends SNNode {
     const delta = typeof x === "number" ? { left: x, top: y } : x;
     const scroller = scrollerOf(this);
     if (scroller == null) return;
-    const dx = delta.left ?? 0;
-    const dy = delta.top ?? 0;
+    const zoom = cssZoom(this);
+    const dx = (delta.left ?? 0) * zoom;
+    const dy = (delta.top ?? 0) * zoom;
     const { x: left, y: top } = slots(scroller).scrollPosition;
     scrollWith(
       scroller,
@@ -4522,6 +4528,11 @@ function nodeAt(id: number, parentId: number | null): SNNode | null {
   for (const child of nodesOf(parent))
     if (slots(child).nodeId === id) return child;
   return null;
+}
+
+function cssZoom(element: SNElement): number {
+  if (!element.isConnected) return 1;
+  return textQuery<number>({ op: "zoom", id: slots(element).nodeId }) ?? 1;
 }
 
 function offsetOf(

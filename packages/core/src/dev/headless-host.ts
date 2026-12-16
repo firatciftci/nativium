@@ -289,9 +289,13 @@ export class HeadlessHost {
       }
     };
     const loadImages = (target: Host): void => {
-      const ids = core.query(0, "img[src]") ?? [];
-      for (const id of ids) {
-        const src = core.attribute(id, "src") ?? "";
+      const sources: Array<[number, string]> = Array.from(
+        core.query(0, "img[src]") ?? [],
+        (id) => [id, core.attribute(id, "src") ?? ""],
+      );
+      for (const { node, url } of core.replacedImages())
+        sources.push([node, url]);
+      for (const [id, src] of sources) {
         if (images.get(id) === src) continue;
         images.set(id, src);
         void (async () => {

@@ -2379,7 +2379,8 @@ impl Core {
                             self.styler
                                 .compute(&lookup, id, parent_style, &initial, &env, None);
                         let units = values::Units {
-                            medium: self.env.medium(),
+                            zoom: base.effective_zoom,
+                            medium: self.env.medium() * base.effective_zoom,
                             em: base.font_size,
                             rem: if is_root { base.font_size } else { rem },
                             vw: viewport[0],
@@ -3872,8 +3873,24 @@ impl Core {
         std::mem::take(&mut self.wanted_images)
     }
 
+    pub fn effective_zoom(&self, id: NodeId) -> f32 {
+        self.style(id).map_or(1.0, |style| style.effective_zoom)
+    }
+
+    pub fn replaced_images(&self) -> Vec<(NodeId, Rc<str>)> {
+        (0..self.tree.capacity() as NodeId)
+            .filter_map(|id| {
+                let element = self.tree.element(id)?;
+                if !tree::shows_generated_image(element) {
+                    return None;
+                }
+                Some((id, self.style(id)?.generated.image()?.clone()))
+            })
+            .collect()
+    }
+
     pub fn set_image(&mut self, url: &str, image: Option<tiny_skia::Pixmap>) {
-        self.set_picture(url, image.map(mask::Picture::Raster));
+        self.set_picture(url, image.map(|image| mask::Picture::Raster(image, 1)));
     }
 
     pub fn set_picture(&mut self, url: &str, picture: Option<mask::Picture>) {
@@ -4715,9 +4732,22 @@ impl Core {
     pub fn css_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.update();
         device::set_env(&self.env);
-        if let Some((pseudo, name)) = name.split_once(' ') {
-            return self.boxless_pseudo_value(id, pseudo, name);
+        let zoom = self.style(id).map_or(1.0, |style| style.effective_zoom);
+        let value = |core: &mut Self| {
+            if let Some((pseudo, name)) = name.split_once(' ') {
+                core.boxless_pseudo_value(id, pseudo, name)
+            } else {
+                core.css_longhand_value(id, name)
+            }
+        };
+        if zoom == 1.0 || svg::is_longhand(name) {
+            value(self)
+        } else {
+            values::precisely(|| value(self)).map(|value| values::unzoom(&value, zoom))
         }
+    }
+
+    fn css_longhand_value(&mut self, id: NodeId, name: &str) -> Option<String> {
         self.computed_value(id, name).or_else(|| {
             let color = self.style(id)?.color;
             initial::value(name).map(|value| {
@@ -4748,7 +4778,9 @@ impl Core {
         }
         if computed::is_shorthand(name) {
             let style = self.style(id)?.clone();
-            return computed::shorthand(name, &style, |longhand| self.css_value(id, longhand));
+            return computed::shorthand(name, &style, |longhand| {
+                self.css_longhand_value(id, longhand)
+            });
         }
         let style = self.styles.get(id).and_then(Option::as_ref)?;
         let px = |value: f32| format!("{}px", values::serialize_number(value));
@@ -4993,6 +5025,13 @@ impl Core {
                 self.tag(id),
                 Some("img" | "button" | "select" | "svg" | "iframe" | "canvas" | "video")
             )
+            || self
+                .tree
+                .element(id)
+                .is_some_and(tree::shows_generated_image)
+                && self
+                    .style(id)
+                    .is_some_and(|style| style.generated.image().is_some())
     }
 
     fn svg_layout_size(&self, id: NodeId) -> Option<[f32; 2]> {

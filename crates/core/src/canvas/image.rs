@@ -12,6 +12,89 @@ pub fn premultiply(rgba: &[u8], width: u32, height: u32) -> Option<Pixmap> {
     Pixmap::from_vec(data, IntSize::from_wh(width, height)?)
 }
 
+pub fn exif_orientation(data: &[u8]) -> u8 {
+    if !data.starts_with(&[0xFF, 0xD8]) {
+        return 1;
+    }
+    let mut at = 2;
+    while let Some(&[0xFF, marker, high, low]) = data.get(at..at + 4) {
+        if matches!(marker, 0xD9 | 0xDA) {
+            break;
+        }
+        let end = at + 2 + usize::from(u16::from_be_bytes([high, low]));
+        if marker == 0xE1
+            && let Some(tiff) = data
+                .get(at + 4..end)
+                .and_then(|segment| segment.strip_prefix(b"Exif\0\0"))
+        {
+            return tiff_orientation(tiff).unwrap_or(1);
+        }
+        at = end;
+    }
+    1
+}
+
+fn tiff_orientation(tiff: &[u8]) -> Option<u8> {
+    let little = tiff.get(..2)? == b"II";
+    let half = |at: usize| {
+        let bytes = [*tiff.get(at)?, *tiff.get(at + 1)?];
+        Some(if little {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        })
+    };
+    let word = |at: usize| Some((u32::from(half(at)?), u32::from(half(at + 2)?)));
+    let directory = word(4).map(|(first, second)| {
+        if little {
+            first | second << 16
+        } else {
+            first << 16 | second
+        }
+    })? as usize;
+    for index in 0..usize::from(half(directory)?) {
+        let entry = directory + 2 + index * 12;
+        if half(entry)? == 0x0112 {
+            let value = half(entry + 8)?;
+            return u8::try_from(value)
+                .ok()
+                .filter(|value| (1..=8).contains(value));
+        }
+    }
+    None
+}
+
+pub fn orient(pixmap: Pixmap, orientation: u8) -> Option<Pixmap> {
+    if !(2..=8).contains(&orientation) {
+        return Some(pixmap);
+    }
+    let [width, height] = [pixmap.width(), pixmap.height()];
+    let turns = orientation >= 5;
+    let [out_width, out_height] = if turns {
+        [height, width]
+    } else {
+        [width, height]
+    };
+    let source = pixmap.pixels();
+    let mut out = Pixmap::new(out_width, out_height)?;
+    let pixels = out.pixels_mut();
+    for y in 0..out_height {
+        for x in 0..out_width {
+            let [from_x, from_y] = match orientation {
+                2 => [width - 1 - x, y],
+                3 => [width - 1 - x, height - 1 - y],
+                4 => [x, height - 1 - y],
+                5 => [y, x],
+                6 => [y, height - 1 - x],
+                7 => [width - 1 - y, height - 1 - x],
+                _ => [width - 1 - y, x],
+            };
+            pixels[(y * out_width + x) as usize] = source[(from_y * width + from_x) as usize];
+        }
+    }
+    Some(out)
+}
+
 pub fn unpremultiply(pixel: PremultipliedColorU8) -> [u8; 4] {
     let alpha = pixel.alpha();
     if alpha == 0 {
@@ -35,9 +118,12 @@ fn decode_jpeg(data: &[u8]) -> Option<Pixmap> {
     let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
     let pixels = decoder.decode().ok()?;
     let info = decoder.info()?;
-    Pixmap::from_vec(
-        pixels,
-        IntSize::from_wh(u32::from(info.width), u32::from(info.height))?,
+    orient(
+        Pixmap::from_vec(
+            pixels,
+            IntSize::from_wh(u32::from(info.width), u32::from(info.height))?,
+        )?,
+        exif_orientation(data),
     )
 }
 

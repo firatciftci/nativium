@@ -193,6 +193,13 @@ details.marks[open] { anchor-name: --opened; }
 .ior i, .ior s { background: url("${TURNED}") no-repeat; }
 .ior i { width: 8px; height: 16px; }
 .ior s { width: 16px; height: 8px; image-orientation: none; }
+.g > .gio { position: absolute; top: 168px; left: 360px; width: 24px; height: 40px; padding: 0; border: 0; background: none; display: flex; flex-wrap: wrap; align-content: flex-start; align-items: flex-start; font-size: 0; line-height: 0; image-rendering: pixelated; }
+.gio b::before { content: url("${TURNED}"); }
+.gio .n { image-orientation: none; }
+.gio u { content: url("${TURNED}"); }
+.g > .zm { position: absolute; top: 216px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; }
+.zm i { display: block; zoom: 2; width: 10px; height: 6px; border: 1px solid rgb(30 60 200); background: rgb(200 30 30); }
+.zm b { display: block; zoom: 1.5; width: 8px; height: 4px; margin: 1px; background: rgb(30 200 60); box-shadow: 1px 1px rgb(30 60 200); }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -245,6 +252,8 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe lsi"><ul><li></li></ul></div>
 <div class="probe bga"><i></i><u id="sn-local"><b></b></u></div>
 <div class="probe ior"><img src="${TURNED}" alt=""><img class="n" src="${TURNED}" alt=""><i></i><s></s></div>
+<div class="probe gio"><b></b><b class="n"></b><u></u></div>
+<div class="probe zm"><i></i><b></b></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">
