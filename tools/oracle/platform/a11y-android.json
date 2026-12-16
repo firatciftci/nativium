@@ -87,21 +87,21 @@
       "TextView \"\" text=\"Nav link\"",
       "TextView \"\" text=\"Main text\"",
       "TextView \"\" text=\"Section text\"",
-      "TextView \"\" text=\"Unnamed section text\"",
       "TextView \"\" text=\"Article text\"",
       "TextView \"\" text=\"Aside text\"",
       "TextView \"\" text=\"Form text\"",
       "SearchView \"\"",
-      "TextView \"\" text=\"Search landmark text\"",
-      "TextView \"\" text=\"Region text\"",
       "View \"\" text=\"Note text\"",
-      "View \"\" text=\"Group\""
+      "View \"\" text=\"Group\"",
+      "TextView \"\" text=\"Footer text\""
     ],
     "table": [
       "GridView \"\" text=\"Table caption\"",
       "View \"\" text=\"Table caption\"",
       "View \"\" text=\"Name\"",
       "View \"\" text=\"Count\"",
+      "View \"\" text=\"Apples\"",
+      "View \"\" text=\"3\"",
       "View \"\" text=\"Pears\"",
       "View \"\" text=\"5\"",
       "GridView \"\" text=\"Grid\"",
@@ -143,7 +143,6 @@
       "Button \"\" text=\"Input button\" [clickable focusable]",
       "Button \"\" text=\"Submit\" [clickable focusable]",
       "Button \"\" text=\"Reset\" [clickable focusable]",
-      "TextView \"\" text=\"Reset\"",
       "Button \"Image button\" [clickable focusable]"
     ],
     "fields": [
@@ -155,7 +154,6 @@
       "EditText \"\" hint=\"Email\" [clickable focusable]",
       "TextView \"\" text=\"Password \"",
       "EditText \"\" text=\"secret\" hint=\"Password\" [clickable focusable password]",
-      "TextView \"\" text=\"••••••\"",
       "TextView \"\" text=\"Search \"",
       "EditText \"\" hint=\"Search\" [clickable focusable]",
       "TextView \"\" text=\"Number \"",
@@ -178,8 +176,6 @@
       "EditText \"\" hint=\"Editable\" [clickable focusable]",
       "TextView \"\" text=\"Date \"",
       "DatePicker \"\" text=\"2026-12-14\" hint=\"Date\" [clickable focusable]",
-      "TextView \"\" text=\"Time \"",
-      "TimePicker \"\" text=\"09:30\" hint=\"Time\" [clickable focusable]",
       "TextView \"\" text=\"Color \"",
       "Spinner \"\" text=\"#00000000\" [clickable focusable]",
       "TextView \"\" text=\"File \"",
@@ -233,7 +229,6 @@
       "View \"\" text=\"Status text\"",
       "View \"\" text=\"Log text\"",
       "View \"\" text=\"Timer text\"",
-      "View \"\" text=\"Feed article\"",
       "View \"\" text=\"x squared\"",
       "View \"\" text=\"Definition text\"",
       "View \"\" text=\"Term text\"",
@@ -257,7 +252,6 @@
       "TextView \"\" text=\"Second\"",
       "Button \"\" text=\"First Second\" [clickable focusable]",
       "Button \"ARIA label\" [clickable focusable]",
-      "TextView \"\" text=\"Content\"",
       "Button \"\" text=\"Title only\" [clickable focusable]",
       "Button \"\" text=\"Image alt\" [clickable focusable]",
       "View \"Linked image\" [clickable focusable]",
@@ -270,10 +264,7 @@
       "TextView \"\" text=\"Split across spans\""
     ],
     "dialog": [
-      "android.app.AlertDialog \"\" text=\"Dialog title\" [focusable]",
-      "TextView \"\" text=\"Dialog title\"",
-      "TextView \"\" text=\"Dialog body\"",
-      "Button \"\" text=\"Close\" [clickable focusable]"
+      "android.app.AlertDialog \"\" text=\"Dialog title\" [focusable]"
     ],
     "live": [
       "TextView \"\" text=\"Polite region\"",

@@ -48,6 +48,8 @@ private val KIND_NAMES =
 private const val DISABLED = 1
 private const val MODAL = 1 shl 4
 private const val SURFACE = 1 shl 8
+private const val ARIA_ROLE = 1 shl 9
+private const val TITLE_DESCRIPTION = 1 shl 10
 private const val CLICK = 1 shl 0
 private const val FOCUS = 1 shl 1
 private const val COLLAPSE = 1 shl 3
@@ -64,6 +66,19 @@ private const val RELEVANT_ADDITIONS = 1
 private const val RELEVANT_REMOVALS = 2
 private const val RELEVANT_TEXT = 4
 private const val RELEVANT_ALL = 8
+private const val NAME_FROM_ATTRIBUTE = 2
+private const val NAME_FROM_PLACEHOLDER = 6
+private val PICKER_CLASSES = mapOf(
+  "Date" to "android.widget.DatePicker",
+  "DateTime" to "android.widget.DatePicker",
+  "InputTime" to "android.widget.TimePicker",
+)
+private val NAMED_FROM_CONTENT_ROLES = setOf(
+  "button", "cell", "checkbox", "columnheader", "gridcell", "heading", "link", "menuitem", "menuitemcheckbox",
+  "menuitemradio", "option", "radio", "row", "rowheader", "switch", "tab", "tooltip", "treeitem",
+)
+private val CONTROL_ROLES = setOf("listbox", "treegrid", "treeitem", "scrollbar")
+private val OPEN_LEAVES = setOf(BUTTON, CHECKBOX, RADIO, SWITCH, TAB, OPTION)
 private const val CUSTOM_ACTION_BASE = 0x00f0_0000
 private const val THROTTLE_MILLIS = 100L
 private const val OFFSCREEN = "AccessibilityNodeInfo.offscreen"
@@ -112,6 +127,7 @@ private class Item {
   var kind = 0
   var offset = 0
   var relevant = 0
+  var source = 0
   var customActions: List<Pair<Int, String>> = emptyList()
 
   fun changes(previous: Item): Int {
@@ -128,7 +144,7 @@ private class Item {
 
   fun sameContent(other: Item): Boolean =
     role == other.role && toggled == other.toggled && expanded == other.expanded && selected == other.selected &&
-      flags == other.flags && kind == other.kind && label == other.label && value == other.value &&
+      flags == other.flags && kind == other.kind && source == other.source && label == other.label && value == other.value &&
       description == other.description && numeric == other.numeric && children.contentEquals(other.children) &&
       customActions == other.customActions && actions and SHOW_CONTEXT_MENU == other.actions and SHOW_CONTEXT_MENU
 
@@ -339,6 +355,7 @@ internal class Accessibility(
         22 -> item.relevant = buffer.get().toInt()
         23 -> item.offset = buffer.get().toInt()
         24 -> item.customActions = List(buffer.int) { buffer.int to text(buffer) }
+        25 -> item.source = buffer.get().toInt()
         else -> break
       }
     }
@@ -405,6 +422,36 @@ internal class Accessibility(
       else -> roleName(item.role).let { if (it == "StaticText" && item.kind == 0 && item.children.isNotEmpty()) "LabelText" else it }
     }
 
+  private fun isDescribed(item: Item): Boolean =
+    item.source == NAME_FROM_ATTRIBUTE && (item.kind == IMAGE || roleName(item.role) in NAMED_FROM_CONTENT_ROLES)
+
+  private fun isOpenLeaf(item: Item): Boolean =
+    item.kind == LINK || item.kind in OPEN_LEAVES && item.source == NAME_FROM_ATTRIBUTE && item.actions and FOCUS != 0
+
+  private fun childText(item: Item): String? =
+    item.children.takeIf { it.isNotEmpty() }?.map { child -> items[child]?.takeIf { it.kind == TEXT } ?: return null }?.joinToString("") { it.label }
+
+  private fun urlBase(url: String): String {
+    val trimmed = url.trimEnd('/')
+    val segment = trimmed.substring(trimmed.lastIndexOf('/') + 1)
+    val dot = segment.lastIndexOf('.')
+    return if (dot < 0) segment else segment.substring(0, dot)
+  }
+
+  private fun isValueShown(item: Item): Boolean =
+    item.kind == POPUP_BUTTON ||
+      item.value.isNotEmpty() && item.kind !in setOf(TEXT, TEXT_FIELD, SEARCH_FIELD, ADJUSTABLE, PROGRESS) && roleName(item.role) != "ColorWell"
+
+  private fun fileName(item: Item): String =
+    if (item.kind == BUTTON && item.label.isNotEmpty()) "${item.label}: ${item.value}" else item.label
+
+  private fun fieldHint(item: Item): String =
+    listOf(
+      item.label,
+      item.placeholder.takeIf { item.source != NAME_FROM_PLACEHOLDER } ?: "",
+      item.description.takeIf { item.flags and TITLE_DESCRIPTION == 0 } ?: "",
+    ).filter { it.isNotEmpty() }.joinToString(" ")
+
   private fun isCheckable(item: Item): Boolean =
     item.kind == CHECKBOX || item.kind == RADIO || item.kind == SWITCH || item.toggled != 0
 
@@ -436,7 +483,7 @@ internal class Accessibility(
         if (quiet) out.quiet.add(id) else out.leaves.add(id)
         if (owner != HOST) out.owners[id] = owner
         if (item.kind == EMBEDDED) for (child in item.children) walk(child, into, parent, owner, quiet)
-        if (item.kind == LINK) {
+        if (isOpenLeaf(item)) {
           val inner = ArrayList<Int>()
           for (child in item.children) walk(child, inner, id, owner, true)
           if (inner.isNotEmpty()) out.children[id] = inner.toIntArray()
@@ -572,10 +619,11 @@ internal class Accessibility(
         info.className = "android.widget.EditText"
         info.text = item.value.ifEmpty { item.label }
         info.hintText = null
-      } else if (item.label.isNotEmpty()) {
-        info.hintText = item.label
+      } else {
+        fieldHint(item).takeIf { it.isNotEmpty() }?.let { info.hintText = it }
+        PICKER_CLASSES[roleName(item.role)]?.let { info.className = it }
       }
-      if (item.description.isNotEmpty()) info.tooltipText = item.description
+      if (item.description.isNotEmpty() && item.flags and TITLE_DESCRIPTION != 0) info.tooltipText = item.description
     }
   }
 
@@ -727,16 +775,17 @@ internal class Accessibility(
           when {
             item.toggled != 0 -> "android.widget.ToggleButton"
             roleName(item.role) == "DisclosureTriangle" -> "android.view.View"
+            roleName(item.role) == "ColorWell" -> "android.widget.Spinner"
             else -> "android.widget.Button"
           }
-        IMAGE -> "android.widget.ImageView"
+        IMAGE -> "android.widget.Image"
         CHECKBOX -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.CheckBox"
         RADIO -> if (roleName(item.role).startsWith("menuitem")) "android.view.MenuItem" else "android.widget.RadioButton"
         SWITCH -> "android.widget.Switch"
-        TEXT_FIELD, SEARCH_FIELD -> "android.widget.EditText"
+        TEXT_FIELD, SEARCH_FIELD -> PICKER_CLASSES[roleName(item.role)] ?: "android.widget.EditText"
         ADJUSTABLE -> if (roleOf(item) == "spinbutton") "android.widget.EditText" else "android.widget.SeekBar"
         PROGRESS -> "android.widget.ProgressBar"
-        POPUP_BUTTON -> "android.widget.Spinner"
+        POPUP_BUTTON -> if (item.flags and ARIA_ROLE != 0) "android.widget.Spinner" else "android.view.View"
         TAB -> "android.app.ActionBar\$Tab"
         else -> {
           val role = roleOf(item)
@@ -755,26 +804,48 @@ internal class Accessibility(
       info.className = className(item)
       val enabled = item.flags and DISABLED == 0
       info.isEnabled = enabled
-      when (item.kind) {
-        IMAGE -> info.contentDescription = item.label
-        LINK -> info.contentDescription = SpannableString(item.label).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+      if (roleName(item.role) == "ColorWell") {
+        info.text = item.value.uppercase()
+      } else if (isValueShown(item)) {
+        info.text = item.value
+        listOf(fileName(item).takeUnless { isDescribed(item) } ?: "", item.description).filter { it.isNotEmpty() }.joinToString(" ")
+          .takeIf { it.isNotEmpty() }?.let { info.hintText = it }
+      } else when (item.kind) {
+        IMAGE -> {
+          if (isDescribed(item)) info.contentDescription = item.label
+          (item.label.takeUnless { isDescribed(item) } ?: "").ifEmpty { childText(item) ?: urlBase(item.url) }
+            .takeIf { it.isNotEmpty() }?.let { info.text = it }
+        }
+        LINK ->
+          if (isDescribed(item)) {
+            info.contentDescription = item.label
+            info.text = SpannableString(urlBase(item.url)).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+          } else {
+            info.contentDescription =
+              SpannableString(item.label.ifEmpty { urlBase(item.url) }).apply { setSpan(URLSpan(item.url), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+          }
         TEXT_FIELD, SEARCH_FIELD -> {
           info.text = item.value
-          info.hintText = item.placeholder
+          fieldHint(item).takeIf { it.isNotEmpty() }?.let { info.hintText = it }
           info.isEditable = true
-          info.contentDescription = item.label
         }
-        0 -> (collapsedText(item) ?: item.label.takeUnless { roleName(item.role) in LANDMARK_ROLES })?.takeIf { it.isNotEmpty() }?.let { info.text = it }
-        else -> if (item.label.isNotEmpty()) info.text = item.label
+        0 ->
+          if (isDescribed(item)) {
+            info.contentDescription = item.label
+          } else {
+            (collapsedText(item) ?: item.label.takeUnless { roleName(item.role) in LANDMARK_ROLES })?.takeIf { it.isNotEmpty() }?.let { info.text = it }
+          }
+        else ->
+          if (isDescribed(item)) {
+            info.contentDescription = item.label
+          } else if (item.label.isNotEmpty()) {
+            info.text = item.label
+          }
       }
-      if (item.description.isNotEmpty() && item.kind != TEXT_FIELD) info.hintText = item.description
+      if (item.description.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD && !isValueShown(item)) info.hintText = item.description
       if (item.kind == HEADING) info.isHeading = true
       if ((item.kind != 0 || collapsedText(item) != null) && id !in layout(surface).quiet) info.isScreenReaderFocusable = true
       info.isImportantForAccessibility = true
-      val value = item.value.takeIf { it.isNotEmpty() && item.kind != TEXT_FIELD && item.kind != SEARCH_FIELD }
-      if (value != null && item.kind != ADJUSTABLE && item.kind != PROGRESS) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription = value else info.text = "${item.label}, $value"
-      }
       if (isCheckable(item)) {
         if (Build.VERSION.SDK_INT >= 36) {
           info.setChecked(
@@ -792,7 +863,7 @@ internal class Accessibility(
       info.isSelected = item.selected == 2
       if (item.actions and FOCUS != 0) info.isFocusable = true
       if (focus == id) info.isFocused = true
-      if (item.actions and CLICK != 0 || !enabled && item.kind == BUTTON) info.isClickable = true
+      if (item.actions and CLICK != 0 && item.kind != OPTION || !enabled && item.kind == BUTTON || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || roleName(item.role) in CONTROL_ROLES) info.isClickable = true
       if (enabled && item.actions and CLICK != 0) info.addAction(AccessibilityAction.ACTION_CLICK)
       val owner = items[layout(surface).owners[id] ?: id] ?: item
       if (enabled && owner.flags and DISABLED == 0 && owner.actions and SHOW_CONTEXT_MENU != 0) {
@@ -916,8 +987,14 @@ internal class Accessibility(
       } else {
         val info = createAccessibilityNodeInfo(id) ?: return out.put("label", "").put("frame", JSONArray())
         info.getBoundsInScreen(frame)
-        val label = (if (item.kind == IMAGE || item.kind == LINK || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD) info.contentDescription else info.text)?.toString() ?: ""
+        val label =
+          when {
+            isValueShown(item) || item.kind == TEXT_FIELD || item.kind == SEARCH_FIELD || roleName(item.role) == "ColorWell" -> item.label
+            isDescribed(item) || item.kind == LINK -> info.contentDescription
+            else -> info.text
+          }?.toString() ?: ""
         out.put("label", label)
+        if (isValueShown(item) && item.value.isNotEmpty()) out.put("value", item.value)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) info.stateDescription?.let { out.put("value", it.toString()) }
         info.rangeInfo?.let { range ->
           val current = range.current

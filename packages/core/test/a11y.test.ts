@@ -19,6 +19,10 @@ function byClass(app: App, name: string): HTMLElement {
   );
 }
 
+function text(id: number, name: string): AXNode {
+  return { id, role: "StaticText", kind: "text", name };
+}
+
 function named(root: AXNode, role: string, name: string): AXNode {
   for (const node of walk(root)) {
     if (node.role === role && node.name === name) return node;
@@ -475,12 +479,6 @@ it("presents a list item as one element followed by its marker without the list 
 });
 
 it("joins a paragraph's text runs and a label's text into one element when the screen reader collapses text, as Chrome on Android does", () => {
-  const text = (id: number, name: string): AXNode => ({
-    id,
-    role: "StaticText",
-    kind: "text",
-    name,
-  });
   const root: AXNode = {
     id: 1,
     role: "RootWebArea",
@@ -515,6 +513,116 @@ it("joins a paragraph's text runs and a label's text into one element when the s
         ],
         next: [2, 6, 9],
         previous: [9, 6, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("presents a label with only text, a native list box, and an image inside a link as Safari on iOS does, and keeps an ARIA list item as text", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      { id: 2, role: "LabelText", name: "", children: [text(3, "Label for")] },
+      {
+        id: 4,
+        role: "listbox",
+        name: "Colors",
+        children: [
+          {
+            id: 5,
+            role: "option",
+            kind: "option",
+            name: "Red",
+            selected: true,
+          },
+        ],
+      },
+      {
+        id: 6,
+        role: "list",
+        name: "",
+        ariaRole: true,
+        children: [
+          {
+            id: 7,
+            role: "listitem",
+            name: "",
+            ariaRole: true,
+            children: [text(8, "ARIA item")],
+          },
+        ],
+      },
+      {
+        id: 9,
+        role: "link",
+        kind: "link",
+        name: "Linked image",
+        children: [
+          { id: 10, role: "image", kind: "image", name: "Linked image" },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 2, kind: "none", label: "Label for", frame: [0, 0, 0, 0] },
+          { id: 4, kind: "none", label: "Colors", frame: [0, 0, 0, 0] },
+          {
+            id: 8,
+            kind: "text",
+            label: "ARIA item",
+            frame: [0, 0, 0, 0],
+            list: 6,
+          },
+          { id: 9, kind: "link", label: "Linked image", frame: [0, 0, 0, 0] },
+          { id: 10, kind: "image", label: "Linked image", frame: [0, 0, 0, 0] },
+        ],
+        next: [2, 4, 8, 9, 10],
+        previous: [10, 9, 8, 4, 2],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("names an unnamed image or link by the last segment of its URL when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "image",
+        kind: "image",
+        name: "",
+        url: "https://example.com/photos/cat.png",
+      },
+      { id: 3, role: "link", kind: "link", name: "", url: "/docs/" },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 2, kind: "image", label: "cat", frame: [0, 0, 0, 0] },
+          { id: 3, kind: "link", label: "docs", frame: [0, 0, 0, 0] },
+        ],
+        next: [2, 3],
+        previous: [3, 2],
       },
     ],
   };

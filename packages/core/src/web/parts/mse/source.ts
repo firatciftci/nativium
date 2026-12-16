@@ -9,12 +9,15 @@ import {
   DOMException,
   Event,
   EventTarget,
+  QuotaExceededError,
   trust,
   withEventHandlers,
 } from "#web/events";
 import { idl, illegal } from "#web/idl";
 import { linkSource, newTimeRanges } from "#web/media-source-link";
+import type { MediaSourceHandle } from "./handle.ts";
 import type { Box, Mp4Defaults, Mp4Init, Mp4Sample, Mp4Track } from "./mp4.ts";
+import { sourceHandle } from "./handle.ts";
 import { boxes, parseFragment, parseInit, trackDefaults } from "./mp4.ts";
 
 type Range = [number, number];
@@ -990,6 +993,22 @@ function checkNotUpdating(owner: SourceSlot, where: string): void {
     );
 }
 
+function sizePoints(track: Track): Array<[number, number, number]> {
+  const points: Array<[number, number, number]> = [];
+  const frames = track.frames.toSorted((x, y) => x.pts - y.pts);
+  for (const frame of frames) {
+    const size = track.sizes.get(frame.format);
+    if (size == null) continue;
+    const last = points.at(-1);
+    if (last == null || last[1] !== size.width || last[2] !== size.height)
+      points.push([frame.pts, size.width, size.height]);
+  }
+  const size = track.sizes.get(track.format);
+  if (size != null && points.length === 0)
+    points.push([0, size.width, size.height]);
+  return points;
+}
+
 function makeLink(source: MediaSource, slot: SourceSlot): SourceLink {
   const ended = (): number | null => {
     if (slot.readyState !== "ended") return null;
@@ -997,6 +1016,17 @@ function makeLink(source: MediaSource, slot: SourceSlot): SourceLink {
     for (const each of listOf(slot.active))
       end = Math.max(end, highestEnd(bufferSlot(each)));
     return end;
+  };
+  const buffered = (): Array<Range> => {
+    const active = listOf(slot.active);
+    if (active.length === 0) return [];
+    const end = ended();
+    let ranges: Array<Range> | null = null;
+    for (const each of active) {
+      const own = bufferRanges(bufferSlot(each), end);
+      ranges = ranges == null ? own : intersect(ranges, own);
+    }
+    return ranges ?? [];
   };
   return {
     attach: (sink) => {
@@ -1016,26 +1046,21 @@ function makeLink(source: MediaSource, slot: SourceSlot): SourceLink {
       queueFire(source, "sourceclose");
     },
     duration: () => slot.duration,
-    buffered: () => {
-      const active = listOf(slot.active);
-      if (active.length === 0) return [];
-      const end = ended();
-      let ranges: Array<Range> | null = null;
-      for (const each of active) {
-        const own = bufferRanges(bufferSlot(each), end);
-        ranges = ranges == null ? own : intersect(ranges, own);
-      }
-      return ranges ?? [];
-    },
+    buffered,
     seekable: () => {
       if (Number.isNaN(slot.duration)) return [];
       if (slot.duration !== Infinity) return [[0, slot.duration]];
-      let end = 0;
-      for (const each of listOf(slot.active))
-        end = Math.max(end, highestEnd(bufferSlot(each)));
+      const ranges = buffered();
+      const first = ranges[0];
+      const last = ranges.at(-1);
       if (slot.live != null)
-        return [[Math.min(slot.live[0], 0), Math.max(slot.live[1], end)]];
-      return end > 0 ? [[0, end]] : [];
+        return [
+          [
+            Math.min(slot.live[0], first?.[0] ?? Infinity),
+            Math.max(slot.live[1], last?.[1] ?? -Infinity),
+          ],
+        ];
+      return last == null ? [] : [[0, last[1]]];
     },
     isEnded: () => slot.readyState === "ended",
     tracks: () => {
@@ -1046,20 +1071,11 @@ function makeLink(source: MediaSource, slot: SourceSlot): SourceLink {
       for (const each of all) count += bufferSlot(each).tracks.size;
       return count;
     },
-    videoSize: (time) => {
+    videoSizes: () => {
       for (const each of listOf(slot.buffers))
-        for (const track of bufferSlot(each).tracks.values()) {
-          if (track.kind !== "video") continue;
-          let format = track.frames[0]?.format ?? track.format;
-          let best = -Infinity;
-          for (const frame of track.frames)
-            if (frame.pts <= time + 1e-6 && frame.pts > best) {
-              best = frame.pts;
-              format = frame.format;
-            }
-          return track.sizes.get(format) ?? null;
-        }
-      return null;
+        for (const track of bufferSlot(each).tracks.values())
+          if (track.kind === "video") return sizePoints(track);
+      return [];
     },
   };
 }
@@ -1070,7 +1086,7 @@ export class MediaSource extends EventTarget {
   }
 
   static get canConstructInDedicatedWorker(): boolean {
-    return false;
+    return true;
   }
 
   constructor() {
@@ -1138,6 +1154,14 @@ export class MediaSource extends EventTarget {
         "NotSupportedError",
       );
     const owner = checkOpen(this, where);
+    const existing = listOf(owner.buffers);
+    if (
+      existing.length > 0 &&
+      existing.every((each) => bufferSlot(each).hasInit)
+    )
+      throw new QuotaExceededError(
+        `${where}This MediaSource has reached the limit of SourceBuffer objects it can handle. No additional SourceBuffer objects may be added.`,
+      );
     const buffer = new SourceBuffer(TOKEN, this, text);
     listOf(owner.buffers).push(buffer);
     syncIndices(owner.buffers);
@@ -1205,4 +1229,17 @@ export class MediaSource extends EventTarget {
 }
 
 withEventHandlers(MediaSource, ["sourceopen", "sourceended", "sourceclose"]);
+if (nativeHost()?.worker != null)
+  Object.defineProperty(MediaSource.prototype, "handle", {
+    get: Object.defineProperty(
+      function (this: unknown): MediaSourceHandle {
+        sourceSlot(this);
+        return sourceHandle(this as object);
+      },
+      "name",
+      { value: "get handle" },
+    ),
+    enumerable: true,
+    configurable: true,
+  });
 idl(MediaSource);
