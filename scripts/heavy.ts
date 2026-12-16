@@ -22,7 +22,12 @@ import {
   sweepClones,
 } from "./simctl.ts";
 
-type Holder = { pid: number; budget: number; protocol: number };
+type Holder = {
+  pid: number;
+  budget: number;
+  protocol: number;
+  platform: string;
+};
 type Device = { platform: "android" | "ios"; env: Record<string, string> };
 
 const argv = process.argv.slice(2);
@@ -45,6 +50,7 @@ if (
 
 const PROTOCOL = 3;
 const DEVICE_BUDGETS = { android: 4000, ios: 2500 };
+const DEVICES_AT_ONCE = 2;
 const MINIMUM_LEVEL = 40;
 const STALE_MINUTES = 30;
 const BOOT_SECONDS = 300;
@@ -100,11 +106,11 @@ function holderOf(name: string, isDirectory: boolean): Holder | null {
   const file = path.join(holders, name);
   if (isDirectory) {
     const pid = Number(readText(path.join(file, "pid")));
-    if (isAlive(pid)) return { pid, budget: 0, protocol: 1 };
+    if (isAlive(pid)) return { pid, budget: 0, protocol: 1, platform: "" };
     rmSync(file, { recursive: true, force: true });
     return null;
   }
-  const [, id, extension] = /^(\d+)(\.protocol)?$/.exec(name) ?? [];
+  const [, id, extension] = /^(\d+)(\.protocol|\.device)?$/.exec(name) ?? [];
   const pid = Number(id);
   if (!isAlive(pid)) {
     rmSync(file, { force: true });
@@ -112,14 +118,15 @@ function holderOf(name: string, isDirectory: boolean): Holder | null {
   }
   if (extension != null) return null;
   const protocol = Number(readText(`${file}.protocol`) || 2);
-  return { pid, budget: Number(readText(file)), protocol };
+  const platform = readText(`${file}.device`);
+  return { pid, budget: Number(readText(file)), protocol, platform };
 }
 
 function liveHolders(): Array<Holder> {
   const found: Array<Holder> = [];
   const entries = readdirSync(holders, { withFileTypes: true });
   for (const entry of entries) {
-    if (!/^\d+(?:\.protocol)?$/.test(entry.name)) continue;
+    if (!/^\d+(?:\.protocol|\.device)?$/.test(entry.name)) continue;
     const holder = holderOf(entry.name, entry.isDirectory());
     if (holder != null) found.push(holder);
   }
@@ -162,28 +169,37 @@ function didLock(): boolean {
   }
 }
 
-function isFirst(ticket: string): boolean {
+function isFirst(ticket: string, full: Set<string>): boolean {
   const tickets = readdirSync(queue).toSorted((a, b) => a.localeCompare(b));
   for (const name of tickets) {
     if (name === ticket) return true;
-    if (isAlive(Number(name.split("-", 2)[1]))) return false;
-    rmSync(path.join(queue, name), { force: true });
+    if (!isAlive(Number(name.split("-", 2)[1])))
+      rmSync(path.join(queue, name), { force: true });
+    else if (!full.has(readText(path.join(queue, name)))) return false;
   }
   return true;
 }
 
-function didAdmit(budget: number, ticket: string): boolean {
+function didAdmit(budget: number, ticket: string, platform: string): boolean {
   if (memoryLevel() < MINIMUM_LEVEL || !didLock()) return false;
   try {
-    if (!isFirst(ticket)) return false;
     const live = liveHolders();
     const foreign = live.filter(({ protocol }) => protocol !== PROTOCOL);
     if (foreign.length > 0) throw foreignError(foreign);
+    const full = new Set(
+      ["ios", "android"].filter(
+        (kind) =>
+          live.filter((holder) => holder.platform === kind).length >=
+          DEVICES_AT_ONCE,
+      ),
+    );
+    if (full.has(platform) || !isFirst(ticket, full)) return false;
     let held = 0;
     for (const holder of live) held += holder.budget;
     if (held > 0 && held + budget > capacity) return false;
     const file = path.join(holders, String(process.pid));
     writeFileSync(`${file}.protocol`, String(PROTOCOL));
+    if (platform !== "") writeFileSync(`${file}.device`, platform);
     writeFileSync(file, String(budget));
     rmSync(path.join(queue, ticket), { force: true });
     return true;
@@ -208,17 +224,21 @@ function reportStale(reported: Set<number>): void {
   }
 }
 
-async function acquire(budget: number): Promise<string> {
+async function acquire(budget: number, platform: string): Promise<string> {
   mkdirSync(queue, { recursive: true });
   const ticket = `${String(Date.now()).padStart(15, "0")}-${process.pid}`;
-  writeFileSync(path.join(queue, ticket), "");
+  writeFileSync(path.join(queue, ticket), platform);
   owned.push(path.join(queue, ticket));
   let isWaiting = false;
   const reported = new Set<number>();
-  while (!didAdmit(budget, ticket)) {
+  while (!didAdmit(budget, ticket, platform)) {
     if (!isWaiting) {
+      const slot =
+        platform === ""
+          ? ""
+          : `, one of the ${DEVICES_AT_ONCE} ${platform} device slots,`;
       console.warn(
-        `heavy: waiting for ${budget} MB of the ${capacity} MB budget and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
+        `heavy: waiting for ${budget} MB of the ${capacity} MB budget${slot} and a memory level of at least ${MINIMUM_LEVEL} (${holders})`,
       );
       isWaiting = true;
     }
@@ -521,8 +541,8 @@ async function run(): Promise<void> {
   if (!Number.isSafeInteger(budget))
     throw new TypeError("heavy: --mem takes a whole number of megabytes");
   if (process.env.SN_HEAVY_LOCK !== "held") {
-    const holder = await acquire(budget);
-    owned.push(holder, `${holder}.protocol`);
+    const holder = await acquire(budget, device?.platform ?? "");
+    owned.push(holder, `${holder}.protocol`, `${holder}.device`);
   }
   const { udid, serial, isBootedFirst } = await prepare(device);
   const child = spawn(command ?? "", args, {
