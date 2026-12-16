@@ -479,6 +479,83 @@ function buildWasm(units: ReadonlyArray<string>): void {
   rmSync(scratch, { recursive: true, force: true });
 }
 
+function buildAudio(units: ReadonlyArray<string>): void {
+  if (!units.includes("NativiumAudio")) return;
+  const scratch = mkdtempSync(path.join(tmpdir(), "nativium-audio-"));
+  const built = GL_SLICES.map((slice) => {
+    run("cargo", [
+      "build",
+      "-p",
+      "nativium-audio",
+      "--features",
+      "device",
+      "--release",
+      "--target",
+      slice.rust,
+    ]);
+    const framework = path.join(
+      scratch,
+      slice.angle,
+      "NativiumAudio.framework",
+    );
+    mkdirSync(framework, { recursive: true });
+    const sdk = execFileSync("xcrun", ["--sdk", slice.sdk, "--show-sdk-path"], {
+      encoding: "utf8",
+    }).trim();
+    run("xcrun", [
+      "--sdk",
+      slice.sdk,
+      "clang++",
+      "-dynamiclib",
+      "-target",
+      slice.triple,
+      "-isysroot",
+      sdk,
+      "-std=c++20",
+      "-O2",
+      "-fvisibility=hidden",
+      "-I",
+      path.join(root, "crates", "audio", "include"),
+      "-I",
+      path.join(root, "crates", "core", "include"),
+      "-I",
+      path.join(hermes, "include"),
+      "-F",
+      path.join(frameworks, "hermesvm.xcframework", slice.hermes),
+      "-framework",
+      "hermesvm",
+      "-framework",
+      "AudioToolbox",
+      "-framework",
+      "AVFAudio",
+      "-framework",
+      "CoreAudio",
+      "-framework",
+      "Foundation",
+      path.join(root, "crates", "audio", "cpp", "nativium_audio_unit.cpp"),
+      path.join(root, "target", slice.rust, "release", "libnativium_audio.a"),
+      "-Wl,-dead_strip",
+      "-Wl,-exported_symbol,_sn_unit_install",
+      "-Wl,-exported_symbol,_sn_unit_set_post",
+      "-install_name",
+      "@rpath/NativiumAudio.framework/NativiumAudio",
+      "-o",
+      path.join(framework, "NativiumAudio"),
+    ]);
+    run("strip", ["-x", path.join(framework, "NativiumAudio")]);
+    writeFileSync(
+      path.join(framework, "Info.plist"),
+      frameworkInfo(
+        "NativiumAudio",
+        slice.sdk === "iphoneos" ? "iPhoneOS" : "iPhoneSimulator",
+      ),
+    );
+    return framework;
+  });
+  xcframework("NativiumAudio", built);
+  rmSync(scratch, { recursive: true, force: true });
+}
+
 export async function prepareFrameworks(
   units: ReadonlyArray<string>,
 ): Promise<void> {
@@ -487,6 +564,7 @@ export async function prepareFrameworks(
   buildCore();
   buildGL();
   buildWasm(units);
+  buildAudio(units);
   await buildGPU(units);
   buildWebRTC(units);
 }

@@ -3,6 +3,7 @@ import type {
   BackgroundFetchInfo,
   ResponseWire,
 } from "./background-fetch-objects.ts";
+import type { CookieSubscription } from "./cookie-subscriptions.ts";
 import type { EventTarget } from "./events.ts";
 import type { MessagePort } from "./messaging.ts";
 import type { NotificationRecord } from "./notification-objects.ts";
@@ -20,6 +21,7 @@ import {
   uiOptionsOf,
 } from "./background-fetch-objects.ts";
 import { transferList } from "./clone.ts";
+import { cookieList, CookieStore, createCookieStore } from "./cookie-store.ts";
 import {
   dispatch,
   DOMException,
@@ -29,7 +31,7 @@ import {
   trust,
 } from "./events.ts";
 import { Request, Response } from "./fetch.ts";
-import { idl, slotted } from "./idl.ts";
+import { idl, illegal, slotted } from "./idl.ts";
 import {
   Notification,
   notificationOf,
@@ -476,6 +478,44 @@ export class PeriodicSyncEvent extends ExtendableEvent {
 }
 idl(PeriodicSyncEvent);
 
+const cookieChanges = new WeakMap<
+  object,
+  { changed: ReadonlyArray<object>; deleted: ReadonlyArray<object> }
+>();
+
+export class ExtendableCookieChangeEvent extends ExtendableEvent {
+  constructor(type: string, init?: unknown) {
+    if (arguments.length === 0)
+      throw missingArguments("ExtendableCookieChangeEvent", 1, 0);
+    const where = "Failed to construct 'ExtendableCookieChangeEvent': ";
+    const initType = "ExtendableCookieChangeEventInit";
+    if (init != null && typeof init !== "object" && typeof init !== "function")
+      throw new TypeError(
+        `${where}The provided value is not of type '${initType}'.`,
+      );
+    const options = (init ?? {}) as Record<string, unknown>;
+    super(type, options);
+    cookieChanges.set(this, {
+      changed: cookieList(options.changed, "changed", where, initType),
+      deleted: cookieList(options.deleted, "deleted", where, initType),
+    });
+  }
+
+  get changed(): ReadonlyArray<object> {
+    const found = cookieChanges.get(this);
+    if (found == null) throw illegal();
+    return found.changed;
+  }
+
+  get deleted(): ReadonlyArray<object> {
+    const found = cookieChanges.get(this);
+    if (found == null) throw illegal();
+    return found.deleted;
+  }
+}
+idl(ExtendableCookieChangeEvent);
+Object.defineProperty(ExtendableCookieChangeEvent, "length", { value: 1 });
+
 type PushEventInit = EventInit & { data?: unknown };
 
 const pushSlots = slotted<{ data: PushMessageData | null }>();
@@ -719,6 +759,7 @@ idl(Clients);
 
 export type ServiceScope = {
   realm: ServiceRealm;
+  cookieStore: CookieStore;
   clients: Clients;
   registration: object;
   serviceWorker: object;
@@ -841,6 +882,18 @@ export function serviceScope({
         call("pushPermission") as Promise<PermissionState>,
     },
     backgroundFetch,
+    cookies: {
+      subscribe: async (target, list) => {
+        await call("cookieSubscribe", target, list);
+      },
+      subscriptions: async (target) =>
+        call("cookieSubscriptions", target) as Promise<
+          Array<CookieSubscription>
+        >,
+      unsubscribe: async (target, list) => {
+        await call("cookieUnsubscribe", target, list);
+      },
+    },
     isWorker: true,
     sync: {
       register: async (target, tag) => {
@@ -944,6 +997,13 @@ export function serviceScope({
   };
   return {
     realm,
+    cookieStore: createCookieStore(() => info.scope, {
+      list: async (url) => String(await call("cookieList", url)),
+      write: async (url, line) => {
+        await call("cookieWrite", url, line);
+      },
+      isWorker: true,
+    }),
     clients: new Clients(INTERNAL),
     registration,
     serviceWorker: serviceWorker ?? {},
@@ -969,6 +1029,11 @@ export function serviceEvents(): Record<
       }),
     periodicsync: (init) =>
       new PeriodicSyncEvent("periodicsync", { tag: String(init.tag) }),
+    cookiechange: (init) =>
+      new ExtendableCookieChangeEvent("cookiechange", {
+        changed: init.changed,
+        deleted: init.deleted,
+      }),
     ...notificationEvents(),
   };
 }
@@ -978,6 +1043,8 @@ export const serviceScopeInterfaces = {
   BackgroundFetchUpdateUIEvent,
   Client,
   Clients,
+  CookieStore,
+  ExtendableCookieChangeEvent,
   ExtendableEvent,
   ExtendableMessageEvent,
   FetchEvent,

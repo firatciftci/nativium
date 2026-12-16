@@ -29,7 +29,6 @@
     const c = requestAnimationFrame(() => order.push(["canceled"]));
     cancelAnimationFrame(c);
     order.push(["ids", typeof a, b - a, c - b]);
-    setTimeout(() => order.push(["t0"]), 0);
     Promise.resolve().then(() => order.push(["micro"]));
   });
   delete out.same;

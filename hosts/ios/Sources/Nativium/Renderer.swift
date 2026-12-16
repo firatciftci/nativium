@@ -248,11 +248,13 @@ final class Renderer {
 
   func restore(_ id: UInt32, at offset: CGPoint) {
     guard id != 0 else { return }
+    transitions.scrolled()
     offsets[id] = offset
     if let view = entries[id]?.view { view.clipOffset = offset }
   }
 
   func scrolled(_ scroller: Scroller) {
+    transitions.scrolled()
     guard !isBusy else { return }
     let id = scroller.nodeID
     let offset = scroller.contentOffset
@@ -522,6 +524,9 @@ final class Renderer {
     for index in effects.backgrounds.indices where effects.backgrounds[index].kind == 1 {
       placeBackground(&effects.backgrounds[index], for: node.id)
     }
+    if let border = effects.borderImage, border.layer.kind == 1 {
+      effects.borderImage = placeBorderImage(border, for: node.id)
+    }
     view.pieces = entry.pieces.list
     view.pieceContext = entry.pieces.context
     view.clipPath = entry.clip.path
@@ -599,6 +604,24 @@ final class Renderer {
     case nil:
       waiting[url, default: []].insert(id)
     }
+  }
+
+  private func placeBorderImage(_ border: BorderImage, for id: UInt32) -> BorderImage {
+    var border = border
+    guard let url = cssImageURL(border.layer.url) else { return border }
+    switch images.background(url) {
+    case .bitmap(let image):
+      border.image = image
+      border.natural = CGSize(width: image.width, height: image.height)
+    case .vector(let vector):
+      let (image, isReady) = images.raster(vector, url: url, size: vector.natural, scale: scale)
+      border.image = image
+      border.natural = vector.natural
+      if !isReady { waiting[url, default: []].insert(id) }
+    case nil:
+      waiting[url, default: []].insert(id)
+    }
+    return border
   }
 
   private func svgPicture(

@@ -1,21 +1,34 @@
+import type { Page } from "playwright-core";
 import { render } from "@nativium/svelte/headless";
 import { readFileSync } from "node:fs";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { chromium } from "playwright-core";
 import { afterAll, expect, inject, it } from "vitest";
 import Counter from "./fixtures/Counter.svelte";
 
 const { context: PHONE, meta: PHONE_META } = inject("phone");
 
+setFlagsFromString("--expose-gc");
+const gc = runInNewContext("gc") as () => void;
+
 const ORIGIN = "https://app.test/";
 const browser = await chromium.connect(inject("chromium"));
-const page = await browser.newPage(PHONE);
-await page.route(`${ORIGIN}**`, async (route) =>
-  route.fulfill({
-    body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
-    contentType: "text/html",
-  }),
-);
-await page.goto(ORIGIN);
+const context = await browser.newContext(PHONE);
+
+async function open(): Promise<Page> {
+  const opened = await context.newPage();
+  await opened.route(`${ORIGIN}**`, async (route) =>
+    route.fulfill({
+      body: `<!doctype html><html><head>${PHONE_META}</head><body></body></html>`,
+      contentType: "text/html",
+    }),
+  );
+  await opened.goto(ORIGIN);
+  return opened;
+}
+
+const page = await open();
 
 const evaluate = Reflect.get(globalThis, "eval") as (source: string) => unknown;
 function fixture(name: string): string {
@@ -68,3 +81,61 @@ for (const name of ["shape", "behavior"]) {
     await compare(inWorker(fixture(`${name}.js`)));
   }, 30_000);
 }
+
+it("releases a terminated worker's sync access handle at once, as Chromium does", async () => {
+  await compare(
+    `${fixture("terminate.js")}.then((value) => JSON.stringify(value))`,
+  );
+}, 30_000);
+
+const LEAK = `(async (name) => {
+  const root = await navigator.storage.getDirectory();
+  const file = await root.getFileHandle(name, { create: true });
+  const stream = await file.createWritable();
+  await stream.write({ data: "x" }).catch(() => null);
+  globalThis.kept = await (await root.getFileHandle(name + "2", { create: true })).createWritable();
+})`;
+
+const TAKE = `(async (name) => {
+  const root = await navigator.storage.getDirectory();
+  const out = [];
+  for (const each of [name, name + "2"]) {
+    const file = await root.getFileHandle(each);
+    try {
+      const stream = await file.createWritable({ mode: "exclusive" });
+      await stream.write("y");
+      await stream.close();
+      out.push([each === name, await (await file.getFile()).text()]);
+    } catch (error) {
+      out.push([each === name, error.name]);
+    }
+    await root.removeEntry(each);
+  }
+  return JSON.stringify(out);
+})`;
+
+it("releases a closed window's writables at once, as Chromium does", async () => {
+  const name = `leak-${String(Math.random()).slice(2)}`;
+  const first = await open();
+  await first.evaluate(`${LEAK}(${JSON.stringify(name)})`);
+  await first.close();
+  const expected: unknown = await page.evaluate(
+    `${TAKE}(${JSON.stringify(name)})`,
+  );
+  const app = render(Counter, { url: ORIGIN });
+  await evaluate(`${LEAK}(${JSON.stringify(name)})`);
+  Reflect.deleteProperty(globalThis, "kept");
+  await app.destroy();
+  const next = render(Counter, { url: ORIGIN });
+  try {
+    for (let round = 0; round < 5; round++) {
+      gc();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(
+      JSON.parse(String(await evaluate(`${TAKE}(${JSON.stringify(name)})`))),
+    ).toEqual(JSON.parse(String(expected)));
+  } finally {
+    await next.destroy();
+  }
+}, 30_000);

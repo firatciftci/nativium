@@ -1,3 +1,4 @@
+import type { SourceLink, SourceSink } from "#web/media-source-link";
 import type {
   MediaMetadata,
   MediaPoster,
@@ -20,9 +21,15 @@ import {
 import { audioSessionMediaChanged } from "#web/audio-session";
 import { addImageSource } from "#web/canvas";
 import { isAllowedURL } from "#web/csp";
-import { DOMException, Event, userActivation } from "#web/events";
+import {
+  DOMException,
+  Event,
+  isAutoplayAllowed,
+  userActivation,
+} from "#web/events";
 import { idl, slotted } from "#web/idl";
 import { mediaPlaybackChanged } from "#web/media-session";
+import { setRangesFactory, sourceAt } from "#web/media-source-link";
 import MediaView from "#web/media.native";
 import { hostTrack, MediaStream, setOutput } from "#web/parts/mediastream";
 import { imageLoaded } from "#web/rendering";
@@ -211,6 +218,27 @@ class TimeRanges {
 
 idl(TimeRanges);
 
+setRangesFactory((ranges) => new TimeRanges(MEDIA, ranges));
+
+const sourceIds = { next: 0 };
+
+function sourceLevel(
+  range: Range | null,
+  time: number,
+  isEnded: boolean,
+): number {
+  if (range == null) return METADATA;
+  const ahead = range[1] - time;
+  if (isEnded || ahead >= 0.25) return ENOUGH;
+  return ahead > 0.04 ? FUTURE : CURRENT;
+}
+
+function containing(ranges: Array<Range>, time: number): Range | null {
+  return (
+    ranges.find(([start, end]) => time >= start - 1e-6 && time < end) ?? null
+  );
+}
+
 const tasks: Array<Task> = [];
 const watched = [watchElements("video"), watchElements("audio")];
 const states = new WeakMap<SNElement, Media>();
@@ -339,6 +367,9 @@ class Media {
   private streamTimer: ReturnType<typeof setInterval> | null = null;
   private streamWatch: (() => void) | null = null;
   private heard = new Set<MediaStreamTrack>();
+  private source: SourceLink | null = null;
+  private sourceId = 0;
+  private hasNativeSeeked = true;
   readonly element: SNElement;
   stream: MediaStream | null = null;
   networkState = EMPTY;
@@ -428,7 +459,14 @@ class Media {
     const poster = element.getAttribute("poster");
     return {
       kind: slots(element).tag,
-      src: this.isDeferred || this.stream != null ? "" : this.currentSrc,
+      src:
+        this.isDeferred || this.stream != null || this.source != null
+          ? ""
+          : this.currentSrc,
+      source: this.sourceId,
+      sourceDuration: this.source?.duration() ?? 0,
+      sourceEnded: this.source?.isEnded() ?? false,
+      sourceTracks: this.source?.tracks() ?? 0,
       track: this.streamVideo == null ? 0 : hostTrack(this.streamVideo),
       controls: element.hasAttribute("controls"),
       poster:
@@ -454,7 +492,7 @@ class Media {
       onmetadata: (detail: MediaMetadata) => media.deref()?.metadata(detail),
       onready: ({ level }: { level: number }) => {
         const self = media.deref();
-        if (self == null) return;
+        if (self == null || self.source != null) return;
         self.nativeLevel = level;
         if (!self.seeking && self.readyState >= METADATA)
           self.setReadyState(level);
@@ -465,7 +503,7 @@ class Media {
         done: boolean;
       }) => {
         const self = media.deref();
-        if (self == null) return;
+        if (self == null || self.source != null) return;
         self.buffered = rangesOf(detail.buffered);
         self.seekable = rangesOf(detail.seekable);
         if (self.networkState === LOADING && detail.done)
@@ -477,6 +515,7 @@ class Media {
         self.position = time;
         self.stamp = performance.now();
         if (self.isMarching) self.queueEvent("timeupdate");
+        self.sourceChanged();
       },
       onseeked: ({ time }: { time: number }) => media.deref()?.seeked(time),
       onended: () => media.deref()?.ended(),
@@ -596,13 +635,12 @@ class Media {
   }
 
   private get isAllowed(): boolean {
-    return (
-      this.muted || userActivation.hasBeenActive || userActivation.isActive
-    );
+    return this.muted || isAutoplayAllowed() || userActivation.isActive;
   }
 
   private seeked(time: number): void {
     if (!this.seeking) return;
+    if (this.source != null && !this.isSourceSeekDone(time)) return;
     this.seeking = false;
     this.position = Number.isFinite(time) ? time : this.target;
     this.stamp = performance.now();
@@ -739,6 +777,130 @@ class Media {
     }, 250);
   }
 
+  private sink(): SourceSink {
+    const media = new WeakRef(this);
+    return {
+      get currentTime() {
+        return media.deref()?.currentTime ?? 0;
+      },
+      get readyState() {
+        return media.deref()?.readyState ?? NOTHING;
+      },
+      output: () => {
+        const view = media.deref()?.view;
+        if (view == null) return null;
+        return {
+          format: (track, format, described) => {
+            view.methods.sourceFormat(track, format, described);
+          },
+          frames: (track, packed) => {
+            view.methods.sourceFrames(track, packed);
+          },
+          remove: (track, ids) => {
+            view.methods.sourceRemove(track, ids);
+          },
+        };
+      },
+      durationChanged: (duration) => {
+        const self = media.deref();
+        if (self == null) return;
+        self.push();
+        if (self.readyState === NOTHING || Object.is(duration, self.duration))
+          return;
+        self.duration = duration;
+        self.queueEvent("durationchange");
+      },
+      initialized: (duration) => {
+        const self = media.deref();
+        if (self?.source == null || self.readyState !== NOTHING) return;
+        const size = self.source.videoSize(0);
+        self.metadata({
+          duration,
+          live: false,
+          width: size?.width ?? 0,
+          height: size?.height ?? 0,
+        });
+      },
+      changed: () => {
+        const self = media.deref();
+        self?.sourceChanged();
+        self?.push();
+      },
+      failed: (code, message) => {
+        const self = media.deref();
+        if (self == null) return;
+        if (self.readyState === NOTHING) {
+          self.failSource(message);
+          return;
+        }
+        self.error = new MediaError(MEDIA, code, message);
+        self.networkState = IDLE;
+        self.queueEvent("error");
+        self.push();
+      },
+    };
+  }
+
+  private attachSource(link: SourceLink): void {
+    this.source = link;
+    sourceIds.next += 1;
+    this.sourceId = sourceIds.next;
+    this.hasNativeSeeked = true;
+    if (!link.attach(this.sink())) {
+      this.source = null;
+      this.sourceId = 0;
+      this.failSource("MEDIA_ELEMENT_ERROR: Format error");
+      return;
+    }
+    this.push();
+  }
+
+  private detachSource(): void {
+    const { source } = this;
+    if (source == null) return;
+    this.source = null;
+    this.sourceId = 0;
+    source.detach();
+  }
+
+  private isSourceSeekDone(time: number): boolean {
+    if (Number.isNaN(time)) return true;
+    this.hasNativeSeeked = true;
+    this.sourceChanged();
+    return false;
+  }
+
+  private sourceChanged(): void {
+    const { source } = this;
+    if (source == null || this.readyState === NOTHING) return;
+    this.buffered = source.buffered();
+    this.seekable = source.seekable();
+    const time = this.seeking ? this.target : this.currentTime;
+    const range = containing(this.buffered, time);
+    const isEnded = source.isEnded();
+    const level = sourceLevel(range, time, isEnded);
+    this.nativeLevel = level;
+    if (this.seeking) {
+      if (level >= CURRENT && this.hasNativeSeeked) this.seeked(NaN);
+    } else this.setReadyState(level);
+    this.sourceResized(source, time);
+  }
+
+  private sourceResized(source: SourceLink, time: number): void {
+    const size = source.videoSize(time);
+    if (
+      size == null ||
+      slots(this.element).tag !== "video" ||
+      size.width <= 0 ||
+      (size.width === this.videoWidth && size.height === this.videoHeight)
+    )
+      return;
+    this.videoWidth = size.width;
+    this.videoHeight = size.height;
+    this.resize();
+    this.queueEvent("resize");
+  }
+
   private select(): void {
     this.generation += 1;
     const generation = this.generation;
@@ -773,6 +935,11 @@ class Media {
           return;
         }
         this.currentSrc = element.src;
+        const link = sourceAt(element.src);
+        if (link != null) {
+          this.attachSource(link);
+          return;
+        }
         this.deferIfIdle();
         this.push();
         return;
@@ -804,6 +971,11 @@ class Media {
       ) {
         this.candidate = source;
         this.currentSrc = source.src;
+        const link = sourceAt(source.src);
+        if (link != null) {
+          this.attachSource(link);
+          return;
+        }
         this.deferIfIdle();
         this.push();
         return;
@@ -920,6 +1092,7 @@ class Media {
     );
     if (this.networkState === LOADING || this.networkState === IDLE)
       this.queueEvent("abort");
+    this.detachSource();
     if (this.networkState !== EMPTY) {
       this.queueEvent("emptied");
       this.currentSrc = "";
@@ -1011,8 +1184,10 @@ class Media {
     const previous = this.readyState;
     this.readyState = METADATA;
     if (previous >= FUTURE && !this.paused) this.queueEvent("waiting");
+    if (this.source != null) this.hasNativeSeeked = this.view == null;
     if (isOwn) this.view?.methods.seek(clamped);
     this.push();
+    this.sourceChanged();
   }
 
   setVolume(volume: number, isMuted: boolean): void {
@@ -1296,6 +1471,7 @@ function hasSources(element: SNElement): boolean {
 
 function attributeChanged(element: SNElement, name: string): void {
   if (name === "src") {
+    if (!element.hasAttribute("src")) return;
     const media = mediaOf(element);
     if (media.stream == null) media.load();
     return;

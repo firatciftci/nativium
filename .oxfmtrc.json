@@ -11,6 +11,7 @@
     "target",
     ".oracle",
     "tools/oracle/*-support.json",
+    "apps/corpus/public/fixtures/hls",
     "packages/vite/schema.json",
     "packages/core/src/vendor",
     "packages/core/test/fixtures/specs/golden",

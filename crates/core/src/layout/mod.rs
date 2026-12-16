@@ -177,6 +177,7 @@ impl Control {
 
 #[derive(Clone, Copy, PartialEq)]
 struct Sizing {
+    id: NodeId,
     control: Control,
     columns: f32,
     rows: f32,
@@ -1528,6 +1529,7 @@ impl<'a> Layout<'a> {
             Control::Checkbox | Control::Radio => (0.0, 0.0),
         };
         Some(Sizing {
+            id,
             control,
             columns,
             rows,
@@ -1609,6 +1611,9 @@ impl<'a> Layout<'a> {
                     .element(select)
                     .is_some_and(crate::tree::Element::is_menu_list)
             })
+            && !self
+                .style(select)
+                .is_some_and(|select| select.field_sizing_content)
         {
             self.size_menu_label(select, style, &mut node_style);
         }
@@ -2956,7 +2961,7 @@ impl<'a> Layout<'a> {
             taffy::compute_leaf_layout(inputs, &style, resolve_calc, |known, available| {
                 match (content, element_style) {
                     (Content::Control(sizing), Some(element_style)) => {
-                        let size = self.intrinsic_control(sizing, element_style);
+                        let size = self.intrinsic_control(sizing, element_style, known.width);
                         let is_compressed = available.width == AvailableSpace::MinContent
                             && [element_style.width, element_style.max_width]
                                 .into_iter()
@@ -3249,7 +3254,89 @@ impl<'a> Layout<'a> {
         }
     }
 
-    fn intrinsic_control(&mut self, sizing: Sizing, style: &ComputedStyle) -> Size<f32> {
+    fn field_text(&self, sizing: Sizing) -> String {
+        let Some(element) = self.tree.element(sizing.id) else {
+            return String::new();
+        };
+        let value = match (element.attr("value"), sizing.control) {
+            (Some(value), _) => value.to_owned(),
+            (None, Control::TextArea) => self.tree.child_text(sizing.id),
+            (None, _) => String::new(),
+        };
+        if value.is_empty() {
+            element.attr("placeholder").unwrap_or_default().to_owned()
+        } else {
+            value
+        }
+    }
+
+    fn field_lines(
+        &mut self,
+        font: u32,
+        text: &str,
+        style: &ComputedStyle,
+        limit: Option<f32>,
+    ) -> (f32, f32) {
+        let mut widest: f32 = 0.0;
+        let mut lines = 0.0;
+        for paragraph in text.split('\n') {
+            let Some(limit) = limit else {
+                widest = widest.max(
+                    self.state
+                        .fonts
+                        .width(font, paragraph, style, self.measurer),
+                );
+                lines += 1.0;
+                continue;
+            };
+            let mut line = String::new();
+            for word in paragraph.split_inclusive(' ') {
+                let mut rest = word.to_owned();
+                while !rest.is_empty() {
+                    let trial = format!("{line}{rest}");
+                    let width = self.state.fonts.width(
+                        font,
+                        trial.trim_end_matches(' '),
+                        style,
+                        self.measurer,
+                    );
+                    if width <= limit + 0.01 {
+                        line = trial;
+                        break;
+                    }
+                    if !line.is_empty() {
+                        lines += 1.0;
+                        line.clear();
+                        continue;
+                    }
+                    let mut end = rest.chars().next().map_or(0, char::len_utf8);
+                    for (at, letter) in rest.char_indices().skip(1) {
+                        let next = at + letter.len_utf8();
+                        if self
+                            .state
+                            .fonts
+                            .width(font, &rest[..next], style, self.measurer)
+                            > limit + 0.01
+                        {
+                            break;
+                        }
+                        end = next;
+                    }
+                    lines += 1.0;
+                    rest = rest[end..].to_owned();
+                }
+            }
+            lines += 1.0;
+        }
+        (widest, lines)
+    }
+
+    fn intrinsic_control(
+        &mut self,
+        sizing: Sizing,
+        style: &ComputedStyle,
+        known_width: Option<f32>,
+    ) -> Size<f32> {
         match sizing.control {
             Control::Checkbox | Control::Radio => {
                 let side = if style.appearance { 13.0 } else { 0.0 };
@@ -3305,6 +3392,17 @@ impl<'a> Layout<'a> {
                     }
                 };
                 let line = style.used_line_height(metrics.line_height);
+                let (columns, rows) = if style.field_sizing_content {
+                    let text = self.field_text(sizing);
+                    let limit = known_width.filter(|_| is_area);
+                    let (widest, lines) = self.field_lines(font, &text, style, limit);
+                    (
+                        Some(ceil64(f64::from(widest)).max(1.0)),
+                        if is_area { lines } else { 1.0 },
+                    )
+                } else {
+                    (None, sizing.rows)
+                };
                 let whole = crate::device::trunc(line);
                 let normal = !is_area
                     && (style.font_size >= whole
@@ -3312,9 +3410,10 @@ impl<'a> Layout<'a> {
                             .height
                             .is_some_and(|height| height.pct != 0.0 || height.px > whole));
                 Size {
-                    width: crate::device::ceil(sizing.columns * average + extra)
+                    width: columns
+                        .unwrap_or_else(|| crate::device::ceil(sizing.columns * average + extra))
                         + gutter(style.overflow_y, true),
-                    height: sizing.rows * if normal { metrics.line_height } else { line }
+                    height: rows * if normal { metrics.line_height } else { line }
                         + gutter(style.overflow_x, !style.overflow_auto[0]),
                 }
             }

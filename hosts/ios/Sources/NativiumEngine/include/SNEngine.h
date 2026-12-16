@@ -39,6 +39,7 @@ NS_SWIFT_SENDABLE
 typedef struct {
   void *_Nullable (*_Nonnull open)(SNWorkerLink *link);
   void (*_Nonnull close)(void *context);
+  void (*_Nonnull release)(void *context);
   double (*_Nonnull bind)(void *context, const char *name, const char *hash);
   SNNativeCall call;
   SNNativeObserve observe;
@@ -74,6 +75,7 @@ NS_SWIFT_UI_ACTOR
 - (void)enginePrerender:(NSString *)url;
 - (void)engineCancelPrerender:(NSString *)url;
 - (NSString *)engineCookie:(NSString *)url;
+- (NSString *)engineCookieList:(NSString *)url;
 - (void)engineSetCookie:(NSString *)cookie url:(NSString *)url NS_SWIFT_NAME(engineSetCookie(_:url:));
 - (void)engineOpenURL:(NSString *)url;
 - (void)engineFocus:(uint32_t)target;

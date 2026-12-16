@@ -26,10 +26,4 @@ impl StoreOpaque {
 
     #[inline]
     pub(crate) fn exit_gc_lifo_scope(&mut self, _scope: usize) {}
-
-    pub(crate) fn raise_gc_lifo_floor(&mut self) -> usize {
-        0
-    }
-
-    pub(crate) fn restore_gc_lifo_floor(&mut self, _floor: usize) {}
 }

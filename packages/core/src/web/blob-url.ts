@@ -1,5 +1,10 @@
 import { nativeHost } from "#connection";
 import { Blob, blobBytes } from "./form-data.ts";
+import {
+  forgetSourceURL,
+  isLinkedSource,
+  sourceURL,
+} from "./media-source-link.ts";
 
 const local = new Map<string, Blob>();
 
@@ -36,6 +41,11 @@ function required(method: string, count: number): void {
 function createObjectURL(...args: Array<unknown>): string {
   required("createObjectURL", args.length);
   const [blob] = args;
+  if (isLinkedSource(blob)) {
+    const url = `blob:${originOf()}/${uuid()}`;
+    sourceURL(blob as object, url);
+    return url;
+  }
   if (!(blob instanceof Blob))
     throw new TypeError(
       "Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.",
@@ -55,6 +65,7 @@ function revokeObjectURL(...args: Array<unknown>): void {
   required("revokeObjectURL", args.length);
   const url = keyOf(String(args[0]));
   local.delete(url);
+  forgetSourceURL(url);
   nativeHost()?.blobRevoke?.(url);
 }
 

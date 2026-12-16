@@ -36,9 +36,14 @@ import {
   keyboardChanged,
   viewportResized,
 } from "./dom/window.ts";
+import { headlessAudio } from "./headless-audio.ts";
 import { canvasRun } from "./headless-canvas.ts";
 import { HeadlessData } from "./headless-data.ts";
-import { loadFontFace } from "./headless-fonts.ts";
+import {
+  canHostLoad,
+  loadFontFace,
+  trackLoadPolicy,
+} from "./headless-fonts.ts";
 import { headlessGL, headlessWebGPU, headlessWebRTC } from "./headless-gl.ts";
 import {
   dom,
@@ -55,7 +60,12 @@ import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { headlessTracks } from "./headless-tracks.ts";
 import { headlessWasm } from "./headless-wasm.ts";
-import { HeadlessWeb, nodeFetch, transfer } from "./headless-web.ts";
+import {
+  cookieList,
+  HeadlessWeb,
+  nodeFetch,
+  transfer,
+} from "./headless-web.ts";
 import { HeadlessWorkers, workerRuntime } from "./headless-workers.ts";
 import { flushFrameworks } from "./hooks.ts";
 import { imageSize } from "./image-size.ts";
@@ -553,6 +563,7 @@ class Headless {
         ).finally(() => this.requests.delete(id));
       },
       cookie: (url) => web.cookies.getCookieStringSync(url, { http: false }),
+      cookieList: (url) => cookieList(web.cookies, url),
       setCookie: (url, line) => {
         web.cookies.setCookieSync(line, url, {
           http: false,
@@ -570,6 +581,7 @@ class Headless {
       webrtc: headlessWebRTC,
       tracks: headlessTracks,
       wasm: headlessWasm,
+      audio: headlessAudio,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -578,6 +590,7 @@ class Headless {
         return [json, data];
       },
     };
+    trackLoadPolicy(host);
     const workers = new HeadlessWorkers({
       target: () => host,
       report,
@@ -697,6 +710,7 @@ class Headless {
       this.core,
       index,
       nativeHost()?.url ?? "http://localhost/",
+      nativeHost(),
     );
     nativeHost()?.fontsChanged?.();
   }
@@ -713,7 +727,7 @@ class Headless {
 
   private allowsImage(url: string): boolean {
     const href = new URL(url, nativeHost()?.url ?? "http://localhost/").href;
-    return nativeHost()?.allowsLoad?.("img-src", href) ?? true;
+    return canHostLoad(nativeHost(), "img-src", href);
   }
 
   private loadCssImages(): boolean {
@@ -1283,6 +1297,7 @@ class Headless {
     this.settle();
     for (const handle of this.internal.natives.views.keys())
       this.internal.natives.call(handle, "", "destroy", "");
+    this.internal.web.close();
   }
 }
 

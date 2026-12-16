@@ -6,6 +6,7 @@ import { imageSize } from "./image-size.ts";
 type Send = (type: string, detail: Record<string, unknown> | null) => void;
 type Props = Record<string, unknown>;
 type Probe = { duration: number; width: number; height: number };
+type Span = { id: number; start: number; end: number };
 
 const SPEED = 8;
 const TICK = 30;
@@ -128,8 +129,29 @@ function probeMp3(bytes: Uint8Array, view: DataView): Probe | null {
   };
 }
 
+function probeWav(bytes: Uint8Array, view: DataView): Probe | null {
+  let byteRate = 0;
+  for (let at = 12; at + 8 <= bytes.length;) {
+    const size = view.getUint32(at + 4, true);
+    if (isMatch(bytes, ascii("fmt "), at) && at + 16 <= bytes.length)
+      byteRate = view.getUint32(at + 16, true);
+    if (isMatch(bytes, ascii("data"), at))
+      return byteRate === 0
+        ? null
+        : {
+            duration: Math.min(size, bytes.length - at - 8) / byteRate,
+            width: 0,
+            height: 0,
+          };
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
 function probeMedia(bytes: Uint8Array): Probe | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (isMatch(bytes, ascii("RIFF"), 0) && isMatch(bytes, ascii("WAVE"), 8))
+    return probeWav(bytes, view);
   if (find(bytes.subarray(0, 64), ascii("ftyp")) >= 0)
     return probeMp4(bytes, view);
   if (
@@ -169,6 +191,9 @@ export class HeadlessMedia {
   private isPlaying = false;
   private timer: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
+  private source = 0;
+  private sourceEnded = false;
+  private spans = new Map<number, Array<Span>>();
 
   constructor(_node: number, props: Props, send: Send) {
     this.send = send;
@@ -219,7 +244,48 @@ export class HeadlessMedia {
     this.send("poster", { width: size[0], height: size[1] });
   }
 
+  private playableEnd(): number {
+    const last = this.lastEnd();
+    let limit = Infinity;
+    for (const spans of this.spans.values()) {
+      let end = this.time;
+      let trackEnd = 0;
+      const sorted = spans.toSorted((a, b) => a.start - b.start);
+      for (const span of sorted) {
+        trackEnd = Math.max(trackEnd, span.end);
+        if (span.start <= end + 0.1 && span.end > end) end = span.end;
+      }
+      if (this.sourceEnded && end >= trackEnd - 1e-6) end = last;
+      limit = Math.min(limit, end);
+    }
+    return this.spans.size === 0 ? this.time : limit;
+  }
+
+  private lastEnd(): number {
+    let end = 0;
+    for (const spans of this.spans.values())
+      for (const span of spans) end = Math.max(end, span.end);
+    return end;
+  }
+
+  private sourceTick(): void {
+    const limit = this.playableEnd();
+    this.time = Math.min(limit, this.time + (TICK / 1000) * SPEED * this.rate);
+    this.send("time", { time: this.time });
+    if (!this.sourceEnded || this.time < this.lastEnd() - 1e-3) return;
+    this.stop();
+    this.send("ended", null);
+  }
+
   private run(): void {
+    if (this.source !== 0) {
+      if (!this.isPlaying) this.stop();
+      else
+        this.timer ??= setInterval(() => {
+          this.sourceTick();
+        }, TICK);
+      return;
+    }
     const shouldRun = this.isPlaying && this.probe != null;
     if (!shouldRun) {
       this.stop();
@@ -251,6 +317,14 @@ export class HeadlessMedia {
   update(_changed: number, props: Props): { width: number; height: number } {
     if (typeof props.rate === "number") this.rate = props.rate;
     if (typeof props.playing === "boolean") this.isPlaying = props.playing;
+    if (typeof props.sourceEnded === "boolean")
+      this.sourceEnded = props.sourceEnded;
+    if (typeof props.source === "number" && props.source !== this.source) {
+      this.source = props.source;
+      this.spans.clear();
+      this.time = 0;
+      this.stop();
+    }
     if (typeof props.poster === "string" && props.poster !== this.poster) {
       this.poster = props.poster;
       void this.loadPoster(props.poster);
@@ -270,6 +344,32 @@ export class HeadlessMedia {
       this.send("ready", { level: 4 });
       this.run();
     }, 5);
+  }
+
+  sourceFormat(): void {}
+
+  sourceFrames(track: number, packed: ArrayBuffer): void {
+    const view = new DataView(packed);
+    const count = view.getUint32(0, true);
+    const spans = this.spans.get(track) ?? [];
+    for (let index = 0; index < count; index += 1) {
+      const at = 8 + index * 40;
+      const start = view.getFloat64(at + 16, true);
+      spans.push({
+        id: view.getUint32(at, true),
+        start,
+        end: start + view.getFloat64(at + 32, true),
+      });
+    }
+    this.spans.set(track, spans);
+  }
+
+  sourceRemove(track: number, ids: ArrayBuffer): void {
+    const removed = new Set(new Uint32Array(ids));
+    this.spans.set(
+      track,
+      (this.spans.get(track) ?? []).filter((span) => !removed.has(span.id)),
+    );
   }
 
   fullscreen(isActive: boolean): void {

@@ -36,6 +36,11 @@ export const OPERATIONS = {
     summary:
       "Saves a PNG screenshot of the device. With a selector, it first scrolls that container by the given distances, as `scroll` does. It then takes the screenshot in the same frame, so that the image shows the page at that exact offset, even when the offset is fractional.",
   },
+  autoplay: {
+    args: "",
+    summary:
+      "Lets media elements and Web Audio start without a user activation until the app reloads, the way Chromium's `--autoplay-policy=no-user-gesture-required` switch does. It's for tests: only dev builds and builds with the driver have it.",
+  },
   tap: {
     args: "<selector> | <x> <y>",
     summary:

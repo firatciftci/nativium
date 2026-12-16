@@ -158,6 +158,36 @@ async function connect(
   throw new Error(`no ${platform} device connected to ${url}`);
 }
 
+async function autoplayPolicy(
+  evaluate: (code: string) => Promise<unknown>,
+  tap: () => Promise<unknown>,
+): Promise<Result> {
+  const started = performance.now();
+  const created = await evaluate(
+    "globalThis.corpusPolicy = new AudioContext(), corpusPolicy.state",
+  );
+  await tap();
+  const resumed = await evaluate(
+    "(async () => { await corpusPolicy.resume(); const state = corpusPolicy.state; await corpusPolicy.close(); return state; })()",
+  );
+  const observed = { created, resumed };
+  const failures = [
+    ...(created === "suspended"
+      ? []
+      : [`created is ${JSON.stringify(created)}, not "suspended"`]),
+    ...(resumed === "running"
+      ? []
+      : [`resumed is ${JSON.stringify(resumed)}, not "running"`]),
+  ];
+  return {
+    name: "autoplay-policy",
+    ok: failures.length === 0,
+    failures,
+    observed,
+    ms: Math.round(performance.now() - started),
+  };
+}
+
 async function inNative(
   url: string,
   platform: string,
@@ -181,7 +211,12 @@ async function inNative(
     if (all.length === 0) throw new Error("the corpus app didn't load");
     await evaluate(`globalThis.corpusServer = ${JSON.stringify(url)}`);
     const chosen = names.length > 0 ? names : all;
-    const results: Array<Result> = [];
+    const results: Array<Result> = [
+      await autoplayPolicy(evaluate, async () =>
+        controller.drive("tap", ["1", "1"], target),
+      ),
+    ];
+    await controller.drive("autoplay", [], target);
     const settle = async (name: string): Promise<Result> => {
       const started = performance.now();
       while (performance.now() - started < ROUTE_LIMIT) {

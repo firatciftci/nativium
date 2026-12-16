@@ -747,6 +747,7 @@ pub struct ComputedStyle {
     pub collapse: bool,
     pub pointer_events: u8,
     pub touch_action: u8,
+    pub field_sizing_content: bool,
     pub user_select: u8,
     pub user_modify: u8,
     pub snap: Rc<Snap>,
@@ -1241,6 +1242,7 @@ impl ComputedStyle {
             collapse: false,
             pointer_events: 0,
             touch_action: TOUCH_AUTO,
+            field_sizing_content: false,
             user_select: 0,
             user_modify: 0,
             snap: Rc::new(Snap::default()),
@@ -1413,15 +1415,19 @@ pub fn line_unit(style: &ComputedStyle, measurer: &dyn crate::text::TextMeasurer
 
 const BOX_PACK: [&str; 4] = ["start", "end", "center", "justify"];
 const BOX_ALIGN: [&str; 5] = ["stretch", "start", "end", "center", "baseline"];
-pub const TOUCH_PAN_X: u8 = 1;
-pub const TOUCH_PAN_Y: u8 = 2;
-const TOUCH_PINCH: u8 = 4;
+pub const TOUCH_PAN_X: u8 = 3;
+pub const TOUCH_PAN_Y: u8 = 12;
+const TOUCH_PINCH: u8 = 16;
 pub const TOUCH_MANIPULATION: u8 = TOUCH_PAN_X | TOUCH_PAN_Y | TOUCH_PINCH;
-pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 8;
-const TOUCH_KEYWORDS: [(&str, u8); 3] = [
-    ("pan-x", TOUCH_PAN_X),
-    ("pan-y", TOUCH_PAN_Y),
-    ("pinch-zoom", TOUCH_PINCH),
+pub const TOUCH_AUTO: u8 = TOUCH_MANIPULATION | 32;
+const TOUCH_KEYWORDS: [(&str, u8, u8); 7] = [
+    ("pan-x", TOUCH_PAN_X, TOUCH_PAN_X),
+    ("pan-left", 1, TOUCH_PAN_X),
+    ("pan-right", 2, TOUCH_PAN_X),
+    ("pan-y", TOUCH_PAN_Y, TOUCH_PAN_Y),
+    ("pan-up", 4, TOUCH_PAN_Y),
+    ("pan-down", 8, TOUCH_PAN_Y),
+    ("pinch-zoom", TOUCH_PINCH, TOUCH_PINCH),
 ];
 
 fn parse_touch_action(value: &str) -> Option<u8> {
@@ -1432,12 +1438,14 @@ fn parse_touch_action(value: &str) -> Option<u8> {
         _ => {}
     }
     let mut action = 0;
+    let mut groups = 0;
     for word in value.split_ascii_whitespace() {
-        let (_, bit) = TOUCH_KEYWORDS.iter().find(|(name, _)| *name == word)?;
-        if action & bit != 0 {
+        let (_, bits, group) = TOUCH_KEYWORDS.iter().find(|(name, ..)| *name == word)?;
+        if groups & group != 0 {
             return None;
         }
-        action |= bit;
+        groups |= group;
+        action |= bits;
     }
     (action != 0).then_some(action)
 }
@@ -1447,12 +1455,18 @@ fn touch_action_css(action: u8) -> String {
         TOUCH_AUTO => "auto".to_owned(),
         0 => "none".to_owned(),
         TOUCH_MANIPULATION => "manipulation".to_owned(),
-        _ => TOUCH_KEYWORDS
-            .iter()
-            .filter(|(_, bit)| action & bit != 0)
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(" "),
+        _ => {
+            let mut words = Vec::new();
+            for group in [TOUCH_PAN_X, TOUCH_PAN_Y, TOUCH_PINCH] {
+                if let Some((name, ..)) = TOUCH_KEYWORDS
+                    .iter()
+                    .find(|(_, bits, of)| *of == group && action & group & bits == *bits)
+                {
+                    words.push(*name);
+                }
+            }
+            words.join(" ")
+        }
     }
 }
 
@@ -2354,10 +2368,22 @@ pub(crate) fn expand(name: &str, value: &str) -> Vec<(String, String)> {
                 })
                 .collect()
         }
-        "border" => SIDES
-            .iter()
-            .flat_map(|side| expand(&format!("border-{side}"), value))
-            .collect(),
+        "border" => {
+            let sides: Vec<(String, String)> = SIDES
+                .iter()
+                .flat_map(|side| expand(&format!("border-{side}"), value))
+                .collect();
+            if sides.is_empty() {
+                return sides;
+            }
+            sides
+                .into_iter()
+                .chain(paint::reset_border_image(value, keyword))
+                .collect()
+        }
+        "border-image" | "-webkit-border-image" => {
+            paint::expand_border_image(value, keyword, name.starts_with('-'))
+        }
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
             let (mut width, mut style, mut color) = ("medium", "none", "currentcolor");
             if keyword {
@@ -3015,7 +3041,9 @@ impl ComputedStyle {
             self.border_radius[i] = from.border_radius[i];
             return;
         }
-        if let Some(rest) = name.strip_prefix("border-") {
+        if let Some(rest) = name.strip_prefix("border-")
+            && !rest.starts_with("image")
+        {
             for (i, side) in SIDES.iter().enumerate() {
                 if rest == format!("{side}-width") {
                     self.border_width[i] = from.border_width[i];
@@ -3088,6 +3116,7 @@ impl ComputedStyle {
             }
             "object-fit" => self.object_fit = from.object_fit,
             "touch-action" => self.touch_action = from.touch_action,
+            "field-sizing" => self.field_sizing_content = from.field_sizing_content,
             "user-select" => self.user_select = from.user_select,
             "-webkit-user-modify" => self.user_modify = from.user_modify,
             "-webkit-line-break" => self.line_break = from.line_break,
@@ -3901,6 +3930,14 @@ impl ComputedStyle {
                 self.touch_action = action;
                 true
             }
+            "field-sizing" => {
+                self.field_sizing_content = match value {
+                    "content" => true,
+                    "fixed" => false,
+                    _ => return false,
+                };
+                true
+            }
             "white-space-collapse" => {
                 let Some(collapse) = Collapse::parse(value) else {
                     return false;
@@ -4502,6 +4539,12 @@ impl ComputedStyle {
             .to_owned(),
             "pointer-events" => POINTER_EVENTS[usize::from(self.pointer_events)].to_owned(),
             "touch-action" => touch_action_css(self.touch_action),
+            "field-sizing" => if self.field_sizing_content {
+                "content"
+            } else {
+                "fixed"
+            }
+            .to_owned(),
             "user-select" => USER_SELECT[usize::from(self.user_select)].to_owned(),
             "-webkit-user-modify" => USER_MODIFY[usize::from(self.user_modify)].to_owned(),
             "-webkit-line-break" => self.line_break.name().to_owned(),
@@ -5612,7 +5655,7 @@ struct Sibling {
     env: Env,
     rem: f32,
     rlh: f32,
-    revalidation: std::cell::OnceCell<Vec<bool>>,
+    revalidation: std::cell::OnceCell<Vec<Option<u32>>>,
     result: Computed,
 }
 
@@ -5817,6 +5860,7 @@ struct Matched<'a> {
     context: u32,
     rank: &'a [u32],
     specificity: u32,
+    proximity: u32,
     order: (usize, usize, usize),
 }
 
@@ -5836,7 +5880,85 @@ fn compare(a: &Matched, b: &Matched) -> Ordering {
         .then_with(|| flip(b.context.cmp(&a.context)))
         .then_with(|| flip(a.rank.cmp(b.rank)))
         .then(a.specificity.cmp(&b.specificity))
+        .then(b.proximity.cmp(&a.proximity))
         .then(a.order.cmp(&b.order))
+}
+
+type Context<'a> = MatchingContext<'a, crate::select::Impl>;
+
+fn scoped(
+    tree: &crate::tree::Tree,
+    id: NodeId,
+    scopes: &[Rc<css::Scope>],
+    owner: Option<NodeId>,
+    context: &mut Context,
+    matches: &mut dyn FnMut(&mut Context) -> bool,
+) -> Option<u32> {
+    if scopes.is_empty() {
+        return matches(context).then_some(u32::MAX);
+    }
+    let mut ids = vec![id];
+    let mut current = El::new(tree, id);
+    while let Some(parent) = selectors::Element::parent_element(&current) {
+        ids.push(parent.id);
+        current = parent;
+    }
+    let chain = Chain { tree, ids, owner };
+    proximity(&chain, scopes, chain.ids.len() - 1, None, context, matches)
+}
+
+struct Chain<'a> {
+    tree: &'a crate::tree::Tree,
+    ids: Vec<NodeId>,
+    owner: Option<NodeId>,
+}
+
+fn proximity(
+    chain: &Chain,
+    scopes: &[Rc<css::Scope>],
+    last: usize,
+    outer: Option<selectors::OpaqueElement>,
+    context: &mut Context,
+    matches: &mut dyn FnMut(&mut Context) -> bool,
+) -> Option<u32> {
+    let (scope, inner) = scopes.split_first()?;
+    let mut best: Option<u32> = None;
+    let tree = chain.tree;
+    for (index, &root) in chain.ids[..=last].iter().enumerate() {
+        let candidate = El::new(tree, root);
+        let is_root = match &scope.start {
+            Some(start) => context.nest_for_scope_condition(outer, |context| {
+                start
+                    .iter()
+                    .any(|selector| matches_selector(selector, 0, None, candidate, context))
+            }),
+            None => root == chain.owner.unwrap_or(chain.ids[chain.ids.len() - 1]),
+        };
+        if !is_root {
+            continue;
+        }
+        let opaque = selectors::Element::opaque(&candidate);
+        let is_limited = chain.ids[..=index].iter().any(|&below| {
+            let below = El::new(tree, below);
+            context.nest_for_scope_condition(Some(opaque), |context| {
+                scope
+                    .end
+                    .iter()
+                    .any(|selector| matches_selector(selector, 0, None, below, context))
+            })
+        });
+        if is_limited {
+            continue;
+        }
+        if inner.is_empty() {
+            if context.nest_for_scope(Some(opaque), |context| matches(context)) {
+                return Some(index as u32);
+            }
+        } else if let Some(found) = proximity(chain, inner, index, Some(opaque), context, matches) {
+            best = Some(best.map_or(found, |best| best.min(found)));
+        }
+    }
+    best
 }
 
 fn page_matched<'a>(cascaded: &[(u32, u32, usize, &'a Declaration)]) -> Vec<Matched<'a>> {
@@ -5854,6 +5976,7 @@ fn page_matched<'a>(cascaded: &[(u32, u32, usize, &'a Declaration)]) -> Vec<Matc
                 context: 0,
                 rank: &HINT_RANK,
                 specificity,
+                proximity: u32::MAX,
                 order: (sequence, index, 0),
             },
         )
@@ -6691,6 +6814,7 @@ impl Styler {
                         context: 0,
                         rank: &HINT_RANK,
                         specificity: 0,
+                        proximity: u32::MAX,
                         order: (0, 0, 0),
                     });
                 }
@@ -6950,9 +7074,18 @@ impl Styler {
         }
         if !tree.has_shadows() {
             return self.content_rules[pseudo as usize].iter().any(|&(e, r)| {
-                self.rule(e, r).selectors.iter().any(|selector| {
+                let rule = self.rule(e, r);
+                rule.selectors.iter().any(|selector| {
                     is_candidate(selector)
-                        && matches_selector(selector, 0, None, element, &mut context)
+                        && scoped(
+                            tree,
+                            id,
+                            &rule.scopes,
+                            self.entries[e].sheet.owner,
+                            &mut context,
+                            &mut |context| matches_selector(selector, 0, None, element, context),
+                        )
+                        .is_some()
                 })
             });
         }
@@ -6961,12 +7094,23 @@ impl Styler {
             let host = pass.host.map(|host| El::new(tree, host));
             self.each_candidate(pass.rules, data, true, &mut |index| {
                 let (e, r) = self.active[index];
+                let rule = self.rule(e, r);
                 self.content[index] & bit != 0
-                    && self.rule(e, r).selectors.iter().any(|selector| {
+                    && rule.selectors.iter().any(|selector| {
                         is_candidate(selector)
                             && context.with_shadow_host(host, |context| {
                                 context.with_featureless(pass.featureless, |context| {
-                                    matches_selector(selector, 0, None, element, context)
+                                    scoped(
+                                        tree,
+                                        id,
+                                        &rule.scopes,
+                                        self.entries[e].sheet.owner,
+                                        context,
+                                        &mut |context| {
+                                            matches_selector(selector, 0, None, element, context)
+                                        },
+                                    )
+                                    .is_some()
                                 })
                             })
                     })
@@ -7090,6 +7234,7 @@ impl Styler {
                 context,
                 rank: &HINT_RANK,
                 specificity: 0,
+                proximity: u32::MAX,
                 order: (0, 0, d),
             });
         }
@@ -7105,6 +7250,7 @@ impl Styler {
                 context,
                 rank: &INLINE_RANK,
                 specificity: u32::MAX,
+                proximity: u32::MAX,
                 order: (usize::MAX, 0, d),
             });
         }
@@ -7186,7 +7332,7 @@ impl Styler {
         self.siblings.borrow_mut().clear();
     }
 
-    fn revalidation(&self, lookup: &Lookup, id: NodeId) -> Vec<bool> {
+    fn revalidation(&self, lookup: &Lookup, id: NodeId) -> Vec<Option<u32>> {
         let mut results = Vec::new();
         if !self.revalidating {
             return results;
@@ -7204,13 +7350,23 @@ impl Styler {
                     return false;
                 }
                 let (e, r) = self.active[index];
-                for selector in &self.rule(e, r).selectors {
+                let rule = self.rule(e, r);
+                for selector in &rule.selectors {
                     if selector.pseudo_element().is_some() {
                         continue;
                     }
                     results.push(context.with_shadow_host(host, |context| {
                         context.with_featureless(pass.featureless, |context| {
-                            matches_selector(selector, 0, None, element, context)
+                            scoped(
+                                tree,
+                                id,
+                                &rule.scopes,
+                                self.entries[e].sheet.owner,
+                                context,
+                                &mut |context| {
+                                    matches_selector(selector, 0, None, element, context)
+                                },
+                            )
                         })
                     }));
                 }
@@ -7339,6 +7495,7 @@ impl Styler {
                 .then_with(|| b.context.cmp(&a.context))
                 .then_with(|| a.rank.cmp(b.rank))
                 .then(a.specificity.cmp(&b.specificity))
+                .then(b.proximity.cmp(&a.proximity))
                 .then(a.order.cmp(&b.order))
         });
         matched
@@ -7610,6 +7767,7 @@ impl Styler {
                     return false;
                 }
                 let mut best: Option<u32> = None;
+                let mut nearest = u32::MAX;
                 for (selector, key) in rule.selectors.iter().zip(&rule.keys) {
                     let pseudo = selector.pseudo_element().copied();
                     let is_other = match virt {
@@ -7621,11 +7779,21 @@ impl Styler {
                     }
                     let found = context.with_shadow_host(host, |context| {
                         context.with_featureless(pass.featureless, |context| {
-                            matches_selector(selector, 0, None, element, context)
+                            scoped(
+                                tree,
+                                id,
+                                &rule.scopes,
+                                self.entries[e].sheet.owner,
+                                context,
+                                &mut |context| {
+                                    matches_selector(selector, 0, None, element, context)
+                                },
+                            )
                         })
                     });
-                    if found {
+                    if let Some(proximity) = found {
                         best = best.max(Some(selector.specificity()));
+                        nearest = nearest.min(proximity);
                     }
                 }
                 if let Some(specificity) = best
@@ -7643,6 +7811,7 @@ impl Styler {
                             context: pass.depth,
                             rank: &entry.ranks[r],
                             specificity,
+                            proximity: nearest,
                             order: (e, r, d),
                         });
                     }

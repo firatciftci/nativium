@@ -23,6 +23,7 @@ import { createServer } from "vite";
 import type { Controller } from "#core/dev/index";
 import { buildAndroid } from "#cli/android";
 import { bundleApp } from "#cli/build";
+import { xcodeCache } from "#cli/hosts";
 import { buildIos } from "#cli/ios";
 import { nativeApi } from "#vite/integration";
 import { notePackage, ownerOf, pinPackages } from "#vite/pinned";
@@ -290,6 +291,7 @@ async function build(root: string): Promise<string> {
       `DEVELOPMENT_TEAM=${TEAM}`,
       "CODE_SIGN_STYLE=Automatic",
       "-quiet",
+      ...xcodeCache([root]),
       "build",
     ]);
     return path.join(

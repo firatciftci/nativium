@@ -1,9 +1,5 @@
 import "./early-globals.ts";
 import "core-js/modules/es.array.from-async.js";
-import "core-js/modules/es.array.to-sorted.js";
-import "core-js/modules/es.typed-array.to-reversed.js";
-import "core-js/modules/es.typed-array.to-sorted.js";
-import "core-js/modules/es.typed-array.with.js";
 import type { Host } from "#host";
 import { installObjectURLs } from "./blob-url.ts";
 import { canvasGlobals } from "./canvas.ts";
@@ -192,6 +188,36 @@ if (native?.tracks != null) {
     "OverconstrainedError",
   ]);
 }
+
+if (native?.audio != null)
+  defineFrom("webaudio", [
+    "AnalyserNode",
+    "AudioBuffer",
+    "AudioBufferSourceNode",
+    "AudioContext",
+    "AudioDestinationNode",
+    "AudioListener",
+    "AudioNode",
+    "AudioParam",
+    "AudioScheduledSourceNode",
+    "BaseAudioContext",
+    "BiquadFilterNode",
+    "ChannelMergerNode",
+    "ChannelSplitterNode",
+    "ConstantSourceNode",
+    "ConvolverNode",
+    "DelayNode",
+    "DynamicsCompressorNode",
+    "GainNode",
+    "IIRFilterNode",
+    "OfflineAudioCompletionEvent",
+    "OfflineAudioContext",
+    "OscillatorNode",
+    "PannerNode",
+    "PeriodicWave",
+    "StereoPannerNode",
+    "WaveShaperNode",
+  ]);
 
 if (native?.webrtc != null)
   defineFrom("webrtc", [

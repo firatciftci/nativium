@@ -59,6 +59,31 @@
   kind: dropped WPT file
   reason: Fetches IDL files, which the WPT runner doesn't serve.
   track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/js-promise-integration.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/notraps.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: packages/core/test/wasm-wpt.ts
+  match: jspi/rejects.any.js
+  kind: known difference
+  reason: JSPI was removed on 2026-12-14 (Wasmtime's maintainer called the suspend patch unsound), so WebAssembly.Suspending, promising, and SuspendError don't exist, as in Safari on iOS. It returns on Wasmtime's core wasm concurrency (bytecodealliance/wasmtime#11870).
+  track: wasm
+- file: scripts/wasm-device.ts
+  match: atomics
+  kind: known difference
+  reason: On iOS, Pulley runs modules compiled at run time (every module in the dev app) and rejects threads, as upstream Wasmtime does, so the dev passes expect the CompileError; the release pass compiles the module ahead of time and matches Chromium.
+  track: wasm
+- file: scripts/wasm-device.ts
+  match: threads
+  kind: known difference
+  reason: On iOS, Pulley runs modules compiled at run time (every module in the dev app) and rejects threads, as upstream Wasmtime does, so the dev passes expect the CompileError; the release pass compiles the module ahead of time and matches Chromium.
+  track: wasm
 
 - file: packages/core/test/webgl-chromium.test.ts
   match: describe.skipIf(!hasAngle)
@@ -379,6 +404,51 @@
   kind: known difference
   reason: Safari exposes a summary as a button labeled with its name twice around an inner button whose value carries the disclosure triangle; Nativium exposes one button named once, as Chrome does (coordinator decision, 2026-12-14).
   track: a11y
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: square
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: sawtooth
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: triangle
+  kind: known difference
+  reason: The Web Audio engine band-limits square, sawtooth, and triangle oscillators with polyBLEP where Chromium uses per-octave wavetables, so samples near each edge differ by up to 0.15. The test compares these three waveforms by correlation (at least 0.998) and RMS level (within 1.5%) instead of sample by sample.
+  track: media
+- file: packages/core/test/webaudio-chromium.test.ts
+  match: curve
+  kind: tolerance
+  reason: A setValueCurveAtTime curve that ends between two sample frames ends one frame early in the Web Audio engine, so the last frame inside the curve reads its final value where Chromium still interpolates (2.3e-4 in the probe). Every other offline render compares within 1e-4.
+  track: media
+- file: packages/core/test/mse-chromium.test.ts
+  match: canConstructInDedicatedWorker
+  kind: fixture filter
+  reason: MediaSource doesn't run in dedicated workers yet (MediaSourceHandle), so MediaSource.canConstructInDedicatedWorker is false where Chromium returns true. The surface test leaves that line out until the media track adds worker MSE.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source webm
+  kind: fixture filter
+  reason: Media Source Extensions accept fragmented MP4 only, so decodingInfo reports WebM for media-source as unsupported where Chromium supports it. The test leaves that line out until SourceBuffer parses WebM.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source mp3
+  kind: fixture filter
+  reason: Media Source Extensions accept fragmented MP4 only, so decodingInfo reports MP3 for media-source as unsupported where Chromium supports it. The test leaves that line out until SourceBuffer parses MPEG audio.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: key system
+  kind: fixture filter
+  reason: There is no Encrypted Media Extensions support, so a decodingInfo request with a keySystemConfiguration answers unsupported where Chromium grants Clear Key access.
+  track: media
+- file: packages/core/test/media-capabilities-chromium.test.ts
+  match: source hevc
+  kind: fixture filter
+  reason: Chrome on Android reports HEVC as supported when the phone has a hardware HEVC decoder, and the hosts decode HEVC in hardware, so decodingInfo answers supported. The Chromium build that the tests drive has no HEVC decoder and answers unsupported.
+  track: media
 
 - file: scripts/device-a11y.ts
   match: 'controls: + ToggleButton "" text="Pressed toggle" [checked clickable focusable]'
