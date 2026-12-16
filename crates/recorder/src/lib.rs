@@ -27,7 +27,7 @@ mod opus;
 #[cfg(has_vpx)]
 mod vpx;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -300,7 +300,6 @@ fn table() -> Result<&'static SnMediaTracks, String> {
 }
 
 const MAX_PENDING_VIDEO: usize = 4;
-const MAX_QUEUED_US: i64 = 1_000_000;
 
 extern "C" fn on_video(context: *mut core::ffi::c_void, frame: *const SnVideoFrame) {
     let state = unsafe { &*(context as *const SinkState) };
@@ -413,15 +412,6 @@ fn shifted(mut packet: Packet, shift: i64) -> Packet {
     packet
 }
 
-fn is_stale<F>(queue: &VecDeque<(F, Packet)>) -> bool {
-    match (queue.front(), queue.back()) {
-        (Some((_, first)), Some((_, last))) => {
-            last.timestamp_us - first.timestamp_us > MAX_QUEUED_US
-        }
-        _ => false,
-    }
-}
-
 struct Worker {
     config: Config,
     shared: Arc<Shared>,
@@ -436,8 +426,6 @@ struct Worker {
     first_us: Option<i64>,
     held: Vec<(VideoFormat, Packet)>,
     shift_us: Option<i64>,
-    queued_video: VecDeque<(VideoFormat, Packet)>,
-    queued_audio: VecDeque<(AudioFormat, Packet)>,
     failed: bool,
     announced: bool,
 }
@@ -568,9 +556,7 @@ impl Worker {
             return;
         }
         let shift = *self.shift_us.get_or_insert(packet.timestamp_us);
-        self.queued_video
-            .push_back((format, shifted(packet, shift)));
-        self.interleave(false);
+        self.muxer.video(&format, shifted(packet, shift));
     }
 
     fn write_audio(&mut self, format: &AudioFormat, packet: Packet) {
@@ -583,35 +569,7 @@ impl Worker {
             self.release_held();
         }
         let shift = self.shift_us.unwrap_or(0);
-        self.queued_audio
-            .push_back((format.clone(), shifted(packet, shift)));
-        self.interleave(false);
-    }
-
-    fn interleave(&mut self, all: bool) {
-        loop {
-            let is_video = match (self.queued_video.front(), self.queued_audio.front()) {
-                (Some((_, video)), Some((_, audio))) => video.timestamp_us <= audio.timestamp_us,
-                (Some(_), None)
-                    if all || self.config.audio.is_none() || is_stale(&self.queued_video) =>
-                {
-                    true
-                }
-                (None, Some(_))
-                    if all || self.config.video.is_none() || is_stale(&self.queued_audio) =>
-                {
-                    false
-                }
-                _ => return,
-            };
-            if is_video {
-                if let Some((format, packet)) = self.queued_video.pop_front() {
-                    self.muxer.video(&format, packet);
-                }
-            } else if let Some((format, packet)) = self.queued_audio.pop_front() {
-                self.muxer.audio(&format, packet);
-            }
-        }
+        self.muxer.audio(format, shifted(packet, shift));
     }
 
     fn release_held(&mut self) {
@@ -620,8 +578,7 @@ impl Worker {
         };
         let shift = *self.shift_us.get_or_insert(first.timestamp_us);
         for (format, packet) in std::mem::take(&mut self.held) {
-            self.queued_video
-                .push_back((format, shifted(packet, shift)));
+            self.muxer.video(&format, shifted(packet, shift));
         }
     }
 
@@ -650,7 +607,6 @@ impl Worker {
             self.deliver_audio(result);
         }
         self.release_held();
-        self.interleave(true);
         let origin = self.first_us.unwrap_or(end_us) + self.shift_us.unwrap_or(0);
         self.muxer.finish((end_us - origin).max(0));
         let bytes = self.muxer.take();
@@ -735,8 +691,6 @@ pub fn create(config_json: &str, events: Events) -> Result<u32, String> {
         first_us: None,
         held: Vec::new(),
         shift_us: None,
-        queued_video: VecDeque::new(),
-        queued_audio: VecDeque::new(),
         failed: false,
         announced: false,
     };
@@ -882,10 +836,6 @@ mod tests {
     use super::*;
 
     fn record(config: &str, seconds: f64) -> Vec<u8> {
-        record_from(config, seconds, 0)
-    }
-
-    fn record_from(config: &str, seconds: f64, video_start_us: i64) -> Vec<u8> {
         let config: Config = serde_json::from_str(config).expect("config parses");
         let shared = Arc::new(Shared {
             bytes: Mutex::new(Vec::new()),
@@ -926,15 +876,13 @@ mod tests {
             first_us: None,
             held: Vec::new(),
             shift_us: None,
-            queued_video: VecDeque::new(),
-            queued_audio: VecDeque::new(),
             failed: false,
             announced: false,
         };
         let (sender, receiver) = channel();
         let thread = std::thread::spawn(move || worker.run(receiver));
         let end = (seconds * 1_000_000.0) as i64;
-        let mut video_at = video_start_us;
+        let mut video_at = 0;
         let mut audio_at = 0;
         let mut frame = 0u32;
         while video_at < end || audio_at < end {
@@ -970,70 +918,6 @@ mod tests {
         thread.join().expect("joins");
         assert!(lock(&shared.error).is_none(), "{:?}", lock(&shared.error));
         std::mem::take(&mut *lock(&shared.bytes))
-    }
-
-    fn element(bytes: &[u8], at: usize, is_id: bool) -> (u64, usize) {
-        let length = bytes[at].leading_zeros() as usize + 1;
-        let mut value = if is_id {
-            u64::from(bytes[at])
-        } else {
-            u64::from(bytes[at] & (0xFF >> length))
-        };
-        for byte in &bytes[at + 1..at + length] {
-            value = (value << 8) | u64::from(*byte);
-        }
-        (value, length)
-    }
-
-    fn block_times(bytes: &[u8]) -> Vec<(u64, i64)> {
-        let mut times = Vec::new();
-        let mut cluster = 0;
-        let mut at = 0;
-        while at < bytes.len() {
-            let (id, id_length) = element(bytes, at, true);
-            let (size, size_length) = element(bytes, at + id_length, false);
-            let body = at + id_length + size_length;
-            match id {
-                0x1853_8067 | 0x1F43_B675 => {
-                    at = body;
-                    continue;
-                }
-                0xE7 => {
-                    cluster = 0;
-                    for byte in &bytes[body..body + size as usize] {
-                        cluster = (cluster << 8) | i64::from(*byte);
-                    }
-                }
-                0xA3 => {
-                    let (track, track_length) = element(bytes, body, false);
-                    let start = body + track_length;
-                    let relative = i16::from_be_bytes([bytes[start], bytes[start + 1]]);
-                    times.push((track, cluster + i64::from(relative)));
-                }
-                _ => {}
-            }
-            at = body + size as usize;
-        }
-        times
-    }
-
-    #[cfg(all(has_vpx, has_opus))]
-    #[test]
-    fn interleaves_webm_blocks_in_time_order_as_chromium_does() {
-        for video_start_us in [0, 3_000, 150_000] {
-            let bytes = record_from(
-                r#"{"container":"webm","video":{"track":1,"codec":"vp8","bitrate":1000000},"audio":{"track":2,"codec":"opus","bitrate":128000},"sliceMs":null}"#,
-                4.0,
-                video_start_us,
-            );
-            let times = block_times(&bytes);
-            assert!(times.iter().any(|(track, _)| *track == 1));
-            assert!(times.iter().any(|(track, _)| *track == 2));
-            assert_eq!(times.first().map(|(_, time)| *time), Some(0));
-            for pair in times.windows(2) {
-                assert!(pair[0].1 <= pair[1].1, "{video_start_us}: {pair:?}");
-            }
-        }
     }
 
     fn save(name: &str, bytes: &[u8]) {
