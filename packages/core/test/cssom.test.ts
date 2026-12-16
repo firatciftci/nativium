@@ -500,3 +500,16 @@ it("registers custom properties with CSS.registerProperty as Chromium does", () 
   document.body.append(element);
   expect(getComputedStyle(element).getPropertyValue("--rp-b")).toBe("10px");
 });
+
+it("serializes the offset shorthand on element.style as Chromium does", () => {
+  const { style } = document.createElement("div");
+  style.offset = "10px 20px path('M0 0') 30% auto 20deg / left top";
+  expect(style.offset).toBe(
+    '10px 20px path("M 0 0") 30% auto 20deg / left top',
+  );
+  expect(style.offsetPath).toBe('path("M 0 0")');
+  expect(style.offsetRotate).toBe("auto 20deg");
+  style.offset = "none / center";
+  expect(style.offset).toBe("normal / center center");
+  expect(style.cssText).toBe("offset: normal / center center;");
+});

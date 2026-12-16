@@ -15,7 +15,7 @@ import path from "node:path";
 import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
-import { findServer } from "nativium/internal/servers";
+import { liveServers } from "nativium/internal/servers";
 import { releaseBuild, releaseCopy } from "./release.ts";
 import { testOnVm } from "./vm.ts";
 
@@ -113,7 +113,11 @@ export function devServer(
   const started = vi.waitFor(
     () => {
       expect(child.exitCode, output.join("")).toBeNull();
-      return findServer(root).url;
+      const url = liveServers(root).find(
+        (server) => server.pid === child.pid,
+      )?.url;
+      expect(url).toBeDefined();
+      return url ?? "";
     },
     { timeout: 120_000, interval: 100 },
   );

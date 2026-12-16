@@ -143,6 +143,8 @@ const STATE_ATTRIBUTES: &[&str] = &[
     "multiple",
     "size",
     "label",
+    "selected",
+    "form",
 ];
 
 fn stale(code: u32, id: NodeId) {
@@ -1310,13 +1312,14 @@ impl Core {
         {
             self.changes.attributes.push(parent);
         }
+        let default_buttons = self.styler.dependencies().default_buttons;
         let mut current = Some(parent);
         while let Some(id) = current {
             if auto_direction(&self.tree, id).is_some()
-                || self
-                    .tree
-                    .element(id)
-                    .is_some_and(|element| element.tag == "select" && !element.svg)
+                || self.tree.element(id).is_some_and(|element| {
+                    !element.svg
+                        && (element.tag == "select" || default_buttons && element.tag == "form")
+                })
             {
                 self.invalidate(id, RESTYLE_SUBTREE);
             }
@@ -2118,6 +2121,9 @@ impl Core {
     fn attribute_changed(&mut self, id: NodeId, name: &str, before: &[String]) {
         if STATE_ATTRIBUTES.contains(&name) {
             self.element_changed(id);
+            if matches!(name, "type" | "form") && self.styler.dependencies().default_buttons {
+                self.content_changed(id);
+            }
             if self
                 .tree
                 .element(id)
@@ -2396,7 +2402,7 @@ impl Core {
                                 &animated,
                                 &initial,
                                 &env,
-                                Some(&select::PseudoElement::Placeholder),
+                                Some(&select::PseudoElement::Placeholder(false)),
                             );
                             animated.placeholder =
                                 Some(std::rc::Rc::new(style::Placeholder::of(&placeholder)));
@@ -4340,6 +4346,14 @@ impl Core {
 
     pub fn drawing(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
         self.update();
+        self.drawings
+            .get(&id)
+            .is_some_and(|drawing| !vector::empty_viewport(drawing.size))
+            .then(|| self.drawn(id))?
+    }
+
+    pub fn svg_geometry(&mut self, id: NodeId) -> Option<&vector::DisplayList> {
+        self.update();
         self.drawn(id)
     }
 
@@ -4865,8 +4879,39 @@ impl Core {
         if name == "perspective-origin"
             && !matches!(
                 self.tag(id),
-                Some("stop" | "title" | "desc" | "metadata" | "style" | "script" | "foreignObject")
+                Some(
+                    "stop"
+                        | "title"
+                        | "desc"
+                        | "metadata"
+                        | "style"
+                        | "script"
+                        | "foreignObject"
+                        | "animate"
+                        | "animateMotion"
+                        | "animateTransform"
+                        | "set"
+                        | "mpath"
+                        | "view"
+                        | "feDistantLight"
+                        | "fePointLight"
+                        | "feSpotLight"
+                        | "feFuncR"
+                        | "feFuncG"
+                        | "feFuncB"
+                        | "feFuncA"
+                        | "feMergeNode"
+                )
             )
+            && self.tag(id).is_some_and(|tag| {
+                let in_filter = self
+                    .tree
+                    .node(id)
+                    .parent
+                    .and_then(|parent| self.tag(parent))
+                    == Some("filter");
+                tag.starts_with("fe") == in_filter
+            })
             && self.tree.svg_root(id).is_some_and(|root| root != id)
             && std::iter::successors(Some(id), |&node| self.tree.node(node).parent).all(|node| {
                 self.style(node)
@@ -5378,7 +5423,8 @@ impl Core {
         let mut moved = false;
         for (i, target, source, start, end) in self.animation.timelines() {
             let time = self.timeline_time(target, &source, start, end);
-            if self.animation.set_scroll_time(i, time) {
+            let detached = time.is_none() && self.detached_timeline(target, &source);
+            if self.animation.set_scroll_time(i, time, detached) {
                 moved = true;
                 self.animation_changed(target);
             }
@@ -5893,12 +5939,83 @@ impl Core {
                                 timeline::parse_inset(&pick(column("view-timeline-inset"), at)),
                             );
                         }
+                        if style
+                            .timeline_scope
+                            .as_deref()
+                            .is_some_and(|names| names.iter().any(|scoped| **scoped == **name))
+                        {
+                            let found = self.scoped_timelines(node, name);
+                            let [found] = found.as_slice() else {
+                                return None;
+                            };
+                            current = Some(*found);
+                            continue;
+                        }
                     }
                     current = self.tree.node(node).parent;
                 }
                 None
             }
         }
+    }
+
+    fn detached_timeline(&self, target: NodeId, source: &timeline::Source) -> bool {
+        let timeline::Source::Named(name) = source else {
+            return *source == timeline::Source::None;
+        };
+        let mut current = Some(target);
+        while let Some(node) = current {
+            if let Some(style) = self.style(node) {
+                let columns = &style.motion.0;
+                let declares = ["scroll-timeline-name", "view-timeline-name"]
+                    .iter()
+                    .any(|list| {
+                        columns[motion::index(list).expect("timeline longhand")]
+                            .iter()
+                            .any(|declared| declared == name)
+                    });
+                let scoped = style
+                    .timeline_scope
+                    .as_deref()
+                    .is_some_and(|names| names.iter().any(|scoped| **scoped == **name));
+                if declares || scoped {
+                    return false;
+                }
+            }
+            current = self.tree.node(node).parent;
+        }
+        true
+    }
+
+    fn scoped_timelines(&self, scope: NodeId, name: &str) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        let mut stack: Vec<NodeId> = Vec::new();
+        let mut child = self.tree.node(scope).first_child;
+        while let Some(id) = child {
+            stack.push(id);
+            child = self.tree.node(id).next;
+        }
+        while let Some(id) = stack.pop() {
+            if let Some(style) = self.style(id) {
+                let columns = &style.motion.0;
+                let declares = ["scroll-timeline-name", "view-timeline-name"]
+                    .iter()
+                    .any(|list| {
+                        columns[motion::index(list).expect("timeline longhand")]
+                            .iter()
+                            .any(|declared| declared == name)
+                    });
+                if declares {
+                    found.push(id);
+                }
+            }
+            let mut child = self.tree.node(id).first_child;
+            while let Some(next) = child {
+                stack.push(next);
+                child = self.tree.node(next).next;
+            }
+        }
+        found
     }
 
     fn child_shift(&self, parent: NodeId) -> (f32, f32) {

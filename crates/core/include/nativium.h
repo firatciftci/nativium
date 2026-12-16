@@ -182,6 +182,7 @@ typedef struct {
   uint64_t clip;
   uint64_t mask;
   uint8_t text_orientation;
+  bool pixelated;
 } SnNode;
 
 typedef struct {
@@ -280,6 +281,8 @@ typedef struct {
   const SnStop *stops;
   size_t stop_count;
   float resolution;
+  uint8_t blend;
+  bool pixelated;
 } SnLayer;
 
 typedef struct {

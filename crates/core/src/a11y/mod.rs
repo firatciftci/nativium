@@ -1717,6 +1717,15 @@ impl Accessibility {
                 {
                     Some(Role::LayoutTable)
                 }
+                Some(Role::GenericContainer)
+                    if tag != "li"
+                        && !is_pseudo(id)
+                        && core
+                            .style(id)
+                            .is_some_and(|style| style.generated.list_item) =>
+                {
+                    Some(Role::ListItem)
+                }
                 Some(Role::GenericContainer) if ctx.layout_table && css_table_part(core, id) => {
                     match core.style(id).map(|style| style.display) {
                         Some(Display::TableRow) => Some(Role::LayoutTableRow),

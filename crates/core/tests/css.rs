@@ -918,6 +918,20 @@ fn placeholder_rules_style_only_the_placeholder_of_text_fields() {
 }
 
 #[test]
+fn webkit_input_placeholder_styles_the_placeholder() {
+    let mut b = Builder::new();
+    b.sheet(".field::-webkit-input-placeholder { color: rgb(0 0 255); }");
+    let field = b.element(BODY, "input", &[("class", "field"), ("placeholder", "x")]);
+    let mut core = b.core();
+    core.update();
+    let placeholder = core
+        .style(field)
+        .and_then(|style| style.placeholder.clone())
+        .expect("field placeholder");
+    assert!(close(placeholder.color.b, 1.0) && close(placeholder.color.r, 0.0));
+}
+
+#[test]
 fn computed_values_cover_every_supported_property() {
     let mut b = Builder::new();
     b.sheet(

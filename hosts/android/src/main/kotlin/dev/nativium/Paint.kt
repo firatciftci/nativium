@@ -48,6 +48,8 @@ internal class Layer(reader: SvgDrawing.Reader) {
   val step: FloatArray
   private val raw: FloatArray
   val url: String?
+  val blend: Int
+  val pixelated: Boolean
   var bitmap: Bitmap? = null
     private set
 
@@ -62,6 +64,8 @@ internal class Layer(reader: SvgDrawing.Reader) {
     raw[11] = repeat[0].toFloat()
     raw[12] = repeat[1].toFloat()
     raw[13] = reader.float()
+    blend = reader.int()
+    pixelated = reader.int() == 1
     val length = reader.int()
     val bytes = ByteArray(length) { reader.int().toByte() }
     url = if (kind == URL && length > 0) String(bytes, Charsets.UTF_8) else null
@@ -122,6 +126,7 @@ internal class BorderImage(val layer: Layer, val spec: FloatArray) {
 internal fun Canvas.drawBorderImage(border: BorderImage, density: Float, pieces: (FloatArray, Float, Float) -> FloatArray) {
   val gradient = if (border.layer.kind >= 2) Paint().apply { shader = border.layer.shader(1f) ?: return } else null
   val bitmap = if (gradient == null) border.layer.bitmap ?: return else null
+  pieceFill.isFilterBitmap = !border.layer.pixelated
   val natural =
     when {
       bitmap == null -> floatArrayOf(border.spec[2], border.spec[3])
@@ -482,6 +487,7 @@ internal fun Canvas.drawInsetShadows(shadows: List<Shadow>, padding: RectF, radi
 }
 
 private val tiles = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val pixelTiles = Paint().apply { isFilterBitmap = false }
 
 internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Float, paint: Paint) {
   val image = layer.bitmap
@@ -497,14 +503,20 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
     val count = min(MAX_TILES, floor((high - first) / step).toInt() + 1)
     return List(max(0, count)) { first + it * step }
   }
-  save()
+  val count = save()
   clipPath(clip)
+  if (layer.blend != 0) saveLayer(null, blendPaint(layer.blend))
   paint.shader = shader
   paint.color = Color.BLACK
   val bounds = RectF()
   for (y in starts(tileY, layer.step[1] * density, area.top, area.bottom)) {
     for (x in starts(tileX, layer.step[0] * density, area.left, area.right)) {
       if (image != null) {
+        if (layer.pixelated) {
+          bounds.set(x, y, x + tileW, y + tileH)
+          drawBitmap(image, null, bounds, pixelTiles)
+          continue
+        }
         bounds.set(x.roundToInt().toFloat(), y.roundToInt().toFloat(), (x + tileW).roundToInt().toFloat(), (y + tileH).roundToInt().toFloat())
         drawBitmap(image, null, bounds, tiles)
         continue
@@ -516,7 +528,7 @@ internal fun Canvas.drawLayer(layer: Layer, clip: Path, area: RectF, density: Fl
     }
   }
   paint.shader = null
-  restore()
+  restoreToCount(count)
 }
 
 internal external fun roundedDashes(dotted: Boolean, thickness: Float, rect: FloatArray, radii: FloatArray): FloatArray
