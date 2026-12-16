@@ -800,8 +800,7 @@ class Bridge {
     }
     if (!isQuery && this.isUnsettled) {
       this.isUnsettled = false;
-      settle(isScheduled);
-      resnap(isScheduled);
+      resnap(isScheduled, settle(isScheduled));
     }
     for (const listener of flushEnding) listener();
   }
@@ -6508,6 +6507,7 @@ function resnapScroller(
   landing: Landing,
   at: number,
   scrollAt: number,
+  anchoredAt?: number,
 ): void {
   if (landing.removed === true) {
     snapEvents.delete(scroller);
@@ -6519,7 +6519,16 @@ function resnapScroller(
       changing: landing.x == null ? null : `${landing.block} ${landing.inline}`,
       change: null,
     });
-  const isMoving = didSnapTo(scroller, landing);
+  const isMoving = didSnapTo(scroller, landing) || anchoredAt != null;
+  if (anchoredAt != null) {
+    const target = scrollTarget(scroller);
+    frames.queue = frames.queue.filter(
+      (queued) =>
+        queued.at !== anchoredAt ||
+        queued.target !== target ||
+        queued.event.type !== "scroll",
+    );
+  }
   if (landing.deferred === true) snapChange(scroller, landing, at);
   else snapChanging(scroller, landing, at);
   if (isMoving) queueScroll(scroller, "scroll", scrollAt);
@@ -6553,16 +6562,17 @@ async function shapeAccess(url: string): Promise<void> {
   }
 }
 
-function settle(isScheduled: boolean): void {
+function settle(isScheduled: boolean): Map<SNElement, number> {
   const settled = askCore({ op: "settled" }) as {
     anchored: Array<{ id: number; x: number; y: number }>;
     shapes: Array<string>;
     skips: Skips;
   } | null;
-  if (settled == null) return;
+  if (settled == null) return new Map();
   for (const url of settled.shapes) void shapeAccess(url);
-  applyAnchoring(isScheduled, settled.anchored);
+  const anchored = applyAnchoring(isScheduled, settled.anchored);
   dispatchSkips(settled.skips);
+  return anchored;
 }
 
 type Skips = { watching: boolean; changes: Array<[number, boolean]> };
@@ -6583,8 +6593,9 @@ function dispatchSkips({ watching, changes }: Skips): void {
 function applyAnchoring(
   isScheduled: boolean,
   adjusted: Array<{ id: number; x: number; y: number }>,
-): void {
-  if (adjusted.length === 0) return;
+): Map<SNElement, number> {
+  const anchored = new Map<SNElement, number>();
+  if (adjusted.length === 0) return anchored;
   const at =
     isScheduled || frames.isInside
       ? frames.index + (isScheduled && !frames.isInside ? 2 : 1)
@@ -6595,10 +6606,12 @@ function applyAnchoring(
     slots(scroller).scrollPosition = { x, y };
     nativeHost()?.scrollTo?.(slots(scroller).nodeId, x, y);
     queueScroll(scroller, "scroll", at);
+    anchored.set(scroller, at);
   }
+  return anchored;
 }
 
-function resnap(isScheduled: boolean): void {
+function resnap(isScheduled: boolean, anchored: Map<SNElement, number>): void {
   const landings = askCore({ op: "resnap" });
   if (!Array.isArray(landings)) return;
   const at = frames.index + (isScheduled && !frames.isInside ? 2 : 1);
@@ -6611,6 +6624,7 @@ function resnap(isScheduled: boolean): void {
         landing,
         at,
         landing.deferred === true ? deferredAt : at,
+        anchored.get(scroller),
       );
   }
 }

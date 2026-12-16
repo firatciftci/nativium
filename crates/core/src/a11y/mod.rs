@@ -946,11 +946,12 @@ pub(crate) fn generated(core: &Core, tree: &Tree, id: NodeId) -> Generated {
 
 pub fn rendered_text(core: &Core, id: NodeId) -> String {
     if space::is_blank_text(core, id) {
-        return if space::blank_is_relevant(core, id) {
-            " ".to_owned()
-        } else {
-            String::new()
-        };
+        if !space::blank_is_relevant(core, id) {
+            return String::new();
+        }
+        if !space::preserves_spaces(core, id) {
+            return " ".to_owned();
+        }
     }
     space::collapsed_text(core, id)
 }
@@ -2066,14 +2067,19 @@ impl Accessibility {
         }
         let role = role.expect("included role");
         let children = if role == Role::ComboBox && tag == "select" {
-            let options = self.visit_children(names, id, &child_ctx, None, forced);
+            let mut options = Vec::new();
+            for option in self.visit_children(names, id, &child_ctx, None, forced) {
+                if matches!(
+                    &names.tree.node(option).kind,
+                    crate::tree::Kind::Text(text) if text.trim_ascii().is_empty()
+                ) {
+                    self.drop_node(option);
+                } else {
+                    options.push(AxId(option.into()));
+                }
+            }
             let mut popup = Node::new(Role::MenuListPopup);
-            popup.set_children(
-                options
-                    .iter()
-                    .map(|&id| AxId(id.into()))
-                    .collect::<Vec<_>>(),
-            );
+            popup.set_children(options);
             self.put(id | POPUP, popup);
             vec![id | POPUP]
         } else {

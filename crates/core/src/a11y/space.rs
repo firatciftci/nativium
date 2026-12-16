@@ -46,7 +46,17 @@ fn is_layout_inline(core: &Core, id: NodeId) -> bool {
 }
 
 fn out_of_flow(core: &Core, id: NodeId) -> bool {
-    core.tree().is_first_letter(id)
+    let tree = core.tree();
+    tree.is_first_letter(id)
+        || crate::tree::is_pseudo(id)
+            && tree
+                .element(id)
+                .is_some_and(|element| *element.tag == *crate::tree::Pseudo::Marker.tag())
+            && tree
+                .node(id)
+                .parent
+                .and_then(|parent| core.style(parent))
+                .is_some_and(|style| !style.generated.list_style_inside)
         || core.style(id).is_some_and(|style| {
             matches!(style.position, Position::Absolute | Position::Fixed)
                 || style.float != crate::style::Float::None
@@ -341,6 +351,10 @@ pub fn is_empty_text(core: &Core, id: NodeId) -> bool {
     matches!(&core.tree().node(id).kind, Kind::Text(text) if text.is_empty())
 }
 
+pub fn preserves_spaces(core: &Core, id: NodeId) -> bool {
+    !white_space(core, id).collapses()
+}
+
 pub fn is_blank_text(core: &Core, id: NodeId) -> bool {
     matches!(&core.tree().node(id).kind, Kind::Text(text) if is_blank(text))
 }
@@ -519,7 +533,6 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
     };
     let mode = white_space(core, id);
     let mut out = collapse(text, mode);
-    let collapsed = out.clone();
     if mode.collapses() {
         let [starts_line, ends_line] = wrapped_edges(core, id);
         if out.starts_with(' ')
@@ -576,18 +589,10 @@ pub fn collapsed_text(core: &Core, id: NodeId) -> String {
         if out.is_empty() {
             return out;
         }
-        let blank = |ch: char| matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c');
-        let mut kept: &str = text;
-        if collapsed.starts_with(' ') && !out.starts_with(' ') {
-            kept = kept.trim_start_matches(blank);
-        }
-        if collapsed.ends_with(' ') && !out.ends_with(' ') {
-            kept = kept.trim_end_matches(blank);
-        }
         let shown = if style.text_transform == TextTransform::None {
-            kept.to_owned()
+            text.to_owned()
         } else {
-            transform(kept, style.text_transform, word_start)
+            transform(text, style.text_transform, word_start)
         };
         return shown.chars().map(|_| mask).collect();
     }
