@@ -136,6 +136,8 @@ pub struct SnNode {
     pub visible: bool,
     pub clips: bool,
     pub clip_content: bool,
+    pub clip_inset: [f32; 4],
+    pub clip_radii: [f32; 8],
     pub opacity: f32,
     pub background: SnColor,
     pub border_width: [f32; 4],
@@ -193,6 +195,7 @@ pub struct SnNode {
     pub mask: u64,
     pub text_orientation: u8,
     pub pixelated: bool,
+    pub image_orientation: u8,
 }
 
 #[repr(C)]
@@ -317,6 +320,7 @@ pub struct SnLayer {
     pub resolution: f32,
     pub blend: u8,
     pub pixelated: bool,
+    pub unoriented: bool,
 }
 
 impl SnLayer {
@@ -341,6 +345,7 @@ impl SnLayer {
         resolution: 1.0,
         blend: 0,
         pixelated: false,
+        unoriented: false,
     };
 }
 
@@ -460,6 +465,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.mask,
         node.text_orientation,
         node.pixelated,
+        node.image_orientation,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -1017,7 +1023,7 @@ fn node_of(
     let intrinsic = element.and_then(|element| {
         element.intrinsic().or_else(|| {
             element
-                .natural_size()
+                .natural_size(style)
                 .filter(|&(width, height)| width > 0.0 && height > 0.0)
                 .map(|(width, height)| crate::svg_image::Intrinsic::sized(width, height))
         })
@@ -1028,10 +1034,10 @@ fn node_of(
             || crate::Core::is_transition_image(element)
         {
             element.attr("src")
-        } else if element.svg {
-            None
-        } else {
+        } else if crate::tree::shows_generated_image(element) {
             style.generated.image().map(|url| &**url)
+        } else {
+            None
         }
     });
     let economy = !style.print_exact && core.prints(node.node);
@@ -1048,6 +1054,11 @@ fn node_of(
         (effects_key, frame.width.to_bits(), frame.height.to_bits()).hash(&mut hasher);
         if effects & SN_EFFECT_BORDER_IMAGE != 0 {
             placed.subpixel.map(f32::to_bits).hash(&mut hasher);
+        }
+        if style.paint.attachments.iter().any(|&kind| kind != 0) {
+            let (x, y) = core.scroll_offset(node.node);
+            let [left, top, ..] = core.viewport_origin(node.node);
+            [left, top, x, y].map(f32::to_bits).hash(&mut hasher);
         }
         effects_key = hasher.finish();
     }
@@ -1097,6 +1108,7 @@ fn node_of(
         Some(theme) if theme.border.is_some() => border(side).min(crate::device::line_width(1.0)),
         _ => border(side),
     };
+    let overflow_clip = is_box.then(|| core.overflow_clip(node, style)).flatten();
     let mut out = SnNode {
         id: node.id,
         parent: slot.parent.unwrap_or(u32::MAX),
@@ -1119,6 +1131,7 @@ fn node_of(
             _ => 0,
         },
         pixelated: style.svg.image_rendering >= 2,
+        image_orientation: element.map_or(0, |element| element.unoriented(style)),
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -1127,9 +1140,9 @@ fn node_of(
         width: snapped[2],
         height: snapped[3],
         visible: style.visible && !node.hidden && !core.in_collapsed_cell(node),
-        clips: is_box
-            && (crate::container::clips(style)
-                || style.overflow_y != taffy::style::Overflow::Visible),
+        clips: overflow_clip.is_some(),
+        clip_inset: overflow_clip.map_or([0.0; 4], |clip| clip.0),
+        clip_radii: overflow_clip.map_or([0.0; 8], |clip| clip.1),
         clip_content: is_box
             && style.overflow_y != taffy::style::Overflow::Visible
             && core.clips_content(node.id),
@@ -1499,10 +1512,15 @@ fn effects_of(style: &ComputedStyle) -> (u8, u64) {
             &paint.repeats,
             &paint.clips,
             &paint.origins,
+            &paint.attachments,
             &paint.filters,
             &paint.backdrop,
             &paint.border_image,
-            style.color,
+            (
+                style.color,
+                style.svg.image_rendering,
+                style.svg.image_orientation,
+            ),
         )
     )
     .hash(&mut hasher);
@@ -2961,8 +2979,39 @@ pub(crate) fn paint_of(
     } else {
         paint.images.len()
     };
+    let scroller = core.is_scroll_container(node.node);
     for (at, image) in paint.images.iter().take(shown).enumerate() {
-        let origin = boxes[usize::from(paint.origins[cycle(paint.origins.len(), at)].min(2))];
+        let origin_box = usize::from(paint.origins[cycle(paint.origins.len(), at)].min(2));
+        let mut origin = boxes[origin_box];
+        let mut clip = paint.clips[cycle(paint.clips.len(), at)];
+        match paint.attachments[cycle(paint.attachments.len(), at)] {
+            paint::FIXED => origin = core.viewport_origin(node.node),
+            paint::LOCAL if scroller => {
+                let (x, y) = core.scroll_offset(node.node);
+                let [left, top, width, height] = boxes[1];
+                let area = [
+                    left + node.origin[0] - x,
+                    top + node.origin[1] - y,
+                    width.max(node.content[0]),
+                    height.max(node.content[1]),
+                ];
+                let inset = match origin_box {
+                    0 => [-border[0], -border[1], -border[2], -border[3]],
+                    1 => [0.0; 4],
+                    _ => padding,
+                };
+                origin = [
+                    area[0] + inset[3],
+                    area[1] + inset[0],
+                    area[2] - inset[1] - inset[3],
+                    area[3] - inset[0] - inset[2],
+                ];
+                if clip == 0 {
+                    clip = 1;
+                }
+            }
+            _ => {}
+        }
         let [x, y] = paint.positions[cycle(paint.positions.len(), at)];
         let size = paint.sizes[cycle(paint.sizes.len(), at)];
         let (size_mode, fit, explicit) = match size {
@@ -2982,7 +3031,7 @@ pub(crate) fn paint_of(
             tile,
             step,
             repeat,
-            clip: paint.clips[cycle(paint.clips.len(), at)],
+            clip,
             blend: paint.blends[cycle(paint.blends.len(), at)],
             pixelated: style.svg.image_rendering >= 2,
             ..SnLayer::NONE
@@ -2997,11 +3046,13 @@ pub(crate) fn paint_of(
             paint::Image::Url(url) => {
                 layer.kind = 1;
                 layer.url = SnStr::of(url);
+                layer.unoriented = style.svg.image_orientation == 1 && core.is_readable(url);
             }
             paint::Image::Set(set) => {
                 layer.kind = 1;
                 layer.url = SnStr::of(&set.url);
                 layer.resolution = set.resolution;
+                layer.unoriented = style.svg.image_orientation == 1 && core.is_readable(&set.url);
             }
             paint::Image::Gradient(gradient) => {
                 let placed = paint::place_gradient(gradient, [tile[2], tile[3]], current);

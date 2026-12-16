@@ -243,6 +243,9 @@ pub enum Size {
 
 pub const REPEATS: [&str; 4] = ["repeat", "space", "round", "no-repeat"];
 pub const BOXES: [&str; 4] = ["border-box", "padding-box", "content-box", "text"];
+pub const ATTACHMENTS: [&str; 3] = ["scroll", "fixed", "local"];
+pub const FIXED: u8 = 1;
+pub const LOCAL: u8 = 2;
 pub const OUTLINE_STYLES: [&str; 10] = [
     "none", "auto", "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset",
 ];
@@ -283,6 +286,7 @@ pub struct Paint {
     pub repeats: Vec<[u8; 2]>,
     pub clips: Vec<u8>,
     pub origins: Vec<u8>,
+    pub attachments: Vec<u8>,
     pub blends: Vec<u8>,
     pub transform: Vec<Transform>,
     pub translate: Option<(Len, Len, f32)>,
@@ -295,6 +299,7 @@ pub struct Paint {
     pub outline_style: u8,
     pub outline_color: ColorValue,
     pub outline_offset: f32,
+    pub clip_margin: (u8, f32),
     pub filters: Vec<Filter>,
     pub backdrop: Vec<Filter>,
     pub blend: u8,
@@ -332,6 +337,7 @@ impl Default for Paint {
             repeats: vec![[0, 0]],
             clips: vec![0],
             origins: vec![1],
+            attachments: vec![0],
             blends: vec![0],
             transform: Vec::new(),
             translate: None,
@@ -344,6 +350,7 @@ impl Default for Paint {
             outline_style: 0,
             outline_color: ColorValue::Current,
             outline_offset: 0.0,
+            clip_margin: (0, 0.0),
             filters: Vec::new(),
             backdrop: Vec::new(),
             blend: 0,
@@ -702,6 +709,25 @@ impl Paint {
 
 pub(crate) fn words(value: &str) -> Vec<&str> {
     values::split_top_level(value, ' ')
+}
+
+pub const CLIP_BOXES: [&str; 3] = ["padding-box", "content-box", "border-box"];
+
+fn clip_margin(value: &str, units: &Units) -> Option<(u8, f32)> {
+    let (mut reference, mut margin) = (None, None);
+    for part in value.split_ascii_whitespace() {
+        if let Some(found) = keyword(&CLIP_BOXES, part) {
+            if reference.replace(found).is_some() {
+                return None;
+            }
+        } else if part.contains('(') || margin.replace(px(part, units)?).is_some() {
+            return None;
+        }
+    }
+    if reference.is_none() && margin.is_none() {
+        return None;
+    }
+    Some((reference.unwrap_or(0), margin.unwrap_or(0.0)))
 }
 
 fn px(value: &str, units: &Units) -> Option<f32> {
@@ -1389,6 +1415,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "background-clip"
             | "background-blend-mode"
             | "background-origin"
+            | "background-attachment"
             | "transform"
             | "translate"
             | "scale"
@@ -1400,6 +1427,7 @@ pub fn is_longhand(name: &str) -> bool {
             | "outline-style"
             | "outline-color"
             | "outline-offset"
+            | "overflow-clip-margin"
             | "filter"
             | "backdrop-filter"
             | "mix-blend-mode"
@@ -1474,6 +1502,11 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
         "background-origin" => list(value, |item| keyword(&BOXES[..3], item))
             .map(|origins| paint.origins = origins)
             .is_some(),
+        "background-attachment" => list(value, |item| {
+            keyword(&ATTACHMENTS, &item.to_ascii_lowercase())
+        })
+        .map(|attachments| paint.attachments = attachments)
+        .is_some(),
         "transform" => {
             if value == "none" {
                 paint.transform.clear();
@@ -1568,6 +1601,9 @@ pub fn set(paint: &mut Paint, name: &str, value: &str, units: &Units, dark: bool
             .is_some(),
         "outline-offset" => px(value, units)
             .map(|offset| paint.outline_offset = crate::device::trunc(offset))
+            .is_some(),
+        "overflow-clip-margin" => clip_margin(value, units)
+            .map(|margin| paint.clip_margin = margin)
             .is_some(),
         "filter" | "backdrop-filter" => {
             let parsed = if value == "none" {
@@ -1743,6 +1779,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "background-clip" => paint.clips = from.clips.clone(),
         "background-blend-mode" => paint.blends = from.blends.clone(),
         "background-origin" => paint.origins = from.origins.clone(),
+        "background-attachment" => paint.attachments = from.attachments.clone(),
         "transform" => paint.transform = from.transform.clone(),
         "translate" => paint.translate = from.translate,
         "scale" => paint.scale = from.scale,
@@ -1759,6 +1796,7 @@ pub fn copy(paint: &mut Paint, name: &str, from: &Paint) {
         "outline-style" => paint.outline_style = from.outline_style,
         "outline-color" => paint.outline_color = from.outline_color,
         "outline-offset" => paint.outline_offset = from.outline_offset,
+        "overflow-clip-margin" => paint.clip_margin = from.clip_margin,
         "filter" => paint.filters = from.filters.clone(),
         "backdrop-filter" => paint.backdrop = from.backdrop.clone(),
         "mix-blend-mode" => paint.blend = from.blend,
@@ -1796,13 +1834,14 @@ pub(crate) fn is_position_word(word: &str, units: &Units) -> bool {
 pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
     let units = &crate::style::NO_UNITS;
     let dark = false;
-    const NAMES: [&str; 7] = [
+    const NAMES: [&str; 8] = [
         "background-image",
         "background-position",
         "background-size",
         "background-repeat",
         "background-origin",
         "background-clip",
+        "background-attachment",
         "background-color",
     ];
     if keyword {
@@ -1812,7 +1851,7 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
             .collect();
     }
     let layers = values::split_top_level(value, ',');
-    let mut columns: [Vec<String>; 6] = Default::default();
+    let mut columns: [Vec<String>; 7] = Default::default();
     let mut color_value = "transparent".to_owned();
     for (index, layer) in layers.iter().enumerate() {
         let mut image_value = "none".to_owned();
@@ -1821,6 +1860,7 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
         let mut repeat_words: Vec<&str> = Vec::new();
         let mut boxes: Vec<&str> = Vec::new();
         let mut clip_text: Option<&str> = None;
+        let mut attachment: Option<&str> = None;
         let mut after_slash = false;
         for part in words(layer) {
             let slash_at = values::top_level(part).find(|&(_, ch)| ch == '/');
@@ -1850,7 +1890,8 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
                 } else {
                     boxes.push(part);
                 }
-            } else if part == "scroll" {
+            } else if ATTACHMENTS.contains(&part) && attachment.is_none() {
+                attachment = Some(part);
             } else if is_position_word(part, units) {
                 position_words.push(part);
             } else if part == "none" || image(part, units, dark).is_some() {
@@ -1880,8 +1921,9 @@ pub fn expand_background(value: &str, keyword: bool) -> Vec<(String, String)> {
                 .unwrap_or("border-box")
                 .to_owned(),
         );
+        columns[6].push(attachment.unwrap_or("scroll").to_owned());
     }
-    let mut out: Vec<(String, String)> = NAMES[..6]
+    let mut out: Vec<(String, String)> = NAMES[..7]
         .iter()
         .zip(columns)
         .map(|(name, column)| ((*name).to_owned(), column.join(", ")))
@@ -2230,6 +2272,9 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "background-origin" => joined(&paint.origins, |origin| {
             BOXES[usize::from(*origin)].to_owned()
         }),
+        "background-attachment" => joined(&paint.attachments, |attachment| {
+            ATTACHMENTS[usize::from(*attachment)].to_owned()
+        }),
         "transform" => transform_css(paint, [0.0, 0.0]),
         "transform-origin" => {
             let ([x, y], z) = paint.origin;
@@ -2282,6 +2327,15 @@ pub fn css_value(paint: &Paint, name: &str, current: Rgba) -> Option<String> {
         "outline-style" => OUTLINE_STYLES[usize::from(paint.outline_style)].to_owned(),
         "outline-color" => paint.outline_color.resolve(current).to_css(),
         "outline-offset" => format!("{}px", values::serialize_number(paint.outline_offset)),
+        "overflow-clip-margin" => {
+            let (reference, margin) = paint.clip_margin;
+            let length = format!("{}px", values::serialize_number(margin));
+            match reference {
+                0 => length,
+                _ if margin == 0.0 => CLIP_BOXES[usize::from(reference)].to_owned(),
+                _ => format!("{} {length}", CLIP_BOXES[usize::from(reference)]),
+            }
+        }
         "mix-blend-mode" => BLEND_MODES[usize::from(paint.blend)].to_owned(),
         "filter" | "backdrop-filter" => {
             let list = if name == "filter" {

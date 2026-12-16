@@ -316,14 +316,7 @@ impl Painter<'_> {
                 (None, turn.upright),
             );
         }
-        let clip = (node.clips && node.svg == 0).then(|| {
-            let area = if node.clip_content {
-                content_box(node)
-            } else {
-                padding_box(node)
-            };
-            self.mask(&rect(snapped(area, matrix, self.scale, self.root), matrix))
-        });
+        let clip = (node.clips && node.svg == 0).then(|| self.overflow_mask(node, matrix));
         self.push(1.0, clip.flatten());
         for child in self.children.get(&node.id).cloned().unwrap_or_default() {
             self.node(child, matrix.pre_translate(child.x, child.y));
@@ -364,12 +357,7 @@ impl Painter<'_> {
             };
             let matrix = self.placement(clipper);
             if clipper.clips {
-                let area = if clipper.clip_content {
-                    content_box(clipper)
-                } else {
-                    padding_box(clipper)
-                };
-                let mask = self.mask(&rect(snapped(area, matrix, self.scale, self.root), matrix));
+                let mask = self.overflow_mask(clipper, matrix);
                 self.push(1.0, mask);
                 pushed += 1;
             }
@@ -1478,6 +1466,22 @@ impl Painter<'_> {
         }
     }
 
+    fn overflow_mask(&self, node: &SnNode, matrix: Transform) -> Option<Mask> {
+        let [top, right, bottom, left] = node.clip_inset;
+        let area = [
+            left,
+            top,
+            node.width - left - right,
+            node.height - top - bottom,
+        ];
+        let area = snapped(area, matrix, self.scale, self.root);
+        let shapes: Vec<_> = rounded(area, node.clip_radii)
+            .map(|path| (path, FillRule::Winding, matrix))
+            .into_iter()
+            .collect();
+        self.mask(&shapes)
+    }
+
     fn mask(&self, shapes: &[(Path, FillRule, Transform)]) -> Option<Mask> {
         self.mask_with(shapes, true)
     }
@@ -1715,16 +1719,6 @@ fn snapped(
 fn content_box(node: &SnNode) -> [f32; 4] {
     let [top, right, bottom, left] =
         std::array::from_fn(|side| node.border_width[side] + node.padding[side]);
-    [
-        left,
-        top,
-        node.width - left - right,
-        node.height - top - bottom,
-    ]
-}
-
-fn padding_box(node: &SnNode) -> [f32; 4] {
-    let [top, right, bottom, left] = node.border_width;
     [
         left,
         top,

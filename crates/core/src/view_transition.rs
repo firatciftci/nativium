@@ -727,6 +727,7 @@ impl Core {
             element.natural = Some(Box::new(Natural {
                 size: (snapshot.size[0], snapshot.size[1]),
                 intrinsic: None,
+                orientation: 0,
             }));
         }
         let node = self.tree.create_pseudo(Kind::Element(element));

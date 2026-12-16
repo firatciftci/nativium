@@ -23,6 +23,8 @@ struct Node {
   var visible: Bool
   var clips: Bool
   var clipContent: Bool
+  var clipInset: UIEdgeInsets
+  var clipRadii: Array<CGSize>
   var opacity: CGFloat
   var background: SnColor
   var borderWidths: Array<CGFloat>
@@ -56,6 +58,11 @@ struct Node {
   var image: String
   var imageRect: CGRect
   var pixelated: Bool
+  var imageOrientation: UInt8
+  var drawnRect: CGRect {
+    imageOrientation >= 5
+      ? CGRect(x: imageRect.minX, y: imageRect.minY, width: imageRect.height, height: imageRect.width) : imageRect
+  }
   var svg: UInt64
   var transform: CATransform3D
   var paintOrder: Int
@@ -88,6 +95,12 @@ struct Node {
     visible = node.visible
     clips = node.clips
     clipContent = node.clip_content
+    let ci = node.clip_inset
+    clipInset = UIEdgeInsets(top: CGFloat(ci.0), left: CGFloat(ci.3), bottom: CGFloat(ci.2), right: CGFloat(ci.1))
+    let cr = node.clip_radii
+    clipRadii = [(cr.0, cr.1), (cr.2, cr.3), (cr.4, cr.5), (cr.6, cr.7)].map {
+      CGSize(width: CGFloat($0.0), height: CGFloat($0.1))
+    }
     opacity = CGFloat(node.opacity)
     background = node.background
     let widths = node.border_width
@@ -128,6 +141,7 @@ struct Node {
     let rect = node.image_rect
     imageRect = CGRect(x: CGFloat(rect.0), y: CGFloat(rect.1), width: CGFloat(rect.2), height: CGFloat(rect.3))
     pixelated = node.pixelated
+    imageOrientation = node.image_orientation
     svg = node.svg
     let t = node.transform
     let p = node.perspective
@@ -380,6 +394,7 @@ final class NodeView: UIView {
   private var displayScale: CGFloat = 1
   private var displayAlpha: CGFloat = 1
   private var borderRadii = Array(repeating: CGSize.zero, count: 4)
+  private var clipperRadii = Array(repeating: CGSize.zero, count: 4)
   private var isDirty = false
   var kind = ViewKind.box
   var imageKey: String?
@@ -464,7 +479,7 @@ final class NodeView: UIView {
     guard let host = proxy.superview else { return }
     let clip = scroller ?? clipper ?? self
     var frame = clip.convert(clip.bounds, to: host)
-    var radii = shrink(borderRadii, by: inset)
+    var radii = scroller == nil && clipper != nil ? clipperRadii : shrink(borderRadii, by: inset)
     if let rect = clipPath?.boundingBoxOfPath {
       let css = convert(rect, to: host)
       frame = clip === self ? css : frame.intersection(css)
@@ -677,14 +692,10 @@ final class NodeView: UIView {
         clipper = clip
         clip.bounds.origin = clipOffset
       }
-      inset =
-        node.clipContent
-        ? UIEdgeInsets(
-          top: borders.top + node.padding[0], left: borders.left + node.padding[3],
-          bottom: borders.bottom + node.padding[2], right: borders.right + node.padding[1])
-        : borders
+      inset = node.clipInset
+      clipperRadii = node.clipRadii
       clip.frame = CGRect(origin: .zero, size: size).inset(by: inset)
-      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: shrink(radii, by: inset)))
+      clip.layer.mask = Self.compose(shape: Self.rounded(clip.bounds.size, radii: clipperRadii))
     } else if let clipper {
       clipper.removeFromSuperview()
       self.clipper = nil
@@ -780,7 +791,18 @@ final class NodeView: UIView {
       let content = CGRect(origin: .zero, size: size).inset(by: node.contentInset)
       clip.frame = content
       Self.round(clip, radii: contentRadii)
-      drawn.frame = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
+      let rect = node.imageRect.offsetBy(dx: -content.minX, dy: -content.minY)
+      let undo = Self.undo(node.imageOrientation)
+      drawn.setAffineTransform(.identity)
+      if undo.isIdentity {
+        drawn.frame = rect
+      } else {
+        let turned = node.imageOrientation >= 5
+        drawn.bounds = CGRect(
+          origin: .zero, size: turned ? CGSize(width: rect.height, height: rect.width) : rect.size)
+        drawn.position = CGPoint(x: rect.midX, y: rect.midY)
+        drawn.setAffineTransform(undo)
+      }
       drawn.magnificationFilter = node.pixelated ? .nearest : .linear
     } else if let imageClip {
       imageClip.removeFromSuperlayer()
@@ -1174,6 +1196,19 @@ final class NodeView: UIView {
       cursor = current.superview
     }
     return count
+  }
+
+  static func undo(_ orientation: UInt8) -> CGAffineTransform {
+    switch orientation {
+    case 2: CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 0, ty: 0)
+    case 3: CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+    case 4: CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: 0, ty: 0)
+    case 5: CGAffineTransform(a: 0, b: 1, c: 1, d: 0, tx: 0, ty: 0)
+    case 6: CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 0)
+    case 7: CGAffineTransform(a: 0, b: -1, c: -1, d: 0, tx: 0, ty: 0)
+    case 8: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0)
+    default: .identity
+    }
   }
 
   static func round(_ layer: CALayer, radii: Array<CGSize>) {

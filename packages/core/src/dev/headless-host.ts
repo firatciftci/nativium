@@ -272,7 +272,9 @@ export class HeadlessHost {
     const isCurrent = (): boolean => run.isAlive;
     const requests = new Map<number, AbortController>();
     const images = new Map<number, string>();
-    const sizeOf = async (src: string): Promise<[number, number] | null> => {
+    const sizeOf = async (
+      src: string,
+    ): Promise<[number, number, number] | null> => {
       try {
         const response = await nodeFetch(new URL(src, this.url));
         return response.ok
@@ -292,7 +294,7 @@ export class HeadlessHost {
           const size = await sizeOf(src);
           if (images.get(id) !== src) return;
           if (size == null) target.failed?.(id);
-          else target.loaded?.(id, size[0], size[1]);
+          else target.loaded?.(id, size[0], size[1], -1, -1, -1, size[2]);
         })();
       }
     };
