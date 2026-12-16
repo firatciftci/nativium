@@ -79,7 +79,7 @@ await page.evaluate(
 );
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 describe("mediaRecorder against Chromium", { timeout: 60_000 }, () => {

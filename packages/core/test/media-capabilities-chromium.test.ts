@@ -33,7 +33,7 @@ await page.route("http://localhost/capabilities", async (route) =>
 await page.goto("http://localhost/capabilities");
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 describe("media Capabilities against Chromium", () => {

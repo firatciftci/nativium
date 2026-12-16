@@ -11,7 +11,7 @@ const browser = await chromium.connect(server.wsEndpoint());
 const page = await browser.newPage(PHONE);
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 function parseAll(

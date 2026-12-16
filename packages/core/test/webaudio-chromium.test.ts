@@ -42,7 +42,7 @@ await page.route("http://localhost/audio", async (route) =>
 await page.goto("http://localhost/audio");
 
 afterAll(async () => {
-  await server.kill();
+  await server.close();
 });
 
 function largestDifference(
