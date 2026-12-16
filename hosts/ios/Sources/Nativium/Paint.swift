@@ -707,7 +707,9 @@ func drawBackground(_ context: CGContext, _ background: Background, clip: CGPath
     UIGraphicsPopContext()
     context.restoreGState()
   }
-  if let cgImage = background.image, background.step == tile.size, let x = xs.first, let y = ys.first {
+  if let cgImage = background.image, background.step == tile.size, !background.pixelated, let x = xs.first,
+    let y = ys.first
+  {
     context.translateBy(x: 0, y: 2 * y + tile.height)
     context.scaleBy(x: 1, y: -1)
     context.draw(cgImage, in: CGRect(origin: CGPoint(x: x, y: y), size: tile.size), byTiling: true)

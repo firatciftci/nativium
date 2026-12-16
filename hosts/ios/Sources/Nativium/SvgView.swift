@@ -287,6 +287,13 @@ extension SvgDrawing {
       switch command {
       case .fill(let path, let transform, let paint, let evenOdd, let aliased):
         context.saveGState()
+        if aliased, Self.clipAliased(context, path, transform, evenOdd: evenOdd) {
+          context.concatenate(transform)
+          context.addRect(path.boundingBoxOfPath.insetBy(dx: -1, dy: -1))
+          Self.fill(context, paint, rule: .winding)
+          context.restoreGState()
+          continue
+        }
         context.setShouldAntialias(!aliased)
         context.concatenate(transform)
         context.addPath(path)
@@ -294,7 +301,17 @@ extension SvgDrawing {
         context.restoreGState()
       case .stroke(let path, let transform, let paint, let width, let cap, let join, let miter, let dashes, let phase, let aliased):
         context.saveGState()
-        context.setShouldAntialias(!aliased)
+        if aliased {
+          let dashed = dashes.isEmpty ? path : path.copy(dashingWithPhase: phase, lengths: dashes)
+          let outline = dashed.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: miter)
+          if Self.clipAliased(context, outline, transform, evenOdd: false) {
+            context.concatenate(transform)
+            context.addRect(outline.boundingBoxOfPath.insetBy(dx: -1, dy: -1))
+            Self.fill(context, paint, rule: .winding)
+          }
+          context.restoreGState()
+          continue
+        }
         context.concatenate(transform)
         context.addPath(path)
         context.setLineWidth(width)
@@ -400,6 +417,37 @@ extension SvgDrawing {
     context.scaleBy(x: 1, y: -1)
     context.interpolationQuality = quality
     context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+  }
+
+  private static func clipAliased(
+    _ context: CGContext, _ path: CGPath, _ transform: CGAffineTransform, evenOdd: Bool
+  ) -> Bool {
+    let ctm = context.ctm
+    var toDevice = transform.concatenating(ctm)
+    guard let device = path.copy(using: &toDevice) else { return false }
+    let bounds = device.boundingBoxOfPath.integral
+    let width = Int(bounds.width)
+    let height = Int(bounds.height)
+    guard width > 0, height > 0, width * height <= 16_777_216,
+      let mask = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return false }
+    mask.translateBy(x: -bounds.minX, y: -bounds.minY)
+    mask.addPath(device)
+    mask.setFillColor(gray: 1, alpha: 1)
+    mask.fillPath(using: evenOdd ? .evenOdd : .winding)
+    guard let data = mask.data else { return false }
+    let count = mask.bytesPerRow * height
+    let bytes = data.bindMemory(to: UInt8.self, capacity: count)
+    for index in 0..<count {
+      bytes[index] = bytes[index] >= 128 ? 255 : 0
+    }
+    guard let image = mask.makeImage() else { return false }
+    context.concatenate(ctm.inverted())
+    context.clip(to: bounds, mask: image)
+    context.concatenate(ctm)
+    return true
   }
 
   private static func fill(_ context: CGContext, _ paint: SvgPaint, rule: CGPathFillRule) {
