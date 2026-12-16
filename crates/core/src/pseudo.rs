@@ -316,6 +316,89 @@ impl Core {
         boxless_value(&style, pseudo, name)
     }
 
+    pub(crate) fn cue_styles(
+        &mut self,
+        id: NodeId,
+        runs: &[Vec<crate::select::CueNode>],
+    ) -> Option<serde_json::Value> {
+        self.update();
+        let node = self.fragments(id).first()?;
+        let [width, height] = self.client_size(node);
+        let padding = node.padding;
+        let size = (width - padding[1] - padding[3]).min(height - padding[0] - padding[2]) * 0.05;
+        let initial = ComputedStyle::initial(&self.env);
+        let video = self.styles.get(id).and_then(Option::as_ref)?;
+        let rem = self.styles[crate::tree::HTML]
+            .as_ref()
+            .map_or(self.env.medium(), |style| style.font_size);
+        let lookup = container::Lookup {
+            tree: &self.tree,
+            styles: &self.styles,
+            sizes: &self.containers,
+            rem,
+            rlh: self.rlh,
+            viewport: [self.env.width, self.env.height],
+            measurer: self.measurer.as_ref(),
+        };
+        let mut base = ComputedStyle::inheriting(video, &initial);
+        base.font_size = size;
+        let style_of = |pseudo: PseudoElement, parent: &ComputedStyle| {
+            self.styler
+                .compute_pseudo(&lookup, id, pseudo, parent, &initial, &self.env)
+                .unwrap_or_else(|| ComputedStyle::inheriting(parent, &initial))
+        };
+        let root = style_of(PseudoElement::Cue(0), &base);
+        let over = |top: [f32; 4], bottom: [f32; 4]| {
+            let alpha = top[3] + bottom[3] * (1.0 - top[3]);
+            if alpha <= 0.0 {
+                return [0.0; 4];
+            }
+            let mix = |index: usize| {
+                (top[index] * top[3] + bottom[index] * bottom[3] * (1.0 - top[3])) / alpha
+            };
+            [mix(0), mix(1), mix(2), alpha]
+        };
+        let rgba = |color: crate::values::Rgba, opacity: f32| {
+            [color.r, color.g, color.b, color.a * opacity]
+        };
+        let mut out = Vec::with_capacity(runs.len());
+        for path in runs {
+            let mut style = root.clone();
+            let mut opacity = root.opacity;
+            let mut lines = root.text_decoration_line;
+            let mut shown = root.visible;
+            let mut background = if root.visible {
+                rgba(root.background_color.resolve(root.color), opacity)
+            } else {
+                [0.0; 4]
+            };
+            for node in path {
+                style = crate::select::with_cue_node(node, || {
+                    style_of(PseudoElement::Cue(crate::select::CUE_NODE), &style)
+                });
+                opacity *= style.opacity;
+                lines |= style.text_decoration_line;
+                shown = style.visible;
+                if shown {
+                    background = over(
+                        rgba(style.background_color.resolve(style.color), opacity),
+                        background,
+                    );
+                }
+            }
+            out.push(serde_json::json!({
+                "color": rgba(style.color, if shown { opacity } else { 0.0 }),
+                "background": background,
+                "size": style.font_size,
+                "weight": style.font_weight,
+                "italic": style.italic,
+                "underline": lines & crate::style::Decoration::UNDERLINE != 0,
+                "through": lines & crate::style::Decoration::LINE_THROUGH != 0,
+            }));
+        }
+        Some(serde_json::Value::Array(out))
+    }
+
     fn pseudo_style(
         &mut self,
         id: NodeId,

@@ -9,12 +9,20 @@ struct MediaCueRun: Sendable, Equatable {
   var bold: Bool
   var italic: Bool
   var underline: Bool
+  var through: Bool
+  var color: [Double]
+  var background: [Double]
+  var size: Double
 
-  init(text: String, bold: Bool, italic: Bool, underline: Bool) {
+  init(text: String, bold: Bool, italic: Bool, underline: Bool, through: Bool, color: [Double], background: [Double], size: Double) {
     self.text = text
     self.bold = bold
     self.italic = italic
     self.underline = underline
+    self.through = through
+    self.color = color
+    self.background = background
+    self.size = size
   }
 }
 
@@ -24,6 +32,10 @@ extension MediaCueRun: NativeRecord {
     self.bold = try r.bool()
     self.italic = try r.bool()
     self.underline = try r.bool()
+    self.through = try r.bool()
+    self.color = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.background = try r.array { (r: inout NativeReader) throws in try r.f64() }
+    self.size = try r.f64()
   }
 
   func write(to w: inout NativeWriter) throws {
@@ -31,6 +43,10 @@ extension MediaCueRun: NativeRecord {
     w.bool(self.bold)
     w.bool(self.italic)
     w.bool(self.underline)
+    w.bool(self.through)
+    try w.array(self.color) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    try w.array(self.background) { (w: inout NativeWriter, x) throws in w.f64(x) }
+    w.f64(self.size)
   }
 }
 
@@ -510,7 +526,7 @@ protocol SnMediaSpec: NativeModule {
 extension SnMediaSpec {
   static var nativeName: String { "sn.media" }
 
-  static var nativeHash: String { "ca8b5d4dc5690743" }
+  static var nativeHash: String { "3cbb447102e57741" }
 
   func nativeSlots() -> [NativeSlot] {
     [

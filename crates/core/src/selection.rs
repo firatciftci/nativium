@@ -851,6 +851,12 @@ impl Core {
     }
 
     pub fn text_request(&mut self, request: &str) -> String {
+        let text_of = |node: &Value, key: &str| {
+            node.get(key)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
         let parsed: Value = serde_json::from_str(request).unwrap_or_default();
         let number = |key: &str| parsed.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         let result = match parsed.get("op").and_then(Value::as_str) {
@@ -911,6 +917,46 @@ impl Core {
                     ]),
                     None => Value::Null,
                 }
+            }
+            Some("cue") => {
+                let runs: Vec<Vec<crate::select::CueNode>> = parsed
+                    .get("runs")
+                    .and_then(Value::as_array)
+                    .map(|runs| {
+                        runs.iter()
+                            .map(|path| {
+                                path.as_array()
+                                    .map(|nodes| {
+                                        nodes
+                                            .iter()
+                                            .map(|node| crate::select::CueNode {
+                                                tag: text_of(node, "tag"),
+                                                classes: node
+                                                    .get("classes")
+                                                    .and_then(Value::as_array)
+                                                    .map(|classes| {
+                                                        classes
+                                                            .iter()
+                                                            .filter_map(Value::as_str)
+                                                            .map(str::to_owned)
+                                                            .collect()
+                                                    })
+                                                    .unwrap_or_default(),
+                                                voice: node
+                                                    .get("voice")
+                                                    .and_then(Value::as_str)
+                                                    .map(str::to_owned),
+                                                lang: text_of(node, "lang"),
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.cue_styles(number("id") as NodeId, &runs)
+                    .unwrap_or(Value::Null)
             }
             Some("zoom") => {
                 self.update();

@@ -48,8 +48,6 @@
     "element:svg mpath",
     "element:usermedia",
     "selector:::checkmark",
-    "selector:::cue",
-    "selector:::cue()",
     "selector:::details-content",
     "selector:::first-line",
     "selector:::grammar-error",
