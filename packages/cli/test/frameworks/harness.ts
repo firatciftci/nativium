@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process, { env } from "node:process";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { expect, it, vi } from "vitest";
 import { liveServers } from "nativium/internal/servers";
 import { releaseBuild, releaseCopy } from "./release.ts";
@@ -146,7 +147,7 @@ export function webServer(
     () => {
       expect(child.exitCode, output.join("")).toBeNull();
       const url = /(?:Local:|Listening on|running at)\s+(http:\/\/\S+)/.exec(
-        output.join(""),
+        stripVTControlCharacters(output.join("")),
       )?.[1];
       expect(url).toBeDefined();
       return url ?? "";

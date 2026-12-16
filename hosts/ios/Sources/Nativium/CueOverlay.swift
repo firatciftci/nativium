@@ -26,12 +26,13 @@ final class CueOverlay: UIView {
 
   override func layoutSubviews() {
     super.layoutSubviews()
-    let size = min(bounds.width, bounds.height) * 0.05
-    guard size > 0 else { return }
-    let lineHeight = UIFont.systemFont(ofSize: size).lineHeight
+    let fallback = min(bounds.width, bounds.height) * 0.05
+    guard fallback > 0 else { return }
     var placed: [CGRect] = []
     for (cue, label) in zip(cues, labels) {
-      label.attributedText = Self.text(cue, size: size)
+      let base = cue.runs.first.map { CGFloat($0.size) } ?? 0
+      let lineHeight = UIFont.systemFont(ofSize: base > 0 ? base : fallback).lineHeight
+      label.attributedText = Self.text(cue, size: fallback)
       label.textAlignment = Self.alignment(cue.textAlign)
       let width = bounds.width * cue.width / 100
       let height = ceil(label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
@@ -62,9 +63,15 @@ final class CueOverlay: UIView {
     }
   }
 
-  private static func text(_ cue: MediaCue, size: CGFloat) -> NSAttributedString {
+  private static func color(_ channels: [Double]) -> UIColor {
+    let channel = { (index: Int) in CGFloat(index < channels.count ? channels[index] : 0) }
+    return UIColor(red: channel(0), green: channel(1), blue: channel(2), alpha: channel(3))
+  }
+
+  private static func text(_ cue: MediaCue, size fallback: CGFloat) -> NSAttributedString {
     let text = NSMutableAttributedString()
     for run in cue.runs {
+      let size = run.size > 0 ? CGFloat(run.size) : fallback
       var traits: UIFontDescriptor.SymbolicTraits = []
       if run.bold { traits.insert(.traitBold) }
       if run.italic { traits.insert(.traitItalic) }
@@ -72,10 +79,11 @@ final class CueOverlay: UIView {
       let font = base.fontDescriptor.withSymbolicTraits(traits).map { UIFont(descriptor: $0, size: size) } ?? base
       var attributes: [NSAttributedString.Key: Any] = [
         .font: font,
-        .foregroundColor: UIColor.white,
-        .backgroundColor: UIColor(white: 0, alpha: 0.8),
+        .foregroundColor: color(run.color),
+        .backgroundColor: color(run.background),
       ]
       if run.underline { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+      if run.through { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
       text.append(NSAttributedString(string: run.text, attributes: attributes))
     }
     return text
