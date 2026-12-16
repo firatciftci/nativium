@@ -100,8 +100,8 @@ function processorError(node: AudioWorkletNode, message: string): void {
 function connect(context: object, scope: Scope): Worker {
   if (scope.worker != null) return scope.worker;
   const location = Reflect.get(globalThis, "location") as Location | undefined;
-  const Constructor = Reflect.get(globalThis, "Worker") as typeof Worker;
-  const worker = new Constructor(location?.href ?? "", {
+  const Constructor: unknown = Reflect.get(globalThis, "Worker");
+  const worker = new (Constructor as typeof Worker)(location?.href ?? "", {
     type: "module",
     [WORKLET]: { sampleRate: contextSlot(context)?.sampleRate ?? 44_100 },
   });
