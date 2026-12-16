@@ -27,7 +27,7 @@ import { adbPath, emulator } from "./adb.ts";
 import { simctl } from "./simctl.ts";
 
 type Platform = "ios" | "android" | "headless" | "web";
-type Release = "hub" | "preview" | "vinext" | "nuxt" | "astro";
+type Release = "hub" | "serve" | "preview" | "vinext" | "nuxt" | "astro";
 type Origin = {
   args: Array<string>;
   ready: RegExp;
@@ -45,6 +45,7 @@ type App = {
   port: number;
   release: Release;
   steps?: Array<Step>;
+  hasNativeCode?: boolean;
 };
 type Server = { drive: number; close: () => Promise<void> };
 
@@ -236,7 +237,7 @@ const APPS: Record<string, App> = {
   solid: counter("Solid", 5334),
   svelte: counter("Svelte", 5335),
   vue: counter("Vue", 5336),
-  "react-router": metaframework("react-router", "React Router", 5310, "hub"),
+  "react-router": metaframework("react-router", "React Router", 5310, "serve"),
   next: metaframework("next", "Next.js", 5312, "vinext"),
   "tanstack-start": metaframework(
     "tanstack-start",
@@ -281,6 +282,7 @@ const APPS: Record<string, App> = {
   ]),
   native: {
     ...ladder("native", "", 5372),
+    hasNativeCode: true,
     steps: [
       shows(
         'document.querySelector("h1").textContent.startsWith("Native code on ")',
@@ -300,7 +302,7 @@ const APPS: Record<string, App> = {
           ]),
     ],
   },
-  kit: ladder("kit", "Items", 5880),
+  kit: { ...ladder("kit", "Items", 5881), release: "preview" },
 };
 
 const GROUPS: Record<string, Array<string>> = {
@@ -497,6 +499,15 @@ async function files(
 
 function originOf(release: Release, port: number, cwd: string): Origin {
   const at = String(port);
+  if (release === "serve")
+    return {
+      args: [
+        path.join(cwd, "node_modules/@react-router/serve/bin.cjs"),
+        "./build/server/index.js",
+      ],
+      ready: /localhost:\d+/,
+      variables: { PORT: at },
+    };
   if (release === "preview")
     return {
       args: [VITE, "preview", "--port", at, "--strictPort"],
@@ -772,7 +783,11 @@ async function isWorkingOnWeb(
 async function runApp(name: string, app: App): Promise<Array<boolean>> {
   const cwd = path.join(root, app.folder);
   say(`== ${name}`);
-  if (!isPhone && app.release !== "hub") {
+  if (
+    !isPhone &&
+    app.folder.startsWith("frameworks/") &&
+    app.release !== "hub"
+  ) {
     say(
       `${name} skipped: packages/cli/test/frameworks runs it ${platform === "web" ? "in Chromium" : "headless"}`,
     );
@@ -791,6 +806,7 @@ async function runApp(name: string, app: App): Promise<Array<boolean>> {
         ],
         cwd,
       );
+      buildDevApp(app);
     } catch (error) {
       say(`${name} build FAILED\n${String(error).slice(-2000)}`);
       return [false];
@@ -857,15 +873,24 @@ function installedDevStamp(): string {
   }
 }
 
-if (
-  (platform === "ios" || platform === "android") &&
-  (process.env.DEVAPP === "1" || installedDevStamp() !== sourceStamp(platform))
-)
+const devApp: { folder?: string } =
+  isPhone &&
+  process.env.DEVAPP !== "1" &&
+  installedDevStamp() === sourceStamp(platform)
+    ? { folder: "" }
+    : {};
+
+function buildDevApp(app: App): void {
+  const folder = app.hasNativeCode === true ? app.folder : "";
+  if (devApp.folder === folder) return;
   run(process.execPath, [
     path.join(root, "scripts", `build-dev-${platform}.ts`),
     "--device",
     on,
+    ...(folder === "" ? [] : [folder]),
   ]);
+  devApp.folder = folder;
+}
 let failures = 0;
 try {
   const chosen = names.length > 0 ? names : Object.keys(APPS);
