@@ -68,7 +68,7 @@ function ownerOf(lock: string): number {
   }
 }
 
-function isStale(lock: string): boolean {
+export function isStaleLock(lock: string): boolean {
   const owner = ownerOf(lock);
   if (owner > 0) return !isAlive(owner);
   const created = statSync(lock, { throwIfNoEntry: false })?.mtimeMs;
@@ -85,7 +85,7 @@ export function lockDirectory(directory: string): () => void {
       return () => rmSync(lock, { recursive: true, force: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (isStale(lock)) rmSync(lock, { recursive: true, force: true });
+      if (isStaleLock(lock)) rmSync(lock, { recursive: true, force: true });
       else Atomics.wait(pause, 0, 0, LOCK_WAIT);
     }
   }

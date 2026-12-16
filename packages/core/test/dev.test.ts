@@ -8,11 +8,9 @@ import {
 } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
-import { afterAll, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
 import type { Op } from "#dev/index";
 import { Controller, HeadlessHost } from "#dev/index";
-
-vi.setConfig({ testTimeout: 30_000 });
 
 type Tree = {
   tag: string;

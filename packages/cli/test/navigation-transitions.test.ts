@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { expect, inject, it } from "vitest";
+import { afterAll, beforeAll, expect, inject, it } from "vitest";
 import { releaseCopy } from "./frameworks/release.ts";
 
 const counter = fileURLToPath(
@@ -41,6 +41,18 @@ async function until(read: () => Promise<unknown>): Promise<unknown> {
   throw new Error("timed out");
 }
 
+const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
+const built = { bundle: "" };
+
+beforeAll(async () => {
+  built.bundle = await releaseCopy(counter, out);
+  appendFileSync(path.join(built.bundle, "main.js"), `\n${SOURCE}`);
+}, 300_000);
+
+afterAll(() => {
+  rmSync(out, { recursive: true, force: true });
+});
+
 it("carries view transitions across document navigations with pageswap and pagereveal like Chromium", async () => {
   const browser = await chromium.connect(inject("chromium"));
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -53,12 +65,9 @@ it("carries view transitions across document navigations with pageswap and pager
   await page.goto("http://localhost/");
   const expected = await until(async () => page.evaluate(COLLECT));
   await browser.close();
-  const out = mkdtempSync(path.join(tmpdir(), "sn-bundle-"));
-  const bundle = await releaseCopy(counter, out);
-  appendFileSync(path.join(bundle, "main.js"), `\n${SOURCE}`);
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
-    const file = path.join(bundle, url.pathname);
+    const file = path.join(built.bundle, url.pathname);
     if (existsSync(file) && statSync(file).isFile()) {
       response.end(readFileSync(file));
       return;
@@ -69,7 +78,7 @@ it("carries view transitions across document navigations with pageswap and pager
   await new Promise<void>((resolve) => server.listen(0, resolve));
   const { port } = server.address() as { port: number };
   const host = new HeadlessHost(`http://localhost:${port}/`, {
-    script: path.join(bundle, "main.js"),
+    script: path.join(built.bundle, "main.js"),
   });
   try {
     await host.start();
@@ -77,6 +86,5 @@ it("carries view transitions across document navigations with pageswap and pager
   } finally {
     host.close();
     server.close();
-    rmSync(out, { recursive: true, force: true });
   }
 }, 30_000);

@@ -1,6 +1,6 @@
 import { spawn } from "cross-spawn";
 import { Buffer } from "node:buffer";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
@@ -56,7 +56,10 @@ async function didPass({
     child.on("close", (exit) => resolve(exit ?? 1));
   });
   clearTimeout(timer);
-  if (pid != null) running.delete(pid);
+  if (pid != null) {
+    stop(pid);
+    running.delete(pid);
+  }
   const output = Buffer.concat(chunks).toString("utf8");
   const seconds = ((performance.now() - started) / 1000).toFixed(1);
   const details = timing.isOverdue
@@ -263,6 +266,7 @@ const results = await Promise.all([
     return done.every(Boolean);
   })(),
 ]);
+rmSync(scratch, { recursive: true, force: true });
 for (const failure of failures) process.stderr.write(`${failure}\n`);
 process.stdout.write(
   `fast ${((performance.now() - started) / 1000).toFixed(1)} s\n`,

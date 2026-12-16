@@ -74,7 +74,8 @@ export function windowOwner(): string {
 }
 
 export function unlockFileSystem(owner: string): void {
-  const locks = lockFolder();
+  const locks = path.join(root.path, "locks");
+  if (root.path === "" || !existsSync(locks)) return;
   for (const name of readdirSync(locks))
     if (name.endsWith(` ${owner}`))
       rmSync(path.join(locks, name), { force: true });
