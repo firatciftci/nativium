@@ -4,6 +4,14 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: ::first-line
+
+- `::first-line` follows Blink. The core computes the pseudo-element's style with the block's style as its parent, and keeps only the properties Chromium allows on it (fonts, color, backgrounds, text decoration, spacing, `text-transform`, `text-shadow`, `line-height`, `vertical-align`, and a few more). The list came from probing Chromium. Like Blink's `EnclosingFirstLineStyleBlock`, a block with no rule of its own uses the rule of the nearest ancestor whose first line it starts, through any first in-flow block children.
+- Inline elements on the first line get a second style that inherits from the first-line style, the way Blink's `kPseudoIdFirstLineInherited` does. The core keeps these styles on detached proxy nodes, each of which names its element as its owner, so that hit testing, stacking, and `getComputedStyle` reach the element.
+- Line layout builds a second `Inline` that reads the proxy styles. It breaks and places line 0 with that one, then maps the break back into the main `Inline` for the remaining lines. Atomic inlines, floats, and out-of-flow boxes are shared between the two.
+- A first-line background is painted as one box behind the line's text. The box spans the line's content and is as tall as the content area of the line's root inline box, which matches Chromium's screenshots. Its paint order is that of the block.
+- With a first-line rule, `text-wrap: balance`, `text-wrap: pretty`, and `text-fit` don't rewrap. Inline boxes on the first line keep the element's own box style (such as its background and borders), because Chromium allows only inherited text properties on them.
+
 ### 2026-12-16: ::cue and ::cue()
 
 - `::cue` and `::cue()` style cue text the way Chromium does. The core parses the argument of `::cue()` as a list of compound selectors and rejects combinators. `displayCues()` sends the core the chain of WebVTT nodes above each text run. The core cascades the `::cue` rules on the video into a root style, then applies the `::cue()` rules whose argument matches each node. The root starts at 5% of the smaller side of the video's content box. The default style sheet (`ua.css`) gives it white text on rgba(0, 0, 0, 0.8), so the video's own color and font don't reach the cue. Each run gets its color, background, font size, weight, style, underline, and line-through, with the node opacity applied. `:past` and `:future` never match.

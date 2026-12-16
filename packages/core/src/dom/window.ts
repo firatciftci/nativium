@@ -503,10 +503,16 @@ const GENERATED_PSEUDOS = [
   "::marker",
   "::backdrop",
   "::first-letter",
+  "::first-line",
   "::scroll-marker-group",
   "::scroll-marker",
 ];
-const LEGACY_PSEUDOS = new Set(["::before", "::after", "::first-letter"]);
+const LEGACY_PSEUDOS = new Set([
+  "::before",
+  "::after",
+  "::first-letter",
+  "::first-line",
+]);
 
 export function getComputedStyle(
   element: SNElement,

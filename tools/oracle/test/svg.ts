@@ -26,6 +26,7 @@ const HTML_PIXELS = new Set([
   "ClipPathHtml",
   "ClipRect",
   "FilterHtml",
+  "FirstLinePaint",
   "FontSynthesis",
   "FontVariants",
   "FragmentSnap",
