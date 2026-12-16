@@ -76,6 +76,13 @@ await fetch("/ready/${name}");
 
 type Waiter = { resolve: (body: string) => void };
 
+export type IosAction = {
+  op: string;
+  find: string;
+  text?: string;
+  web: boolean;
+};
+
 export class SnapshotServer {
   private readonly server = createServer((request, response) => {
     this.handle(request, response);
@@ -181,11 +188,18 @@ export class SnapshotServer {
     });
   }
 
-  async snapshot(bundle: string, key: string): Promise<Snapshot> {
+  async snapshot(
+    bundle: string,
+    key: string,
+    action?: IosAction,
+  ): Promise<Snapshot & { result?: string }> {
     const response = await this.next();
     const body = this.wait(`/snapshot/${key}`, `the snapshot of ${key}`);
-    response.end(JSON.stringify({ bundle, key }));
-    const parsed = JSON.parse(await body) as Snapshot & { error?: string };
+    response.end(JSON.stringify({ bundle, key, action }));
+    const parsed = JSON.parse(await body) as Snapshot & {
+      error?: string;
+      result?: string;
+    };
     if (parsed.error != null) throw new Error(parsed.error);
     return parsed;
   }

@@ -51,6 +51,7 @@ const STATES = [
   "valuemax",
   "valuenow",
   "relevant",
+  "roledescription",
 ] as const;
 const KEEP_FALSE = new Set(["checked", "pressed", "expanded", "selected"]);
 const RANGES = new Set(["slider", "progressbar", "meter", "scrollbar"]);
