@@ -126,6 +126,8 @@ pub enum Display {
     TableCaption,
     TableColumn,
     TableColumnGroup,
+    Ruby,
+    RubyText,
 }
 
 impl Display {
@@ -138,6 +140,7 @@ impl Display {
                 | Self::InlineGrid
                 | Self::InlineTable
                 | Self::WebkitInlineBox
+                | Self::Ruby
         )
     }
 
@@ -189,6 +192,8 @@ impl Display {
             Self::TableCaption => "table-caption",
             Self::TableColumn => "table-column",
             Self::TableColumnGroup => "table-column-group",
+            Self::Ruby => "ruby",
+            Self::RubyText => "ruby-text",
         }
     }
 }
@@ -612,6 +617,7 @@ pub struct ComputedStyle {
     pub float: Float,
     pub clear: Float,
     pub flow_root: bool,
+    pub ruby: bool,
     pub inset: [Option<Len>; 4],
     pub width: Option<Len>,
     pub height: Option<Len>,
@@ -1106,6 +1112,7 @@ impl ComputedStyle {
             float: Float::None,
             clear: Float::None,
             flow_root: false,
+            ruby: false,
             inset: [None; 4],
             width: None,
             height: None,
@@ -3153,6 +3160,7 @@ impl ComputedStyle {
             "display" => {
                 self.display = from.display;
                 self.flow_root = from.flow_root;
+                self.ruby = from.ruby;
                 if self.generated.list_item != from.generated.list_item {
                     Rc::make_mut(&mut self.generated).list_item = from.generated.list_item;
                 }
@@ -3536,9 +3544,13 @@ impl ComputedStyle {
                     ["inline-grid"] => Display::InlineGrid,
                     ["-webkit-box"] => Display::WebkitBox,
                     ["-webkit-inline-box"] => Display::WebkitInlineBox,
+                    ["ruby"] | ["inline", "ruby"] => Display::Ruby,
+                    ["block", "ruby"] => Display::Block,
+                    ["ruby-text"] => Display::RubyText,
                     _ => return false,
                 };
                 self.flow_root = parts[0] == "flow-root";
+                self.ruby = matches!(parts.as_slice(), ["block", "ruby"]);
                 let list_item = parts.last() == Some(&"list-item");
                 if self.generated.list_item != list_item {
                     Rc::make_mut(&mut self.generated).list_item = list_item;
@@ -4645,6 +4657,7 @@ impl ComputedStyle {
                 "flow-root list-item".to_owned()
             }
             "display" if self.flow_root && self.display == Display::Block => "flow-root".to_owned(),
+            "display" if self.ruby && self.display == Display::Block => "block ruby".to_owned(),
             "display" if self.generated.list_item && self.display == Display::Block => {
                 "list-item".to_owned()
             }
@@ -8656,7 +8669,11 @@ impl Styler {
             || style.float != Float::None;
         if blockifies {
             style.display = match style.display {
-                Display::Inline | Display::InlineBlock => Display::Block,
+                Display::Inline | Display::InlineBlock | Display::RubyText => Display::Block,
+                Display::Ruby => {
+                    style.ruby = true;
+                    Display::Block
+                }
                 Display::InlineTable => Display::Table,
                 display if display.is_table_part() => Display::Block,
                 Display::InlineFlex => Display::Flex,

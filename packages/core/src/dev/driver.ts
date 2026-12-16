@@ -819,6 +819,9 @@ export async function drive(op: Op, args: Array<string>): Promise<unknown> {
     case "choose": {
       return choose(args.join(" "));
     }
+    case "answer": {
+      throw new Error("no dialog is open");
+    }
     case "eval": {
       return serializable(
         await Promise.resolve(globalThis.eval(args.join(" "))),

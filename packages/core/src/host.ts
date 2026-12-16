@@ -67,6 +67,14 @@ export type Host = Backend & {
   cookieList?: (url: string) => string;
   setCookie?: (url: string, cookie: string) => void;
   openURL?: (url: string) => void;
+  dialog?: (
+    kind: number,
+    message: string,
+    value: string,
+    title: string,
+  ) => string | null;
+  dialogPause?: () => void;
+  dialogResume?: () => boolean;
   wordBreaks?: (text: string) => Array<number>;
   back?: () => boolean;
   allowsLoad?: (directive: string, url: string) => boolean;

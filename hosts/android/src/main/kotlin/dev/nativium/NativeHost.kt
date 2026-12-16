@@ -1,5 +1,6 @@
 package dev.nativium
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.res.AssetManager
 import android.graphics.Bitmap
@@ -10,14 +11,17 @@ import android.os.Build
 import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
+import android.view.WindowManager
+import android.widget.EditText
 import com.facebook.soloader.nativeloader.NativeLoader
 import com.facebook.soloader.nativeloader.SystemDelegate
 import java.nio.ByteBuffer
+import org.json.JSONObject
 
 internal class NativeHost(private val view: NativiumView, baseURL: String, url: String) : NativeSink, NetworkSink {
   private val handler = Handler(Looper.getMainLooper())
   private val timers = HashMap<Int, Runnable>()
-  private val measured = FloatArray(14)
+  private val measured = FloatArray(16)
   private val cookies = Clients.cookies(view.context)
 
   init {
@@ -96,7 +100,26 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
 
   fun evaluate(source: ByteArray, url: String) = nativeEvaluate(handle, source, url)
 
-  fun receive(text: String) = nativeReceive(handle, text)
+  fun receive(text: String) {
+    if (text.contains("\"op\":\"answer\"")) answerDialog(JSONObject(text)) else nativeReceive(handle, text)
+  }
+
+  private fun answerDialog(message: JSONObject) {
+    val args = message.optJSONArray("args")
+    val reply = JSONObject().put("channel", "result").put("id", message.getInt("id"))
+    val open = openDialog
+    if (open == null) {
+      reply.put("error", "no dialog is open")
+    } else {
+      val (shown, field) = open
+      val isAccepted = args?.optString(0) == "accept"
+      if (isAccepted && args.length() > 1) field?.setText(args.getString(1))
+      val button = shown.getButton(if (isAccepted) AlertDialog.BUTTON_POSITIVE else AlertDialog.BUTTON_NEGATIVE)
+      if (button != null) button.performClick() else shown.cancel()
+      reply.put("value", JSONObject().put("answered", args?.optString(0) ?: ""))
+    }
+    send(reply.toString())
+  }
 
   fun sync() { if (handle != 0L) nativeSync(handle) }
 
@@ -402,6 +425,47 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     if (handle != 0L) nativeBackground(handle, id, url, width, height)
   }
 
+  private var openDialog: Pair<AlertDialog, EditText?>? = null
+
+  fun dialog(kind: Int, message: String, value: String, title: String): String? {
+    var answer: String? = null
+    var isLooping = false
+    val field = if (kind == 2) EditText(view.context).apply {
+      setText(value)
+      setSingleLine()
+      selectAll()
+    } else null
+    val builder = AlertDialog.Builder(view.context)
+      .setMessage(message)
+      .setPositiveButton(android.R.string.ok) { _, _ -> answer = field?.text?.toString() ?: "" }
+      .setOnDismissListener {
+        handler.post { if (isLooping) throw DialogExit() }
+      }
+    if (title.isNotEmpty()) builder.setTitle(title)
+    if (kind != 0) builder.setNegativeButton(android.R.string.cancel, null)
+    if (field != null) builder.setView(field)
+    try {
+      val shown = builder.show()
+      openDialog = shown to field
+      if (field != null) {
+        field.requestFocus()
+        shown.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+      }
+    } catch (_: WindowManager.BadTokenException) {
+      handler.post { if (handle != 0L) nativeResumeDialog(handle) }
+      return null
+    }
+    isLooping = true
+    try {
+      Looper.loop()
+    } catch (_: DialogExit) {
+    }
+    isLooping = false
+    openDialog = null
+    handler.post { if (handle != 0L) nativeResumeDialog(handle) }
+    return answer
+  }
+
   fun openURL(url: String) {
     val _ = runCatching {
       view.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -564,6 +628,7 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
   private external fun nativeScrollEnded(handle: Long, id: Int)
   private external fun nativeFrame(handle: Long, nanos: Long)
   private external fun nativeFireTimer(handle: Long, id: Int)
+  private external fun nativeResumeDialog(handle: Long)
   private external fun nativeLoaded(
     handle: Long,
     id: Int,
@@ -609,3 +674,5 @@ internal class NativeHost(private val view: NativiumView, baseURL: String, url: 
     }
   }
 }
+
+private class DialogExit : RuntimeException()

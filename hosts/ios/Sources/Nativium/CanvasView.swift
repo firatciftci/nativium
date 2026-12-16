@@ -251,7 +251,7 @@ enum CanvasText {
       width: Float(width), ascent: Float(CTFontGetAscent(primary)), descent: Float(CTFontGetDescent(primary)),
       line_height: Float(CTFontGetAscent(primary) + CTFontGetDescent(primary)),
       x_height: Float(CTFontGetXHeight(primary)), avg_char_width: 0, max_char_width: 0, vertical: 0, float_ascent: 0,
-      underline_position: 0, underline_thickness: 0, cap_height: Float(CTFontGetCapHeight(primary)), used: (0, 0))
+      underline_position: 0, underline_thickness: 0, cap_height: Float(CTFontGetCapHeight(primary)), used: (0, 0), typo: (0, 0))
   }
 
   private static func emit(_ path: CGPath, into sink: OpaquePointer) {

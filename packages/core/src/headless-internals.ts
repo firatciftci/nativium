@@ -236,6 +236,16 @@ export type PageMargin = {
   size: number;
 };
 
+export const dialogAnswers: {
+  answer:
+    | ((
+        kind: "alert" | "confirm" | "prompt",
+        message: string,
+        value: string,
+      ) => string | null)
+    | null;
+} = { answer: null };
+
 export const printing: {
   paper: { width: number; height: number; margins: Array<number> };
   title: string;

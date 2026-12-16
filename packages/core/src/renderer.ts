@@ -95,7 +95,7 @@ import {
   syncIndices,
 } from "./dom/token-list.ts";
 import { ValidityState } from "./dom/validity-state.ts";
-import { windowTarget } from "./dom/window-target.ts";
+import { watchWindowListeners, windowTarget } from "./dom/window-target.ts";
 import { xmlMarkup } from "./dom/xml-markup.ts";
 import { parseXMLFragment } from "./dom/xml.ts";
 import { installXPath } from "./dom/xpath.ts";
@@ -257,6 +257,15 @@ const GRANTED_STATE = 262_144;
 const QUIRKS_STATE = 524_288;
 const LIMITED_QUIRKS_STATE = 1_048_576;
 const FULLSCREEN_STATE = 2_097_152;
+const CLICK_LISTENER_STATE = 134_217_728;
+const HTML_ID = 0;
+const MOUSE_BUTTON_EVENTS = new Set([
+  "click",
+  "mousedown",
+  "mouseup",
+  "DOMActivate",
+]);
+const rootClicks = { document: 0, window: new Set<string>() };
 
 export type DocumentMode = "no-quirks" | "quirks" | "limited-quirks";
 const documentModes = new WeakMap<SNDocument, DocumentMode>();
@@ -881,9 +890,32 @@ export function removeStyle(id: number): void {
 }
 
 function listenerState(element: SNElement): number {
-  const [bubbling, capturing] = slots(element).contextMenuListeners;
-  return bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0;
+  const state = slots(element);
+  const [bubbling, capturing] = state.contextMenuListeners;
+  const isClicked =
+    state.clickListeners > 0 ||
+    (state.nodeId === HTML_ID &&
+      (rootClicks.document > 0 || rootClicks.window.size > 0));
+  return (
+    (bubbling.size + capturing.size > 0 ? CONTEXT_MENU_STATE : 0) |
+    (isClicked ? CLICK_LISTENER_STATE : 0)
+  );
 }
+
+function changeRootClicks(change: () => void): void {
+  const { html: root } = roots();
+  const before = listenerState(root);
+  change();
+  if (before !== listenerState(root)) emitState(root);
+}
+
+for (const type of MOUSE_BUTTON_EVENTS)
+  watchWindowListeners(type, (isListening) => {
+    changeRootClicks(() => {
+      if (isListening) rootClicks.window.add(type);
+      else rootClicks.window.delete(type);
+    });
+  });
 
 function emitState(element: SNElement): void {
   bridge.emit(
@@ -1169,6 +1201,7 @@ class ElementSlots extends NodeSlots {
     new Set<object>(),
     new Set<object>(),
   ] as const;
+  clickListeners = 0;
   templateFragment: SNFragment | null = null;
   fileList: FileList | null = null;
   readonly tag: string;
@@ -2237,11 +2270,14 @@ export class SNElement extends SNNode {
     isCapture: boolean,
     isAdded: boolean,
   ): void {
-    if (type !== "contextmenu") return;
-    const listeners = slots(this).contextMenuListeners[isCapture ? 1 : 0];
+    const isClick = MOUSE_BUTTON_EVENTS.has(type);
+    if (!isClick && type !== "contextmenu") return;
+    const state = slots(this);
     const before = listenerState(this);
-    if (isAdded) listeners.add(callback);
-    else listeners.delete(callback);
+    if (isClick) state.clickListeners += isAdded ? 1 : -1;
+    else if (isAdded)
+      state.contextMenuListeners[isCapture ? 1 : 0].add(callback);
+    else state.contextMenuListeners[isCapture ? 1 : 0].delete(callback);
     if (before !== listenerState(this)) emitState(this);
   }
 
@@ -4496,7 +4532,7 @@ function newElement(
   );
 }
 
-export const html = bridge.register(newElement(0, "html"));
+export const html = bridge.register(newElement(HTML_ID, "html"));
 export const body = bridge.register(newElement(BODY_ID, "body"));
 export const head = bridge.register(newElement(bridge.id(), "head"));
 slots(html).first = head;
@@ -4746,6 +4782,18 @@ export class SNDocument extends EventTarget {
 
   get documentElement(): SNElement {
     return html;
+  }
+
+  override [LISTENER_CHANGED](
+    type: string,
+    _callback: object,
+    _isCapture: boolean,
+    isAdded: boolean,
+  ): void {
+    if (this !== roots().document || !MOUSE_BUTTON_EVENTS.has(type)) return;
+    changeRootClicks(() => {
+      rootClicks.document += isAdded ? 1 : -1;
+    });
   }
 
   get scrollingElement(): SNElement {
@@ -11007,7 +11055,7 @@ const ACTIONS: Record<string, (element: SNElement, value: string) => boolean> =
       return true;
     },
     showContextMenu: (element) => {
-      if (listenerState(element) === 0) return false;
+      if ((listenerState(element) & CONTEXT_MENU_STATE) === 0) return false;
       fire(element, "contextmenu", {
         ...coordinates(centerOf(element)),
         bubbles: true,

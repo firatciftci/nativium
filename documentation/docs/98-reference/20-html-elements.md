@@ -34,6 +34,10 @@ Elements whose default `display` is `none`:
 
 `<area>`, `<audio>`, `<base>`, `<basefont>`, `<datalist>`, `<dialog>`, `<head>`, `<link>`, `<meta>`, `<noembed>`, `<noframes>`, `<param>`, `<rp>`, `<script>`, `<style>`, `<template>`, `<title>`
 
+Elements whose default `display` is `ruby`:
+
+`<ruby>`
+
 Elements whose default `display` is `table`:
 
 `<table>`
@@ -72,7 +76,7 @@ Elements whose default `display` is `table-row-group`:
 
 These elements are not supported:
 
-`<camera>`, `<frame>`, `<frameset>`, `<marquee>`, `<microphone>`, `<ruby>`, `<usermedia>`
+`<camera>`, `<frame>`, `<frameset>`, `<marquee>`, `<microphone>`, `<usermedia>`
 
 ## Attributes
 

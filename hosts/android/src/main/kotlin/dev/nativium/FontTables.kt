@@ -62,8 +62,12 @@ internal object FontTables {
         (s16(head + 40) - s16(head + 36)) / units,
         if (heights) s16(os2 + 86) / units else 0f,
         if (heights) s16(os2 + 88) / units else 0f,
+        if (os2 >= 0) typo(s16(os2 + 68), -s16(os2 + 70)) else 0f,
       )
     }
+
+  private fun typo(ascender: Int, descender: Int): Float =
+    if (ascender > 0 && descender >= 0) ascender.toFloat() / (ascender + descender) else 0f
 
   private fun locate(): Map<String, File> {
     if (Build.VERSION.SDK_INT < 29) return emptyMap()

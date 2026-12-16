@@ -1055,6 +1055,7 @@ struct Host {
   jmethodID cookieList;
   jmethodID setCookie;
   jmethodID openURL;
+  jmethodID dialog;
   jmethodID wantImages;
   jmethodID wordBreaks;
   jmethodID focus;
@@ -1094,6 +1095,11 @@ struct Host {
   ALooper* looper = nullptr;
   int portsFd = -1;
   int unitsFd = -1;
+  bool dialogOpen = false;
+  bool dialogPaused = false;
+  bool dialogPorts = false;
+  bool dialogUnits = false;
+  std::vector<int32_t> dialogTimers;
   nativium::UnitQueue* units = nullptr;
   uint32_t ports = 0;
   std::shared_ptr<BlockingFetch> fetches;
@@ -2323,6 +2329,26 @@ struct Host {
       loadPolicy = std::move(policy);
       return jsi::Value::undefined();
     }));
+    bridge.setProperty(rt, "dialog", hostFunction("dialog", 4, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
+      if (dialogOpen) return jsi::Value::null();
+      dialogOpen = true;
+      dialogPaused = true;
+      callBridge("dialogPause");
+      JNIEnv* e = env();
+      jstring message = javaString(e, args[1].asString(rt).utf16(rt));
+      jstring value = javaString(e, args[2].asString(rt).utf16(rt));
+      jstring title = javaString(e, args[3].asString(rt).utf16(rt));
+      auto answer = static_cast<jstring>(e->CallObjectMethod(owner, dialog, static_cast<jint>(args[0].asNumber()), message, value, title));
+      dialogOpen = false;
+      e->DeleteLocalRef(message);
+      e->DeleteLocalRef(value);
+      e->DeleteLocalRef(title);
+      check(rt, e);
+      if (answer == nullptr) return jsi::Value::null();
+      std::u16string out = nativeString(e, answer);
+      e->DeleteLocalRef(answer);
+      return jsi::Value(rt, jsi::String::createFromUtf16(rt, out.data(), out.size()));
+    }));
     bridge.setProperty(rt, "openURL", hostFunction("openURL", 1, [this](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) {
       JNIEnv* e = env();
       jstring target = javaString(e, args[0].asString(rt).utf16(rt));
@@ -2495,6 +2521,10 @@ struct Host {
   }
 
   void fire(int32_t id) {
+    if (dialogPaused) {
+      dialogTimers.push_back(id);
+      return;
+    }
     auto found = timers.find(id);
     if (found == timers.end()) return;
     std::shared_ptr<Timer> timer = found->second;
@@ -2507,6 +2537,14 @@ struct Host {
   }
 
   void animate(int64_t nanos) {
+    if (dialogPaused) {
+      frameRequested = false;
+      uint32_t flags = sn_core_tick(core, sinceOrigin(nanos));
+      if (flags & TICK_EVENTS) enter([&] { callBridge("animationEvents"); });
+      if (flags & TICK_CHANGED) sync(true);
+      wake();
+      return;
+    }
     double started = now();
     ++taskDepth;
     animateFrame(nanos);
@@ -2670,6 +2708,28 @@ struct Host {
     return result;
   }
 
+  void resumeAfterDialog() {
+    if (!dialogPaused || dialogOpen) return;
+    dialogPaused = false;
+    bool more = true;
+    while (more) {
+      more = false;
+      enter([&] {
+        jsi::Value result = callBridge("dialogResume");
+        more = result.isBool() && result.getBool();
+      });
+    }
+    auto deferred = std::move(dialogTimers);
+    dialogTimers.clear();
+    for (int32_t id : deferred) fire(id);
+    if (std::exchange(dialogPorts, false)) eventfd_write(portsFd, 1);
+    if (std::exchange(dialogUnits, false)) eventfd_write(unitsFd, 1);
+    if (!frames.empty() && !frameRequested) {
+      frameRequested = true;
+      env()->CallVoidMethod(owner, requestFrame);
+    }
+  }
+
   void finishShot(const std::string& png) {
     if (!shot) return;
     jsi::Function done = std::move(*shot);
@@ -2808,10 +2868,10 @@ SnMeasured measureText(void* context, SnStr text, const SnFont* font) {
   e->DeleteLocalRef(content);
   e->DeleteLocalRef(family);
   e->DeleteLocalRef(features);
-  float out[14] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-  e->GetFloatArrayRegion(host->measured, 0, 14, out);
+  float out[16] = {};
+  e->GetFloatArrayRegion(host->measured, 0, 16, out);
   return {out[0], out[1], out[2], out[3], out[4],  out[5],  out[6],
-          out[11], out[7], out[8], out[9], out[10], {out[12], out[13]}};
+          out[11], out[7], out[8], out[9], out[10], {out[12], out[13]}, {out[14], out[15]}};
 }
 
 void caretsText(void* context, SnStr text, const SnFont* font, bool rtl, float* out, size_t count) {
@@ -2843,6 +2903,10 @@ int drainUnits(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
   auto* host = static_cast<Host*>(data);
+  if (host->dialogPaused) {
+    host->dialogUnits = true;
+    return 1;
+  }
   host->units->drain([host](auto&& body) { host->enter([&] { body(*host->runtime); }); });
   return 1;
 }
@@ -2851,6 +2915,10 @@ int drainPorts(int fd, int, void* data) {
   eventfd_t value = 0;
   eventfd_read(fd, &value);
   auto* host = static_cast<Host*>(data);
+  if (host->dialogPaused) {
+    host->dialogPorts = true;
+    return 1;
+  }
   for (int round = 0; round < 64; ++round) {
     bool more = true;
     host->enter([&] { more = host->workers->deliver(*host->runtime); });
@@ -2906,6 +2974,7 @@ JNIEXPORT jlong JNICALL Java_dev_nativium_NativeHost_nativeCreate(JNIEnv* env, j
   host->cookieList = env->GetMethodID(type, "cookieList", "(Ljava/lang/String;)Ljava/lang/String;");
   host->setCookie = env->GetMethodID(type, "setCookie", "(Ljava/lang/String;Ljava/lang/String;)V");
   host->openURL = env->GetMethodID(type, "openURL", "(Ljava/lang/String;)V");
+  host->dialog = env->GetMethodID(type, "dialog", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
   host->wantImages = env->GetMethodID(type, "wantImages", "(Ljava/lang/String;)V");
   host->wordBreaks = env->GetMethodID(type, "wordBreaks", "(Ljava/lang/String;)[I");
   host->focus = env->GetMethodID(type, "focus", "(I)V");
@@ -3588,6 +3657,10 @@ JNIEXPORT jboolean JNICALL Java_dev_nativium_NativeHost_nativeDispatch(JNIEnv* e
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeFireTimer(JNIEnv*, jobject, jlong handle, jint id) {
   from(handle)->fire(id);
+}
+
+JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeResumeDialog(JNIEnv*, jobject, jlong handle) {
+  from(handle)->resumeAfterDialog();
 }
 
 JNIEXPORT void JNICALL Java_dev_nativium_NativeHost_nativeDestroy(JNIEnv* env, jobject, jlong handle) {

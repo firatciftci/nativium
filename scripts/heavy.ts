@@ -405,9 +405,24 @@ function isBusy(command: string): boolean {
   }
 }
 
+function tunnelHost(port: number): string | undefined {
+  const pid = /^p(\d+)$/m.exec(
+    output("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fp"]),
+  )?.[1];
+  if (pid == null) return undefined;
+  const words = output("ps", ["-o", "command=", "-p", pid]).trim().split(/\s+/);
+  return words[0]?.endsWith("/ssh") === true ? words.at(-1) : undefined;
+}
+
 async function bootRemote(name: string, serial: string): Promise<void> {
   if (remote == null) return;
   const { host, start, stop, wait } = remote;
+  const port = remote.ports[name];
+  const via = port == null ? undefined : tunnelHost(port);
+  if (via != null && via !== host)
+    throw new Error(
+      `heavy: ${name}'s port ${port} is forwarded to ${via}, but emulators.json names ${host}`,
+    );
   if (wait != null) {
     let isSaid = false;
     while (isBusy(wait)) {
@@ -417,10 +432,10 @@ async function bootRemote(name: string, serial: string): Promise<void> {
       await delay(10_000);
     }
   }
+  if (isBooted(serial)) return;
   process.on("exit", () => {
     output("ssh", [host, stop.split("{name}").join(name)]);
   });
-  if (isBooted(serial)) return;
   output("ssh", [host, start.split("{name}").join(name)]);
   const deadline = Date.now() + 300_000;
   while (!isBooted(serial)) {

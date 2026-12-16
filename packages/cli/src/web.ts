@@ -598,6 +598,9 @@ export class WebDevice {
       case "choose": {
         throw new Error("the web host opens no native pickers");
       }
+      case "answer": {
+        throw new Error("no dialog is open");
+      }
       case "pick": {
         const { chooser } = this;
         if (chooser == null) throw new Error("no file picker is open");

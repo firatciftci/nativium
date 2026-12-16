@@ -63,6 +63,7 @@ import {
   releaseWakeLocks,
   screenOrientation,
 } from "#web/device";
+import { dialogs, installDialogHost } from "#web/dialogs";
 import {
   CompositionEvent,
   ContentVisibilityAutoStateChangeEvent,
@@ -1130,6 +1131,18 @@ export function installWindow(): void {
   define("reportError", reportError);
   define("postMessage", postMessage);
   define("print", print);
+  const windowDialogs = dialogs({
+    isClosed: () => false,
+    isSandboxed: () => false,
+  });
+  for (const [name, value] of Object.entries(windowDialogs))
+    Object.defineProperty(globalThis, name, {
+      value,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  if (host != null) installDialogHost(host);
   define("open", (url: string) => {
     if (!isPrerendering())
       connected().openURL?.(new URL(url, location.href).href);
