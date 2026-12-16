@@ -16,6 +16,9 @@ A screen reader says "Like, button" and skips the image because its `alt` is emp
 - Roles, names, states, and the reading order come from your elements, as they do in a browser.
 - VoiceOver's rotor and TalkBack's reading controls jump between headings, links, landmarks, lists, tables, and form fields, the same way they do in Safari and Chrome. TalkBack also reads text by character, word, and line.
 - TalkBack gives each element the same role it has in Chrome (such as "heading 2" or "menu pop up button"); `aria-roledescription` replaces it.
+- VoiceOver can move by row and column in a data table, because each table gives it the same rows, columns, spans, and header cells that Safari gives it.
+- TalkBack announces how many items a list has, where each item sits in it, and a table's rows, columns, and spans, the same way Chrome does.
+- The DPUB-ARIA roles for digital publishing, such as `doc-chapter`, `doc-noteref`, and `doc-toc`, work as they do in the browser.
 - The screen reader announces `aria-live` regions and skips `inert` and `aria-hidden` elements.
 - `document.title` names the screen.
 - A double tap clicks an element. A swipe up or down steps a slider and fires `input` and `change`.

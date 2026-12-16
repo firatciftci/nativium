@@ -125,6 +125,7 @@ export function run(command: string, args: Array<string>, cwd: string): void {
 }
 
 export function installHermes(checkout: string): void {
+  if (process.platform === "win32") return;
   run(process.execPath, ["scripts/hermes.ts", "install"], checkout);
 }
 

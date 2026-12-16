@@ -599,3 +599,25 @@ fn text_stitches_within_its_layout_block() {
     assert_eq!(blocks, [name, meta, meta]);
     assert!(!included(&mut core, meta));
 }
+
+#[test]
+fn table_cells_carry_their_spans() {
+    let mut ops = Ops::new();
+    let table = ops.element(BODY, "table", &[]);
+    let body = ops.element(table, "tbody", &[]);
+    let row = ops.element(body, "tr", &[]);
+    let wide = ops.element(row, "th", &[("colspan", "2"), ("rowspan", "0")]);
+    ops.text(wide, "Sales");
+    let tall = ops.element(row, "td", &[("rowspan", "3"), ("colspan", "x")]);
+    ops.text(tall, "North");
+    let grid = ops.element(BODY, "div", &[("role", "grid")]);
+    let line = ops.element(grid, "div", &[("role", "row")]);
+    let cell = ops.element(line, "div", &[("role", "gridcell"), ("aria-colspan", "4")]);
+    ops.text(cell, "Cell");
+    let mut core = ops.core();
+    let spans = [wide, tall, cell].map(|id| {
+        let node = core.accessibility().node(id).cloned().unwrap();
+        (node.row_span(), node.column_span())
+    });
+    assert_eq!(spans, [(None, Some(2)), (Some(3), None), (None, Some(4))]);
+}

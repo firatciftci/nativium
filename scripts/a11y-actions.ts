@@ -28,6 +28,8 @@ export type Described = {
   spoken?: string;
   refused?: true;
   role?: string;
+  collection?: string;
+  item?: string;
 };
 
 export type Performed = {
@@ -211,6 +213,8 @@ function describe(node: Described | null): string {
     node.checked === true && "checked",
     node.selected === true && "selected",
     node.range != null && `range=${Math.round(node.range * 100) / 100}`,
+    node.collection != null && `collection=${node.collection}`,
+    node.item != null && node.item,
   ].filter((state) => state !== false);
   const role = node.role == null ? "" : ` role=${JSON.stringify(node.role)}`;
   const name = node.spoken ?? (node.text === "" ? node.label : node.text);

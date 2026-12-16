@@ -1,6 +1,6 @@
 import { render } from "@nativium/svelte/headless";
 import { expect, it } from "vitest";
-import type { AXNode, ReaderTree } from "#a11y";
+import type { AXNode, ReaderElement, ReaderTree } from "#a11y";
 import { readerMismatches, walk } from "#a11y";
 import { installWindow } from "#dom/window";
 import { a11yChanges, nodeIdOf } from "#headless-internals";
@@ -452,6 +452,7 @@ it("presents a list item as one element followed by its marker without the list 
             id: 3,
             role: "listitem",
             name: "",
+            listItem: true,
             children: [
               { id: 4, role: "ListMarker", name: "1. " },
               { id: 5, role: "StaticText", kind: "text", name: "Number one" },
@@ -480,6 +481,120 @@ it("presents a list item as one element followed by its marker without the list 
         ],
         next: [3, 4],
         previous: [4, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+function listed(id: number, kind: string, label: string): ReaderElement {
+  return { id, kind, label, frame: [0, 0, 0, 0], list: 2 };
+}
+
+it("labels a list item that holds an article with the text under it and keeps the article's elements, as Safari on iOS does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "list",
+        name: "",
+        children: [
+          {
+            id: 3,
+            role: "listitem",
+            name: "",
+            listItem: true,
+            children: [
+              {
+                id: 4,
+                role: "article",
+                name: "",
+                children: [
+                  text(5, "Pia Park"),
+                  {
+                    id: 6,
+                    role: "button",
+                    kind: "button",
+                    name: "Like",
+                    focusable: true,
+                    actions: ["click", "focus"],
+                  },
+                  {
+                    id: 7,
+                    role: "generic",
+                    name: "0 replies",
+                    nameFrom: "attribute",
+                    children: [text(8, "↩ 0")],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    trimsText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          listed(3, "none", "Pia Park 0 replies"),
+          listed(5, "text", "Pia Park"),
+          listed(6, "button", "Like"),
+          listed(8, "text", "↩ 0"),
+        ],
+        next: [3, 5, 6, 8],
+        previous: [8, 6, 5, 3],
+      },
+    ],
+  };
+  expect(readerMismatches(root, reader)).toEqual([]);
+});
+
+it("keeps a heading that holds a link as a container when the screen reader collapses text, as Chrome on Android does", () => {
+  const root: AXNode = {
+    id: 1,
+    role: "RootWebArea",
+    name: "",
+    children: [
+      {
+        id: 2,
+        role: "heading",
+        kind: "heading",
+        name: "Linked heading",
+        children: [
+          {
+            id: 3,
+            role: "link",
+            kind: "link",
+            name: "Linked heading",
+            focusable: true,
+            actions: ["click", "focus"],
+            children: [text(4, "Linked heading")],
+          },
+        ],
+      },
+    ],
+  };
+  const reader: ReaderTree = {
+    active: true,
+    title: "",
+    collapsesText: true,
+    containers: [
+      {
+        surface: 0,
+        elements: [
+          { id: 3, kind: "link", label: "Linked heading", frame: [0, 0, 0, 0] },
+        ],
+        next: [3],
+        previous: [3],
       },
     ],
   };

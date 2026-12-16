@@ -299,6 +299,28 @@
       "Button \"\" text=\"Blank\" [clickable focusable]",
       "CheckBox \"Starred\" [checkable clickable focusable]"
     ],
+    "dpub": [
+      "View \"\" text=\"Chapter one\"",
+      "View \"\" text=\"Subtitle\"",
+      "TextView \"\" text=\"Chapter text\"",
+      "View \"1\" [clickable focusable]",
+      "TextView \"\" text=\"1\"",
+      "View \"\" text=\"Page 7\"",
+      "View \"Cover\" text=\"gif;base64,R0lGODlhAQABAAAAACw=\"",
+      "TextView \"\" text=\"Footnote text\"",
+      "View \"Back\" [clickable focusable]",
+      "TextView \"\" text=\"Back\"",
+      "ListView \"\"",
+      "View \"\" text=\"• \"",
+      "TextView \"\" text=\"Bibliography item\"",
+      "ListView \"\"",
+      "View \"\" text=\"1. \"",
+      "TextView \"\" text=\"Endnote\"",
+      "View \"\" text=\"Contents\"",
+      "View \"Chapter\" [clickable focusable]",
+      "TextView \"\" text=\"Chapter\"",
+      "View \"\" text=\"Tip text\""
+    ],
     "dialog": [
       "android.app.AlertDialog \"\" text=\"Dialog title\" [focusable]",
       "TextView \"\" text=\"Dialog title\"",
