@@ -67,3 +67,23 @@ it("points a bare word that is an element's text at its text selector", async ()
     "no element matches Done, but an element has that exact text: select it with text=Done",
   );
 }, 60_000);
+
+it("taps an element inside an open shadow root, as on the devices", async () => {
+  await controller.drive(
+    "eval",
+    [
+      'const host = document.body.appendChild(document.createElement("div")); const button = host.attachShadow({ mode: "open" }).appendChild(document.createElement("button")); button.className = "inside"; button.textContent = "Inside"; button.addEventListener("click", () => { button.textContent = "Tapped"; })',
+    ],
+    "web",
+  );
+  await controller.drive("tap", [".inside"], "web");
+  expect(
+    await controller.drive(
+      "eval",
+      [
+        'document.querySelector("div").shadowRoot.querySelector(".inside").textContent',
+      ],
+      "web",
+    ),
+  ).toBe("Tapped");
+}, 60_000);

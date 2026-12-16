@@ -29,6 +29,26 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Proof: a Chromium differential test (`geometry-chromium.test.ts`) runs 370 cases in the page and in a worker. The values match to 15 significant digits, because Node's `Math.tan` (fdlibm) differs from the system `tan` that Chromium calls in the last bit for a few angles. Hermes calls the platform `tan` on each platform, as Chrome does.
 - Chromium's renderer crashes on `new DOMMatrix("perspective(none)")`, so the fixture leaves that case out. We treat it as an identity 3D matrix.
 
+### 2026-12-16: Template whitespace, resnapping, and interpolated percentages
+
+- The oracle fixtures are plain HTML now, so their whitespace reaches the engine as written. The engine now follows Blink in the four differences that showed up. In the accessibility tree, an outside `::marker` doesn't count as text before a list item's first text, so that text's leading space is dropped at the start of the line. A `select` leaves whitespace-only text out of its popup, while a whitespace-only text node keeps its text when `white-space` preserves spaces. `-webkit-text-security` masks every character of the text, including spaces that would otherwise collapse.
+- In `pre-wrap` and `break-spaces` text, the preserved spaces at the start of a paragraph, or right after a forced break, form their own fragment, the way Blink's `InsertBreakOpportunityAfterLeadingPreservedSpaces` does.
+- Chromium anchors a scroll container first and snaps it after (`LocalFrameView`). When anchoring moves a snap container whose snap data changed, Chromium fires `scroll` and `scrollend` after the container's snap events, even if the snap itself doesn't move it. The renderer now does the same.
+- Because Chromium visits snap containers in hash set order (`ExecutePendingSnapUpdates`), the order of events across containers within a frame says nothing about the engine. `snap.test.ts` compares each container's events in order and sorts containers by index within a frame.
+- When two length-percentages are interpolated and either one has a percentage, the result keeps a percentage, even a zero one. `offset-distance` at the start of an animation from `10px` to `70%` is `calc(0% + 10px)`, and from `0px` to `100%` it is `0%`. A zero percentage is a `Len` with `pct` set to `-0.0`.
+- Prior art checked: Blink's `inline_items_builder.cc`, `layout_text.cc` (`SecureText`), `local_frame_view.cc`, `scroll_anchor.cc`, `scrollable_area.cc`, and `InterpolableLength`.
+
+### 2026-12-16: pnpm lint and knip run on a clean checkout
+
+- `pnpm lint`, `pnpm lint:fix`, `pnpm knip`, and `pnpm test` start with `pnpm prep`, which builds the Node binding and runs `svelte-kit sync` in `apps/kit` and `frameworks/sveltekit`. Before that, ESLint crashed on kit's missing generated tsconfig, and knip couldn't load the Vite configs that import the binding.
+- knip's config skips these findings on purpose:
+  - An export that its own file uses doesn't count as unused (`ignoreExportsUsedInFile`). The web API classes are exported where they're defined and installed as globals in the same file.
+  - The `.native.ts` spec files, `web/part-loader.ts`, `dom/imported-styles.ts`, and `@nativium/react-router`'s `start.ts` are entries, because the code that the Vite plugins generate imports them by path.
+  - knip never reports an `@nativium/*` dependency as unused. `nativium()` finds integrations in the app's `package.json`, and the Vite plugin loads `@nativium/core` from the app.
+  - knip ignores peer dependencies that a package installs for development (`vue` in `@nativium/nuxt` and `@react-router/dev` in `@nativium/react-router`) and the packages that the create templates install.
+  - The TanStack Start app's router plugin generates `./routeTree.gen`, and `./gradlew` in `scripts/hermes.ts` is a program, not an import.
+  - knip ignores `computed-lib` and `styled-export` in `packages/cli`. The computed-worker and css-export tests link these packages into their fixtures' `node_modules` when they run, so a clean checkout doesn't have them.
+- knip's other findings were fixed: the test fixtures, `scripts/gpu`, and `scripts/webrtc` are entries now, and the dead exports in `packages/core`, the root `acorn` dependency, push-check's `nativium` dependency, and `@nativium/react-router`'s unused `imports` field are gone.
 ### 2026-12-16: Svelte files only in the Svelte integrations
 
 - Svelte files stay only where the Svelte integration is the subject: `packages/svelte`, `frameworks/svelte`, `frameworks/sveltekit`, `apps/kit`, and the starter's `template/svelte` folder. The engine, its tests, the oracle, the CLI fixtures, and the ladder apps use plain HTML and TypeScript, so a failure there points at the engine, not at a framework.

@@ -1000,7 +1000,7 @@ function sizePoints(track: Track): Array<[number, number, number]> {
     const size = track.sizes.get(frame.format);
     if (size == null) continue;
     const last = points.at(-1);
-    if (last == null || last[1] !== size.width || last[2] !== size.height)
+    if (last?.[1] !== size.width || last[2] !== size.height)
       points.push([frame.pts, size.width, size.height]);
   }
   const size = track.sizes.get(track.format);

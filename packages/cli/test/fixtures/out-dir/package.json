@@ -1,0 +1,5 @@
+{
+  "name": "out-dir",
+  "private": true,
+  "type": "module"
+}

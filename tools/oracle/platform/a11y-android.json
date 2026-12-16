@@ -467,6 +467,17 @@
       "TextView \"\" text=\"Dialog body\"",
       "Button \"\" text=\"Close\" [clickable focusable]"
     ],
+    "parts": [
+      "TextView \"\" text=\"Parts\"",
+      "EditText \"\" [clickable focusable]",
+      "TextView \"\" text=\"Closed dialog\"",
+      "View \"\" text=\"Closed sheet\"",
+      "TextView \"\"",
+      "Image \"\" text=\"Visits\"",
+      "View \"\" text=\"Monday\"",
+      "EditText \"\" hint=\"Search countries\" [clickable focusable]",
+      "TextView \"\" text=\"End\""
+    ],
     "live": [
       "TextView \"\" text=\"Polite region\"",
       "TextView \"\" text=\"Assertive region\"",

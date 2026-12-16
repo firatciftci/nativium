@@ -528,14 +528,22 @@ impl Len {
             Calc::of(self).css(false)
         } else if self.px == 0.0 && self.pct == 0.0 && self.pct.is_sign_negative() {
             "0%".to_owned()
-        } else if self.pct == 0.0 {
+        } else if self.pct == 0.0 && !self.pct.is_sign_negative() {
             px(self.px)
         } else if self.px == 0.0 {
             format!("{}%", serialize_number(self.pct))
         } else if self.px < 0.0 {
-            format!("calc({}% - {})", serialize_number(self.pct), px(-self.px))
+            format!(
+                "calc({}% - {})",
+                serialize_number(self.pct + 0.0),
+                px(-self.px)
+            )
         } else {
-            format!("calc({}% + {})", serialize_number(self.pct), px(self.px))
+            format!(
+                "calc({}% + {})",
+                serialize_number(self.pct + 0.0),
+                px(self.px)
+            )
         }
     }
 }

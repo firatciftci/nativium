@@ -270,6 +270,15 @@ lines</textarea></label>
 <dialog aria-labelledby="title"><h2 id="title">Dialog title</h2><p>Dialog body</p><button>Close</button></dialog>`,
     setup: `document.querySelector("dialog").showModal();`,
   },
+  parts: {
+    html: `<h1>Parts</h1>
+<div contenteditable="true" style="min-height: 2em"></div>
+<div aria-labelledby="closed-title"><dialog><h2 id="closed-title">Closed dialog</h2></dialog></div>
+<div aria-labelledby="sheet-title"><div style="position: fixed; width: 0; height: 0"></div><dialog><h2 id="sheet-title">Closed sheet</h2></dialog></div>
+<svg width="120" height="48"><title>Visits</title><rect x="8" y="16" width="24" height="32"><title>Monday</title></rect></svg>
+<input role="combobox" aria-expanded="false" placeholder="Search countries">
+<p>End</p>`,
+  },
   live: {
     html: `<div aria-live="polite">Polite region</div>
 <div aria-live="assertive">Assertive region</div>
@@ -463,6 +472,20 @@ export const a11yFlows: Record<string, A11yFlow> = {
     steps: [{ action: "roles" }],
   },
   dpub: { html: a11yPages.dpub?.html ?? "", steps: [{ action: "roles" }] },
+  parts: {
+    html: a11yPages.parts?.html ?? "",
+    steps: [{ action: "read" }, { action: "roles" }],
+  },
+  announce: {
+    html: `<output id="count">0</output>
+<button onclick="const count = document.getElementById('count'); count.value = String(Number(count.value) + 1)">Add one</button>
+<div id="saved" aria-live="polite"></div>
+<button onclick="document.getElementById('saved').textContent = 'Saved'">Save</button>`,
+    steps: [
+      { action: "click", find: "Add one" },
+      { action: "click", find: "Save" },
+    ],
+  },
   aria: { html: a11yPages.aria?.html ?? "", steps: [{ action: "roles" }] },
   leaves: { html: a11yPages.leaves?.html ?? "", steps: [{ action: "roles" }] },
   collections: {
@@ -511,11 +534,64 @@ export const a11yTables: Record<string, A11yPage> = {
   },
 };
 
-export type AppFlow = { app: string; mask?: RegExp; steps: Array<A11yStep> };
+export type AppFlow = {
+  app: string;
+  path?: string;
+  env?: Record<string, string>;
+  mask?: RegExp;
+  steps: Array<A11yStep>;
+};
+
+function frameworkFlow(name: string, isRouted: boolean): AppFlow {
+  return {
+    app: `frameworks/${name}`,
+    steps: [
+      { action: "read" },
+      { action: "click", find: "Count: 0" },
+      { action: "setText", arg: "Ada" },
+      { action: "read" },
+      ...(isRouted
+        ? [{ action: "click", find: "About" }, { action: "read" }]
+        : []),
+    ],
+  };
+}
+
+function exampleFlow(name: string, steps: Array<A11yStep>): AppFlow {
+  return {
+    app: "apps/examples",
+    env: { VITE_EXAMPLE: name },
+    steps: [{ action: "read" }, ...steps],
+  };
+}
+
+const CORPUS_ROUTES = [
+  "chart-js",
+  "codemirror",
+  "d3",
+  "dompurify",
+  "echarts",
+  "embla-carousel",
+  "floating-ui",
+  "gsap",
+  "katex",
+  "leaflet",
+  "lexical",
+  "lottie-web",
+  "maplibre-gl",
+  "marked",
+  "motion",
+  "pixi-js",
+  "shiki",
+  "sortablejs",
+  "swiper",
+  "three",
+  "tiptap",
+];
 
 export const appFlows: Record<string, AppFlow> = {
   counter: {
-    app: "counter",
+    app: "apps/counter",
     steps: [
       { action: "read" },
       { action: "click", find: "+", repeat: 2 },
@@ -526,7 +602,7 @@ export const appFlows: Record<string, AppFlow> = {
     ],
   },
   todo: {
-    app: "todo",
+    app: "apps/todo",
     steps: [
       { action: "read" },
       { action: "setText", find: "New todo", arg: "Buy milk" },
@@ -542,7 +618,7 @@ export const appFlows: Record<string, AppFlow> = {
     ],
   },
   feed: {
-    app: "feed",
+    app: "apps/feed",
     mask: /\b\d+[mhdwy]\b/g,
     steps: [
       { action: "read", arg: 12 },
@@ -551,4 +627,86 @@ export const appFlows: Record<string, AppFlow> = {
       { action: "click", find: "Liked" },
     ],
   },
+  notes: {
+    app: "apps/notes",
+    steps: [
+      { action: "read" },
+      { action: "setText", find: "New note", arg: "Ferry times" },
+      { action: "click", find: "Add" },
+      { action: "read" },
+      { action: "click", find: "Edit" },
+      { action: "read" },
+      { action: "click", find: "Cancel" },
+      { action: "read" },
+    ],
+  },
+  kit: {
+    app: "apps/kit",
+    steps: [
+      { action: "read" },
+      { action: "click", find: "About" },
+      { action: "read" },
+    ],
+  },
+  lab: {
+    app: "apps/lab",
+    mask: /\b\d+ ms\b/g,
+    steps: [{ action: "read", arg: 60 }],
+  },
+  "example-counter": exampleFlow("counter", [
+    { action: "click", find: "Add one", repeat: 2 },
+    { action: "read" },
+  ]),
+  "example-daylight": {
+    ...exampleFlow("daylight", [
+      { action: "click", find: "Noon" },
+      { action: "read" },
+    ]),
+    mask: /\b\d{1,2}:\d{2}(?:\s?[AP]M)?/g,
+  },
+  "example-confirm": exampleFlow("confirm", [
+    { action: "click", find: "Delete all notes" },
+    { action: "read" },
+    { action: "click", find: "Delete" },
+    { action: "read" },
+  ]),
+  "example-events": exampleFlow("events", [
+    { action: "click", find: "Tap here" },
+    { action: "read" },
+  ]),
+  "example-shuffle": exampleFlow("shuffle", []),
+  "example-signup": exampleFlow("signup", [
+    { action: "setText", find: "Name", arg: "Ada" },
+    { action: "click", find: "Sit outside" },
+    { action: "read" },
+  ]),
+  ...Object.fromEntries(
+    ["angular", "lit", "preact", "react", "solid", "svelte", "vue"].map(
+      (name) => [name, frameworkFlow(name, false)],
+    ),
+  ),
+  ...Object.fromEntries(
+    [
+      "astro",
+      "astro-static",
+      "next",
+      "nuxt",
+      "react-router",
+      "sveltekit",
+      "tanstack-start",
+    ].map((name) => [name, frameworkFlow(name, true)]),
+  ),
+  ...Object.fromEntries(
+    CORPUS_ROUTES.map((name) => [
+      `corpus-${name}`,
+      {
+        app: "apps/corpus",
+        path: `/#${name}`,
+        steps: [
+          { action: "wait", arg: 5000 },
+          { action: "read", find: "zod" },
+        ],
+      },
+    ]),
+  ),
 };
