@@ -311,7 +311,10 @@ private struct SourceFrame {
 
   private func canPlay(at now: Double) -> Bool {
     guard !tracks.isEmpty else { return false }
-    for owner in tracks.values where owner.playableEnd(from: now) <= now + 0.02 { return false }
+    for owner in tracks.values where owner.playableEnd(from: now) <= now + 0.02 {
+      if isEnded, now >= owner.lastEnd - 0.02 { continue }
+      return false
+    }
     return true
   }
 
