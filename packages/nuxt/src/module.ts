@@ -13,6 +13,8 @@ const CORE = new RegExp(
     .dirname(
       createRequire(import.meta.url).resolve("@nativium/core/package.json"),
     )
+    .split(path.sep)
+    .join("/")
     .replaceAll(/[$()*+.?[\\\]^{|}]/g, String.raw`\$&`)}/`,
 );
 const SETUP = "virtual:nativium/nuxt-setup";
