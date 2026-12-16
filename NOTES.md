@@ -4,18 +4,17 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 
 ## Decisions
 
+### 2026-12-16: The Windows headless host has no V8 buffer helper
+
+- Node's `node.lib` would let `crates/node/cpp/nativium_v8.cpp` link on Windows, the way node-gyp does it, but the helper's resizable and growable buffers back Wasmtime's linear memory through `nativium_wasm::linear`, which reserves memory with `mmap` and exists only on Unix. Porting it to `VirtualAlloc` is a separate job, so the Windows binding still builds without the helper.
+- On a Windows headless host, `WebAssembly.Memory.prototype.toResizableBuffer` throws an error saying it isn't supported there. Unlike Chromium, a wasm memory's buffer can be detached by a transfer, and a shared memory's `SharedArrayBuffer` doesn't grow in place. Devices and the other headless hosts are not affected.
+- `v8-buffers.test.ts`, `wasm-resize.test.ts`, and `shared-memory.test.ts` skip on win32.
+
 ### 2026-12-16: PromiseRejectionEvent keeps a promise of any realm
 
 - `PromiseRejectionEventInit.promise` is a Web IDL `Promise<any>`. Blink converts it as V8's `Value::IsPromise` allows, which keeps a promise of any realm or of a subclass unchanged. Any other value goes through `Promise.resolve`. Because we resolved every value, a frame's promise or a subclass's promise came back wrapped, and wrapping a rejected promise marked it as handled.
 - Page code can't check IsPromise without reading the value, so the Hermes patch `0055` adds `HermesInternal.isPromise`, which checks `[[PromiseState]]` through the `promiseState` builtin. On the headless host, `node:util`'s `types.isPromise` does the same check (through `promiseHost` in `packages/core/src/web/events.ts`, and the worker's `HermesInternal` shim).
 - `test/hermes/hermes-internal-is-promise.js` covers both realms, a subclass, look-alikes, and a proxy that counts reads in its traps. `packages/core/test/rejections.test.ts` and a device probe compare the event's `promise` with Chromium.
-
-### 2026-12-16: The V8 buffer helper builds on Windows
-
-- `crates/node/cpp/nativium_v8.cpp` calls V8's C++ API, which Node exports from `node.exe`. On Windows, linking against it takes Node's import library, `node.lib`, which a Node install doesn't include. The Windows install of Node doesn't include the headers either.
-- On Windows only, `crates/node/build.rs` downloads `win-<arch>/node.lib` and `node-<version>-headers.tar.gz` for the Node version that runs the build from `https://nodejs.org/dist/<version>/`. It checks both against that release's `SHASUMS256.txt` and keeps them in the build's `OUT_DIR`, the way node-gyp builds addons that use V8. Both files come under Node's MIT license, and V8's code comes under BSD-3-Clause, as Node's `LICENSE` file lists.
-- The Rust code no longer has a Windows variant, so external `SharedArrayBuffer`s, resizable buffers, and buffers that can't be detached work on a Windows headless host the way they do elsewhere.
-- Prior art checked: node-gyp downloads `node.lib` and the headers, and napi-rs, which links only Node-API, doesn't need `node.lib`.
 
 ### 2026-12-16: One rejection tracker covers every realm
 
@@ -543,6 +542,7 @@ The log holds two things: decisions, each with the facts behind it, and deferred
 - Hermes patch 0039 changes the error that `ArrayBuffer.prototype.resize` throws when the host's `resize` returns false. The error is now V8's `RangeError` with the message "ArrayBuffer.prototype.resize: Invalid length parameter", which we checked against Chromium.
 - Hermes patch 0040 adds `IHermesResizableBuffers::createGrowableSharedArrayBuffer(data, maxSize, length, grow, release)`, which makes a growable `SharedArrayBuffer` over memory that the host reserves and grows in place. As with 0037, the host owns `length` and updates it from any thread whenever the memory grows. `SharedArrayBuffer.prototype.grow` calls `grow` on the thread of the runtime that calls it, and throws V8's `RangeError` when `grow` returns false. Workers get the same block through `getSharedArrayBufferBlock`. A shared memory's `toResizableBuffer()` returns this buffer, frozen, as it does in Chromium.
 - On headless, V8 also owns a shared memory's bytes. The allocator hook asks the helper for a growable `SharedArrayBuffer` (V8 reserves its maximum length up front) that Wasmtime's `MemoryCreator` uses as its backing store for linear memory. To grow it, the helper calls the original `SharedArrayBuffer.prototype.grow`. A shared memory is created by instantiating a one-memory module, because `SharedMemory::new` skips the `MemoryCreator`.
+- The binding on Windows has neither, because linking V8's C++ symbols there needs Node's import library.
 
 ### 2026-12-14: Android precompiles bundled modules, and a code cache keeps the rest
 

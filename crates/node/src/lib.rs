@@ -9,6 +9,7 @@ use nativium_core::ports;
 use nativium_core::style::{Env, Profile, supports_declaration};
 use nativium_core::text::Ahem;
 
+#[cfg(not(windows))]
 pub mod v8;
 
 #[napi(object)]
@@ -1243,6 +1244,7 @@ pub mod tracks {
     }
 }
 
+#[cfg(not(windows))]
 pub mod buffers {
     use std::sync::atomic::{AtomicU32, Ordering};
 

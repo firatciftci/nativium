@@ -34,11 +34,13 @@ unsafe extern "C" fn call_import(user: *mut c_void, import: u32, base: u32) -> u
     }
 }
 
+#[cfg(not(windows))]
 enum V8Backing {
     Resizable(crate::v8::ResizableBuffer),
     Growable(crate::v8::GrowableShared),
 }
 
+#[cfg(not(windows))]
 impl V8Backing {
     unsafe fn value(&self) -> sys::napi_value {
         match self {
@@ -48,8 +50,10 @@ impl V8Backing {
     }
 }
 
+#[cfg(not(windows))]
 unsafe impl Send for V8Backing {}
 
+#[cfg(not(windows))]
 impl nativium_wasm::linear::Backing for V8Backing {
     fn raw(&self) -> *mut c_void {
         ptr::from_ref(self).cast_mut().cast()
@@ -70,6 +74,7 @@ impl nativium_wasm::linear::Backing for V8Backing {
     }
 }
 
+#[cfg(not(windows))]
 fn allocate(
     length: usize,
     maximum: usize,
@@ -83,6 +88,7 @@ fn allocate(
     Some(Box::new(backing))
 }
 
+#[cfg(not(windows))]
 fn pin(value: sys::napi_value) -> sys::napi_value {
     unsafe { crate::v8::set_detachable(value, false) };
     value
@@ -113,9 +119,15 @@ fn external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
     Ok(unsafe { Unknown::from_raw_unchecked(raw, value) })
 }
 
+#[cfg(not(windows))]
 fn memory_external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
     let value = pin(unsafe { crate::v8::borrowed_array_buffer(data, len) });
     Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) })
+}
+
+#[cfg(windows)]
+fn memory_external(env: &Env, data: *mut u8, len: usize) -> Result<Unknown<'static>> {
+    external(env, data, len)
 }
 
 #[napi]
@@ -154,6 +166,7 @@ impl WasmContext {
             env: Cell::new(env.raw()),
             callback: reference,
         });
+        #[cfg(not(windows))]
         unsafe {
             crate::v8::capture_resize();
             nativium_wasm::linear::set_allocator(allocate);
@@ -271,6 +284,7 @@ impl WasmContext {
         let context = self.inner(&env);
         let (data, len) = context.memory_data(memory);
         match context.memory_owner(memory) {
+            #[cfg(not(windows))]
             Some(owner) => {
                 let value = unsafe { crate::v8::external_shared_array_buffer(data, len, owner) };
                 Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) })
@@ -281,17 +295,26 @@ impl WasmContext {
 
     #[napi]
     pub fn memory_resizable(&self, env: Env, memory: u32) -> Result<Unknown<'static>> {
-        if let Some(region) = self.inner(&env).memory_region(memory)
-            && region.backing != 0
+        #[cfg(windows)]
         {
-            let backing = unsafe { &*(region.backing as *const V8Backing) };
-            let value = unsafe { backing.value() };
-            return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+            let _ = (env, memory);
+            Err(napi::Error::from_reason(
+                "WebAssembly.Memory.prototype.toResizableBuffer isn't supported on the Windows headless host",
+            ))
         }
-        let _ = memory;
-        let mut null = ptr::null_mut();
-        unsafe { sys::napi_get_null(env.raw(), &mut null) };
-        Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+        #[cfg(not(windows))]
+        {
+            if let Some(region) = self.inner(&env).memory_region(memory)
+                && region.backing != 0
+            {
+                let backing = unsafe { &*(region.backing as *const V8Backing) };
+                let value = unsafe { backing.value() };
+                return Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), value) });
+            }
+            let mut null = ptr::null_mut();
+            unsafe { sys::napi_get_null(env.raw(), &mut null) };
+            Ok(unsafe { Unknown::from_raw_unchecked(env.raw(), null) })
+        }
     }
 
     #[napi]
@@ -301,12 +324,18 @@ impl WasmContext {
 
     #[napi]
     pub fn detach(&self, buffer: Unknown<'_>) -> bool {
-        unsafe { crate::v8::detach(buffer.raw()) }
+        #[cfg(not(windows))]
+        return unsafe { crate::v8::detach(buffer.raw()) };
+        #[cfg(windows)]
+        false
     }
 
     #[napi]
     pub fn is_detachable(&self, buffer: Unknown<'_>) -> bool {
-        unsafe { crate::v8::is_detachable(buffer.raw()) }
+        #[cfg(not(windows))]
+        return unsafe { crate::v8::is_detachable(buffer.raw()) };
+        #[cfg(windows)]
+        true
     }
 
     #[napi]
