@@ -437,18 +437,6 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
-  match: 'fields: + other "Vertical scroll bar, 1 page" value="0%" [adjustable]'
-  kind: known difference
-  reason: The XCUITest dump lists the scroll indicators of the UITextView behind a textarea, which Safari's textarea doesn't have. VoiceOver presents the text view as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
-  match: 'fields: + other "Horizontal scroll bar, 1 page" value="0%" [adjustable]'
-  kind: known difference
-  reason: The XCUITest dump lists the scroll indicators of the UITextView behind a textarea, which Safari's textarea doesn't have. VoiceOver presents the text view as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
-  track: a11y
-
-- file: scripts/device-a11y.ts
   match: 'fields: - staticText "Two\nlines" [staticText]'
   kind: known difference
   reason: Safari's dump repeats a textarea's text as static text inside the text area. VoiceOver presents the text area as one element and never moves into those children, so it reads the textarea the same way in both (coordinator decision, 2026-12-16).
@@ -609,6 +597,30 @@
   track: a11y
 
 - file: scripts/device-a11y.ts
+  match: 'leaves: + button "Report Close report" [button selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + button "Summary" [button bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - button "Report Close report" [selected bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - button "Summary" [bit28]'
+  kind: known difference
+  reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
+  track: a11y
+
+- file: scripts/device-a11y.ts
   match: 'widgets: - button "Second tab" [bit28]'
   kind: known difference
   reason: Safari gives a tab no button trait; Nativium presents tabs as UIKit's own tab bars do, as buttons inside a container with the public tabBar trait, and sets no trait bit that WebKit doesn't define (coordinator decision, 2026-12-14).
@@ -750,6 +762,42 @@
   match: 'app counter: - click on "Reset": ok focus=page input=page'
   kind: tolerance
   reason: When a button with input focus becomes disabled, Chrome 145 moves accessibility focus to the page. Chromium commit cec3195de755ae14c9c8ea582ecf0441dd82515d ("[a11y] Do not reset accessibility focus to root when element is disabled", refs/heads/main@{#1684138}, refined by 20365438c1fd423b70f5cae4cd1e746efc013861) keeps it on the node, as the Android host does. Drop this row once stable Chrome on Android includes that commit.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + View "" text="Pick details"'
+  kind: tolerance
+  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - View "" text="Pick details" [clickable]'
+  kind: tolerance
+  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + View "Lime" [focusable]'
+  kind: tolerance
+  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - View "Lime" [clickable focusable]'
+  kind: tolerance
+  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: + View "" text="Star Starred" [selected]'
+  kind: tolerance
+  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
+  track: a11y
+
+- file: scripts/device-a11y.ts
+  match: 'leaves: - View "" text="Star Starred" [clickable selected]'
+  kind: tolerance
+  reason: Chrome 145 on Android marked these ARIA options clickable in two of the last three captures of the page with full renderer accessibility and unclickable in the first, while it leaves the ARIA options on the selects page unclickable. The host follows the selects page and accepts either here.
   track: a11y
 
 - file: scripts/corpus.ts

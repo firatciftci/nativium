@@ -436,6 +436,22 @@ it("keeps a modal dialog focusable but not clickable, as Chrome does", () => {
   expect(actions("generic")).toContain("click");
 });
 
+it("marks only the root of an editing host as editable and gives a focusable separator its value, as Chrome does", () => {
+  const app = render(Title);
+  document.body.innerHTML =
+    '<div contenteditable="true" aria-label="Note">Some <b>bold</b> text</div><div role="separator" tabindex="0" aria-valuenow="30" aria-label="Resizer"></div><div role="separator" aria-label="Divider"></div>';
+  const nodes = [...walk(app.a11y())];
+  const editable = nodes.filter((node) => node.editable === true);
+  expect(editable.map((node) => node.name)).toEqual(["Note"]);
+  const separators = nodes.filter(
+    (node) => node.role === "separator" || node.role === "splitter",
+  );
+  expect(separators.map((node) => [node.name, node.valuenow])).toEqual([
+    ["Resizer", 30],
+    ["Divider", undefined],
+  ]);
+});
+
 it("presents a list item as one element followed by its marker without the list suffix, as Safari on iOS does", () => {
   const root: AXNode = {
     id: 1,

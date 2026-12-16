@@ -21,6 +21,7 @@ pub fn aria(token: &str) -> Option<Role> {
         "contentinfo" => Role::ContentInfo,
         "definition" => Role::Definition,
         "deletion" => Role::ContentDeletion,
+        "directory" => Role::List,
         "dialog" => Role::Dialog,
         "document" => Role::Document,
         "doc-abstract" => Role::DocAbstract,
