@@ -379,10 +379,19 @@ function isBooted(serial: string): boolean {
   );
 }
 
-function stopStaleApps(serial: string): void {
+function prepareAndroid(serial: string): void {
   const listed = adb(serial, ["shell", "pm", "list", "packages"]);
   for (const [, id = ""] of listed.matchAll(STALE_APP))
     adb(serial, ["shell", "am", "force-stop", id]);
+  try {
+    adb(serial, [
+      "shell",
+      "pm",
+      "grant",
+      "com.android.chrome",
+      "android.permission.POST_NOTIFICATIONS",
+    ]);
+  } catch {}
 }
 
 async function bootRemote(name: string, serial: string): Promise<void> {
@@ -401,13 +410,13 @@ async function bootRemote(name: string, serial: string): Promise<void> {
   }
 }
 
-async function stopStaleAppsOnBoot(
+async function prepareAndroidOnBoot(
   serial: string,
   isRunning: () => boolean,
 ): Promise<void> {
   while (isRunning()) {
     if (isBooted(serial)) {
-      stopStaleApps(serial);
+      prepareAndroid(serial);
       return;
     }
     await delay(500);
@@ -462,7 +471,7 @@ async function prepare(
   if (serial != null && deviceName != null)
     await bootRemote(deviceName, serial);
   const isBootedFirst = serial != null && isBooted(serial);
-  if (serial != null && isBootedFirst) stopStaleApps(serial);
+  if (serial != null && isBootedFirst) prepareAndroid(serial);
   return { udid, serial, isBootedFirst };
 }
 
@@ -504,7 +513,7 @@ async function run(): Promise<void> {
     process.exitCode = code ?? (signal == null ? 1 : 128);
   });
   if (serial != null && !isBootedFirst)
-    await stopStaleAppsOnBoot(serial, () => isRunning);
+    await prepareAndroidOnBoot(serial, () => isRunning);
 }
 
 try {

@@ -153,6 +153,7 @@ export default antfu(
       "packages/core/test/webrtc-wpt.ts",
       "packages/core/test/webrtc-wpt.test.ts",
       "packages/core/test/cts.test.ts",
+      "packages/core/test/simulate.ts",
       "packages/cli/test/frameworks/release.ts",
       "vitest.config.ts",
     ],
