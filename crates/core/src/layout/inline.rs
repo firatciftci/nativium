@@ -618,13 +618,24 @@ impl Layout<'_> {
         } else {
             (metrics.ascent, metrics.descent)
         };
+        let (ascent, descent, glyph, leading, line_height) =
+            match style.initial_letter.filter(|_| is_root) {
+                Some(letter) => (
+                    -letter.ink[1],
+                    letter.ink[3],
+                    -letter.ink[1],
+                    0.0,
+                    letter.ink[3] - letter.ink[1],
+                ),
+                None => (ascent, descent, metrics.ascent, leading, line_height),
+            };
         InlineBox {
             element,
             parent: parent_index,
             font,
             ascent,
             descent,
-            glyph: metrics.ascent,
+            glyph,
             leading,
             marks,
             line_height,
@@ -3663,6 +3674,33 @@ impl Layout<'_> {
         ]
     }
 
+    fn cleared_letters(
+        &self,
+        clear: crate::style::Float,
+        origin: (f32, f32),
+        space: &BlockContext<'_>,
+    ) -> f32 {
+        if clear == crate::style::Float::None || self.state.initial_letters.is_empty() {
+            return f32::NEG_INFINITY;
+        }
+        let zero = BlockFormattingContext::new()
+            .root_block_context()
+            .float_mark();
+        space
+            .floats_placed_since(zero)
+            .filter_map(|(id, position)| {
+                let &(height, left) = self.state.initial_letters.get(&id)?;
+                let side = if left {
+                    crate::style::Float::Left
+                } else {
+                    crate::style::Float::Right
+                };
+                (clear == crate::style::Float::Both || clear == side)
+                    .then_some(position.y + height - origin.1)
+            })
+            .fold(f32::NEG_INFINITY, f32::max)
+    }
+
     fn arrange_around(
         &mut self,
         inline: &mut Inline,
@@ -3776,7 +3814,11 @@ impl Layout<'_> {
                 _ => None,
             };
             let lead = indent.at(index == 0, after_hard);
-            let mut min_y = top;
+            let mut min_y = if index == 0 {
+                top.max(self.cleared_letters(style.clear.physical(inline.rtl), origin, space))
+            } else {
+                top
+            };
             let mut after = None;
             let mut need = guess;
             let mut tries = 0;
@@ -3789,7 +3831,8 @@ impl Layout<'_> {
                 let below = match (after, found.segment_id) {
                     (Some(_), None) => space
                         .cleared_threshold(taffy::Clear::Both)
-                        .map_or(found.y, |bottom| bottom.max(found.y)),
+                        .map_or(found.y, |bottom| bottom.max(found.y))
+                        .max(self.cleared_letters(crate::style::Float::Both, (0.0, 0.0), space)),
                     _ => found.y,
                 };
                 let [mut x, y, mut room] =
@@ -3841,7 +3884,8 @@ impl Layout<'_> {
                         )
                         .width;
                     if before <= EPSILON || before + size <= room + EPSILON {
-                        self.place_float(inline, float, y, width, emit, origin, space);
+                        let adjust = self.place_float(inline, float, y, width, emit, origin, space);
+                        min_y = min_y.max(y + adjust);
                         after = None;
                         mid |= before > EPSILON;
                     } else {
@@ -4089,15 +4133,47 @@ impl Layout<'_> {
         emit: bool,
         origin: (f32, f32),
         space: &mut BlockContext<'_>,
-    ) {
+    ) -> f32 {
         let child = inline.floats[float];
         let atomic = self.atomic(child, AvailableSpace::Definite(width), Some(width), emit);
         let element = self.state.boxes[child]
             .element
             .unwrap_or(self.state.boxes[child].style_of);
         let Some(style) = self.style(element) else {
-            return;
+            return 0.0;
         };
+        let mut height = atomic.height;
+        let mut offset = atomic.margin[0];
+        let mut adjust = 0.0;
+        let mut start = top + origin.1;
+        if let Some(letter) = style.initial_letter {
+            let zero = BlockFormattingContext::new()
+                .root_block_context()
+                .float_mark();
+            let cleared = space
+                .floats_placed_since(zero)
+                .filter(|&(id, _)| id != child as u64)
+                .filter_map(|(id, position)| {
+                    Some(position.y + self.state.initial_letters.get(&id)?.0)
+                })
+                .fold(start, f32::max);
+            adjust = cleared - start;
+            start = cleared;
+            let fixed = |value: f32| (value * 64.0).trunc() / 64.0;
+            let root = &inline.boxes[0];
+            let line = root.line_height;
+            let sink = letter.sink();
+            let baseline = style.border(0) + snap(style.padding[0].resolve(width)) - letter.ink[1];
+            let border = atomic.height - atomic.margin[0] - atomic.margin[2];
+            offset = fixed(line * letter.size) - baseline - root.below() + atomic.margin[0];
+            let below = if letter.size < sink {
+                (line * sink - offset).max(border)
+            } else {
+                adjust += fixed(line * (letter.size - sink));
+                border
+            };
+            height = (offset + below + atomic.margin[2]).max(0.0);
+        }
         let rtl = inline.rtl;
         let direction = match style.float.physical(rtl) {
             crate::style::Float::Right => taffy::FloatDirection::Right,
@@ -4109,23 +4185,32 @@ impl Layout<'_> {
             crate::style::Float::Both => taffy::Clear::Both,
             _ => taffy::Clear::None,
         };
+        let bottoms = space.clear_bottoms();
         let position = space.place_floated_box(
             child as u64,
             Size {
                 width: atomic.width,
-                height: atomic.height,
+                height,
             },
-            top + origin.1,
+            start,
             direction,
             clear,
             false,
         );
+        if style.initial_letter.is_some() {
+            space.set_clear_bottoms(bottoms);
+            self.state.initial_letters.insert(
+                child as u64,
+                (height, direction == taffy::FloatDirection::Left),
+            );
+        }
         if emit {
             let relative = self.relative_offset(element, width, inline.height);
             let x = position.x + atomic.margin[3] + relative.0;
-            let y = position.y + atomic.margin[0] + relative.1;
+            let y = position.y + offset + relative.1;
             self.place_child(child, x, y, &atomic, width, float as u32);
         }
+        adjust
     }
 
     fn overhang(&mut self, inline: &Inline, units: &mut [Unit], atomics: &[Atomic]) {
@@ -5103,8 +5188,14 @@ impl Layout<'_> {
                                 x: ox + x + dx,
                                 y: y + combine.map_or(0.0, |(offset, _)| offset),
                                 width: unit_width,
-                                height: combine
-                                    .map_or(owner_box.ascent + owner_box.descent, |(_, size)| size),
+                                height: combine.map_or(
+                                    style
+                                        .initial_letter
+                                        .map_or(owner_box.ascent + owner_box.descent, |letter| {
+                                            letter.face
+                                        }),
+                                    |(_, size)| size,
+                                ),
                                 paint: Paint::Text {
                                     text: Rc::from(&inline.text[unit.start as usize..end as usize]),
                                     source,

@@ -38,6 +38,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
   private val unspaced = java.util.IdentityHashMap<TextPaint, TextPaint>()
   private val unitsPerEm = HashMap<String, Int>()
   private val usedMetrics = Paint.FontMetrics()
+  private val standards = HashMap<Int, Typeface>()
   private val fontMetrics = java.util.IdentityHashMap<TextPaint, HashMap<Long, Paint.FontMetrics>>()
   private val faces = HashMap<String, Typeface?>()
   private val families = HashMap<String, List<String>>()
@@ -709,7 +710,7 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
 
   private fun faceSegments(text: String, paint: TextPaint, family: String, weight: Int, italic: Boolean): List<Segment> {
     val names = names(family)
-    if (names.none { fonts.faces.containsKey(it) }) return listOf(Segment(0, text.length, paint))
+    if (names.none { fonts.faces.containsKey(it) }) return standard(text, paint, names, weight, italic)
     val out = ArrayList<Segment>()
     var index = 0
     while (index < text.length) {
@@ -728,6 +729,27 @@ internal class Typesetter(private val density: Float, private val fonts: Fonts) 
     }
     return out
   }
+
+  private fun standard(text: String, paint: TextPaint, names: List<String>, weight: Int, italic: Boolean): List<Segment> {
+    val whole = listOf(Segment(0, text.length, paint))
+    val listed = names.filter { resolve(it) != null }.map(::system)
+    if (listed.isEmpty() || listed.first() == "serif" || text.all { it.code < 0x80 }) return whole
+    val serif = variants.getOrPut(paint to standardFace(weight, italic)) { TextPaint(paint).apply { typeface = standardFace(weight, italic) } }
+    val out = ArrayList<Segment>()
+    var index = 0
+    while (index < text.length) {
+      val point = text.codePointAt(index)
+      val next = index + Character.charCount(point)
+      val covered = point < 0x80 || listed.any { FontTables.covers(it, weight, italic, point) != false } || FontTables.covers("serif", weight, italic, point) != true
+      val chosen = if (covered) paint else serif
+      val last = out.lastOrNull()
+      if (last != null && (last.paint === chosen || Character.getType(point) == Character.NON_SPACING_MARK.toInt())) out[out.size - 1] = Segment(last.start, next, last.paint) else out.add(Segment(index, next, chosen))
+      index = next
+    }
+    return if (out.size == 1 && out[0].paint === paint) whole else out
+  }
+
+  private fun standardFace(weight: Int, italic: Boolean): Typeface = standards.getOrPut(weight * 2 + if (italic) 1 else 0) { Typeface.create(Typeface.SERIF, weight.coerceIn(1, 1000), italic) }
 
   private fun isSpace(char: Char) = char == ' ' || char == '\u00A0'
 

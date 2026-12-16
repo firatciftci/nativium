@@ -20,8 +20,11 @@ type Manifest = {
 };
 
 const root = path.resolve(import.meta.dirname, "..");
+const args = process.argv.slice(2);
+const isForWindows = args.includes("--for=windows");
 const out = path.resolve(
-  process.argv[2] ?? path.join(root, "dist", "packages"),
+  args.find((arg) => !arg.startsWith("--")) ??
+    path.join(root, "dist", "packages"),
 );
 const BINDINGS = [
   "darwin-arm64",
@@ -34,6 +37,24 @@ const BINDINGS = [
   "win32-x64-msvc",
 ];
 const PREBUILT = new Set(["win32-arm64-msvc", "win32-x64-msvc"]);
+const COMPILERS = [
+  "osx-bin/hermesc",
+  "linux64-bin/hermesc",
+  "win64-bin/hermesc.exe",
+  "win-arm64-bin/hermesc.exe",
+].filter((compiler) => !isForWindows || compiler.startsWith("win"));
+const SKIPPED = new Set(
+  isForWindows
+    ? [
+        path.join(root, "hosts", "ios", "Frameworks"),
+        ...BINDINGS.filter((name) => !PREBUILT.has(name)).flatMap((name) =>
+          ["nativium.node", "nativium-gpu.node"].map((file) =>
+            path.join(root, "crates", "node", "npm", name, file),
+          ),
+        ),
+      ]
+    : [],
+);
 const SOURCES = [
   "core",
   "vite",
@@ -85,15 +106,15 @@ function compiled(value: unknown): unknown {
 
 function resolved(
   dependencies: Record<string, string>,
+  isDev: boolean,
 ): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(dependencies).map(([name, range]) => {
-      if (!range.startsWith("workspace:")) return [name, range];
-      const version = versions.get(name);
-      if (version == null) throw new Error(`${name} is not a packed package`);
-      return [name, version];
-    }),
-  );
+  const entries: Array<[string, string]> = [];
+  for (const [name, range] of Object.entries(dependencies)) {
+    const version = range.startsWith("workspace:") ? versions.get(name) : range;
+    if (version != null) entries.push([name, version]);
+    else if (!isDev) throw new Error(`${name} is not a packed package`);
+  }
+  return Object.fromEntries(entries);
 }
 
 function publishable(source: Manifest): Manifest {
@@ -101,7 +122,7 @@ function publishable(source: Manifest): Manifest {
   for (const [field, value] of Object.entries(source)) {
     if (DROPPED.has(field)) continue;
     manifest[field] = DEPENDENCIES.has(field)
-      ? resolved(value as Record<string, string>)
+      ? resolved(value as Record<string, string>, field === "devDependencies")
       : value;
   }
   for (const field of ["exports", "imports", "bin"])
@@ -140,6 +161,12 @@ function buildSource(directory: string): string {
 }
 
 function pack(directory: string): void {
+  const entries = read(directory).files ?? [];
+  for (const entry of entries) {
+    const file = path.join(directory, entry);
+    if (!existsSync(file) && !SKIPPED.has(file))
+      throw new Error(`${file} is missing from the package`);
+  }
   const license = path.join(directory, "LICENSE");
   const isCopied = !existsSync(license);
   if (isCopied) cpSync(path.join(root, "LICENSE"), license);
@@ -150,39 +177,29 @@ function pack(directory: string): void {
   }
 }
 
-run(
-  "node",
-  [
-    "scripts/build-node.ts",
-    "--release",
-    ...BINDINGS.filter((name) => !PREBUILT.has(name)),
-  ],
-  root,
-);
-for (const name of PREBUILT)
-  if (
-    !existsSync(path.join(root, "crates", "node", "npm", name, "nativium.node"))
-  )
-    throw new Error(
-      `crates/node/npm/${name}/nativium.node is missing; download it from the windows workflow artifacts`,
-    );
-run(process.execPath, ["scripts/hermes.ts", "install"], root);
-for (const compiler of [
-  "osx-bin/hermesc",
-  "linux64-bin/hermesc",
-  "win64-bin/hermesc.exe",
-  "win-arm64-bin/hermesc.exe",
-])
+if (!isForWindows) {
+  run(
+    "node",
+    [
+      "scripts/build-node.ts",
+      "--release",
+      ...BINDINGS.filter((name) => !PREBUILT.has(name)),
+    ],
+    root,
+  );
+  run(process.execPath, ["scripts/hermes.ts", "install"], root);
+  await prepareFrameworks([
+    "NativiumAudio",
+    "NativiumGPU",
+    "NativiumRecorder",
+    "NativiumWasm",
+  ]);
+}
+for (const compiler of COMPILERS)
   if (!existsSync(path.join(root, "packages", "cli", "hermesc", compiler)))
     throw new Error(
       `packages/cli/hermesc/${compiler} is missing; run pnpm hermes on a Mac`,
     );
-await prepareFrameworks([
-  "NativiumAudio",
-  "NativiumGPU",
-  "NativiumRecorder",
-  "NativiumWasm",
-]);
 const android = path.join(root, "hosts", "android");
 rmSync(path.join(android, "maven"), { recursive: true, force: true });
 forgetMovedBuild(android);

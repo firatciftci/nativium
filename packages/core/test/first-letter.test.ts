@@ -83,3 +83,31 @@ it("::first-letter follows text changes like Chromium", async () => {
   const expected: unknown = await page.evaluate(`(${letters.toString()})()`);
   expect(await letters()).toEqual(expected);
 });
+
+function initialLetter(): Array<string> {
+  const root = document.createElement("div");
+  root.innerHTML = `<style>.il{font:16px/20px monospace;width:400px;margin:0}.il::first-letter{initial-letter:3;text-indent:4px;vertical-align:top}</style><p class="il">hello world</p>`;
+  document.body.append(root);
+  const paragraph = root.querySelector("p");
+  if (paragraph == null) return [];
+  const style = getComputedStyle(paragraph, "::first-letter");
+  const out = [
+    "font-size",
+    "line-height",
+    "vertical-align",
+    "text-indent",
+    "float",
+    "display",
+    "box-sizing",
+    "initial-letter",
+  ].map((name) => `${name}: ${style.getPropertyValue(name)}`);
+  root.remove();
+  return out;
+}
+
+it("::first-letter with initial-letter reports computed values like Chromium", async () => {
+  const expected: unknown = await page.evaluate(
+    `(${initialLetter.toString()})()`,
+  );
+  expect(initialLetter()).toEqual(expected);
+});
