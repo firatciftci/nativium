@@ -1,5 +1,6 @@
 import "./dom/html-element.ts";
 import { Buffer } from "node:buffer";
+import { types } from "node:util";
 import { promiseHooks } from "node:v8";
 import vm from "node:vm";
 import type { AXAction, AXNode, Rect } from "./a11y.ts";
@@ -56,6 +57,7 @@ import {
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
+import { headlessRecorder } from "./headless-recorder.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { headlessTracks } from "./headless-tracks.ts";
@@ -110,6 +112,7 @@ import { createCrypto, Crypto } from "./web/crypto.ts";
 import {
   ConstructedDOMException,
   ProgressEvent,
+  promiseHost,
   QuotaExceededError,
   report,
 } from "./web/events.ts";
@@ -582,6 +585,7 @@ class Headless {
       tracks: headlessTracks,
       wasm: headlessWasm,
       audio: headlessAudio,
+      recorder: headlessRecorder,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
@@ -617,6 +621,7 @@ class Headless {
       vm.runInThisContext(source, { filename: url });
     scriptHost.realms = nodeRealms();
     promiseJobHost.set = setPromiseJobCallbacks;
+    promiseHost.isPromise = types.isPromise;
     scriptHost.tools = {
       analyze: analyzeScript,
       transformModule,

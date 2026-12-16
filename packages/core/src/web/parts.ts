@@ -3,6 +3,7 @@ import * as capture from "./parts/capture.ts";
 import * as eventsource from "./parts/eventsource.ts";
 import * as mediastream from "./parts/mediastream.ts";
 import * as mse from "./parts/mse.ts";
+import * as recorder from "./parts/recorder.ts";
 import * as streams from "./parts/streams.ts";
 import * as subtle from "./parts/subtle.ts";
 import * as timing from "./parts/timing.ts";
@@ -18,6 +19,7 @@ const PARTS = {
   eventsource,
   mediastream,
   mse,
+  recorder,
   streams,
   subtle,
   timing,

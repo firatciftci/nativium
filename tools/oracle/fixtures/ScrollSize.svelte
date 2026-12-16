@@ -95,6 +95,54 @@
 <div class="port" data-scroll>
   <div class="box" style="transform: rotate(45deg); width: 200px"></div>
 </div>
+<div class="port relative" data-scroll>
+  <div
+    class="abs"
+    style="left: 0; top: 0; offset-path: ray(135deg closest-side); offset-distance: 400px"
+  ></div>
+</div>
+<div class="port relative" data-scroll>
+  <div
+    class="abs"
+    style="left: 20px; top: 10px; offset-path: ray(135deg closest-side); offset-distance: 400px; offset-rotate: 0deg"
+  ></div>
+</div>
+<div class="port relative" data-scroll>
+  <div
+    class="abs"
+    style="left: 0; top: 0; offset-path: ray(135deg closest-side); offset-distance: 400px; offset-rotate: 0deg; offset-position: 0 0"
+  ></div>
+</div>
+<div class="port relative" data-scroll>
+  <div
+    class="abs"
+    style="left: 0; top: 0; offset-path: ray(90deg closest-side); offset-distance: 400px; offset-rotate: 0deg; offset-anchor: 0 0"
+  ></div>
+</div>
+<div class="port" data-scroll>
+  <div
+    class="box"
+    style="offset-path: ray(90deg closest-side); offset-distance: 400px; offset-rotate: 0deg; offset-anchor: 0 0"
+  ></div>
+</div>
+<div class="port" data-scroll>
+  <div
+    class="box"
+    style="offset-path: inset(0 round 10px); offset-distance: 60%; offset-anchor: 0 0"
+  ></div>
+</div>
+<div class="port" data-scroll>
+  <div
+    class="box"
+    style="offset-path: circle(200px at 0 0); offset-distance: 10%; offset-rotate: 0deg"
+  ></div>
+</div>
+<div class="port" data-scroll>
+  <div
+    class="box"
+    style="margin-left: 20px; offset-path: path('M0 0 L300 250'); offset-distance: 100%; offset-rotate: 0deg"
+  ></div>
+</div>
 <div class="far"></div>
 
 <style>

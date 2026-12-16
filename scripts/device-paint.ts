@@ -166,6 +166,12 @@ details.marks[open] { anchor-name: --opened; }
 .target b { width: 20px; height: 12px; margin: 0; scroll-margin-top: 10000px; background: rgb(200 30 30); }
 .target b:target { background: rgb(30 200 60); }
 .g > .target:has(:target) { background: rgb(30 60 200); }
+.g > .crisp { position: absolute; top: 502px; left: 360px; width: 24px; height: 24px; padding: 0; border: 0; background: none; }
+.crisp svg { display: block; }
+.g > .pix { position: absolute; top: 552px; left: 360px; width: 24px; height: 32px; padding: 0; border: 0; background: none; image-rendering: pixelated; }
+.pix img { position: absolute; left: 0; top: 0; width: 16px; height: 16px; }
+.pix i { position: absolute; left: 0; top: 16px; width: 16px; height: 16px; background: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=") 0 0 / 16px 16px; }
+.pix b { position: absolute; left: 16px; top: 0; width: 8px; height: 32px; margin: 0; background: linear-gradient(rgb(200 30 30), rgb(30 60 200)), rgb(30 200 60); background-blend-mode: multiply; }
 .cliprect s { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; white-space: nowrap; clip: rect(0 0 0 0); font: 16px sans-serif; color: rgb(200 30 30); }
 </style>
 <div class="g">
@@ -212,6 +218,8 @@ details.marks[open] { anchor-name: --opened; }
 <div class="probe sub"><div><b></b><b></b><b></b></div></div>
 <div class="probe smil"><svg width="24" height="24"><rect width="10" height="24" fill="rgb(200 40 40)"><set attributeName="fill" to="rgb(30 60 200)" /></rect><rect x="12" width="12" height="12" fill="rgb(40 40 40)"><animateTransform attributeName="transform" type="translate" to="0 12" dur="0.01s" fill="freeze" /><animate attributeName="fill-opacity" values="1;0.5" dur="0.01s" fill="freeze" /></rect></svg></div>
 <div class="probe mp"><i></i><b></b></div>
+<div class="probe pix"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGP4zwAEIOI/kAAAG/ID/VxhF44AAAAASUVORK5CYII=" alt=""><i></i><b></b></div>
+<div class="probe crisp"><svg width="24" height="24"><defs><marker id="sn-dot" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="userSpaceOnUse"><rect width="4" height="4" fill="rgb(200 30 30)" /></marker></defs><rect x="1.3" y="1.6" width="9.4" height="9.2" fill="rgb(40 40 40)" shape-rendering="crispEdges" /><polyline points="13 4 21 4 21 12" fill="none" stroke="rgb(30 60 200)" stroke-width="2" marker-mid="url(#sn-dot)" /><rect x="3" y="14" width="18" height="7" fill="rgb(30 200 60)" stroke="rgb(40 40 40)" stroke-width="3" style="paint-order: stroke" /></svg></div>
 </div>
 <div id="sn-pan" style="position: fixed; right: 0; top: 40%; width: 12px; height: 120px; overflow: auto; opacity: 0; touch-action: pan-down"><div style="height: 600px"></div></div>
 <input id="sn-field" style="position: fixed; left: 0; top: 30%; z-index: 1; opacity: 0; field-sizing: content; font: 16px sans-serif">

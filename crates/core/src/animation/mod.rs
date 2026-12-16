@@ -72,6 +72,8 @@ pub struct Scroll {
     pub end: Edge,
     pub progress: Option<Progress>,
     pub specified: Option<(Timing, bool)>,
+    pub detached: bool,
+    pub instant: bool,
 }
 
 pub fn progress_timing(specified: &Timing, is_auto: bool) -> Timing {
@@ -367,6 +369,16 @@ impl Animation {
     }
 
     pub fn current_time(&self, now: f64) -> Option<f64> {
+        if let Some(scroll) = &self.scroll
+            && scroll.progress.is_none()
+        {
+            if scroll.detached {
+                return Some(if scroll.instant { self.end() } else { 0.0 });
+            }
+            if self.pending == Pending::Play {
+                return None;
+            }
+        }
         self.hold_time.or_else(|| self.unheld_time(now))
     }
 
@@ -1226,6 +1238,8 @@ impl Engine {
                         }),
                     progress: None,
                     specified: None,
+                    detached: false,
+                    instant: timing.duration == 0.0,
                 });
             let timing = if scroll.is_some() {
                 let iterations = if timing.iterations.is_finite() && timing.iterations > 0.0 {
@@ -1577,16 +1591,22 @@ impl Engine {
             .collect()
     }
 
-    pub fn set_scroll_time(&mut self, i: usize, progress: Option<Progress>) -> bool {
+    pub fn set_scroll_time(
+        &mut self,
+        i: usize,
+        progress: Option<Progress>,
+        detached: bool,
+    ) -> bool {
         let now = self.time();
         let before = self.animations[i].sample(now);
         let Some(scroll) = self.animations[i].scroll.as_mut() else {
             return false;
         };
-        if scroll.progress == progress {
+        if scroll.progress == progress && scroll.detached == detached {
             return false;
         }
         scroll.progress = progress;
+        scroll.detached = detached;
         if self.animations[i].sample(now) == before {
             return false;
         }
@@ -1611,6 +1631,8 @@ impl Engine {
             end,
             progress: None,
             specified: Some((specified, is_auto)),
+            detached: false,
+            instant: false,
         });
         self.touch(i);
         self.update_finished(i, false);

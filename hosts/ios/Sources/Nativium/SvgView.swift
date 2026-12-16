@@ -62,12 +62,12 @@ enum SvgPaint {
 }
 
 enum SvgCommand {
-  case fill(CGPath, CGAffineTransform, SvgPaint, evenOdd: Bool)
-  case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat)
+  case fill(CGPath, CGAffineTransform, SvgPaint, evenOdd: Bool, aliased: Bool)
+  case stroke(CGPath, CGAffineTransform, SvgPaint, width: CGFloat, cap: CGLineCap, join: CGLineJoin, miter: CGFloat, dashes: Array<CGFloat>, phase: CGFloat, aliased: Bool)
   case push(opacity: CGFloat, clip: CGPath?)
   case pop
   case image(CGImage?, CGRect)
-  case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool)
+  case picture(String, CGRect, CGAffineTransform, align: UInt8, slice: Bool, pixelated: Bool)
   case text(String, TextStyle, CGPoint, CGAffineTransform, fill: SvgPaint, stroke: SvgPaint, width: CGFloat)
 }
 
@@ -148,14 +148,14 @@ struct SvgDrawing {
     case 0:
       return .fill(
         path(command.path, transformed: false), affine(command.path.transform), paint(command.paint),
-        evenOdd: command.path.rule == 1)
+        evenOdd: command.path.rule & 1 == 1, aliased: command.path.rule & 2 == 2)
     case 1:
       let dashes = UnsafeBufferPointer(start: command.dashes, count: command.dash_count).map { CGFloat($0) }
       return .stroke(
         path(command.path, transformed: false), affine(command.path.transform), paint(command.paint),
         width: CGFloat(command.width), cap: [.butt, .round, .square][Int(min(command.cap, 2))],
         join: [.miter, .round, .bevel][Int(min(command.join, 2))], miter: CGFloat(command.miter), dashes: dashes,
-        phase: CGFloat(command.dash_offset))
+        phase: CGFloat(command.dash_offset), aliased: command.path.rule & 2 == 2)
     case 6:
       let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
       return .text(
@@ -169,7 +169,7 @@ struct SvgDrawing {
       let bytes = UnsafeBufferPointer(start: command.text, count: command.text_len)
       return .picture(
         String(decoding: bytes, as: UTF8.self), rect, affine(command.path.transform), align: command.align,
-        slice: command.slice)
+        slice: command.slice, pixelated: command.path.rule & 2 == 2)
     case 4:
       let rect = CGRect(
         x: CGFloat(command.rect.0), y: CGFloat(command.rect.1), width: CGFloat(command.rect.2),
@@ -177,7 +177,7 @@ struct SvgDrawing {
       return .image(bitmap(command), rect)
     case 2:
       let shapes = UnsafeBufferPointer(start: command.clips, count: command.clip_count)
-      let clip = shapes.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      let clip = shapes.union { path($0, transformed: true).normalized(using: $0.rule & 1 == 1 ? .evenOdd : .winding) }
       return .push(opacity: CGFloat(command.opacity), clip: clip)
     default: return .pop
     }
@@ -211,7 +211,7 @@ extension SvgDrawing {
     for count in UnsafeBufferPointer(start: clip.levels, count: clip.level_count) {
       let level = UnsafeBufferPointer(rebasing: paths[start..<min(start + count, paths.count)])
       start += count
-      let union = level.union { path($0, transformed: true).normalized(using: $0.rule == 1 ? .evenOdd : .winding) }
+      let union = level.union { path($0, transformed: true).normalized(using: $0.rule & 1 == 1 ? .evenOdd : .winding) }
       let covered = union ?? CGMutablePath()
       out = out.map { $0.intersection(covered) } ?? covered
     }
@@ -285,14 +285,33 @@ extension SvgDrawing {
     var layers: Array<Bool> = []
     for (index, command) in commands.enumerated() {
       switch command {
-      case .fill(let path, let transform, let paint, let evenOdd):
+      case .fill(let path, let transform, let paint, let evenOdd, let aliased):
         context.saveGState()
+        if aliased, Self.clipAliased(context, path, transform, evenOdd: evenOdd) {
+          context.concatenate(transform)
+          context.addRect(path.boundingBoxOfPath.insetBy(dx: -1, dy: -1))
+          Self.fill(context, paint, rule: .winding)
+          context.restoreGState()
+          continue
+        }
+        context.setShouldAntialias(!aliased)
         context.concatenate(transform)
         context.addPath(path)
         Self.fill(context, paint, rule: evenOdd ? .evenOdd : .winding)
         context.restoreGState()
-      case .stroke(let path, let transform, let paint, let width, let cap, let join, let miter, let dashes, let phase):
+      case .stroke(let path, let transform, let paint, let width, let cap, let join, let miter, let dashes, let phase, let aliased):
         context.saveGState()
+        if aliased {
+          let dashed = dashes.isEmpty ? path : path.copy(dashingWithPhase: phase, lengths: dashes)
+          let outline = dashed.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: miter)
+          if Self.clipAliased(context, outline, transform, evenOdd: false) {
+            context.concatenate(transform)
+            context.addRect(outline.boundingBoxOfPath.insetBy(dx: -1, dy: -1))
+            Self.fill(context, paint, rule: .winding)
+          }
+          context.restoreGState()
+          continue
+        }
         context.concatenate(transform)
         context.addPath(path)
         context.setLineWidth(width)
@@ -358,7 +377,7 @@ extension SvgDrawing {
           context.restoreGState()
         }
         context.restoreGState()
-      case .picture(_, let rect, let transform, let align, let slice):
+      case .picture(_, let rect, let transform, let align, let slice, let pixelated):
         guard let picture = pictures[index], picture.image.width > 0, picture.image.height > 0,
           align != 0 || picture.image !== Images.broken
         else { continue }
@@ -379,7 +398,7 @@ extension SvgDrawing {
             y: rect.minY + (rect.height - size.height) * row / 2, width: size.width, height: size.height)
           if slice { context.clip(to: rect) }
         }
-        Self.drawImage(image, in: target, context)
+        Self.drawImage(image, in: target, context, quality: pixelated ? .none : .high)
         context.restoreGState()
       }
     }
@@ -391,11 +410,44 @@ extension SvgDrawing {
     return image.withRenderingMode(.alwaysTemplate)
   }
 
-  private static func drawImage(_ image: CGImage, in rect: CGRect, _ context: CGContext) {
+  private static func drawImage(
+    _ image: CGImage, in rect: CGRect, _ context: CGContext, quality: CGInterpolationQuality = .high
+  ) {
     context.translateBy(x: rect.minX, y: rect.maxY)
     context.scaleBy(x: 1, y: -1)
-    context.interpolationQuality = .high
+    context.interpolationQuality = quality
     context.draw(image, in: CGRect(origin: .zero, size: rect.size))
+  }
+
+  private static func clipAliased(
+    _ context: CGContext, _ path: CGPath, _ transform: CGAffineTransform, evenOdd: Bool
+  ) -> Bool {
+    let ctm = context.ctm
+    var toDevice = transform.concatenating(ctm)
+    guard let device = path.copy(using: &toDevice) else { return false }
+    let bounds = device.boundingBoxOfPath.integral
+    let width = Int(bounds.width)
+    let height = Int(bounds.height)
+    guard width > 0, height > 0, width * height <= 16_777_216,
+      let mask = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+    else { return false }
+    mask.translateBy(x: -bounds.minX, y: -bounds.minY)
+    mask.addPath(device)
+    mask.setFillColor(gray: 1, alpha: 1)
+    mask.fillPath(using: evenOdd ? .evenOdd : .winding)
+    guard let data = mask.data else { return false }
+    let count = mask.bytesPerRow * height
+    let bytes = data.bindMemory(to: UInt8.self, capacity: count)
+    for index in 0..<count {
+      bytes[index] = bytes[index] >= 128 ? 255 : 0
+    }
+    guard let image = mask.makeImage() else { return false }
+    context.concatenate(ctm.inverted())
+    context.clip(to: bounds, mask: image)
+    context.concatenate(ctm)
+    return true
   }
 
   private static func fill(_ context: CGContext, _ paint: SvgPaint, rule: CGPathFillRule) {
@@ -499,7 +551,7 @@ extension NodeView {
     if drawn.drawing?.key != node.svg { drawn.drawing = load() }
     var found: Dictionary<Int, SvgPicture> = [:]
     for (index, command) in (drawn.drawing?.commands ?? []).enumerated() {
-      guard case .picture(let href, let rect, let transform, let align, _) = command else { continue }
+      guard case .picture(let href, let rect, let transform, let align, _, _) = command else { continue }
       if let image = picture(href, rect, transform, align) { found[index] = image }
     }
     if found.count != drawn.pictures.count

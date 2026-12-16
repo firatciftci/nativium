@@ -562,6 +562,10 @@ export function handlerTarget(owner: object, target: EventTarget): void {
   handlerTargets.set(owner, target);
 }
 
+export function handlerTargetOf(owner: object): EventTarget | null {
+  return handlerTargets.get(owner) ?? null;
+}
+
 export function getHandler(owner: object, name: string, context = ""): unknown {
   const state = handlerStates.get(owner)?.get(name);
   if (state == null) return null;
@@ -2514,6 +2518,17 @@ const rejection = family<{ promise: Promise<unknown>; reason: unknown }>(
   "promise",
 );
 
+export const promiseHost: { isPromise: ((value: unknown) => boolean) | null } =
+  { isPromise: null };
+
+function isPromise(value: unknown): value is Promise<unknown> {
+  const internal = Reflect.get(globalThis, "HermesInternal") as
+    | { isPromise?: (value: unknown) => boolean }
+    | undefined;
+  const check = promiseHost.isPromise ?? internal?.isPromise;
+  return check == null ? value instanceof Promise : check(value);
+}
+
 export class PromiseRejectionEvent extends Event {
   constructor(
     type: string,
@@ -2531,7 +2546,9 @@ export class PromiseRejectionEvent extends Event {
       );
     super(type, init);
     rejection.init(this, {
-      promise: Promise.resolve(init.promise),
+      promise: isPromise(init.promise)
+        ? init.promise
+        : Promise.resolve(init.promise),
       reason: init.reason,
     });
   }

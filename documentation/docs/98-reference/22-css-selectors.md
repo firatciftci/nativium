@@ -18,17 +18,17 @@ These combinators are supported:
 
 These pseudo-classes are supported:
 
-`:active`, `:active-view-transition`, `:active-view-transition-type()`, `:any-link`, `:checked`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:left`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:right`, `:root`, `:scope`, `:state()`, `:target`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
+`:active`, `:active-view-transition`, `:active-view-transition-type()`, `:any-link`, `:checked`, `:default`, `:defined`, `:dir()`, `:disabled`, `:empty`, `:enabled`, `:first`, `:first-child`, `:first-of-type`, `:focus`, `:focus-visible`, `:focus-within`, `:fullscreen`, `:has()`, `:host`, `:host-context()`, `:host()`, `:hover`, `:in-range`, `:indeterminate`, `:invalid`, `:is()`, `:lang()`, `:last-child`, `:last-of-type`, `:left`, `:link`, `:modal`, `:not()`, `:nth-child()`, `:nth-last-child()`, `:nth-last-of-type()`, `:nth-of-type()`, `:only-child`, `:only-of-type`, `:open`, `:optional`, `:out-of-range`, `:placeholder-shown`, `:popover-open`, `:read-only`, `:read-write`, `:required`, `:right`, `:root`, `:scope`, `:state()`, `:target`, `:target-after`, `:target-before`, `:target-current`, `:user-invalid`, `:user-valid`, `:valid`, `:where()`
 
 These pseudo-classes are not supported:
 
-`:buffering`, `:current`, `:default`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`
+`:buffering`, `:current`, `:future`, `:interest-source`, `:interest-target`, `:muted`, `:navigation-source`, `:past`, `:paused`, `:picture-in-picture`, `:playing`, `:seeking`, `:stalled`, `:visited`, `:volume-locked`
 
 ## Pseudo-elements
 
 These pseudo-elements are supported:
 
-`::after`, `::backdrop`, `::before`, `::column`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:after`, `:before`, `:first-letter`
+`::-webkit-input-placeholder`, `::after`, `::backdrop`, `::before`, `::column`, `::file-selector-button`, `::first-letter`, `::highlight()`, `::marker`, `::part()`, `::placeholder`, `::scroll-button()`, `::scroll-marker`, `::scroll-marker-group`, `::selection`, `::slotted()`, `::view-transition`, `::view-transition-group-children()`, `::view-transition-group()`, `::view-transition-image-pair()`, `::view-transition-new()`, `::view-transition-old()`, `:after`, `:before`, `:first-letter`
 
 These pseudo-elements are not supported:
 

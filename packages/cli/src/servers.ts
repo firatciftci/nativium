@@ -45,7 +45,7 @@ function write(root: string, servers: Array<Server>): void {
   writeFileSync(file, JSON.stringify(servers));
 }
 
-function live(root: string): Array<Server> {
+export function liveServers(root: string): Array<Server> {
   return read(root).filter((server) => isAlive(server.pid));
 }
 
@@ -78,7 +78,7 @@ export function recordServer(
 ): () => void {
   locked(root, () => {
     write(root, [
-      ...live(root).filter((server) => server.url !== url),
+      ...liveServers(root).filter((server) => server.url !== url),
       { url, pid, started: Date.now() },
     ]);
   });
@@ -86,7 +86,9 @@ export function recordServer(
     locked(root, () => {
       write(
         root,
-        live(root).filter((server) => server.url !== url || server.pid !== pid),
+        liveServers(root).filter(
+          (server) => server.url !== url || server.pid !== pid,
+        ),
       );
     });
   };
@@ -96,7 +98,7 @@ export function findServer(from: string): { root: string; url: string } {
   let current = from;
   for (;;) {
     let newest: Server | null = null;
-    for (const server of live(current))
+    for (const server of liveServers(current))
       if (newest == null || server.started >= newest.started) newest = server;
     if (newest != null) return { root: current, url: newest.url };
     const parent = path.dirname(current);

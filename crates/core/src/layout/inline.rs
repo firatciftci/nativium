@@ -2725,12 +2725,12 @@ impl Layout<'_> {
                     .any(|overflow| {
                         !matches!(overflow, taffy::Overflow::Visible | taffy::Overflow::Clip)
                     });
-                let baseline = if flex_like {
-                    output.baselines.first
-                } else if scrolls {
-                    None
-                } else {
-                    output.baselines.last
+                let baseline = match style.baseline_source {
+                    1 => output.baselines.first,
+                    2 => output.baselines.last.or(output.baselines.first),
+                    _ if flex_like => output.baselines.first,
+                    _ if scrolls => None,
+                    _ => output.baselines.last,
                 };
                 match baseline {
                     Some(baseline)
@@ -4378,10 +4378,14 @@ impl Layout<'_> {
                     || offset < -EPSILON)
             {
                 let font = inline.boxes[0].font;
+                let text = match (&root_style.ellipsis_text, truncate) {
+                    (Some(text), Truncate::Overflow) => text.clone(),
+                    _ => Rc::from("\u{2026}"),
+                };
                 let measured = self
                     .state
                     .fonts
-                    .width(font, "\u{2026}", root_style, self.measurer);
+                    .width(font, &text, root_style, self.measurer);
                 let marker = ceil64(f64::from(measured));
                 let mut edge: Option<f32> = None;
                 let visual_order: Vec<usize> = if rtl {
@@ -4426,10 +4430,13 @@ impl Layout<'_> {
                         let candidate = ceil64(f64::from(
                             self.text_width(inline, unit.item, unit.start, end),
                         ));
-                        if candidate > room + EPSILON {
+                        if candidate > room + EPSILON && (taken.is_some() || edge.is_some()) {
                             break;
                         }
                         taken = Some((end, candidate));
+                        if candidate > room + EPSILON {
+                            break;
+                        }
                     }
                     match taken {
                         Some((end, kept_width)) => {
@@ -4444,7 +4451,7 @@ impl Layout<'_> {
                     }
                 }
                 let at = edge.unwrap_or(if rtl { slot[1] } else { offset.max(0.0) });
-                ellipsis = Some((if rtl { at - marker } else { at }, marker));
+                ellipsis = Some((if rtl { at - marker } else { at }, marker, text));
             }
             let root_box = &inline.boxes[0];
             for &position in &order {
@@ -4742,7 +4749,7 @@ impl Layout<'_> {
                     padding: inline_box.padding.map(resolve),
                 });
             }
-            if let Some((x, marker)) = ellipsis {
+            if let Some((x, marker, text)) = ellipsis {
                 inline.fragments.push(Fragment {
                     node: root_box.element,
                     style_of: root_box.element,
@@ -4755,7 +4762,7 @@ impl Layout<'_> {
                     width: marker,
                     height: root_box.ascent + root_box.descent,
                     paint: Paint::Text {
-                        text: Rc::from("\u{2026}"),
+                        text,
                         source: Rc::from([]),
                         baseline: root_box.glyph,
                         rtl,

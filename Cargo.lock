@@ -1754,8 +1754,18 @@ dependencies = [
  "napi-derive",
  "nativium-audio",
  "nativium-core",
+ "nativium-recorder",
  "nativium-wasm",
  "zeroize",
+]
+
+[[package]]
+name = "nativium-recorder"
+version = "0.0.0"
+dependencies = [
+ "cc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

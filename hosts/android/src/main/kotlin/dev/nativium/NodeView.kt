@@ -113,6 +113,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private var boxWidth = 0f
   private var boxHeight = 0f
   private var orientation = 0
+  private var pixelated = false
   private val lineWidth get() = if (orientation in 1..4) boxHeight else boxWidth
   private val lineBlock get() = if (orientation in 1..4) boxWidth else boxHeight
   var fillColor = 0
@@ -158,6 +159,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
   private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
   private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
   private val picture = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  private val pixelPicture = Paint().apply { isFilterBitmap = false }
   private val snapshotPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
   var scroll: ScrollBox? = null
@@ -252,7 +254,8 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
     relativeY = Float.fromBits(frame[at + 3])
     boxWidth = Float.fromBits(frame[at + 4])
     boxHeight = Float.fromBits(frame[at + 5])
-    orientation = frame[at + 93]
+    orientation = frame[at + 93] and 0xff
+    pixelated = (frame[at + 93] and 0x100) != 0
     flags = frame[at + 6]
     opacity = Float.fromBits(frame[at + 7])
     fillColor = frame[at + 8]
@@ -1068,6 +1071,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       return rect to roundRect(rect.left, rect.top, rect.right, rect.bottom, insetRadii(outer, edges))
     }
     val base = effects.layers.lastOrNull()?.clip ?: 0
+    val isolated = if (effects.layers.any { it.blend != 0 }) canvas.saveLayer(null, null) else null
     if (fillColor ushr 24 != 0 && base != CLIP_TEXT) {
       fill.color = fillColor
       canvas.drawPath(area(base).second, fill)
@@ -1077,6 +1081,7 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       val (rect, path) = area(layer.clip)
       canvas.drawLayer(layer, path, rect, density, fill)
     }
+    isolated?.let(canvas::restoreToCount)
     canvas.drawInsetShadows(effects.shadows, area(1).first, insetRadii(outer, border), density, fill)
   }
 
@@ -1178,7 +1183,12 @@ internal class NodeView(context: Context, nodeId: Int, private val root: Nativiu
       val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
       canvas.drawBitmap(image, null, target, snapshotPaint)
     } else {
-      canvas.drawBitmap(image, null, RectF(left, top, right, bottom), picture)
+      if (pixelated) {
+        val target = RectF(left.roundToInt().toFloat(), top.roundToInt().toFloat(), right.roundToInt().toFloat(), bottom.roundToInt().toFloat())
+        canvas.drawBitmap(image, null, target, pixelPicture)
+      } else {
+        canvas.drawBitmap(image, null, RectF(left, top, right, bottom), picture)
+      }
     }
     canvas.restore()
   }

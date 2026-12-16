@@ -103,9 +103,13 @@ await Promise.allSettled(
   [...document.images].map(async (image) => image.decode()),
 );
 if (
-  [...document.querySelectorAll("*")].some(
-    (element) => getComputedStyle(element).contentVisibility === "auto",
-  )
+  [...document.querySelectorAll("*")].some((element) => {
+    const computed = getComputedStyle(element);
+    return (
+      computed.contentVisibility === "auto" ||
+      computed.getPropertyValue("scroll-target-group") === "auto"
+    );
+  })
 )
   await new Promise((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(resolve)),

@@ -1325,6 +1325,14 @@ impl Rgba {
         modern: None,
     };
 
+    pub const WHITE: Self = Self {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+        modern: None,
+    };
+
     pub fn rgb8(r: u8, g: u8, b: u8) -> Self {
         Self {
             r: f32::from(r) / 255.0,

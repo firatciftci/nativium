@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { types } from "node:util";
 import vm from "node:vm";
 import {
   moveMessagePortToContext,
@@ -118,6 +119,7 @@ const context = vm.createContext({
   __nativium: host,
   ...hermesGlobals(report, () => state.isClosed),
   HermesInternal: {
+    isPromise: types.isPromise,
     enablePromiseRejectionTracker: (options: {
       hostPromiseRejectionTracker: Tracker;
     }) => {

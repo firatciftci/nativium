@@ -645,71 +645,71 @@ impl crate::Core {
             context.radii = std::array::from_fn(|at| [radii[at * 2], radii[at * 2 + 1]]);
         }
         if let Some(OffsetPath::Url(target, _)) = &style.paint.offset_path {
-            context.url = self.url_verbs(node.id, target).unwrap_or_default();
+            context.url = url_verbs(&self.tree, node.id, target).unwrap_or_default();
         }
         matrix(&style.paint, &context)
     }
+}
 
-    fn url_verbs(&self, from: NodeId, target: &str) -> Option<Vec<Verb>> {
-        let id = crate::vector::first_by_id(&self.tree, from, target.strip_prefix('#')?)?;
-        let element = self.tree.element(id)?;
-        let number = |name: &str| -> f32 {
-            element
-                .attr(name)
-                .and_then(|value| value.trim().trim_end_matches("px").parse().ok())
-                .unwrap_or(0.0)
-        };
-        let points = || {
-            let numbers: Vec<f32> = element
-                .attr("points")
-                .unwrap_or_default()
-                .split(|c: char| c == ',' || c.is_whitespace())
-                .filter_map(|word| word.parse().ok())
-                .collect();
-            numbers
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .enumerate()
-                .map(|(index, [x, y])| format!("{}{x} {y}", if index == 0 { "M" } else { "L" }))
-                .collect::<String>()
-        };
-        let text = match element.tag.as_str() {
-            "path" => element.attr("d")?.to_owned(),
-            "line" => format!(
-                "M{} {}L{} {}",
-                number("x1"),
-                number("y1"),
-                number("x2"),
-                number("y2")
-            ),
-            "polyline" => points(),
-            "polygon" => points() + "Z",
-            "circle" => format!(
-                "#ellipse {} {} {} {}",
-                number("cx"),
-                number("cy"),
-                number("r"),
-                number("r")
-            ),
-            "ellipse" => format!(
-                "#ellipse {} {} {} {}",
-                number("cx"),
-                number("cy"),
-                number("rx"),
-                number("ry")
-            ),
-            "rect" => format!(
-                "#rect {} {} {} {} {} {}",
-                number("x"),
-                number("y"),
-                number("width"),
-                number("height"),
-                element.attr("rx").map_or(-1.0, |_| number("rx")),
-                element.attr("ry").map_or(-1.0, |_| number("ry"))
-            ),
-            _ => return None,
-        };
-        Some(svg_path::build(&text))
-    }
+pub(crate) fn url_verbs(tree: &crate::tree::Tree, from: NodeId, target: &str) -> Option<Vec<Verb>> {
+    let id = crate::vector::first_by_id(tree, from, target.strip_prefix('#')?)?;
+    let element = tree.element(id)?;
+    let number = |name: &str| -> f32 {
+        element
+            .attr(name)
+            .and_then(|value| value.trim().trim_end_matches("px").parse().ok())
+            .unwrap_or(0.0)
+    };
+    let points = || {
+        let numbers: Vec<f32> = element
+            .attr("points")
+            .unwrap_or_default()
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter_map(|word| word.parse().ok())
+            .collect();
+        numbers
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .map(|(index, [x, y])| format!("{}{x} {y}", if index == 0 { "M" } else { "L" }))
+            .collect::<String>()
+    };
+    let text = match element.tag.as_str() {
+        "path" => element.attr("d")?.to_owned(),
+        "line" => format!(
+            "M{} {}L{} {}",
+            number("x1"),
+            number("y1"),
+            number("x2"),
+            number("y2")
+        ),
+        "polyline" => points(),
+        "polygon" => points() + "Z",
+        "circle" => format!(
+            "#ellipse {} {} {} {}",
+            number("cx"),
+            number("cy"),
+            number("r"),
+            number("r")
+        ),
+        "ellipse" => format!(
+            "#ellipse {} {} {} {}",
+            number("cx"),
+            number("cy"),
+            number("rx"),
+            number("ry")
+        ),
+        "rect" => format!(
+            "#rect {} {} {} {} {} {}",
+            number("x"),
+            number("y"),
+            number("width"),
+            number("height"),
+            element.attr("rx").map_or(-1.0, |_| number("rx")),
+            element.attr("ry").map_or(-1.0, |_| number("ry"))
+        ),
+        _ => return None,
+    };
+    Some(svg_path::build(&text))
 }

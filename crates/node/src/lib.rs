@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod recorder;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
@@ -561,7 +562,7 @@ impl Core {
 
     #[napi]
     pub fn svg(&mut self, id: u32) -> Option<Svg> {
-        let list = self.inner.drawing(id)?.clone();
+        let list = self.inner.svg_geometry(id)?.clone();
         Some(Svg {
             key: self.inner.drawing_key(id).to_string(),
             commands: list

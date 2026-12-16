@@ -192,6 +192,7 @@ pub struct SnNode {
     pub clip: u64,
     pub mask: u64,
     pub text_orientation: u8,
+    pub pixelated: bool,
 }
 
 #[repr(C)]
@@ -314,6 +315,8 @@ pub struct SnLayer {
     pub stops: *const SnStop,
     pub stop_count: usize,
     pub resolution: f32,
+    pub blend: u8,
+    pub pixelated: bool,
 }
 
 impl SnLayer {
@@ -336,6 +339,8 @@ impl SnLayer {
         stops: std::ptr::null(),
         stop_count: 0,
         resolution: 1.0,
+        blend: 0,
+        pixelated: false,
     };
 }
 
@@ -454,6 +459,7 @@ fn fingerprint(node: &SnNode) -> u64 {
         node.clip,
         node.mask,
         node.text_orientation,
+        node.pixelated,
     )
         .hash(&mut hasher);
     text(&mut hasher, node.tag);
@@ -1112,6 +1118,7 @@ fn node_of(
             Paint::Text { orientation, .. } => orientation,
             _ => 0,
         },
+        pixelated: style.svg.image_rendering >= 2,
         index: 0,
         tag: tag.map_or(SnStr::EMPTY, SnStr::of),
         disabled,
@@ -2976,6 +2983,8 @@ pub(crate) fn paint_of(
             step,
             repeat,
             clip: paint.clips[cycle(paint.clips.len(), at)],
+            blend: paint.blends[cycle(paint.blends.len(), at)],
+            pixelated: style.svg.image_rendering >= 2,
             ..SnLayer::NONE
         };
         match image {
@@ -3045,6 +3054,7 @@ pub(crate) fn paint_of(
             layer: SnLayer {
                 tile: [0.0, 0.0, size[0], size[1]],
                 step: size,
+                pixelated: style.svg.image_rendering >= 2,
                 ..SnLayer::NONE
             },
         };
@@ -3730,6 +3740,11 @@ pub(crate) fn export_svg(
                 out.text_len = picture.href.len();
                 out.align = picture.align;
                 out.slice = picture.slice;
+                out.path.rule = if picture.pixelated {
+                    crate::vector::ALIASED
+                } else {
+                    0
+                };
             }
         }
         svg_commands.push(out);

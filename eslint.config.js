@@ -26,6 +26,7 @@ export default antfu(
       "packages/core/test/fixtures/worker-scope/**",
       "packages/core/test/fixtures/mse-worker/**",
       "packages/core/test/fixtures/picture-in-picture/**",
+      "packages/core/test/fixtures/recorder/**",
       "packages/core/test/fixtures/indexeddb/**",
       "packages/core/test/fixtures/file-system/**",
       "packages/core/test/fixtures/cookie-store/**",

@@ -728,3 +728,18 @@
   kind: upstream
   reason: "In a release build the d3 route fails identically in the web production build: d3 7.9.2 declares sideEffects false, so Rolldown, Rollup, webpack, and esbuild all drop its re-export of d3-transition, and selection.transition is undefined. https://github.com/d3/d3/issues/4151"
   track: corpus
+- file: packages/core/test/shared-memory.test.ts
+  match: describe.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The Windows headless host has no V8 buffer helper, so a shared memory's SharedArrayBuffer doesn't grow in place there (NOTES, 2026-12-16).
+  track: hermes
+- file: packages/core/test/v8-buffers.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The Windows headless host has no V8 buffer helper for resizable, growable, or non-detachable buffers (NOTES, 2026-12-16).
+  track: hermes
+- file: packages/core/test/wasm-resize.test.ts
+  match: it.skipIf(process.platform === "win32")
+  kind: environment guard
+  reason: The Windows headless host has no V8 buffer helper for resizable, growable, or non-detachable buffers (NOTES, 2026-12-16).
+  track: hermes
