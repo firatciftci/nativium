@@ -15,6 +15,7 @@ import { headlessGL, headlessWebGPU, headlessWebRTC } from "#headless-gl";
 import { hermesGlobals } from "#headless-globals";
 import { HeadlessNatives } from "#headless-natives";
 import { HeadlessPermissions } from "#headless-permissions";
+import { headlessRecorder } from "#headless-recorder";
 import { randomBuffer, subtle } from "#headless-subtle";
 import { fetchRelayed, spawnSync, syncCall } from "#headless-sync";
 import { headlessTracks } from "#headless-tracks";
@@ -334,6 +335,7 @@ export class HeadlessHost {
       webrtc: headlessWebRTC,
       tracks: headlessTracks,
       audio: headlessAudio,
+      recorder: headlessRecorder,
       name: this.name,
       baseURL: new URL("/", this.url).href,
       ...(run.page != null && { url: run.page }),

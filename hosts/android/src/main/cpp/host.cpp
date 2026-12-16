@@ -2419,6 +2419,7 @@ struct Host {
     nativium::installUnit(rt, bridge, "webrtc", "libnativium_webrtc.so", units, sn_media_tracks());
     nativium::installUnit(rt, bridge, "wasm", "libnativium_wasm.so", units);
     nativium::installUnit(rt, bridge, "audio", "libnativium_audio.so", units);
+    nativium::installUnit(rt, bridge, "recorder", "libnativium_recorder.so", units, sn_media_tracks());
     global.setProperty(rt, "__nativium", bridge);
 
     jsi::Object console(rt);

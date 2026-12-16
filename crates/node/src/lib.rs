@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod recorder;
 #[cfg(feature = "wasm")]
 pub mod wasm;
 

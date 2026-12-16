@@ -106,7 +106,10 @@ type StreamSlot = {
   id: string;
   tracks: Array<MediaStreamTrack>;
   active: boolean;
+  observers: Set<StreamObserver>;
 };
+
+export type StreamObserver = (change: "added" | "removed" | "ended") => void;
 
 const trackSlots = new WeakMap<object, TrackSlot>();
 const outputs = new WeakMap<object, Map<object, number>>();
@@ -163,7 +166,26 @@ function ended(
   if (slot.ended) return;
   slot.ended = true;
   if (shouldFire) fire(track, new Event("ended"));
-  for (const stream of slot.streams) refreshActive(stream);
+  for (const stream of slot.streams) {
+    refreshActive(stream);
+    notify(stream, "ended");
+  }
+}
+
+function notify(
+  stream: MediaStream,
+  change: "added" | "removed" | "ended",
+): void {
+  for (const observer of streamSlot(stream).observers) observer(change);
+}
+
+export function observeStream(
+  stream: MediaStream,
+  observer: StreamObserver,
+): () => void {
+  const { observers } = streamSlot(stream);
+  observers.add(observer);
+  return () => observers.delete(observer);
 }
 
 function track(argument: unknown, method: string): MediaStreamTrack {
@@ -223,6 +245,7 @@ export function addRemoteTrack(
   if (slot.tracks.includes(added)) return;
   slot.tracks.push(added);
   trackSlot(added).streams.add(stream);
+  notify(stream, "added");
   slot.active = isActive(slot);
   if (isFiring)
     fire(stream, new MediaStreamTrackEvent("addtrack", { track: added }));
@@ -237,6 +260,7 @@ export function removeRemoteTrack(
   if (index === -1) return;
   slot.tracks.splice(index, 1);
   trackSlot(removed).streams.delete(stream);
+  notify(stream, "removed");
   fire(stream, new MediaStreamTrackEvent("removetrack", { track: removed }));
   refreshActive(stream);
 }
@@ -402,6 +426,7 @@ export class MediaStream extends EventTarget {
       id: crypto.randomUUID(),
       tracks: [],
       active: false,
+      observers: new Set(),
     };
     streamSlots.set(this, slot);
     let initial: Array<MediaStreamTrack> = [];
@@ -473,6 +498,7 @@ export class MediaStream extends EventTarget {
     if (slot.tracks.includes(item)) return;
     slot.tracks.push(item);
     trackSlot(item).streams.add(this);
+    notify(this, "added");
     if (slot.active || trackSlot(item).ended) {
       return;
     }
@@ -490,6 +516,7 @@ export class MediaStream extends EventTarget {
     if (index === -1) return;
     slot.tracks.splice(index, 1);
     trackSlot(item).streams.delete(this);
+    notify(this, "removed");
     refreshActive(this);
   }
 

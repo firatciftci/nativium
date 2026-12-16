@@ -56,6 +56,7 @@ import {
 } from "./headless-internals.ts";
 import { HeadlessNatives } from "./headless-natives.ts";
 import { HeadlessPermissions } from "./headless-permissions.ts";
+import { headlessRecorder } from "./headless-recorder.ts";
 import { randomBuffer, subtle } from "./headless-subtle.ts";
 import { fetchRelayed, spawnSync, syncCall } from "./headless-sync.ts";
 import { headlessTracks } from "./headless-tracks.ts";
@@ -582,6 +583,7 @@ class Headless {
       tracks: headlessTracks,
       wasm: headlessWasm,
       audio: headlessAudio,
+      recorder: headlessRecorder,
       requestSync: (method, url, headers, body, timeout, hasCredentials) => {
         const { json, data } = spawnSync(
           syncCall(method, url, headers, body, timeout, hasCredentials),
