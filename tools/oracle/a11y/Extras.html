@@ -1,0 +1,26 @@
+<title>Extras</title>
+<p>H<sub>2</sub>O and E = mc<sup>2</sup></p> <div aria-live="polite" aria-relevant="additions removals">Updates</div> <div aria-live="assertive" aria-relevant="all">Everything</div> <div role="status" aria-relevant="text">Status</div> <button class="spaced">Spaced</button> <button class="padded">Padded</button> <button class="tabbed">Tabbed</button> <span class="inline">Inline</span> <div class="block">Block</div> <button class="stacked">Stacked</button> <svg width="40" height="20" role="img" aria-label="Chart"><rect width="10" height="10"></rect></svg> <svg width="40" height="20"><title>Logo</title><circle cx="10" cy="10" r="5"></circle></svg> <svg width="80" height="20"><g role="button" aria-label="Zoom in"><rect width="10" height="10"></rect></g><circle cx="30" cy="10" r="5"><title>Dot</title></circle><a href="/svg"><rect x="40" width="10" height="10"></rect><title>Linked</title></a><rect x="60" width="10" height="10"></rect></svg> <svg width="80" height="20" aria-label="Map"><g><title>Region</title><rect width="10" height="10"></rect></g><g><circle cx="30" cy="10" r="5" aria-label="Pin"></circle></g></svg> <svg width="40" height="20" role="img"><title>Badge</title><circle cx="10" cy="10" r="5"><title>Inner</title></circle></svg> <div aria-actions="share remove">Message</div> <button id="share">Share</button> <button id="remove" aria-disabled="true">Remove</button>
+
+<style>
+  .spaced::before {
+    content: "   ";
+  }
+
+  .padded::after {
+    content: " ";
+  }
+
+  .tabbed::after {
+    content: "\9";
+  }
+
+  .inline::before,
+  .block::before {
+    content: " ";
+  }
+
+  .stacked::before {
+    content: " ";
+    display: block;
+  }
+</style>

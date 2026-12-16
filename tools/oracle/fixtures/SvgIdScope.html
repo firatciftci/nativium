@@ -1,0 +1,93 @@
+<svg width="360" height="80" viewBox="0 0 180 40" aria-hidden="true">
+  <defs>
+    <clipPath id="band"><rect x="0" y="10" width="180" height="20" /></clipPath>
+    <linearGradient id="shared">
+      <stop offset="0" stop-color="rgb(255 0 0)" />
+      <stop offset="1" stop-color="rgb(0 0 255)" />
+    </linearGradient>
+    <marker
+      id="dot"
+      markerWidth="6"
+      markerHeight="6"
+      refX="3"
+      refY="3"
+      markerUnits="userSpaceOnUse"
+    >
+      <rect width="6" height="6" fill="rgb(255 0 255)" />
+    </marker>
+    <filter id="shift"><feOffset dx="4" dy="4" /></filter>
+    <path id="curve" d="M 10 30 L 170 30" />
+    <rect id="tile" width="10" height="10" fill="rgb(0 160 0)" />
+    <g id="dup"><rect width="10" height="10" fill="rgb(255 160 0)" /></g>
+  </defs>
+  <rect x="150" y="5" width="25" height="30" fill="rgb(200 200 200)" />
+</svg>
+
+<svg width="360" height="160" viewBox="0 0 180 80" aria-hidden="true">
+  <defs>
+    <mask id="band"><rect width="180" height="80" fill="black" /></mask>
+    <linearGradient id="twice">
+      <stop offset="0" stop-color="rgb(0 160 0)" />
+    </linearGradient>
+    <linearGradient id="twice">
+      <stop offset="0" stop-color="rgb(255 0 0)" />
+    </linearGradient>
+    <g id="dup"><rect width="10" height="10" fill="rgb(128 0 128)" /></g>
+  </defs>
+  <g mask="url(#band)">
+    <rect x="5" y="5" width="30" height="30" fill="rgb(0 120 255)" />
+  </g>
+  <rect x="40" y="5" width="30" height="30" fill="url(#shared)" />
+  <rect x="75" y="5" width="30" height="30" fill="url(#twice)" />
+  <rect
+    x="110"
+    y="5"
+    width="30"
+    height="30"
+    clip-path="url(#band)"
+    fill="rgb(0 0 0)"
+  />
+  <rect
+    x="145"
+    y="5"
+    width="20"
+    height="20"
+    filter="url(#shift)"
+    fill="rgb(0 120 255)"
+  />
+  <line
+    x1="5"
+    y1="55"
+    x2="40"
+    y2="55"
+    stroke="rgb(0 0 0)"
+    marker-end="url(#dot)"
+  />
+  <use href="#tile" x="50" y="50" />
+  <use href="#dup" x="70" y="50" />
+  <rect
+    x="90"
+    y="45"
+    width="30"
+    height="30"
+    fill="url(#missing) rgb(0 160 0)"
+  />
+  <rect x="125" y="45" width="30" height="30" fill="url(#dot) rgb(255 0 0)" />
+  <text font-size="8" fill="rgb(0 0 0)"
+    ><textPath href="#curve">AB</textPath></text
+  >
+</svg>
+
+<div class="clipped" data-pixels></div>
+
+<style>
+  html {
+    background: rgb(255 255 255);
+  }
+  .clipped {
+    width: 120px;
+    height: 60px;
+    background: rgb(0 160 0);
+    clip-path: url(#band);
+  }
+</style>

@@ -1,0 +1,186 @@
+<div class="grid"><div class="port y" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c"></div><div class="item" data-name="d" data-target=""></div><div class="item" data-name="e"></div></div> <div class="port row x" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c" data-target=""></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div></div> <div class="port both" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c"></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div><div class="item" data-name="f" data-target=""></div><div class="item" data-name="g"></div><div class="item" data-name="h"></div><div class="item" data-name="i"></div></div> <div class="port ends" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b" data-target=""></div><div class="item" data-name="c"></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div><div class="item" data-name="f"></div></div> <div class="port padded" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c" data-target=""></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div></div> <div class="port stop" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c"></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div><div class="item" data-name="f"></div><div class="item" data-name="g" data-target=""></div><div class="item" data-name="h"></div></div> <div class="port large" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b" data-target=""></div><div class="item" data-name="c"></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div></div> <div class="port row rtl" dir="rtl" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c"></div><div class="item" data-name="d"></div><div class="item" data-name="e" data-target=""></div><div class="item" data-name="f"></div></div> <div class="port row inline" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c"></div><div class="item" data-name="d" data-target=""></div><div class="item" data-name="e"></div><div class="item" data-name="f"></div></div> <div class="port proximity" data-scroll=""><div class="item" data-name="a"></div><div class="item" data-name="b"></div><div class="item" data-name="c"></div><div class="item" data-name="d"></div><div class="item" data-name="e"></div><div class="item" data-name="f"></div><div class="item" data-name="g"></div><div class="item" data-name="h" data-target=""></div><div class="item" data-name="i"></div><div class="item" data-name="j"></div></div> <div class="port pairs" data-scroll=""><div class="pair"><div class="item" id="r1a" data-name="r1a" tabindex="0"></div><div class="item" id="r1b" data-name="r1b" tabindex="0"></div></div><div class="pair"><div class="item" id="r2a" data-name="r2a" tabindex="0"></div><div class="item" id="r2b" data-name="r2b" data-focus="" data-hash="" tabindex="0"></div></div><div class="pair"><div class="item" id="r3a" data-name="r3a" data-target="" tabindex="0"></div><div class="item" id="r3b" data-name="r3b" tabindex="0"></div></div><div class="pair"><div class="item" id="r4a" data-name="r4a" tabindex="0"></div><div class="item" id="r4b" data-name="r4b" tabindex="0"></div></div></div> <div class="port paged" data-scroll=""><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div></div></div>
+
+<style>
+  .grid {
+    display: flex;
+    flex-wrap: wrap;
+    width: 260px;
+  }
+
+  .port {
+    width: 120px;
+    height: 120px;
+    margin: 0 10px 0 0;
+    overflow: auto;
+    border: 2px solid;
+  }
+
+  .row {
+    display: flex;
+  }
+
+  .paged {
+    columns: 2;
+    column-gap: 10px;
+    column-fill: auto;
+    scroll-snap-type: x mandatory;
+  }
+
+  .paged::column {
+    scroll-snap-align: start;
+  }
+
+  .paged > .block {
+    height: 50px;
+    break-inside: avoid;
+    background: gray;
+  }
+
+  .row > .item {
+    flex: none;
+  }
+
+  .y {
+    scroll-snap-type: y mandatory;
+  }
+
+  .y > .item {
+    height: 70px;
+    scroll-snap-align: start;
+  }
+
+  .x {
+    scroll-snap-type: x;
+  }
+
+  .x > .item {
+    width: 90px;
+    height: 40px;
+    scroll-snap-align: center;
+  }
+
+  .both {
+    display: grid;
+    grid-template-columns: repeat(3, 90px);
+    scroll-snap-type: both mandatory;
+  }
+
+  .both > .item {
+    height: 90px;
+    scroll-snap-align: start;
+  }
+
+  .ends {
+    scroll-snap-type: block mandatory;
+  }
+
+  .ends > .item {
+    height: 50px;
+    scroll-snap-align: end;
+  }
+
+  .padded {
+    scroll-snap-type: y mandatory;
+    scroll-padding: 20px 0 0;
+  }
+
+  .padded > .item {
+    height: 60px;
+    scroll-margin-top: 5px;
+    scroll-snap-align: start;
+  }
+
+  .stop {
+    scroll-snap-type: y mandatory;
+  }
+
+  .stop > .item {
+    height: 30px;
+    scroll-snap-align: start;
+  }
+
+  .stop > .item:nth-child(3) {
+    scroll-snap-stop: always;
+  }
+
+  .large {
+    scroll-snap-type: y mandatory;
+  }
+
+  .large > .item {
+    height: 50px;
+    scroll-snap-align: start;
+  }
+
+  .large > .item:nth-child(2) {
+    height: 300px;
+  }
+
+  .rtl {
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline-start: 15px;
+  }
+
+  .rtl > .item {
+    width: 70px;
+    height: 40px;
+    scroll-snap-align: start;
+  }
+
+  .inline {
+    scroll-snap-type: inline mandatory;
+  }
+
+  .inline > .item {
+    width: 70px;
+    height: 40px;
+    scroll-snap-align: none start;
+    scroll-margin-inline: 4px 8px;
+  }
+
+  .proximity {
+    scroll-snap-type: y;
+    scroll-padding: 10%;
+  }
+
+  .proximity > .item {
+    height: 50px;
+    scroll-snap-align: start;
+  }
+
+  .pairs {
+    scroll-snap-type: y mandatory;
+  }
+
+  .pair {
+    display: flex;
+  }
+
+  .pair > .item {
+    width: 50px;
+    height: 70px;
+    scroll-snap-align: start;
+  }
+
+  [data-hide] > [data-target] {
+    display: none;
+  }
+
+  [data-unalign] > [data-target] {
+    scroll-snap-align: none;
+  }
+
+  [data-plain] {
+    scroll-snap-type: none;
+  }
+
+  [data-grow] > .item:first-child {
+    height: 100px;
+    width: 120px;
+  }
+
+  .row[data-grow] > .item:first-child,
+  .both[data-grow] > .item:first-child {
+    height: 40px;
+  }
+</style>
