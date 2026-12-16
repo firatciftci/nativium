@@ -61,11 +61,10 @@ function pageDocument(name: string): string {
   if (page == null) throw new Error(`unknown page ${name}`);
   return `<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8">${META}<title>${name}</title></head>
+<head><meta charset="utf-8">${META}<title>${name}</title>${flow == null ? "" : `<script>${flowLogger(`/log/${name}`)}</script>`}</head>
 <body>
 ${page.html}
 <script type="module">
-${flow == null ? "" : flowLogger(`/log/${name}`)}
 ${page.setup ?? ""}
 await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
 await fetch("/ready/${name}");
